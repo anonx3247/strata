@@ -66,30 +66,20 @@ fn changeable[T](_list: []T) -> Bool {
   word_of(_list) != 0 && (counted_once(word_of(_list)) || held_once(_list))
 }
 
-/// An array (SPEC.md 12.6): `[..]T` (`size` left out) has a length known while running, `[n]T` (`size` is `Some(n)`) exactly `n` elements. `length` elements packed at their own size (`packed_size`) in a buffer, from its element `start`; for `[n]T` it is `n` (`fixed_length`), read from the type. A part `a[i..j]` shares the buffer (a view). The buffer's first word gives how many elements it holds, its second the same, or `LENT` while a view of it is lent to a `mut` parameter (`lend_range`); the elements follow. The word 0 is the buffer of no elements.
-pub type Array[T, size: usize?] = {
-  buffer: Buffer[T],
-  start: s64,
-  length: s64,
-} where 0 <= it.start && 0 <= it.length && it.start + it.length < MEMORY_BOUND
+/// An array (SPEC.md 12.6): `[..]T` (`size` left out) has a length known while running, `[n]T` (`size` is `Some(n)`) exactly `n` elements (`fixed_length`). One block in `Buffer`'s layout: the count of elements written, the length, then the elements packed at their own size (`packed_size`); the word 0 is the array of no elements. A part `a[i..j]` is a copy in a block of its own. Made and read through the runtime, never as a record.
+pub type Array[T, size: usize?] = { first: T }
 
-/// The second word of a buffer a view of which is lent to a `mut` parameter: that view is changed where it is.
-let LENT: s64 = -1
-
-/// Whether a view of a buffer is lent to a `mut` parameter.
-fn lent_out[T](buffer: Buffer[T]) -> Bool {
-  word_of(buffer) != 0
-    && runtime_load(address: word_of(buffer), offset: 1) == LENT
+/// An array's block as its elements, lent: what `packed_load` and `packed_store` read and write.
+fn elements_of[T, size: usize?](_array: [size]T) -> Buffer[T] {
+  word_of(_array) |> value_of |> lent
 }
 
-/// Ends the lending of a view of a buffer: its second word gives its count again.
-fn end_lending[T](buffer: Buffer[T]) {
-  if lent_out(buffer) {
-    _ := runtime_store(
-      address: word_of(buffer),
-      offset: 1,
-      value: runtime_load(address: word_of(buffer), offset: 0),
-    )
+/// How many elements an array holds: its block's second word, the length.
+fn length_of[T, size: usize?](_array: [size]T) -> s64 {
+  if word_of(_array) == 0 {
+    0
+  } else {
+    runtime_load(address: word_of(_array), offset: 1)
   }
 }
 
@@ -204,48 +194,49 @@ pub fn packed_store[T](buffer: Buffer[T], index: s64, value: T) {
   ?primitive
 }
 
-/// An array of `count` elements in a buffer of its own, not written: each to be stored before it is read.
-fn blank_array[T](count: s64 where 0 <= it < MEMORY_BOUND) -> [..]T {
+/// An array of `count` elements in a block of its own, not written: each to be stored before it is read.
+fn blank_array[T, size: usize?](
+  count: s64 where 0 <= it < MEMORY_BOUND,
+) -> [size]T
+  ensures length_of(it) == count {
   if count == 0 {
-    return Array { buffer: value_of(0), start: 0, length: 0 }
+    return value_of(0)
   }
   named: Buffer[T] = value_of(0)
   words := (count * packed_size(named) + 7) / 8
   block := runtime_allocate(words + HEADER_WORDS)
   _ := runtime_store(address: block, offset: 0, value: count)
   _ := runtime_store(address: block, offset: 1, value: count)
-  Array { buffer: owned_of(block), start: 0, length: count }
+  owned_of(block)
 }
 
-/// An array of the elements of `array` in a buffer of its own.
-fn copied_array[T](array: [..]T) -> [..]T
-  ensures it.length == array.length {
-  made: [..]T = blank_array(count: array.length)
+/// An array of the elements of `array` in a block of its own.
+fn copied_array[T, size: usize?](array: [size]T) -> [size]T
+  ensures length_of(it) == length_of(array) {
+  length := length_of(array)
+  made: [size]T = blank_array(count: length)
   mut at: s64 = 0
-  while at < array.length
+  while at < length
     invariant at >= 0 {
-    element := packed_load(buffer: array.buffer, index: array.start + at)
+    element := packed_load(buffer: elements_of(array), index: at)
     retain(element)
-    packed_store(buffer: made.buffer, index: at, value: element)
+    packed_store(buffer: elements_of(made), index: at, value: element)
     at += 1
   }
   made
 }
 
-/// The address of an array's first element, what C gets for an `Array` argument (SPEC.md 11.1): `NULL` for an array of no buffer.
+/// The address of an array's first element, what C gets for an `Array` argument (SPEC.md 11.1): `NULL` for the array of no elements.
 pub fn elements_address[T](_array: [..]T) -> s64 {
-  if word_of(_array.buffer) == 0 {
+  if word_of(_array) == 0 {
     return 0
   }
-  word_of(_array.buffer)
-    + HEADER_WORDS * 8
-    + _array.start * packed_size(_array.buffer)
+  word_of(_array) + HEADER_WORDS * 8
 }
 
-/// The address of the first element of a `mut` array argument, which C writes in place (SPEC.md 11.1): the array is first copied into a buffer of its own unless nothing else holds it and its buffer, as `put` does.
+/// The address of the first element of a `mut` array argument, which C writes in place (SPEC.md 11.1): the array is first copied into a block of its own unless nothing else holds it, as `put` does.
 pub fn writable_elements_address[T](mut array: [..]T) -> s64 {
-  if !(held_once(array)
-    && (held_once(array.buffer) || lent_out(buffer: array.buffer))) {
+  if !held_once(array) {
     array = copied_array(array)
   }
   elements_address(array)
@@ -1048,7 +1039,7 @@ impl[T] Set[T] {
 impl[T] Finite for [..]T {
   /// The number of elements.
   fn len(self) -> usize {
-    value_of(self.length)
+    value_of(length_of(self))
   }
 }
 
@@ -1060,84 +1051,56 @@ impl[T, n: usize] Finite for [n]T {
   }
 }
 
-/// An array of `n` elements holds `n` in its `length` (SPEC.md 12.6).
+/// An array of `n` elements holds `n` in its block's length (SPEC.md 12.6).
 law fixed_length[T, n: usize](array: [n]T)
-  holds array.length == word_of(n)
+  holds length_of(array) == word_of(n)
 
 /// The element at an index inside an array.
-fn element_at[T, size: usize?](array: [size]T, index: s64) -> T
-  requires 0 <= index < array.length {
-  lent(packed_load(buffer: array.buffer, index: array.start + index))
+fn element_at[T, size: usize?](array: [size]T, index: s64) -> T {
+  lent(packed_load(buffer: elements_of(array), index))
 }
 
-/// Sets the element at an index inside an array: where it is when nothing else holds the array, and nothing else its buffer or the array is a view lent to a `mut` parameter; else in a copy.
+/// Sets the element at an index inside an array: where it is when nothing else holds the array, else in a copy.
 fn put_at[T, size: usize?](mut array: [size]T, index: s64, element: T)
-  requires 0 <= index < array.length
-  ensures array.length == old array.length {
-  if runtime_counted_once(word_of(array))
-    && runtime_counted_once(word_of(array.buffer)) {
+  ensures length_of(array) == old length_of(array) {
+  if runtime_counted_once(word_of(array)) {
     stored(array, index, element)
   } else {
     put_unshared(mut array, index, element)
   }
 }
 
-/// `put_at`'s rare path, a function of its own so that `put_at` stays small enough to inline: the array is first made changeable where it is, by a copy in a buffer of its own unless one place holds it and its buffer (or the buffer is lent to a `mut` parameter).
+/// `put_at`'s rare path, a function of its own so that `put_at` stays small enough to inline: the array is first made changeable where it is (`unshare`).
 fn put_unshared[T, size: usize?](mut array: [size]T, index: s64, element: T)
-  requires 0 <= index < array.length
-  ensures array.length == old array.length {
-  if !(held_once(array)
-    && (held_once(array.buffer) || lent_out(buffer: array.buffer))) {
-    copy: [..]T = copied_array(
-      array: Array {
-        buffer: array.buffer,
-        start: array.start,
-        length: array.length,
-      },
-    )
-    array = Array {
-      buffer: copy.buffer,
-      start: copy.start,
-      length: copy.length,
-    }
-  }
+  ensures length_of(array) == old length_of(array) {
+  unshare(mut array)
   stored(array, index, element)
 }
 
-/// Makes an array changeable where it is: a copy in a buffer of its own unless one place holds it and its buffer (or the buffer is lent to a `mut` parameter).
+/// Makes an array changeable where it is: a copy in a block of its own unless one place holds it.
 fn unshare[T, size: usize?](mut array: [size]T)
-  ensures array.length == old array.length {
-  if held_once(array)
-    && (held_once(array.buffer) || lent_out(buffer: array.buffer)) {
-    return
+  ensures length_of(array) == old length_of(array) {
+  if !held_once(array) {
+    array = copied_array(array)
   }
-  copy: [..]T = copied_array(
-    array: Array {
-      buffer: array.buffer,
-      start: array.start,
-      length: array.length,
-    },
-  )
-  array = Array { buffer: copy.buffer, start: copy.start, length: copy.length }
 }
 
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
-fn stored[T, size: usize?](array: [size]T, index: s64, element: T)
-  requires 0 <= index < array.length {
-  place := array.start + index
-  before := packed_load(buffer: array.buffer, index: place)
+fn stored[T, size: usize?](array: [size]T, index: s64, element: T) {
+  before := packed_load(buffer: elements_of(array), index)
   retain(element)
-  packed_store(buffer: array.buffer, index: place, value: element)
+  packed_store(buffer: elements_of(array), index, value: element)
   release(before)
 }
 
 /// The elements of an array, in order, as a list.
 fn listed[T, size: usize?](array: [size]T) -> []T {
-  mut made: []T = []
+  length := length_of(array)
+  mut made: []T = list_with_room(room: value_of(length))
   mut at: s64 = 0
-  while at < array.length
+  while at < length
     invariant at >= 0 {
-    mut made.push(packed_load(buffer: array.buffer, index: array.start + at))
+    mut made.push(packed_load(buffer: elements_of(array), index: at))
     at += 1
   }
   made
@@ -1145,15 +1108,16 @@ fn listed[T, size: usize?](array: [size]T) -> []T {
 
 /// Whether two arrays hold the same elements in the same order.
 fn same_elements[T, size: usize?](left, right: [size]T) -> Bool {
-  if left.length != right.length {
+  length := length_of(left)
+  if length != length_of(right) {
     return false
   }
   mut at: s64 = 0
-  while at < left.length
+  while at < length
     invariant at >= 0 {
     if !same_value(
-      left: packed_load(buffer: left.buffer, index: left.start + at),
-      right: packed_load(buffer: right.buffer, index: right.start + at),
+      left: packed_load(buffer: elements_of(left), index: at),
+      right: packed_load(buffer: elements_of(right), index: at),
     ) {
       return false
     }
@@ -1168,7 +1132,7 @@ impl[T] [..]T {
     requires _index < self.len() {
     element_at(array: self, index: word_of(_index))
   }
-  /// Sets the element at an index inside the array: where it is when nothing else holds the array, and nothing else its buffer or the array is a view lent to a `mut` parameter; else in a copy.
+  /// Sets the element at an index inside the array: where it is when nothing else holds the array, else in a copy.
   pub fn put(mut self, index: usize, element: T)
     requires index < self.len()
     ensures self.len() == old self.len() {
@@ -1195,22 +1159,22 @@ fn fixed_store[T, n: usize](mut array: [n]T, index: s64, element: T) {
   put_at(mut array, index, element)
 }
 
-/// An array of `n` elements of a `[..]T` of `n` elements, sharing its buffer. The backend gives its own code where the array's elements are held in place: a copy of them.
+/// An array of `n` elements of a `[..]T` of `n` elements, sharing its block. The backend gives its own code where the array's elements are held in place: a copy of them.
 fn fixed_of[T, n: usize](array: [..]T) -> [n]T {
-  Array { buffer: array.buffer, start: array.start, length: array.length }
+  value_of(word_of(array))
 }
 
 /// An array of `n` elements, each `element`, `n` and `T` from the type expected: where that type is written already (a field, a parameter, an annotated binding), `[n]T.filled` without writing it again. The backend gives its own code where the array's elements are held in place.
 pub fn filled_array[T, n: usize](element: T) -> [n]T {
-  made: [..]T = blank_array(count: word_of(n))
+  made: [n]T = blank_array(count: word_of(n))
   mut at: s64 = 0
   while at < word_of(n)
     invariant at >= 0 {
     retain(element)
-    packed_store(buffer: made.buffer, index: at, value: element)
+    packed_store(buffer: elements_of(made), index: at, value: element)
     at += 1
   }
-  fixed_of(array: made)
+  made
 }
 
 impl[T, n: usize] [n]T {
@@ -1228,7 +1192,7 @@ impl[T, n: usize] [n]T {
   }
   /// The elements, in order, as a list.
   pub fn to_list(self) -> []T {
-    mut made: []T = []
+    mut made: []T = list_with_room(room: n)
     mut at: s64 = 0
     while at < word_of(n)
       invariant at >= 0 {
@@ -1237,7 +1201,7 @@ impl[T, n: usize] [n]T {
     }
     made
   }
-  /// The same elements as an array whose length is known while running, in a buffer of its own.
+  /// The same elements as an array whose length is known while running, in a block of its own.
   pub fn to_array(self) -> [..]T {
     made: [..]T = blank_array(count: word_of(n))
     mut at: s64 = 0
@@ -1245,7 +1209,7 @@ impl[T, n: usize] [n]T {
       invariant at >= 0 {
       element := fixed_load(array: self, index: at)
       retain(element)
-      packed_store(buffer: made.buffer, index: at, value: element)
+      packed_store(buffer: elements_of(made), index: at, value: element)
       at += 1
     }
     made
@@ -1288,7 +1252,7 @@ impl[T] []T {
     mut at: s64 = 0
     for item in self {
       retain(item)
-      packed_store(buffer: made.buffer, index: at, value: item)
+      packed_store(buffer: elements_of(made), index: at, value: item)
       at += 1
     }
     made
@@ -1313,24 +1277,18 @@ impl[I: Integer, T] Index[I, T] for [..]T {
 }
 
 impl[T] [..]T {
-  /// The view `self[key]` lent to a `mut` parameter: the array is first made held once, then the view shares its buffer and is changed where it is until `set` takes it back.
+  /// The part `self[key]` lent to a `mut` parameter: a copy, which `set` writes back over the same elements.
   pub fn lend_range[I: Integer](mut self, _key: Range[I]) -> [..]T
     requires 0 <= _key.start.to_int() <= _key.end.to_int() <= self.len().to_int() {
-    if !(held_once(self) && held_once(self.buffer)) {
-      self = copied_array(array: self)
-    }
-    if word_of(self.buffer) != 0 {
-      _ := runtime_store(address: word_of(self.buffer), offset: 1, value: LENT)
-    }
     self[_key]
   }
 }
 
 /// The byte address of the element `index` of an array's elements.
 fn element_address[T](array: [..]T, index: usize) -> s64 {
-  word_of(array.buffer)
-    + 2 * 8
-    + (array.start + word_of(index)) * packed_size(array.buffer)
+  word_of(array)
+    + HEADER_WORDS * 8
+    + word_of(index) * packed_size(elements_of(array))
 }
 
 /// `xs[c]`: a chunk's elements as a vector, the lanes past its count off (they read 0); `xs[c] = v` writes only the lanes on (SPEC.md 12.13).
@@ -1355,8 +1313,7 @@ impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
   fn set(mut self, key: Chunk, value: Vector[S])
     requires key.end() <= self.len()
     ensures self.len() == old self.len() {
-    if !(runtime_counted_once(word_of(self))
-      && runtime_counted_once(word_of(self.buffer))) {
+    if !runtime_counted_once(word_of(self)) {
       unshare(array: mut self)
     }
     address := element_address(array: self, index: key.start())
@@ -1370,41 +1327,46 @@ impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
 }
 
 impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {
-  /// The view of the elements from `key.start` up to `key.end`: it shares the buffer, so it keeps the whole buffer alive.
+  /// A copy of the elements from `key.start` up to `key.end`, in a block of its own.
   fn at(self, key: Range[I]) -> [..]T
     requires 0 <= key.start.to_int() <= key.end.to_int() <= self.len().to_int() {
     from := word_of(key.start.as_index())
-    to := word_of(key.end.as_index())
-    Array { buffer: self.buffer, start: self.start + from, length: to - from }
+    count := word_of(key.end.as_index()) - from
+    made: [..]T = blank_array(count)
+    mut at: s64 = 0
+    while at < count
+      invariant at >= 0 {
+      element := packed_load(buffer: elements_of(self), index: from + at)
+      retain(element)
+      packed_store(buffer: elements_of(made), index: at, value: element)
+      at += 1
+    }
+    made
   }
-  /// Writes `value`'s elements over those from `key.start` up to `key.end`: nothing to write when `value` is the view lent there, changed where it is.
+  /// Writes `value`'s elements over those from `key.start` up to `key.end`.
   fn set(mut self, key: Range[I], value: [..]T)
     requires 0 <= key.start.to_int() <= key.end.to_int() <= self.len().to_int()
     requires value.len().to_int() == key.end.to_int() - key.start.to_int() {
     from := word_of(key.start.as_index())
-    end_lending(buffer: self.buffer)
-    if word_of(value.buffer) == word_of(self.buffer)
-      && value.start == self.start + from {
+    count := length_of(value)
+    if count == 0 {
       return
     }
-    if !(held_once(self) && held_once(self.buffer)) {
-      self = copied_array(array: self)
-    }
+    unshare(array: mut self)
     mut at: s64 = 0
-    while at < value.length
+    while at < count
       invariant at >= 0 {
-      element := packed_load(buffer: value.buffer, index: value.start + at)
+      element := packed_load(buffer: elements_of(value), index: at)
       retain(element)
-      place := self.start + from + at
-      before := packed_load(buffer: self.buffer, index: place)
-      packed_store(buffer: self.buffer, index: place, value: element)
+      before := packed_load(buffer: elements_of(self), index: from + at)
+      packed_store(buffer: elements_of(self), index: from + at, value: element)
       release(before)
       at += 1
     }
   }
 }
 
-/// A view keeps its elements: `a[i..j]`'s element `k` is `a`'s element `i + k`.
+/// A part keeps its elements: `a[i..j]`'s element `k` is `a`'s element `i + k`.
 law view_elements[T: Eq](a: [..]T, i, j, k: usize)
   requires i <= j <= a.len() && k < j - i
   holds a[i..j][k] == a[i + k]

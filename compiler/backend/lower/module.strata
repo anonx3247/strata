@@ -855,10 +855,11 @@ fn released_kind(mut l: Lowering, type_: Expression) -> Kind {
   Counted { release }
 }
 
-/// Whether a type is core's `List[T]` or `Buffer[T]`: one block of a count of items, a room and the items, its release letting go of the items up to the count.
+/// Whether a type is core's `List[T]`, `Buffer[T]` or `Array[T, size]`: one block of a count of items, a room (an array's length) and the items, its release letting go of the items up to the count.
 fn holds_items(l: Lowering, type_: Expression) -> Bool {
   is_core(l, type_, name: "core:collections.List")
     || is_core(l, type_, name: "core:collections.Buffer")
+    || is_core(l, type_, name: "core:collections.Array")
 }
 
 /// The type the release routine `release` is of, when a type asked for it.
@@ -3101,26 +3102,17 @@ fn lower_inline_array_function(
       operation: Assemble([ValueIndex(0) for _ in 0..words]),
     )
   }
-  source_type := without_names(
-    index: l.index,
-    type_: concrete(l, type_: first.type_),
-  )
-  fields := record_fields(index: l.index, source: l.source, type_: source_type)?
-  slots := slots_of_fields(l, fields)
-  buffer := load_slot(mut f, address: 0, slot: slots.get(0)?)
-  start := load_slot(mut f, address: 0, slot: slots.get(1)?)
   element := type_arguments(array_type).get(0) or unknown_type()
   mut parts: []ValueIndex = []
   for at in 0..words {
-    offset := constant(b: mut f.builder, value: at)
-    place := operate(mut f, operator: WrappingAdd, left: start, right: offset)
+    place := constant(b: mut f.builder, value: at)
     mut parts.push(
       lower_packed(
         mut l,
         mut f,
         name: "packed_load",
         element,
-        values: [buffer, place],
+        values: [0, place],
       ),
     )
   }
