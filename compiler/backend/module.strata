@@ -48,7 +48,7 @@ use backend.mir.destinations.destinations_placed
 use backend.mir.under.allocations_under
 use backend.mir.mutexes.mutexes_placed
 use parallel.spread.spread
-use backend.llvm.builder.{build_plan, module_plan}
+use backend.llvm.builder.{BuildPlan, build_plan, module_plan}
 use backend.llvm.link.{link, runtime_object, clang_runtime_archive, library_object, runtime_sources}
 use bytes.word_hash.bytes_hash
 use backend.llvm.jit.{run_jit, JitInput, LiveJit, started_live_jit, entry_called}
@@ -191,23 +191,24 @@ fn written_stamp(stamp: BuildStamp, output: String, cap disk: Files) {
   _ := disk.write(path: stamp.path, text: stamp_text(stamp, written))
 }
 
-/// Runs the program of `packages` as `build_llvm` would build it, but compiled in this process by LLVM's JIT (`run_jit`) with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. Core and std come precompiled (`precompiled_library`) unless `debug` or `checks_invariants` changes their code or `$STRATA_WHOLE_JIT` is set; the program is lowered whole when it does not fit the library's layouts or counts (each such run noted in the file `$STRATA_PRECOMPILED_LOG` names, when set). `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
-pub fn run_llvm_jit(
+/// What a JIT run lowers: a program from its `main`, or the tests of its last package whose names hold `filter` (`lower_tests`; with `located`, a failure's message names its place).
+pub type JitEntry =
+  | ProgramMain
+  | Tests { pub filter: String, pub integration_: Bool, pub located: Bool }
+
+/// A program lowered and planned for the JIT: `library` the object of the precompiled library it calls, "" when it was lowered whole; `tests` the tests of a `Tests` entry, in the order of their positions.
+type JitProgram = { plan: BuildPlan, library: String, tests: []LoweredTest }
+
+/// The program `entry` names of `packages`, lowered for the JIT: against the precompiled library (`precompiled_library`) unless `whole`, `$STRATA_WHOLE_JIT` is set or it does not fit the library's layouts or counts (each such run noted in the file `$STRATA_PRECOMPILED_LOG` names, when set), else whole; counted and planned as `parts` modules.
+fn jit_program(
   packages: []Package,
-  runtime_path, output: String,
   left_out: Set[String],
-  arguments: []String,
-  task_stack: Int = 0,
-  checks_invariants: Bool = false,
-  checks_mir: Bool = false,
-  libraries: []String = [],
-  debug: Bool = false,
+  entry: JitEntry,
+  whole, checks_invariants, checks_mir, debug: Bool,
   cap disk: Files,
   cap process: Process,
-) -> Int ! []Report {
-  library: PrecompiledLibrary? = if debug
-    || checks_invariants
-    || (process.variable("STRATA_WHOLE_JIT") or "") != "" {
+) -> JitProgram ! []Report {
+  library: PrecompiledLibrary? = if whole || (process.variable("STRATA_WHOLE_JIT") or "") != "" {
     None
   } else {
     match precompiled_library(packages, left_out, cap disk, cap process) {
@@ -218,19 +219,19 @@ pub fn run_llvm_jit(
       },
     }
   }
-  against: (Program, Dict[String, LibraryRoutine], String)? = match library {
-    Some(found) => match lower_program(
+  against: (Program, []LoweredTest, Dict[String, LibraryRoutine], String)? = match library {
+    Some(found) => match lowered_entry(
       packages,
       left_out,
+      entry,
       checks_invariants,
-      release: false,
       debug,
       library: found.facts,
     ) {
-      Ok(own) => {
+      Ok((own, tests)) => {
         lowered := with_library_layouts(program: own, library: found.facts)
         match library_misuse(lowered, library: found.facts.routines) {
-          None => (lowered, found.facts.routines, found.object),
+          None => (lowered, tests, found.facts.routines, found.object),
           Some(reason) => {
             noted_whole(reason, cap disk, cap process)
             None
@@ -247,10 +248,17 @@ pub fn run_llvm_jit(
     },
     None => None,
   }
-  (lowered, library_routines, library_path) := match against {
+  (lowered, tests, library_routines, library_path) := match against {
     Some(found) => found,
-    None => match lower_program(packages, left_out, checks_invariants, release: false, debug) {
-      Ok(found) => (found, Dict {}, ""),
+    None => match lowered_entry(
+      packages,
+      left_out,
+      entry,
+      checks_invariants,
+      debug,
+      library: None,
+    ) {
+      Ok((found, tests)) => (found, tests, Dict {}, ""),
       Err(problems) => return reports_of(problems),
     },
   }
@@ -278,6 +286,49 @@ pub fn run_llvm_jit(
     parts,
     shares_instances: library_path != "",
   )
+  JitProgram { plan, library: library_path, tests }
+}
+
+/// The program `entry` names, lowered (`lower_program` or `lower_tests`), against `library` when given; with its tests for `Tests`.
+fn lowered_entry(
+  packages: []Package,
+  left_out: Set[String],
+  entry: JitEntry,
+  checks_invariants, debug: Bool,
+  library: LibraryFacts?,
+) -> (Program, []LoweredTest) ! []Problem {
+  match entry {
+    ProgramMain => match lower_program(
+      packages,
+      left_out,
+      checks_invariants,
+      release: false,
+      debug,
+      library,
+    ) {
+      Ok(lowered) => Ok((lowered, [])),
+      Err(problems) => problems,
+    },
+    Tests { filter, integration_, located } => match lower_tests(
+      packages,
+      filter,
+      integration_,
+      located,
+      library,
+    ) {
+      Ok(lowered) => (lowered.program, lowered.tests),
+      Err(problems) => problems,
+    },
+  }
+}
+
+/// The objects every JIT run of a program adds after its own code: the precompiled library's when `library` names one, then the runtime's (`runtime_object`, compiled to `output`'s place when not cached).
+fn jit_objects(
+  library, runtime_path, output: String,
+  task_stack: Int,
+  cap disk: Files,
+  cap process: Process,
+) -> []String ! []Report {
   runtime := match runtime_object(
     runtime_path,
     output,
@@ -290,25 +341,193 @@ pub fn run_llvm_jit(
     Ok(made) => made,
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
+  if library == "" {
+    Ok([runtime])
+  } else {
+    Ok([library, runtime])
+  }
+}
+
+/// Runs the program of `packages` as `build_llvm` would build it, but compiled as the JIT compiles code into the object `output.jit.o` and linked and run in this process by LLVM's JIT (`run_jit`), which names its routines in a trace, with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. Core and std come precompiled (`jit_program`) unless `debug` or `checks_invariants` changes their code. `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
+pub fn run_llvm_jit(
+  packages: []Package,
+  runtime_path, output: String,
+  left_out: Set[String],
+  arguments: []String,
+  task_stack: Int = 0,
+  checks_invariants: Bool = false,
+  checks_mir: Bool = false,
+  libraries: []String = [],
+  debug: Bool = false,
+  cap disk: Files,
+  cap process: Process,
+) -> Int ! []Report {
+  planned := jit_program(
+    packages,
+    left_out,
+    entry: ProgramMain,
+    whole: debug || checks_invariants,
+    checks_invariants,
+    checks_mir,
+    debug,
+    cap disk,
+    cap process,
+  )!
+  objects := jit_objects(
+    library: planned.library,
+    runtime_path,
+    output,
+    task_stack,
+    cap disk,
+    cap process,
+  )!
   archive := match clang_runtime_archive(cap disk, cap process) {
     Ok(found) => found,
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
-  input := JitInput {
-    parts: [module_plan(plan, position) for position in 0..plan.parts.max(1)],
-    objects: if library_path == "" {
-      [runtime]
-    } else {
-      [library_path, runtime]
-    },
-    support_archive: archive,
-    libraries,
+  own := output + ".jit.o"
+  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process)
+  if unbuilt != "" {
+    return Err([Unplaced { message: unbuilt }])
   }
+  input := JitInput { parts: [], own: [own], objects, support_archive: archive, libraries }
   match run_jit(input, arguments) {
     Ok(code) => code,
     Err(problem) => Err([Unplaced { message: problem }]),
   }
 }
+
+/// A program of tests compiled once, for the JIT to link and run in a process of its own for each test (`run_compiled_test`): its objects, the support archive and dynamic libraries `JitInput` takes, and the tests in the order of their positions.
+pub type CompiledTests = {
+  /// The object of the tests' own code, its routines named in a trace.
+  pub own:             []String,
+  pub objects:         []String,
+  pub support_archive: String,
+  pub libraries:       []String,
+  pub tests:           []LoweredTest,
+}
+
+/// The tests of the last package of `packages` whose names hold `filter` (the integration tests among them with `integration_`), lowered for the JIT against the precompiled library when they fit it (`jit_program`, whole with `located`) and compiled as the JIT compiles code into the object `output.o`. Nothing is linked: no executable holds them. `task_stack` and `libraries` as `build_llvm` takes them.
+pub fn build_tests_jit(
+  packages: []Package,
+  filter: String,
+  integration_: Bool,
+  runtime_path, output: String,
+  located: Bool = false,
+  checks_mir: Bool = false,
+  task_stack: Int = 0,
+  libraries: []String = [],
+  cap disk: Files,
+  cap process: Process,
+) -> CompiledTests ! []Report {
+  planned := jit_program(
+    packages,
+    left_out:          Set {},
+    entry:             Tests { filter, integration_, located },
+    whole:             located,
+    checks_invariants: false,
+    checks_mir,
+    debug: false,
+    cap disk,
+    cap process,
+  )!
+  own := output + ".o"
+  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process)
+  if unbuilt != "" {
+    return Err([Unplaced { message: unbuilt }])
+  }
+  objects := jit_objects(
+    library: planned.library,
+    runtime_path,
+    output,
+    task_stack,
+    cap disk,
+    cap process,
+  )!
+  archive := match clang_runtime_archive(cap disk, cap process) {
+    Ok(found) => found,
+    Err(problem) => return Err([Unplaced { message: problem }]),
+  }
+  CompiledTests { own: [own], objects, support_archive: archive, libraries, tests: planned.tests }
+}
+
+/// Runs the test at `position` of `compiled` in this process, linked by LLVM's JIT: its exit code when its program returns, or why it could not run. A test that exits or fails ends this process.
+pub fn run_compiled_test(compiled: CompiledTests, position: usize) -> Int ! String {
+  run_jit(
+    input:     JitInput {
+      parts: [],
+      own: compiled.own,
+      objects: compiled.objects,
+      support_archive: compiled.support_archive,
+      libraries: compiled.libraries,
+    },
+    arguments: ["test", position.text()],
+  )
+}
+
+/// The path of this `strata` program, for running it again: as it was started when that names a folder, else found on `$PATH`, else its bare name.
+pub fn strata_program(cap disk: Files, cap process: Process) -> String {
+  started := process.program()
+  if started.contains("/") {
+    return started
+  }
+  for folder in (process.variable("PATH") or "").split(":") {
+    if folder != "" && disk.exists(folder + "/" + started) {
+      return folder + "/" + started
+    }
+  }
+  started
+}
+
+/// The lines of a file naming the objects, support archive and libraries of `compiled` for a process that runs one of its tests (`compiled_tests_of` reads them); its tests are not among them.
+pub fn compiled_tests_text(compiled: CompiledTests) -> String {
+  mut lines := ["archive " + compiled.support_archive]
+  for object in compiled.own {
+    mut lines.push("own " + object)
+  }
+  for object in compiled.objects {
+    mut lines.push("object " + object)
+  }
+  for library in compiled.libraries {
+    mut lines.push("library " + library)
+  }
+  join(parts: lines, separator: "\n") + "\n"
+}
+
+/// The compiled tests `compiled_tests_text` wrote, without their tests.
+pub fn compiled_tests_of(_text: String) -> CompiledTests {
+  mut own: []String = []
+  mut objects: []String = []
+  mut libraries: []String = []
+  mut archive := ""
+  for line in _text.split("\n") {
+    if line.starts_with("archive ") {
+      archive = line.slice(from: 8, to: line.byte_len())
+    } else if line.starts_with("own ") {
+      mut own.push(line.slice(from: 4, to: line.byte_len()))
+    } else if line.starts_with("object ") {
+      mut objects.push(line.slice(from: 7, to: line.byte_len()))
+    } else if line.starts_with("library ") {
+      mut libraries.push(line.slice(from: 8, to: line.byte_len()))
+    }
+  }
+  CompiledTests { own, objects, support_archive: archive, libraries, tests: [] }
+}
+
+/// What a test's process reads is what the tests' were: the text of compiled tests whose paths hold no line break gives them back, their tests left out.
+law compiled_tests_round_trip(own, objects: []String, archive: String, libraries: []String)
+  holds (own + objects + libraries + [archive]).any(path -> path.contains("\n"))
+    || {
+      read := compiled_tests_of(
+        compiled_tests_text(
+          compiled: CompiledTests { own, objects, support_archive: archive, libraries, tests: [] },
+        ),
+      )
+      read.own == own
+        && read.objects == objects
+        && read.support_archive == archive
+        && read.libraries == libraries
+    }
 
 /// Lowering's problems as messages.
 fn reports_of(problems: []Problem) -> []Report {
@@ -424,44 +643,6 @@ fn made_library(
     }
   }
   ()
-}
-
-/// Builds the tests of the last package whose names hold `filter` as the executable `output`: run with a test's position, it runs that test. The integration tests are among them with `integration_`. `task_stack` and `libraries` as `build_llvm` takes them. Gives the tests, in the order of their positions.
-pub fn build_tests_llvm(
-  packages: []Package,
-  filter: String,
-  integration_: Bool,
-  runtime_path, output: String,
-  located: Bool = false,
-  checks_mir: Bool = false,
-  task_stack: Int = 0,
-  libraries: []String = [],
-  cap disk: Files,
-  cap process: Process,
-) -> []LoweredTest ! []Report {
-  lowered := match lower_tests(packages, filter, integration_, located) {
-    Ok(found) => found,
-    Err(problems) => {
-      mut messages: []Report = []
-      for problem in problems {
-        mut messages.push(without_place(problem))
-      }
-      return messages
-    },
-  }
-  match write_and_link(
-    lowered: lowered.program,
-    runtime_path,
-    output,
-    task_stack,
-    checks_mir,
-    libraries,
-    cap disk,
-    cap process,
-  ) {
-    Ok(_) => lowered.tests,
-    Err(messages) => messages,
-  }
 }
 
 /// A lowered program built as one LLVM module a carrier, compiled at the same time and linked as `output` (with `release`, one module, linked whole, its alike routines, shared bodies and panic blocks merged); with `checks_mir`, checked well formed first; with `optimizes_code`, its code generated at `-O1`, else that of `hot_functions` alone; with `emits_llvm`, the modules also written as `output.ll`. Gives the finished program.

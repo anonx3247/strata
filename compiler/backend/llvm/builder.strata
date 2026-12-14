@@ -159,7 +159,7 @@ use backend.llvm.llvm_c.{
   LlvmAttribute,
   ExternalLinkage,
   AvailableExternallyLinkage,
-  LinkOnceOdrLinkage,
+  WeakOdrLinkage,
   PrivateLinkage,
   integer_type,
   float_type,
@@ -271,7 +271,7 @@ pub type BuildPlan = {
   /// The last part holds the routines of core's page allocator alone, compiled with LLVM's code generation optimizing.
   pub allocator_last: Bool,
   identity:           Int,
-  /// Whether the routines another program built against the same library may define too (`shared_between_programs`) are `linkonce_odr`.
+  /// Whether the routines another program built against the same library may define too (`shared_between_programs`) are `weak_odr`.
   shares_instances: Bool = false,
 }
 
@@ -774,7 +774,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
         if index >= part.defined_count {
           set_linkage(global: made, linkage: AvailableExternallyLinkage)
         } else if part.shares_instances && shared_between_programs(name: function.name) {
-          set_linkage(global: made, linkage: LinkOnceOdrLinkage)
+          set_linkage(global: made, linkage: WeakOdrLinkage)
         }
         body(
           types,
