@@ -116,10 +116,11 @@ fn apart_problem(position: usize) -> Problem {
 
 /// The offset of the line break that ends the line at `from`, or the end of
 /// the text.
-fn line_end(text: String, from: usize) -> usize {
+fn line_end(text: String, from: usize) -> usize
+  requires from <= text.byte_len() {
   count := text.byte_len()
   mut at := from
-  while at + 8 <= count && !holds_line_break(word: text.word_at(at))
+  while 8 <= count - at && !holds_line_break(word: text.word_at(at))
     invariant at <= count {
     at += 8
   }
@@ -170,7 +171,8 @@ fn next_line(text: String, end: usize) -> usize {
 
 /// Whether `word` is written at `at`.
 fn begins_with(text: String, at: usize, word: String) -> Bool {
-  at + word.byte_len() <= text.byte_len()
+  at <= text.byte_len()
+    && word.byte_len() <= text.byte_len() - at
     && text.slice(from: at, to: at + word.byte_len()) == word
 }
 

@@ -63,7 +63,12 @@ fn queued_fold[C, T, R, A](
   } else {
     length
   }
-  runs := (count + step - 1) / step
+  runs: usize = count / step
+    + if count % step == 0 {
+      0
+    } else {
+      1
+    }
   tasks := if runs < workers {
     runs
   } else {
@@ -183,12 +188,8 @@ fn ran[C, T, R](
   finished: Sender[usize],
   run, step: usize,
 ) -> []R {
-  from := run * step
-  to := if from + step < items.len() {
-    from + step
-  } else {
-    items.len()
-  }
+  from := run.saturating_mul(step)
+  to := from.saturating_add(step).min(items.len())
   results := run_of(context, items, from, to, work)
   _ := finished.send(run)
   results

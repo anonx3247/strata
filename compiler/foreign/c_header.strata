@@ -1465,7 +1465,8 @@ fn function_of(words: []CToken, doc: String) -> CDeclaration? {
 
 /// Whether the last word of a parameter is its type, not its name: `size_t` alone.
 fn is_known_type(part: []CToken, last: String) -> Bool {
-  part.len() == 1 || part.get(part.len() - 2) == Some(CWord("struct"))
+  part.len() == 1
+    || part.len() >= 2 && part.get(part.len() - 2) == Some(CWord("struct"))
 }
 
 /// The offset of the `)` that closes the `(` at `opening`.
