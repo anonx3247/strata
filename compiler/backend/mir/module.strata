@@ -1,13 +1,62 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
-/// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), several words held together (a record held in place: the words one after another in memory), a truth bit, or nothing.
+/// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), several words held together (a record held in place: the words one after another in memory), a truth bit, SIMD lanes, or nothing.
 pub type ValueType =
   | Word
   | Wide
   /// `words` words, at least 2. A counted aggregate's kind names the counted words it holds in the program's `aggregate_parts`.
   | Aggregate { pub words: usize }
   | Bit
+  /// `lanes` lanes of `lane` (SPEC.md 12.13), LLVM's `<lanes x lane>`: never counted.
+  | Vector { pub lane: Lane, pub lanes: usize }
   | Nothing
+
+/// What one lane of a vector holds: a machine integer of `width` bits (8, 16, 32 or 64), signed or not; a float of `width` bits (32 or 64); or a truth bit, a mask's lane.
+pub type Lane =
+  | IntegerLane { pub width: usize, pub signed: Bool }
+  | FloatLane { pub width: usize }
+  | MaskLane
+
+/// What an `OnVectors` instruction does, lane by lane unless it says otherwise. Integer lanes wrap; signedness and floats come from the lanes' type.
+pub type VectorOperator =
+  /// One word in every lane (a float lane's word holds a double): the instruction's vector type.
+  | Splat
+  /// Lane `i` holds `i`.
+  | LaneNumbers
+  | VectorAdd
+  | VectorSubtract
+  | VectorMultiply
+  | VectorDivide
+  | VectorMinimum
+  | VectorMaximum
+  | VectorAndBits
+  | VectorOrBits
+  | VectorXorBits
+  /// Whether the exact sum (difference, product) of two integer lanes is outside their type: a mask.
+  | VectorOverflows(OverflowOperator)
+  /// A mask of `left == right`.
+  | VectorEqual
+  | VectorNotEqual
+  | VectorLess
+  | VectorAtMost
+  | SquareRoot
+  | Absolute
+  /// A mask of the float lanes that are finite.
+  | Finite
+  /// Across lanes, a word: the sum of the lanes (wrapping), their least, their greatest, whether every mask lane is on, whether one is.
+  | SumOf
+  | MinimumOf
+  | MaximumOf
+  | AllOf
+  | AnyOf
+  /// `mask`, `then`, `otherwise`: each lane from `then` where the mask is on, else from `otherwise`.
+  | LaneSelect
+  /// `vector`, `lane` (a word below the lane count): that lane as a word.
+  | LaneOf
+  /// `address`, `mask`: the lanes at the byte address `address`, those the mask turns off read as 0 and not touched.
+  | MaskedLoad
+  /// `address`, `mask`, `value`: writes the lanes the mask turns on at `address`.
+  | MaskedStore
 
 /// The index of a value in its function: the parameters first, then the values its instructions define, each once.
 pub distinct type ValueIndex = usize
@@ -184,6 +233,8 @@ pub type Operation =
   | FloatFunction { pub value: ValueIndex, pub function: String }
   /// A bit as the word 1 or 0.
   | BitWord(ValueIndex)
+  /// An operation on vectors (`VectorOperator`), of `operands` in the order it names.
+  | OnVectors { pub operator: VectorOperator, pub operands: []ValueIndex }
   /// The value at `address` plus `offset` units of `width`, of the type the instruction gives: a word, or a wide integer in two words.
   | Load {
     pub address: ValueIndex,
@@ -499,9 +550,9 @@ fn is_integer_type(_type: ValueType) -> Bool {
   _type == Word || _type == Wide
 }
 
-/// Whether a value of a type is held in memory, in slots and passed to calls: an integer or an aggregate.
+/// Whether a value of a type is held in memory, in slots and passed to calls: an integer, an aggregate or a vector.
 pub fn is_held_type(_type: ValueType) -> Bool {
-  is_integer_type(_type) || is_aggregate(_type)
+  is_integer_type(_type) || is_aggregate(_type) || is_vector(_type)
 }
 
 /// Whether a type is an aggregate's.
@@ -512,12 +563,22 @@ pub fn is_aggregate(_type: ValueType) -> Bool {
   }
 }
 
-/// How many words a value of a type takes in memory: two for a wide integer, an aggregate's words, one for any other.
+/// How many words a value of a type takes in memory: two for a wide integer, an aggregate's words, a vector's lanes rounded up to words, one for any other.
 pub fn words_held(_type: ValueType) -> usize {
   match _type {
     Wide => 2,
     Aggregate { words } => words,
+    Vector { lane, lanes } => (lanes * lane_bits(lane) + 63) / 64,
     _ => 1,
+  }
+}
+
+/// The bits one lane takes in memory: a mask's lane one byte.
+pub fn lane_bits(lane: Lane) -> usize {
+  match lane {
+    IntegerLane { width, .. } => width,
+    FloatLane { width } => width,
+    MaskLane => 8,
   }
 }
 
@@ -604,6 +665,15 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: Word),
     BitWord(bit) => instruction.gives == Word
       && usable(function, defined, index: bit, wanted: Bit),
+    OnVectors { operator, operands } => vector_operation_fits(
+      operator,
+      operand_types: [type_of_value(
+        function,
+        defined,
+        index: operand,
+      ) for operand in operands],
+      gives: instruction.gives,
+    ),
     Load { address, width, .. } => (is_integer_type(instruction.gives)
       || is_aggregate(instruction.gives) && width == Whole)
       && usable(function, defined, index: address, wanted: Word),
@@ -682,6 +752,105 @@ fn instruction_fits(
     DropBy { value, release } => instruction.gives == Nothing
       && usable(function, defined, index: value, wanted: Word)
       && usable(function, defined, index: release, wanted: Word),
+  }
+}
+
+/// The mask of as many lanes as a vector type has; `Nothing` for another type.
+pub fn mask_like(_type: ValueType) -> ValueType {
+  match _type {
+    Vector { lanes, .. } => Vector { lane: MaskLane, lanes },
+    _ => Nothing,
+  }
+}
+
+/// Whether a type is a vector's, of any lanes.
+pub fn is_vector(_type: ValueType) -> Bool {
+  _type is Vector { .. }
+}
+
+/// Whether a type is a vector of numbers: integer or float lanes, not a mask.
+fn is_number_vector(_type: ValueType) -> Bool {
+  match _type {
+    Vector { lane, .. } => lane != MaskLane,
+    _ => false,
+  }
+}
+
+/// Whether a type is a vector of integer lanes.
+fn is_integer_vector(_type: ValueType) -> Bool {
+  match _type {
+    Vector { lane: IntegerLane { .. }, .. } => true,
+    _ => false,
+  }
+}
+
+/// Whether a type is a vector of float lanes.
+fn is_float_vector(_type: ValueType) -> Bool {
+  match _type {
+    Vector { lane: FloatLane { .. }, .. } => true,
+    _ => false,
+  }
+}
+
+/// Whether an `OnVectors` of `operator` takes operands of `operand_types` and gives `gives` (`VectorOperator` names each one's operands).
+pub fn vector_operation_fits(
+  operator: VectorOperator,
+  operand_types: []ValueType,
+  gives: ValueType,
+) -> Bool {
+  first := operand_types.get(0) or Nothing
+  second := operand_types.get(1) or Nothing
+  third := operand_types.get(2) or Nothing
+  count := operand_types.len()
+  match operator {
+    Splat => is_vector(gives) && count == 1 && first == Word,
+    LaneNumbers => is_integer_vector(gives) && count == 0,
+    VectorAdd | VectorSubtract | VectorMultiply | VectorDivide | VectorMinimum | VectorMaximum => is_number_vector(
+      gives,
+    )
+      && count == 2
+      && first == gives
+      && second == gives,
+    VectorAndBits | VectorOrBits | VectorXorBits => (is_integer_vector(gives)
+      || mask_like(gives) == gives)
+      && count == 2
+      && first == gives
+      && second == gives,
+    VectorOverflows(_) => is_integer_vector(first)
+      && count == 2
+      && second == first
+      && gives == mask_like(first),
+    VectorEqual | VectorNotEqual | VectorLess | VectorAtMost => is_number_vector(
+      first,
+    )
+      && count == 2
+      && second == first
+      && gives == mask_like(first),
+    SquareRoot => is_float_vector(gives) && count == 1 && first == gives,
+    Absolute => is_number_vector(gives) && count == 1 && first == gives,
+    Finite => is_float_vector(first) && count == 1 && gives == mask_like(first),
+    SumOf | MinimumOf | MaximumOf => is_number_vector(first)
+      && count == 1
+      && gives == Word,
+    AllOf | AnyOf => is_vector(first)
+      && mask_like(first) == first
+      && count == 1
+      && gives == Word,
+    LaneSelect => is_vector(gives)
+      && count == 3
+      && first == mask_like(gives)
+      && second == gives
+      && third == gives,
+    LaneOf => is_vector(first) && count == 2 && second == Word && gives == Word,
+    MaskedLoad => is_number_vector(gives)
+      && count == 2
+      && first == Word
+      && second == mask_like(gives),
+    MaskedStore => gives == Nothing
+      && count == 3
+      && first == Word
+      && is_number_vector(third)
+      && second == mask_like(third),
   }
 }
 
@@ -1086,6 +1255,7 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
     FloatRounded { value, .. } => [value],
     FloatFunction { value, .. } => [value],
     BitWord(bit) => [bit],
+    OnVectors { operands, .. } => operands,
     Load { address, .. } => [address],
     Store { address, value, .. } => [address, value],
     Replace { address, value, .. } => [address, value],
@@ -1123,6 +1293,7 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
     FloatRounded { value: read, .. } => read == value,
     FloatFunction { value: read, .. } => read == value,
     BitWord(bit) => bit == value,
+    OnVectors { operands, .. } => operands.contains(value),
     Load { address, .. } => address == value,
     Store { address, value: read, .. } => address == value || read == value,
     Replace { address, value: read, .. } => address == value || read == value,

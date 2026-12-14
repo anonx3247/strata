@@ -1,0 +1,6 @@
+lanes of s32: 4, of u8: 16, of f64: 2
+sum 36, min 3, max 4
+sqrt 1.4142135, abs 1, div 8
+less all true, equal any false, select 16
+raised 100 109 total 1045
+dot 32.0

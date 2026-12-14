@@ -25,6 +25,10 @@ use backend.mir.{
   Wide,
   Aggregate,
   Bit,
+  Vector,
+  IntegerLane,
+  FloatLane,
+  MaskLane,
   Nothing,
   TextAddress,
   IntegerAddress,
@@ -41,6 +45,15 @@ fn type_text(_type: ValueType) -> String {
     Wide => "i128",
     Aggregate { words } => f"[{words} x i64]",
     Bit => "i1",
+    Vector { lane, lanes } => match lane {
+      IntegerLane { width, .. } => f"<{lanes} x i{width}>",
+      FloatLane { width } => if width == 32 {
+        f"<{lanes} x float>"
+      } else {
+        f"<{lanes} x double>"
+      },
+      MaskLane => f"<{lanes} x i1>",
+    },
     Nothing => "void",
   }
 }

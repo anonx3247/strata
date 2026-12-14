@@ -40,6 +40,12 @@ use backend.mir.{
   FloatRounded,
   FloatFunction,
   BitWord,
+  OnVectors,
+  Vector,
+  Lane,
+  IntegerLane,
+  FloatLane,
+  MaskLane,
   Load,
   Store,
   Replace,
@@ -73,7 +79,21 @@ pub fn type_text(_type: ValueType) -> String {
     Wide => "Wide",
     Aggregate { words } => f"Aggregate {words}",
     Bit => "Bit",
+    Vector { lane, lanes } => f"Vector {lanes} x {lane_text(lane)}",
     Nothing => "Nothing",
+  }
+}
+
+/// A lane's type as `i32`, `u8`, `f32` or `mask`.
+pub fn lane_text(lane: Lane) -> String {
+  match lane {
+    IntegerLane { width, signed } => if signed {
+      f"i{width}"
+    } else {
+      f"u{width}"
+    },
+    FloatLane { width } => f"f{width}",
+    MaskLane => "mask",
   }
 }
 
@@ -111,6 +131,7 @@ pub fn operation_text(_operation: Operation) -> String {
     FloatRounded { value, format } => f"FloatRounded {format} v{value.value}",
     FloatFunction { value, function } => f"FloatFunction {function} v{value.value}",
     BitWord(bit) => f"BitWord v{bit.value}",
+    OnVectors { operator, operands } => f"OnVectors {operator.debug()} [{values_text(operands)}]",
     Load { address, offset, width } => f"Load{width_text(width)} v{address.value} + {offset}",
     Store { address, offset, value, width } => f"Store{width_text(width)} v{address.value} + {offset} <- v{value.value}",
     Replace { address, offset, value } => f"Replace v{address.value} + {offset} <- v{value.value}",

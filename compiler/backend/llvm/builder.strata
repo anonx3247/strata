@@ -30,6 +30,42 @@ use backend.mir.{
   Truncate,
   slot_type,
   Bit,
+  Vector,
+  Lane,
+  IntegerLane,
+  FloatLane,
+  MaskLane,
+  VectorOperator,
+  OnVectors,
+  Splat,
+  LaneNumbers,
+  VectorAdd,
+  VectorSubtract,
+  VectorMultiply,
+  VectorDivide,
+  VectorMinimum,
+  VectorMaximum,
+  VectorAndBits,
+  VectorOrBits,
+  VectorXorBits,
+  VectorOverflows,
+  VectorEqual,
+  VectorNotEqual,
+  VectorLess,
+  VectorAtMost,
+  SquareRoot,
+  Absolute,
+  Finite,
+  SumOf,
+  MinimumOf,
+  MaximumOf,
+  AllOf,
+  AnyOf,
+  LaneSelect,
+  LaneOf,
+  MaskedLoad,
+  MaskedStore,
+  is_vector,
   Nothing,
   WrappingAdd,
   WrappingSubtract,
@@ -158,6 +194,11 @@ use backend.llvm.llvm_c.{
   cast,
   insert_value,
   extract_value,
+  vector_type,
+  extract_element,
+  insert_element,
+  select_value,
+  struct_type,
   load,
   store,
   element_address,
@@ -199,6 +240,8 @@ use backend.llvm.llvm_c.{
   LLVMINTULE,
   LLVMREALOLT,
   LLVMREALOLE,
+  LLVMREALOEQ,
+  LLVMREALUNE,
 }
 use backend.llvm.in_process.{
   CodeGeneration,
@@ -610,7 +653,39 @@ fn value_type(types: Types, held: ValueType) -> LlvmType {
     Wide => types.wide,
     Aggregate { words } => array_type(element: types.word, count: Int(words)),
     Bit => types.bit,
+    Vector { lane, lanes } => vector_type(
+      element: lane_type(types, lane),
+      count: Int(lanes),
+    ),
     Nothing => types.void,
+  }
+}
+
+/// The LLVM type of one lane.
+fn lane_type(types: Types, lane: Lane) -> LlvmType {
+  match lane {
+    IntegerLane { width, .. } => integer_type(
+      context: types.context,
+      width: Int(width),
+    ),
+    FloatLane { width } => if width == 32 {
+      types.float
+    } else {
+      types.double
+    },
+    MaskLane => types.bit,
+  }
+}
+
+/// The suffix LLVM's intrinsics name a vector type by: `v4i32`, `v2f64`, `v16i1`.
+fn vector_suffix(_type: ValueType) -> String {
+  match _type {
+    Vector { lane, lanes } => match lane {
+      IntegerLane { width, .. } => f"v{lanes}i{width}",
+      FloatLane { width } => f"v{lanes}f{width}",
+      MaskLane => f"v{lanes}i1",
+    },
+    _ => "",
   }
 }
 
@@ -928,7 +1003,8 @@ fn body(
     place := stack_slot(
       builder,
       type_: held,
-      alignment: if slot_type(routine: function, slot: slot) == Wide {
+      alignment: if slot_type(routine: function, slot: slot) == Wide
+        || is_vector(slot_type(routine: function, slot: slot)) {
         16
       } else {
         8
@@ -953,15 +1029,26 @@ fn body(
     }
   }
   mut wide: Set[usize] = Set {}
+  mut vectors: Dict[usize, ValueType] = Dict {}
   for at in 0..function.parameters.len() {
-    if function.parameters.get(at) == Some(Wide) {
+    taken := function.parameters.get(at) or Nothing
+    if taken == Wide {
       mut wide.insert(at)
+    }
+    if is_vector(taken) {
+      mut vectors.insert(key: at, value: taken)
     }
   }
   for block in function.blocks {
     for instruction in block.instructions {
       if instruction.gives == Wide {
         mut wide.insert(instruction.defines.value)
+      }
+      if is_vector(instruction.gives) {
+        mut vectors.insert(
+          key: instruction.defines.value,
+          value: instruction.gives,
+        )
       }
     }
   }
@@ -975,6 +1062,7 @@ fn body(
     integer_numbers,
     slots,
     wide,
+    vectors,
   }
   for at in block_order(function) {
     match (function.blocks.get(at), blocks.get(at)) {
@@ -1103,6 +1191,8 @@ type Place = {
   slots: []LlvmValue,
   /// The values of the function that are `i128`s.
   wide: Set[usize],
+  /// The type of each value of the function that is a vector.
+  vectors: Dict[usize, ValueType],
 }
 
 /// The value `index` of a function, built already (`block_order`); poison in a block no path reaches that uses a value built after it.
@@ -1277,6 +1367,498 @@ fn memory_place(
     pointer: as_pointer(place, value: address),
     index: word_constant(place, value: offset),
   )
+}
+
+/// A call of LLVM's intrinsic `name` of `arguments`, giving `result`.
+fn intrinsic(
+  place: Place,
+  name: String,
+  result: LlvmType,
+  arguments: []LlvmValue,
+) -> LlvmValue {
+  type_ := function_type(
+    result,
+    parameters: [type_of(value: argument) for argument in arguments],
+  )
+  function := function_named(module: place.module, name, type_)
+  call(builder: place.builder, type_, function, arguments)
+}
+
+/// The vector of `lanes` lanes, each `value`.
+fn splat_of(
+  place: Place,
+  given: LlvmType,
+  value: LlvmValue,
+  lanes: usize,
+) -> LlvmValue {
+  mut made := poison(given)
+  for at in 0..lanes {
+    made = insert_element(
+      builder: place.builder,
+      vector: made,
+      element: value,
+      index: word_constant(place, value: Int(at)),
+    )
+  }
+  made
+}
+
+/// The word `word` as a value of one lane: an integer cut to its bits, a double (narrowed for a 32-bit float), a truth bit.
+fn lane_of_word(place: Place, lane: Lane, word: LlvmValue) -> LlvmValue {
+  match lane {
+    IntegerLane { width, .. } => if width == 64 {
+      word
+    } else {
+      cast(
+        builder: place.builder,
+        opcode: number(LLVMTRUNC),
+        value: word,
+        target: lane_type(types: place.types, lane),
+      )
+    },
+    FloatLane { width } => if width == 64 {
+      as_double(place, value: word)
+    } else {
+      cast(
+        builder: place.builder,
+        opcode: number(LLVMFPTRUNC),
+        value: as_double(place, value: word),
+        target: place.types.float,
+      )
+    },
+    MaskLane => cast(
+      builder: place.builder,
+      opcode: number(LLVMTRUNC),
+      value: word,
+      target: place.types.bit,
+    ),
+  }
+}
+
+/// A value of one lane as a word: an integer extended by its sign or by zeros, a float as the double it is, a truth bit as 1 or 0.
+fn word_of_lane(place: Place, lane: Lane, value: LlvmValue) -> LlvmValue {
+  match lane {
+    IntegerLane { width, signed } => if width == 64 {
+      value
+    } else {
+      cast(
+        builder: place.builder,
+        opcode: number(if signed {
+          LLVMSEXT
+        } else {
+          LLVMZEXT
+        }),
+        value,
+        target: place.types.word,
+      )
+    },
+    FloatLane { width } => as_word(
+      place,
+      value: if width == 64 {
+        value
+      } else {
+        cast(
+          builder: place.builder,
+          opcode: number(LLVMFPEXT),
+          value,
+          target: place.types.double,
+        )
+      },
+    ),
+    MaskLane => cast(
+      builder: place.builder,
+      opcode: number(LLVMZEXT),
+      value,
+      target: place.types.word,
+    ),
+  }
+}
+
+/// The lane of a vector type; a mask's for another type.
+fn lane_in(_type: ValueType) -> Lane {
+  match _type {
+    Vector { lane, .. } => lane,
+    _ => MaskLane,
+  }
+}
+
+/// The lane count of a vector type; 1 for another type.
+fn lanes_in(_type: ValueType) -> usize {
+  match _type {
+    Vector { lanes, .. } => lanes,
+    _ => 1,
+  }
+}
+
+/// The vector of a float type's lanes each holding `bits` as their bits: infinity's, or `-0.0`'s.
+fn float_bits_vector(
+  place: Place,
+  vector: ValueType,
+  bits32, bits64: Int,
+) -> LlvmValue {
+  lane := lane_in(vector)
+  width := lane_bits_of(lane)
+  integers := Vector {
+    lane: IntegerLane { width, signed: false },
+    lanes: lanes_in(vector),
+  }
+  integer_lane := integer_type(context: place.types.context, width: Int(width))
+  one := constant_integer(
+    integer: integer_lane,
+    value: if width == 32 {
+      bits32
+    } else {
+      bits64
+    },
+  )
+  cast(
+    builder: place.builder,
+    opcode: number(LLVMBITCAST),
+    value: splat_of(
+      place,
+      given: value_type(types: place.types, held: integers),
+      value: one,
+      lanes: lanes_in(vector),
+    ),
+    target: value_type(types: place.types, held: vector),
+  )
+}
+
+/// The bits of a float or integer lane.
+fn lane_bits_of(lane: Lane) -> usize {
+  match lane {
+    IntegerLane { width, .. } => width,
+    FloatLane { width } => width,
+    MaskLane => 1,
+  }
+}
+
+/// The value of an `OnVectors` instruction (`VectorOperator` says what each does) of `operands`, whose types are `types_of`, giving `gives`.
+fn vector_value(
+  place: Place,
+  operator: VectorOperator,
+  operands: []LlvmValue,
+  types_of: []ValueType,
+  gives: ValueType,
+) -> LlvmValue? {
+  builder := place.builder
+  types := place.types
+  given := value_type(types, held: gives)
+  first := operands.get(0) or poison(types.word)
+  second := operands.get(1) or poison(types.word)
+  third := operands.get(2) or poison(types.word)
+  first_type := types_of.get(0) or Nothing
+  floats := lane_in(gives) is FloatLane { .. }
+  signed := match lane_in(gives) {
+    IntegerLane { signed: is_signed, .. } => is_signed,
+    _ => false,
+  }
+  sign := if signed {
+    "s"
+  } else {
+    "u"
+  }
+  operand_floats := lane_in(first_type) is FloatLane { .. }
+  operand_signed := match lane_in(first_type) {
+    IntegerLane { signed: is_signed, .. } => is_signed,
+    _ => false,
+  }
+  operand_sign := if operand_signed {
+    "s"
+  } else {
+    "u"
+  }
+  match operator {
+    Splat => splat_of(
+      place,
+      given,
+      value: lane_of_word(place, lane: lane_in(gives), word: first),
+      lanes: lanes_in(gives),
+    ),
+    LaneNumbers => {
+      mut made := poison(given)
+      for at in 0..lanes_in(gives) {
+        made = insert_element(
+          builder,
+          vector: made,
+          element: constant_integer(
+            integer: lane_type(types, lane: lane_in(gives)),
+            value: Int(at),
+          ),
+          index: word_constant(place, value: Int(at)),
+        )
+      }
+      made
+    },
+    VectorAdd => binary(
+      builder,
+      opcode: number(if floats {
+        LLVMFADD
+      } else {
+        LLVMADD
+      }),
+      left: first,
+      right: second,
+    ),
+    VectorSubtract => binary(
+      builder,
+      opcode: number(if floats {
+        LLVMFSUB
+      } else {
+        LLVMSUB
+      }),
+      left: first,
+      right: second,
+    ),
+    VectorMultiply => binary(
+      builder,
+      opcode: number(if floats {
+        LLVMFMUL
+      } else {
+        LLVMMUL
+      }),
+      left: first,
+      right: second,
+    ),
+    VectorDivide => binary(
+      builder,
+      opcode: number(if floats {
+        LLVMFDIV
+      } else if signed {
+        LLVMSDIV
+      } else {
+        LLVMUDIV
+      }),
+      left: first,
+      right: second,
+    ),
+    VectorMinimum => intrinsic(
+      place,
+      name: if floats {
+        f"llvm.minnum.{vector_suffix(gives)}"
+      } else {
+        f"llvm.{sign}min.{vector_suffix(gives)}"
+      },
+      result: given,
+      arguments: [first, second],
+    ),
+    VectorMaximum => intrinsic(
+      place,
+      name: if floats {
+        f"llvm.maxnum.{vector_suffix(gives)}"
+      } else {
+        f"llvm.{sign}max.{vector_suffix(gives)}"
+      },
+      result: given,
+      arguments: [first, second],
+    ),
+    VectorAndBits => binary(
+      builder,
+      opcode: number(LLVMAND),
+      left: first,
+      right: second,
+    ),
+    VectorOrBits => binary(
+      builder,
+      opcode: number(LLVMOR),
+      left: first,
+      right: second,
+    ),
+    VectorXorBits => binary(
+      builder,
+      opcode: number(LLVMXOR),
+      left: first,
+      right: second,
+    ),
+    VectorOverflows(overflow) => {
+      name := match overflow {
+        AddOverflows => "add",
+        SubtractOverflows => "sub",
+        MultiplyOverflows => "mul",
+      }
+      pair := struct_type(
+        context: types.context,
+        elements: [type_of(value: first), given],
+      )
+      extract_value(
+        builder,
+        aggregate: intrinsic(
+          place,
+          name: f"llvm.{operand_sign}{name}.with.overflow.{vector_suffix(first_type)}",
+          result: pair,
+          arguments: [first, second],
+        ),
+        index: 1,
+      )
+    },
+    VectorEqual | VectorNotEqual | VectorLess | VectorAtMost => if operand_floats {
+      float_compare(
+        builder,
+        predicate: number(match operator {
+          VectorEqual => LLVMREALOEQ,
+          VectorNotEqual => LLVMREALUNE,
+          VectorLess => LLVMREALOLT,
+          _ => LLVMREALOLE,
+        }),
+        left: first,
+        right: second,
+      )
+    } else {
+      integer_compare(
+        builder,
+        predicate: number(match operator {
+          VectorEqual => LLVMINTEQ,
+          VectorNotEqual => LLVMINTNE,
+          VectorLess => if operand_signed {
+            LLVMINTSLT
+          } else {
+            LLVMINTULT
+          },
+          _ => if operand_signed {
+            LLVMINTSLE
+          } else {
+            LLVMINTULE
+          },
+        }),
+        left: first,
+        right: second,
+      )
+    },
+    SquareRoot => intrinsic(
+      place,
+      name: f"llvm.sqrt.{vector_suffix(gives)}",
+      result: given,
+      arguments: [first],
+    ),
+    Absolute => if floats {
+      intrinsic(
+        place,
+        name: f"llvm.fabs.{vector_suffix(gives)}",
+        result: given,
+        arguments: [first],
+      )
+    } else if signed {
+      intrinsic(
+        place,
+        name: f"llvm.abs.{vector_suffix(gives)}",
+        result: given,
+        arguments: [first, constant_integer(integer: types.bit, value: 0)],
+      )
+    } else {
+      first
+    },
+    Finite => float_compare(
+      builder,
+      predicate: number(LLVMREALOLT),
+      left: intrinsic(
+        place,
+        name: f"llvm.fabs.{vector_suffix(first_type)}",
+        result: type_of(value: first),
+        arguments: [first],
+      ),
+      right: float_bits_vector(
+        place,
+        vector: first_type,
+        bits32: 2139095040,
+        bits64: 9218868437227405312,
+      ),
+    ),
+    SumOf => if operand_floats {
+      negative_zero := extract_element(
+        builder,
+        vector: float_bits_vector(
+          place,
+          vector: first_type,
+          bits32: 2147483648,
+          bits64: 9223372036854775808,
+        ),
+        index: word_constant(place, value: 0),
+      )
+      word_of_lane(
+        place,
+        lane: lane_in(first_type),
+        value: intrinsic(
+          place,
+          name: f"llvm.vector.reduce.fadd.{vector_suffix(first_type)}",
+          result: lane_type(types, lane: lane_in(first_type)),
+          arguments: [negative_zero, first],
+        ),
+      )
+    } else {
+      word_of_lane(
+        place,
+        lane: lane_in(first_type),
+        value: intrinsic(
+          place,
+          name: f"llvm.vector.reduce.add.{vector_suffix(first_type)}",
+          result: lane_type(types, lane: lane_in(first_type)),
+          arguments: [first],
+        ),
+      )
+    },
+    MinimumOf | MaximumOf => {
+      which := if operator == MinimumOf {
+        "min"
+      } else {
+        "max"
+      }
+      name := if operand_floats {
+        f"llvm.vector.reduce.f{which}.{vector_suffix(first_type)}"
+      } else {
+        f"llvm.vector.reduce.{operand_sign}{which}.{vector_suffix(first_type)}"
+      }
+      word_of_lane(
+        place,
+        lane: lane_in(first_type),
+        value: intrinsic(
+          place,
+          name,
+          result: lane_type(types, lane: lane_in(first_type)),
+          arguments: [first],
+        ),
+      )
+    },
+    AllOf | AnyOf => word_of_lane(
+      place,
+      lane: MaskLane,
+      value: intrinsic(
+        place,
+        name: if operator == AllOf {
+          f"llvm.vector.reduce.and.{vector_suffix(first_type)}"
+        } else {
+          f"llvm.vector.reduce.or.{vector_suffix(first_type)}"
+        },
+        result: types.bit,
+        arguments: [first],
+      ),
+    ),
+    LaneSelect => select_value(
+      builder,
+      condition: first,
+      then: second,
+      otherwise: third,
+    ),
+    LaneOf => word_of_lane(
+      place,
+      lane: lane_in(first_type),
+      value: extract_element(builder, vector: first, index: second),
+    ),
+    MaskedLoad => intrinsic(
+      place,
+      name: f"llvm.masked.load.{vector_suffix(gives)}.p0",
+      result: given,
+      arguments: [as_pointer(place, value: first), second, zeros(given)],
+    ),
+    MaskedStore => {
+      _ := intrinsic(
+        place,
+        name: f"llvm.masked.store.{vector_suffix(types_of.get(2) or Nothing)}.p0",
+        result: types.void,
+        arguments: [third, as_pointer(place, value: first), second],
+      )
+      return None
+    },
+  }
 }
 
 /// Builds one instruction; the value it defines, if any.
@@ -1467,6 +2049,13 @@ fn instruction_value(
       opcode: number(LLVMZEXT),
       value: operand(place, values, index: bit),
       target: types.word,
+    ),
+    OnVectors { operator, operands } => vector_value(
+      place,
+      operator,
+      operands: [operand(place, values, index: taken) for taken in operands],
+      types_of: [place.vectors.get(taken.value) or Word for taken in operands],
+      gives: instruction.gives,
     ),
     Load { address, offset, width } => {
       at := memory_place(

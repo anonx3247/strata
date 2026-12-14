@@ -232,6 +232,43 @@ use backend.mir.{
   Branch,
   ReturnValue,
   Unreachable,
+  LaneSelect,
+  Vector,
+  Lane,
+  IntegerLane,
+  FloatLane,
+  MaskLane,
+  OnVectors,
+  VectorOperator,
+  Splat,
+  LaneNumbers,
+  VectorAdd,
+  VectorSubtract,
+  VectorMultiply,
+  VectorDivide,
+  VectorMinimum,
+  VectorMaximum,
+  VectorAndBits,
+  VectorOrBits,
+  VectorXorBits,
+  VectorOverflows,
+  VectorEqual,
+  VectorNotEqual,
+  VectorLess,
+  VectorAtMost,
+  SquareRoot,
+  Absolute,
+  Finite,
+  SumOf,
+  MinimumOf,
+  MaximumOf,
+  AllOf,
+  AnyOf,
+  LaneOf,
+  MaskedLoad,
+  MaskedStore,
+  mask_like,
+  Nothing,
 }
 use backend.mir.builder.{
   is_word_constant,
@@ -1221,6 +1258,12 @@ fn machine_type(l: Lowering, type_: Expression?) -> ValueType {
   match type_ {
     Some(given) => {
       plain := without_names(index: l.index, type_: concrete(l, type_: given))
+      match vector_value_type(l, type_: plain) {
+        Some(vector) => {
+          return vector
+        },
+        None => {},
+      }
       words := held_words(l, type_: plain, depth: 0)
       if words >= 2 {
         return Aggregate { words }
@@ -1240,6 +1283,362 @@ fn machine_type(l: Lowering, type_: Expression?) -> ValueType {
     },
     None => Word,
   }
+}
+
+/// The value type of `simd`'s `Vector[S, lanes]` or `Mask[S, lanes]` (SPEC.md 12.13): `lanes` lanes, or with `lanes` left out the target's width, 128 bits over `S`'s (arm64 NEON). None for another type, or for lanes of a type no vector holds.
+fn vector_value_type(l: Lowering, type_: Expression) -> ValueType? {
+  is_mask := is_core(l, type_, name: "core:simd.Mask")
+  if !is_mask && !is_core(l, type_, name: "core:simd.Vector") {
+    return None
+  }
+  arguments := type_arguments(type_)
+  scalar := without_names(
+    index: l.index,
+    type_: concrete(l, type_: arguments.get(0) or Some(unknown_type())),
+  )
+  lane := scalar_lane(l, type_: scalar)?
+  lane_width := match lane {
+    IntegerLane { width, .. } => width,
+    FloatLane { width } => width,
+    MaskLane => 8,
+  }
+  lanes := match arguments.get(1) {
+    Some(given) => match given.form {
+      Integer { value: Small(number) } => match usize(number) {
+        Ok(count) => if count >= 1 && count <= 64 {
+          count
+        } else {
+          return None
+        },
+        Err(_) => return None,
+      },
+      _ => 128 / lane_width,
+    },
+    None => 128 / lane_width,
+  }
+  if is_mask {
+    Vector { lane: MaskLane, lanes }
+  } else {
+    Vector { lane, lanes }
+  }
+}
+
+/// The lane a vector of `type_` has: a machine integer of 8, 16, 32 or 64 bits, `f32` or `f64`.
+fn scalar_lane(l: Lowering, type_: Expression) -> Lane? {
+  match integer_kind(integer_name(index: l.index, type_) or "") {
+    Some(kind) => if kind.width == 8
+      || kind.width == 16
+      || kind.width == 32
+      || kind.width == 64 {
+      return IntegerLane { width: kind.width, signed: kind.signed == 1 }
+    } else {
+      return None
+    },
+    None => {},
+  }
+  if is_core(l, type_, name: "core:numbers.f32") {
+    FloatLane { width: 32 }
+  } else if is_core(l, type_, name: "core:numbers.f64") {
+    FloatLane { width: 64 }
+  } else {
+    None
+  }
+}
+
+/// The lane count of a vector type; 1 for another.
+fn lane_count(_type: ValueType) -> usize {
+  match _type {
+    Vector { lanes, .. } => lanes,
+    _ => 1,
+  }
+}
+
+/// An `OnVectors` instruction of `operator` and `operands`, giving `gives`.
+fn on_vectors(
+  mut f: Frame,
+  gives: ValueType,
+  operator: VectorOperator,
+  operands: []ValueIndex,
+) -> ValueIndex {
+  emit(b: mut f.builder, gives, operation: OnVectors { operator, operands })
+}
+
+/// The mask of the lanes of `left` and `right` that are equal.
+fn lanes_equal(
+  mut f: Frame,
+  vector: ValueType,
+  left, right: ValueIndex,
+) -> ValueIndex {
+  on_vectors(
+    mut f,
+    gives: mask_like(vector),
+    operator: VectorEqual,
+    operands: [left, right],
+  )
+}
+
+/// The word in every lane of a vector of `vector`'s type.
+fn splat_word(mut f: Frame, vector: ValueType, value: Int) -> ValueIndex {
+  word_value := constant(b: mut f.builder, value)
+  on_vectors(mut f, gives: vector, operator: Splat, operands: [word_value])
+}
+
+/// Whether some lane of an operation (`operator`) on two vectors of `vector`'s type breaks its obligation (SPEC.md 12.4, 12.13), as the word 1 or 0: an integer lane out of range or divided by 0, a float lane not finite.
+fn lanes_fail(
+  mut f: Frame,
+  vector: ValueType,
+  operator: VectorOperator,
+  left, right: ValueIndex,
+) -> ValueIndex {
+  match vector {
+    Vector { lane: FloatLane { .. }, .. } => {
+      result := on_vectors(
+        mut f,
+        gives: vector,
+        operator,
+        operands: [left, right],
+      )
+      finite := on_vectors(
+        mut f,
+        gives: mask_like(vector),
+        operator: Finite,
+        operands: [result],
+      )
+      all := on_vectors(mut f, gives: Word, operator: AllOf, operands: [finite])
+      one := constant(b: mut f.builder, value: 1)
+      operate(mut f, operator: XorBits, left: all, right: one)
+    },
+    Vector { lane: IntegerLane { width, signed }, .. } => {
+      failing := match operator {
+        VectorAdd => on_vectors(
+          mut f,
+          gives: mask_like(vector),
+          operator: VectorOverflows(AddOverflows),
+          operands: [left, right],
+        ),
+        VectorSubtract => on_vectors(
+          mut f,
+          gives: mask_like(vector),
+          operator: VectorOverflows(SubtractOverflows),
+          operands: [left, right],
+        ),
+        VectorMultiply => on_vectors(
+          mut f,
+          gives: mask_like(vector),
+          operator: VectorOverflows(MultiplyOverflows),
+          operands: [left, right],
+        ),
+        _ => {
+          zero := splat_word(mut f, vector, value: 0)
+          by_zero := lanes_equal(mut f, vector, left: right, right: zero)
+          if signed {
+            least := splat_word(mut f, vector, value: -2 ** Int(width - 1))
+            minus_one := splat_word(mut f, vector, value: -1)
+            at_least := lanes_equal(mut f, vector, left, right: least)
+            by_minus_one := lanes_equal(
+              mut f,
+              vector,
+              left: right,
+              right: minus_one,
+            )
+            both := on_vectors(
+              mut f,
+              gives: mask_like(vector),
+              operator: VectorAndBits,
+              operands: [at_least, by_minus_one],
+            )
+            on_vectors(
+              mut f,
+              gives: mask_like(vector),
+              operator: VectorOrBits,
+              operands: [by_zero, both],
+            )
+          } else {
+            by_zero
+          }
+        },
+      }
+      on_vectors(mut f, gives: Word, operator: AnyOf, operands: [failing])
+    },
+    _ => constant(b: mut f.builder, value: 0),
+  }
+}
+
+/// The code of one of `simd`'s primitives (SPEC.md 12.13) of `values`, whose types are `operands`, giving `result`; None for another name.
+fn vector_primitive(
+  mut f: Frame,
+  name: String,
+  values: []ValueIndex,
+  operands: []ValueType,
+  result: ValueType,
+) -> ValueIndex? {
+  first := values.get(0) or ValueIndex(0)
+  second := values.get(1) or ValueIndex(0)
+  third := values.get(2) or ValueIndex(0)
+  first_type := operands.get(0) or Nothing
+  if name == "width" {
+    return constant(b: mut f.builder, value: lane_count(first_type))
+  }
+  if name == "splat" {
+    return on_vectors(mut f, gives: result, operator: Splat, operands: [first])
+  }
+  if name == "lanes_below" {
+    numbers_type := Vector {
+      lane: IntegerLane { width: 64, signed: false },
+      lanes: lane_count(result),
+    }
+    numbers := on_vectors(
+      mut f,
+      gives: numbers_type,
+      operator: LaneNumbers,
+      operands: [],
+    )
+    bound := on_vectors(
+      mut f,
+      gives: numbers_type,
+      operator: Splat,
+      operands: [first],
+    )
+    return on_vectors(
+      mut f,
+      gives: result,
+      operator: VectorLess,
+      operands: [numbers, bound],
+    )
+  }
+  if name == "vector_load" {
+    return on_vectors(
+      mut f,
+      gives: result,
+      operator: MaskedLoad,
+      operands: [first, second],
+    )
+  }
+  if name == "vector_store" {
+    _ := on_vectors(
+      mut f,
+      gives: Nothing,
+      operator: MaskedStore,
+      operands: [first, second, third],
+    )
+    return constant(b: mut f.builder, value: 0)
+  }
+  if !(first_type is Vector { .. }) {
+    return None
+  }
+  across: VectorOperator? = if name == "sum" {
+    SumOf
+  } else if name == "min_of" {
+    MinimumOf
+  } else if name == "max_of" {
+    MaximumOf
+  } else if name == "mask_all" {
+    AllOf
+  } else if name == "mask_any" {
+    AnyOf
+  } else {
+    None
+  }
+  match across {
+    Some(operator) => {
+      return on_vectors(mut f, gives: Word, operator, operands: [first])
+    },
+    None => {},
+  }
+  if name == "select_" {
+    return on_vectors(
+      mut f,
+      gives: operands.get(1) or Nothing,
+      operator: LaneSelect,
+      operands: [first, second, third],
+    )
+  }
+  if name == "vector_lane" {
+    return on_vectors(
+      mut f,
+      gives: Word,
+      operator: LaneOf,
+      operands: [first, second],
+    )
+  }
+  if name == "vector_sqrt" || name == "vector_abs" {
+    return on_vectors(
+      mut f,
+      gives: first_type,
+      operator: if name == "vector_sqrt" {
+        SquareRoot
+      } else {
+        Absolute
+      },
+      operands: [first],
+    )
+  }
+  if name == "mask_inverted" {
+    ones := splat_word(mut f, vector: first_type, value: 1)
+    return on_vectors(
+      mut f,
+      gives: first_type,
+      operator: VectorXorBits,
+      operands: [first, ones],
+    )
+  }
+  comparison: VectorOperator? = if name == "vector_less" {
+    VectorLess
+  } else if name == "vector_at_most" {
+    VectorAtMost
+  } else if name == "vector_equal" {
+    VectorEqual
+  } else if name == "vector_not_equal" {
+    VectorNotEqual
+  } else {
+    None
+  }
+  match comparison {
+    Some(operator) => {
+      return on_vectors(
+        mut f,
+        gives: mask_like(first_type),
+        operator,
+        operands: [first, second],
+      )
+    },
+    None => {},
+  }
+  stem := if name.ends_with("_fails") {
+    name.slice(from: 0, to: name.byte_len() - 6)
+  } else {
+    name
+  }
+  lanewise: VectorOperator? = if stem == "vector_add" {
+    VectorAdd
+  } else if stem == "vector_sub" {
+    VectorSubtract
+  } else if stem == "vector_mul" {
+    VectorMultiply
+  } else if stem == "vector_div" {
+    VectorDivide
+  } else if stem == "vector_min" {
+    VectorMinimum
+  } else if stem == "vector_max" {
+    VectorMaximum
+  } else if stem == "mask_and" {
+    VectorAndBits
+  } else if stem == "mask_or" {
+    VectorOrBits
+  } else {
+    None
+  }
+  operator := lanewise?
+  if name.ends_with("_fails") {
+    return lanes_fail(
+      mut f,
+      vector: first_type,
+      operator,
+      left: first,
+      right: second,
+    )
+  }
+  on_vectors(mut f, gives: first_type, operator, operands: [first, second])
 }
 
 /// How an array's buffer holds one element: the width a `Load` or `Store` of it moves, and the bytes it takes.
@@ -9996,7 +10395,19 @@ fn lower_call(
               values,
             )
           } else {
-            lower_primitive(mut l, mut f, name, values)
+            match vector_primitive(
+              mut f,
+              name,
+              values,
+              operands: [machine_type(
+                l,
+                type_: argument.value.type_,
+              ) for argument in arguments],
+              result: machine_type(l, type_: expression.type_),
+            ) {
+              Some(made) => made,
+              None => lower_primitive(mut l, mut f, name, values),
+            }
           }
         },
         ContractMethodEntry { implemented, name, home, .. } => {

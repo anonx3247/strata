@@ -28,6 +28,7 @@ use runtime.{
 }
 use numbers.int_word
 use pages.{growth_heap, slot_words}
+use simd.{Vector, Mask, Chunk, lanes_below, vector_load, vector_store, fills}
 
 /// The block an array keeps its elements in, and a list's block seen as its items (`items_of`): the count of items written, its room, then the items, `item_bits` bits each, item `i` from bit `i` times that on. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
 pub type Buffer[T] = { first: T }
@@ -1090,6 +1091,23 @@ fn put_unshared[T, size: usize?](mut array: [size]T, index: s64, element: T)
   stored(array, index, element)
 }
 
+/// Makes an array changeable where it is: a copy in a buffer of its own unless one place holds it and its buffer (or the buffer is lent to a `mut` parameter).
+fn unshare[T, size: usize?](mut array: [size]T)
+  ensures array.length == old array.length {
+  if held_once(array)
+    && (held_once(array.buffer) || lent_out(buffer: array.buffer)) {
+    return
+  }
+  copy: [..]T = copied_array(
+    array: Array {
+      buffer: array.buffer,
+      start: array.start,
+      length: array.length,
+    },
+  )
+  array = Array { buffer: copy.buffer, start: copy.start, length: copy.length }
+}
+
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
 fn stored[T, size: usize?](array: [size]T, index: s64, element: T)
   requires 0 <= index < array.length {
@@ -1291,6 +1309,42 @@ impl[T] [..]T {
       _ := runtime_store(address: word_of(self.buffer), offset: 1, value: LENT)
     }
     self[_key]
+  }
+}
+
+/// The byte address of the element `index` of an array's elements.
+fn element_address[T](array: [..]T, index: usize) -> s64 {
+  word_of(array.buffer)
+    + 2 * 8
+    + (array.start + word_of(index)) * packed_size(array.buffer)
+}
+
+/// `xs[c]`: a chunk's elements as a vector, the lanes past its count off (they read 0); `xs[c] = v` writes only the lanes on (SPEC.md 12.13).
+impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
+  fn at(self, key: Chunk) -> Vector[S]
+    requires key.end() <= self.len() {
+    address := element_address(array: self, index: key.start())
+    full: Mask[S] = lanes_below(255)
+    if fills(vector_load(address, on: full), count: key.count()) {
+      return vector_load(address, on: full)
+    }
+    on: Mask[S] = lanes_below(key.count())
+    vector_load(address, on)
+  }
+  fn set(mut self, key: Chunk, value: Vector[S])
+    requires key.end() <= self.len()
+    ensures self.len() == old self.len() {
+    if !(runtime_counted_once(word_of(self))
+      && runtime_counted_once(word_of(self.buffer))) {
+      unshare(array: mut self)
+    }
+    address := element_address(array: self, index: key.start())
+    on: Mask[S] = if fills(value, count: key.count()) {
+      lanes_below(255)
+    } else {
+      lanes_below(key.count())
+    }
+    vector_store(address, on, value)
   }
 }
 

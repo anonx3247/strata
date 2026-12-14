@@ -1,7 +1,7 @@
 //! What a program lowered against a precompiled library (core and std, `lower_library`) takes from it, and the two text files the library's cache folder holds it in: `symbols` and `layouts`. Their formats are stable: a REPL or a program built apart reads them (docs/precompiled.md).
 //!
 //! `symbols`: a first line `strata-symbols 1`, then one line per routine the library defines, its fields split by tabs:
-//! `NAME	PARAMETERS	RESULT	RESULT-KIND	LENDS	KEPT`. NAME is the routine's name, which is its symbol in the object, but for core's page allocator's `core:pages.strata_…#N` routines, whose symbol is the C name `strata_…`; PARAMETERS the types of its parameters split by commas (none: empty); RESULT one type. A type is `w` (a word), `W` (a wide integer, two words), `aN` (an aggregate of N words), `b` (a bit) or `n` (nothing). RESULT-KIND is `-` when the caller holds no count of the result, else the name of the routine that releases it. LENDS is `1` when the result is lent (the caller takes no holder), else `0`. KEPT is the positions, from 0, of the parameters the routine keeps (the caller gives it a holder of each), split by commas.
+//! `NAME	PARAMETERS	RESULT	RESULT-KIND	LENDS	KEPT`. NAME is the routine's name, which is its symbol in the object, but for core's page allocator's `core:pages.strata_…#N` routines, whose symbol is the C name `strata_…`; PARAMETERS the types of its parameters split by commas (none: empty); RESULT one type. A type is `w` (a word), `W` (a wide integer, two words), `aN` (an aggregate of N words), `b` (a bit), `vNL` (a vector of N lanes of L: `s32`, `u8`, `f64`, `m` for a mask) or `n` (nothing). RESULT-KIND is `-` when the caller holds no count of the result, else the name of the routine that releases it. LENDS is `1` when the result is lent (the caller takes no holder), else `0`. KEPT is the positions, from 0, of the parameters the routine keeps (the caller gives it a holder of each), split by commas.
 //!
 //! `layouts`: a first line `strata-layouts 1`, then lines split by tabs: `boxed	TYPE` for each payload type (its key, by module paths) whose `Some` is held in a block; `tagged	MODULE#ID` for each record definition whose values are blocks that hold their tag; `parts	RELEASE	WORD	RELEASE…` for each counted aggregate kind, its release name then each counted word's position and release; `owned	RELEASE` for each release routine of an `Owned` kind.
 
@@ -17,6 +17,11 @@ use backend.mir.{
   Wide,
   Aggregate,
   Bit,
+  Vector,
+  Lane,
+  IntegerLane,
+  FloatLane,
+  MaskLane,
   Nothing,
   ForeignFunction,
   FunctionAddress,
@@ -49,6 +54,7 @@ fn type_text(_type: ValueType) -> String {
     Wide => "W",
     Aggregate { words } => f"a{words}",
     Bit => "b",
+    Vector { lane, lanes } => f"v{lanes}{lane_text(lane)}",
     Nothing => "n",
   }
 }
@@ -66,6 +72,9 @@ fn type_of_text(_text: String) -> ValueType? {
   if _text == "n" {
     return Nothing
   }
+  if _text.starts_with("v") {
+    return vector_of_text(_text.slice(from: 1, to: _text.byte_len()))
+  }
   if _text.starts_with("a") {
     match _text.slice(from: 1, to: _text.byte_len()).parse_int() {
       Some(words) => match usize(words) {
@@ -76,6 +85,45 @@ fn type_of_text(_text: String) -> ValueType? {
     }
   }
   None
+}
+
+/// A lane's type as its letter and bits: `s32`, `u8`, `f64`, or `m` for a mask's.
+fn lane_text(lane: Lane) -> String {
+  match lane {
+    IntegerLane { width, signed } => if signed {
+      f"s{width}"
+    } else {
+      f"u{width}"
+    },
+    FloatLane { width } => f"f{width}",
+    MaskLane => "m",
+  }
+}
+
+/// The vector type `lane_text` writes after its lane count, `4s32`.
+fn vector_of_text(_text: String) -> ValueType? {
+  mut digits: usize = 0
+  while digits < _text.byte_len()
+    && "0123456789".contains(_text.slice(from: digits, to: digits + 1)) {
+    digits += 1
+  }
+  lanes := usize_of_text(_text.slice(from: 0, to: digits))?
+  rest := _text.slice(from: digits, to: _text.byte_len())
+  if rest == "m" {
+    return Vector { lane: MaskLane, lanes }
+  }
+  letter := rest.slice(from: 0, to: 1)
+  width := usize_of_text(rest.slice(from: 1, to: rest.byte_len()))?
+  lane: Lane = if letter == "s" {
+    IntegerLane { width, signed: true }
+  } else if letter == "u" {
+    IntegerLane { width, signed: false }
+  } else if letter == "f" {
+    FloatLane { width }
+  } else {
+    return None
+  }
+  Vector { lane, lanes }
 }
 
 /// Every type reads back as itself.
