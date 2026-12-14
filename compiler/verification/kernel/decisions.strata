@@ -708,7 +708,7 @@ fn floor_of(a, m: NamedTerm) -> NamedTerm {
   call(function: "Integer.floor", arguments: [a, m])
 }
 
-/// Euclid's division of integers, as core's `/` and `%` on `Int`: `Integer.distance`, `Integer.counted_quotient` (the quotient of a count, by recursion on it), `Integer.floor`, `Integer.divide` and `Integer.remainder`, with the division identity `a == b * (a / b) + a % b`.
+/// Euclid's division of integers, as core's `/` and `%` on `Int`: `Integer.distance`, `Integer.counted_quotient` (the quotient of a count: the greatest `k <= n` with `k * m <= n`, by recursion on `k` down from `n`, each round reading the one below once), `Integer.floor`, `Integer.divide` and `Integer.remainder`, with the division identity `a == b * (a / b) + a % b`.
 fn with_division(_library: Library) -> Library ! ProofError {
   a := Name("a")
   b := Name("b")
@@ -807,9 +807,9 @@ fn with_division(_library: Library) -> Library ! ProofError {
               function:  "Integer.choose",
               arguments: [
                 integer(),
-                times(left: plus(left: Name("q"), right: Number(1)), right: m),
+                times(left: plus(left: Name("k"), right: Number(1)), right: m),
+                n,
                 plus(left: Name("k"), right: Number(1)),
-                plus(left: Name("q"), right: Number(1)),
                 Name("q"),
               ],
             ),
