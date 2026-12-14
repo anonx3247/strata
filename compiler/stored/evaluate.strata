@@ -253,9 +253,9 @@ fn new_evaluation(index: Index) -> Evaluation {
     locals: Dict {},
     steps: 0,
     depth: 0,
-    true_key: core_key(index, module: "types", name: "True"),
-    false_key: core_key(index, module: "types", name: "False"),
-    bool_key: core_key(index, module: "types", name: "Bool"),
+    true_key: core_key(index, name: "core:types.True"),
+    false_key: core_key(index, name: "core:types.False"),
+    bool_key: core_key(index, name: "core:types.Bool"),
   }
 }
 
@@ -348,7 +348,7 @@ type MethodAndReceiver = { method: Id, receiver: Id }
 
 /// Core's `Neg.neg` and its `self`.
 fn neg_method(index: Index) -> MethodAndReceiver? {
-  contract_key := core_key(index, module: "ops", name: "Neg")?
+  contract_key := core_key(index, name: "core:ops.Neg")?
   module := index.modules.get(
     module_text(key_module(index, key: contract_key)),
   )?
@@ -1739,9 +1739,9 @@ fn core_list_method(
     } else {
       items.get(usize(position) except 0)
     }
-    option := core_key(index: e.index, module: "types", name: "Option")?
-    some := core_key(index: e.index, module: "types", name: "Some")?
-    none := core_key(index: e.index, module: "types", name: "None")?
+    option := core_key(index: e.index, name: "core:types.Option")?
+    some := core_key(index: e.index, name: "core:types.Some")?
+    none := core_key(index: e.index, name: "core:types.None")?
     type_ := match receiver.type_.form {
       TypeApplication { arguments: elements, .. } => Expression {
         type_: None,
@@ -1952,7 +1952,7 @@ fn contract_method(
       }
     }
   }
-  if core_key(index: e.index, module: "ops", name: "Eq") == Some(implemented)
+  if core_key(index: e.index, name: "core:ops.Eq") == Some(implemented)
     && (name == "eq" || name == "ne") {
     match values.get(1) {
       Some(other) => return truth_value(
@@ -2459,7 +2459,7 @@ fn core_atom_of_kind(
   kind_type: Expression,
   name: String,
 ) -> Value ! Unevaluated {
-  match core_key(index: e.index, module: "types", name) {
+  match core_key(index: e.index, name: "core:types." + name) {
     Some(atom) => Value { type_: kind_type, form: AtomValue(atom) },
     None => NotYet { what: f"core's `{name}`" },
   }
@@ -2487,7 +2487,7 @@ fn core_type_read(e: Evaluation, key, field: Id) -> Flow {
 
 /// `Type`, the type of a type value.
 fn type_of_types(e: Evaluation) -> Expression {
-  match core_key(index: e.index, module: "types", name: "Type") {
+  match core_key(index: e.index, name: "core:types.Type") {
     Some(key) => Expression { type_: None, form: Global { key } },
     None => Expression { type_: None, form: Tuple { elements: [] } },
   }
@@ -2495,10 +2495,7 @@ fn type_of_types(e: Evaluation) -> Expression {
 
 /// Whether a definition written as a value is typed core's `Type`: a sum's member read as a type (SPEC.md 6.7).
 fn read_as_type(e: Evaluation, expression: Expression) -> Bool {
-  match (
-    expression.type_,
-    core_key(index: e.index, module: "types", name: "Type"),
-  ) {
+  match (expression.type_, core_key(index: e.index, name: "core:types.Type")) {
     (Some(declared), Some(types_type)) => match declared.form {
       Global { key } => key == types_type,
       _ => false,
@@ -2509,7 +2506,7 @@ fn read_as_type(e: Evaluation, expression: Expression) -> Bool {
 
 /// The type core's module `types` declares as `name`.
 fn core_type(e: Evaluation, name: String) -> Expression ! Unevaluated {
-  match core_key(index: e.index, module: "types", name) {
+  match core_key(index: e.index, name: "core:types." + name) {
     Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
     None => NotYet { what: f"core's `{name}`" },
   }
@@ -2517,7 +2514,7 @@ fn core_type(e: Evaluation, name: String) -> Expression ! Unevaluated {
 
 /// A `String` value.
 fn core_text(e: Evaluation, text_: String) -> Value {
-  string := match core_key(index: e.index, module: "text", name: "String") {
+  string := match core_key(index: e.index, name: "core:text.String") {
     Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
     None => type_of_types(e),
   }
@@ -2538,7 +2535,7 @@ fn core_list(e: Evaluation, element: String, values: []Value) -> Value {
     Ok(found) => found,
     Err(_) => type_of_types(e),
   }
-  type_ := match core_key(index: e.index, module: "collections", name: "List") {
+  type_ := match core_key(index: e.index, name: "core:collections.List") {
     Some(key) => Expression {
       type_: type_of_types(e),
       form: TypeApplication {
@@ -2557,16 +2554,16 @@ fn core_record(
   name: String,
   values: []Value,
 ) -> Value ! Unevaluated {
-  core_record_in(e, module: "types", name, values)
+  core_record_in(e, name: "core:types." + name, values)
 }
 
 /// A value of the record core's module `module` declares as `name`, its fields given in their written order.
 fn core_record_in(
   e: Evaluation,
-  module, name: String,
+  name: String,
   values: []Value,
 ) -> Value ! Unevaluated {
-  type_ := match core_key(index: e.index, module, name) {
+  type_ := match core_key(index: e.index, name) {
     Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
     None => return NotYet { what: f"core's `{name}`" },
   }
@@ -2603,7 +2600,7 @@ fn core_member(
   member: String,
   payload: Value,
 ) -> Value ! Unevaluated {
-  named := core_key(index: e.index, module: "types", name: member) or {
+  named := core_key(index: e.index, name: "core:types." + member) or {
     return NotYet { what: f"core's `{member}`" }
   }
   inner := match entry_of(index: e.index, key: named) {
@@ -2728,9 +2725,9 @@ pub fn optional_value(
   parameter: TypeParameter,
   argument: Expression?,
 ) -> Value? {
-  option_key := core_key(index, module: "types", name: "Option")?
-  some_key := core_key(index, module: "types", name: "Some")?
-  none_key := core_key(index, module: "types", name: "None")?
+  option_key := core_key(index, name: "core:types.Option")?
+  some_key := core_key(index, name: "core:types.Some")?
+  none_key := core_key(index, name: "core:types.None")?
   written_payload := match parameter.type_.form {
     TypeApplication { generic, arguments } => match generic.form {
       Global { key } => if key == option_key {
@@ -2892,11 +2889,15 @@ pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
   match type_.form {
     Global { key } => {
       name := index.names.get(key) or ""
-      if name == "Key" {
-        core_key(index, module: "keys", name) == Some(key)
-      } else {
-        ["Type", "TypeView", "Kind", "Field", "Record", "Sum"].contains(name)
-          && core_key(index, module: "types", name) == Some(key)
+      match name {
+        "Key" => core_key(index, name: "core:keys.Key") == Some(key),
+        "Type" => core_key(index, name: "core:types.Type") == Some(key),
+        "TypeView" => core_key(index, name: "core:types.TypeView") == Some(key),
+        "Kind" => core_key(index, name: "core:types.Kind") == Some(key),
+        "Field" => core_key(index, name: "core:types.Field") == Some(key),
+        "Record" => core_key(index, name: "core:types.Record") == Some(key),
+        "Sum" => core_key(index, name: "core:types.Sum") == Some(key),
+        _ => false,
       }
     },
     TypeApplication { generic, arguments } => is_compile_time_type(
@@ -2950,7 +2951,7 @@ pub fn value_text(table: Modules, value: Value) -> String {
 
 /// A key as a value of core's `Key` (SPEC.md 3.1, 12.10): its module's package and path, and its id.
 fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
-  text_type := match core_key(index: e.index, module: "text", name: "String") {
+  text_type := match core_key(index: e.index, name: "core:text.String") {
     Some(found) => Expression {
       type_: type_of_types(e),
       form: Global { key: found },
@@ -2961,11 +2962,7 @@ fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
     index: e.index,
     key,
   ).path]
-  list_type := match core_key(
-    index: e.index,
-    module: "collections",
-    name: "List",
-  ) {
+  list_type := match core_key(index: e.index, name: "core:collections.List") {
     Some(found) => Expression {
       type_: type_of_types(e),
       form: TypeApplication {
@@ -2980,14 +2977,13 @@ fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
   }
   module := core_record_in(
     e,
-    module: "keys",
-    name: "ModulePath",
+    name: "core:keys.ModulePath",
     values: [
       core_text(e, text_: key_module(index: e.index, key).package),
       Value { type_: list_type, form: ListValue(path) },
     ],
   )!
-  id_type := match core_key(index: e.index, module: "keys", name: "Id") {
+  id_type := match core_key(index: e.index, name: "core:keys.Id") {
     Some(found) => Expression {
       type_: type_of_types(e),
       form: Global { key: found },
@@ -3013,11 +3009,10 @@ fn type_key_value(e: Evaluation, type_: Expression) -> Value ! Unevaluated {
       for argument in arguments {
         mut values.push(argument_value(e, argument)!)
       }
-      argument_type := core_type_in(e, module: "keys", name: "Argument")!
+      argument_type := core_type_in(e, name: "core:keys.Argument")!
       list_type := match core_key(
         index: e.index,
-        module: "collections",
-        name: "List",
+        name: "core:collections.List",
       ) {
         Some(found) => Expression {
           type_: type_of_types(e),
@@ -3072,11 +3067,8 @@ fn argument_value(e: Evaluation, argument: Expression) -> Value ! Unevaluated {
 }
 
 /// A type core's module `module` declares as `name`.
-fn core_type_in(
-  e: Evaluation,
-  module, name: String,
-) -> Expression ! Unevaluated {
-  match core_key(index: e.index, module, name) {
+fn core_type_in(e: Evaluation, name: String) -> Expression ! Unevaluated {
+  match core_key(index: e.index, name) {
     Some(key) => Expression { type_: type_of_types(e), form: Global { key } },
     None => NotYet { what: f"core's `{name}`" },
   }
@@ -3088,8 +3080,8 @@ fn core_member_in(
   module, sum, member: String,
   values: []Value,
 ) -> Value ! Unevaluated {
-  sum_type := core_type_in(e, module, name: sum)!
-  named := core_key(index: e.index, module, name: member) or {
+  sum_type := core_type_in(e, name: "core:" + module + "." + sum)!
+  named := core_key(index: e.index, name: "core:" + module + "." + member) or {
     return NotYet { what: f"core's `{member}`" }
   }
   inner := match entry_of(index: e.index, key: named) {
@@ -3144,7 +3136,7 @@ fn declared_docs(
 
 /// The key of `TypeView`'s field `name`: a `Field` read from a type holds its key and its doc under theirs, which `f.key` and `f.doc` read.
 fn view_field(e: Evaluation, name: String) -> Id ! Unevaluated {
-  view := match core_key(index: e.index, module: "types", name: "TypeView") {
+  view := match core_key(index: e.index, name: "core:types.TypeView") {
     Some(found) => found,
     None => return NotYet { what: "core's `TypeView`" },
   }

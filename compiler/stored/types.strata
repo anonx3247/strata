@@ -60,7 +60,7 @@ pub fn unknown_type() -> Expression {
 
 fn substituted_all(
   bindings: Dict[usize, Expression],
-  self_type: Expression,
+  self_type: Expression?,
   types: []Expression,
 ) -> []Expression {
   mut changed: []Expression = []
@@ -75,17 +75,14 @@ pub fn substituted(
   bindings: Dict[usize, Expression],
   type_: Expression,
 ) -> Expression {
-  substituted_in(
-    bindings,
-    self_type: Expression { type_: None, form: SelfType },
-    type_,
-  )
+  substituted_in(bindings, self_type: None, type_)
 }
 
-/// `substituted`, with `Self` replaced by `self_type` wherever the type writes it.
+/// `substituted`, with `Self` replaced by `self_type`, when given, wherever the type writes it.
 pub fn substituted_in(
   bindings: Dict[usize, Expression],
-  self_type, type_: Expression,
+  self_type: Expression?,
+  type_: Expression,
 ) -> Expression {
   if changes_in_substitution(type_) {
     substituted_walk(bindings, self_type, type_)
@@ -136,7 +133,8 @@ fn any_changes(types: []Expression) -> Bool {
 
 law unchanged_substitution(
   bindings: Dict[usize, Expression],
-  self_type, type_: Expression,
+  self_type: Expression?,
+  type_: Expression,
 )
   requires !changes_in_substitution(type_)
   holds substituted_walk(bindings, self_type, type_) == type_
@@ -144,12 +142,13 @@ law unchanged_substitution(
 /// `substituted_in` over a type that holds a type parameter, `Self` or a refinement.
 fn substituted_walk(
   bindings: Dict[usize, Expression],
-  self_type, type_: Expression,
+  self_type: Expression?,
+  type_: Expression,
 ) -> Expression {
   match type_.form {
     Local { binder } => bindings.get(binder) or unknown_type(),
     KnownType { binder } => bindings.get(binder) or unknown_type(),
-    SelfType => self_type,
+    SelfType => self_type or type_,
     TypeApplication { generic, arguments } => Expression {
       type_: type_.type_,
       form: TypeApplication {

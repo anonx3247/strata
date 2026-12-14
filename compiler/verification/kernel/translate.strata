@@ -330,7 +330,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
   index := build_index(_packages)
   mut types: Dict[String, TypeInfo] = Dict {}
   mut members: Dict[String, MemberInfo] = Dict {}
-  match core_key(index, module: "types", name: "Bool") {
+  match core_key(index, name: "core:types.Bool") {
     Some(key) => {
       mut types.insert(
         key: key_text(key, table: index.table),
@@ -352,7 +352,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
           ],
         },
       )
-      match core_key(index, module: "types", name: "True") {
+      match core_key(index, name: "core:types.True") {
         Some(member) => {
           mut members.insert(
             key: key_text(member, table: index.table),
@@ -364,7 +364,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
         },
         None => {},
       }
-      match core_key(index, module: "types", name: "False") {
+      match core_key(index, name: "core:types.False") {
         Some(member) => {
           mut members.insert(
             key: key_text(member, table: index.table),
@@ -379,7 +379,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     },
     None => {},
   }
-  match core_key(index, module: "collections", name: "List") {
+  match core_key(index, name: "core:collections.List") {
     Some(key) => {
       mut types.insert(
         key: key_text(key, table: index.table),
@@ -437,9 +437,7 @@ fn qualified(t: Translator, key: Id) -> String {
 
 /// Whether a type outside core has a written impl of core's `Eq`: its `==` is that impl, not the structural one.
 fn has_own_equality(t: Translator, key: Id) -> Bool {
-  contract_ := core_key(index: t.index, module: "ops", name: "Eq") or {
-    return false
-  }
+  contract_ := core_key(index: t.index, name: "core:ops.Eq") or { return false }
   for entry in t.index.impls.get(contract_) or [] {
     if head_key(entry.target) == Some(key)
       && !module_text(entry.home.module).starts_with("core:") {
@@ -2616,7 +2614,7 @@ fn flat_match(
 fn list_method(t: Translator, key: Id) -> String {
   for name in ["get", "map", "all", "any", "contains", "filter"] {
     if Some(key)
-      == core_key(index: t.index, module: "collections", name: f"List.{name}") {
+      == core_key(index: t.index, name: "core:collections." + f"List.{name}") {
       return name
     }
   }
@@ -2795,11 +2793,9 @@ fn value_inside(
       },
     },
     Text { value: text } => {
-      string_key := core_key(
-        index: t.index,
-        module: "text",
-        name: "String",
-      ) or { return unsupported("a text with no `String` in core") }
+      string_key := core_key(index: t.index, name: "core:text.String") or {
+        return unsupported("a text with no `String` in core")
+      }
       _ := named_type(mut t, key: string_key)!
       mut bytes := call(function: "empty", arguments: [Name("Integer")])
       mut position := text.byte_len()
@@ -2865,11 +2861,7 @@ fn value_inside(
         }
         if qualified(t, key: definition) == "core:collections.len"
           || Some(definition)
-            == core_key(
-              index: t.index,
-              module: "collections",
-              name: "List.len",
-            ) {
+            == core_key(index: t.index, name: "core:collections.List.len") {
           items := if arguments.len() > 0 {
             type_arguments(mut t, frame: f, type_: arguments[0].value.type_)!
           } else {
@@ -3722,8 +3714,7 @@ type Changed = { binder: Int, name: String, domain: NamedTerm }
 
 /// Whether a key is core's `push` on a list.
 fn is_push(t: Translator, key: Id) -> Bool {
-  Some(key)
-    == core_key(index: t.index, module: "collections", name: "List.push")
+  Some(key) == core_key(index: t.index, name: "core:collections.List.push")
 }
 
 /// Whether a call is core's `Index.at` (`method` "at") or `Index.set` ("set") on a list.
@@ -4414,7 +4405,7 @@ fn option_parts(
   mut t: Translator,
 ) -> (String, String, String, Bool) ! ProofError {
   name := option_name(mut t)!
-  option_key := core_key(index: t.index, module: "types", name: "Option") or {
+  option_key := core_key(index: t.index, name: "core:types.Option") or {
     return unsupported("an option with no `Option` in core")
   }
   info := t.types.get(key_text(option_key, table: t.index.table)) or {
@@ -6205,8 +6196,7 @@ fn held_member_cases(
           } else {
             option_key := core_key(
               index: t.index,
-              module: "types",
-              name: "Option",
+              name: "core:types.Option",
             ) or { return unsupported("an option with no `Option` in core") }
             option := t.types.get(
               key_text(option_key, table: t.index.table),
@@ -7369,7 +7359,7 @@ fn conversions_added(
       },
     ]
   } else {
-    option_key := core_key(index: t.index, module: "types", name: "Option") or {
+    option_key := core_key(index: t.index, name: "core:types.Option") or {
       return unsupported("an option with no `Option` in core")
     }
     _ := named_type(mut t, key: option_key)!
@@ -8173,7 +8163,7 @@ fn is_opaque_family(name: String) -> Bool {
 
 /// The library name of core's `Option`, made when it is not yet.
 fn option_name(mut t: Translator) -> String ! ProofError {
-  option_key := core_key(index: t.index, module: "types", name: "Option") or {
+  option_key := core_key(index: t.index, name: "core:types.Option") or {
     return unsupported("an option with no `Option` in core")
   }
   _ := named_type(mut t, key: option_key)!
