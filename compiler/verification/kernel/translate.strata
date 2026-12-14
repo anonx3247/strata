@@ -96,6 +96,7 @@ use verification.smt.verdict.{Verdict, Proven, FailedProof, Unknown, NotEncoded,
 use syntax.walk.{
   Node,
   ExpressionNode,
+  DefinitionNode,
   PatternNode,
   StatementNode,
   ParameterNode,
@@ -249,6 +250,8 @@ pub type Translator = {
   loop_refusals_of: Dict[String, []String],
   /// The parts of the function just read as one that calls itself at its integer minus 1.
   integer_recursion: IntegerRecursion?,
+  /// While a law is proven over the members it names: the key texts of every definition and member its definitions name, through any number of definitions. A sum then keeps only the members named, and one more member holding a value of an opaque type for the others (SPEC.md 8.5).
+  named: Dict[String, Bool]?,
 }
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
@@ -415,6 +418,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     loop_refusals: [],
     loop_refusals_of: Dict {},
     integer_recursion: None,
+    named: None,
   }
 }
 
@@ -727,13 +731,18 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
           if plan.0.len() > 1 || plan.1.len() > 0 {
             added_group(mut t, members: plan.0, uses: plan.1)!
           } else {
+            kept := if type_parameters.len() == 0 {
+              kept_members(t, members)
+            } else {
+              members
+            }
             added_type(
               mut t,
               module: found.0,
               key,
               definition: found.1.id,
               type_parameters,
-              members,
+              members: kept,
             )!
           }
           Name(name)
@@ -927,7 +936,89 @@ fn constructors_of(
     mut infos.push(ConstructorInfo { name: constructor, fields: field_names, recursive, raw })
     position += 1
   }
+  if members.len() < all_members(t, key).len() {
+    rest := name + ".rest"
+    library := with_declaration(library: t.library, name: rest, statement: Name("Type"))!
+    t.library = library
+    mut constructors.push((name + ".other", [("rest", Name(rest))]))
+    mut infos.push(
+      ConstructorInfo { name: name + ".other", fields: ["rest"], recursive: [false], raw: [""] },
+    )
+  }
   (constructors, infos)
+}
+
+/// The members a sum type is declared with; none for another definition.
+fn all_members(t: Translator, key: Id) -> []Expression {
+  match top_definition(t, key) {
+    Some(found) => match found.1.form {
+      TypeDefinition { value, .. } => match value.form {
+        SumType { members } => members,
+        _ => [],
+      },
+      _ => [],
+    },
+    None => [],
+  }
+}
+
+/// The members of a sum that the law being proven names, all of them when no law restricts.
+fn kept_members(t: Translator, members: []Expression) -> []Expression {
+  match t.named {
+    Some(named) => members.filter(member -> match member.form {
+      Named { id, .. } => named.contains(key_text(id, table: t.index.table)),
+      Atom { id } => named.contains(key_text(id, table: t.index.table)),
+      _ => true,
+    }),
+    None => members,
+  }
+}
+
+/// The key texts of the definitions and members that `key`'s definition names, and theirs, through any number of definitions.
+fn names_reached(t: Translator, key: Id) -> Dict[String, Bool] {
+  mut found: Dict[String, Bool] = Dict {}
+  mut definitions := [key]
+  mut found.insert(key: key_text(key, table: t.index.table), value: true)
+  while definitions.len() > 0 {
+    next := mut definitions.pop() or key
+    match top_definition(t, key: next) {
+      Some(definition) => {
+        mut waiting: []Node = [DefinitionNode(definition.1)]
+        while waiting.len() > 0 {
+          node := mut waiting.pop() or DefinitionNode(definition.1)
+          named := match node {
+            ExpressionNode(e) => match e.form {
+              Global { key: named } => Some(named),
+              Construct { named, .. } => Some(named),
+              Call { target, .. } => match target {
+                Static { definition: named, .. } => Some(named),
+                _ => None,
+              },
+              _ => None,
+            },
+            PatternNode(pattern) => match pattern.form {
+              NamedPattern { named, .. } => Some(named),
+              _ => None,
+            },
+            _ => None,
+          }
+          match named {
+            Some(other) => {
+              text := key_text(other, table: t.index.table)
+              if !found.contains(text) {
+                mut found.insert(key: text, value: true)
+                mut definitions.push(other)
+              }
+            },
+            None => (),
+          }
+          waiting += children(node)
+        }
+      },
+      None => (),
+    }
+  }
+  found
 }
 
 /// Core's container a type is, at one named type: `List` or `Option`, and that type's key.
@@ -1004,7 +1095,7 @@ fn plain_members(t: Translator, key: Id) -> (Module, Definition, []Expression)? 
         return None
       }
       match value.form {
-        SumType { members } => (found.0, found.1, members),
+        SumType { members } => (found.0, found.1, kept_members(t, members)),
         RecordType { .. } => (found.0, found.1, [value]),
         _ => None,
       }
@@ -6361,6 +6452,19 @@ fn with_loop_refusals(t: Translator, reason: String) -> String {
 
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
 pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
+  if t.named is None {
+    mut restricted := t
+    restricted.named = Some(names_reached(t, key))
+    match law_proven(t: mut restricted, key) {
+      Ok(theorem) => {
+        t.read_for = restricted.read_for
+        return Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false }
+      },
+      Err(error) => if error.step != "translate" {
+        return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      },
+    }
+  }
   match law_proven(mut t, key) {
     Ok(theorem) => Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false },
     Err(error) => if error.step == "translate" {

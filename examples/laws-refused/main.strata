@@ -379,3 +379,26 @@ type Holder = { small: Small, other: Int }
 /// False: `x + 1` is 10 when `x` is 9, so the `Holder` built here breaks its field's refinement, and a read of the field may not take it as a fact.
 law built_small_field(x: Int)
   holds Holder { small: x + 1, other: 0 }.small < 10
+
+/// Three shades; the law below names only two of them.
+type Shade = | Red | Green | Blue
+
+/// 1 for red, 2 for green, 3 for any other shade.
+fn shade_rank(shade: Shade) -> Int {
+  match shade {
+    Red => 1,
+    Green => 2,
+    _ => 3,
+  }
+}
+
+/// False: `Blue`, a member no definition here names, ranks 3. Proven over only the named members, the rest stays one opaque member that ranks 3 too, so it stays refused.
+law named_shades_only(shade: Shade)
+  holds shade_rank(shade) <= 2
+  by {
+    match shade {
+      Red => simplify,
+      Green => simplify,
+      _ => simplify,
+    }
+  }
