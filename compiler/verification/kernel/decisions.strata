@@ -881,7 +881,7 @@ fn from_integer_contradiction(goal: NamedTerm) -> []Step {
   ]
 }
 
-/// A list's items at their places after another list is appended: `List.count_natural` (a count is never below 0), `List.at_or_append_keeps` (each place below the first list's count keeps its item) and `List.at_or_append_first` (the second list's first item is at the first list's count).
+/// A list's items at their places after another list is appended: `List.count_natural` (a count is never below 0), `List.at_or_append_keeps` (each place below the first list's count keeps its item) `List.at_or_append_first` (the second list's first item is at the first list's count) and `List.at_or_append_at_count` (the same at a place equal to that count).
 fn with_append_places(library: Library) -> Library ! ProofError {
   item := Name("item")
   items := call(function: "List", arguments: [item])
@@ -1057,7 +1057,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
       },
     ],
   )!
-  added(
+  known = added(
     library: known,
     name: "List.at_or_append_first",
     statement: for_all(
@@ -1120,6 +1120,34 @@ fn with_append_places(library: Library) -> Library ! ProofError {
             ],
           },
         ],
+      },
+    ],
+  )!
+  added(
+    library: known,
+    name: "List.at_or_append_at_count",
+    statement: for_all(
+      binders: [
+        ("item", Name("Type")),
+        ("xs", items),
+        ("ys", items),
+        ("place", integer()),
+        ("fallback", item),
+        (
+          "at",
+          equals(carrier: integer(), left: place, right: counted(list: xs)),
+        ),
+      ],
+      body: equals(
+        carrier: item,
+        left: read(list: appended, at: place),
+        right: read(list: ys, at: Number(0)),
+      ),
+    ),
+    steps: [
+      Simplify {
+        laws: [Name("at"), Name("List.at_or_append_first")],
+        once_only: false,
       },
     ],
   )

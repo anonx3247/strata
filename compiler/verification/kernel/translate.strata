@@ -2273,7 +2273,7 @@ fn term_text(_term: NamedTerm) -> String? {
   }
 }
 
-/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`; `!!x` is `x`; `x || true`, `x || false`, `x && true` and `x && false` are what they give; the count of two lists appended is the sum of their counts; the second list's first item is at the first's count.
+/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`; `!!x` is `x`; `x || true`, `x || false`, `x && true` and `x && false` are what they give; the count of two lists appended is the sum of their counts; the second list's first item is at the first's count, and at any place equal to it.
 fn known_rewrites(_t: Translator) -> []NamedTerm {
   mut found: []NamedTerm = [
     Name("Integer.same_value_reflexive"),
@@ -2286,6 +2286,7 @@ fn known_rewrites(_t: Translator) -> []NamedTerm {
     Name("List.count_append"),
     Name("List.at_or_append_first"),
     Name("List.at_or_append_keeps"),
+    Name("List.at_or_append_at_count"),
   ]
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))
@@ -8336,7 +8337,8 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
         frame.next = index + 1
       }
       plain := parameter_binders(mut t, f: mut frame, parameters)!
-      binders += plain
+      binders += plain.filter(binder -> !binder.0.contains(".refined"))
+      binders += plain.filter(binder -> binder.0.contains(".refined"))
       match required {
         Some(condition) => {
           one := proposition(mut t, f: mut frame, e: condition)!
