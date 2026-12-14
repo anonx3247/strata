@@ -3,13 +3,17 @@
 # address sanitizer and under the thread sanitizer, then the tests that need
 # no real time under the seeded scheduler with many seeds, each seed twice.
 #   run.sh [plain|asan|tsan|seeds|measure]…   (default: plain asan tsan seeds)
-# SEEDS=N sets how many seeds (default 200). Every run goes through the guard.
+# The test links against core (the allocator, walks and records the runtime calls), built
+# by `strata` from an empty program. SEEDS=N sets how many seeds (default 200).
+# Every run goes through the guard.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
 guard=/Users/neosapien/dev/strata/.claude/guard.sh
 # guarded CAP_MB SECONDS COMMAND…: through the guard where there is one
 guarded() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 out="${TMPDIR:-/tmp}/strata-tasks-test"
+rm -rf "$out/core"
 mkdir -p "$out"
 # Apple's clang gives sanitized programs that hang at start on this macOS: LLVM's is used when there is one
 cc=${CC:-clang}
@@ -21,9 +25,22 @@ fi
 parts="${*:-plain asan tsan seeds}"
 failed=0
 
+# core's routines the runtime calls (the allocator, walks, records): the LLVM text of an empty program built by
+# `strata` ($STRATA, else the repository's target/strata), split into its modules, its `main` renamed
+core_parts() {
+  [ -f "$out/core/part1.ll" ] && return
+  local strata=${STRATA:-$root/target/strata} program="$out/core/empty"
+  mkdir -p "$program"
+  printf 'fn main() {\n}\n' > "$program/main.strata"
+  printf '[package]\nname = "empty"\n' > "$program/strata.toml"
+  (cd "$program" && guarded 3000 300 "$strata" build . --core "$root/core" --std "$root/std" --runtime "$root/runtime/runtime.c" -o "$program/empty" --emit-llvm) || { echo "build of core failed"; exit 1; }
+  sed 's/@main(/@strata_empty_main(/' "$program/empty.ll" | (cd "$out/core" && awk '/^; ModuleID/ { n++ } { print > ("part" n ".ll") }')
+}
+
 build() {  # build NAME FLAGS…
   local name=$1; shift
-  "$cc" $sysroot -O1 -g -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-function -Wno-infinite-recursion -include stdarg.h "$@" "$here/tasks_test.c" -o "$out/$name" -lpthread || { echo "build $name failed"; exit 1; }
+  core_parts
+  "$cc" $sysroot -O1 -g -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-function -Wno-infinite-recursion -include stdarg.h "$@" "$here/tasks_test.c" "$out"/core/part*.ll -o "$out/$name" -lpthread || { echo "build $name failed"; exit 1; }
 }
 
 tests=$(cd "$here/expected" && ls | sed 's/\.txt$//')
