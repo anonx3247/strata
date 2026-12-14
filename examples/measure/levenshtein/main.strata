@@ -1,0 +1,176 @@
+//! Levenshtein distances of all pairs of words (bddicken/languages' benchmark: `levenshtein PASSES levenshtein-words.txt` prints the sum, 554324, then each pass's time), by anti-diagonals: the cells of one diagonal depend only on the two before it, so a vector computes eight at once. A chunk always takes eight lanes: the rows are long enough that lanes past the diagonal's end read and write cells no later diagonal reads.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use std.time.Clock
+use core.simd.{Vector, Mask, splat, select_, chunk}
+
+/// The edit distance between `short` (length `m`) and `long` (length `n`, given reversed), each diagonal of `m + 1` cells kept in one of three rows.
+fn distance(
+  short, reversed: [..]u16,
+  m: usize where 1 <= it,
+  n: usize,
+  mut before, last, current: [..]u16,
+) -> u16
+  requires m <= n
+    && short.len() == m + 8
+    && reversed.len() == n + 8
+    && before.len() == m + 17
+    && last.len() == m + 17
+    && current.len() == m + 17 {
+  ones: Vector[u16] = splat(1)
+  zeros: Vector[u16] = splat(0)
+  before[0] = 0
+  last[0] = 1
+  last[1] = 1
+  mut d: usize = 2
+  mut diagonal: u16 = 2
+  while d <= m + n
+    invariant before.len() == m + 17
+      && last.len() == m + 17
+      && current.len() == m + 17 {
+    low := if d > n {
+      d - n
+    } else {
+      1
+    }
+    high: usize = if d - 1 < m {
+      d - 1
+    } else {
+      m
+    }
+    if d <= n {
+      current[0] = diagonal
+      ()
+    }
+    mut i := low
+    while i <= high
+      invariant before.len() == m + 17
+        && last.len() == m + 17
+        && current.len() == m + 17 {
+      count: usize = 8
+      here := chunk(start: i, count)
+      back := chunk(start: i - 1, count)
+      across := chunk(start: n + i - d, count)
+      up := last[back]
+      left := last[here]
+      corner := before[back]
+      same: Mask[u16] = short[back].equal(reversed[across])
+      cost := select_(mask: same, then: zeros, otherwise: ones)
+      current[here] = up.min(left).wrapping_add(ones).min(
+        corner.wrapping_add(cost),
+      )
+      i += count
+    }
+    if d <= m {
+      current[d] = diagonal
+      ()
+    }
+    spare := before
+    before = last
+    last = current
+    current = spare
+    d += 1
+    diagonal = diagonal.wrapping_add(1)
+  }
+  last[m]
+}
+
+/// A word's bytes widened to `u16` lanes, `padding` zeros after them so a chunk may read past the end.
+fn widened(word: [..]u8, reverse: Bool) -> [..]u16 {
+  mut made: []u16 = []
+  mut k: usize = 0
+  while k < word.len() {
+    index := if reverse {
+      word.len() - 1 - k
+    } else {
+      k
+    }
+    mut made.push(u16(word[index]))
+    k += 1
+  }
+  for pad in 0..8 {
+    mut made.push(0)
+  }
+  made.to_array()
+}
+
+/// The sum of the distances of every pair of words.
+fn all_pairs(forward, backward: [][..]u16, lengths: []usize) -> usize {
+  mut total: usize = 0
+  for a in 0..lengths.len() {
+    for b in a + 1..lengths.len() {
+      (s, l) := if lengths[a] <= lengths[b] {
+        (a, b)
+      } else {
+        (b, a)
+      }
+      m := lengths[s]
+      n := lengths[l]
+      mut before: [..]u16 = filled_list(
+        count: m + 17,
+        item: (0: u16),
+      ).to_array()
+      mut last: [..]u16 = filled_list(count: m + 17, item: (0: u16)).to_array()
+      mut current: [..]u16 = filled_list(
+        count: m + 17,
+        item: (0: u16),
+      ).to_array()
+      if m == 0 {
+        total += n
+      } else if forward[s].len() == m + 8
+        && backward[l].len() == n + 8
+        && before.len() == m + 17
+        && last.len() == m + 17
+        && current.len() == m + 17 {
+        found := distance(
+          short: forward[s],
+          reversed: backward[l],
+          m,
+          n,
+          mut before,
+          mut last,
+          mut current,
+        )
+        total += usize(found)
+      }
+    }
+  }
+  total
+}
+
+fn main(
+  cap console: Console,
+  cap files: Files,
+  cap process: Process,
+  cap clock: Clock,
+) {
+  arguments := process.arguments()
+  passes := arguments[0].parse_int() or 1
+  text := files.read(arguments[1]) except {
+    _ => "",
+  }
+  mut forward: [][..]u16 = []
+  mut backward: [][..]u16 = []
+  mut lengths: []usize = []
+  for line in text.split("\n") {
+    if line.byte_len() > 0 {
+      bytes := line.bytes().to_array()
+      mut forward.push(widened(word: bytes, reverse: false))
+      mut backward.push(widened(word: bytes, reverse: true))
+      mut lengths.push(line.byte_len())
+    }
+  }
+  mut times: []s64 = []
+  mut result: usize = 0
+  for pass in 0..passes {
+    start := clock.now()
+    result = all_pairs(forward, backward, lengths)
+    mut times.push(clock.now() - start)
+  }
+  console.print(f"{result}")
+  for t in times {
+    console.print(f"{t / 1000} us")
+  }
+}
