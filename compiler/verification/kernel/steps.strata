@@ -1111,6 +1111,17 @@ fn other_side(library: Library, goal: Goal, either: Term) -> (Term, Term, Term)?
   (table.get("Bool.or_false_left")?, either, ruled_out)
 }
 
+/// The variable of a hypothesis of `goal` that states `statement` as written.
+fn hypothesis_as_written(goal: Goal, statement: Term) -> Term? {
+  size_ := goal.context.len()
+  for position in 0..size_ {
+    if lift(term: goal.context[position], amount: size_ - position, cutoff: 0) == statement {
+      return Variable(size_ - 1 - position)
+    }
+  }
+  None
+}
+
 /// The variable of a hypothesis of `goal` whose normal form is `statement`'s.
 fn hypothesis_proof(library: Library, goal: Goal, statement: Term) -> Term? {
   wanted := normalize(environment: library.environment, term: statement, fuel: 1000) except error {
@@ -2353,7 +2364,7 @@ pub fn step_decide(_procedure: Int) -> Step {
   }
 }
 
-/// A fact with each leading condition that linear arithmetic proves from the goal's hypotheses met: a law's `requires` about integers is no longer the caller's to state.
+/// A fact with each leading condition met that is one of the goal's hypotheses or that linear arithmetic proves from them: a law's `requires` is no longer the caller's to state.
 fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term, Term) {
   mut proof := term
   mut current := statement
@@ -2373,6 +2384,14 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
     match reduced {
       Pi { domain, body } => {
         conclusion := lowered(term: body, depth: 1, inner: 0) or { return (proof, current) }
+        match hypothesis_as_written(goal, statement: domain) {
+          Some(known) => {
+            proof = Apply { function: proof, argument: known }
+            current = conclusion
+            continue
+          },
+          None => {},
+        }
         (head, _) := spine(domain)
         (order, _) := spine(less_equal(left: IntegerLiteral(0), right: IntegerLiteral(0)))
         if head != order {
