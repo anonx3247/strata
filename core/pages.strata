@@ -195,7 +195,10 @@ pub let HEAP_OUTER: s64 = 73
 /// In an arena's heap, 1 while its block is the one running in its task (not while an arena's block inside it runs), else 0: what `arena_held_once` reads through a block's page.
 pub let HEAP_ARENA_RUNNING: s64 = 74
 
-let HEAP_WORDS: s64 = 75
+/// The classes a heap has had pages of since it started or was last reset (`heap_reset`), bit `class` for each: what a reset walks.
+let HEAP_CLASSES_USED: s64 = 75
+
+let HEAP_WORDS: s64 = 76
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0
@@ -583,14 +586,26 @@ pub fn heap_reserved(heap, pages: s64) {
 
 /// Empties an arena's heap and keeps its pages for its next blocks: its small pages go to its empty pages, its runs back to the pools, and its tallies to none. Every block it held is gone.
 pub fn heap_reset(heap: s64) {
+  // an arena frees nothing, so a heap with no live block has made none since its last reset
+  if get(address: heap, offset: HEAP_LIVE_BLOCKS) == 0
+    && get(address: heap, offset: HEAP_POOLS) == 0 {
+    return
+  }
   while get(address: heap, offset: HEAP_POOLS) != 0 {
     heap_end(heap: get(address: heap, offset: HEAP_POOLS))
   }
+  used := get(address: heap, offset: HEAP_CLASSES_USED)
+  put(address: heap, offset: HEAP_CLASSES_USED, value: 0)
   mut class: s64 = 3
-  while class < CLASS_COUNT
+  while used >> class != 0 && class < CLASS_COUNT
     invariant class >= 3 {
-    pages_kept(heap, first: get(address: heap, offset: HEAP_AVAILABLE + class))
-    put(address: heap, offset: HEAP_AVAILABLE + class, value: 0)
+    if used >> class & 1 != 0 {
+      pages_kept(
+        heap,
+        first: get(address: heap, offset: HEAP_AVAILABLE + class),
+      )
+      put(address: heap, offset: HEAP_AVAILABLE + class, value: 0)
+    }
     class += 1
   }
   pages_kept(heap, first: get(address: heap, offset: HEAP_FULL))
@@ -981,6 +996,11 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
     if page == 0 {
       page = page_for_class(heap, class)
       list_push(heap, offset: HEAP_AVAILABLE + class, page)
+      put(
+        address: heap,
+        offset: HEAP_CLASSES_USED,
+        value: get(address: heap, offset: HEAP_CLASSES_USED) | 1 << class,
+      )
     }
     stride := get(address: page, offset: PAGE_STRIDE)
     free := get(address: page, offset: PAGE_FREE)
@@ -1915,13 +1935,13 @@ pub fn strata_staging_start(arena_heap, outer: s64) -> s64 {
   0
 }
 
-/// A new, empty placed list with room for `capacity` blocks, in the arena heap, which records it.
+/// A new, empty placed list with room for `capacity` blocks, in the task's heap (so the arena's heap stays empty when its value is all placed), which the arena heap records.
 fn placed_list_made(
   arena_heap, outer: s64,
   capacity: s64 where it >= 0,
 ) -> s64 {
   placed := allocate_in(
-    heap: arena_heap,
+    heap: get(address: arena_heap, offset: HEAP_TASK),
     words: PLACED_ENTRIES + capacity,
     packed: false,
   )
@@ -1951,6 +1971,7 @@ fn placed_list_grown(arena_heap, placed: s64) -> s64 {
     at += 1
   }
   put(address: grown, offset: PLACED_COUNT, value: count)
+  free_from(running: get(address: arena_heap, offset: HEAP_TASK), block: placed)
   grown
 }
 
@@ -1972,6 +1993,7 @@ pub fn strata_placed_freed(arena_heap: s64) -> s64 {
     }
     at += 1
   }
+  free_from(running: get(address: arena_heap, offset: HEAP_TASK), block: placed)
   0
 }
 
