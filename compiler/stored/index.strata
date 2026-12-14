@@ -170,7 +170,7 @@ pub fn tag_limit() -> Int where it == 1048576 {
 }
 
 /// The key of the type or contract an expression starts with: `List` for `List[T]`.
-pub fn head_key(_type: Expression) -> Id? {
+pub noalloc fn head_key(_type: Expression) -> Id? {
   match _type.form {
     Global { key } => key,
     TypeApplication { generic, .. } => head_key(generic),
@@ -179,7 +179,7 @@ pub fn head_key(_type: Expression) -> Id? {
   }
 }
 
-fn hole_body(_body: Expression?) -> Bool {
+noalloc fn hole_body(_body: Expression?) -> Bool {
   match _body {
     Some(expression) => match expression.form {
       Hole { .. } => true,
@@ -580,7 +580,7 @@ pub fn build_index(_packages: []Package) -> Index {
 }
 
 /// Whether an entry is a type that names a refinement of a type other than a record, a tuple or a sum, without `distinct`: `Natural` for `Int where it >= 0`.
-pub fn refinement_name(entry: Entry) -> Bool {
+pub noalloc fn refinement_name(entry: Entry) -> Bool {
   match entry {
     TypeEntry { definition, .. } => match definition.form {
       TypeDefinition { distinct_: is_distinct, value, .. } => !is_distinct
@@ -600,7 +600,7 @@ pub fn refinement_name(entry: Entry) -> Bool {
 }
 
 /// A type without the refinements at its top.
-fn plain_base(_type: Expression) -> Expression {
+noalloc fn plain_base(_type: Expression) -> Expression {
   match _type.form {
     Refinement { base, .. } => plain_base(base),
     _ => _type,

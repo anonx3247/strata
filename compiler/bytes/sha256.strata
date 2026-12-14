@@ -132,7 +132,7 @@ fn padded_tail(
 }
 
 /// The big-endian word of the four bytes of `message` from `at`.
-fn word_from(message: []u8, at: usize) -> u32
+noalloc fn word_from(message: []u8, at: usize) -> u32
   requires at + 4 <= message.len() {
   u32(message.item(at)) << 24
     | u32(message.item(at + 1)) << 16
@@ -353,7 +353,7 @@ fn expanded(window: Window) -> Window {
 }
 
 /// One word of the schedule from the words 16, 15, 7 and 2 before it.
-fn next_word(early, seventh, late, sixteenth: u32) -> u32 {
+noalloc fn next_word(early, seventh, late, sixteenth: u32) -> u32 {
   low := turned(word: early, right: 7, left: 25)
     ^ turned(word: early, right: 18, left: 14)
     ^ early >> 3
@@ -364,7 +364,7 @@ fn next_word(early, seventh, late, sixteenth: u32) -> u32 {
 }
 
 /// One round of the compression with its constant and schedule word.
-fn round(state: State, key, word: u32) -> State {
+noalloc fn round(state: State, key, word: u32) -> State {
   e := state.e
   a := state.a
   mixed := turned(word: e, right: 6, left: 26)
@@ -392,7 +392,7 @@ fn round(state: State, key, word: u32) -> State {
 }
 
 /// Sixteen rounds, with sixteen constants and sixteen schedule words.
-fn sixteen_rounds(state: State, keys, window: Window) -> State {
+noalloc fn sixteen_rounds(state: State, keys, window: Window) -> State {
   mut next := state
   next = round(state: next, key: keys.word_0, word: window.word_0)
   next = round(state: next, key: keys.word_1, word: window.word_1)
@@ -440,7 +440,7 @@ fn compressed(
 }
 
 /// A word turned right by `right` bits, `left` being 32 less `right`.
-fn turned(word, right, left: u32) -> u32 {
+noalloc fn turned(word, right, left: u32) -> u32 {
   word >> right | word << left
 }
 

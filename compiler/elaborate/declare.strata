@@ -375,7 +375,7 @@ fn function_interface(
   generics_mark := state.generics.len()
   locals_mark := state.locals.len()
   match written.form {
-    WrittenFunction { type_parameters: written_type_parameters, parameters: written_parameters, result, result_names, contracts: written_contracts, body } => {
+    WrittenFunction { type_parameters: written_type_parameters, parameters: written_parameters, result, result_names, contracts: written_contracts, body, noalloc_ } => {
       require_snake_case(
         mut state,
         position: written.position,
@@ -464,6 +464,7 @@ fn function_interface(
           result: typed_result.expression,
           contracts: stored_contracts,
           body: None,
+          noalloc_,
         },
       }
       context := settle_context(mut state)
@@ -2906,12 +2907,13 @@ fn with_body(
   body: Expression,
 ) -> Definition {
   form := match definition.form {
-    Function { type_parameters, parameters, result, contracts: stored_contracts, .. } => Function {
+    Function { type_parameters, parameters, result, contracts: stored_contracts, noalloc_, .. } => Function {
       type_parameters,
       parameters,
       result,
       contracts: stored_contracts,
       body: body,
+      noalloc_,
     },
     Law { type_parameters, parameters, requires_: required, holds_: held, .. } => Law {
       type_parameters,

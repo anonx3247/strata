@@ -299,7 +299,7 @@ fn definition_form(
   }
   name := name_of_id(site, id: definition.id)
   match definition.form {
-    Function { type_parameters, parameters, result, contracts, body } => {
+    Function { type_parameters, parameters, result, contracts, body, noalloc_ } => {
       mut next := start
       generics := type_parameters_form(
         site,
@@ -319,7 +319,16 @@ fn definition_form(
       names := result_names(site, result: result_part)
       next += expression_size(result)
       parts += [
-        Words(visibility + "fn " + name),
+        Words(
+          visibility
+            + if noalloc_ {
+              "noalloc "
+            } else {
+              ""
+            }
+            + "fn "
+            + name,
+        ),
         generics,
         parameters_form(site, parameters: listed_parameters),
         result_form(site, result: result_part, names),

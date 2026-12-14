@@ -167,7 +167,7 @@ fn only_before_comments(tokens: []Token, index: usize) -> Bool
 }
 
 /// Whether a comment after this token starts a line of its own.
-fn opens_a_line(_kind: TokenKind) -> Bool {
+noalloc fn opens_a_line(_kind: TokenKind) -> Bool {
   match _kind {
     Newline => true,
     Punctuation(mark) => mark == MarkOpenBrace
@@ -253,7 +253,7 @@ pub fn at_punctuation(p: Parser, mark: PunctuationMark) -> Bool {
 }
 
 /// Whether the token `offset` places ahead is the punctuation `mark`.
-pub fn punctuation_ahead(
+pub noalloc fn punctuation_ahead(
   p: Parser,
   offset: usize,
   mark: PunctuationMark,
@@ -349,7 +349,11 @@ pub fn at_keyword(p: Parser, word: KeywordName) -> Bool {
 }
 
 /// Whether the token `offset` places ahead is the keyword `word`.
-pub fn keyword_ahead(p: Parser, offset: usize, word: KeywordName) -> Bool {
+pub noalloc fn keyword_ahead(
+  p: Parser,
+  offset: usize,
+  word: KeywordName,
+) -> Bool {
   index := p.at + offset
   index < p.tokens.len()
     && match p.tokens.item(index).kind {
@@ -581,14 +585,14 @@ pub fn statement_operator(_p: Parser) -> PunctuationMark? {
 }
 
 /// Whether a mark opens a bracket: `(`, `[` or `{`.
-pub fn is_opening(_mark: PunctuationMark) -> Bool {
+pub noalloc fn is_opening(_mark: PunctuationMark) -> Bool {
   _mark == MarkOpenParenthesis
     || _mark == MarkOpenBracket
     || _mark == MarkOpenBrace
 }
 
 /// Whether a mark closes a bracket: `)`, `]` or `}`.
-pub fn is_closing(_mark: PunctuationMark) -> Bool {
+pub noalloc fn is_closing(_mark: PunctuationMark) -> Bool {
   _mark == MarkCloseParenthesis
     || _mark == MarkCloseBracket
     || _mark == MarkCloseBrace

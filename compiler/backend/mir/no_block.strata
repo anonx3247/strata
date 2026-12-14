@@ -1,0 +1,240 @@
+//! `noalloc` (SPEC.md 10.10): which routines of a counted program make no block, worked out over the call graph, and the problems of the routines marked `noalloc` that may make one.
+
+use backend.mir.{Program, Routine, Instruction, CallNamed, CallAddress, Unique}
+
+/// Why a routine may make a block: an instruction of its own, or a call of a routine that may.
+pub type Allocation =
+  | OwnInstruction { pub what: String }
+  | Through { pub callee: String }
+
+/// What a routine may do, by itself: its first allocating instruction, and the routines of the program it calls.
+type Reach = { own: String?, callees: []String }
+
+/// The routines of core's page allocator and of core's allocators that make a block: the roots every allocation reaches.
+fn allocation_root(_name: String) -> Bool {
+  bare := bare_name(_name)
+  _name.starts_with("core:pages.")
+    && (bare.starts_with("strata_allocate")
+      || bare == "strata_heap_start"
+      || bare == "strata_staging_start"
+      || bare == "strata_pages_start"
+      || bare == "strata_copy_block_placed")
+    || _name.starts_with("core:allocator.allocate_under")
+    || _name.starts_with("core:allocator.raw_words")
+}
+
+/// The routines of core's page allocator that are no root: they free, read and keep the pages, and make no block for a caller.
+fn page_keeping(_name: String) -> Bool {
+  _name.starts_with("core:pages.") && !allocation_root(_name)
+}
+
+/// A routine's name with its module, its number and its type arguments left out: `strata_allocate` for `core:pages.strata_allocate#12`.
+pub fn bare_name(_name: String) -> String {
+  base := _name.split("#").first() or _name
+  base.split(".").last() or base
+}
+
+/// A routine's name with its number left out: `std:collections.sum<s64>` for `std:collections.sum#40<s64>`, `main.f$lambda2` for `main.f#3$lambda2`.
+pub fn shown_name(_name: String) -> String {
+  parts := _name.split("#")
+  head := parts.first() or _name
+  tail := parts.get(1) or ""
+  bytes := tail.bytes()
+  mut start: usize = 0
+  while start < bytes.len() && bytes[start] >= 48 && bytes[start] <= 57 {
+    start += 1
+  }
+  head + tail.slice(from: start, to: tail.byte_len())
+}
+
+/// The foreign functions of core's runtime that make no block: memory words, atomics, pages, texts read, hashes, counts let go of, writes to the world, and panics.
+fn foreign_without_block(_name: String) -> Bool {
+  _name.starts_with("strata_load")
+    || _name.starts_with("strata_store")
+    || _name.starts_with("strata_atomic_")
+    || _name.starts_with("strata_site_")
+    || _name.starts_with("strata_free")
+    || _name.starts_with("strata_release")
+    || _name == "strata_drop"
+    || _name == "strata_drop_closure"
+    || _name == "strata_resource_drop"
+    || _name == "strata_held_once"
+    || _name == "strata_heap_now"
+    || _name == "strata_panic"
+    || _name == "strata_fail"
+    || _name == "strata_exit"
+    || _name == "strata_utf8_fault"
+    || _name == "strata_text_length"
+    || _name == "strata_text_address"
+    || _name == "strata_text_equal"
+    || _name == "strata_text_compare"
+    || _name == "strata_text_find"
+    || _name == "strata_text_hash"
+    || _name == "strata_hash_mix"
+    || _name == "strata_word_order"
+    || _name == "strata_equal_words"
+    || _name == "strata_copy_bytes"
+    || _name == "strata_copy_words"
+    || _name == "strata_write"
+    || _name == "strata_print_line"
+    || _name == "strata_print_error_line"
+    || _name == "strata_last_error"
+    || _name == "strata.poll"
+    || _name == "mmap"
+    || _name == "munmap"
+    || _name == "madvise"
+    || _name == "pthread_self"
+}
+
+/// What one instruction makes by itself, when it may make a block; the callee it reaches in `routines` otherwise.
+fn instruction_reach(
+  instruction: Instruction,
+  routines: Dict[String, Routine],
+) -> (String?, String?) {
+  match instruction.operation {
+    CallNamed { function, .. } => if allocation_root(function) {
+      (Some(f"calls `{shown_name(function)}`, which makes a block"), None)
+    } else if routines.contains(function) {
+      (None, Some(function))
+    } else if foreign_without_block(function) {
+      (None, None)
+    } else {
+      (
+        Some(
+          f"calls the foreign function `{function}`, which may make a block",
+        ),
+        None,
+      )
+    },
+    CallAddress { .. } => (
+      Some(
+        "calls through an address (a closure or a contract value), which may make a block",
+      ),
+      None,
+    ),
+    Unique { .. } => (
+      Some("copies a block held more than once (to change it in place)"),
+      None,
+    ),
+    _ => (None, None),
+  }
+}
+
+/// What a routine may do by itself (`Reach`).
+fn routine_reach(routine: Routine, routines: Dict[String, Routine]) -> Reach {
+  if allocation_root(routine.name) {
+    return Reach { own: "makes a block", callees: [] }
+  }
+  if page_keeping(routine.name) {
+    return Reach { own: None, callees: [] }
+  }
+  mut own: String? = None
+  mut callees: []String = []
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      (made, callee) := instruction_reach(instruction, routines)
+      if own is None && made != None {
+        own = made
+      }
+      match callee {
+        Some(found) => mut callees.push(found),
+        None => {},
+      }
+    }
+  }
+  Reach { own, callees }
+}
+
+/// The routines of a program that may make a block, each with why (`Allocation`): the least set closed under calls, so every routine left out makes no block, recursion included (the greatest `noalloc` set).
+pub fn allocating_routines(program: Program) -> Dict[String, Allocation] {
+  mut routines: Dict[String, Routine] = Dict {}
+  for routine in program.functions {
+    mut routines.insert(key: routine.name, value: routine)
+  }
+  mut callers: Dict[String, []String] = Dict {}
+  mut allocating: Dict[String, Allocation] = Dict {}
+  mut waiting: []String = []
+  for routine in program.functions {
+    reach := routine_reach(routine, routines)
+    for callee in reach.callees {
+      mut listed := callers.get(callee) or []
+      mut listed.push(routine.name)
+      mut callers.insert(key: callee, value: listed)
+    }
+    match reach.own {
+      Some(what) => {
+        mut allocating.insert(key: routine.name, value: OwnInstruction { what })
+        mut waiting.push(routine.name)
+      },
+      None => {},
+    }
+  }
+  while waiting.len() > 0 {
+    callee := mut waiting.pop() or break
+    for caller in callers.get(callee) or [] {
+      if !allocating.contains(caller) {
+        mut allocating.insert(key: caller, value: Through { callee })
+        mut waiting.push(caller)
+      }
+    }
+  }
+  allocating
+}
+
+/// The routines of a program that make no block (SPEC.md 10.10's inference): every routine not in `allocating_routines`.
+pub fn noalloc_routines(program: Program) -> Set[String] {
+  allocating := allocating_routines(program)
+  mut found: Set[String] = Set {}
+  for routine in program.functions {
+    if !allocating.contains(routine.name) {
+      mut found.insert(routine.name)
+    }
+  }
+  found
+}
+
+/// Whether a routine is an instance of a function marked `noalloc`: its name, type arguments left out, is one of `marked`.
+fn is_marked(name: String, marked: Set[String]) -> Bool {
+  base := match name.split("<").first() {
+    Some(found) => found,
+    None => name,
+  }
+  marked.contains(base)
+}
+
+/// The chain of calls from `name` to the instruction that makes a block, as words: "calls `g`, which calls `h`, which copies …".
+fn chain(name: String, allocating: Dict[String, Allocation]) -> String {
+  mut at := name
+  mut words := ""
+  mut steps: usize = 0
+  while steps < 64 {
+    match allocating.get(at) {
+      Some(OwnInstruction { what }) => return words + what,
+      Some(Through { callee }) => {
+        words += f"calls `{shown_name(callee)}`, which "
+        at = callee
+      },
+      None => return words + "makes a block",
+    }
+    steps += 1
+  }
+  words + "…"
+}
+
+/// The problems of a counted program's routines marked `noalloc` (`Program.noalloc_marked`): for each instance that may make a block, its name and the chain of calls to what makes it. An instance whose values are all plain (no type argument may hold a block) is checked by its own instructions and calls alone, as every other.
+pub fn noalloc_problems(program: Program) -> []String {
+  if program.noalloc_marked.len() == 0 {
+    return []
+  }
+  allocating := allocating_routines(program)
+  mut problems: []String = []
+  for routine in program.functions {
+    if is_marked(name: routine.name, marked: program.noalloc_marked)
+      && allocating.contains(routine.name) {
+      mut problems.push(
+        f"`{shown_name(routine.name)}` is marked `noalloc` but may make a block: it {chain(name: routine.name, allocating)}",
+      )
+    }
+  }
+  problems
+}

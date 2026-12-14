@@ -25,12 +25,12 @@ let PRIME_5: u64 = 2870177450012600261
 pub type WordHash = { first: u64, second: u64, count: u64 }
 
 /// A hash that has taken no word.
-pub fn word_hash() -> WordHash {
+pub noalloc fn word_hash() -> WordHash {
   WordHash { first: PRIME_5, second: PRIME_1, count: 0 }
 }
 
 /// Takes one word into each lane.
-pub fn take(mut _hash: WordHash, word: u64) {
+pub noalloc fn take(mut _hash: WordHash, word: u64) {
   _hash.first = turned(
     word: _hash.first.wrapping_add(word.wrapping_mul(PRIME_2)),
     left: 31,
@@ -121,7 +121,7 @@ pub fn bytes_words(_bytes: []u8) -> []u64 {
 }
 
 /// Takes a hash's 16 bytes, as the two words `hash_as_words` gives.
-pub fn take_hash(mut _hash: WordHash, taken: []u8) {
+pub noalloc fn take_hash(mut _hash: WordHash, taken: []u8) {
   take(mut _hash, word: word_at(taken, offset: 0))
   take(mut _hash, word: word_at(taken, offset: 8))
 }
@@ -134,7 +134,7 @@ pub fn hash_as_words(_taken: []u8) -> []u64 {
 
 /// The word the 8 bytes at `offset` spell, the first the lowest; a byte past
 /// the end counts as 0.
-fn word_at(_taken: []u8, offset: usize) -> u64 {
+noalloc fn word_at(_taken: []u8, offset: usize) -> u64 {
   mut word: u64 = 0
   mut place: usize = 8
   while place > 0
@@ -196,7 +196,7 @@ pub fn hash_words(_words: []u64) -> ([]u8) where it.len() == 16 {
 
 /// xxHash64's final mix of a lane: one to one, every bit of the result
 /// depending on every bit of the lane.
-fn mixed(_lane: u64) -> u64 {
+noalloc fn mixed(_lane: u64) -> u64 {
   mut value := _lane ^ _lane >> 33
   value = value.wrapping_mul(PRIME_2)
   value = value ^ value >> 29
@@ -205,7 +205,7 @@ fn mixed(_lane: u64) -> u64 {
 }
 
 /// A word turned left by `left` bits, `right` being 64 less `left`.
-fn turned(word, left, right: u64) -> u64 {
+noalloc fn turned(word, left, right: u64) -> u64 {
   word << left | word >> right
 }
 

@@ -124,7 +124,7 @@ pub type HexDigit = Int where it >= 0 && it < 16
 type TextRun = { text: String, end: usize, closes: Bool }
 
 /// The line and column of a byte offset of `text`.
-pub fn line_column(text: String, position: usize) -> LineColumn {
+pub noalloc fn line_column(text: String, position: usize) -> LineColumn {
   mut line: usize = 1
   mut column: usize = 1
   mut index: usize = 0
@@ -146,7 +146,7 @@ pub fn line_column(text: String, position: usize) -> LineColumn {
   LineColumn { line, column }
 }
 
-fn is_continuation(_byte: u8) -> Bool {
+noalloc fn is_continuation(_byte: u8) -> Bool {
   _byte >= 128 && _byte < 192
 }
 
@@ -173,7 +173,7 @@ pub law hex_digits_round_trip(_value: HexDigit)
   }
 
 /// Whether a byte is a hexadecimal digit, of either case.
-fn is_hex_digit(_byte: u8) -> Bool {
+noalloc fn is_hex_digit(_byte: u8) -> Bool {
   _byte >= 48 && _byte <= 57
     || _byte >= 97 && _byte <= 102
     || _byte >= 65 && _byte <= 70
@@ -273,7 +273,7 @@ pub fn scan_text(_source: String) -> Scan ! LexError {
 }
 
 /// Where a text's tokens start: past its byte order mark, if it has one.
-fn text_start(_source: String) -> usize {
+noalloc fn text_start(_source: String) -> usize {
   if byte_is(source: _source, position: 0, value: 239)
     && byte_is(source: _source, position: 1, value: 187)
     && byte_is(source: _source, position: 2, value: 191) {
@@ -284,7 +284,7 @@ fn text_start(_source: String) -> usize {
 }
 
 /// The byte at a position, when it is inside the text.
-fn byte_in(source: String, position: usize) -> u8? {
+noalloc fn byte_in(source: String, position: usize) -> u8? {
   if position < source.byte_len() {
     source.byte_at(position)
   } else {
@@ -293,7 +293,7 @@ fn byte_in(source: String, position: usize) -> u8? {
 }
 
 /// Whether the byte at a position is inside the text and has a value.
-fn byte_is(source: String, position: usize, value: u8) -> Bool
+noalloc fn byte_is(source: String, position: usize, value: u8) -> Bool
   ensures !it || position < source.byte_len() {
   position < source.byte_len() && source.byte_at(position) == value
 }
@@ -672,7 +672,7 @@ fn sequence_size(_first: Int) -> usize {
 }
 
 /// The message for a string that its line doesn't close.
-fn unclosed_string() -> String {
+noalloc fn unclosed_string() -> String {
   "a string not closed on its line"
 }
 
@@ -683,13 +683,13 @@ pub fn is_control(_code: Int) -> Bool {
 
 /// An ASCII byte that is no control character: in a string it stands for
 /// itself, unless it is a quote, a backslash or a brace.
-fn is_printable_ascii(_byte: u8) -> Bool {
+noalloc fn is_printable_ascii(_byte: u8) -> Bool {
   _byte >= 32 && _byte < 127
 }
 
 /// An error found inside the interpolation that opens at `opening`, if
 /// any: a string its line doesn't close leaves the interpolation unclosed.
-fn within(opening: usize?, error: LexError) -> LexError {
+noalloc fn within(opening: usize?, error: LexError) -> LexError {
   match opening {
     Some(open) => if error.message == unclosed_string() {
       LexError { position: open, message: "an unclosed interpolation" }
@@ -848,7 +848,7 @@ let WORD_BYTES: String = "................................................cccccc
   + "................................................................"
 
 /// A byte that can start an identifier.
-pub fn is_word_start(_byte: u8) -> Bool {
+pub noalloc fn is_word_start(_byte: u8) -> Bool {
   WORD_BYTES.byte_at(usize(_byte)) == 115
 }
 
@@ -870,7 +870,7 @@ fn is_letter(_byte: u8) -> Bool {
 }
 
 /// The offset after the word that starts at `start`.
-fn word_end(source: String, start: usize) -> usize
+noalloc fn word_end(source: String, start: usize) -> usize
   ensures it >= start {
   mut end := start
   while end < source.byte_len() && is_word_byte(source.byte_at(end)) {
@@ -880,7 +880,7 @@ fn word_end(source: String, start: usize) -> usize
 }
 
 /// A byte that can continue an identifier.
-pub fn is_word_byte(_byte: u8) -> Bool {
+pub noalloc fn is_word_byte(_byte: u8) -> Bool {
   WORD_BYTES.byte_at(usize(_byte)) != 46
 }
 
@@ -897,7 +897,7 @@ fn is_decimal_digit(_byte: u8) -> Bool {
 }
 
 /// Whether a decimal digit is at a position.
-fn digit_at(source: String, position: usize) -> Bool
+noalloc fn digit_at(source: String, position: usize) -> Bool
   ensures !it || position < source.byte_len() {
   position < source.byte_len() && is_decimal_digit(source.byte_at(position))
 }
@@ -1122,7 +1122,7 @@ fn multiply_add(natural: []u8, factor, addend: Int) -> []u8 {
 }
 
 /// The largest exponent a decimal literal may end with, either way.
-fn exponent_limit() -> Int {
+noalloc fn exponent_limit() -> Int {
   1000000000
 }
 
@@ -1218,7 +1218,7 @@ pub fn conflict_marker_text(source: String, token: Token) -> String {
 }
 
 /// Whether a token is a comment of any of the three kinds.
-pub fn is_comment(_kind: TokenKind) -> Bool {
+pub noalloc fn is_comment(_kind: TokenKind) -> Bool {
   match _kind {
     CommentToken => true,
     DocCommentToken => true,
@@ -1341,7 +1341,7 @@ fn settle(mut kept: []Token, pending: []Pending, dropped_after: Bool) {
 
 /// Whether a newline after a token of this kind is dropped (rule 2):
 /// `derive_on_line` says a `derive` comes before it on its line.
-fn continues_after(_kind: TokenKind, derive_on_line: Bool) -> Bool {
+noalloc fn continues_after(_kind: TokenKind, derive_on_line: Bool) -> Bool {
   match _kind {
     Punctuation(mark) => mark == MarkOpenBrace
       || mark == MarkComma
@@ -1352,7 +1352,7 @@ fn continues_after(_kind: TokenKind, derive_on_line: Bool) -> Bool {
 }
 
 /// The operators that continue a line across a newline (section 1.10).
-fn is_continuing_operator(_mark: PunctuationMark) -> Bool {
+noalloc fn is_continuing_operator(_mark: PunctuationMark) -> Bool {
   match _mark {
     MarkEquivalent | MarkImplies | MarkPipe | MarkPower | MarkShiftLeft | MarkShiftRight | MarkDeclare | MarkArrow | MarkFatArrow | MarkEqual | MarkNotEqual | MarkLessOrEqual | MarkGreaterOrEqual | MarkAnd | MarkOr | MarkAddAssign | MarkSubtractAssign | MarkMultiplyAssign | MarkDivideAssign | MarkRemainderAssign | MarkColon | MarkAssign | MarkLess | MarkGreater | MarkPlus | MarkMinus | MarkStar | MarkSlash | MarkPercent | MarkBar | MarkAmpersand | MarkCaret => true,
     _ => false,
@@ -1360,7 +1360,7 @@ fn is_continuing_operator(_mark: PunctuationMark) -> Bool {
 }
 
 /// Whether a newline before a token of this kind is dropped (rule 3).
-fn continues_before(_kind: TokenKind) -> Bool {
+noalloc fn continues_before(_kind: TokenKind) -> Bool {
   match _kind {
     Punctuation(mark) => mark == MarkCloseBrace
       || mark == MarkCloseParenthesis
@@ -1373,7 +1373,7 @@ fn continues_before(_kind: TokenKind) -> Bool {
 }
 
 /// The keywords that continue the line before them (section 1.10).
-fn is_continuing_keyword(_word: KeywordName) -> Bool {
+noalloc fn is_continuing_keyword(_word: KeywordName) -> Bool {
   match _word {
     KeywordElse | KeywordOr | KeywordExcept | KeywordWith | KeywordWhere | KeywordRequires | KeywordEnsures | KeywordHolds | KeywordDecreases | KeywordInvariant | KeywordBy | KeywordAs => true,
     _ => false,

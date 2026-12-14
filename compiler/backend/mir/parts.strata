@@ -108,7 +108,7 @@ fn value_types(routine: Routine) -> IndexDict[ValueIndex, ValueType] {
 }
 
 /// Whether an operation changes counts: the operations spreading turns into one per counted word.
-fn is_count_operation(_operation: Operation) -> Bool {
+noalloc fn is_count_operation(_operation: Operation) -> Bool {
   match _operation {
     Dup(_) | Retain(_) | Drop { .. } | Release { .. } | TakeOut { .. } => true,
     _ => false,

@@ -40,6 +40,7 @@ use std.process.program_identity
 use backend.mir.alike.alike_merged
 use backend.mir.shared.bodies_shared
 use backend.mir.panics.panics_merged
+use backend.mir.no_block.noalloc_problems
 use backend.llvm.text.is_hot
 use backend.mir.CountedWord
 use backend.mir.destinations.destinations_placed
@@ -619,6 +620,12 @@ fn finished_program(
   match allocating_allocator(program: finished) {
     Some(message) => return Err([Unplaced { message }]),
     None => {},
+  }
+  if library.len() == 0 {
+    problems := noalloc_problems(program: finished)
+    if problems.len() > 0 {
+      return [Unplaced { message } for message in problems]
+    }
   }
   finished
 }

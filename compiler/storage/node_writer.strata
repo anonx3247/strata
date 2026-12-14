@@ -339,8 +339,11 @@ fn write_own(mut writer: Writer, node: Node) {
 fn write_definition(mut writer: Writer, definition: Definition) {
   put(mut writer, value: definition_tag(definition))
   match definition.form {
-    Function { type_parameters, parameters, contracts, body, .. } => {
-      put_flags(mut writer, flags: [definition.public, body is Some(_)])
+    Function { type_parameters, parameters, contracts, body, noalloc_, .. } => {
+      put_flags(
+        mut writer,
+        flags: [definition.public, body is Some(_), noalloc_],
+      )
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
       put(mut writer, value: parameters.len())

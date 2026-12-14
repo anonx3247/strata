@@ -92,7 +92,7 @@ pub fn substituted_in(
 }
 
 /// Whether `substituted_walk` gives a type other than itself: it holds a type parameter, `Self` or a refinement where the walk looks.
-fn changes_in_substitution(_type: Expression) -> Bool {
+noalloc fn changes_in_substitution(_type: Expression) -> Bool {
   match _type.form {
     Local { .. } => true,
     KnownType { .. } => true,
@@ -122,7 +122,7 @@ fn changes_in_substitution(_type: Expression) -> Bool {
 }
 
 /// Whether `changes_in_substitution` holds of one of the types.
-fn any_changes(types: []Expression) -> Bool {
+noalloc fn any_changes(types: []Expression) -> Bool {
   for item in types {
     if changes_in_substitution(item) {
       return true
