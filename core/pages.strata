@@ -192,7 +192,10 @@ pub let HEAP_ARENA: s64 = 72
 pub let HEAP_OUTER: s64 = 73
 
 /// The words of a heap.
-let HEAP_WORDS: s64 = 74
+/// In a task's heap, the depth of its running arena's heap (`HEAP_ARENA`), 0 for none: what `arena_held_once` compares a block's depth with.
+pub let HEAP_ARENA_DEPTH: s64 = 74
+
+let HEAP_WORDS: s64 = 75
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0
@@ -545,6 +548,108 @@ fn heap_made(region, outer: s64) -> s64 {
 /// Sets the words an arena's heap may take (0: no limit).
 pub fn heap_limit(heap, words: s64) {
   put(address: heap, offset: HEAP_LIMIT_WORDS, value: words)
+}
+
+/// Takes `pages` pages for an arena's heap at once, one run of the region's never used pages, and keeps them among its empty pages: a fixed arena's size, reserved up front.
+pub fn heap_reserved(heap, pages: s64) {
+  if pages <= 0 {
+    return
+  }
+  region := get(address: heap, offset: HEAP_REGION)
+  first := runtime_atomic_add(
+    address: region,
+    offset: REGION_BUMP,
+    amount: pages.wrapping_mul(PAGE_BYTES),
+  )
+  if first.wrapping_add(pages.wrapping_mul(PAGE_BYTES))
+    > get(address: region, offset: REGION_END)
+    || first == 0 {
+    _ := runtime_panic(word_of("out of memory: the region is used up"))
+  }
+  mut at: s64 = 0
+  while at < pages
+    invariant at >= 0 {
+    page_kept(heap, page: first.wrapping_add(at.wrapping_mul(PAGE_BYTES)))
+    at += 1
+  }
+  put(
+    address: heap,
+    offset: HEAP_PAGE_WORDS,
+    value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(
+      pages.wrapping_mul(PAGE_WORDS),
+    ),
+  )
+}
+
+/// Empties an arena's heap and keeps its pages for its next blocks: its small pages go to its empty pages, its runs back to the pools, and its tallies to none. Every block it held is gone.
+pub fn heap_reset(heap: s64) {
+  while get(address: heap, offset: HEAP_POOLS) != 0 {
+    heap_end(heap: get(address: heap, offset: HEAP_POOLS))
+  }
+  mut class: s64 = 3
+  while class < CLASS_COUNT
+    invariant class >= 3 {
+    pages_kept(heap, first: get(address: heap, offset: HEAP_AVAILABLE + class))
+    put(address: heap, offset: HEAP_AVAILABLE + class, value: 0)
+    class += 1
+  }
+  pages_kept(heap, first: get(address: heap, offset: HEAP_FULL))
+  put(address: heap, offset: HEAP_FULL, value: 0)
+  region := get(address: heap, offset: HEAP_REGION)
+  mut run := get(address: heap, offset: HEAP_RUNS)
+  while run != 0 {
+    next := get(address: run, offset: PAGE_NEXT)
+    words := if get(address: run, offset: PAGE_CLASS) == -2 {
+      get(address: run, offset: PAGE_PAGES) / 8
+    } else {
+      get(address: run, offset: PAGE_PAGES).wrapping_mul(PAGE_WORDS)
+    }
+    put(
+      address: heap,
+      offset: HEAP_PAGE_WORDS,
+      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_sub(words),
+    )
+    run_given_back(region, run)
+    run = next
+  }
+  put(address: heap, offset: HEAP_RUNS, value: 0)
+  put(address: heap, offset: HEAP_PACKED, value: 0)
+  put(address: heap, offset: HEAP_TAKEN_WORDS, value: 0)
+  put(address: heap, offset: HEAP_LIVE_BLOCKS, value: 0)
+  put(address: heap, offset: HEAP_LIVE_WORDS, value: 0)
+}
+
+/// Keeps each page of a list (linked by `PAGE_NEXT`) among the heap's empty pages, whatever their number; with `POISON_FREED`, its words written with `POISON`, so that a block read after the reset shows.
+fn pages_kept(heap, first: s64) {
+  mut page := first
+  while page != 0 {
+    next := get(address: page, offset: PAGE_NEXT)
+    if get(address: heap, offset: HEAP_FLAGS) & POISON_FREED != 0 {
+      mut at := PAGE_DESCRIPTOR_WORDS
+      while at < PAGE_WORDS
+        invariant at >= 0 {
+        put(address: page, offset: at, value: POISON)
+        at += 1
+      }
+    }
+    page_kept(heap, page)
+    page = next
+  }
+}
+
+/// Puts `page` among the heap's empty pages.
+fn page_kept(heap, page: s64) {
+  put(
+    address: page,
+    offset: PAGE_NEXT,
+    value: get(address: heap, offset: HEAP_EMPTY),
+  )
+  put(address: heap, offset: HEAP_EMPTY, value: page)
+  put(
+    address: heap,
+    offset: HEAP_EMPTY_COUNT,
+    value: get(address: heap, offset: HEAP_EMPTY_COUNT).wrapping_add(1),
+  )
 }
 
 /// Puts the pool heap `pool` in the list of its task's heap `task_heap`, so that it ends with it if it is not closed first.
@@ -2134,10 +2239,8 @@ pub fn arena_held_once(value: s64) -> s64 {
     return 1
   }
   depth := depth_of(header)
-  running := get(address: task_heap(), offset: HEAP_ARENA)
   if depth != 0
-    && running != 0
-    && depth == get(address: running, offset: HEAP_DEPTH) {
+    && depth == get(address: running_heap(), offset: HEAP_ARENA_DEPTH) {
     1
   } else {
     0

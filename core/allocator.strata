@@ -35,6 +35,10 @@ use pages.{
   COUNTED_PLAIN,
   arc_heap,
   heap_limit,
+  heap_reserved,
+  heap_reset,
+  HEAP_TAKEN_WORDS,
+  HEAP_ARENA_DEPTH,
   strata_staging_start,
   strata_placed_freed,
   task_heap,
@@ -112,14 +116,15 @@ impl OwnHeap for Pool
 /// An allocator that counts nothing (SPEC.md 10.3): pages of its own, handed out block by block and given back all at once when it closes. A block under it is sealed, and its value leaves it when the block ends.
 pub type Arena = { heap: s64 }
 
-/// A new arena, with no size.
-pub fn arena() -> Arena {
-  arena_made(words: 0)
-}
-
-/// A new arena whose blocks may take `size` at most: an allocation past it panics.
-pub fn limited_arena(size: Bytes) -> Arena {
-  arena_made(words: int_word(size.count) / 8)
+/// A new arena: one that grows as it needs with no `size` (a size of 0), else a fixed one whose whole `size` is reserved up front, past which an allocation panics.
+pub fn arena(size: Bytes = Bytes { count: 0 }) -> Arena {
+  words := int_word(size.count) / 8
+  made := arena_made(words)
+  // a quarter more than the size, for the room classes leave in their slots
+  if words > 0 {
+    heap_reserved(heap: made.heap, pages: (words + words / 4) / 8176 + 1)
+  }
+  made
 }
 
 /// A new arena of at most `words` words (0: no size), inside the arena whose block runs, else inside the running task's heap: its value goes there.
@@ -144,6 +149,14 @@ fn arena_made(words: s64) -> Arena {
   pool_linked(task_heap: task, pool: heap)
   Arena { heap }
 }
+
+/// After a reset, an arena's heap holds no block and has taken no words: its next block starts empty, on the pages it kept.
+law reset_arena_is_empty(scratch: Arena)
+  holds {
+    heap_reset(heap: scratch.heap)
+    heap_live_blocks(heap: scratch.heap) == 0
+      && runtime_load(address: scratch.heap, offset: HEAP_TAKEN_WORDS) == 0
+  }
 
 impl Allocator for Arena {
   fn counting(self) -> Counting {
@@ -175,6 +188,11 @@ pub fn arena_entered(scratch: Arena) -> s64 {
   task := task_heap()
   before := runtime_load(address: task, offset: HEAP_ARENA)
   _ := runtime_store(address: task, offset: HEAP_ARENA, value: arena_heap)
+  _ := runtime_store(
+    address: task,
+    offset: HEAP_ARENA_DEPTH,
+    value: runtime_load(address: arena_heap, offset: HEAP_DEPTH),
+  )
   _ := strata_staging_start(
     arena_heap,
     outer: runtime_load(address: arena_heap, offset: HEAP_OUTER),
@@ -255,7 +273,18 @@ pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
     }
   }
   _ := strata_placed_freed(arena_heap)
-  _ := runtime_store(address: task_heap(), offset: HEAP_ARENA, value: before)
+  heap_reset(heap: arena_heap)
+  task := task_heap()
+  _ := runtime_store(address: task, offset: HEAP_ARENA, value: before)
+  _ := runtime_store(
+    address: task,
+    offset: HEAP_ARENA_DEPTH,
+    value: if before != 0 {
+      runtime_load(address: before, offset: HEAP_DEPTH)
+    } else {
+      0
+    },
+  )
   left
 }
 

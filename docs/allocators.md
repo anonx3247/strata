@@ -41,7 +41,7 @@ From `examples/run/arena_in_place`. An arena is an allocator value, as a pool is
 - About 2,200 instructions for an arena that returns a number.
 - One walk over the value at the end. A tree built in an arena took 4.88 G instructions, against 5.94 G when the value was copied out.
 - Memory isn't given back until the arena closes, so an arena is not for a long-lived loop.
-- `limited_arena(size: mebibytes(8))` counts the words its blocks take and panics past that size.
+- `arena(size: mebibytes(8))` reserves that size up front and panics past it; `arena()` grows as it needs.
 
 ## Pools
 

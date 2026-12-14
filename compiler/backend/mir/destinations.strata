@@ -26,6 +26,7 @@ use backend.mir.{
   Move,
   Unique,
   CallNamed,
+  Counted,
   FunctionAddress,
   ReturnValue,
 }
@@ -382,6 +383,7 @@ fn reaching_closed(
   routine: Routine,
   start: Reaching,
   mut flows: Flows,
+  through_counted: Bool = false,
 ) -> Reaching {
   mut reaching := start
   mut changed := true
@@ -389,6 +391,9 @@ fn reaching_closed(
     changed = false
     for block in routine.blocks {
       for instruction in block.instructions {
+        if through_counted && plain_call_result(routine, instruction) {
+          continue
+        }
         if reached_through(instruction, mut reaching, mut flows) {
           changed = true
         }
@@ -398,17 +403,29 @@ fn reaching_closed(
   reaching
 }
 
-/// The values of a routine that reach one of `roots`, by `reaching_closed`.
+/// Whether an instruction is a call whose result is a plain word: with `through_counted`, what reaches it reaches none of its arguments, which a word that is no block's address can't hold.
+fn plain_call_result(routine: Routine, instruction: Instruction) -> Bool {
+  if !(instruction.operation is CallNamed { .. }) {
+    return false
+  }
+  match routine.value_kinds.get(instruction.defines.position()) {
+    Some(Counted { .. }) => false,
+    _ => true,
+  }
+}
+
+/// The values of a routine that reach one of `roots`, by `reaching_closed`; with `through_counted`, not through a call's plain result (`plain_call_result`), as advice reads them.
 pub fn values_reaching(
   routine: Routine,
   roots: []ValueIndex,
+  through_counted: Bool = false,
 ) -> Set[ValueIndex] {
   mut start := Reaching { values: index_set(), slots: index_set() }
   for root in roots {
     mut start.values.insert(root)
   }
   mut flows := Flows { by_name: Dict {}, memo: Dict {}, visiting: Set {} }
-  closed := reaching_closed(routine, start, mut flows)
+  closed := reaching_closed(routine, start, mut flows, through_counted)
   mut found: Set[ValueIndex] = Set {}
   for value in 0..routine.values {
     if closed.values.contains(ValueIndex(value)) {

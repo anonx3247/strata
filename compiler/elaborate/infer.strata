@@ -184,6 +184,7 @@ use syntax.written.{
   WrittenFieldGiven,
   WrittenFieldSpread,
   WrittenStatement,
+  WrittenStatementForm,
   WrittenBind,
   WrittenAssign,
   WrittenWhile,
@@ -10671,6 +10672,112 @@ fn refused_under(state: State, counted: Bool, declared: Type) -> String? {
   }
 }
 
+/// The prefix of the name of an allocator made by a call in a block's head (`allocator_made_for_block`).
+let MADE_FOR_BLOCK: String = "allocator$"
+
+/// `head (inputs) { body }` with `head` a call: `{ mut a := head; r := a (inputs) { body }; mut a.close(); r }`, with names no program can write (SPEC.md 10.3).
+fn allocator_made_for_block(
+  position: usize,
+  allocator: WrittenExpression,
+  inputs: []WrittenExpression,
+  body: WrittenExpression,
+) -> WrittenExpression {
+  made := f"{MADE_FOR_BLOCK}{position}"
+  result := f"result${position}"
+  closed := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenMarked {
+      mark: MarkedMutable,
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenApply {
+          function: WrittenExpression {
+            position,
+            annotation: None,
+            form: WrittenMember {
+              base: written_name(position, given: made),
+              name: "close",
+            },
+          },
+          arguments: [],
+        },
+      },
+    },
+  }
+  WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock {
+      statements: [
+        written_statement(
+          position,
+          form: WrittenBind {
+            pattern: written_binding(position, given: made, mutable: true),
+            value: allocator,
+          },
+        ),
+        written_statement(
+          position,
+          form: WrittenBind {
+            pattern: written_binding(position, given: result, mutable: false),
+            value: WrittenExpression {
+              position,
+              annotation: None,
+              form: WrittenAllocated {
+                allocator: written_name(position, given: made),
+                inputs,
+                body,
+              },
+            },
+          },
+        ),
+        written_statement(position, form: WrittenEvaluate { value: closed }),
+      ],
+      result: written_name(position, given: result),
+    },
+  }
+}
+
+/// A name as written at `position`.
+fn written_name(position: usize, given: String) -> WrittenExpression {
+  WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenName { name: given },
+  }
+}
+
+/// A pattern binding `given` as written at `position`.
+fn written_binding(
+  position: usize,
+  given: String,
+  mutable: Bool,
+) -> WrittenPattern {
+  WrittenPattern {
+    position,
+    annotation: None,
+    form: WrittenBinding { name: given, mutable },
+  }
+}
+
+/// A statement as written at `position`.
+fn written_statement(
+  position: usize,
+  form: WrittenStatementForm,
+) -> WrittenStatement {
+  WrittenStatement { position, comments: [], form }
+}
+
+/// Whether an allocator's block runs under one its head made (`allocator_made_for_block`).
+fn is_made_for_block(allocator: WrittenExpression) -> Bool {
+  match allocator.form {
+    WrittenName { name: given } => given.starts_with(MADE_FOR_BLOCK),
+    _ => false,
+  }
+}
+
 /// `allocator { body }` or `allocator (inputs) { body }` (SPEC.md 10.3): the body run with each allocation made by the allocator's `allocate`. The body can't wait on another task nor jump out, nor open another allocator's block, and doesn't run inside an arena; under an allocator with no heap of its own it is sealed as an arena and gives a value that holds no block. With inputs, the body reads only them, read-only, as an arena's does. Under an arena (`SealedHeap`) the body is sealed, reads only its inputs, may wait, and may run inside another arena.
 fn allocator_block(
   mut state: State,
@@ -10680,6 +10787,13 @@ fn allocator_block(
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
+  if allocator.form is (WrittenApply { .. }) {
+    return infer(
+      mut state,
+      written: allocator_made_for_block(position, allocator, inputs, body),
+      expected,
+    )
+  }
   given := infer(mut state, written: allocator, expected: None)
   given_type := top(state, declared: given.type_)
   allocator_contract := state.core.allocator_close.contract_
@@ -10703,6 +10817,13 @@ fn allocator_block(
     declared: given_type,
     contract_: sealed_heap_contract,
   )
+  if own_heap && !arena_heap && is_made_for_block(allocator) {
+    report(
+      mut state,
+      position: allocator.position,
+      message: "an allocator made in a block's head is closed when the block ends, and this one keeps the block's value in it: make it before, `mut p := pool()`, and close it when its value is no longer used (SPEC.md 10.3)",
+    )
+  }
   if state.arenas.len() > 0 && !arena_heap {
     report(
       mut state,

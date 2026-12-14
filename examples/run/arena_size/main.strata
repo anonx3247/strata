@@ -3,7 +3,7 @@
 use std.io.Console
 
 fn squares(count: Int) -> Int {
-  mut scratch := limited_arena(size: kibibytes(64))
+  mut scratch := arena(size: kibibytes(64))
   result := scratch (count) {
     mut made: []Int = []
     mut at := 0

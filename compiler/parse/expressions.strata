@@ -1545,6 +1545,7 @@ fn names_an_allocator(written: WrittenExpression) -> Bool {
     WrittenName { name: given } => is_lowercase(given),
     WrittenMember { base, name: member } => is_lowercase(member)
       && names_an_allocator(written: base),
+    WrittenApply { function, .. } => names_an_allocator(written: function),
     _ => false,
   }
 }

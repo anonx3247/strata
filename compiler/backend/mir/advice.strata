@@ -17,6 +17,7 @@ use backend.mir.{
   Dup,
   CallAddress,
   Take,
+  IntegerConstant,
   Counted,
   is_counted,
   successors,
@@ -259,17 +260,23 @@ pub fn routine_findings(routine: Routine, lending: Set[String]) -> []Finding {
 
 /// The places where an arena of a routine copies out a block its value reaches, and where a call through a value inside it makes a block on the task's heap, each with why the destinations pass did not build it in the outer heap: a block read from an input (made before the arena), the result of a call through a value, or one made by a routine that is not placed.
 pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
+  defined := defining_operations(routine)
   mut roots: []ValueIndex = []
+  mut arenas: usize = 0
   for block in routine.blocks {
+    // a value of a plain type (its copy routine the word 0) holds no block to copy
     for instruction in block.instructions {
       if instruction.operation is (CallNamed { function, arguments })
         && ends_arena(function)
-        && arguments.len() > 1 {
-        mut roots.push(arguments[1])
+        && arguments.len() > 2 {
+        arenas += 1
+        if !(defined.get(arguments[2]) is Some(IntegerConstant(0))) {
+          mut roots.push(arguments[1])
+        }
       }
     }
   }
-  if roots.len() == 0 {
+  if arenas == 0 {
     return []
   }
   mut placeable: Set[String] = Set {}
@@ -278,8 +285,7 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
       mut placeable.insert(other.name)
     }
   }
-  reaching := values_reaching(routine, roots)
-  defined := defining_operations(routine)
+  reaching := values_reaching(routine, roots, through_counted: true)
   inside := made_inside(routine)
   outside := made_outside(routine, inside)
   depths := loop_depths(routine)

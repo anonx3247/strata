@@ -481,7 +481,7 @@ pub fn bind_local(
         message: f"`{name}` is already an import of this module; a variable can't take its name",
       )
     }
-    if !is_snake_case(name) {
+    if !is_snake_case(name) && !name.contains("$") {
       report(
         mut state,
         position,
