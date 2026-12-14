@@ -628,7 +628,7 @@ impl[T] []T {
         count: item_bytes(count: count - index_, width),
       )
       item_store(buffer: items_of(self), index: index_, value: item)
-      mut self.set_length(count + 1)
+      set_count(mut self, count + 1)
       return
     }
     mut made: []T = empty_list()
@@ -663,7 +663,7 @@ impl[T] []T {
         from:  to + width / 8,
         count: item_bytes(count: count - index_ - 1, width),
       )
-      mut self.set_length(count - 1)
+      set_count(mut self, count - 1)
       release(taken)
       return
     }
