@@ -341,7 +341,7 @@ fn jit_objects(
   }
 }
 
-/// Runs the program of `packages` as `build_llvm` would build it, but compiled in this process by LLVM's JIT (`run_jit`) with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. Core and std come precompiled (`jit_program`) unless `debug` or `checks_invariants` changes their code. `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
+/// Runs the program of `packages` as `build_llvm` would build it, but compiled as the JIT compiles code into the object `output.jit.o` and linked and run in this process by LLVM's JIT (`run_jit`), which names its routines in a trace, with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. Core and std come precompiled (`jit_program`) unless `debug` or `checks_invariants` changes their code. `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
 pub fn run_llvm_jit(
   packages: []Package,
   runtime_path, output: String,
@@ -378,12 +378,12 @@ pub fn run_llvm_jit(
     Ok(found) => found,
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
-  input := JitInput {
-    parts: [module_plan(plan: planned.plan, position) for position in 0..planned.plan.parts.max(1)],
-    objects,
-    support_archive: archive,
-    libraries,
+  own := output + ".jit.o"
+  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process)
+  if unbuilt != "" {
+    return Err([Unplaced { message: unbuilt }])
   }
+  input := JitInput { parts: [], own: [own], objects, support_archive: archive, libraries }
   match run_jit(input, arguments) {
     Ok(code) => code,
     Err(problem) => Err([Unplaced { message: problem }]),
@@ -392,6 +392,8 @@ pub fn run_llvm_jit(
 
 /// A program of tests compiled once, for the JIT to link and run in a process of its own for each test (`run_compiled_test`): its objects, the support archive and dynamic libraries `JitInput` takes, and the tests in the order of their positions.
 pub type CompiledTests = {
+  /// The object of the tests' own code, its routines named in a trace.
+  pub own:             []String,
   pub objects:         []String,
   pub support_archive: String,
   pub libraries:       []String,
@@ -439,12 +441,7 @@ pub fn build_tests_jit(
     Ok(found) => found,
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
-  CompiledTests {
-    objects: [own] + objects,
-    support_archive: archive,
-    libraries,
-    tests: planned.tests,
-  }
+  CompiledTests { own: [own], objects, support_archive: archive, libraries, tests: planned.tests }
 }
 
 /// Runs the test at `position` of `compiled` in this process, linked by LLVM's JIT: its exit code when its program returns, or why it could not run. A test that exits or fails ends this process.
@@ -452,6 +449,7 @@ pub fn run_compiled_test(compiled: CompiledTests, position: usize) -> Int ! Stri
   run_jit(
     input:     JitInput {
       parts: [],
+      own: compiled.own,
       objects: compiled.objects,
       support_archive: compiled.support_archive,
       libraries: compiled.libraries,
@@ -477,6 +475,9 @@ pub fn strata_program(cap disk: Files, cap process: Process) -> String {
 /// The lines of a file naming the objects, support archive and libraries of `compiled` for a process that runs one of its tests (`compiled_tests_of` reads them); its tests are not among them.
 pub fn compiled_tests_text(compiled: CompiledTests) -> String {
   mut lines := ["archive " + compiled.support_archive]
+  for object in compiled.own {
+    mut lines.push("own " + object)
+  }
   for object in compiled.objects {
     mut lines.push("object " + object)
   }
@@ -488,31 +489,37 @@ pub fn compiled_tests_text(compiled: CompiledTests) -> String {
 
 /// The compiled tests `compiled_tests_text` wrote, without their tests.
 pub fn compiled_tests_of(_text: String) -> CompiledTests {
+  mut own: []String = []
   mut objects: []String = []
   mut libraries: []String = []
   mut archive := ""
   for line in _text.split("\n") {
     if line.starts_with("archive ") {
       archive = line.slice(from: 8, to: line.byte_len())
+    } else if line.starts_with("own ") {
+      mut own.push(line.slice(from: 4, to: line.byte_len()))
     } else if line.starts_with("object ") {
       mut objects.push(line.slice(from: 7, to: line.byte_len()))
     } else if line.starts_with("library ") {
       mut libraries.push(line.slice(from: 8, to: line.byte_len()))
     }
   }
-  CompiledTests { objects, support_archive: archive, libraries, tests: [] }
+  CompiledTests { own, objects, support_archive: archive, libraries, tests: [] }
 }
 
 /// What a test's process reads is what the tests' were: the text of compiled tests whose paths hold no line break gives them back, their tests left out.
-law compiled_tests_round_trip(objects: []String, archive: String, libraries: []String)
-  holds (objects + libraries + [archive]).any(path -> path.contains("\n"))
+law compiled_tests_round_trip(own, objects: []String, archive: String, libraries: []String)
+  holds (own + objects + libraries + [archive]).any(path -> path.contains("\n"))
     || {
       read := compiled_tests_of(
         compiled_tests_text(
-          compiled: CompiledTests { objects, support_archive: archive, libraries, tests: [] },
+          compiled: CompiledTests { own, objects, support_archive: archive, libraries, tests: [] },
         ),
       )
-      read.objects == objects && read.support_archive == archive && read.libraries == libraries
+      read.own == own
+        && read.objects == objects
+        && read.support_archive == archive
+        && read.libraries == libraries
     }
 
 /// Lowering's problems as messages.
