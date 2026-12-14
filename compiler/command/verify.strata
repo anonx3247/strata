@@ -543,15 +543,22 @@ fn decided_one(
   )
 }
 
-/// Whether `verify` asks about the definition shown as `name`: every one with no selector, else the one the selector names, those whose name ends with it, and those inside it.
+/// Whether `verify` asks about the definition shown as `name`: every one with no selector; for `MODULE.*`, those inside `MODULE`; else the one the selector names, those whose name ends with it, and those inside it.
 fn wanted_by(selector: String?, name: String) -> Bool {
   match selector {
-    Some(text) => name == text
-      || name.ends_with("." + text)
-      || name.starts_with(text + "."),
+    Some(text) => if text.ends_with(".*") {
+      name.starts_with(text.slice(from: 0, to: text.byte_len() - 1))
+    } else {
+      name == text || name.ends_with("." + text) || name.starts_with(text + ".")
+    },
     None => true,
   }
 }
+
+/// `MODULE.*` selects what is inside `MODULE` and nothing else.
+law module_selector_selects_inside(module, name: String)
+  holds wanted_by(selector: module + ".*", name)
+    == name.starts_with(module + ".")
 
 /// Prints a line of `verify`'s report on standard output, unless `quiet`.
 fn say(quiet: Bool, cap console: Console, line: String) {
