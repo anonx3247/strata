@@ -553,3 +553,30 @@ pub type ROA[A] = Record {
     } for f in row.fields],
   ),
 }
+
+/// `rows[i]`, the row `i`, and `rows[i] = row`, written field by field into the columns (SPEC.md 12.13).
+impl[T: Record] Index[usize, T] for ROA[[..]T] {
+  fn at(self, key: usize) -> T {
+    T { f: f.get(self)[key] for f in T.fields }
+  }
+  fn set(mut self, key: usize, value: T) {
+    self = ROA[[..]T] { f: with_item(column: f.get(self), index: key, item: f.get(value)) for f in T.fields }
+  }
+}
+
+/// `column` with its element `index` replaced by `item`.
+fn with_item[S](column: [..]S, index: usize, item: S) -> [..]S {
+  mut changed := column
+  changed[index] = item
+  changed
+}
+
+impl[T: Record] ROA[[..]T] {
+  /// How many rows: every column's length (an invariant of the type).
+  pub fn len(self) -> usize {
+    for f in T.fields {
+      return f.get(self).len()
+    }
+    0
+  }
+}
