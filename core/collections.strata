@@ -696,7 +696,7 @@ impl[T] []T {
       to := word_of(self) + HEADER_WORDS * 8 + index_ * width / 8
       _ := runtime_copy_bytes(
         to,
-        from: to + width / 8,
+        from:  to + width / 8,
         count: item_bytes(count: count - index_ - 1, width),
       )
       mut self.set_length(count - 1)
@@ -1592,14 +1592,12 @@ law insert_remove_in_place[T](list: []T, item: T, index: usize)
   requires index < list.len()
   holds {
     mut grown := list
-    held := changeable(grown)
-      && runtime_load(address: word_of(grown), offset: 1) > count_of(grown)
+    held := changeable(grown) && runtime_load(address: word_of(grown), offset: 1) > count_of(grown)
     mut grown.insert(index, item)
     mut shrunk := list
     removable := changeable(shrunk)
     mut shrunk.remove(index)
-    (!held || word_of(grown) == word_of(list))
-      && (!removable || word_of(shrunk) == word_of(list))
+    (!held || word_of(grown) == word_of(list)) && (!removable || word_of(shrunk) == word_of(list))
   }
 
 /// SPEC.md 10.3: a push inside an arena, in place on the arena's own blocks, gives the list a copy would.
