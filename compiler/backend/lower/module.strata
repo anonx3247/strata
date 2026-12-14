@@ -12185,8 +12185,7 @@ fn lowered_under(
       operation: FunctionAddress(
         core_routine(
           mut l,
-          module: "allocator",
-          name: "drop_closure_under",
+          name: "core:allocator.drop_closure_under",
           arguments: [subject],
         ),
       ),
@@ -12931,7 +12930,7 @@ fn counter_step(
       routine: "int_add",
       operands: [value, one],
     )
-    int_ := core_type(l, module: "numbers", name: "Int", arguments: [])
+    int_ := core_type(l, name: "core:numbers.Int", arguments: [])
     return typed(mut l, mut f, value: added, type_: int_)
   }
   one := constant(b: mut f.builder, value: 1)
