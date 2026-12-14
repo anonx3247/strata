@@ -14203,7 +14203,7 @@ fn lower_for(
   position := read_slot(mut f, slot: counter)
   mut current := position
   if stride is Some(taken) {
-    current = chunk_at(mut f, position, limit, stride: taken)
+    current = chunk_at(mut f, counter, limit, stride: taken)
   }
   if list {
     held := read_slot(mut f, slot: source)
@@ -14329,16 +14329,13 @@ fn range_ends(l: Lowering, iterable: Expression) -> RangeEnds? {
 /// The first and last ends of a range literal, in the order written.
 type RangeEnds = { first: Expression, last: Expression }
 
-/// The `simd.Chunk` from `position`, `stride` indices or the fewer left below `limit`: one word, `start * 256 + count`.
-fn chunk_at(
-  mut f: Frame,
-  position: ValueIndex,
-  limit, stride: SlotIndex,
-) -> ValueIndex {
+/// The `simd.Chunk` from the index in `counter`, `stride` indices or the fewer left below `limit`: one word, `start * 256 + count`. Values reach the joined block through slots only.
+fn chunk_at(mut f: Frame, counter, limit, stride: SlotIndex) -> ValueIndex {
   count := new_slot(mut f.builder)
   full := read_slot(mut f, slot: stride)
   effect(b: mut f.builder, operation: WriteSlot { slot: count, value: full })
   bound := read_slot(mut f, slot: limit)
+  position := read_slot(mut f, slot: counter)
   rest := word(
     b: mut f.builder,
     operation: WordArithmetic {
@@ -14347,6 +14344,7 @@ fn chunk_at(
       right: position,
     },
   )
+  left_over := kept(mut f, value: rest)
   short := emit(
     b: mut f.builder,
     gives: Bit,
@@ -14359,14 +14357,19 @@ fn chunk_at(
     end: Branch { condition: short, then: fewer, otherwise: joined },
     next: fewer,
   )
-  effect(b: mut f.builder, operation: WriteSlot { slot: count, value: rest })
+  fewer_count := read_slot(mut f, slot: left_over)
+  effect(
+    b: mut f.builder,
+    operation: WriteSlot { slot: count, value: fewer_count },
+  )
   end_block(b: mut f.builder, end: Jump(joined), next: joined)
   shift := constant(b: mut f.builder, value: 256)
+  first := read_slot(mut f, slot: counter)
   start := word(
     b: mut f.builder,
     operation: WordArithmetic {
       operator: WrappingMultiply,
-      left: position,
+      left: first,
       right: shift,
     },
   )
