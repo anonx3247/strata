@@ -16,6 +16,7 @@ use backend.mir.{
   CallNamed,
   Dup,
   CallAddress,
+  Take,
   Counted,
   is_counted,
   successors,
@@ -300,6 +301,11 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
               None
             },
             Some(CallAddress { .. }) => CalledThroughValue,
+            Some(Take(taken)) => if taken_into_arena(defined, value: taken) {
+              CalledThroughValue
+            } else {
+              None
+            },
             Some(CallNamed { function, .. }) => if function != "strata_allocate"
               && !placeable.contains(function)
               && !function.starts_with("core:allocator.arena_") {
@@ -343,9 +349,7 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
   for block in routine.blocks {
     for instruction in block.instructions {
       value := instruction.defines
-      if inside.contains(value)
-        && instruction.operation is (CallAddress { .. })
-        && routine.value_kinds.get(value.position()) is Some(Counted { .. }) {
+      if inside.contains(value) && taken_into_arena(defined, value) {
         key := f"{block_index} through a value"
         if !seen.contains(key) {
           mut seen.insert(key)
@@ -462,6 +466,19 @@ fn made_outside(routine: Routine, inside: Set[ValueIndex]) -> Set[ValueIndex] {
     }
   }
   outside
+}
+
+/// Whether `value` is a call's result an arena's block takes in from the task's heap (`core:allocator.arena_taken`): a call through a value, which has no copy for the arena.
+fn taken_into_arena(
+  defined: Dict[ValueIndex, Operation],
+  value: ValueIndex,
+) -> Bool {
+  match defined.get(value) {
+    Some(CallNamed { function, .. }) => function.starts_with(
+      "core:allocator.arena_taken",
+    ),
+    _ => false,
+  }
 }
 
 /// The operation that defines each value an instruction defines.
