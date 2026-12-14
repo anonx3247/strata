@@ -423,6 +423,8 @@ struct Scope {
 typedef struct Handed {
   word *shared;
   size_t shared_count;
+  size_t room;  // the words given for `shared`
+  size_t own;  // at a scope's end, how many of `shared` come first as the scope's own
   struct Handed *next;  // on a scope's `handed`
 } Handed;
 
@@ -1401,13 +1403,31 @@ word strata_share(word value, word routine, word release) {
 static void handed_free(Handed *handed);
 
 // A scope's end: its shared blocks get their counts back, and the scope lets go of each value it held for its tasks.
-
 static void shared_restore(Scope *scope, int let_go) {
+  // the scope's own blocks of each taken value first, the outer scopes' after them
+  for (Handed *handed = scope->handed; handed; handed = handed->next) {
+    size_t own = 0;
+    for (size_t at = 0; at < handed->shared_count; at++) {
+      if (scope->share_mark && COUNT_OF(handed->shared[at]) == scope->share_mark) {
+        word block = handed->shared[at];
+        handed->shared[at] = handed->shared[own];
+        handed->shared[own++] = block;
+      }
+    }
+    handed->own = own;
+  }
   if (let_go) {
     for (size_t at = 0; at < scope->shared_count; at++) COUNT_OF(scope->shared[at].block) = (int32_t)scope->shared[at].count;
-    for (Handed *handed = scope->handed; handed; handed = handed->next) {
-      for (size_t at = 0; at < handed->shared_count; at++) COUNT_OF(handed->shared[at]) = COUNT_OF(handed->shared[at]) + 1;
+  }
+  for (Handed *handed = scope->handed; handed; handed = handed->next) {
+    size_t own = handed->own;
+    if (let_go) {
+      for (size_t at = 0; at < own; at++) COUNT_OF(handed->shared[at]) = COUNT_OF(handed->shared[at]) + 1;
     }
+    memmove(handed->shared, handed->shared + own, (handed->shared_count - own) * sizeof(word));
+    handed->shared_count -= own;
+  }
+  if (let_go) {
     for (size_t at = 0; at < scope->changes_room; at++) {
       word *block = (word *)scope->changes[at].block;
       // the scope held each value it shared, and a block it shares holds what it reaches: none was let go of by all
@@ -1420,7 +1440,12 @@ static void shared_restore(Scope *scope, int let_go) {
   record_given_back(scope->roots, scope->root_room * sizeof *scope->roots);
   for (Handed *handed = scope->handed; handed;) {
     Handed *next = handed->next;
-    handed_free(handed);
+    if (handed->shared_count && scope->outer) {
+      handed->next = scope->outer->handed;
+      scope->outer->handed = handed;
+    } else {
+      handed_free(handed);
+    }
     handed = next;
   }
   scope->handed = NULL;
@@ -1484,7 +1509,7 @@ static Handed *handed_of(word record) {
   if (count) {
     handed->shared = (word *)(handed + 1);
     memcpy(handed->shared, (word *)WALK(record, WALK_SHARED), count * sizeof *handed->shared);
-    handed->shared_count = count;
+    handed->shared_count = handed->room = count;
   }
   return handed;
 }
@@ -1514,18 +1539,19 @@ static int handed_joinable(Heap *heap, Handed *handed) {
 
 // Gives back a message's record of the scope-shared blocks its heap holds.
 static void handed_free(Handed *handed) {
-  record_given_back(handed, sizeof *handed + handed->shared_count * sizeof(word));
+  record_given_back(handed, sizeof *handed + handed->room * sizeof(word));
 }
 
 // The scope-shared blocks a heap given with a message holds, counted by the running task that takes it in: kept on
-// their scope as they are, to be counted at its end, when one scope shares them all; else counted one by one.
+// its innermost scope, each counted at the end of the scope sharing it (`shared_restore`); one by one when the task
+// has no scope sharing one of them.
 static void handed_join(Message *message) {
   Handed *handed = message->handed;
   message->handed = NULL;
-  Scope *scope = handed->shared_count ? sharing_scope(handed->shared[0]) : NULL;
-  size_t same = 0;
-  while (scope && same < handed->shared_count && COUNT_OF(handed->shared[same]) == scope->share_mark) same++;
-  if (scope && same == handed->shared_count) {
+  Scope *scope = now()->task->scopes;
+  size_t found = 0;
+  while (scope && found < handed->shared_count && sharing_scope(handed->shared[found])) found++;
+  if (scope && found == handed->shared_count) {
     handed->next = scope->handed;
     scope->handed = handed;
     return;
