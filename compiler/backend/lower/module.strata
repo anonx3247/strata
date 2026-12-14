@@ -12697,7 +12697,23 @@ fn lower_for(
   start := l.next
   skip(mut l, node: PatternNode(pattern))
   subject := concrete(l, type_: iterable.type_)
-  whole := lower_expression(mut l, mut f, expression: iterable)
+  iterable_start := l.next
+  ends := range_ends(l, iterable)
+  mut whole := ValueIndex(0)
+  mut first_end_slot := SlotIndex(0)
+  mut last_end := ValueIndex(0)
+  match ends {
+    Some(written) => {
+      first_end := lower_expression(mut l, mut f, expression: written.first)
+      first_end_slot = kept(mut f, value: first_end)
+      last_end = lower_expression(mut l, mut f, expression: written.last)
+      l.next = iterable_start + size(ExpressionNode(iterable))
+      whole = constant(b: mut f.builder, value: 0)
+    },
+    None => {
+      whole = lower_expression(mut l, mut f, expression: iterable)
+    },
+  }
   mut source := kept(mut f, value: whole)
   invariants_start := l.next
   for clause in invariants + decreases_ {
@@ -12709,7 +12725,7 @@ fn lower_for(
   mut list := false
   mut length := ""
   mut item := ""
-  mut step := 1
+  mut int_counter := false
   if same_key(
     left: head_of,
     right: core_key(index: l.index, module: "collections", name: "Range"),
@@ -12731,20 +12747,22 @@ fn lower_for(
       module: "numbers",
       name: "Int",
     ) {
-      step = 2
+      int_counter = true
     }
-    first := word(
-      b: mut f.builder,
-      operation: Load { address: whole, offset: 1 },
-    )
+    first := if ends is Some(_) {
+      read_slot(mut f, slot: first_end_slot)
+    } else {
+      word(b: mut f.builder, operation: Load { address: whole, offset: 1 })
+    }
     effect(
       b: mut f.builder,
       operation: WriteSlot { slot: counter, value: first },
     )
-    last := word(
-      b: mut f.builder,
-      operation: Load { address: whole, offset: 2 },
-    )
+    last := if ends is Some(_) {
+      last_end
+    } else {
+      word(b: mut f.builder, operation: Load { address: whole, offset: 2 })
+    }
     if same_key(
       left: head_of,
       right: core_key(
@@ -12753,15 +12771,7 @@ fn lower_for(
         name: "RangeInclusive",
       ),
     ) {
-      one := constant(b: mut f.builder, value: step)
-      past := word(
-        b: mut f.builder,
-        operation: WordArithmetic {
-          operator: WrappingAdd,
-          left: last,
-          right: one,
-        },
-      )
+      past := counter_step(mut l, mut f, int_counter, value: last)
       effect(
         b: mut f.builder,
         operation: WriteSlot { slot: limit, value: past },
@@ -12848,7 +12858,6 @@ fn lower_for(
       name: "List.item",
       arguments: element,
     )
-    step = 1
     zero := constant(b: mut f.builder, value: 0)
     effect(
       b: mut f.builder,
@@ -12920,19 +12929,30 @@ fn lower_for(
   check_invariants(mut l, mut f, invariants, start: invariants_start)
   now := read_slot(mut f, slot: counter)
   bound := read_slot(mut f, slot: limit)
-  more := emit(
-    b: mut f.builder,
-    gives: Bit,
-    operation: Compare {
-      comparison: if list {
-        LessUnsigned
-      } else {
-        LessSigned
+  more := if int_counter {
+    below := lower_int(
+      mut l,
+      mut f,
+      method: "lt",
+      routine: "int_less",
+      operands: [now, bound],
+    )
+    truth(b: mut f.builder, word: below)
+  } else {
+    emit(
+      b: mut f.builder,
+      gives: Bit,
+      operation: Compare {
+        comparison: if list {
+          LessUnsigned
+        } else {
+          LessSigned
+        },
+        left: now,
+        right: bound,
       },
-      left: now,
-      right: bound,
-    },
-  )
+    )
+  }
   end_block(
     b: mut f.builder,
     end: Branch { condition: more, then: inside, otherwise: after },
@@ -12957,18 +12977,59 @@ fn lower_for(
   _ := mut f.loops.pop()
   end_block(b: mut f.builder, end: Jump(advance), next: advance)
   before := read_slot(mut f, slot: counter)
-  one := constant(b: mut f.builder, value: step)
-  next := word(
-    b: mut f.builder,
-    operation: WordArithmetic {
-      operator: WrappingAdd,
-      left: before,
-      right: one,
-    },
-  )
+  next := counter_step(mut l, mut f, int_counter, value: before)
   effect(b: mut f.builder, operation: WriteSlot { slot: counter, value: next })
   end_block(b: mut f.builder, end: Jump(head), next: after)
 }
+
+/// A loop counter one further: an `Int` through `Int`'s addition (a small word inline, a big `Int` by core's `int_add`), a machine integer or list index by a word's addition.
+fn counter_step(
+  mut l: Lowering,
+  mut f: Frame,
+  int_counter: Bool,
+  value: ValueIndex,
+) -> ValueIndex {
+  if int_counter {
+    one := int_constant(mut f, value: 1)
+    added := lower_int(
+      mut l,
+      mut f,
+      method: "add",
+      routine: "int_add",
+      operands: [value, one],
+    )
+    int_ := core_type(l, module: "numbers", name: "Int", arguments: [])
+    return typed(mut l, mut f, value: added, type_: int_)
+  }
+  one := constant(b: mut f.builder, value: 1)
+  word(
+    b: mut f.builder,
+    operation: WordArithmetic { operator: WrappingAdd, left: value, right: one },
+  )
+}
+
+/// A range's two ends as written, when `iterable` is a literal `a..b` or `a..=b` (no base): a `for` over it counts from them and never builds the range.
+fn range_ends(l: Lowering, iterable: Expression) -> RangeEnds? {
+  if !ranged(l, expression: iterable) {
+    return None
+  }
+  literal := match iterable.form {
+    Construct { value, .. } => value,
+    _ => iterable,
+  }
+  match literal.form {
+    RecordLiteral { base, fields } => {
+      if base is Some(_) || fields.len() != 2 {
+        return None
+      }
+      RangeEnds { first: fields.get(0)?.value, last: fields.get(1)?.value }
+    },
+    _ => None,
+  }
+}
+
+/// The first and last ends of a range literal, in the order written.
+type RangeEnds = { first: Expression, last: Expression }
 
 /// The key of the function or method a home holds.
 fn function_key(home: Home) -> Id {
