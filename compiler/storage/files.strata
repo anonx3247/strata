@@ -289,6 +289,11 @@ pub fn optimizes_code(_toml: String) -> Bool {
   package_setting(_toml, key: "code_generation") == Some("O1")
 }
 
+/// Whether a strata.toml's text asks for a build with no run-time check, proven or not: `checks = "none"` in `[package]` (SPEC.md 8.1). The default, `checks = "unproven"`, keeps each check verify did not prove.
+pub fn leaves_out_every_check(_toml: String) -> Bool {
+  package_setting(_toml, key: "checks") == Some("none")
+}
+
 /// The file of hot function names a strata.toml's text gives, relative to its package's folder: `hot_functions = "…"` in `[package]`. With it, `code_generation = "O1"` holds for the functions it names alone (one a line, as `stable_name` writes them), the others at `-O0`.
 pub fn hot_functions_file(_toml: String) -> String? {
   package_setting(_toml, key: "hot_functions")
@@ -349,4 +354,7 @@ test code_generation_is_read_from_a_strata_toml {
   assert !optimizes_code("[package]\nname = \"a\"\n")
   assert !optimizes_code("[run]\ncode_generation = \"O1\"\n")
   assert hot_functions_file("[package]\nhot_functions = \"hot.txt\"\n") == Some("hot.txt")
+  assert leaves_out_every_check("[package]\nchecks = \"none\"\n")
+  assert !leaves_out_every_check("[package]\nchecks = \"unproven\"\n")
+  assert !leaves_out_every_check("[run]\nchecks = \"none\"\n")
 }

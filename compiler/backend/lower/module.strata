@@ -517,6 +517,16 @@ type Instance = {
   known: Dict[usize, KnownValue] = Dict {},
 }
 
+/// The key that, in a build's checks left out, leaves out every run-time check, proven or not (`checks = "none"` in strata.toml, or `build --unchecked`; SPEC.md 8.1).
+pub fn every_check() -> String {
+  "* every check"
+}
+
+/// Whether the check of key `check` is left out: its obligations are proven, or the build leaves out every check.
+fn leaves_out(l: Lowering, check: String) -> Bool {
+  l.left_out.contains(every_check()) || l.left_out.contains(check)
+}
+
 /// A place whose new value a call left in a slot.
 type WriteBack = { place: Expression, slot: SlotIndex }
 
@@ -1131,8 +1141,22 @@ fn integer_address(mut l: Lowering, mut f: Frame, value: Int where it >= 0) -> V
   word(b: mut f.builder, operation: IntegerAddress(l.integers.len() - 1))
 }
 
-/// Stops the program with a message. The open block goes on, unreachable.
+/// Stops the program with a message, for a state a proof would show never comes; nothing in a build that leaves out every check, which takes it as proven. The open block goes on, unreachable.
 fn panic(mut l: Lowering, mut f: Frame, message: String) {
+  if !l.left_out.contains(every_check()) {
+    stop_with(mut l, mut f, message)
+  }
+}
+
+/// Ends the open block as one never reached, going on in a new block; a word standing for the value of `Never` type.
+fn unreachable_here(mut f: Frame) -> ValueIndex {
+  after := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Unreachable, next: after)
+  constant(b: mut f.builder, value: 0)
+}
+
+/// Stops the program with a message, in every build. The open block goes on, unreachable.
+fn stop_with(mut l: Lowering, mut f: Frame, message: String) {
   message_ := text_address(mut l, mut f, text: message)
   _ := foreign_call(mut l, mut f, symbol: "strata_panic", arguments: [message_])
 }
@@ -1354,13 +1378,14 @@ fn lanes_fail(
   }
 }
 
-/// The code of one of `simd`'s primitives (SPEC.md 12.13) of `values`, whose types are `operands`, giving `result`; None for another name.
+/// The code of one of `simd`'s primitives (SPEC.md 12.13) of `values`, whose types are `operands`, giving `result`; None for another name. With `unchecked`, a lane's obligation (`…_fails`) is never found broken.
 fn vector_primitive(
   mut f: Frame,
   name: String,
   values: []ValueIndex,
   operands: []ValueType,
   result: ValueType,
+  unchecked: Bool = false,
 ) -> ValueIndex? {
   first := values.get(0) or ValueIndex(0)
   second := values.get(1) or ValueIndex(0)
@@ -1480,6 +1505,9 @@ fn vector_primitive(
   }
   operator := lanewise?
   if name.ends_with("_fails") {
+    if unchecked {
+      return constant(b: mut f.builder, value: 0)
+    }
     return lanes_fail(mut f, vector: first_type, operator, left: first, right: second)
   }
   on_vectors(mut f, gives: first_type, operator, operands: [first, second])
@@ -3142,7 +3170,7 @@ fn branch_or_fail(mut f: Frame, bit: ValueIndex, fail: BlockIndex) {
   end_block(b: mut f.builder, end: Branch { condition: bit, then: ok, otherwise: fail }, next: ok)
 }
 
-/// Stops the program with `message` unless the word `value` is true.
+/// Stops the program with `message` unless the word `value` is true; nothing in a build that leaves out every check.
 fn check(
   mut l: Lowering,
   mut f: Frame,
@@ -3150,6 +3178,9 @@ fn check(
   message: String,
   site: SlotIndex? = None,
 ) {
+  if l.left_out.contains(every_check()) {
+    return
+  }
   bit := truth(b: mut f.builder, word: value)
   ok := new_block(mut f.builder)
   fail := new_block(mut f.builder)
@@ -4122,7 +4153,7 @@ fn lower_dynamic_instance(mut l: Lowering, instance: Instance, implemented: Id, 
     None => false,
   }
   if gives_never {
-    panic(mut l, mut f, message: f"a mock's `{method}` was called")
+    stop_with(mut l, mut f, message: f"a mock's `{method}` was called")
     end_block(b: mut f.builder, end: Unreachable, next: real)
   } else {
     given := match interface_at(instance.home) {
@@ -8663,23 +8694,28 @@ fn lower_call(
   match target {
     Static { definition, .. } => match entry_of(index: l.index, key: definition) {
       Some(entry) => match entry {
-        FunctionEntry { home } => match l.count_operations.get(definition) {
-          Some(operation) => lower_count_operation(mut l, mut f, name: operation, arguments),
-          None => match masked_call(mut l, mut f, expression, definition, arguments) {
-            Some(made) => made,
-            None => {
-              made := lower_function_call(
-                mut l,
-                mut f,
-                expression,
-                key: definition,
-                home,
-                arguments,
-              )
-              note_chunk_read(mut l, mut f, expression, definition, arguments, value: made)
-              made
+        FunctionEntry { home } => if l.left_out.contains(every_check())
+          && Some(definition) == core_key(index: l.index, name: "core:errors.panic") {
+          unreachable_here(mut f)
+        } else {
+          match l.count_operations.get(definition) {
+            Some(operation) => lower_count_operation(mut l, mut f, name: operation, arguments),
+            None => match masked_call(mut l, mut f, expression, definition, arguments) {
+              Some(made) => made,
+              None => {
+                made := lower_function_call(
+                  mut l,
+                  mut f,
+                  expression,
+                  key: definition,
+                  home,
+                  arguments,
+                )
+                note_chunk_read(mut l, mut f, expression, definition, arguments, value: made)
+                made
+              },
             },
-          },
+          }
         },
         ForeignEntry { symbol, waits, home, trusted, .. } => if !trusted && foreign_checks(l, home)
           || home.module.package != "core" {
@@ -8814,8 +8850,9 @@ fn lower_call(
               mut f,
               name,
               values,
-              operands: [machine_type(l, type_: argument.value.type_) for argument in arguments],
-              result:   machine_type(l, type_: expression.type_),
+              operands:  [machine_type(l, type_: argument.value.type_) for argument in arguments],
+              result:    machine_type(l, type_: expression.type_),
+              unchecked: l.left_out.contains(every_check()),
             ) {
               Some(made) => made,
               None => lower_primitive(mut l, mut f, name, values),
@@ -9521,7 +9558,7 @@ fn lower_int(
 ) -> ValueIndex {
   mut given := operands
   if method == "div" || method == "rem" {
-    if !l.left_out.contains(f"{l.function} divisor {l.next}") {
+    if !leaves_out(l, check: f"{l.function} divisor {l.next}") {
       zero := int_constant(mut f, value: 0)
       is_zero := compare(mut f, comparison: Equal, left: given.get(1) or ValueIndex(0), right: zero)
       site: String? = if l.located {
@@ -10500,7 +10537,7 @@ fn lower_function_call(
     }
     position += 1
   }
-  entered := if l.left_out.contains(f"{l.function} call {l.next}")
+  entered := if leaves_out(l, check: f"{l.function} call {l.next}")
     && checks_on_entry(l, interface) {
     request(
       mut l,
@@ -11855,7 +11892,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
           Some(steps) => size(ExpressionNode(steps)),
           None => 0,
         }
-      if !l.left_out.contains(f"{l.function} assert {node}") {
+      if !leaves_out(l, check: f"{l.function} assert {node}") {
         message := "an assertion is false" + check_tag(l, check: f"{l.function} assert {node}")
         check(mut l, mut f, value: tested, message)
       }
@@ -12532,7 +12569,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
           f.it_slot = Some(f.result_slot)
           f.it_kind = f.builder.result_kind
           tested := lower_expression(mut l, mut f, expression: condition)
-          if !l.left_out.contains(f"{l.function} ensures") {
+          if !leaves_out(l, check: f"{l.function} ensures") {
             message := "an `ensures` is false" + check_tag(l, check: f"{l.function} ensures")
             check(mut l, mut f, value: tested, message)
           }
@@ -15391,7 +15428,7 @@ fn lower_integer(
 ) -> ValueIndex {
   left := values.get(0) or ValueIndex(0)
   right := values.get(1) or ValueIndex(0)
-  ranged := !l.left_out.contains(f"{l.function} range {l.next}")
+  ranged := !leaves_out(l, check: f"{l.function} range {l.next}")
   holder_bits := bits_of(f, value: left)
   zero := constant_like(mut f, value: 0, like: left)
   if method == "add" || method == "sub" || method == "mul" || method == "neg" {
@@ -15527,7 +15564,7 @@ fn divide(
   ranged: Bool,
 ) -> ValueIndex {
   mut operands := [dividend, divided_by]
-  if !l.left_out.contains(f"{l.function} divisor {l.next}") {
+  if !leaves_out(l, check: f"{l.function} divisor {l.next}") {
     nothing := constant_like(mut f, value: 0, like: dividend)
     is_zero := compare(mut f, comparison: Equal, left: divided_by, right: nothing)
     site: String? = if l.located {
@@ -15750,7 +15787,7 @@ fn overflow_stop(mut l: Lowering, mut f: Frame, outside, carried: ValueIndex) ->
   kept_values.get(0) or carried
 }
 
-/// Panics with `message` when the bit `failing` is set, after showing the site of a build for fuzzing; the words `carried`, read again in the block that goes on.
+/// Panics with `message` when the bit `failing` is set, after showing the site of a build for fuzzing; the words `carried`, read again in the block that goes on. In a build that leaves out every check, `carried` as given.
 fn stop_when(
   mut l: Lowering,
   mut f: Frame,
@@ -15759,6 +15796,9 @@ fn stop_when(
   site: String?,
   carried: []ValueIndex,
 ) -> []ValueIndex {
+  if l.left_out.contains(every_check()) {
+    return carried
+  }
   mut slots: []SlotIndex = []
   for value in carried {
     mut slots.push(kept(mut f, value))
@@ -15796,7 +15836,7 @@ fn check_invariants(mut l: Lowering, mut f: Frame, invariants: []Expression, sta
   for clause in invariants {
     node := l.next + size(ExpressionNode(clause)) - 1
     key := f"{l.function} invariant {node}"
-    if l.left_out.contains(key) {
+    if leaves_out(l, check: key) {
       skip(mut l, node: ExpressionNode(clause))
     } else {
       held := lower_expression(mut l, mut f, expression: clause)

@@ -26,9 +26,15 @@ use command.line.{
 }
 use command.edit.{say_problems, json_text}
 use elaborate.unused_members
-use storage.files.{task_stack, linked_libraries, optimizes_code, hot_functions_file}
+use storage.files.{
+  task_stack,
+  linked_libraries,
+  optimizes_code,
+  hot_functions_file,
+  leaves_out_every_check,
+}
 use backend.mir.{Program, Routine}
-use backend.lower.lower_program
+use backend.lower.{lower_program, every_check}
 use backend.mir.passes.{pass_names, program_after}
 use backend.mir.text.program_text
 use backend.mir.no_block.{noalloc_routines, shown_name}
@@ -87,7 +93,14 @@ fn build_through_llvm(
       cap clock,
     )
   }
-  left_out: Set[String] = if options.flags.contains("--no-verify") {
+  settings := match disk.read(options.folder + "/strata.toml") {
+    Ok(found) => found,
+    Err(_) => "",
+  }
+  left_out: Set[String] = if options.flags.contains("--unchecked")
+    || leaves_out_every_check(settings) {
+    Set { every_check() }
+  } else if options.flags.contains("--no-verify") {
     Set {}
   } else {
     proven_checks(
@@ -96,10 +109,6 @@ fn build_through_llvm(
       checks_invariants: options.flags.contains("--check-invariants"),
       cap disk,
     )
-  }
-  settings := match disk.read(options.folder + "/strata.toml") {
-    Ok(found) => found,
-    Err(_) => "",
   }
   if options.command == "run" && options.flags.contains("--jit") {
     if options.reports.len() > 0 {
@@ -166,6 +175,14 @@ fn build_through_llvm(
   }
   if options.command == "build" {
     if options.flags.contains("--certify") {
+      if left_out.contains(every_check()) {
+        return mistaken(
+          messages: [
+            "strata: a build with no run-time checks (`checks = \"none\"`, `--unchecked`) has no certificate",
+          ],
+          cap console,
+        )
+      }
       match certify(
         packages: loaded.packages,
         files:    loaded.files,
