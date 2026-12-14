@@ -161,6 +161,7 @@ use verification.smt.logic_sorts.{
   whole_constructor,
   type_definition_of,
   is_atom,
+  equality_is_structural,
 }
 
 /// A function among a program's definitions: its module, the top-level definition that holds it, the function itself, and where it starts among the top's nodes.
@@ -2156,6 +2157,25 @@ fn written_as_equal(walk: Walk, target: Target) -> Bool {
   }
 }
 
+/// Whether a call written as `==` calls core's `Eq.eq` itself: the structural impl of a type with no `Eq` of its own, which checks nothing on entry.
+fn structural_equal_call(walk: Walk, target: Target, definition: Id) -> Bool {
+  match target {
+    Static { written_as, .. } => written_as == Some(definition),
+    _ => false,
+  }
+}
+
+/// Whether the operands of a call written as `==` are of a type whose `==` is the logic's equality (`equality_is_structural`).
+fn compared_structurally(walk: Walk, arguments: []Argument) -> Bool {
+  match arguments.first() {
+    Some(first) => match first.value.type_ {
+      Some(type_) => equality_is_structural(logic: walk.logic, type_, seen: [], limit: 32),
+      None => false,
+    },
+    None => false,
+  }
+}
+
 /// A call's value, with the obligations it carries and the facts it gives.
 fn eval_call(
   mut walk: Walk,
@@ -2381,8 +2401,9 @@ fn eval_call(
     _ => (),
   }
   plain := !checks_on_entry(walk, key: name)
-  if plain
+  if (plain || structural_equal_call(walk, target, definition))
     && written_as_equal(walk, target)
+    && compared_structurally(walk, arguments)
     && values.len() == 2
     && sort_at(walk, term: values[0]) == sort_at(walk, term: values[1]) {
     return made(mut walk, frame, operator: smt_terms.Equal, arguments: values, expression, node)
