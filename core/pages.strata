@@ -1251,6 +1251,89 @@ fn remote_taken(heap, page, first: s64) {
   }
 }
 
+/// The table of the heaps, one for each thread, that the task runtime's records are taken from (`strata_record_taken`), 0 before the first.
+// ---- the task runtime's records ----
+let REGION_RECORD_HEAPS: s64 = 29
+
+/// The most words a record takes as a block of its thread's heap; a bigger one takes pages of its own.
+let RECORD_BLOCK_LIMIT_WORDS: s64 = 2000
+
+/// The pages a record of `words` words takes when it is too big for a block.
+fn record_pages(words: s64 where it > 0) -> s64 where it >= 1 {
+  (words * 8 + PAGE_BYTES - 1) / PAGE_BYTES
+}
+
+/// A record of the task runtime (a task, a channel, a scope, a message's list, a frozen region…) of `words` words, zero: a block of the running thread's record heap, or pages of its own when it is big. Any thread gives it back (`strata_record_given_back`), with the same `words`.
+pub fn strata_record_taken(words: s64) -> s64 {
+  if words > RECORD_BLOCK_LIMIT_WORDS {
+    pages := record_pages(words)
+    run := if pages <= RUN_LIMIT_PAGES {
+      region := get(address: running_heap(), offset: HEAP_REGION)
+      run_take(region, pages)
+    } else {
+      runtime_map_pages(bytes: pages * PAGE_BYTES)
+    }
+    if run == 0 {
+      _ := runtime_panic(word_of("out of memory: no pages for a record"))
+    }
+    zero_words(address: run, count: words)
+    return run
+  }
+  near := running_heap()
+  if near == 0 {
+    _ := runtime_panic(word_of("a task runtime record with no heap"))
+  }
+  region := get(address: near, offset: HEAP_REGION)
+  mut table := runtime_atomic_load(address: region, offset: REGION_RECORD_HEAPS)
+  if table == 0 {
+    while runtime_atomic_compare_exchange(
+      address: region,
+      offset: REGION_CELLS_LOCK,
+      expected: 0,
+      replacement: 1,
+    )
+      != 0 {}
+    table = get(address: region, offset: REGION_RECORD_HEAPS)
+    if table == 0 {
+      table = run_take(region, pages: 1)
+      zero_words(address: table, count: SITE_THREADS * 2)
+      _ := runtime_atomic_exchange(
+        address: region,
+        offset: REGION_RECORD_HEAPS,
+        value: table,
+      )
+    }
+    _ := runtime_atomic_exchange(
+      address: region,
+      offset: REGION_CELLS_LOCK,
+      value: 0,
+    )
+  }
+  record := allocate_in(
+    heap: thread_heap(table, counting: COUNTED_NEVER),
+    words,
+    packed: true,
+  )
+  zero_words(address: record, count: words)
+  record
+}
+
+/// Gives back a record `strata_record_taken(words)` gave, from any thread: a block goes on its page's list of blocks freed by others, which its thread's heap takes back when it next allocates; pages go to the shared pool.
+pub fn strata_record_given_back(record, words: s64) -> s64 {
+  if words > RECORD_BLOCK_LIMIT_WORDS {
+    pages := record_pages(words)
+    if pages <= RUN_LIMIT_PAGES {
+      region := get(address: running_heap(), offset: HEAP_REGION)
+      pool_push(region, page: record, pages)
+    } else {
+      _ := runtime_unmap_pages(address: record, bytes: pages * PAGE_BYTES)
+    }
+    return 0
+  }
+  remote_push(page: page_of(block: record), slot: record.wrapping_sub(8))
+  0
+}
+
 // ---- the C runtime's entries (the backend gives each its C name: `strata_…`) ----
 extern c fn strata_heap_now() -> s64
 
