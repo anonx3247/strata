@@ -1,4 +1,4 @@
-//! The store (`--store`, off by default): one folder per machine, `~/.cache/strata/store`, holding each package's elaborated modules in the tree codec (`syntax.codec`). An entry is named by the hash of the package's file bytes, and holds the keys of the packages it was elaborated against; it is used only when those are the dependencies' keys now and the compiler is the same file.
+//! The store (on by default; `--no-store` or `STRATA_STORE=off` turns it off): one folder per machine, `~/.cache/strata/store`, holding each package's elaborated modules in the tree codec (`syntax.codec`). An entry is named by the hash of the package's file bytes, and holds the keys of the packages it was elaborated against; it is used only when those are the dependencies' keys now and the compiler is the same file.
 
 use std.fs.Files
 use std.process.Process
