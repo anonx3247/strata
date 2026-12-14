@@ -750,8 +750,6 @@ type Command =
     seed: String?,
     /// Read and keep no proofs in strata.proofs.
     no_cache: Bool,
-    /// Verify the compiler's own sample obligations.
-    samples: Bool,
     /// Results as JSON, one object a line.
     json: Bool,
     /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
