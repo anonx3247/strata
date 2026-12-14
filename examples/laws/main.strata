@@ -241,6 +241,12 @@ law factors_rotate(a, b, c: Int)
   holds a * b * c == b * (a * c)
   by arithmetic
 
+/// A product of two non-negative integers is non-negative, and so is a sum of such products.
+law products_natural(a, b, c: Int)
+  requires a >= 0 && b >= 0 && c >= 0
+  holds a * b + a * b * c >= 0
+  by arithmetic
+
 /// A function that calls itself at its integer minus 1, read by the kernel as a recursion over that integer: `sum_to.zero` and `sum_to.step` are its equations.
 fn sum_to(n: Int) -> Int
   decreases n {
