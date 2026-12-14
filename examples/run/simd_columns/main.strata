@@ -39,6 +39,9 @@ fn main(cap console: Console) {
   }
   translate_each(mut points, offsets)
   console.print(f"translated {points.x[0]} {points.y[4]} {points.z[2]}")
+  points[1] = Vec3 { x: 0.5, y: 0.25, z: 0.125 }
+  middle := points[1]
+  console.print(f"rows {points.len()}, row 1 {middle.x} {middle.y} {points.z[1]}")
   p: Lanes[Vec3] = Lanes { x: splat(1.0), y: splat(2.0), z: splat(3.0) }
   console.print(f"length squared {sum(length_squared(p))}")
 }
