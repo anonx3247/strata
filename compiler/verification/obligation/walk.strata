@@ -70,7 +70,7 @@ use syntax.tree.{
 }
 use syntax.tree
 use syntax.program.Package
-use elaborate.purity.ref_writers
+use elaborate.purity.pure_functions_and_ref_writers
 use syntax.walk.{
   size,
   children,
@@ -208,6 +208,8 @@ pub type Walk = {
   pub read_once: Dict[String, Int],
   /// The key of each atom read where its own type is known, by its term: an unknown of the atom's sort, which the member of a sum's datatype stands for where the sum is expected.
   pub atoms: Dict[Int, Id],
+  /// The pure functions of the program by key text (SPEC.md 6.9): a call of one known by its contract alone is one function of the logic applied to its arguments, so equal arguments give equal results.
+  pub pure_callees: Set[String],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
@@ -290,14 +292,14 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     }
   }
   keys := find_logic_keys(index)
+  (pure_keys, writer_keys) := pure_functions_and_ref_writers(packages, mutate: keys.ref_mutate)
+  mut pure_callees: Set[String] = Set {}
+  for key in pure_keys {
+    mut pure_callees.insert(key_text(key, table: index.table))
+  }
   mut writers: Set[String] = Set {}
-  match keys.ref_mutate {
-    Some(mutate) => {
-      for key in ref_writers(packages, mutate) {
-        mut writers.insert(key_text(key, table: index.table))
-      }
-    },
-    None => (),
+  for key in writer_keys {
+    mut writers.insert(key_text(key, table: index.table))
   }
   Walk {
     logic: Logic {
@@ -329,6 +331,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     made_unknowns: 0,
     read_once: Dict {},
     atoms: Dict {},
+    pure_callees,
     unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
@@ -2811,10 +2814,9 @@ fn eval_call(
   mut result := result_unknown(mut walk, frame, expression, node, role: shown_role)
   pure_callee := match placed.function.form {
     Extern { pure_: pure_extern, .. } => pure_extern,
-    _ => by_contract,
+    _ => by_contract || walk.pure_callees.contains(name),
   }
-  if by_contract
-    && pure_callee
+  if pure_callee
     && signature.type_parameters.len() == 0
     && signature.parameters.all(
       parameter -> parameter.mode != Mutable && parameter.mode != tree.Capability,

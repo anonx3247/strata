@@ -1,0 +1,5 @@
+main.below node 17, termination: proven [static] (static pass)
+main.twice node 11, ensures: proven [static] (static pass)
+main.shifted node 13, ensures: unknown: not encoded (no counterexample: it rests on the call of below, known by its contract alone) (full query)
+2 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 1 unknown, 0 failed proofs
+exit 0
