@@ -438,7 +438,7 @@ fn definition_form(
         mut parts.push(Words(": "))
         mut parts.push(
           joined(
-            items: [type_operand(
+            items:     [type_operand(
               site,
               part:  bound,
               place: Place { ...before_block(anywhere()), in_type: true },
@@ -568,7 +568,7 @@ fn definition_form(
                   Words("law " + name_of_key(site, key: law_proof.law_) + " by "),
                   proof_form(
                     site,
-                    part: law_proof_steps(
+                    part:  law_proof_steps(
                       part: placed(
                         written: given,
                         start:   body_start(starts, ordinal: body_ordinal),
@@ -900,7 +900,7 @@ fn parameters_form(site: Site, parameters: []PlacedParameter) -> Document {
             Words(" = "),
             expression(
               site,
-              part: placed(
+              part:  placed(
                 written: default,
                 start:   item.start + expression_size(item.parameter.type_),
               ),
@@ -1049,7 +1049,7 @@ fn clause_form(site: Site, clause: Clause, start: usize) -> Document {
       [
         Words(prefix + "decreases "),
         joined(
-          items: [operand(
+          items:     [operand(
             site,
             part:  measure,
             place: head,
@@ -1077,7 +1077,7 @@ fn derived_for(site: Site, id: Id) -> []String {
         match implemented {
           Some(implemented_contract) => mut contracts.push(
             render(
-              document: type_document(
+              document:    type_document(
                 site,
                 part:  placed(written: implemented_contract, start: 0),
                 place: anywhere(),

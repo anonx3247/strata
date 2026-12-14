@@ -301,7 +301,7 @@ fn serve_connection(
   }
   _ := net.write(
     connection,
-    text: written(
+    text:  written(
       first:   f"HTTP/1.1 {response.status} {reason(response.status)}",
       headers: response.headers,
       body:    response.body,

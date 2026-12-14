@@ -402,8 +402,8 @@ fn cache_story(
       Proven { core, .. } => core.len() == 2 && outcome.how == ByFullQuery { fell_back: None },
       _ => false,
     },
-    clause: 0,
-    other:  stamp("5"),
+    clause:   0,
+    other:    stamp("5"),
     cap console,
     cap process,
   )
@@ -482,8 +482,8 @@ fn cache_story(
         ByFullQuery { fell_back } => fell_back is Some(_),
         _ => false,
       },
-    clause: 2,
-    other:  stamp("6"),
+    clause:   2,
+    other:    stamp("6"),
     cap console,
     cap process,
   )

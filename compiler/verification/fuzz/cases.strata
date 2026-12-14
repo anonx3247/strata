@@ -829,7 +829,7 @@ fn applied(
 /// An expression as the printer writes it on one line, in the site of a definition.
 fn shown(site: Site, value: Expression) -> String {
   render(
-    document: expressions.expression(
+    document:    expressions.expression(
       site,
       part:  Placed { written: value, start: 0 },
       place: expressions.anywhere(),

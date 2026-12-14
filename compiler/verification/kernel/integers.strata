@@ -100,9 +100,9 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
     statement: for_all(
       binders: integers(["a", "a2", "b", "b2"])
         + [("first", same(left: a, right: a2)), ("second", same(left: b, right: b2))],
-      body: same(left: plus(left: a, right: b), right: plus(left: a2, right: b2)),
+      body:    same(left: plus(left: a, right: b), right: plus(left: a2, right: b2)),
     ),
-    steps: by_rewriting([]),
+    steps:     by_rewriting([]),
   )!
   library = added(
     library,
@@ -110,9 +110,9 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
     statement: for_all(
       binders: integers(["a", "a2", "b", "b2"])
         + [("first", same(left: a, right: a2)), ("second", same(left: b, right: b2))],
-      body: same(left: times(left: a, right: b), right: times(left: a2, right: b2)),
+      body:    same(left: times(left: a, right: b), right: times(left: a2, right: b2)),
     ),
-    steps: by_rewriting([]),
+    steps:     by_rewriting([]),
   )!
   library = added(
     library,
@@ -124,7 +124,7 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
         right: plus(left: b, right: plus(left: a, right: c)),
       ),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: plus(left: a, right: plus(left: b, right: c)),
         links: [
@@ -157,7 +157,7 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
       binders: integers(["a"]),
       body:    same(left: plus(left: zero, right: a), right: a),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: plus(left: zero, right: a),
         links: [
@@ -177,7 +177,7 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
       binders: integers(["a"]),
       body:    same(left: times(left: one, right: a), right: a),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: times(left: one, right: a),
         links: [
@@ -197,7 +197,7 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
       binders: integers(["a"]),
       body:    same(left: times(left: zero, right: a), right: zero),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: times(left: zero, right: a),
         links: [
@@ -223,7 +223,7 @@ fn with_ring_lemmas(_library: Library) -> Library ! ProofError {
         right: plus(left: times(left: a, right: c), right: times(left: b, right: c)),
       ),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: times(left: plus(left: a, right: b), right: c),
         links: [
@@ -272,7 +272,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
     statement: for_all(
       binders: integers(["k1", "k2", "x", "r1", "r2"]),
       body:    same(
-        left: plus(
+        left:  plus(
           left:  plus(left: times(left: k1, right: x), right: r1),
           right: plus(left: times(left: k2, right: x), right: r2),
         ),
@@ -282,7 +282,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
         ),
       ),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: plus(
           left:  plus(left: times(left: k1, right: x), right: r1),
@@ -326,7 +326,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
             ),
             proof: by_fact(
               turned(
-                left: plus(
+                left:  plus(
                   left:  plus(left: times(left: k1, right: x), right: times(left: k2, right: x)),
                   right: plus(left: r1, right: r2),
                 ),
@@ -371,7 +371,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
       binders: integers(["x", "r"]),
       body:    same(left: plus(left: times(left: zero, right: x), right: r), right: r),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: plus(left: times(left: zero, right: x), right: r),
         links: [
@@ -397,7 +397,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
         ),
       ),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: times(left: k, right: plus(left: times(left: k1, right: x), right: r)),
         links: [
@@ -436,7 +436,7 @@ fn with_normal_form_lemmas(_library: Library) -> Library ! ProofError {
       binders: integers(["x"]),
       body:    same(left: x, right: plus(left: times(left: one, right: x), right: zero)),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: x,
         links: [
@@ -480,9 +480,9 @@ fn with_order_lemmas(_library: Library) -> Library ! ProofError {
     statement: for_all(
       binders: integers(["a", "b", "c", "d"])
         + [("first", at_most(left: a, right: b)), ("second", at_most(left: c, right: d))],
-      body: at_most(left: plus(left: a, right: c), right: plus(left: b, right: d)),
+      body:    at_most(left: plus(left: a, right: c), right: plus(left: b, right: d)),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: plus(left: a, right: c),
         links: [
@@ -520,9 +520,9 @@ fn with_order_lemmas(_library: Library) -> Library ! ProofError {
           ("second", same(left: b2, right: b)),
           ("bound", at_most(left: a, right: b)),
         ],
-      body: at_most(left: a2, right: b2),
+      body:    at_most(left: a2, right: b2),
     ),
-    steps: [Simplify { laws: [], once_only: false }, Fact { name: "known", proof: Name("bound") }],
+    steps:     [Simplify { laws: [], once_only: false }, Fact { name: "known", proof: Name("bound") }],
   )!
   added(
     library,
@@ -531,7 +531,7 @@ fn with_order_lemmas(_library: Library) -> Library ! ProofError {
       binders: integers(["a", "b"]) + [("equal", same(left: a, right: b))],
       body:    at_most(left: a, right: b),
     ),
-    steps: [
+    steps:     [
       Simplify { laws: [], once_only: false },
       Fact { name: "known", proof: call(function: "Integer.less_equal_reflexive", arguments: [b]) },
     ],
@@ -559,15 +559,15 @@ fn with_induction_lemmas(_library: Library) -> Library ! ProofError {
               ("n.bound", at_most(left: zero, right: Name("n"))),
               ("before", held_below(Name("n"))),
             ],
-            body: held(Name("n")),
+            body:    held(Name("n")),
           ),
         ),
         ("n", integer()),
         ("bound", at_most(left: zero, right: Name("n"))),
       ],
-      body: held(Name("n")),
+      body:    held(Name("n")),
     ),
-    steps: [
+    steps:     [
       Lemma {
         name: "base",
         statement: held_up_to(zero),
@@ -603,7 +603,7 @@ fn with_induction_lemmas(_library: Library) -> Library ! ProofError {
             ("k.bound", at_most(left: zero, right: k)),
             ("previous", held_up_to(k)),
           ],
-          body: held_up_to(plus(left: k, right: one)),
+          body:    held_up_to(plus(left: k, right: one)),
         ),
         proof: [
           none_below(
@@ -662,7 +662,7 @@ fn held_below(_limit: NamedTerm) -> NamedTerm {
       ("smaller.bound", at_most(left: Number(0), right: Name("smaller"))),
       ("smaller.below", at_most(left: plus(left: Name("smaller"), right: Number(1)), right: _limit)),
     ],
-    body: held(Name("smaller")),
+    body:    held(Name("smaller")),
   )
 }
 
@@ -674,7 +674,7 @@ fn held_up_to(_limit: NamedTerm) -> NamedTerm {
       ("m.bound", at_most(left: Number(0), right: Name("m"))),
       ("m.at_most", at_most(left: Name("m"), right: _limit)),
     ],
-    body: held(Name("m")),
+    body:    held(Name("m")),
   )
 }
 
@@ -689,7 +689,7 @@ fn none_below(limit: NamedTerm, steps: []Step) -> Step {
         ("j.bound", at_most(left: Number(0), right: j)),
         ("j.below", at_most(left: plus(left: j, right: Number(1)), right: limit)),
       ],
-      body: held(j),
+      body:    held(j),
     ),
     proof: steps,
   }

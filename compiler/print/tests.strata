@@ -310,7 +310,7 @@ fn small_core() -> Package {
         } else {
           2
         },
-        self_mode: Plain,
+        self_mode:  Plain,
       ))
       if second != "" {
         mut names.insert(key: core_key(base + 5), value: second)
@@ -324,7 +324,7 @@ fn small_core() -> Package {
           } else {
             2
           },
-          self_mode: if second == "set" || second == "push" {
+          self_mode:  if second == "set" || second == "push" {
             Mutable
           } else {
             Plain
@@ -608,7 +608,7 @@ test a_function_with_grouped_parameters_contracts_and_a_chained_comparison {
 test parentheses_stand_exactly_where_the_levels_need_them {
   one := number(1)
   text := value_text(
-    result: list_of(
+    result:      list_of(
       [
         multiply(left: add(left: one, right: number(2)), right: number(3)),
         add(left: one, right: multiply(left: number(2), right: number(3))),

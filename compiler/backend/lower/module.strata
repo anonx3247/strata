@@ -634,7 +634,7 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
           } else {
             l.self_type
           },
-          type_: found,
+          type_:     found,
         ),
       )
     },
@@ -1945,8 +1945,8 @@ fn load_slot(mut f: Frame, address: ValueIndex, slot: FieldSlot) -> ValueIndex {
     }
   } else {
     emit(
-      b:     mut f.builder,
-      gives: if slot.aggregate {
+      b:         mut f.builder,
+      gives:     if slot.aggregate {
         Aggregate { words: slot.width / 64 }
       } else if slot.width > 64 {
         Wide
@@ -7936,8 +7936,8 @@ fn lower_spawn(
     } else {
       None
     },
-    outside:  before_scope,
-    own_task: true,
+    outside:    before_scope,
+    own_task:   true,
   )
   set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
   scope_handle := scope_slot(f)
@@ -8151,8 +8151,8 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
         } else {
           None
         },
-        outside:  before_race,
-        own_task: true,
+        outside:    before_race,
+        own_task:   true,
       )
       set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
       handle := spawn_task(
@@ -9873,15 +9873,15 @@ fn int_of_wide(mut l: Lowering, mut f: Frame, value: ValueIndex, signed: Bool) -
     } else {
       ShiftRightUnsigned
     },
-    left:  value,
-    right: sixty_four,
+    left:     value,
+    right:    sixty_four,
   )
   high_word := word(b: mut f.builder, operation: Truncate(shifted))
   low_word := word(b: mut f.builder, operation: Truncate(value))
   high := numbers_call(
     mut l,
     mut f,
-    name: if signed {
+    name:      if signed {
       "int_of"
     } else {
       "int_of_unsigned"
@@ -10322,7 +10322,7 @@ fn lower_function_call(
       Some(id) => index_arguments(l, arguments, key: id),
       None => arguments,
     },
-    result: expression.type_,
+    result:    expression.type_,
   )
   mut known_arguments: Dict[usize, KnownValue] = Dict {}
   mut known_values: []KnownValue = []
@@ -11650,8 +11650,8 @@ fn release_when(mut f: Frame, flag: ValueIndex, set: Bool, value: ValueIndex, ki
       released := new_block(mut f.builder)
       after := new_block(mut f.builder)
       end_block(
-        b:   mut f.builder,
-        end: if set {
+        b:    mut f.builder,
+        end:  if set {
           Branch { condition: bit, then: released, otherwise: kept_ }
         } else {
           Branch { condition: bit, then: kept_, otherwise: released }
@@ -12015,7 +12015,7 @@ fn lower_for(
         index: l.index,
         type_: type_arguments(subject).get(0) or unknown_type(),
       ),
-      name: "core:numbers.Int",
+      name:  "core:numbers.Int",
     ) {
       int_counter = !narrow_count
     }
@@ -13936,7 +13936,7 @@ pub fn lower_program(
       left_out,
       checks_invariants,
       debug,
-      boxed: match library {
+      boxed:  match library {
         Some(facts) => boxed.union(facts.boxed),
         None => boxed,
       },

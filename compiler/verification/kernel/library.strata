@@ -69,8 +69,8 @@ fn with_logic(_library: Library) -> Library ! ProofError {
   )!
   with_inductive(
     library,
-    name:       "Exists",
-    parameters: [
+    name:         "Exists",
+    parameters:   [
       ("carrier", type_of_types()),
       ("predicate", implies(condition: Name("carrier"), conclusion: type_of_types())),
     ],
@@ -100,14 +100,14 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         conclusion: equals(carrier: Name("carrier"), left: Name("b"), right: Name("a")),
       ),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [
         carrier,
         ("a", Name("carrier")),
         ("b", Name("carrier")),
         ("h", equals(carrier: Name("carrier"), left: Name("a"), right: Name("b"))),
       ],
-      body: call(
+      body:    call(
         function:  "Equal.recursor",
         arguments: [
           Name("carrier"),
@@ -117,7 +117,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
               ("c", Name("carrier")),
               ("_", equals(carrier: Name("carrier"), left: Name("a"), right: Name("c"))),
             ],
-            body: equals(carrier: Name("carrier"), left: Name("c"), right: Name("a")),
+            body:    equals(carrier: Name("carrier"), left: Name("c"), right: Name("a")),
           ),
           call(function: "Reflexive", arguments: [Name("carrier"), Name("a")]),
           Name("b"),
@@ -139,7 +139,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         ),
       ),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [
         carrier,
         ("a", Name("carrier")),
@@ -148,7 +148,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         ("first", equals(carrier: Name("carrier"), left: Name("a"), right: Name("b"))),
         ("second", equals(carrier: Name("carrier"), left: Name("b"), right: Name("c"))),
       ],
-      body: call(
+      body:    call(
         function:  "Equal.recursor",
         arguments: [
           Name("carrier"),
@@ -158,7 +158,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
               ("d", Name("carrier")),
               ("_", equals(carrier: Name("carrier"), left: Name("b"), right: Name("d"))),
             ],
-            body: equals(carrier: Name("carrier"), left: Name("a"), right: Name("d")),
+            body:    equals(carrier: Name("carrier"), left: Name("a"), right: Name("d")),
           ),
           Name("first"),
           Name("c"),
@@ -178,7 +178,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         ("a", Name("domain")),
         ("b", Name("domain")),
       ],
-      body: implies(
+      body:    implies(
         condition:  equals(carrier: Name("domain"), left: Name("a"), right: Name("b")),
         conclusion: equals(
           carrier: Name("codomain"),
@@ -187,7 +187,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         ),
       ),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [
         ("domain", type_of_types()),
         ("codomain", type_of_types()),
@@ -196,7 +196,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         ("b", Name("domain")),
         ("h", equals(carrier: Name("domain"), left: Name("a"), right: Name("b"))),
       ],
-      body: call(
+      body:    call(
         function:  "Equal.recursor",
         arguments: [
           Name("domain"),
@@ -206,7 +206,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
               ("c", Name("domain")),
               ("_", equals(carrier: Name("domain"), left: Name("a"), right: Name("c"))),
             ],
-            body: equals(
+            body:    equals(
               carrier: Name("codomain"),
               left:    call(function: "f", arguments: [Name("a")]),
               right:   call(function: "f", arguments: [Name("c")]),
@@ -240,7 +240,7 @@ fn with_naturals(_library: Library) -> Library ! ProofError {
       condition:  natural(),
       conclusion: implies(condition: natural(), conclusion: natural()),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [("a", natural()), ("b", natural())],
       body:    call(
         function:  "Natural.recursor",
@@ -276,7 +276,7 @@ fn with_lists(_library: Library) -> Library ! ProofError {
       binders: [item],
       body:    implies(condition: items, conclusion: implies(condition: items, conclusion: items)),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [item, ("xs", items), ("ys", items)],
       body:    call(
         function:  "List.recursor",
@@ -379,7 +379,7 @@ fn with_counts(_library: Library) -> Library ! ProofError {
       binders: [item],
       body:    implies(condition: items, conclusion: Name("Integer")),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [item, ("xs", items)],
       body:    call(
         function:  "List.recursor",
@@ -477,7 +477,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ),
       ),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [item, state, value, ("xs", items), ("start", Name("state")), ("step", list_step)],
       body:    call(
         function:  "List.recursor",
@@ -516,7 +516,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         right:   call(function: "Continue", arguments: [Name("state"), Name("value"), Name("start")]),
       ),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [item, state, value, ("start", Name("state")), ("step", list_step)],
       body:    call(
         function:  "Reflexive",
@@ -536,8 +536,8 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       binders: [("next", Name("state"))],
       body:    folded(Name("tail"), Name("next")),
     ),
-    on_stop: stop,
-    taken:   call(function: "step", arguments: [Name("start"), Name("head")]),
+    on_stop:     stop,
+    taken:       call(function: "step", arguments: [Name("start"), Name("head")]),
   )
   library = with_definition(
     library,
@@ -552,9 +552,9 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ("start", Name("state")),
         ("step", list_step),
       ],
-      body: equals(carrier: stepped, left: folded(prepended, Name("start")), right: unfolded),
+      body:    equals(carrier: stepped, left: folded(prepended, Name("start")), right: unfolded),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [
         item,
         state,
@@ -564,7 +564,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ("start", Name("state")),
         ("step", list_step),
       ],
-      body: call(function: "Reflexive", arguments: [stepped, unfolded]),
+      body:    call(function: "Reflexive", arguments: [stepped, unfolded]),
     ),
   )!
   predicate := (
@@ -589,7 +589,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       binders: [item, state, predicate, base, onward_case, ("xs", items)],
       body:    every_start(Name("xs")),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [item, state, predicate, base, onward_case, ("xs", items)],
       body:    call(
         function:  "List.recursor",
@@ -603,7 +603,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
               ("tail", items),
               ("again", every_start(Name("tail"))),
             ],
-            body: call(function: "onward", arguments: [Name("head"), Name("tail"), Name("again")]),
+            body:    call(function: "onward", arguments: [Name("head"), Name("tail"), Name("again")]),
           ),
           Name("xs"),
         ],
@@ -624,7 +624,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ),
       ),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [state, value, rounds, ("start", Name("state")), ("step", round_step)],
       body:    call(
         function:  "Natural.recursor",
@@ -662,7 +662,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         right:   call(function: "Continue", arguments: [Name("state"), Name("value"), Name("start")]),
       ),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [state, value, ("start", Name("state")), ("step", round_step)],
       body:    call(
         function:  "Reflexive",
@@ -681,8 +681,8 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       binders: [("next", Name("state"))],
       body:    repeated(Name("previous"), Name("next")),
     ),
-    on_stop: stop,
-    taken:   call(function: "step", arguments: [Name("start")]),
+    on_stop:     stop,
+    taken:       call(function: "step", arguments: [Name("start")]),
   )
   library = with_definition(
     library,
@@ -695,13 +695,13 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ("start", Name("state")),
         ("step", round_step),
       ],
-      body: equals(
+      body:    equals(
         carrier: stepped,
         left:    repeated(call(function: "successor", arguments: [Name("previous")]), Name("start")),
         right:   again_unfolded,
       ),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [
         state,
         value,
@@ -709,7 +709,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ("start", Name("state")),
         ("step", round_step),
       ],
-      body: call(function: "Reflexive", arguments: [stepped, again_unfolded]),
+      body:    call(function: "Reflexive", arguments: [stepped, again_unfolded]),
     ),
   )!
   round_predicate := (
@@ -739,9 +739,9 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ),
         rounds,
       ],
-      body: every_start(Name("rounds")),
+      body:    every_start(Name("rounds")),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [
         state,
         round_predicate,
@@ -758,7 +758,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ),
         rounds,
       ],
-      body: call(
+      body:    call(
         function:  "Natural.recursor",
         arguments: [
           function_of(binders: [("count", natural())], body: every_start(Name("count"))),

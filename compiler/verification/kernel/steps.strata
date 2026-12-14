@@ -629,7 +629,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           }
           inner := run(
             library,
-            goal: Goal {
+            goal:  Goal {
               context: goal.context + [domain],
               names: goal.names + [name],
               statement: body,

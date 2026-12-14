@@ -390,7 +390,7 @@ fn read_definition(
       for stated in laws {
         own := type_parameter_count(stated)
         match function_info(
-          context: ReadContext {
+          context:    ReadContext {
             ...context,
             binders: all_binders.slice(from: 0, to: generics)
               + all_binders.slice(from: start, to: start + own),

@@ -2489,7 +2489,7 @@ pub fn value_text(table: Modules, value: Value) -> String {
       + ")",
     RecordValue { fields } => "{"
       + join(
-        parts: [key_text(field.field, table)
+        parts:     [key_text(field.field, table)
           + "="
           + value_text(table, value: field.value) for field in fields],
         separator: ",",

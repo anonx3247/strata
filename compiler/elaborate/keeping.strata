@@ -53,9 +53,7 @@ pub type Keeping = {
   pub owners:    Dict[Id, []usize?],
   pub found:     Dict[Id, Bool],
   pub judging:   Set[Id],
-  pub retaining: Set[
-    Id,
-  ], // core's `runtime.retain` and `collections.item_store`: holders of their arguments, written by hand
+  pub retaining: Set[Id], // core's `runtime.retain` and `collections.item_store`: holders of their arguments, written by hand
 }
 
 /// The functions these packages define, none judged yet.

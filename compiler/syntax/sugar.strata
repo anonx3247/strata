@@ -129,7 +129,7 @@ pub fn handle_error_arms(
         item:  CoreErr,
         inner: binding(position, text: error_binder()),
       ),
-      body: inner,
+      body:    inner,
     ),
   )
 }
@@ -1162,7 +1162,7 @@ pub fn propagate_error(position: usize, subject: WrittenExpression) -> WrittenEx
         item:  CoreErr,
         inner: binding(position, text: error_binder()),
       ),
-      body: returned,
+      body:    returned,
     ),
   )
 }

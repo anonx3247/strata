@@ -112,7 +112,7 @@ pub fn command(
   around := around_now except messages { return report_problems(problems: messages, cap console) }
   store := store_of(options, cap disk, cap process)
   checked(
-    current: match read_now {
+    current:      match read_now {
       Ok(parsed) => match store {
         Some(kept) => load_read_stored(
           parsed,
@@ -122,7 +122,7 @@ pub fn command(
           cap disk,
         ),
         None => load_read(
-          parsed: parsed_now(parsed) except problems {
+          parsed:       parsed_now(parsed) except problems {
             return report_problems(problems, cap console)
           },
           dependencies: around.packages,

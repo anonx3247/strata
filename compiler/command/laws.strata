@@ -348,8 +348,8 @@ fn stored_shapes(name: String, core: Package, cap disk: Files) -> String {
   folder := empty_package(name, cap disk)
   _ := edit(
     folder,
-    name:    None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: at(package: name, module: "shapes"), text: shapes_text(), removals: [] },
     ],
     dependencies: [core],
@@ -358,8 +358,8 @@ fn stored_shapes(name: String, core: Package, cap disk: Files) -> String {
   )
   _ := edit(
     folder,
-    name:    None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: at(package: name, module: "user"), text: user_text(), removals: [] },
     ],
     dependencies: [core],
@@ -368,8 +368,8 @@ fn stored_shapes(name: String, core: Package, cap disk: Files) -> String {
   )
   _ := edit(
     folder,
-    name:    None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: at(package: name, module: "alone"), text: alone_text(), removals: [] },
     ],
     dependencies: [core],
@@ -477,8 +477,8 @@ integration test a_refused_edit_writes_nothing(cap disk: Files) {
   assert before.len() > 52
   wrong_type := edit(
     folder,
-    name:    None,
-    changes: [
+    name:         None,
+    changes:      [
       Change {
         module: path,
         text: "pub fn area(_shape: Shape) -> Int {\n  \"no\"\n}\n",
@@ -702,8 +702,8 @@ integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it
   in_form := bag_text("  for item in _bag {\n    sum += item\n  }\n")
   stored := edit(
     folder,
-    name:    None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: bag, text: in_form, removals: [] },
       Change { module: walk, text: walk_text(), removals: [] },
     ],
@@ -854,8 +854,8 @@ integration test members_are_renamed_with_every_use_and_every_id_kept(cap disk: 
   user := at(package: "members", module: "user")
   assert edit(
     folder,
-    name:    None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: figures, text: figures_text(), removals: [] },
       Change { module: user, text: figures_user_text(), removals: [] },
     ],

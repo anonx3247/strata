@@ -416,7 +416,7 @@ pub fn payload_type(index: Index, type_: Expression, key: Id) -> Expression? {
           nodes:     type_definition_parameters(owner),
           arguments: type_arguments(type_),
         ),
-        type_: inner,
+        type_:    inner,
       ),
       TypeEntry { definition, .. } => match definition.form {
         TypeDefinition { value, .. } => made_value(index, type_) or Some(
@@ -425,7 +425,7 @@ pub fn payload_type(index: Index, type_: Expression, key: Id) -> Expression? {
               nodes:     type_definition_parameters(definition),
               arguments: type_arguments(type_),
             ),
-            type_: value,
+            type_:    value,
           ),
         ),
         _ => None,
@@ -627,7 +627,7 @@ pub fn without_names(index: Index, type_: Expression) -> Expression {
                     nodes:     type_definition_parameters(definition),
                     arguments: type_arguments(plain),
                   ),
-                  type_: base,
+                  type_:    base,
                 ),
               ),
             }
@@ -664,7 +664,7 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
                   nodes:     type_definition_parameters(definition),
                   arguments: type_arguments(type_),
                 ),
-                type_: value,
+                type_:    value,
               ),
             )
           },

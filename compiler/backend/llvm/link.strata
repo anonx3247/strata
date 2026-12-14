@@ -154,7 +154,7 @@ pub fn link(
             },
             fast_selection: !optimized,
           },
-          dump_path: if emits_llvm {
+          dump_path:  if emits_llvm {
             path
           } else {
             ""
@@ -460,7 +460,7 @@ pub fn library_object(
         } else {
           always_on_passes()
         },
-        generation: CodeGeneration {
+        generation:   CodeGeneration {
           level: if optimized {
             2
           } else {

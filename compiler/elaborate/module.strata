@@ -282,7 +282,7 @@ pub fn elaborate_package(
       dependencies,
       package_name: written.name,
     },
-    body: passes,
+    body:    passes,
   )
   for found in passed.problems {
     mut problems.push(found)

@@ -205,10 +205,10 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
   both := multiply(left: IntegerLiteral(coefficient), right: atom)
   proof := joined(
     tools,
-    a:     add(left: left_term, right: right_term),
-    b:     add(left: both, right: add(left: tail, right: other_tail)),
-    c:     add(left: both, right: inner_term),
-    first: apply(
+    a:      add(left: left_term, right: right_term),
+    b:      add(left: both, right: add(left: tail, right: other_tail)),
+    c:      add(left: both, right: inner_term),
+    first:  apply(
       function:  tools.add_same,
       arguments: [
         IntegerLiteral(first.coefficient),
@@ -269,10 +269,10 @@ fn scaled(tools: Tools, atoms: []Term, factor: Int, form: Linear) -> (Linear, Te
   head := multiply(left: IntegerLiteral(factor * first.coefficient), right: atom)
   proof := joined(
     tools,
-    a:     multiply(left: IntegerLiteral(factor), right: term),
-    b:     add(left: head, right: multiply(left: IntegerLiteral(factor), right: tail)),
-    c:     add(left: head, right: inner_term),
-    first: apply(
+    a:      multiply(left: IntegerLiteral(factor), right: term),
+    b:      add(left: head, right: multiply(left: IntegerLiteral(factor), right: tail)),
+    c:      add(left: head, right: inner_term),
+    first:  apply(
       function:  tools.scale_step,
       arguments: [IntegerLiteral(factor), IntegerLiteral(first.coefficient), atom, tail],
     ),
@@ -333,10 +333,10 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
         sum,
         joined(
           tools,
-          a:     term,
-          b:     add(left: left_term, right: right_term),
-          c:     rendered(form: sum, atoms),
-          first: apply(
+          a:      term,
+          b:      add(left: left_term, right: right_term),
+          c:      rendered(form: sum, atoms),
+          first:  apply(
             function:  tools.add_congruent,
             arguments: [arguments[0], left_term, arguments[1], right_term, left_proof, right_proof],
           ),
@@ -358,10 +358,10 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
           product,
           joined(
             tools,
-            a:     term,
-            b:     multiply(left: left_term, right: right_term),
-            c:     rendered(form: product, atoms),
-            first: apply(
+            a:      term,
+            b:      multiply(left: left_term, right: right_term),
+            c:      rendered(form: product, atoms),
+            first:  apply(
               function:  tools.multiply_congruent,
               arguments: [
                 arguments[0],
@@ -383,19 +383,19 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
           product,
           joined(
             tools,
-            a:     term,
-            b:     swapped,
-            c:     rendered(form: product, atoms),
-            first: apply(
+            a:      term,
+            b:      swapped,
+            c:      rendered(form: product, atoms),
+            first:  apply(
               function:  Axiom(MultiplyCommutative),
               arguments: [arguments[0], arguments[1]],
             ),
             second: joined(
               tools,
-              a:     swapped,
-              b:     multiply(left: right_term, right: left_term),
-              c:     rendered(form: product, atoms),
-              first: apply(
+              a:      swapped,
+              b:      multiply(left: right_term, right: left_term),
+              c:      rendered(form: product, atoms),
+              first:  apply(
                 function:  tools.multiply_congruent,
                 arguments: [
                   arguments[1],
@@ -416,10 +416,10 @@ fn normalized(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
         product,
         joined(
           tools,
-          a:     term,
-          b:     multiply(left: left_term, right: right_term),
-          c:     rendered(form: product, atoms),
-          first: apply(
+          a:      term,
+          b:      multiply(left: left_term, right: right_term),
+          c:      rendered(form: product, atoms),
+          first:  apply(
             function:  tools.multiply_congruent,
             arguments: [arguments[0], left_term, arguments[1], right_term, left_proof, right_proof],
           ),
@@ -440,10 +440,10 @@ fn flipped(tools: Tools, a, b, first: Term) -> Term {
 fn multiply_left_commute(tools: Tools, a, b, c: Term) -> Term {
   joined(
     tools,
-    a:     multiply(left: a, right: multiply(left: b, right: c)),
-    b:     multiply(left: multiply(left: a, right: b), right: c),
-    c:     multiply(left: b, right: multiply(left: a, right: c)),
-    first: flipped(
+    a:      multiply(left: a, right: multiply(left: b, right: c)),
+    b:      multiply(left: multiply(left: a, right: b), right: c),
+    c:      multiply(left: b, right: multiply(left: a, right: c)),
+    first:  flipped(
       tools,
       a:     multiply(left: multiply(left: a, right: b), right: c),
       b:     multiply(left: a, right: multiply(left: b, right: c)),
@@ -451,10 +451,10 @@ fn multiply_left_commute(tools: Tools, a, b, c: Term) -> Term {
     ),
     second: joined(
       tools,
-      a:     multiply(left: multiply(left: a, right: b), right: c),
-      b:     multiply(left: multiply(left: b, right: a), right: c),
-      c:     multiply(left: b, right: multiply(left: a, right: c)),
-      first: apply(
+      a:      multiply(left: multiply(left: a, right: b), right: c),
+      b:      multiply(left: multiply(left: b, right: a), right: c),
+      c:      multiply(left: b, right: multiply(left: a, right: c)),
+      first:  apply(
         function:  tools.multiply_congruent,
         arguments: [
           multiply(left: a, right: b),
@@ -516,10 +516,10 @@ fn monomial_product(tools: Tools, mut atoms: []Term, left, right: Term) -> (Term
           first:  apply(function: Axiom(MultiplyAssociative), arguments: [first, rest, right]),
           second: joined(
             tools,
-            a:     moved,
-            b:     multiply(left: first, right: inner),
-            c:     whole,
-            first: apply(
+            a:      moved,
+            b:      multiply(left: first, right: inner),
+            c:      whole,
+            first:  apply(
               function:  tools.multiply_congruent,
               arguments: [
                 first,
@@ -598,10 +598,10 @@ fn atom_times_form(tools: Tools, mut atoms: []Term, atom: Term, form: Linear) ->
         first:  apply(function: Axiom(MultiplyCommutative), arguments: [atom, constant]),
         second: joined(
           tools,
-          a:     multiply(left: constant, right: atom),
-          b:     multiply(left: constant, right: alone_term),
-          c:     rendered(form: scaled_, atoms),
-          first: apply(
+          a:      multiply(left: constant, right: atom),
+          b:      multiply(left: constant, right: alone_term),
+          c:      rendered(form: scaled_, atoms),
+          first:  apply(
             function:  tools.multiply_congruent,
             arguments: [constant, constant, atom, alone_term, same(constant), alone_proof],
           ),
@@ -633,10 +633,10 @@ fn atom_times_form(tools: Tools, mut atoms: []Term, atom: Term, form: Linear) ->
     first:  multiply_left_commute(tools, a: atom, b: factor, c: other),
     second: joined(
       tools,
-      a:     moved,
-      b:     multiply(left: factor, right: single_term),
-      c:     head_term,
-      first: apply(
+      a:      moved,
+      b:      multiply(left: factor, right: single_term),
+      c:      head_term,
+      first:  apply(
         function:  tools.multiply_congruent,
         arguments: [
           factor,
@@ -668,10 +668,10 @@ fn atom_times_form(tools: Tools, mut atoms: []Term, atom: Term, form: Linear) ->
       first:  apply(function: Axiom(Distributive), arguments: [atom, head, tail]),
       second: joined(
         tools,
-        a:     split,
-        b:     add(left: head_term, right: rest_term),
-        c:     rendered(form: sum, atoms),
-        first: apply(
+        a:      split,
+        b:      add(left: head_term, right: rest_term),
+        c:      rendered(form: sum, atoms),
+        first:  apply(
           function:  tools.add_congruent,
           arguments: [
             head_product,
@@ -726,10 +726,10 @@ fn form_product(tools: Tools, mut atoms: []Term, left, right: Linear) -> (Linear
       first:  apply(function: tools.distribute_right, arguments: [head, tail, right_term]),
       second: joined(
         tools,
-        a:     split,
-        b:     regrouped,
-        c:     rendered(form: sum, atoms),
-        first: apply(
+        a:      split,
+        b:      regrouped,
+        c:      rendered(form: sum, atoms),
+        first:  apply(
           function:  tools.add_congruent,
           arguments: [
             multiply(left: head, right: right_term),
@@ -742,10 +742,10 @@ fn form_product(tools: Tools, mut atoms: []Term, left, right: Linear) -> (Linear
         ),
         second: joined(
           tools,
-          a:     regrouped,
-          b:     add(left: head_term, right: rest_term),
-          c:     rendered(form: sum, atoms),
-          first: apply(
+          a:      regrouped,
+          b:      add(left: head_term, right: rest_term),
+          c:      rendered(form: sum, atoms),
+          first:  apply(
             function:  tools.add_congruent,
             arguments: [
               multiply(left: factor, right: multiply(left: atom, right: right_term)),
@@ -754,10 +754,10 @@ fn form_product(tools: Tools, mut atoms: []Term, left, right: Linear) -> (Linear
               rest_term,
               joined(
                 tools,
-                a:     multiply(left: factor, right: multiply(left: atom, right: right_term)),
-                b:     multiply(left: factor, right: times_atom_term),
-                c:     head_term,
-                first: apply(
+                a:      multiply(left: factor, right: multiply(left: atom, right: right_term)),
+                b:      multiply(left: factor, right: times_atom_term),
+                c:      head_term,
+                first:  apply(
                   function:  tools.multiply_congruent,
                   arguments: [
                     factor,

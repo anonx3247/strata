@@ -876,8 +876,8 @@ fn same_bits(mut walk: Walk, frame: Frame, value: Int, to_signed: Bool, node: us
   half := integer(terms: mut walk.logic.terms, value: 9223372036854775808)
   zero := integer(terms: mut walk.logic.terms, value: 0)
   kept := apply(
-    terms:    mut walk.logic.terms,
-    operator: if to_signed {
+    terms:     mut walk.logic.terms,
+    operator:  if to_signed {
       smt_terms.Less
     } else {
       smt_terms.LessEqual
@@ -889,8 +889,8 @@ fn same_bits(mut walk: Walk, frame: Frame, value: Int, to_signed: Bool, node: us
     },
   ) except walk.no
   moved := apply(
-    terms:    mut walk.logic.terms,
-    operator: if to_signed {
+    terms:     mut walk.logic.terms,
+    operator:  if to_signed {
       smt_terms.Subtract
     } else {
       smt_terms.Add
@@ -1052,7 +1052,7 @@ fn hashes_of(mut walk: Walk, module: ModulePath, top: Definition) -> (String, St
     (Some(interface), Some(code)) => (interface, code),
     _ => {
       found := entry_hashes(
-        own: Own {
+        own:        Own {
           path: module,
           module_id: top.id.module_id,
           table: walk.logic.index.table,
@@ -1077,7 +1077,7 @@ pub fn walk_with_hashes(packages: []Package) -> (Walk, []Hash) {
     for item in package.modules {
       for top in item.module.definitions {
         found := entry_hashes(
-          own: Own {
+          own:        Own {
             path: item.path,
             module_id: top.id.module_id,
             table: walk.logic.index.table,
@@ -2958,8 +2958,8 @@ fn written_part(
           mut parts.push(given)
         } else {
           read := apply(
-            terms:    mut walk.logic.terms,
-            operator: smt_terms.FieldOf {
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.FieldOf {
               datatype,
               constructor: constructor.name,
               field: part.name,
@@ -4089,7 +4089,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
             made(
               mut walk,
               frame,
-              operator: smt_terms.FieldOf {
+              operator:  smt_terms.FieldOf {
                 datatype,
                 constructor: whole_constructor(),
                 field: f"{field.id}",
@@ -4123,7 +4123,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
           read := made(
             mut walk,
             frame,
-            operator: smt_terms.FieldOf {
+            operator:  smt_terms.FieldOf {
               datatype,
               constructor: whole_constructor(),
               field: f"{index}",
@@ -5206,8 +5206,8 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
         return
       }
       first := apply(
-        terms:    mut walk.logic.terms,
-        operator: smt_terms.FieldOf {
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.FieldOf {
           datatype,
           constructor: whole.name,
           field: whole.fields[0].name,
@@ -5215,8 +5215,8 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
         arguments: [iterated],
       ) except item
       second := apply(
-        terms:    mut walk.logic.terms,
-        operator: smt_terms.FieldOf {
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.FieldOf {
           datatype,
           constructor: whole.name,
           field: whole.fields[1].name,
@@ -5229,8 +5229,8 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
         arguments: [first, item],
       ) except walk.yes
       high := apply(
-        terms:    mut walk.logic.terms,
-        operator: if inclusive {
+        terms:     mut walk.logic.terms,
+        operator:  if inclusive {
           smt_terms.LessEqual
         } else {
           smt_terms.Less

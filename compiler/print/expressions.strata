@@ -990,7 +990,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         },
         block_form(
           site,
-          part: placed(
+          part:  placed(
             written: body,
             start:   part.start + expression_size(allocator) + expressions_size(written: inputs),
           ),
@@ -1027,7 +1027,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
           },
           block_form(
             site,
-            part: placed(
+            part:  placed(
               written: body,
               start:   part.start + expressions_size(written: inputs) + bound,
             ),
@@ -2242,7 +2242,7 @@ fn flat_text(site: Site, part: Placed, place: Place) -> String {
 /// The keys of an index as text.
 fn keys_text(site: Site, keys: []Placed, around: Place) -> String {
   join(
-    parts: [render(
+    parts:     [render(
       document:    expression(site, part: key, place: around),
       width:       1000000,
       indentation: 2,
@@ -2534,7 +2534,7 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
         mut parts.push(Words(" by "))
         mut parts.push(
           joined(
-            items: [operand(
+            items:     [operand(
               site,
               part:  used,
               place: Place { ...around, chained: false },
@@ -3591,7 +3591,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
       mut parts.push(
         operand(
           site,
-          part: placed(
+          part:  placed(
             written: generator.iterable,
             start:   generator_start + pattern_size(generator.pattern),
           ),

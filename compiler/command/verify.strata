@@ -1082,8 +1082,8 @@ pub fn verify_packages(
         found += fuzz(
           packages: packages.filter(each -> each.name != package.name && each.name != binding.name)
             + [binding],
-          files:   binding_files,
-          targets: promised,
+          files:    binding_files,
+          targets:  promised,
           runs,
           seed,
           limit: case_limit(given),

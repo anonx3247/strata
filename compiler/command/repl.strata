@@ -372,7 +372,7 @@ fn ran(
     program:   session.strata,
     arguments: arguments
       + ["--core", session.core, "--std", session.std, "--runtime", session.runtime],
-    input: "",
+    input:     "",
   ) except problem { return (false, [problem.message]) }
   if done.code == 0 {
     (true, text_lines(done.output))
@@ -406,7 +406,7 @@ fn ran_live(
     Err(problems) => return (false, report_lines(problems)),
   }
   numbering := numbered_modules(
-    paths: live.dependencies.modules.paths.drop(1)
+    paths:        live.dependencies.modules.paths.drop(1)
       + [numbered_path(package: name, path: ["main"])],
     main_package: name,
   )

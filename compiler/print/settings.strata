@@ -72,15 +72,12 @@ pub type Site = {
   pub module:     PackageModule,
   pub program:    []Package,
   pub settings:   Settings,
-  pub definition: Id, // the top-level definition whose nodes are printed
-  pub parameters: Dict[
-    usize,
-    String,
-  ],           // the name of each parameter that has an id, by its node's index
-  pub results: []String, // the names of the results, while a contract of their function is printed
-  pub world:   World,    // what elaboration knows of the modules read, and core's keys in it
-  pub core:    CoreKeys,
-  pub returns: Type?,    // the type a `return` gives, inside a function whose result type is closed
+  pub definition: Id,                  // the top-level definition whose nodes are printed
+  pub parameters: Dict[usize, String], // the name of each parameter that has an id, by its node's index
+  pub results:    []String,            // the names of the results, while a contract of their function is printed
+  pub world:      World,               // what elaboration knows of the modules read, and core's keys in it
+  pub core:       CoreKeys,
+  pub returns:    Type?,               // the type a `return` gives, inside a function whose result type is closed
   // imported names the text must use: no type, constructor or receiver
   // form that leaves one of them unwritten is chosen
   pub kept: []Id,
@@ -100,10 +97,7 @@ pub type ModuleTable = {
   pub path:         ModulePath,
   pub module:       Module,
   pub callees:      Dict[Id, CalleePlace], // where each definition and method is
-  pub sum_declared: Dict[
-    Id,
-    Bool,
-  ], // for a named type or an atom: whether the type declaring it has no type parameter
+  pub sum_declared: Dict[Id, Bool],        // for a named type or an atom: whether the type declaring it has no type parameter
 }
 
 /// Where a definition is in its module: a top-level definition's position,

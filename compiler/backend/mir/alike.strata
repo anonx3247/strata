@@ -277,7 +277,7 @@ fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
       kept: Set {},
       uncounted: Set {},
     },
-    rename: name -> if routines.contains(name) {
+    rename:  name -> if routines.contains(name) {
       "@"
     } else {
       name

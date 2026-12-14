@@ -176,7 +176,7 @@ fn natural_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", natural())],
       body:    equals(carrier: natural(), left: sum(left: a, right: Name("zero")), right: a),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_ = law_added(
@@ -190,7 +190,7 @@ fn natural_laws(library: Library, mut failures: []String) -> Library {
         right:   next(sum(left: a, right: b)),
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_ = law_added(
@@ -200,7 +200,7 @@ fn natural_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", natural()), ("b", natural())],
       body:    equals(carrier: natural(), left: sum(left: a, right: b), right: sum(left: b, right: a)),
     ),
-    steps: [
+    steps:     [
       Match {
         subject: "a",
         arms: [
@@ -225,7 +225,7 @@ fn natural_laws(library: Library, mut failures: []String) -> Library {
         right:   sum(left: a, right: sum(left: b, right: Name("c"))),
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_
@@ -258,13 +258,13 @@ fn list_laws(library: Library, mut failures: []String) -> Library {
           function:  "List.append",
           arguments: [item, call(function: "List.append", arguments: [item, xs, ys]), zs],
         ),
-        right: call(
+        right:   call(
           function:  "List.append",
           arguments: [item, xs, call(function: "List.append", arguments: [item, ys, zs])],
         ),
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_ = law_added(
@@ -278,13 +278,13 @@ fn list_laws(library: Library, mut failures: []String) -> Library {
           function:  "List.length",
           arguments: [item, call(function: "List.append", arguments: [item, xs, ys])],
         ),
-        right: sum(
+        right:   sum(
           left:  call(function: "List.length", arguments: [item, xs]),
           right: call(function: "List.length", arguments: [item, ys]),
         ),
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_ = law_added(
@@ -298,10 +298,10 @@ fn list_laws(library: Library, mut failures: []String) -> Library {
           function:  "List.append",
           arguments: [item, xs, call(function: "empty", arguments: [item])],
         ),
-        right: xs,
+        right:   xs,
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_
@@ -319,7 +319,7 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", natural()), ("b", natural())],
       body:    equals(carrier: natural(), left: sum(left: b, right: a), right: sum(left: a, right: b)),
     ),
-    steps: [
+    steps:     [
       Fact { name: "swapped", proof: call(function: "Natural.add_commutative", arguments: [b, a]) },
     ],
     mut failures,
@@ -333,9 +333,9 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
         ("b", natural()),
         ("same", equals(carrier: natural(), left: a, right: b)),
       ],
-      body: equals(carrier: natural(), left: next(a), right: next(b)),
+      body:    equals(carrier: natural(), left: next(a), right: next(b)),
     ),
-    steps: [rewriting()],
+    steps:     [rewriting()],
     mut failures,
   )
   library_ = law_added(
@@ -349,7 +349,7 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
         right:   sum(left: b, right: a),
       ),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: sum(left: sum(left: a, right: Name("zero")), right: b),
         links: [
@@ -380,7 +380,7 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", natural())],
       body:    equals(carrier: natural(), left: sum(left: a, right: two), right: next(next(a))),
     ),
-    steps: [
+    steps:     [
       Lemma {
         name: "moved",
         statement: for_all(
@@ -415,7 +415,7 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
         ),
       ],
     ),
-    steps: [Witness { value: next(Name("zero")) }, Decide(Compute)],
+    steps:     [Witness { value: next(Name("zero")) }, Decide(Compute)],
     mut failures,
   )
   library_ = law_added(
@@ -428,7 +428,7 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
         conclusion: equals(carrier: natural(), left: sum(left: a, right: a), right: Name("zero")),
       ),
     ),
-    steps: [
+    steps:     [
       Assume {
         name: "is_zero",
         condition: equals(carrier: natural(), left: a, right: Name("zero")),
@@ -444,7 +444,7 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
       binders: [("p", Name("Type")), ("absurd", Name("False"))],
       body:    call(function: "Not", arguments: [Name("p")]),
     ),
-    steps: [
+    steps:     [
       Unfold { functions: ["Not"] },
       Assume { name: "given", condition: Name("p") },
       Fact { name: "done", proof: Name("absurd") },
@@ -481,7 +481,7 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", integer)],
       body:    equals(carrier: integer, left: plus(left: a, right: Number(0)), right: a),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
@@ -491,7 +491,7 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", integer), ("b", integer)],
       body:    equals(carrier: integer, left: plus(left: a, right: b), right: plus(left: b, right: a)),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
@@ -508,7 +508,7 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
         ),
       ),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
@@ -522,7 +522,7 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
         right:   a,
       ),
     ),
-    steps: [Decide(Auto)],
+    steps:     [Decide(Auto)],
     mut failures,
   )
   library_ = law_added(
@@ -531,9 +531,9 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
     statement: for_all(
       binders: three
         + [("first", at_most(left: a, right: b)), ("second", at_most(left: b, right: c))],
-      body: at_most(left: a, right: plus(left: c, right: Number(1))),
+      body:    at_most(left: a, right: plus(left: c, right: Number(1))),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
@@ -545,9 +545,9 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
           ("first", at_most(left: times(left: Number(2), right: a), right: b)),
           ("second", at_most(left: b, right: times(left: Number(2), right: c))),
         ],
-      body: at_most(left: a, right: c),
+      body:    at_most(left: a, right: c),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
@@ -559,9 +559,9 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
         ("b", integer),
         ("equal", equals(carrier: integer, left: a, right: b)),
       ],
-      body: at_most(left: plus(left: a, right: Number(1)), right: plus(left: b, right: Number(2))),
+      body:    at_most(left: plus(left: a, right: Number(1)), right: plus(left: b, right: Number(2))),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
@@ -574,9 +574,9 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
         ("first", at_most(left: a, right: b)),
         ("second", at_most(left: b, right: a)),
       ],
-      body: equals(carrier: integer, left: plus(left: a, right: a), right: plus(left: b, right: b)),
+      body:    equals(carrier: integer, left: plus(left: a, right: a), right: plus(left: b, right: b)),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
@@ -588,9 +588,9 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
         ("b", integer),
         ("absurd", at_most(left: plus(left: a, right: Number(1)), right: a)),
       ],
-      body: at_most(left: b, right: Number(3)),
+      body:    at_most(left: b, right: Number(3)),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   law_refused(
@@ -600,7 +600,7 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", integer)],
       body:    at_most(left: a, right: plus(left: a, right: Number(-1))),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   law_refused(
@@ -610,7 +610,7 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", integer), ("b", integer)],
       body:    equals(carrier: integer, left: plus(left: a, right: b), right: a),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   law_refused(
@@ -620,7 +620,7 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", integer), ("b", integer), ("first", at_most(left: a, right: b))],
       body:    at_most(left: b, right: a),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   law_refused(
@@ -630,7 +630,7 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
       binders: [("a", integer), ("b", integer), ("first", at_most(left: a, right: b))],
       body:    at_most(left: b, right: a),
     ),
-    steps: [Decide(Auto)],
+    steps:     [Decide(Auto)],
     mut failures,
   )
   library_
@@ -943,7 +943,7 @@ fn kernel_laws(library: Library, mut failures: []String) {
         right:   Name("a"),
       ),
     ),
-    steps: [Decide(Compute)],
+    steps:     [Decide(Compute)],
   ) {
     Ok(result) => prove(
       environment: library.environment,
@@ -1071,7 +1071,7 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
       left:    triangle(Number(4), Exactly(LiteralLessEqual { left: 0, right: 4 })),
       right:   Number(10),
     ),
-    steps: [Decide(Compute)],
+    steps:     [Decide(Compute)],
     mut failures,
   )
   after := plus(left: k, right: Number(1))
@@ -1091,7 +1091,7 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
         right:   plus(left: triangle(k, Name("hk")), right: after),
       ),
     ),
-    steps: [
+    steps:     [
       Fact {
         name: "known",
         proof: call(
@@ -1112,9 +1112,9 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
         ("ih", held("k")),
         ("q", at_most(left: Number(0), right: after)),
       ],
-      body: at_most(left: Number(0), right: triangle(after, Name("q"))),
+      body:    at_most(left: Number(0), right: triangle(after, Name("q"))),
     ),
-    steps: [
+    steps:     [
       Fact {
         name: "unfolded",
         proof: call(function: "Integer.triangle_step", arguments: [k, Name("hk"), Name("q")]),
@@ -1171,7 +1171,7 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
       left:    triangle(Number(-1), Exactly(LiteralLessEqual { left: 0, right: -1 })),
       right:   Number(0),
     ),
-    steps: [Decide(Compute)],
+    steps:     [Decide(Compute)],
     mut failures,
   )
   library_

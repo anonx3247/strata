@@ -116,7 +116,7 @@ law counting_keeps_the_work(program: Program, routine: Routine)
       ),
       routine,
     ),
-    after: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
+    after:  counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
 /// A word inside a block is replaced, and its address given out, only for a block held once: the result of a `Unique` of the same basic block; a parameter's place and a slot give out the addresses of the fields held inline in them, and of the fields of the records held inline in those, any number of records down. The pass keeps each `Unique` where lowering put it.
@@ -442,7 +442,7 @@ pub fn counted_program(
       library,
       finishes,
     },
-    body: counted_with,
+    body:    counted_with,
   )
 }
 
@@ -2345,11 +2345,11 @@ fn sample_instruction(defines: ValueIndex, operation: Operation) -> Instruction 
 /// Sample routines the laws are run on: a result kept in a slot and returned; a parameter kept, stored in a block and returned; a slot written on one path of two and read after both; a loop that writes a slot again each time round.
 fn sample_program() -> Program {
   make := sample_routine(
-    name:       "make",
-    parameters: 0,
-    values:     1,
-    slots:      0,
-    blocks:     [
+    name:           "make",
+    parameters:     0,
+    values:         1,
+    slots:          0,
+    blocks:         [
       BasicBlock {
         instructions: [sample_instruction(defines: 0, operation: IntegerConstant(0))],
         end: ReturnValue(ValueIndex(0)),
@@ -2359,11 +2359,11 @@ fn sample_program() -> Program {
     gives:          true,
   )
   kept := sample_routine(
-    name:       "kept",
-    parameters: 0,
-    values:     2,
-    slots:      1,
-    blocks:     [
+    name:           "kept",
+    parameters:     0,
+    values:         2,
+    slots:          1,
+    blocks:         [
       BasicBlock {
         instructions: [
           sample_instruction(defines: 0, operation: CallNamed { function: "make", arguments: [] }),
@@ -2377,11 +2377,11 @@ fn sample_program() -> Program {
     gives:          true,
   )
   stored := sample_routine(
-    name:       "stored",
-    parameters: 2,
-    values:     7,
-    slots:      1,
-    blocks:     [
+    name:           "stored",
+    parameters:     2,
+    values:         7,
+    slots:          1,
+    blocks:         [
       BasicBlock {
         instructions: [
           sample_instruction(defines: 2, operation: WriteSlot { slot: 0, value: 0 }),
@@ -2465,7 +2465,7 @@ test the_laws_hold_of_the_samples {
         facts: complete_kinds(results, kept: keeping.get(routine.name) or { Set {} }, routine),
         routine,
       ),
-      after: made,
+      after:  made,
     )
   }
 }
@@ -2475,11 +2475,11 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
   program := sample_program()
   owning := owning_routines(program)
   leak := sample_routine(
-    name:       "leak",
-    parameters: 0,
-    values:     2,
-    slots:      0,
-    blocks:     [
+    name:           "leak",
+    parameters:     0,
+    values:         2,
+    slots:          0,
+    blocks:         [
       BasicBlock {
         instructions: [
           sample_instruction(defines: 0, operation: CallNamed { function: "make", arguments: [] }),
@@ -2493,11 +2493,11 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
   )
   assert !counts_balance(owning, keeping: Dict {}, routine: leak)
   taken := sample_routine(
-    name:       "taken",
-    parameters: 1,
-    values:     3,
-    slots:      0,
-    blocks:     [
+    name:           "taken",
+    parameters:     1,
+    values:         3,
+    slots:          0,
+    blocks:         [
       BasicBlock {
         instructions: [
           sample_instruction(defines: 1, operation: IntegerConstant(0)),

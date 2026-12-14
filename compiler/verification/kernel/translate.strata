@@ -1309,7 +1309,7 @@ fn same_of(mut t: Translator, carrier: NamedTerm) -> NamedTerm ! ProofError {
     statement: for_all(
       binders: [("a", carrier), ("b", carrier)],
       body:    implies(
-        condition: equals(
+        condition:  equals(
           carrier: Name("Bool"),
           left:    call(function: name, arguments: [a, b]),
           right:   Name("true"),
@@ -1342,7 +1342,7 @@ fn with_string_starts_with(library: Library) -> Library ! ProofError {
             ("other_tail", integers),
             ("other_rest", bool),
           ],
-          body: call(
+          body:    call(
             function:  "Bool.and",
             arguments: [
               call(function: "Integer.same_value", arguments: [Name("other_head"), Name("head")]),
@@ -1380,7 +1380,7 @@ fn with_string_starts_with(library: Library) -> Library ! ProofError {
       condition:  Name("String"),
       conclusion: implies(condition: Name("String"), conclusion: bool),
     ),
-    value: function_of(
+    value:     function_of(
       binders: [("whole", Name("String")), ("part", Name("String"))],
       body:    call(
         function:  "String.recursor",
@@ -1445,7 +1445,7 @@ fn with_string_same(library: Library, name: String, statement: NamedTerm) -> Lib
             ("other_tail", integers),
             ("other_rest", bool),
           ],
-          body: call(
+          body:    call(
             function:  "Bool.and",
             arguments: [
               call(function: "Integer.same_value", arguments: [Name("head"), Name("other_head")]),
@@ -1577,7 +1577,7 @@ fn dict_model(mut t: Translator, name: String, statement: NamedTerm) -> Library 
       binders: types + [same, ("entries", entries), ("wanted", key)],
       body:    found,
     ),
-    value: function_of(
+    value:     function_of(
       binders: types + [same, ("entries", entries), ("wanted", key)],
       body:    call(
         function:  "List.recursor",
@@ -1618,7 +1618,7 @@ fn dict_model(mut t: Translator, name: String, statement: NamedTerm) -> Library 
       binders: types + [same, ("entries", entries), ("wanted", key), ("given", value_)],
       body:    entries,
     ),
-    value: function_of(
+    value:     function_of(
       binders: types + [same, ("entries", entries), ("wanted", key), ("given", value_)],
       body:    call(
         function:  "prepend",
@@ -1675,9 +1675,9 @@ fn with_find_or_all(
       function:  "Dict.find",
       arguments: [key, value_, Name("same"), list, Name("wanted")],
     ),
-    result: value_,
-    some:   NamedArm { names: ["found.value"], body: Name("found.value") },
-    none:   NamedArm { names: [], body: Name("fallback") },
+    result:  value_,
+    some:    NamedArm { names: ["found.value"], body: Name("found.value") },
+    none:    NamedArm { names: [], body: Name("fallback") },
   )
   all_of := (list: NamedTerm) -> equals(
     carrier: Name("Bool"),
@@ -1707,9 +1707,9 @@ fn with_find_or_all(
           ("every", all_of(list: Name("entries"))),
           ("otherwise", holds_at(first: Name("wanted"), second: Name("fallback"))),
         ],
-      body: holds_at(first: Name("wanted"), second: found_or(list: Name("entries"))),
+      body:    holds_at(first: Name("wanted"), second: found_or(list: Name("entries"))),
     ),
-    steps: [
+    steps:     [
       kernel_steps.Match {
         subject: "entries",
         arms: [
@@ -1791,7 +1791,7 @@ fn with_find_or_all(
                                       ),
                                     ),
                                   ],
-                                  body: holds_at(
+                                  body:    holds_at(
                                     first:  Name("held.at"),
                                     second: Name("held.value"),
                                   ),
@@ -4055,7 +4055,7 @@ fn fold_of(
         names: ["loop.value"],
         body: call(function: "Stop", arguments: [state.1, stopped, Name("loop.value")]),
       },
-      none: NamedArm { names: [], body: go_on },
+      none:    NamedArm { names: [], body: go_on },
     )
     wrapped(
       entries: [
@@ -4068,8 +4068,8 @@ fn fold_of(
       ]
         + starts
         + rebound(mut t, changed: with_return, term: read_after)!,
-      inner: ended,
-      whole: step_type,
+      inner:   ended,
+      whole:   step_type,
     )
   } else {
     wrapped(
@@ -4084,7 +4084,7 @@ fn fold_of(
       } else {
         go_on
       },
-      whole: step_type,
+      whole:   step_type,
     )
   }
   taken_apart := rebound(mut t, changed, term: Name("fold.state"))!
@@ -4107,7 +4107,7 @@ fn fold_of(
       read_lemma(
         mut t,
         f,
-        nodes: [ExpressionNode(iterable)]
+        nodes:  [ExpressionNode(iterable)]
           + [ExpressionNode(one) for one in invariants]
           + [ExpressionNode(body)],
         before: start,
@@ -4408,12 +4408,12 @@ fn repeat_of(
   round := wrapped(
     entries: escape_starts(breaks, skips)
       + rebound(mut t, changed: with_escapes, term: read_after)!,
-    inner: if breaks {
+    inner:   if breaks {
       bool_choice(subject: Name("loop.broken"), result: step_type, yes: stop, no: go_on)
     } else {
       go_on
     },
-    whole: step_type,
+    whole:   step_type,
   )
   taken_apart := rebound(mut t, changed, term: Name("repeat.state"))!
   step := function_of(
@@ -6563,10 +6563,10 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
           function:  outward,
           arguments: [call(function: inward, arguments: [Name("outer")])],
         ),
-        right: Name("outer"),
+        right:   Name("outer"),
       ),
     ),
-    steps: [kernel_steps.Match { subject: "outer", arms: outer_proofs }],
+    steps:     [kernel_steps.Match { subject: "outer", arms: outer_proofs }],
   )!
   fourth := proven(
     library:   third.0,
@@ -6579,10 +6579,10 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
           function:  inward,
           arguments: [call(function: outward, arguments: [Name("inner")])],
         ),
-        right: Name("inner"),
+        right:   Name("inner"),
       ),
     ),
-    steps: [kernel_steps.Match { subject: "inner", arms: inner_proofs }],
+    steps:     [kernel_steps.Match { subject: "inner", arms: inner_proofs }],
   )!
   t.library = fourth.0
   mut t.outside.insert(key: name, value: outside)
@@ -7385,7 +7385,7 @@ fn induction_steps(
                   ),
                 ),
               ],
-              body: bounded_statement(
+              body:    bounded_statement(
                 subject,
                 binders,
                 statement,
@@ -7396,7 +7396,7 @@ fn induction_steps(
         ]
           + binders
           + [("induction.at", at_most(left: Name(subject), right: size_))],
-        body: statement,
+        body:    statement,
       ),
       proof: [
         kernel_steps.Lemma {
@@ -7410,7 +7410,7 @@ fn induction_steps(
                   at_most(left: plus(left: Name(subject), right: Number(1)), right: size_),
                 ),
               ],
-            body: statement,
+            body:    statement,
           ),
           proof: [
             kernel_steps.Fact {

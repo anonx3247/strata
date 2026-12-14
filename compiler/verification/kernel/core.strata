@@ -448,7 +448,7 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
       body:    arrow(
         domain:   arrow(domain: less_equal(left: a3, right: b3), codomain: c3),
         codomain: arrow(
-          domain: arrow(
+          domain:   arrow(
             domain:   less_equal(left: add(left: b3, right: IntegerLiteral(1)), right: a3),
             codomain: c3,
           ),
@@ -484,7 +484,7 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
       body:    arrow(
         domain:   less_equal(left: IntegerLiteral(1), right: c3),
         codomain: arrow(
-          domain: less_equal(
+          domain:   less_equal(
             left:  multiply(left: c3, right: a3),
             right: multiply(left: c3, right: b3),
           ),
@@ -504,7 +504,7 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     ChooseAbove => pis(
       domains: choose_binders(),
       body:    arrow(
-        domain: less_equal(
+        domain:   less_equal(
           left:  add(left: Variable(2), right: IntegerLiteral(1)),
           right: Variable(3),
         ),
@@ -574,7 +574,7 @@ fn recursor_statement(
         }
       }
       built := applied_to_variables(
-        head: applied_to_variables(
+        head:   applied_to_variables(
           head:   Constructor { inductive: first + member, index },
           count:  parameters,
           offset: hypotheses + fields + cases + size,
@@ -995,7 +995,7 @@ pub fn infer(
                 Variable(1),
                 equal(level, carrier: Variable(2), left: Variable(1), right: Variable(0)),
               ],
-              body: Sort(motive_level),
+              body:    Sort(motive_level),
             ),
             apply(
               function:  Variable(0),
@@ -1007,7 +1007,7 @@ pub fn infer(
             Variable(3),
             equal(level, carrier: Variable(4), left: Variable(3), right: Variable(0)),
           ],
-          body: apply(function: Variable(3), arguments: [Variable(1), Variable(0)]),
+          body:    apply(function: Variable(3), arguments: [Variable(1), Variable(0)]),
         ),
       )
     },
@@ -1022,7 +1022,7 @@ pub fn infer(
       statement: pis(
         domains: recursor_binders(level)
           + [Integer, less_equal(left: IntegerLiteral(0), right: Variable(0))],
-        body: Apply { function: Variable(4), argument: Variable(1) },
+        body:    Apply { function: Variable(4), argument: Variable(1) },
       ),
     ),
     IntegerRecursorStep(level) => level_checked(
@@ -1037,13 +1037,13 @@ pub fn infer(
               right: add(left: Variable(1), right: IntegerLiteral(1)),
             ),
           ],
-        body: equal(
+        body:    equal(
           level,
           carrier: Apply {
             function: Variable(5),
             argument: add(left: Variable(2), right: IntegerLiteral(1)),
           },
-          left: apply(
+          left:    apply(
             function:  IntegerRecursor(level),
             arguments: [
               Variable(5),
@@ -1053,7 +1053,7 @@ pub fn infer(
               Variable(0),
             ],
           ),
-          right: apply(
+          right:   apply(
             function:  Variable(3),
             arguments: [
               Variable(2),
@@ -1085,7 +1085,7 @@ pub fn infer(
             less_equal(left: IntegerLiteral(left), right: IntegerLiteral(right)),
             Sort(level),
           ],
-          body: Variable(0),
+          body:    Variable(0),
         ),
       )
     },
@@ -1517,7 +1517,7 @@ fn recursor_binders(level: usize) -> []Term {
         less_equal(left: IntegerLiteral(0), right: Variable(0)),
         Apply { function: Variable(3), argument: Variable(1) },
       ],
-      body: Apply {
+      body:    Apply {
         function: Variable(4),
         argument: add(left: Variable(2), right: IntegerLiteral(1)),
       },

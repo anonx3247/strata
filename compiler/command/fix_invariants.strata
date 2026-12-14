@@ -245,7 +245,7 @@ fn condition_candidates(operators: Operators, condition: Expression, mut found: 
             operators,
             name: "le",
             left,
-            right: operation(
+            right:  operation(
               operators,
               name:   "add",
               left:   right,
@@ -267,7 +267,7 @@ fn condition_candidates(operators: Operators, condition: Expression, mut found: 
             operators,
             name: "ge",
             left,
-            right: operation(
+            right:  operation(
               operators,
               name:   "sub",
               left:   right,
@@ -568,7 +568,7 @@ fn sizes(_expressions: []Expression) -> usize {
 /// An expression of a definition as the printer writes it on one line.
 fn shown(site: Site, value: Expression) -> String {
   render(
-    document: expressions.expression(
+    document:    expressions.expression(
       site,
       part:  PrintPlaced { written: value, start: 0 },
       place: expressions.anywhere(),

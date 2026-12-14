@@ -1457,7 +1457,7 @@ law given_back_slots_are_free(table: s64)
 /// The slots of the region's table of record heaps held now: one for each thread that takes records and has not ended.
 pub fn record_heap_slots_held() -> s64 {
   thread_slots_held(
-    table: runtime_atomic_load(
+    table:  runtime_atomic_load(
       address: get(address: running_heap(), offset: HEAP_REGION),
       offset:  REGION_RECORD_HEAPS,
     ),

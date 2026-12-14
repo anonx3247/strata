@@ -1598,7 +1598,7 @@ law scaled_scales(form: Linear, times: Int, world: World)
         == form.constant * times
           + times * value_in(form: Linear { constant: 0, parts: form.parts }, world) by {
           value_starts(
-            parts: [Part {
+            parts:    [Part {
               variable: part.variable,
               coefficient: part.coefficient * times,
             } for part in form.parts],
@@ -1724,7 +1724,7 @@ law scaled_parts_scale(parts: []Part, times: Int, world: World)
             },
             world,
           ) by value_starts(
-          parts: [Part {
+          parts:    [Part {
             variable: part.variable,
             coefficient: part.coefficient * times,
           } for part in rest],

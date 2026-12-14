@@ -24,7 +24,7 @@ pub fn picked_line(lines: []String, preview: String, cap process: Process) -> St
       "fzf --ansi --delimiter '  ' --preview \"$0\" --preview-window right,60%,wrap",
       preview,
     ],
-    input: joined(lines),
+    input:     joined(lines),
   ) except { return None }
   if finished.code != 0 {
     return None

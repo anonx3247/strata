@@ -342,7 +342,7 @@ pub fn ask(
       f"-T:{crash_guard_seconds()}",
       f"-memory:{memory_limit()}",
     ],
-    input: text,
+    input:     text,
   ) {
     Ok(finished) => {
       output := finished.output

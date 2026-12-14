@@ -686,8 +686,8 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       length := text_.byte_len()
       global := constant_global(
         module,
-        name:    f"text.{at}",
-        initial: constant_struct(
+        name:      f"text.{at}",
+        initial:   constant_struct(
           context,
           values: [
             constant_integer(integer: types.word, value: -4294967296),
@@ -718,8 +718,8 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       }
       global := constant_global(
         module,
-        name:    f"integer.{at}",
-        initial: constant_struct(
+        name:      f"integer.{at}",
+        initial:   constant_struct(
           context,
           values: [
             constant_integer(integer: types.word, value: -4294967296),
@@ -1186,7 +1186,7 @@ fn block_address(place: Place, global: LlvmValue) -> LlvmValue {
       pointer: global,
       index:   constant_integer(integer: place.types.word, value: 8),
     ),
-    target: place.types.word,
+    target:  place.types.word,
   )
 }
 
@@ -1367,7 +1367,7 @@ fn float_bits_vector(place: Place, vector: ValueType, bits32, bits64: Int) -> Ll
       value: one,
       lanes: lanes_in(vector),
     ),
-    target: value_type(types: place.types, held: vector),
+    target:  value_type(types: place.types, held: vector),
   )
 }
 
@@ -1432,7 +1432,7 @@ fn vector_value(
             integer: lane_type(types, lane: lane_in(gives)),
             value:   Int(at),
           ),
-          index: word_constant(place, value: Int(at)),
+          index:   word_constant(place, value: Int(at)),
         )
       }
       made
@@ -1444,8 +1444,8 @@ fn vector_value(
       } else {
         LLVMADD
       }),
-      left:  first,
-      right: second,
+      left:   first,
+      right:  second,
     ),
     VectorSubtract => binary(
       builder,
@@ -1454,8 +1454,8 @@ fn vector_value(
       } else {
         LLVMSUB
       }),
-      left:  first,
-      right: second,
+      left:   first,
+      right:  second,
     ),
     VectorMultiply => binary(
       builder,
@@ -1464,8 +1464,8 @@ fn vector_value(
       } else {
         LLVMMUL
       }),
-      left:  first,
-      right: second,
+      left:   first,
+      right:  second,
     ),
     VectorDivide => binary(
       builder,
@@ -1476,12 +1476,12 @@ fn vector_value(
       } else {
         LLVMUDIV
       }),
-      left:  first,
-      right: second,
+      left:   first,
+      right:  second,
     ),
     VectorMinimum => intrinsic(
       place,
-      name: if floats {
+      name:      if floats {
         f"llvm.minnum.{vector_suffix(gives)}"
       } else {
         f"llvm.{sign}min.{vector_suffix(gives)}"
@@ -1491,7 +1491,7 @@ fn vector_value(
     ),
     VectorMaximum => intrinsic(
       place,
-      name: if floats {
+      name:      if floats {
         f"llvm.maxnum.{vector_suffix(gives)}"
       } else {
         f"llvm.{sign}max.{vector_suffix(gives)}"
@@ -1517,7 +1517,7 @@ fn vector_value(
           result:    pair,
           arguments: [first, second],
         ),
-        index: 1,
+        index:     1,
       )
     },
     VectorEqual | VectorNotEqual | VectorLess | VectorAtMost => if operand_floats {
@@ -1529,8 +1529,8 @@ fn vector_value(
           VectorLess => LLVMREALOLT,
           _ => LLVMREALOLE,
         }),
-        left:  first,
-        right: second,
+        left:      first,
+        right:     second,
       )
     } else {
       integer_compare(
@@ -1549,8 +1549,8 @@ fn vector_value(
             LLVMINTULE
           },
         }),
-        left:  first,
-        right: second,
+        left:      first,
+        right:     second,
       )
     },
     SquareRoot => intrinsic(
@@ -1580,7 +1580,7 @@ fn vector_value(
         result:    type_of(value: first),
         arguments: [first],
       ),
-      right: float_bits_vector(
+      right:     float_bits_vector(
         place,
         vector: first_type,
         bits32: 2139095040,
@@ -1596,7 +1596,7 @@ fn vector_value(
           bits32: 2147483648,
           bits64: 9223372036854775808,
         ),
-        index: word_constant(place, value: 0),
+        index:  word_constant(place, value: 0),
       )
       word_of_lane(
         place,
@@ -1647,7 +1647,7 @@ fn vector_value(
       lane:  MaskLane,
       value: intrinsic(
         place,
-        name: if operator == AllOf {
+        name:      if operator == AllOf {
           f"llvm.vector.reduce.and.{vector_suffix(first_type)}"
         } else {
           f"llvm.vector.reduce.or.{vector_suffix(first_type)}"
@@ -1816,7 +1816,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
           function:  intrinsic,
           arguments: [first, operand(place, values, index: right)],
         ),
-        index: 1,
+        index:     1,
       )
     },
     FloatRounded { value, format } => {
@@ -1907,7 +1907,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
         Unaligned => store(builder, value: stored, address: at, alignment: 1),
         Narrow { .. } => store(
           builder,
-          value: cast(
+          value:   cast(
             builder,
             opcode: number(LLVMTRUNC),
             value:  stored,
@@ -1917,7 +1917,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
         ),
         Float32 => store(
           builder,
-          value: cast(
+          value:   cast(
             builder,
             opcode: number(LLVMFPTRUNC),
             value:  as_double(place, value: stored),
@@ -1992,7 +1992,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       passed := [operand(place, values, index: argument) for argument in arguments]
       made := call(
         builder,
-        type_: function_type(
+        type_:     function_type(
           result:     given,
           parameters: [type_of(value: argument) for argument in passed],
         ),

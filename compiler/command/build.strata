@@ -118,8 +118,8 @@ fn build_through_llvm(
       checks_invariants: options.flags.contains("--check-invariants"),
       checks_mir:        options.flags.contains("--check-mir")
         || (process.variable("STRATA_CHECK_MIR") or "") != "",
-      libraries: linked_libraries(settings),
-      debug:     options.flags.contains("--debug"),
+      libraries:         linked_libraries(settings),
+      debug:             options.flags.contains("--debug"),
       cap disk,
       cap process,
     ) {
@@ -146,7 +146,7 @@ fn build_through_llvm(
     checks_invariants: options.flags.contains("--check-invariants"),
     checks_mir:        options.flags.contains("--check-mir")
       || (process.variable("STRATA_CHECK_MIR") or "") != "",
-    libraries: linked_libraries(settings),
+    libraries:         linked_libraries(settings),
     release,
     optimizes_code: optimizes_code(settings) && hot_functions.len() == 0,
     hot_functions:  if optimizes_code(settings) {
@@ -154,8 +154,8 @@ fn build_through_llvm(
     } else {
       []
     },
-    debug:      options.flags.contains("--debug"),
-    emits_llvm: options.flags.contains("--emit-llvm"),
+    debug:          options.flags.contains("--debug"),
+    emits_llvm:     options.flags.contains("--emit-llvm"),
     cap disk,
     cap process,
   ) {

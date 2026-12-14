@@ -130,11 +130,8 @@ pub type ModuleScope = {
   pub aliases:    Dict[String, ModuleAlias],
   pub prelude:    Dict[String, Entry],
   pub law_:       []usize,
-  pub used_names: []String = [], // the names brought in by imports that were used
-  pub reached:    [](
-    ModulePath,
-    usize,
-  ) = [], // the modules a name before a `.` reached, each with where it was written
+  pub used_names: []String = [],              // the names brought in by imports that were used
+  pub reached:    [](ModulePath, usize) = [], // the modules a name before a `.` reached, each with where it was written
 }
 
 /// A name an import brings in, and the import it came from.
