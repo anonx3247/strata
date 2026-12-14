@@ -59,6 +59,22 @@ fn dot(left, right: [..]f64) -> f64
   sum(running)
 }
 
+/// Each element of `tops` divided by the one of `right`: the lanes past the end of the last chunk are off, and are not checked.
+fn quotients(mut tops: [..]f64, right: [..]f64)
+  requires tops.len() == right.len() {
+  for c in tops.chunks() {
+    tops[c] = tops[c] / right[c]
+    ()
+  }
+}
+
+/// The least of the first chunk's elements, its lanes off left out.
+fn least_of_first(values: ([..]s32) where it.len() > 0) -> s32 {
+  mut steps := chunks_like(values)
+  c := mut steps.next() or chunk(start: 0, count: 0)
+  min_of(values[c])
+}
+
 fn main(cap console: Console) {
   four: Vector[s32] = splat(4)
   three: Vector[s32] = splat(3)
@@ -89,5 +105,11 @@ fn main(cap console: Console) {
   )
   console.print(
     f"spread {sum(spread.xs)} {sum(spread.ys)} {spread.count} {sum(1e1 - spread.xs)}",
+  )
+  mut tops := left.to_array()
+  quotients(mut tops, right: right.to_array())
+  three_listed: []s32 = [5, 6, 7]
+  console.print(
+    f"quotients {tops[0]} {tops[1]} {tops[2]} least {least_of_first(values: three_listed.to_array())}",
   )
 }

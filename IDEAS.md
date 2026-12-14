@@ -123,7 +123,7 @@ The runtime is a native object linked into each program, so its calls are never 
 ### SIMD, left open after SPEC §12.13 (user, 2026-12-07)
 `ROA`, `Vector`, chunks and `Lanes` are in SPEC §12.13. Left open:
 - `Add` and the other operators on `Lanes[T]`, lifted field by field from `T`'s own, so `points[c] = points[c] + offsets[c]` works on whole rows.
-- Padding a partial chunk with a copy of a real row instead of 0, if "obligations hold only on the lanes on" proves hard to state for the kernel.
+- Overflow checks on machine integers, vectors included (user, 2026-12-14): proven away rather than checked at run time; where not proven, a `strata.toml` setting may allow plain wrapping instead of a check. Full safety is `Int` and `Real`.
 - A record mixing field widths (`f32` with `f64`): `Lanes` takes the widest field's width; whether another choice is ever better.
 - Choosing a width while running, for one binary on several CPUs: written by the program as a `match` on `cpu.features()`, never generated.
 
