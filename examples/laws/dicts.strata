@@ -29,9 +29,7 @@ fn table() -> Dict[String, Int] {
 }
 
 law table_get()
-  holds table().get("a") == Some(3)
-    && table().get("b") == Some(2)
-    && table().get("c") == None
+  holds table().get("a") == Some(3) && table().get("b") == Some(2) && table().get("c") == None
   by simplify
 
 law table_contains()

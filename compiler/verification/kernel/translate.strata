@@ -4163,6 +4163,29 @@ fn rebound(mut t: Translator, changed: []Changed, term: NamedTerm) -> []Entry ! 
   entries
 }
 
+/// The one entry that takes the tuple `term` of some changed variables apart, binding each variable to its part.
+fn taken_apart_once(
+  mut t: Translator,
+  changed: []Changed,
+  term: NamedTerm,
+) -> []Entry ! ProofError {
+  if changed.len() < 2 {
+    return rebound(mut t, changed, term)
+  }
+  state := together(mut t, changed)!
+  info := tuple_info(mut t, count: changed.len().to_int())!
+  Ok(
+    [
+      Entry {
+        name: "loop.together",
+        domain: state.1,
+        term,
+        parts: (info, [one.domain for one in changed], [one.name for one in changed]),
+      },
+    ],
+  )
+}
+
 /// A block in a statement's place, run for what it changes: the values of `changed` together after it. The frame moves past the block's nodes.
 fn after_block(
   mut t: Translator,
@@ -5028,6 +5051,20 @@ fn counted_range(start, end: NamedTerm) -> NamedTerm {
   )
 }
 
+/// `inner` with each changed integer variable read once and bound to its value, so a round reads values, not the terms that made them.
+fn evaluated_first(changed: []Changed, inner, result: NamedTerm) -> NamedTerm {
+  mut body := inner
+  for one in changed.reversed() {
+    if one.domain == Name("Integer") {
+      body = call(
+        function:  "Integer.evaluated_into",
+        arguments: [result, Name(one.name), function_of(binders: [(one.name, one.domain)], body)],
+      )
+    }
+  }
+  body
+}
+
 /// A `while` as the library's `repeat_until`, for as many rounds as its measure at the start, plus one: the variables its body changes, together, are the loop's state; a round stops with the state when the condition fails or the body takes a `break`, else goes on with the body's state. Its invariants are hints, not read here.
 fn repeat_of(
   mut t: Translator,
@@ -5081,12 +5118,16 @@ fn repeat_of(
     },
     whole:   step_type,
   )
-  taken_apart := rebound(mut t, changed, term: Name("repeat.state"))!
+  taken_apart := taken_apart_once(mut t, changed, term: Name("repeat.state"))!
   step := function_of(
     binders: [("repeat.state", state.1)],
     body:    wrapped(
       entries: taken_apart,
-      inner:   bool_choice(subject: tested, result: step_type, yes: round, no: stop),
+      inner:   evaluated_first(
+        changed,
+        inner:  bool_choice(subject: tested, result: step_type, yes: round, no: stop),
+        result: step_type,
+      ),
       whole:   step_type,
     ),
   )

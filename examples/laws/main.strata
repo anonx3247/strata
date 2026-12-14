@@ -7,11 +7,7 @@ type Tree[T] =
 fn mirror[T](_tree: Tree[T]) -> Tree[T] {
   match _tree {
     Leaf => Leaf,
-    Node { left, value, right } => Node {
-      left: mirror(right),
-      value,
-      right: mirror(left),
-    },
+    Node { left, value, right } => Node { left: mirror(right), value, right: mirror(left) },
   }
 }
 
