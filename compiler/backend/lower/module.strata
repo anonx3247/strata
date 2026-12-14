@@ -1623,20 +1623,12 @@ fn item_word_place(
   stride := constant(b: mut f.builder, value: held.stride)
   scaled := word(
     b: mut f.builder,
-    operation: WordArithmetic {
-      operator: WrappingMultiply,
-      left: position,
-      right: stride,
-    },
+    operation: WordArithmetic { operator: WrappingMultiply, left: position, right: stride },
   )
   offset := constant(b: mut f.builder, value: counted.word + 2)
   word(
     b: mut f.builder,
-    operation: WordArithmetic {
-      operator: WrappingAdd,
-      left: scaled,
-      right: offset,
-    },
+    operation: WordArithmetic { operator: WrappingAdd, left: scaled, right: offset },
   )
 }
 
@@ -13185,16 +13177,10 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
     _ := word(b: mut f.builder, operation: CallNamed { function: emptied, arguments: [0] })
   }
   if holds_items(l, type_: subject) {
-    held := item_words(
-      mut l,
-      item: type_arguments(subject).get(0) or unknown_type(),
-    )
+    held := item_words(mut l, item: type_arguments(subject).get(0) or unknown_type())
     if held.counted.len() > 0 {
       {
-        used := word(
-          b: mut f.builder,
-          operation: Load { address: 0, offset: 0 },
-        )
+        used := word(b: mut f.builder, operation: Load { address: 0, offset: 0 })
         limit := kept(mut f, value: used)
         none := constant(b: mut f.builder, value: 0)
         counter := kept(mut f, value: none)
@@ -13217,16 +13203,8 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
         position := read_slot(mut f, slot: counter)
         for counted in held.counted {
           at := item_word_place(mut f, position, held, counted)
-          item := foreign_call(
-            mut l,
-            mut f,
-            symbol: "strata_load",
-            arguments: [0, at],
-          )
-          effect(
-            b: mut f.builder,
-            operation: Release { value: item, release: counted.release },
-          )
+          item := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [0, at])
+          effect(b: mut f.builder, operation: Release { value: item, release: counted.release })
         }
         one := constant(b: mut f.builder, value: 1)
         next := word(
@@ -13409,10 +13387,7 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
     effect(b: mut f.builder, operation: Store { address: 0, offset: 1, value: nothing })
     end_block(b: mut f.builder, end: Jump(after), next: after)
   } else if holds_items(l, type_: subject) {
-    held := item_words(
-      mut l,
-      item: type_arguments(subject).get(0) or unknown_type(),
-    )
+    held := item_words(mut l, item: type_arguments(subject).get(0) or unknown_type())
     if held.counted.len() > 0 {
       {
         block := read_slot(mut f, slot: copy)
@@ -13441,22 +13416,12 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
           routine := copy_routine(mut l, release: counted.release)
           at := item_word_place(mut f, position, held, counted)
           buffer := read_slot(mut f, slot: copy)
-          item := foreign_call(
-            mut l,
-            mut f,
-            symbol: "strata_load",
-            arguments: [buffer, at],
-          )
+          item := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [buffer, at])
           copied := word(
             b: mut f.builder,
             operation: CallNamed { function: routine, arguments: [item] },
           )
-          _ := foreign_call(
-            mut l,
-            mut f,
-            symbol: "strata_store",
-            arguments: [buffer, at, copied],
-          )
+          _ := foreign_call(mut l, mut f, symbol: "strata_store", arguments: [buffer, at, copied])
         }
         one := constant(b: mut f.builder, value: 1)
         next := word(
@@ -13594,16 +13559,10 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
   none_found := constant(b: mut f.builder, value: 0)
   effect(b: mut f.builder, operation: WriteSlot { slot, value: none_found })
   if holds_items(l, type_: subject) {
-    held := item_words(
-      mut l,
-      item: type_arguments(subject).get(0) or unknown_type(),
-    )
+    held := item_words(mut l, item: type_arguments(subject).get(0) or unknown_type())
     if held.counted.len() > 0 {
       {
-        used := word(
-          b: mut f.builder,
-          operation: Load { address: 0, offset: 0 },
-        )
+        used := word(b: mut f.builder, operation: Load { address: 0, offset: 0 })
         limit := kept(mut f, value: used)
         nothing := constant(b: mut f.builder, value: 0)
         counter := kept(mut f, value: nothing)
@@ -13632,12 +13591,7 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
         for counted in held.counted {
           routine := walk_routine(mut l, release: counted.release, walk)
           at := item_word_place(mut f, position, held, counted)
-          item := foreign_call(
-            mut l,
-            mut f,
-            symbol: "strata_load",
-            arguments: [0, at],
-          )
+          item := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [0, at])
           found := word(
             b: mut f.builder,
             operation: CallNamed { function: routine, arguments: [item, 1] },

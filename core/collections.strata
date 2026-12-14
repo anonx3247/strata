@@ -161,10 +161,7 @@ fn tapered_room(
 }
 
 /// The bytes that hold the first `count` items of `width` bits each: the last one cut through when it ends inside a byte. A count of `MEMORY_BOUND` or more, which no buffer holds, gives `MEMORY_BOUND`.
-fn item_bytes(
-  count: s64 where it >= 0,
-  width: s64 where 1 <= it <= 512,
-) -> s64 {
+fn item_bytes(count: s64 where it >= 0, width: s64 where 1 <= it <= 512) -> s64 {
   if count >= MEMORY_BOUND {
     return MEMORY_BOUND
   }
