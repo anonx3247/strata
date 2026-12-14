@@ -36,10 +36,10 @@ pub type Printed = { pub module: ModulePath, pub text: String }
 /// A module being changed: its file, where its text as it is now ends in
 /// the text read (the text given comes after), and both texts.
 type Draft = {
-  path: ModulePath,
-  file: String,
-  before: String,
-  given: String,
+  path:    ModulePath,
+  file:    String,
+  before:  String,
+  given:   String,
   written: WrittenModule,
 }
 
@@ -242,10 +242,10 @@ fn placed_problem(drafts: []Draft, sources: []SourceModule, problem: Problem) ->
   for source in sources {
     if source.path == problem.module {
       return located(
-        module: source,
+        module:   source,
         position: problem.position,
-        message: problem.message,
-        kind: problem.kind,
+        message:  problem.message,
+        kind:     problem.kind,
       )
     }
   }
@@ -323,11 +323,11 @@ fn plan_with(
       )
     }
     written := merged(
-      earlier: held,
+      earlier:      held,
       earlier_text: before,
       given,
       given_text: padded,
-      removals: change.removals,
+      removals:   change.removals,
     ) except problem { return Err([Unplaced { message: f"{dotted(change.module)}: {problem}" }]) }
     mut drafts.push(
       Draft { path: change.module, file: file_name, before, given: change.text, written },
@@ -372,7 +372,7 @@ fn plan_with(
   }
   elaborated := elaborate_among(
     written: WrittenPackage { name: files.name, modules },
-    stored: [],
+    stored:  [],
     dependencies,
   ) except problems {
     mut messages: []Report = []

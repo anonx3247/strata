@@ -27,13 +27,13 @@ pub type InScope = { pub name: String, pub type_: String }
 /// conflict), how many choices it holds (those of a merge conflict), its
 /// goal, the names in scope at it, and its definition's interface as text.
 pub type FoundHole = {
-  pub module: String,
+  pub module:     String,
   pub definition: String,
-  pub name: String,
-  pub choices: usize,
-  pub goal: String,
-  pub in_scope: []InScope,
-  pub interface: String,
+  pub name:       String,
+  pub choices:    usize,
+  pub goal:       String,
+  pub in_scope:   []InScope,
+  pub interface:  String,
 }
 
 /// A binder met on the way to a place: its node, its type, and its name
@@ -177,7 +177,7 @@ fn holes_of(
         }
         match interface.body {
           Some(body) => walk_scope(
-            node: ExpressionNode(body),
+            node:  ExpressionNode(body),
             first: layout.body,
             in_scope,
             mut met,
@@ -332,7 +332,7 @@ pub fn command(
   }
   json := options.flags.contains("--json")
   found := holes_in(
-    program: loaded.packages,
+    program:  loaded.packages,
     selector: options.extras.get(0),
     settings: settings_of(options),
   )

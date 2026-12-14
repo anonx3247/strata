@@ -29,11 +29,11 @@ pub type CField = { pub name: String, pub type_: CTypeName, pub length: usize? }
 pub type CDeclaration =
   /// A function prototype, with the header's comment before it.
   | CFunction {
-    pub name: String,
+    pub name:       String,
     pub parameters: []CParameter,
-    pub result: CTypeName,
-    pub variadic: Bool,
-    pub doc: String,
+    pub result:     CTypeName,
+    pub variadic:   Bool,
+    pub doc:        String,
   }
   /// `typedef T name;`.
   | CTypedef { pub name: String, pub type_: CTypeName }
@@ -702,7 +702,7 @@ pub fn c_bindings_statements(_c_bindings: String) -> []String {
       mut statements.push(
         current.replace(old_: "( ", new: "(").replace(old_: ", )", new: ")").replace(
           old_: " )",
-          new: ")",
+          new:  ")",
         ),
       )
       current = ""
@@ -726,12 +726,12 @@ pub fn c_bindings_statements(_c_bindings: String) -> []String {
 
 /// An `extern` a binding's c_bindings module writes (SPEC.md 11.2): its name, its parameters as written (`mut list: Ptr`), the names a call passes (`mut list`), its result type, the contracts written after it (` where it >= 0`, ` requires n > 0`), each after a space, or `""`, and whether it is marked `pure`.
 pub type CBindingsExtern = {
-  pub name: String,
+  pub name:       String,
   pub parameters: []String,
-  pub names: []String,
-  pub result: String,
-  pub contracts: String = "",
-  pub pure_: Bool = false,
+  pub names:      []String,
+  pub result:     String,
+  pub contracts:  String = "",
+  pub pure_:      Bool = false,
 }
 
 /// The words that start an extern's contracts after its result (SPEC.md 7.1).
@@ -1383,7 +1383,7 @@ fn function_of(words: []CToken, doc: String) -> CDeclaration? {
 
 /// Whether the last word of a parameter is its type, not its name: `size_t` alone.
 fn is_known_type(part: []CToken, last: String) -> Bool {
-  part.len() == 1 || part.get(part.len() - 2) == Some(CWord("struct"))
+  part.len() == 1 || part.len() >= 2 && part.get(part.len() - 2) == Some(CWord("struct"))
 }
 
 /// The offset of the `)` that closes the `(` at `opening`.

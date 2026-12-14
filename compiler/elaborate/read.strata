@@ -112,11 +112,11 @@ use syntax.number.{nodes, type_parameter_indices}
 /// What reading a type needs: its module, the module's names, the node index
 /// of each type parameter in scope, and what `Self` is.
 type ReadContext = {
-  module: ModulePath,
-  names: Dict[Id, String],
-  binders: []usize,
-  self_type: Type?,
-  all_binders: []usize, // every type parameter of the definition, with its node index
+  module:         ModulePath,
+  names:          Dict[Id, String],
+  binders:        []usize,
+  self_type:      Type?,
+  all_binders:    []usize, // every type parameter of the definition, with its node index
   all_parameters: []TypeParameter,
   /// Core's `Record`: as a bound, the kind of record types.
   record_kind: Id?,
@@ -124,7 +124,7 @@ type ReadContext = {
   sum_kind: Id?,
   /// Core's `Type` and `Option`: a value parameter is one of another type, an optional one one of an `Option` (SPEC.md 6.7).
   type_of_types: Id?,
-  option: Id?,
+  option:        Id?,
 }
 
 /// The key of a type of core's module `types` named `name`, once the world holds its names.
@@ -170,7 +170,7 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
               }
               match declared {
                 Some(id) => mut entries.insert(
-                  key: module.names.get(id) or "",
+                  key:   module.names.get(id) or "",
                   value: Entry { key: id, public: definition.public, kind: MemberEntry },
                 ),
                 None => (),
@@ -190,7 +190,7 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
     }
     match kind {
       Some(known) => mut entries.insert(
-        key: name,
+        key:   name,
         value: Entry { key, public: definition.public, kind: known },
       ),
       None => (),
@@ -272,7 +272,7 @@ fn read_definition(
                 }
                 member_key := id
                 mut world.members.insert(
-                  key: member_key,
+                  key:   member_key,
                   value: MemberInfo {
                     key: member_key,
                     name: module.names.get(id) or "",
@@ -287,7 +287,7 @@ fn read_definition(
               Atom { id } => {
                 member_key := id
                 mut world.members.insert(
-                  key: member_key,
+                  key:   member_key,
                   value: MemberInfo {
                     key: member_key,
                     name: module.names.get(id) or "",
@@ -390,13 +390,13 @@ fn read_definition(
       for stated in laws {
         own := type_parameter_count(stated)
         match function_info(
-          context: ReadContext {
+          context:    ReadContext {
             ...context,
             binders: all_binders.slice(from: 0, to: generics)
               + all_binders.slice(from: start, to: start + own),
           },
           definition: stated,
-          home: FreeFunction,
+          home:       FreeFunction,
         )! {
           Some(info) => {
             mut world.functions.insert(key: info.key, value: info)

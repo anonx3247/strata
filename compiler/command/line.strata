@@ -30,13 +30,13 @@ use syntax.tree.{Modules, ModulePath, numbered_modules, numbered_path}
 /// [--std FOLDER] [-- ARGUMENTS]`.
 pub type Options = {
   pub command: String,
-  pub folder: String,
-  pub output: String?,
-  pub core: String?,
-  pub std: String?,
+  pub folder:  String,
+  pub output:  String?,
+  pub core:    String?,
+  pub std:     String?,
   /// The C runtime's source.
   pub runtime: String?,
-  pub filter: String,
+  pub filter:  String,
   /// What follows the folder: a module, a selector.
   pub extras: []String,
   /// Each `--rm NAME`.
@@ -57,9 +57,9 @@ pub type Options = {
 /// A loaded program: core, std when it is there, and the program's package,
 /// as read and as stored, and each one's files as its folder holds them.
 pub type LoadedProgram = {
-  pub sources: []SourcePackage,
+  pub sources:  []SourcePackage,
   pub packages: []Package,
-  pub files: []PackageFiles,
+  pub files:    []PackageFiles,
 }
 
 /// A program's exit code as this one's: 1 for one outside 0 to 255.
@@ -834,10 +834,10 @@ pub fn paint_of(_options: Options, cap terminal: Terminal, cap process: Process)
   Paint {
     on: !_options.flags.contains("--json")
       && colors_for(
-        terminal: terminal.output_is_terminal(),
-        no_color: process.variable("NO_COLOR"),
+        terminal:    terminal.output_is_terminal(),
+        no_color:    process.variable("NO_COLOR"),
         force_color: process.variable("FORCE_COLOR"),
-        term: process.variable("TERM"),
+        term:        process.variable("TERM"),
       ),
   }
 }
@@ -920,10 +920,10 @@ pub fn report_problems(problems: []Report, cap console: Console) -> Int {
 /// those it uses (core first), with their sources; and the packages the
 /// package itself may name: core, std and its own `[dependencies]`.
 pub type Dependencies = {
-  pub sources: []SourcePackage,
+  pub sources:  []SourcePackage,
   pub packages: []Package,
-  pub direct: []Package,
-  pub files: []PackageFiles,
+  pub direct:   []Package,
+  pub files:    []PackageFiles,
   /// The numbers of every module the command reads, its own package's included.
   pub modules: Modules,
 }
@@ -950,10 +950,10 @@ pub fn load_dependencies(
   modules := numbering_for(options, core_folder, std_folder, cap disk)
   store := store_of(options, cap disk, cap process)
   core := load_package(
-    folder: core_folder,
-    name: "core",
+    folder:       core_folder,
+    name:         "core",
     dependencies: [],
-    numbering: modules,
+    numbering:    modules,
     store,
     lazy,
     cap disk,
@@ -966,10 +966,10 @@ pub fn load_dependencies(
   }
   if disk.is_folder(std_folder) {
     std_package := load_package(
-      folder: std_folder,
-      name: "std",
+      folder:       std_folder,
+      name:         "std",
       dependencies: packages,
-      numbering: modules,
+      numbering:    modules,
       store,
       lazy,
       cap disk,
@@ -986,7 +986,7 @@ pub fn load_dependencies(
   direct := load_listed(
     folder: normal_path(options.folder),
     given,
-    chain: [],
+    chain:     [],
     numbering: modules,
     store,
     mut known,
@@ -1178,10 +1178,10 @@ fn load_listed(
           cap process,
         )!
         made := load_package(
-          folder: folder_,
-          name: None,
+          folder:       folder_,
+          name:         None,
           dependencies: given + theirs,
-          numbering: numbering,
+          numbering:    numbering,
           store,
           cap disk,
         )!
@@ -1256,10 +1256,10 @@ pub fn load_around(
   }
   if same_folder(left: options.folder, right: std_folder_of(options, cap process)) {
     core := load_package(
-      folder: core_folder,
-      name: "core",
+      folder:       core_folder,
+      name:         "core",
       dependencies: [],
-      store: store_of(options, cap disk, cap process),
+      store:        store_of(options, cap disk, cap process),
       lazy,
       cap disk,
     )!
@@ -1303,8 +1303,8 @@ pub fn around_and_read(
   scope {
     reading: Task[Parsed ! []Report] = spawn read_current(
       folder: options.folder,
-      name: None,
-      store: store_of(options, cap disk, cap process),
+      name:   None,
+      store:  store_of(options, cap disk, cap process),
       cap disk,
     )
     around := load_around(options, lazy, cap disk, cap process)
@@ -1349,10 +1349,10 @@ pub fn load(options: Options, cap disk: Files, cap process: Process) -> LoadedPr
   if reads_core_or_std(options, cap process) {
     around := load_around(options, cap disk, cap process)!
     program := load_current(
-      folder: options.folder,
-      name: around.name,
+      folder:       options.folder,
+      name:         around.name,
       dependencies: around.packages,
-      store: store_of(options, cap disk, cap process),
+      store:        store_of(options, cap disk, cap process),
       cap disk,
     )!
     return LoadedProgram {
@@ -1366,16 +1366,16 @@ pub fn load(options: Options, cap disk: Files, cap process: Process) -> LoadedPr
   dependencies := around.dependencies or { load_dependencies(options, cap disk, cap process)! }
   program := match store_of(options, cap disk, cap process) {
     Some(store) => load_read_stored(
-      parsed: read_now!,
+      parsed:       read_now!,
       dependencies: dependencies.direct,
-      numbering: dependencies.modules,
+      numbering:    dependencies.modules,
       store,
       cap disk,
     )!,
     None => load_read(
-      parsed: read_now!,
+      parsed:       read_now!,
       dependencies: dependencies.direct,
-      numbering: dependencies.modules,
+      numbering:    dependencies.modules,
     )!,
   }
   LoadedProgram {

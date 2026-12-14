@@ -1,7 +1,7 @@
 main.twice node 10, ensures says something: says something (full query)
 main.twice node 24, ensures: proven [static] (static pass)
 main.bounded node 12, ensures: proven [static] (static pass)
-main.changed node 34, ensures: unknown: not encoded (no counterexample: it rests on a `mut` argument after a call; a parameter with refined or sized parts, known only where the code reads them) (full query)
+main.changed node 34, ensures: unknown: not encoded (no counterexample: it rests on a parameter with refined or sized parts, known only where the code reads them; the call of runtime_panic, known by its contract alone; the result of reaches_word, known by its contract alone; the result of strata_store, known by its contract alone; the result of word_of, known by its contract alone) (full query)
 main.looped node 27, termination: proven [static] (static pass)
 main.looped node 32, ensures: unknown: not encoded (no counterexample: it rests on a parameter with refined or sized parts, known only where the code reads them; the state of a loop: an invariant is missing) (full query)
 main.generic node 22, ensures: unknown: not encoded (no counterexample: it rests on a parameter with refined or sized parts, known only where the code reads them) (full query)

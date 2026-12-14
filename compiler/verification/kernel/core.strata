@@ -76,8 +76,8 @@ pub type InductiveDeclaration = { pub constructors: []ConstructorDeclaration }
 /// Inductive types declared together. They share their parameters (each in the context of those before it) and their level; member `t` is `Inductive(first + t)`, `first` being `inductive_count` before the group is added.
 pub type InductiveGroup = {
   pub parameters: []Term,
-  pub level: usize,
-  pub types: []InductiveDeclaration,
+  pub level:      usize,
+  pub types:      []InductiveDeclaration,
 }
 
 /// A constant: its type, its value when defined, the oracle that claimed it when admitted, and the oracle constants its value rests on.
@@ -86,10 +86,10 @@ type ConstantEntry = { statement: Term, value: Term?, oracle: String?, basis: []
 type ConstructorEntry = { statement: Term, fields: []Term, recursive: []usize? }
 
 type InductiveEntry = {
-  statement: Term,
-  parameters: []Term,
-  first: usize,
-  group_size: usize,
+  statement:    Term,
+  parameters:   []Term,
+  first:        usize,
+  group_size:   usize,
   constructors: []ConstructorEntry,
 }
 
@@ -358,60 +358,63 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // (a + b) + c == a + (b + c)
     AddAssociative => pis(
       domains: three,
-      body: integer_equal(
-        left: add(left: add(left: a3, right: b3), right: c3),
+      body:    integer_equal(
+        left:  add(left: add(left: a3, right: b3), right: c3),
         right: add(left: a3, right: add(left: b3, right: c3)),
       ),
     ),
     // a + b == b + a
     AddCommutative => pis(
       domains: two,
-      body: integer_equal(left: add(left: a2, right: b2), right: add(left: b2, right: a2)),
+      body:    integer_equal(left: add(left: a2, right: b2), right: add(left: b2, right: a2)),
     ),
     // a + 0 == a
     AddZero => pis(
       domains: one,
-      body: integer_equal(left: add(left: a1, right: IntegerLiteral(0)), right: a1),
+      body:    integer_equal(left: add(left: a1, right: IntegerLiteral(0)), right: a1),
     ),
     // (a * b) * c == a * (b * c)
     MultiplyAssociative => pis(
       domains: three,
-      body: integer_equal(
-        left: multiply(left: multiply(left: a3, right: b3), right: c3),
+      body:    integer_equal(
+        left:  multiply(left: multiply(left: a3, right: b3), right: c3),
         right: multiply(left: a3, right: multiply(left: b3, right: c3)),
       ),
     ),
     // a * b == b * a
     MultiplyCommutative => pis(
       domains: two,
-      body: integer_equal(left: multiply(left: a2, right: b2), right: multiply(left: b2, right: a2)),
+      body:    integer_equal(
+        left:  multiply(left: a2, right: b2),
+        right: multiply(left: b2, right: a2),
+      ),
     ),
     // a * 1 == a
     MultiplyOne => pis(
       domains: one,
-      body: integer_equal(left: multiply(left: a1, right: IntegerLiteral(1)), right: a1),
+      body:    integer_equal(left: multiply(left: a1, right: IntegerLiteral(1)), right: a1),
     ),
     // a * 0 == 0
     MultiplyZero => pis(
       domains: one,
-      body: integer_equal(
-        left: multiply(left: a1, right: IntegerLiteral(0)),
+      body:    integer_equal(
+        left:  multiply(left: a1, right: IntegerLiteral(0)),
         right: IntegerLiteral(0),
       ),
     ),
     // a * (b + c) == a * b + a * c
     Distributive => pis(
       domains: three,
-      body: integer_equal(
-        left: multiply(left: a3, right: add(left: b3, right: c3)),
+      body:    integer_equal(
+        left:  multiply(left: a3, right: add(left: b3, right: c3)),
         right: add(left: multiply(left: a3, right: b3), right: multiply(left: a3, right: c3)),
       ),
     ),
     // a + (-1) * a == 0
     AddNegation => pis(
       domains: one,
-      body: integer_equal(
-        left: add(left: a1, right: multiply(left: IntegerLiteral(-1), right: a1)),
+      body:    integer_equal(
+        left:  add(left: a1, right: multiply(left: IntegerLiteral(-1), right: a1)),
         right: IntegerLiteral(0),
       ),
     ),
@@ -420,10 +423,10 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // a <= b ==> b <= c ==> a <= c
     LessEqualTransitive => pis(
       domains: three,
-      body: arrow(
-        domain: less_equal(left: a3, right: b3),
+      body:    arrow(
+        domain:   less_equal(left: a3, right: b3),
         codomain: arrow(
-          domain: less_equal(left: b3, right: c3),
+          domain:   less_equal(left: b3, right: c3),
           codomain: less_equal(left: a3, right: c3),
         ),
       ),
@@ -431,10 +434,10 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // a <= b ==> b <= a ==> a == b
     LessEqualAntisymmetric => pis(
       domains: two,
-      body: arrow(
-        domain: less_equal(left: a2, right: b2),
+      body:    arrow(
+        domain:   less_equal(left: a2, right: b2),
         codomain: arrow(
-          domain: less_equal(left: b2, right: a2),
+          domain:   less_equal(left: b2, right: a2),
           codomain: integer_equal(left: a2, right: b2),
         ),
       ),
@@ -442,11 +445,11 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // for every proposition p: (a <= b ==> p) ==> (b + 1 <= a ==> p) ==> p
     LessEqualTotal => pis(
       domains: [Integer, Integer, Sort(0)],
-      body: arrow(
-        domain: arrow(domain: less_equal(left: a3, right: b3), codomain: c3),
+      body:    arrow(
+        domain:   arrow(domain: less_equal(left: a3, right: b3), codomain: c3),
         codomain: arrow(
-          domain: arrow(
-            domain: less_equal(left: add(left: b3, right: IntegerLiteral(1)), right: a3),
+          domain:   arrow(
+            domain:   less_equal(left: add(left: b3, right: IntegerLiteral(1)), right: a3),
             codomain: c3,
           ),
           codomain: c3,
@@ -456,20 +459,20 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // a <= b ==> a + c <= b + c
     LessEqualAdd => pis(
       domains: three,
-      body: arrow(
-        domain: less_equal(left: a3, right: b3),
+      body:    arrow(
+        domain:   less_equal(left: a3, right: b3),
         codomain: less_equal(left: add(left: a3, right: c3), right: add(left: b3, right: c3)),
       ),
     ),
     // 0 <= c ==> a <= b ==> c * a <= c * b
     LessEqualMultiply => pis(
       domains: three,
-      body: arrow(
-        domain: less_equal(left: IntegerLiteral(0), right: c3),
+      body:    arrow(
+        domain:   less_equal(left: IntegerLiteral(0), right: c3),
         codomain: arrow(
-          domain: less_equal(left: a3, right: b3),
+          domain:   less_equal(left: a3, right: b3),
           codomain: less_equal(
-            left: multiply(left: c3, right: a3),
+            left:  multiply(left: c3, right: a3),
             right: multiply(left: c3, right: b3),
           ),
         ),
@@ -478,11 +481,11 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // 1 <= c ==> c * a <= c * b ==> a <= b
     LessEqualCancel => pis(
       domains: three,
-      body: arrow(
-        domain: less_equal(left: IntegerLiteral(1), right: c3),
+      body:    arrow(
+        domain:   less_equal(left: IntegerLiteral(1), right: c3),
         codomain: arrow(
-          domain: less_equal(
-            left: multiply(left: c3, right: a3),
+          domain:   less_equal(
+            left:  multiply(left: c3, right: a3),
             right: multiply(left: c3, right: b3),
           ),
           codomain: less_equal(left: a3, right: b3),
@@ -492,17 +495,17 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // for every type t of Sort(0), x and y of t: a <= b ==> choose(t, a, b, x, y) == x
     ChooseAtMost => pis(
       domains: choose_binders(),
-      body: arrow(
-        domain: less_equal(left: Variable(3), right: Variable(2)),
+      body:    arrow(
+        domain:   less_equal(left: Variable(3), right: Variable(2)),
         codomain: equal(level: 0, carrier: Variable(4), left: chosen(), right: Variable(1)),
       ),
     ),
     // b + 1 <= a ==> choose(t, a, b, x, y) == y
     ChooseAbove => pis(
       domains: choose_binders(),
-      body: arrow(
-        domain: less_equal(
-          left: add(left: Variable(2), right: IntegerLiteral(1)),
+      body:    arrow(
+        domain:   less_equal(
+          left:  add(left: Variable(2), right: IntegerLiteral(1)),
           right: Variable(3),
         ),
         codomain: equal(level: 0, carrier: Variable(4), left: chosen(), right: Variable(0)),
@@ -519,7 +522,7 @@ fn choose_binders() -> []Term {
 /// `IntegerChoose` applied to its five binders.
 fn chosen() -> Term {
   apply(
-    function: IntegerChoose,
+    function:  IntegerChoose,
     arguments: [Variable(4), Variable(3), Variable(2), Variable(1), Variable(0)],
   )
 }
@@ -538,8 +541,8 @@ fn recursor_statement(
     mut binders.push(
       Pi {
         domain: applied_to_variables(
-          head: Inductive(first + member),
-          count: parameters,
+          head:   Inductive(first + member),
+          count:  parameters,
           offset: member,
         ),
         body: Sort(motive_level),
@@ -571,18 +574,18 @@ fn recursor_statement(
         }
       }
       built := applied_to_variables(
-        head: applied_to_variables(
-          head: Constructor { inductive: first + member, index },
-          count: parameters,
+        head:   applied_to_variables(
+          head:   Constructor { inductive: first + member, index },
+          count:  parameters,
           offset: hypotheses + fields + cases + size,
         ),
-        count: fields,
+        count:  fields,
         offset: hypotheses,
       )
       mut binders.push(
         pis(
           domains: case_binders,
-          body: Apply {
+          body:    Apply {
             function: Variable(hypotheses + fields + cases + (size - 1 - member)),
             argument: built,
           },
@@ -596,7 +599,7 @@ fn recursor_statement(
   )
   pis(
     domains: binders,
-    body: Apply {
+    body:    Apply {
       function: Variable(1 + cases + (size - 1 - (inductive - first))),
       argument: Variable(0),
     },
@@ -639,7 +642,7 @@ fn head_step(
       Ok(
         Some(
           apply(
-            function: instantiate(body, value: arguments[0], depth: 0),
+            function:  instantiate(body, value: arguments[0], depth: 0),
             arguments: arguments.drop(1),
           ),
         ),
@@ -722,12 +725,12 @@ fn head_step(
           Ok(
             Some(
               apply(
-                function: arguments[2],
+                function:  arguments[2],
                 arguments: [
                   before,
                   holds_,
                   apply(
-                    function: IntegerRecursor(level),
+                    function:  IntegerRecursor(level),
                     arguments: arguments.take(3) + [before, holds_],
                   ),
                 ]
@@ -842,17 +845,17 @@ pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bo
       },
       _ => convertible(
         environment,
-        left: body,
+        left:  body,
         right: Apply { function: lift(term: right_, amount: 1, cutoff: 0), argument: Variable(0) },
-        fuel: fuel_,
+        fuel:  fuel_,
       ),
     },
     _ => match right_ {
       Lambda { body, .. } => convertible(
         environment,
-        left: Apply { function: lift(term: left_, amount: 1, cutoff: 0), argument: Variable(0) },
+        left:  Apply { function: lift(term: left_, amount: 1, cutoff: 0), argument: Variable(0) },
         right: body,
-        fuel: fuel_,
+        fuel:  fuel_,
       ),
       _ => {
         (left_head, left_arguments) := spine(left_)
@@ -863,9 +866,9 @@ pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bo
         for position in 0..left_arguments.len() {
           same := convertible(
             environment,
-            left: left_arguments[position],
+            left:  left_arguments[position],
             right: right_arguments[position],
-            fuel: fuel_,
+            fuel:  fuel_,
           )!
           if !same {
             return false
@@ -973,7 +976,7 @@ pub fn infer(
       level,
       statement: pis(
         domains: [Sort(level), Variable(0)],
-        body: equal(level, carrier: Variable(1), left: Variable(0), right: Variable(0)),
+        body:    equal(level, carrier: Variable(1), left: Variable(0), right: Variable(0)),
       ),
     ),
     // for every type A, a: A, motive P over b: A and a proof of a == b, and a value of P(a, Reflexive): P(b, h) for every b and h: a == b
@@ -992,10 +995,10 @@ pub fn infer(
                 Variable(1),
                 equal(level, carrier: Variable(2), left: Variable(1), right: Variable(0)),
               ],
-              body: Sort(motive_level),
+              body:    Sort(motive_level),
             ),
             apply(
-              function: Variable(0),
+              function:  Variable(0),
               arguments: [
                 Variable(1),
                 apply(function: Reflexive(level), arguments: [Variable(2), Variable(1)]),
@@ -1004,7 +1007,7 @@ pub fn infer(
             Variable(3),
             equal(level, carrier: Variable(4), left: Variable(3), right: Variable(0)),
           ],
-          body: apply(function: Variable(3), arguments: [Variable(1), Variable(0)]),
+          body:    apply(function: Variable(3), arguments: [Variable(1), Variable(0)]),
         ),
       )
     },
@@ -1019,7 +1022,7 @@ pub fn infer(
       statement: pis(
         domains: recursor_binders(level)
           + [Integer, less_equal(left: IntegerLiteral(0), right: Variable(0))],
-        body: Apply { function: Variable(4), argument: Variable(1) },
+        body:    Apply { function: Variable(4), argument: Variable(1) },
       ),
     ),
     IntegerRecursorStep(level) => level_checked(
@@ -1030,18 +1033,18 @@ pub fn infer(
             Integer,
             less_equal(left: IntegerLiteral(0), right: Variable(0)),
             less_equal(
-              left: IntegerLiteral(0),
+              left:  IntegerLiteral(0),
               right: add(left: Variable(1), right: IntegerLiteral(1)),
             ),
           ],
-        body: equal(
+        body:    equal(
           level,
           carrier: Apply {
             function: Variable(5),
             argument: add(left: Variable(2), right: IntegerLiteral(1)),
           },
-          left: apply(
-            function: IntegerRecursor(level),
+          left:    apply(
+            function:  IntegerRecursor(level),
             arguments: [
               Variable(5),
               Variable(4),
@@ -1050,13 +1053,13 @@ pub fn infer(
               Variable(0),
             ],
           ),
-          right: apply(
-            function: Variable(3),
+          right:   apply(
+            function:  Variable(3),
             arguments: [
               Variable(2),
               Variable(1),
               apply(
-                function: IntegerRecursor(level),
+                function:  IntegerRecursor(level),
                 arguments: [Variable(5), Variable(4), Variable(3), Variable(2), Variable(1)],
               ),
             ],
@@ -1082,7 +1085,7 @@ pub fn infer(
             less_equal(left: IntegerLiteral(left), right: IntegerLiteral(right)),
             Sort(level),
           ],
-          body: Variable(0),
+          body:    Variable(0),
         ),
       )
     },
@@ -1305,9 +1308,9 @@ pub fn add_inductives(
           }
           level := sort_of(
             environment: provisional,
-            context: field_context,
-            term: fields[field],
-            fuel: DEFAULT_FUEL,
+            context:     field_context,
+            term:        fields[field],
+            fuel:        DEFAULT_FUEL,
           )!
           if level > group.level {
             return FieldTooLarge { member, constructor: index, field }
@@ -1320,9 +1323,9 @@ pub fn add_inductives(
         ConstructorEntry {
           statement: pis(
             domains: field_context,
-            body: applied_to_variables(
-              head: Inductive(first + member),
-              count: parameters,
+            body:    applied_to_variables(
+              head:   Inductive(first + member),
+              count:  parameters,
               offset: fields.len(),
             ),
           ),
@@ -1351,10 +1354,10 @@ law theorem_is_well_typed(environment: Environment, statement, proof: Term, theo
     && sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL) is Ok
     && check(
       environment,
-      context: [],
-      term: proof_of(theorem),
+      context:  [],
+      term:     proof_of(theorem),
       expected: statement,
-      fuel: DEFAULT_FUEL,
+      fuel:     DEFAULT_FUEL,
     ) is Ok
 
 /// The type `infer` gives is one `check` accepts.
@@ -1442,9 +1445,9 @@ law define_keeps_types(
 law axioms_are_statements(axiom: IntegerAxiom)
   holds sort_of(
     environment: empty_environment(),
-    context: [],
-    term: axiom_statement(axiom),
-    fuel: DEFAULT_FUEL,
+    context:     [],
+    term:        axiom_statement(axiom),
+    fuel:        DEFAULT_FUEL,
   ) is Ok
 
 /// Instantiating a term lifted over the binder gives the term back.
@@ -1514,7 +1517,7 @@ fn recursor_binders(level: usize) -> []Term {
         less_equal(left: IntegerLiteral(0), right: Variable(0)),
         Apply { function: Variable(3), argument: Variable(1) },
       ],
-      body: Apply {
+      body:    Apply {
         function: Variable(4),
         argument: add(left: Variable(2), right: IntegerLiteral(1)),
       },

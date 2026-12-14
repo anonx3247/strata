@@ -28,8 +28,8 @@ fn folder_failures_under(
     Some(core) => {
       for source in sources_in(folder, cap disk) {
         for line in round_trip_failures(
-          name: "samples",
-          sources: [source],
+          name:         "samples",
+          sources:      [source],
           dependencies: [core],
           settings,
         ) {
@@ -254,13 +254,13 @@ integration test the_round_trip_laws_hold_under_the_short_notations_and_a_narrow
     width: 40,
   }
   mut failures := folder_failures_under(
-    folder: "../examples/print",
+    folder:    "../examples/print",
     only_read: false,
     settings,
     cap disk,
   )
   failures += folder_failures_under(
-    folder: "../elaborate_samples/accepted",
+    folder:    "../elaborate_samples/accepted",
     only_read: false,
     settings,
     cap disk,
@@ -278,13 +278,13 @@ integration test the_round_trip_laws_hold_with_every_type_written(cap disk: File
     types: true,
   }
   mut failures := folder_failures_under(
-    folder: "../examples/print",
+    folder:    "../examples/print",
     only_read: false,
     settings,
     cap disk,
   )
   failures += folder_failures_under(
-    folder: "../elaborate_samples/accepted",
+    folder:    "../elaborate_samples/accepted",
     only_read: false,
     settings,
     cap disk,

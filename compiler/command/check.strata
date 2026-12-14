@@ -99,8 +99,8 @@ pub fn command(
       return report_problems(problems: messages, cap console)
     }
     return run_check(
-      folder: options.folder,
-      name: around.name,
+      folder:       options.folder,
+      name:         around.name,
       dependencies: around.packages,
       json,
       store: store_of(options, cap disk, cap process),
@@ -112,17 +112,17 @@ pub fn command(
   around := around_now except messages { return report_problems(problems: messages, cap console) }
   store := store_of(options, cap disk, cap process)
   checked(
-    current: match read_now {
+    current:      match read_now {
       Ok(parsed) => match store {
         Some(kept) => load_read_stored(
           parsed,
           dependencies: around.packages,
-          store: kept,
-          lazy: true,
+          store:        kept,
+          lazy:         true,
           cap disk,
         ),
         None => load_read(
-          parsed: parsed_now(parsed) except problems {
+          parsed:       parsed_now(parsed) except problems {
             return report_problems(problems, cap console)
           },
           dependencies: around.packages,

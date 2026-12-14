@@ -32,7 +32,7 @@ pub fn command(
   if options.command == "setup-git" {
     return setup_git(
       folder: options.folder,
-      next: options.extras.get(0) or "strata",
+      next:   options.extras.get(0) or "strata",
       cap console,
       cap disk,
       cap process,
@@ -65,9 +65,9 @@ pub fn command(
       },
     },
     None => match process.run(
-      program: "git",
+      program:   "git",
       arguments: ["merge-file", ours_file, options.folder, theirs_file],
-      input: "",
+      input:     "",
     ) {
       Ok(finished) => if finished.code == 0 {
         0
@@ -105,8 +105,8 @@ pub fn merged_text(base, ours, theirs: String) -> String? {
   mut taken: []String = []
   for unit in left.units {
     kept := joined(
-      base: text_of(units: from.units, key: unit.key),
-      ours: unit.text,
+      base:   text_of(units: from.units, key: unit.key),
+      ours:   unit.text,
       theirs: text_of(units: right.units, key: unit.key),
     )
     if !kept.joins {
@@ -227,9 +227,9 @@ fn setup_git(
   ]
   for setting in settings {
     match process.run(
-      program: "git",
+      program:   "git",
       arguments: ["-C", folder, "config", setting.get(0) or "", setting.get(1) or ""],
-      input: "",
+      input:     "",
     ) {
       Ok(finished) => if finished.code != 0 {
         return failed(messages: ["git config: " + finished.errors], cap console)
@@ -282,9 +282,9 @@ fn add_hook(
   cap process: Process,
 ) -> Int {
   asked := process.run(
-    program: "git",
+    program:   "git",
     arguments: ["-C", folder, "rev-parse", "--git-path", "hooks/pre-commit"],
-    input: "",
+    input:     "",
   ) except problem { return failed(messages: ["git: " + problem.message], cap console) }
   if asked.code != 0 {
     return failed(messages: ["git rev-parse: " + asked.errors], cap console)

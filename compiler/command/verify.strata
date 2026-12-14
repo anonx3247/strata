@@ -117,9 +117,9 @@ use parallel.spread.{run_queue, runs_done, RunDone, results_in_order}
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
 fn milliseconds(cap process: Process) -> Int {
   match process.run(
-    program: "/usr/bin/perl",
+    program:   "/usr/bin/perl",
     arguments: ["-MTime::HiRes", "-e", "printf '%d', Time::HiRes::time() * 1000"],
-    input: "",
+    input:     "",
   ) {
     Ok(finished) => finished.output.trimmed().parse_int() or 0,
     Err(_) => 0,
@@ -380,22 +380,22 @@ fn kept_lines(
 
 /// A definition `verify` asks about, as its walk left it: what it states, with the store of its terms, and what printing and keeping its lines needs once the ladder has decided them. `kept` holds its kept lines when they all stand: then nothing is asked.
 type Pending = {
-  placed: Placed,
-  name: String,
-  own_key: String,
-  kept: ([]Line)?,
-  stated: []Stated,
-  terms: Terms,
-  cache: ProofCache,
+  placed:      Placed,
+  name:        String,
+  own_key:     String,
+  kept:        ([]Line)?,
+  stated:      []Stated,
+  terms:       Terms,
+  cache:       ProofCache,
   callees_end: Bool,
-  gaps: Dict[Int, String],
-  soft: Dict[Int, String],
-  depends: Dict[String, String],
-  code: String,
-  stamp: String,
-  scripts: []String,
-  started: Int,
-  walked: Int,
+  gaps:        Dict[Int, String],
+  soft:        Dict[Int, String],
+  depends:     Dict[String, String],
+  code:        String,
+  stamp:       String,
+  scripts:     []String,
+  started:     Int,
+  walked:      Int,
 }
 
 /// How many tasks decide definitions at once: `--workers N`, else one for each carrier (each core). One decides them one after another.
@@ -506,19 +506,27 @@ fn decided_one(
     settings,
     mut terms,
     mut cache,
-    stated: item.stated,
+    stated:      item.stated,
     callees_end: item.callees_end,
     cap process,
   )
 }
 
-/// Whether `verify` asks about the definition shown as `name`: every one with no selector, else the one the selector names, those whose name ends with it, and those inside it.
+/// Whether `verify` asks about the definition shown as `name`: every one with no selector; for `MODULE.*`, those inside `MODULE`; else the one the selector names, those whose name ends with it, and those inside it.
 fn wanted_by(selector: String?, name: String) -> Bool {
   match selector {
-    Some(text) => name == text || name.ends_with("." + text) || name.starts_with(text + "."),
+    Some(text) => if text.ends_with(".*") {
+      name.starts_with(text.slice(from: 0, to: text.byte_len() - 1))
+    } else {
+      name == text || name.ends_with("." + text) || name.starts_with(text + ".")
+    },
     None => true,
   }
 }
+
+/// `MODULE.*` selects what is inside `MODULE` and nothing else.
+law module_selector_selects_inside(module, name: String)
+  holds wanted_by(selector: module + ".*", name) == name.starts_with(module + ".")
 
 /// Prints a line of `verify`'s report on standard output, unless `quiet`.
 fn say(quiet: Bool, cap console: Console, line: String) {
@@ -673,9 +681,9 @@ pub fn verify_packages(
       kept_lines(
         mut walk,
         placed,
-        key: own_key,
-        kept: kept_definitions.get(own_key),
-        entries: kept_entries.get(own_key) or [],
+        key:           own_key,
+        kept:          kept_definitions.get(own_key),
+        entries:       kept_entries.get(own_key) or [],
         retry_unknown: given.contains("--retry-unknown"),
       )
     } else {
@@ -729,7 +737,7 @@ pub fn verify_packages(
         match assertions_of(
           terms: mut store,
           facts: asked.obligation.facts,
-          goal: asked.obligation.goal,
+          goal:  asked.obligation.goal,
         ) {
           Ok(assertions) => mut scripts.push(
             f"; {name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
@@ -957,7 +965,7 @@ pub fn verify_packages(
       replayed_entries += entries
       mut kept_entries.insert(key: own_key, value: entries)
       mut kept_definitions.insert(
-        key: own_key,
+        key:   own_key,
         value: CachedDefinition {
           definition: own_key,
           code_hash: walk.code,
@@ -970,7 +978,7 @@ pub fn verify_packages(
       match saved_cache(
         folder,
         definitions: kept_definitions,
-        entries: kept_entries,
+        entries:     kept_entries,
         to_stable,
         cap disk,
       ) {
@@ -1056,7 +1064,7 @@ pub fn verify_packages(
       Some(own) => if open.len() > 0 {
         fuzz(
           packages,
-          files: own,
+          files:   own,
           targets: open,
           runs,
           seed,
@@ -1082,8 +1090,8 @@ pub fn verify_packages(
         found += fuzz(
           packages: packages.filter(each -> each.name != package.name && each.name != binding.name)
             + [binding],
-          files: binding_files,
-          targets: promised,
+          files:    binding_files,
+          targets:  promised,
           runs,
           seed,
           limit: case_limit(given),
@@ -1116,7 +1124,7 @@ pub fn verify_packages(
               cap console,
               line: text.replace(
                 old_: line.definition,
-                new: names.get(line.definition) or line.definition,
+                new:  names.get(line.definition) or line.definition,
               ),
             )
             (_, _, case_texts) := kept_form(line.outcome.verdict)
@@ -1192,7 +1200,7 @@ pub fn verify_packages(
     match saved_cache(
       folder,
       definitions: kept_definitions,
-      entries: kept_entries,
+      entries:     kept_entries,
       to_stable,
       cap disk,
     ) {
@@ -1290,12 +1298,12 @@ pub fn command(
     return command_line.report_problems(problems: messages, cap console)
   }
   verify_packages(
-    packages: loaded.packages,
-    files: loaded.files,
-    folder: options.folder,
+    packages:  loaded.packages,
+    files:     loaded.files,
+    folder:    options.folder,
     arguments: options.rest,
-    seed: (options.values.get("--seed") or "0").parse_int() or 0,
-    runtime: options.runtime or {
+    seed:      (options.values.get("--seed") or "0").parse_int() or 0,
+    runtime:   options.runtime or {
       process.variable("STRATA_RUNTIME") or command_line.home_path(
         name: "runtime/runtime.c",
         cap process,

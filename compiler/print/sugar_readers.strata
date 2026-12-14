@@ -88,29 +88,29 @@ pub type Reading =
   | RangeTo { pub end: Placed }
   | RangeFrom { pub begin: Placed }
   | Called {
-    pub callee: Callee,
-    pub receiver: Placed?,
-    pub marked: Bool,
+    pub callee:    Callee,
+    pub receiver:  Placed?,
+    pub marked:    Bool,
     pub arguments: []NamedArgument,
   }
   // `x!`, `x?`
   | Propagated { pub subject: Placed, pub sign: String, pub marked: Bool }
   // `x or …`, `x except …`
   | Handled {
-    pub subject: Placed,
-    pub keyword: String,
-    pub binder: String?,
+    pub subject:  Placed,
+    pub keyword:  String,
+    pub binder:   String?,
     pub fallback: Fallback,
-    pub marked: Bool,
+    pub marked:   Bool,
   }
   | Formatted { pub pieces: []FormatPiece }
   | DictLiteral { pub entries: []Placed }
   | SetLiteral { pub elements: []Placed }
   | Comprehension {
-    pub element: Placed,
-    pub clauses: []Clause,
+    pub element:   Placed,
+    pub clauses:   []Clause,
     pub condition: Placed?,
-    pub of_dict: Bool,
+    pub of_dict:   Bool,
   }
   | Piped { pub first: Placed, pub steps: []PipeStep }
 
@@ -124,12 +124,12 @@ pub type Callee =
 
 /// An argument with the name and mode of the parameter it is for.
 pub type NamedArgument = {
-  pub name: String,
-  pub mode: ParameterMode,
-  pub value: Placed,
-  pub expected: Type?, // the parameter's type, when the callee is known and the type is closed
-  pub open: Bool, // the parameter's type names a type parameter of the callee that no other argument's does
-  pub settled_by_result: Bool, // the callee's result names each of those type parameters, so the type the call's place expects settles them
+  pub name:               String,
+  pub mode:               ParameterMode,
+  pub value:              Placed,
+  pub expected:           Type?,        // the parameter's type, when the callee is known and the type is closed
+  pub open:               Bool,         // the parameter's type names a type parameter of the callee that no other argument's does
+  pub settled_by_result:  Bool,         // the callee's result names each of those type parameters, so the type the call's place expects settles them
   pub open_in_parameters: Bool = false, // one of those type parameters is named by a parameter's type of the function type the parameter's type is: a lambda given there settles it only by its own parameters' types
 }
 
@@ -180,9 +180,9 @@ pub type IndexSet = { pub base: Placed, pub keys: []Placed, pub value: Placed }
 /// a lambda of one plain parameter.
 type MethodOverLambda = {
   receiver: Placed,
-  binder: ClauseBinder,
-  name: String?, // the binder's name, when a program wrote one
-  body: Placed,
+  binder:   ClauseBinder,
+  name:     String?, // the binder's name, when a program wrote one
+  body:     Placed,
 }
 
 /// A match's subject and its two arms.
@@ -984,7 +984,7 @@ fn read_method_over_lambda(site: Site, part: Placed, method: String) -> MethodOv
                         name: None,
                         body: placed(
                           written: result,
-                          start: body_part.start + pattern_size(pattern) + 2,
+                          start:   body_part.start + pattern_size(pattern) + 2,
                         ),
                       }
                     } else {
@@ -1012,7 +1012,7 @@ pub fn is_positional(_name: String) -> Bool {
 }
 
 /// The nodes of a pattern.
-pub fn pattern_size(_pattern: Pattern) -> usize {
+pub fn pattern_size(_pattern: Pattern) -> usize where it >= 1 && it < 9223372036854775808 {
   size(PatternNode(_pattern))
 }
 
@@ -1096,8 +1096,8 @@ pub fn read_propagated(site: Site, part: Placed) -> Reading?
   if is_unwrapping_arm(site, arm: first, constructor: "Ok") {
     binder := nameless_inner(
       site,
-      pattern: second.arm.pattern,
-      start: second.start,
+      pattern:     second.arm.pattern,
+      start:       second.start,
       constructor: "Err",
     )?
     match second.arm.body.form {

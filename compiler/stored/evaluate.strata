@@ -170,13 +170,13 @@ type Flow =
 
 /// The state of an evaluation: the index of the program, the locals of the function being run by binder, and what is left of the budget.
 type Evaluation = {
-  index: Index,
-  locals: Dict[usize, Value],
-  steps: Int,
-  depth: Int,
-  true_key: Id?,
+  index:     Index,
+  locals:    Dict[usize, Value],
+  steps:     Int,
+  depth:     Int,
+  true_key:  Id?,
   false_key: Id?,
-  bool_key: Id?,
+  bool_key:  Id?,
   /// The type arguments of the instance being lowered, by the nodes of its type parameters: a type parameter read as a value is its argument.
   types: Dict[usize, Expression] = Dict {},
 }
@@ -912,8 +912,8 @@ fn matches(mut e: Evaluation, pattern: Pattern, start: usize, value: Value) -> B
         if !matches(
           mut e,
           pattern: field.pattern,
-          start: starts.get(position) or start,
-          value: held,
+          start:   starts.get(position) or start,
+          value:   held,
         )! {
           return false
         }
@@ -931,8 +931,8 @@ fn matches(mut e: Evaluation, pattern: Pattern, start: usize, value: Value) -> B
           if !matches(
             mut e,
             pattern: element,
-            start: starts.get(position) or start,
-            value: held.get(position) or value,
+            start:   starts.get(position) or start,
+            value:   held.get(position) or value,
           )! {
             return false
           }
@@ -952,8 +952,8 @@ fn matches(mut e: Evaluation, pattern: Pattern, start: usize, value: Value) -> B
           if !matches(
             mut e,
             pattern: element,
-            start: starts.get(position) or start,
-            value: held.get(position) or value,
+            start:   starts.get(position) or start,
+            value:   held.get(position) or value,
           )! {
             return false
           }
@@ -970,8 +970,8 @@ fn matches(mut e: Evaluation, pattern: Pattern, start: usize, value: Value) -> B
             matches(
               mut e,
               pattern: left,
-              start: starts.get(position) or start,
-              value: Value { type_: value.type_, form: ListValue(remaining) },
+              start:   starts.get(position) or start,
+              value:   Value { type_: value.type_, form: ListValue(remaining) },
             )
           },
           None => true,
@@ -1076,7 +1076,7 @@ fn run_statement(mut e: Evaluation, statement: Statement, start: usize) -> Flow 
     Bind { pattern, value } => match evaluate(
       mut e,
       expression: value,
-      start: starts.get(1) or start,
+      start:      starts.get(1) or start,
     ) {
       Gave(found) => match matches(mut e, pattern, start: first, value: found) {
         Ok(true_) => if true_ {
@@ -1091,7 +1091,7 @@ fn run_statement(mut e: Evaluation, statement: Statement, start: usize) -> Flow 
     Assign { place, value } => match evaluate(
       mut e,
       expression: value,
-      start: starts.get(1) or start,
+      start:      starts.get(1) or start,
     ) {
       Gave(found) => match assign(mut e, place, value: found) {
         Ok(_) => Gave(unit(e)),
@@ -1612,7 +1612,7 @@ fn contract_method(
             FunctionEntry { home: method_home } => {
               return run_function(
                 mut e,
-                home: method_home,
+                home:      method_home,
                 arguments: aligned(arguments, home: method_home),
                 values,
               )
@@ -1937,7 +1937,7 @@ fn made_type_read(e: Evaluation, generic: Expression, arguments: []Expression, f
       for made_field in made {
         read := core_record(
           e,
-          name: "Field",
+          name:   "Field",
           values: [
             core_text(e, text_: made_field.name),
             Value { type_: type_of_types(e), form: TypeValue(made_field.type_) },
@@ -1990,7 +1990,7 @@ fn fields_of_type(
       for field in fields {
         read := core_record(
           e,
-          name: "Field",
+          name:   "Field",
           values: [
             core_text(e, text_: names.get(field.id) or ""),
             Value { type_: type_of_types(e), form: TypeValue(field.type_) },
@@ -2000,9 +2000,9 @@ fn fields_of_type(
         keyed := with_key(read, key_field, key: key_value(e, key: field.id)!)
         mut values.push(
           with_key(
-            read: keyed,
+            read:      keyed,
             key_field: doc_field,
-            key: core_text(e, text_: docs.get(field.id) or ""),
+            key:       core_text(e, text_: docs.get(field.id) or ""),
           ),
         )
       }
@@ -2049,8 +2049,8 @@ fn kind_of_type(
     RecordType { .. } => core_member(e, sum: kind_type, member: "RecordKind", payload: fields),
     SumType { .. } => core_member(
       e,
-      sum: kind_type,
-      member: "SumKind",
+      sum:     kind_type,
+      member:  "SumKind",
       payload: members_of_type(e, value),
     ),
     _ => core_atom_of_kind(e, kind_type, name: "BuiltinKind"),
@@ -2087,7 +2087,7 @@ fn core_type_read(e: Evaluation, key, field: Id) -> Flow {
     "members" => core_list(e, element: "Type", values: []),
     "kind" => kind_of_type(
       e,
-      value: empty,
+      value:  empty,
       fields: core_list(e, element: "Field", values: []),
       origin: CoreType,
     ) except reason { return Stopped(reason) },
@@ -2213,9 +2213,9 @@ fn core_member(
     type_: inner,
     form: RecordValue {
       fields: zipped_fields(
-        module: key_module(index: e.index, key: named),
+        module:   key_module(index: e.index, key: named),
         declared: inner,
-        values: [payload],
+        values:   [payload],
       )!,
     },
   }
@@ -2489,7 +2489,7 @@ pub fn value_text(table: Modules, value: Value) -> String {
       + ")",
     RecordValue { fields } => "{"
       + join(
-        parts: [key_text(field.field, table)
+        parts:     [key_text(field.field, table)
           + "="
           + value_text(table, value: field.value) for field in fields],
         separator: ",",
@@ -2525,7 +2525,7 @@ fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
   }
   module := core_record_in(
     e,
-    name: "core:keys.ModulePath",
+    name:   "core:keys.ModulePath",
     values: [
       core_text(e, text_: key_module(index: e.index, key).package),
       Value { type_: list_type, form: ListValue(path) },
@@ -2538,7 +2538,7 @@ fn key_value(e: Evaluation, key: Id) -> Value ! Unevaluated {
   core_member_in(
     e,
     module: "keys",
-    sum: "Key",
+    sum:    "Key",
     member: "Defined",
     values: [module, Value { type_: id_type, form: IntegerValue(Int(key.id)) }],
   )
@@ -2568,7 +2568,7 @@ fn type_key_value(e: Evaluation, type_: Expression) -> Value ! Unevaluated {
       core_member_in(
         e,
         module: "keys",
-        sum: "Key",
+        sum:    "Key",
         member: "Made",
         values: [function, Value { type_: list_type, form: ListValue(values) }],
       )
@@ -2584,7 +2584,7 @@ fn argument_value(e: Evaluation, argument: Expression) -> Value ! Unevaluated {
       Small(number) => core_member_in(
         e,
         module: "keys",
-        sum: "Argument",
+        sum:    "Argument",
         member: "ValueArgument",
         values: [Value { type_: argument.type_ or argument, form: IntegerValue(number) }],
       ),
@@ -2593,7 +2593,7 @@ fn argument_value(e: Evaluation, argument: Expression) -> Value ! Unevaluated {
     _ => core_member_in(
       e,
       module: "keys",
-      sum: "Argument",
+      sum:    "Argument",
       member: "TypeArgument",
       values: [type_key_value(e, type_: argument)!],
     ),
@@ -2630,7 +2630,7 @@ fn core_member_in(
       type_: inner,
       form: RecordValue {
         fields: zipped_fields(
-          module: key_module(index: e.index, key: named),
+          module:   key_module(index: e.index, key: named),
           declared: inner,
           values,
         )!,

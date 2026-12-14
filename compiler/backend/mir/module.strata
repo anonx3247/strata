@@ -211,9 +211,9 @@ pub type Operation =
   /// Whether the exact result of an operation on two words (or two wide integers), signed or not, is outside the integers of that width and sign: a bit.
   | Overflows {
     pub operator: OverflowOperator,
-    pub signed: Bool,
-    pub left: ValueIndex,
-    pub right: ValueIndex,
+    pub signed:   Bool,
+    pub left:     ValueIndex,
+    pub right:    ValueIndex,
   }
   /// The double a word holds rounded to the float format `format` (16, 17 for bf16, 32), as the word of that value held as a double.
   | FloatRounded { pub value: ValueIndex, pub format: Int }
@@ -228,9 +228,9 @@ pub type Operation =
   /// Writes `value` (a word, or a wide integer in two words) at `address` plus `offset` units of `width`, where no value was held: a word of a block just allocated, or a place whose value was taken out.
   | Store {
     pub address: ValueIndex,
-    pub offset: usize,
-    pub value: ValueIndex,
-    pub width: MemoryWidth = Whole,
+    pub offset:  usize,
+    pub value:   ValueIndex,
+    pub width:   MemoryWidth = Whole,
   }
   /// Writes `value` (a word, a wide integer or an aggregate) at `address` plus `offset` words, and gives the value that was there, which the routine now holds. With an offset other than 0 the address is a block held once (the result of a `Unique`).
   | Replace { pub address: ValueIndex, pub offset: usize, pub value: ValueIndex }
@@ -284,12 +284,12 @@ pub type Terminator =
 pub type BasicBlock = { pub instructions: []Instruction, pub end: Terminator }
 
 pub type Routine = {
-  pub name: String,
+  pub name:       String,
   pub parameters: []ValueType,
-  pub result: ValueType,
+  pub result:     ValueType,
   /// How many values the function has: its parameters and what its instructions define.
   pub values: usize,
-  pub slots: usize,
+  pub slots:  usize,
   pub blocks: []BasicBlock,
   /// The kind of each value, by its index. A value past the list's end is `Plain`.
   pub value_kinds: []Kind,
@@ -319,10 +319,10 @@ pub type Routine = {
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.
 pub type ForeignFunction = {
-  pub name: String,
+  pub name:       String,
   pub parameters: []ValueType,
-  pub result: ValueType,
-  pub crossing: Crossing?,
+  pub result:     ValueType,
+  pub crossing:   Crossing?,
 }
 
 /// A C scalar type, as a foreign function's parameter or result has it.
@@ -387,11 +387,11 @@ law result_is_no_slot(crossing: Crossing)
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
 pub type Program = {
   pub functions: []Routine,
-  pub externs: []ForeignFunction,
-  pub texts: []String,
+  pub externs:   []ForeignFunction,
+  pub texts:     []String,
   /// The non-negative integers literals write that a word can't hold, each made once, before the program runs.
   pub integers: []Int,
-  pub entry: String,
+  pub entry:    String,
   /// The counted words of the aggregates of each counted kind, by the `release` the kind names: one holder of such an aggregate is one holder of each of those words.
   pub aggregate_parts: Dict[String, []CountedWord] = Dict {},
   /// The release routines of the kinds of `Owned` values (SPEC.md 10.7): such a value has one holder, is never given a second one, and is let go of once on every path.
@@ -626,7 +626,7 @@ fn instruction_fits(
     OnVectors { operator, operands } => vector_operation_fits(
       operator,
       operand_types: [type_of_value(function, defined, index: operand) for operand in operands],
-      gives: instruction.gives,
+      gives:         instruction.gives,
     ),
     Load { address, width, .. } => (is_integer_type(instruction.gives)
       || (is_aggregate(instruction.gives) || is_vector(instruction.gives)) && width == Whole)
@@ -819,7 +819,7 @@ pub fn signatures_of(_program: Program) -> Dict[String, Signature] {
   for function in _program.functions {
     if !signatures.contains(function.name) {
       mut signatures.insert(
-        key: function.name,
+        key:   function.name,
         value: Signature {
           parameters: function.parameters,
           result: function.result,
@@ -831,7 +831,7 @@ pub fn signatures_of(_program: Program) -> Dict[String, Signature] {
   for declared in _program.externs {
     if !signatures.contains(declared.name) {
       mut signatures.insert(
-        key: declared.name,
+        key:   declared.name,
         value: Signature {
           parameters: declared.parameters,
           result: declared.result,
@@ -891,7 +891,7 @@ fn fits_among(program: Program, signatures: Dict[String, Signature], function: R
       if is_aggregate(instruction.gives)
         && !aggregate_kind_known(
           parts: program.aggregate_parts,
-          kind: value_kind(routine: function, value: own),
+          kind:  value_kind(routine: function, value: own),
         ) {
         return false
       }
@@ -1379,7 +1379,7 @@ law routines_fit(program: Program where well_formed(it), routine: Routine)
 law routines_balance(program: Program where well_formed(it), routine: Routine)
   requires program.functions.contains(routine)
   holds counts_balance(
-    owning: owning_routines(program),
+    owning:  owning_routines(program),
     keeping: keeping_routines(program),
     routine,
   )

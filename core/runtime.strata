@@ -281,12 +281,12 @@ pub fn runtime_map_pages(
   readable_writable: s64 = 3
   private_anonymous: s64 = 4098
   address := mmap(
-    address: 0,
-    length: bytes,
+    address:    0,
+    length:     bytes,
     protection: readable_writable,
-    flags: private_anonymous,
+    flags:      private_anonymous,
     descriptor: -1,
-    offset: 0,
+    offset:     0,
   )
   if address == -1 {
     0

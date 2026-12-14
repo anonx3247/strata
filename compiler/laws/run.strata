@@ -65,7 +65,7 @@ pub fn value_of(run: Run, definition: Definition, binder, at: usize) -> Value {
 law narrowing_holds(run: Run, definition: Definition, binder, at: usize)
   requires narrowed(definition, binder, at) && evaluates(run, definition, node: at)
   holds has_type(
-    value: value_of(run, definition, binder, at),
+    value:    value_of(run, definition, binder, at),
     declared: narrowed_type(definition, binder, at),
   )
 

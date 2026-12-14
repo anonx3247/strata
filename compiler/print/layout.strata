@@ -19,12 +19,14 @@ pub type Document =
   | WhenBroken(String)
   // a line of its own that starts at the margin, whatever the nesting
   | AtMargin(String)
+  // where its line is broken, the text after it starts at one column on the neighbouring lines that have one; nothing on one line
+  | Column
 
 /// What has been written so far.
 type Progress = {
-  text: String,
+  text:   String,
   column: Int,
-  owed: Int?, // a line break is owed, with this indentation, written before the next words
+  owed:   Int?, // a line break is owed, with this indentation, written before the next words
 }
 
 /// The width of text until the next place a line may break.
@@ -37,14 +39,108 @@ pub fn render(document: Document, width, indentation: Int) -> String {
   start := Progress { text: "", column: 0, owed: None }
   written := render_part(
     document,
-    depth: 0,
-    flat: false,
+    depth:    0,
+    flat:     false,
     trailing: 0,
     width,
     indentation,
     progress: start,
   )
-  written.text
+  aligned(written.text)
+}
+
+/// What `Column` writes, until `aligned` turns it into spaces.
+let COLUMN_MARK: String = "\u{b}"
+
+/// The text with its columns aligned: in each run of lines of one indentation that hold column
+/// marks, the text before a line's k-th mark is padded to the widest such text in the run. A
+/// broken item's lines inside a run (indented deeper, or closing it with a bracket) are aligned
+/// among themselves and do not end the run.
+fn aligned(_text: String) -> String {
+  if !_text.contains(COLUMN_MARK) {
+    return _text
+  }
+  join(parts: aligned_lines(lines: _text.split("\n")), separator: "\n")
+}
+
+/// The lines with their columns aligned, as `aligned` says.
+fn aligned_lines(lines: []String) -> []String {
+  mut written: []String = []
+  mut index: usize = 0
+  while index < lines.len() {
+    if !lines[index].contains(COLUMN_MARK) {
+      mut written.push(lines[index])
+      index += 1
+      continue
+    }
+    depth := indentation_of(lines[index])
+    mut members := [index]
+    mut end := index + 1
+    mut inner: []String = []
+    mut pieces: [][]String = [[]]
+    while end < lines.len() {
+      line := lines[end]
+      if indentation_of(line) > depth || closes_item(line, depth) {
+        mut inner.push(line)
+      } else if line.contains(COLUMN_MARK) && indentation_of(line) == depth {
+        mut members.push(end)
+        mut pieces.push(inner)
+        inner = []
+      } else {
+        break
+      }
+      end += 1
+    }
+    mut pieces.push(inner)
+    mut widths: []Int = []
+    for row in members {
+      cells := lines[row].split(COLUMN_MARK)
+      for column in 0..cells.len() - 1 {
+        if column == widths.len() {
+          mut widths.push(0)
+        }
+        if text_width(cells[column]) > widths[column] {
+          widths[column] = text_width(cells[column])
+          ()
+        }
+      }
+    }
+    mut place: usize = 0
+    for row in members {
+      cells := lines[row].split(COLUMN_MARK)
+      mut line := ""
+      for column in 0..cells.len() {
+        line = if column + 1 < cells.len() {
+          line + cells[column] + spaces_of(widths[column] - text_width(cells[column]))
+        } else {
+          line + cells[column]
+        }
+      }
+      mut written.push(line)
+      written += aligned_lines(lines: pieces[place + 1])
+      place += 1
+    }
+    index = end
+  }
+  written
+}
+
+/// Whether a line at a run's indentation only closes the item above it: `]`, `)` or `}` first.
+fn closes_item(_line: String, depth: usize) -> Bool {
+  if indentation_of(_line) != depth || depth >= _line.byte_len() {
+    return false
+  }
+  first := _line.byte_at(depth)
+  first == 93 || first == 41 || first == 125
+}
+
+/// The spaces a line starts with.
+fn indentation_of(_line: String) -> usize {
+  mut count: usize = 0
+  while count < _line.byte_len() && _line.byte_at(count) == 32 {
+    count += 1
+  }
+  count
 }
 
 /// One part written after `progress`. `flat` says its group stays on one
@@ -91,7 +187,7 @@ fn render_part(
     },
     Nested(inner) => render_part(
       document: inner,
-      depth: depth + 1,
+      depth:    depth + 1,
       flat,
       trailing,
       width,
@@ -109,6 +205,11 @@ fn render_part(
       progress
     } else {
       write_words(progress, text)
+    },
+    Column => if flat {
+      progress
+    } else {
+      write_words(progress, text: COLUMN_MARK)
     },
     AtMargin(text) => {
       line := write_words(progress: Progress { text: progress.text, column: 0, owed: 0 }, text)
@@ -184,6 +285,7 @@ fn lead_of(document: Document, flat: Bool) -> Lead {
     Forced => Lead { width: 0, ended: true },
     Blank => Lead { width: 0, ended: true },
     WhenBroken(_) => Lead { width: 0, ended: false },
+    Column => Lead { width: 0, ended: true },
     AtMargin(_) => Lead { width: 0, ended: true },
   }
 }
@@ -210,6 +312,7 @@ pub fn flat_width(_document: Document) -> Int? {
     Forced => None,
     Blank => None,
     WhenBroken(_) => 0,
+    Column => 0,
     AtMargin(_) => None,
   }
 }

@@ -94,7 +94,8 @@ use stored.index.{
   head_key,
   name_of,
 }
-use stored.types.{unrefined, type_arguments}
+use stored.types.{unrefined, type_arguments, substituted}
+use stored.layout.type_definition_parameters
 use stored.index as lower_index
 use stored.numbers.{IntegerKind, integer_kind}
 use storage.interim_hashes.interim_stamp
@@ -165,28 +166,28 @@ use verification.smt.logic_sorts.{
 
 /// A function among a program's definitions: its module, the top-level definition that holds it, the function itself, and where it starts among the top's nodes.
 pub type Placed = {
-  pub module: ModulePath,
-  pub top: Definition,
+  pub module:   ModulePath,
+  pub top:      Definition,
   pub function: Definition,
-  pub start: usize,
+  pub start:    usize,
 }
 
 /// What a walk keeps: the program's index and keys, each function's place, the terms, the obligations stated so far, the hashes found, and the definitions whose interface a proof relied on.
 pub type Walk = {
-  pub logic: Logic,
+  pub logic:  Logic,
   pub places: Dict[String, Placed],
   /// Every top-level definition, by its key's text.
-  pub tops: Dict[String, Placed],
+  pub tops:   Dict[String, Placed],
   pub stated: []Stated,
   /// Each key's name path, by which hashes write keys (SPEC.md 4.1).
-  pub key_names: Dict[Id, []String],
+  pub key_names:        Dict[Id, []String],
   pub interface_hashes: Dict[String, String],
-  pub code_hashes: Dict[String, String],
+  pub code_hashes:      Dict[String, String],
   /// What the definition being walked read of others, each with its hash: `contract:KEY`, `body:KEY`, `type:KEY`, and `definition:KEY` for what the kernel read.
   pub depends: Dict[String, String],
   /// The code hash and the stamp of the definition walked last.
-  pub code: String,
-  pub stamp: String,
+  pub code:          String,
+  pub stamp:         String,
   pub non_recursive: Dict[String, Bool],
   /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
   pub items: Dict[Int, Int],
@@ -199,10 +200,10 @@ pub type Walk = {
   /// The rank of each function in its group's order, by key text: how many functions it reaches by calls that pass its measured parameters unchanged.
   pub group_ranks: Dict[String, Int],
   /// The self-calls of the definition being walked, settled once its body is walked.
-  pub self_calls: []SelfCall,
-  pub relied_on: []String,
+  pub self_calls:          []SelfCall,
+  pub relied_on:           []String,
   pub first_of_definition: Int,
-  pub made_unknowns: Int,
+  pub made_unknowns:       Int,
   /// What a read of an unknown gave, by the unknown's term and what was read of it (a field, its word): an unknown stands for one value, so a second read is the first.
   pub read_once: Dict[String, Int],
   /// The key of each atom read where its own type is known, by its term: an unknown of the atom's sort, which the member of a sum's datatype stands for where the sum is expected.
@@ -210,15 +211,15 @@ pub type Walk = {
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
-  pub impl_methods: Dict[String, []String],
+  pub impl_methods:        Dict[String, []String],
   pub impl_methods_listed: Bool,
-  pub gaps: Dict[Int, String],
-  pub soft: Dict[Int, String],
-  pub hashing: Bool,
+  pub gaps:                Dict[Int, String],
+  pub soft:                Dict[Int, String],
+  pub hashing:             Bool,
   /// The nodes of the `invariant` clauses left out of the walk: neither proven nor taken as facts. `fix` tries a loop's candidates so.
   pub skipped: Set[Int],
-  pub yes: Int,
-  pub no: Int,
+  pub yes:     Int,
+  pub no:      Int,
   /// The functions that may write a `Ref` (`ref_writers`), by key text.
   pub ref_writers: Set[String],
   /// How many writes that may reach a `Ref` the walk has passed: a snapshot is the same between two of them (SPEC.md 10.6).
@@ -234,39 +235,39 @@ type FrameOrigin =
 
 /// One definition being run on terms: the term of each binder's node, the terms before the call (for `old`), `it`, the condition of reaching this point, the facts so far, the values returned so far with the condition of each, and how deep in callees' bodies the frame is.
 type Frame = {
-  module: ModulePath,
-  name: String,
-  prefix: String,
-  env: Dict[Int, Int],
-  before: Dict[Int, Int],
-  subject: Int,
-  guard: Int,
-  facts: []Fact,
+  module:   ModulePath,
+  name:     String,
+  prefix:   String,
+  env:      Dict[Int, Int],
+  before:   Dict[Int, Int],
+  subject:  Int,
+  guard:    Int,
+  facts:    []Fact,
   returned: [](Int, Int),
-  emit: Bool,
-  origin: FrameOrigin,
-  stamp: String,
-  code: String,
-  own: Placed?,
-  depth: Int,
+  emit:     Bool,
+  origin:   FrameOrigin,
+  stamp:    String,
+  code:     String,
+  own:      Placed?,
+  depth:    Int,
 }
 
 /// The starts of a function's parts among its top's nodes: each parameter's type and node, the result type, each contract, the body.
 type Layout = {
   parameter_types: []usize,
-  parameters: []Int,
-  result: usize?,
-  contracts: []usize,
-  body: usize?,
+  parameters:      []Int,
+  result:          usize?,
+  contracts:       []usize,
+  body:            usize?,
 }
 
 /// The parts of a function, an extern or a law that the walk reads alike.
 type Signature = {
   type_parameters: []TypeParameter,
-  parameters: []Parameter,
-  result: Expression?,
-  contracts: []Clause,
-  body: Expression?,
+  parameters:      []Parameter,
+  result:          Expression?,
+  contracts:       []Clause,
+  body:            Expression?,
 }
 
 /// A walk over a program's packages, with no obligation yet. Without `hashing` every hash is zeros: for a run that keeps no verdict.
@@ -282,7 +283,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
       for top in item.module.definitions {
         place_functions(mut places, module: item.path, top, table: index.table)
         mut tops.insert(
-          key: key_text(top.id, table: index.table),
+          key:   key_text(top.id, table: index.table),
           value: Placed { module: item.path, top, function: top, start: 0 },
         )
       }
@@ -351,15 +352,15 @@ fn place_functions(
 ) {
   match top.form {
     Function { .. } => mut places.insert(
-      key: key_text(top.id, table),
+      key:   key_text(top.id, table),
       value: Placed { module, top, function: top, start: 0 },
     ),
     Extern { .. } => mut places.insert(
-      key: key_text(top.id, table),
+      key:   key_text(top.id, table),
       value: Placed { module, top, function: top, start: 0 },
     ),
     Law { .. } => mut places.insert(
-      key: key_text(top.id, table),
+      key:   key_text(top.id, table),
       value: Placed { module, top, function: top, start: 0 },
     ),
     Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
@@ -380,7 +381,7 @@ fn place_functions(
       mut bodies := 0
       for method in methods {
         mut places.insert(
-          key: key_text(method.id, table),
+          key:   key_text(method.id, table),
           value: Placed { module, top, function: method, start: next },
         )
         next += interface_size(method)
@@ -836,8 +837,8 @@ fn both(mut walk: Walk, left, right: Int) -> Int {
     return walk.no
   }
   apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.And,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.And,
     arguments: [left, right],
   ) except walk.no
 }
@@ -854,8 +855,8 @@ fn either(mut walk: Walk, left, right: Int) -> Int {
     return walk.yes
   }
   apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Or,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Or,
     arguments: [left, right],
   ) except walk.yes
 }
@@ -877,8 +878,8 @@ fn same_bits(mut walk: Walk, frame: Frame, value: Int, to_signed: Bool, node: us
   half := integer(terms: mut walk.logic.terms, value: 9223372036854775808)
   zero := integer(terms: mut walk.logic.terms, value: 0)
   kept := apply(
-    terms: mut walk.logic.terms,
-    operator: if to_signed {
+    terms:     mut walk.logic.terms,
+    operator:  if to_signed {
       smt_terms.Less
     } else {
       smt_terms.LessEqual
@@ -890,8 +891,8 @@ fn same_bits(mut walk: Walk, frame: Frame, value: Int, to_signed: Bool, node: us
     },
   ) except walk.no
   moved := apply(
-    terms: mut walk.logic.terms,
-    operator: if to_signed {
+    terms:     mut walk.logic.terms,
+    operator:  if to_signed {
       smt_terms.Subtract
     } else {
       smt_terms.Add
@@ -910,8 +911,8 @@ fn chosen(mut walk: Walk, frame: Frame, condition, then, otherwise: Int, node: u
     return otherwise
   }
   match apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.IfThenElse,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.IfThenElse,
     arguments: [condition, then, otherwise],
   ) {
     Ok(term) => term,
@@ -931,8 +932,8 @@ fn take_fact(mut walk: Walk, mut frame: Frame, origin: Origin, stamp: String, te
     term
   } else {
     apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.Implies,
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.Implies,
       arguments: [frame.guard, term],
     ) except walk.yes
   }
@@ -1053,7 +1054,7 @@ fn hashes_of(mut walk: Walk, module: ModulePath, top: Definition) -> (String, St
     (Some(interface), Some(code)) => (interface, code),
     _ => {
       found := entry_hashes(
-        own: Own {
+        own:        Own {
           path: module,
           module_id: top.id.module_id,
           table: walk.logic.index.table,
@@ -1078,7 +1079,7 @@ pub fn walk_with_hashes(packages: []Package) -> (Walk, []Hash) {
     for item in package.modules {
       for top in item.module.definitions {
         found := entry_hashes(
-          own: Own {
+          own:        Own {
             path: item.path,
             module_id: top.id.module_id,
             table: walk.logic.index.table,
@@ -1189,13 +1190,13 @@ fn range_claim(mut walk: Walk, kind: IntegerKind, value: Int) -> (Origin, Int, B
   low := integer(terms: mut walk.logic.terms, value: least)
   high := integer(terms: mut walk.logic.terms, value: most)
   above := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.LessEqual,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
     arguments: [low, value],
   ) except walk.yes
   below := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.LessEqual,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
     arguments: [value, high],
   ) except walk.yes
   (
@@ -1240,7 +1241,7 @@ fn type_claims(
           mut walk,
           mut frame,
           expression: predicate,
-          start: past(start, count: size(ExpressionNode(base))),
+          start:      past(start, count: size(ExpressionNode(base))),
         )
         frame.subject = kept
         mut restored := kept_facts
@@ -1344,6 +1345,38 @@ fn take_type_facts(mut walk: Walk, mut frame: Frame, type_: Expression, start: u
   }
 }
 
+/// The type a record, or a sum's member `named`, declares for a field, with the type arguments of `whole`, the type of the value built. Each read of the field takes what this type says (`type_claims` with no start), so each write is obliged to it.
+fn declared_field_type(walk: Walk, whole: Expression?, named, field: Id) -> Expression? {
+  arguments := match whole {
+    Some(type_) => type_arguments(unrefined(type_)),
+    None => [],
+  }
+  (owner, shape) := match entry_of(index: walk.logic.index, key: named) {
+    Some(lower_index.TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => (definition, value),
+      _ => return None,
+    },
+    Some(lower_index.MemberEntry { owner, inner, .. }) => (owner, inner),
+    _ => return None,
+  }
+  mut bindings: Dict[usize, Expression] = Dict {}
+  mut place: usize = 0
+  for parameter in type_definition_parameters(owner) {
+    match arguments.get(place) {
+      Some(argument) => mut bindings.insert(key: parameter, value: argument),
+      None => (),
+    }
+    place += 1
+  }
+  match unrefined(shape).form {
+    tree.RecordType { fields, .. } => match fields.find(declared -> declared.id == field) {
+      Some(declared) => substituted(bindings, type_: declared.type_),
+      None => None,
+    },
+    _ => None,
+  }
+}
+
 /// States what a type says of a value as obligations at a node.
 fn oblige_type(
   mut walk: Walk,
@@ -1430,8 +1463,8 @@ fn member_test(mut walk: Walk, value: Int, literal: Expression) -> Int? {
   datatype := datatype_at(walk, term: value)?
   constructor := atom_constructor(walk, datatype, key)?
   match apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.IsConstructor { datatype, constructor },
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.IsConstructor { datatype, constructor },
     arguments: [value],
   ) {
     Ok(tested) => tested,
@@ -1448,8 +1481,8 @@ fn as_member(mut walk: Walk, term: Int, sort: Sort) -> Int? {
   }
   constructor := atom_constructor(walk, datatype, key)?
   match apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Construct { datatype, constructor },
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Construct { datatype, constructor },
     arguments: [],
   ) {
     Ok(made_value) => made_value,
@@ -1493,8 +1526,8 @@ fn matches(mut walk: Walk, mut frame: Frame, pattern: Pattern, start: usize?, va
     LiteralPattern { value: value_ } => {
       literal := eval(mut walk, mut frame, expression: value_, start)
       match apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.Equal,
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Equal,
         arguments: [value, literal],
       ) {
         Ok(equal) => equal,
@@ -1527,8 +1560,8 @@ fn matches(mut walk: Walk, mut frame: Frame, pattern: Pattern, start: usize?, va
         )
       }
       is_made := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.IsConstructor { datatype, constructor },
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.IsConstructor { datatype, constructor },
         arguments: [value],
       ) except walk.yes
       rest := match inner.form {
@@ -1552,8 +1585,8 @@ fn matches(mut walk: Walk, mut frame: Frame, pattern: Pattern, start: usize?, va
         ),
         Wildcard => walk.yes,
         _ => match apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.FieldOf { datatype, constructor, field: "0" },
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.FieldOf { datatype, constructor, field: "0" },
           arguments: [value],
         ) {
           Ok(payload) => matches(mut walk, mut frame, pattern: inner, start, value: payload),
@@ -1623,8 +1656,8 @@ fn parts_match(
     RecordPattern { fields, .. } => {
       for part in fields {
         field := apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.FieldOf { datatype, constructor, field: f"{part.field.id}" },
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.FieldOf { datatype, constructor, field: f"{part.field.id}" },
           arguments: [value],
         ) except fresh(
           mut walk,
@@ -1642,8 +1675,8 @@ fn parts_match(
       mut place := 0
       for element in elements {
         field := apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.FieldOf { datatype, constructor, field: f"{place}" },
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.FieldOf { datatype, constructor, field: f"{place}" },
           arguments: [value],
         ) except fresh(
           mut walk,
@@ -1677,7 +1710,7 @@ fn joined(
     match otherwise.get(binder) {
       Some(other) => if other != value {
         mut result.insert(
-          key: binder,
+          key:   binder,
           value: chosen(mut walk, frame, condition, then: value, otherwise: other, node),
         )
       },
@@ -1830,8 +1863,8 @@ pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
     Some(signature) => match signature.body {
       Some(body) => scan_calls(
         mut walk,
-        node: ExpressionNode(body),
-        own: layout_of(placed).parameters,
+        node:      ExpressionNode(body),
+        own:       layout_of(placed).parameters,
         in_lambda: false,
         mut calls,
       ),
@@ -1859,8 +1892,8 @@ pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
             Function { body, .. } => match body {
               Some(written) => scan_calls(
                 mut walk,
-                node: ExpressionNode(written),
-                own: [],
+                node:      ExpressionNode(written),
+                own:       [],
                 in_lambda: true,
                 mut calls,
               ),
@@ -2181,13 +2214,13 @@ fn eval_call(
         }
         match applied(
           mut walk,
-          callee: "core.Integer.to_int",
+          callee:    "core.Integer.to_int",
           arguments: values,
-          result: IntegerSort,
+          result:    IntegerSort,
         ) {
           Some(term) => {
             mut walk.gaps.insert(
-              key: term,
+              key:   term,
               value: "the result of to_int, known by its contract alone",
             )
             return term
@@ -2231,8 +2264,8 @@ fn eval_call(
             if divides && values.len() == 2 {
               zero := integer(terms: mut walk.logic.terms, value: 0)
               nonzero := apply(
-                terms: mut walk.logic.terms,
-                operator: smt_terms.Distinct,
+                terms:     mut walk.logic.terms,
+                operator:  smt_terms.Distinct,
                 arguments: [values[1], zero],
               ) except walk.yes
               oblige(mut walk, frame, kind: DivisorNotZero, node, goal: nonzero, blocked: None)
@@ -2243,9 +2276,9 @@ fn eval_call(
                 mut walk,
                 frame,
                 reader: frame,
-                type_: declared,
-                start: None,
-                value: result,
+                type_:  declared,
+                start:  None,
+                value:  result,
                 node,
               ),
               None => (),
@@ -2272,9 +2305,9 @@ fn eval_call(
               mut walk,
               frame,
               reader: frame,
-              type_: declared,
-              start: None,
-              value: result,
+              type_:  declared,
+              start:  None,
+              value:  result,
               node,
             ),
             None => (),
@@ -2330,13 +2363,13 @@ fn eval_call(
         }
         match applied(
           mut walk,
-          callee: "core.runtime." + primitive,
+          callee:    "core.runtime." + primitive,
           arguments: values,
-          result: result_sort,
+          result:    result_sort,
         ) {
           Some(term) => {
             mut walk.gaps.insert(
-              key: term,
+              key:   term,
               value: f"the result of {primitive}, known by its contract alone",
             )
             match expression.type_ {
@@ -2384,7 +2417,7 @@ fn eval_call(
         length := made(
           mut walk,
           frame,
-          operator: smt_terms.SequenceLength,
+          operator:  smt_terms.SequenceLength,
           arguments: values,
           expression,
           node,
@@ -2404,13 +2437,13 @@ fn eval_call(
     match root_of_argument(arguments, place: 0) {
       Some(binder) => {
         unit := apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.SequenceUnit,
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.SequenceUnit,
           arguments: [values[1]],
         ) except walk.no
         match apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.SequenceConcat,
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.SequenceConcat,
           arguments: [values[0], unit],
         ) {
           Ok(longer) => {
@@ -2451,7 +2484,7 @@ fn eval_call(
         frame,
         kind: CalleeRequires { callee: name },
         node,
-        holds_: false,
+        holds_:  false,
         blocked: "the callee's contract was not found",
       ),
       _ => (),
@@ -2476,7 +2509,7 @@ fn eval_call(
       frame,
       kind: CalleeRequires { callee: name },
       node,
-      holds_: false,
+      holds_:  false,
       blocked: "the callee's contract was not found",
     )
     return unread(mut walk, frame, expression, node, role: call_role)
@@ -2534,9 +2567,9 @@ fn eval_call(
             mut walk,
             frame,
             reader: callee,
-            type_: parameter.type_,
-            start: layout.parameter_types[place],
-            value: term,
+            type_:  parameter.type_,
+            start:  layout.parameter_types[place],
+            value:  term,
             node,
           )
           if !stated_whole {
@@ -2545,7 +2578,7 @@ fn eval_call(
               frame,
               kind: RefinementGiven { refined: "of an argument" },
               node,
-              holds_: false,
+              holds_:  false,
               blocked: "the encoder does not read this refinement",
             )
           }
@@ -2556,7 +2589,7 @@ fn eval_call(
             frame,
             kind: RefinementGiven { refined: "of an argument" },
             node,
-            holds_: false,
+            holds_:  false,
             blocked: "the encoder does not read this argument",
           )
         },
@@ -2570,14 +2603,14 @@ fn eval_call(
       Requires { condition } => if place < layout.contracts.len() {
         goal := eval(
           mut walk,
-          frame: mut callee,
+          frame:      mut callee,
           expression: condition,
-          start: layout.contracts[place],
+          start:      layout.contracts[place],
         )
         oblige(
           mut walk,
           frame: Frame { ...frame, facts: frame.facts + callee.facts },
-          kind: if sequence_read {
+          kind:  if sequence_read {
             IndexInRange
           } else {
             CalleeRequires { callee: name }
@@ -2595,7 +2628,7 @@ fn eval_call(
     item := made(
       mut walk,
       frame,
-      operator: smt_terms.SequenceAt,
+      operator:  smt_terms.SequenceAt,
       arguments: values,
       expression,
       node,
@@ -2674,8 +2707,8 @@ fn eval_call(
         module: placed.module,
         name,
         origin: BodyFrame { callee: name },
-        stamp: code,
-        at: node,
+        stamp:  code,
+        at:     node,
       )
       inside.env = callee.env
       inside.before = callee.env
@@ -2775,9 +2808,9 @@ fn eval_call(
       Ensures { condition } => if place < layout.contracts.len() {
         promised := eval(
           mut walk,
-          frame: mut callee,
+          frame:      mut callee,
           expression: condition,
-          start: layout.contracts[place],
+          start:      layout.contracts[place],
         )
         if sort_at(walk, term: promised) == BooleanSort {
           mut callee.facts.push(
@@ -2847,7 +2880,7 @@ fn applied(mut walk: Walk, callee: String, arguments: []Int, result: Sort) -> In
       return None
     },
     None => match smt_terms.declare_function(
-      terms: mut walk.logic.terms,
+      terms:       mut walk.logic.terms,
       declaration: smt_terms.FunctionDeclaration { name: function, parameters: sorts, result },
     ) {
       Ok(_) => (),
@@ -2871,8 +2904,8 @@ fn guarded(mut walk: Walk, frame: Frame, term: Int) -> Int {
     term
   } else {
     apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.Implies,
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.Implies,
       arguments: [frame.guard, term],
     ) except walk.yes
   }
@@ -2979,8 +3012,8 @@ fn written_part(
           mut parts.push(given)
         } else {
           read := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.FieldOf {
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.FieldOf {
               datatype,
               constructor: constructor.name,
               field: part.name,
@@ -2991,8 +3024,8 @@ fn written_part(
         }
       }
       rebuilt := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.Construct { datatype, constructor: constructor.name },
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Construct { datatype, constructor: constructor.name },
         arguments: parts,
       ) except { return false }
       written_part(mut walk, mut frame, place: record, value: rebuilt, node, role)
@@ -3016,8 +3049,8 @@ fn current_of(mut walk: Walk, frame: Frame, place: Expression) -> Int? {
       name := f"{field.id}"
       _ := constructor.fields.find(part -> part.name == name)?
       apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.FieldOf { datatype, constructor: constructor.name, field: name },
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.FieldOf { datatype, constructor: constructor.name, field: name },
         arguments: [whole],
       ) except None
     },
@@ -3043,26 +3076,26 @@ fn state_decrease(
         Some(measure) => if place < layout.contracts.len().to_int() && measures.len() == 1 {
           after := eval(
             mut walk,
-            frame: mut reader,
+            frame:      mut reader,
             expression: measure,
-            start: layout.contracts[place],
+            start:      layout.contracts[place],
           )
           mut start := Frame { ...frame, env: frame.before, emit: false }
           start_value := eval(
             mut walk,
-            frame: mut start,
+            frame:      mut start,
             expression: measure,
-            start: layout.contracts[place],
+            start:      layout.contracts[place],
           )
           zero := integer(terms: mut walk.logic.terms, value: 0)
           down := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.Less,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Less,
             arguments: [after, start_value],
           ) except walk.no
           bounded := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.LessEqual,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.LessEqual,
             arguments: [zero, start_value],
           ) except walk.no
           measured := both(mut walk, left: down, right: bounded)
@@ -3074,7 +3107,7 @@ fn state_decrease(
             frame,
             kind: Terminates,
             node,
-            holds_: false,
+            holds_:  false,
             blocked: "a `decreases` of several measures",
           )
           return
@@ -3123,7 +3156,7 @@ fn state_decrease(
         _ => walk.no,
       }
       mut walk.soft.insert(
-        key: at,
+        key:   at,
         value: "the measure tried (the sizes of the parameters with parts, then the first integer parameter) does not go down: write a `decreases`",
       )
       oblige(mut walk, frame, kind: Terminates, node, goal, blocked: None)
@@ -3133,7 +3166,7 @@ fn state_decrease(
       frame,
       kind: Terminates,
       node,
-      holds_: false,
+      holds_:  false,
       blocked: "no measure was found: write a `decreases`",
     ),
   }
@@ -3576,7 +3609,7 @@ fn same_size_callees(mut walk: Walk, key: String) -> []String {
         mut calls: [](String, []Argument) = []
         match signature.body {
           Some(body) => static_calls(
-            node: ExpressionNode(body),
+            node:  ExpressionNode(body),
             found: mut calls,
             table: walk.logic.index.table,
           ),
@@ -3660,13 +3693,13 @@ fn group_rank(mut walk: Walk, key: String) -> Int where it >= 0 {
 fn integer_decrease(mut walk: Walk, after, start: Int, lower: Bool) -> Int {
   zero := integer(terms: mut walk.logic.terms, value: 0)
   down := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Less,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Less,
     arguments: [after, start],
   ) except walk.no
   bounded := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.LessEqual,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
     arguments: [zero, start],
   ) except walk.no
   measured := both(mut walk, left: down, right: bounded)
@@ -3674,13 +3707,13 @@ fn integer_decrease(mut walk: Walk, after, start: Int, lower: Bool) -> Int {
     return measured
   }
   same := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Equal,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Equal,
     arguments: [after, start],
   ) except walk.no
   apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Or,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Or,
     arguments: [measured, same],
   ) except walk.no
 }
@@ -3702,7 +3735,7 @@ fn state_group_decrease(
       frame,
       kind: Terminates,
       node,
-      holds_: false,
+      holds_:  false,
       blocked: "the function's signature was not found",
     )
     return
@@ -3724,8 +3757,8 @@ fn state_group_decrease(
           integer_measure_value(mut walk, frame: mut reader, layout, measure),
           integer_measure_value(
             mut walk,
-            frame: mut start,
-            layout: own_layout,
+            frame:   mut start,
+            layout:  own_layout,
             measure: own_measure,
           ),
         ) {
@@ -3744,7 +3777,7 @@ fn state_group_decrease(
       frame,
       kind: Terminates,
       node,
-      holds_: false,
+      holds_:  false,
       blocked: f"`{callee_name}` calls back here: the functions of a group measure alike, each by one integer (a `decreases`, or its first integer parameter) or each by its parameters' sizes",
     )
     return
@@ -3763,7 +3796,7 @@ fn state_group_decrease(
     (Some(start_sizes), Some(call_sizes)) => size_change(
       walk,
       wholes: start_sizes,
-      given: call_sizes,
+      given:  call_sizes,
     ),
     _ => NotSmaller,
   }
@@ -3773,7 +3806,7 @@ fn state_group_decrease(
       frame,
       kind: Terminates,
       node,
-      holds_: true,
+      holds_:  true,
       blocked: None,
     ),
     Unchanged => oblige_constant(
@@ -3781,7 +3814,7 @@ fn state_group_decrease(
       frame,
       kind: Terminates,
       node,
-      holds_: lower,
+      holds_:  lower,
       blocked: if lower {
         None
       } else {
@@ -3793,7 +3826,7 @@ fn state_group_decrease(
       frame,
       kind: Terminates,
       node,
-      holds_: false,
+      holds_:  false,
       blocked: f"`{callee_name}` calls back here: the sizes of the parameters with parts do not go down",
     ),
   }
@@ -3842,7 +3875,7 @@ fn state_group_self_decrease(
     (Some(start_sizes), Some(call_sizes)) => size_change(
       walk,
       wholes: start_sizes,
-      given: call_sizes,
+      given:  call_sizes,
     ),
     _ => NotSmaller,
   }
@@ -3852,7 +3885,7 @@ fn state_group_self_decrease(
       frame,
       kind: Terminates,
       node,
-      holds_: true,
+      holds_:  true,
       blocked: None,
     ),
     Unchanged => state_decrease(mut walk, frame, own, signature, layout, callee, node),
@@ -3861,7 +3894,7 @@ fn state_group_self_decrease(
       frame,
       kind: Terminates,
       node,
-      holds_: false,
+      holds_:  false,
       blocked: "the sizes of the parameters with parts do not go down, in a function of a group of mutually recursive functions",
     ),
   }
@@ -3894,8 +3927,8 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         code := integer(terms: mut walk.logic.terms, value: Int(byte))
         mut units.push(
           apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.SequenceUnit,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.SequenceUnit,
             arguments: [code],
           ) except walk.no,
         )
@@ -3908,7 +3941,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         made(
           mut walk,
           frame,
-          operator: smt_terms.SequenceConcat,
+          operator:  smt_terms.SequenceConcat,
           arguments: units,
           expression,
           node,
@@ -3925,7 +3958,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         frame,
         kind: InvariantAfterPass,
         node,
-        holds_: false,
+        holds_:  false,
         blocked: "a pass that ends by `continue`",
       )
       frame.guard = walk.no
@@ -3965,7 +3998,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
           return made(
             mut walk,
             frame,
-            operator: smt_terms.Construct { datatype, constructor: f"{key.id}" },
+            operator:  smt_terms.Construct { datatype, constructor: f"{key.id}" },
             arguments: [],
             expression,
             node,
@@ -4050,7 +4083,20 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
           mut next := start
           mut found: []Int = []
           for field in fields {
-            mut found.push(eval(mut walk, mut frame, expression: field.value, start: next))
+            given := eval(mut walk, mut frame, expression: field.value, start: next)
+            match declared_field_type(walk, whole: expression.type_, named, field: field.field) {
+              Some(declared) => oblige_type(
+                mut walk,
+                frame,
+                reader: frame,
+                type_:  declared,
+                start:  None,
+                value:  given,
+                node,
+              ),
+              None => (),
+            }
+            mut found.push(given)
             next = past(next, count: size(ExpressionNode(field.value)))
           }
           found
@@ -4071,7 +4117,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       made(
         mut walk,
         frame,
-        operator: smt_terms.Construct { datatype, constructor },
+        operator:  smt_terms.Construct { datatype, constructor },
         arguments: parts,
         expression,
         node,
@@ -4092,7 +4138,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
           DatatypeSort { name: datatype } => made(
             mut walk,
             frame,
-            operator: smt_terms.Construct { datatype, constructor: whole_constructor() },
+            operator:  smt_terms.Construct { datatype, constructor: whole_constructor() },
             arguments: parts,
             expression,
             node,
@@ -4110,7 +4156,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
             made(
               mut walk,
               frame,
-              operator: smt_terms.FieldOf {
+              operator:  smt_terms.FieldOf {
                 datatype,
                 constructor: whole_constructor(),
                 field: f"{field.id}",
@@ -4144,7 +4190,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
           read := made(
             mut walk,
             frame,
-            operator: smt_terms.FieldOf {
+            operator:  smt_terms.FieldOf {
               datatype,
               constructor: whole_constructor(),
               field: f"{index}",
@@ -4175,8 +4221,8 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         value := eval(mut walk, mut frame, expression: element, start: next)
         mut units.push(
           apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.SequenceUnit,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.SequenceUnit,
             arguments: [value],
           ) except walk.no,
         )
@@ -4188,7 +4234,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         made(
           mut walk,
           frame,
-          operator: smt_terms.SequenceConcat,
+          operator:  smt_terms.SequenceConcat,
           arguments: units,
           expression,
           node,
@@ -4250,7 +4296,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         mut walk,
         frame,
         condition: tested,
-        then: then_env,
+        then:      then_env,
         otherwise: frame.env,
         node,
       )
@@ -4330,7 +4376,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
             mut walk,
             frame,
             condition: conditions[index],
-            then: arm_value,
+            then:      arm_value,
             otherwise: later_value,
             node,
           )
@@ -4338,7 +4384,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
             mut walk,
             frame,
             condition: conditions[index],
-            then: envs[index],
+            then:      envs[index],
             otherwise: merged,
             node,
           )
@@ -4354,7 +4400,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
             mut walk,
             frame,
             condition: conditions[index],
-            then: envs[index],
+            then:      envs[index],
             otherwise: merged,
             node,
           )
@@ -4390,7 +4436,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         mut walk,
         mut frame,
         expression: right,
-        start: past(start, count: size(ExpressionNode(left))),
+        start:      past(start, count: size(ExpressionNode(left))),
       )
       frame.guard = outer
       both(mut walk, left: first, right: second)
@@ -4404,7 +4450,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         mut walk,
         mut frame,
         expression: right,
-        start: past(start, count: size(ExpressionNode(left))),
+        start:      past(start, count: size(ExpressionNode(left))),
       )
       frame.guard = outer
       either(mut walk, left: first, right: second)
@@ -4417,7 +4463,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         mut walk,
         mut frame,
         expression: right,
-        start: past(start, count: size(ExpressionNode(left))),
+        start:      past(start, count: size(ExpressionNode(left))),
       )
       frame.guard = outer
       denied := negation(mut walk, term: first)
@@ -4429,7 +4475,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         mut walk,
         mut frame,
         expression: right,
-        start: past(start, count: size(ExpressionNode(left))),
+        start:      past(start, count: size(ExpressionNode(left))),
       )
       made(mut walk, frame, operator: smt_terms.Iff, arguments: [first, second], expression, node)
     },
@@ -4474,13 +4520,13 @@ fn list_field_set(
   } else {
     take_list_equal(mut walk, mut frame, left: set, right: value)
     length_after := apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.SequenceLength,
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.SequenceLength,
       arguments: [after],
     ) except walk.yes
     length_before := apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.SequenceLength,
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.SequenceLength,
       arguments: [before],
     ) except walk.yes
     take_list_equal(mut walk, mut frame, left: length_after, right: length_before)
@@ -4491,9 +4537,9 @@ fn list_field_set(
 fn list_buffer(mut walk: Walk, mut frame: Frame, record: Expression, whole: Int) -> Int {
   buffer := applied(
     mut walk,
-    callee: "core.collections.List.buffer",
+    callee:    "core.collections.List.buffer",
     arguments: [whole],
-    result: IntegerSort,
+    result:    IntegerSort,
   ) or { return walk.yes }
   mut walk.gaps.insert(key: buffer, value: "the buffer of a list, known by the list's type alone")
   model := list_model(mut walk, list: whole, buffer)
@@ -4502,8 +4548,8 @@ fn list_buffer(mut walk: Walk, mut frame: Frame, record: Expression, whole: Int)
     mut walk,
     mut frame,
     origin: EncodingAxiom { axiom: "a list's length and buffer" },
-    stamp: code,
-    term: model,
+    stamp:  code,
+    term:   model,
   )
   buffer
 }
@@ -4511,36 +4557,36 @@ fn list_buffer(mut walk: Walk, mut frame: Frame, record: Expression, whole: Int)
 /// What core's lists keep of every list (SPEC.md 12.6): its length is below the memory bound, its buffer's word is 0 or an address below it, and a list of items has a buffer.
 fn list_model(mut walk: Walk, list, buffer: Int) -> Int {
   length := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.SequenceLength,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
     arguments: [list],
   ) except { return walk.yes }
   bound := integer(terms: mut walk.logic.terms, value: 281474976710656)
   zero := integer(terms: mut walk.logic.terms, value: 0)
   below := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Less,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Less,
     arguments: [length, bound],
   ) except walk.yes
   empty := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Equal,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Equal,
     arguments: [length, zero],
   ) except walk.no
   held := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Distinct,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Distinct,
     arguments: [buffer, zero],
   ) except walk.no
   either_ := either(mut walk, left: empty, right: held)
   low := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.LessEqual,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
     arguments: [zero, buffer],
   ) except walk.yes
   high := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Less,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Less,
     arguments: [buffer, bound],
   ) except walk.yes
   placed := both(mut walk, left: low, right: high)
@@ -4551,8 +4597,8 @@ fn list_model(mut walk: Walk, list, buffer: Int) -> Int {
 /// The fact `left == right`, of a list's fields.
 fn take_list_equal(mut walk: Walk, mut frame: Frame, left, right: Int) {
   equal := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Equal,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Equal,
     arguments: [left, right],
   ) except walk.yes
   code := frame.code
@@ -4560,8 +4606,8 @@ fn take_list_equal(mut walk: Walk, mut frame: Frame, left, right: Int) {
     mut walk,
     mut frame,
     origin: EncodingAxiom { axiom: "a list's fields" },
-    stamp: code,
-    term: equal,
+    stamp:  code,
+    term:   equal,
   )
 }
 
@@ -4601,15 +4647,15 @@ fn list_made(
     read := list_field(
       mut walk,
       mut frame,
-      record: expression,
-      field: written.field,
-      whole: made_list,
+      record:     expression,
+      field:      written.field,
+      whole:      made_list,
       expression: written.value,
       node,
     )
     equal := apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.Equal,
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.Equal,
       arguments: [read, part],
     ) except walk.yes
     code := frame.code
@@ -4617,8 +4663,8 @@ fn list_made(
       mut walk,
       mut frame,
       origin: EncodingAxiom { axiom: "a list's fields" },
-      stamp: code,
-      term: equal,
+      stamp:  code,
+      term:   equal,
     )
   }
   made_list
@@ -4646,7 +4692,7 @@ fn list_field(
     return made(
       mut walk,
       frame,
-      operator: smt_terms.SequenceLength,
+      operator:  smt_terms.SequenceLength,
       arguments: [whole],
       expression,
       node,
@@ -4739,8 +4785,8 @@ fn shared_field(
   mut value := -1
   for constructor in declaration.constructors {
     read := apply(
-      terms: mut walk.logic.terms,
-      operator: smt_terms.FieldOf { datatype, constructor: constructor.name, field },
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.FieldOf { datatype, constructor: constructor.name, field },
       arguments: [whole],
     ) except {
       return unread(mut walk, frame, expression, node, role: "field: a field some member lacks")
@@ -4749,8 +4795,8 @@ fn shared_field(
       value = read
     } else {
       is_made := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.IsConstructor { datatype, constructor: constructor.name },
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.IsConstructor { datatype, constructor: constructor.name },
         arguments: [whole],
       ) except {
         return unread(
@@ -4790,7 +4836,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
         mut walk,
         mut frame,
         expression: value,
-        start: past(start, count: size(PatternNode(pattern))),
+        start:      past(start, count: size(PatternNode(pattern))),
       )
       given := frame
       _ := matches(mut walk, mut frame, pattern, start, value: term)
@@ -4799,11 +4845,11 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
           if value.type_ != Some(declared) {
             oblige_type(
               mut walk,
-              frame: given,
+              frame:  given,
               reader: given,
-              type_: declared,
-              start: None,
-              value: term,
+              type_:  declared,
+              start:  None,
+              value:  term,
               node,
             )
           }
@@ -4817,8 +4863,23 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
         mut walk,
         mut frame,
         expression: value,
-        start: past(start, count: size(ExpressionNode(place))),
+        start:      past(start, count: size(ExpressionNode(place))),
       )
+      match place.form {
+        FieldAccess { .. } => match place.type_ {
+          Some(declared) => oblige_type(
+            mut walk,
+            frame,
+            reader: frame,
+            type_:  declared,
+            start:  None,
+            value:  term,
+            node,
+          ),
+          None => (),
+        },
+        _ => (),
+      }
       match place.form {
         Local { binder } => mut frame.env.insert(key: binder.to_int(), value: term),
         _ => match root_local(place) {
@@ -4827,7 +4888,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
               sort := sort_at(walk, term: current)
               after := fresh(mut walk, frame, node, role: "assigned", sort)
               mut walk.gaps.insert(
-                key: after,
+                key:   after,
                 value: "a value changed in part, known by the parts written",
               )
               match place.form {
@@ -4839,7 +4900,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
                     record,
                     field,
                     assigned: value,
-                    before: current,
+                    before:   current,
                     after,
                     value: term,
                     node,
@@ -4890,7 +4951,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
         head: start,
         node,
         iterated: -1,
-        element: None,
+        element:  None,
       )
     },
     For { pattern, iterable, invariants, decreases_: measures, body, .. } => {
@@ -4898,7 +4959,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
         mut walk,
         mut frame,
         expression: iterable,
-        start: past(start, count: size(PatternNode(pattern))),
+        start:      past(start, count: size(PatternNode(pattern))),
       )
       after_head := past(start, count: size(PatternNode(pattern)) + size(ExpressionNode(iterable)))
       element := match iterable.type_ {
@@ -5060,13 +5121,13 @@ fn run_loop(
           after := eval(mut walk, mut frame, expression: measure, start: measure_start)
           zero := integer(terms: mut walk.logic.terms, value: 0)
           down := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.Less,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Less,
             arguments: [after, start_value],
           ) except walk.no
           bounded := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.LessEqual,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.LessEqual,
             arguments: [zero, start_value],
           ) except walk.no
           measured := both(mut walk, left: down, right: bounded)
@@ -5075,7 +5136,7 @@ fn run_loop(
             frame,
             kind: Terminates,
             node,
-            goal: measured,
+            goal:    measured,
             blocked: if measures.len() == 1 {
               None
             } else {
@@ -5100,18 +5161,18 @@ fn run_loop(
           Some(found) => {
             zero := integer(terms: mut walk.logic.terms, value: 0)
             down := apply(
-              terms: mut walk.logic.terms,
-              operator: smt_terms.Less,
+              terms:     mut walk.logic.terms,
+              operator:  smt_terms.Less,
               arguments: [found.1, found.0],
             ) except walk.no
             bounded := apply(
-              terms: mut walk.logic.terms,
-              operator: smt_terms.LessEqual,
+              terms:     mut walk.logic.terms,
+              operator:  smt_terms.LessEqual,
               arguments: [zero, found.0],
             ) except walk.no
             measured := both(mut walk, left: down, right: bounded)
             mut walk.soft.insert(
-              key: walk.stated.len().to_int(),
+              key:   walk.stated.len().to_int(),
               value: "the measure tried (from the loop's condition) does not go down: write a `decreases`",
             )
             oblige(mut walk, frame, kind: Terminates, node, goal: measured, blocked: None)
@@ -5121,7 +5182,7 @@ fn run_loop(
             frame,
             kind: Terminates,
             node,
-            holds_: false,
+            holds_:  false,
             blocked: "a `while` with no `decreases`, and no measure found in its condition",
           ),
         }
@@ -5186,28 +5247,28 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
       place := fresh(mut walk, frame, node, role: "item place", sort: IntegerSort)
       zero := integer(terms: mut walk.logic.terms, value: 0)
       length := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.SequenceLength,
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.SequenceLength,
         arguments: [iterated],
       ) except zero
       low := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.LessEqual,
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
         arguments: [zero, place],
       ) except walk.yes
       high := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.Less,
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Less,
         arguments: [place, length],
       ) except walk.yes
       at_place := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.SequenceAt,
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.SequenceAt,
         arguments: [iterated, place],
       ) except item
       same := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.Equal,
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Equal,
         arguments: [item, at_place],
       ) except walk.yes
       take_fact(mut walk, mut frame, origin, stamp: code, term: low)
@@ -5227,8 +5288,8 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
         return
       }
       first := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.FieldOf {
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.FieldOf {
           datatype,
           constructor: whole.name,
           field: whole.fields[0].name,
@@ -5236,8 +5297,8 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
         arguments: [iterated],
       ) except item
       second := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.FieldOf {
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.FieldOf {
           datatype,
           constructor: whole.name,
           field: whole.fields[1].name,
@@ -5245,13 +5306,13 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
         arguments: [iterated],
       ) except item
       low := apply(
-        terms: mut walk.logic.terms,
-        operator: smt_terms.LessEqual,
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
         arguments: [first, item],
       ) except walk.yes
       high := apply(
-        terms: mut walk.logic.terms,
-        operator: if inclusive {
+        terms:     mut walk.logic.terms,
+        operator:  if inclusive {
           smt_terms.LessEqual
         } else {
           smt_terms.Less
@@ -5287,44 +5348,44 @@ fn measure_of(mut walk: Walk, condition: Int) -> Int? {
       if operator == smt_terms.Less {
         Some(
           apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.Subtract,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Subtract,
             arguments: [arguments[1], arguments[0]],
           ) except { return None },
         )
       } else if operator == smt_terms.Greater {
         Some(
           apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.Subtract,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Subtract,
             arguments: [arguments[0], arguments[1]],
           ) except { return None },
         )
       } else if operator == smt_terms.LessEqual {
         gap := apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.Subtract,
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.Subtract,
           arguments: [arguments[1], arguments[0]],
         ) except { return None }
         one := integer(terms: mut walk.logic.terms, value: 1)
         Some(
           apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.Add,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Add,
             arguments: [gap, one],
           ) except { return None },
         )
       } else if operator == smt_terms.GreaterEqual {
         gap := apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.Subtract,
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.Subtract,
           arguments: [arguments[0], arguments[1]],
         ) except { return None }
         one := integer(terms: mut walk.logic.terms, value: 1)
         Some(
           apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.Add,
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Add,
             arguments: [gap, one],
           ) except { return None },
         )
@@ -5400,9 +5461,9 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
         mut reader := Frame { ...frame, emit: false }
         goal := eval(
           mut walk,
-          frame: mut reader,
+          frame:      mut reader,
           expression: condition,
-          start: layout.contracts[place],
+          start:      layout.contracts[place],
         )
         oblige(mut walk, frame, kind: EnsuresAtReturn, node, goal, blocked: None)
       },
@@ -5484,7 +5545,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
         mut seen,
       ) {
         mut walk.gaps.insert(
-          key: value,
+          key:   value,
           value: "a parameter with refined or sized parts, known only where the code reads them",
         )
       }
@@ -5534,17 +5595,17 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
         mut reader := Frame { ...frame, emit: false }
         required := eval(
           mut walk,
-          frame: mut reader,
+          frame:      mut reader,
           expression: condition,
-          start: layout.contracts[place],
+          start:      layout.contracts[place],
         )
         frame.facts = reader.facts
         take_fact(
           mut walk,
           mut frame,
           origin: OwnCode { node: node_at(expression: condition, start: layout.contracts[place]) },
-          stamp: code,
-          term: required,
+          stamp:  code,
+          term:   required,
         )
         constrained = true
       },
@@ -5556,9 +5617,9 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
     oblige_constant(
       mut walk,
       frame,
-      kind: RequiresCanBeMet,
-      node: last_node(layout.body, count: 1),
-      holds_: false,
+      kind:    RequiresCanBeMet,
+      node:    last_node(layout.body, count: 1),
+      holds_:  false,
       blocked: None,
     )
   }
@@ -5568,9 +5629,9 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
     Some(reason) => oblige_constant(
       mut walk,
       frame,
-      kind: Terminates,
-      node: node_at(expression: body, start: layout.body),
-      holds_: false,
+      kind:    Terminates,
+      node:    node_at(expression: body, start: layout.body),
+      holds_:  false,
       blocked: reason,
     ),
     None => (),
@@ -5581,9 +5642,9 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
       oblige(
         mut walk,
         frame,
-        kind: LawHolds,
-        node: body_node,
-        goal: value,
+        kind:    LawHolds,
+        node:    body_node,
+        goal:    value,
         blocked: if proof is Some(_) && !proof_is_auto(proof) {
           kernel_reason()
         } else {
@@ -5754,31 +5815,31 @@ fn index_by_law(mut walk: Walk, mut frame: Frame, value: Int) -> Int? {
   }
   index := applied(
     mut walk,
-    callee: "core.Integer.as_index",
+    callee:    "core.Integer.as_index",
     arguments: [value],
-    result: IntegerSort,
+    result:    IntegerSort,
   )?
   zero := integer(terms: mut walk.logic.terms, value: 0)
   largest := integer(terms: mut walk.logic.terms, value: 9223372036854775807)
   above := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.LessEqual,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
     arguments: [zero, whole],
   ) except { return None }
   below := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.LessEqual,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
     arguments: [whole, largest],
   ) except { return None }
   same := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Equal,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Equal,
     arguments: [index, whole],
   ) except { return None }
   inside := both(mut walk, left: above, right: below)
   kept := apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Implies,
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Implies,
     arguments: [inside, same],
   ) except { return None }
   stamp := frame.stamp
@@ -5791,7 +5852,7 @@ fn index_by_law(mut walk: Walk, mut frame: Frame, value: Int) -> Int? {
   )
   (range_origin, range_term, _) := range_claim(
     mut walk,
-    kind: IntegerKind { width: 64, signed: 0 },
+    kind:  IntegerKind { width: 64, signed: 0 },
     value: index,
   )
   take_fact(mut walk, mut frame, origin: range_origin, stamp, term: range_term)
@@ -5834,8 +5895,8 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
             after := fresh(
               mut walk,
               frame: typed,
-              node: binder_node(layout.parameters[at]),
-              role: "any value afterwards",
+              node:  binder_node(layout.parameters[at]),
+              role:  "any value afterwards",
               sort,
             )
             take_type_facts(mut walk, frame: mut alone, type_: declared, start: None, value: after)
@@ -5850,8 +5911,8 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
             result := fresh(
               mut walk,
               frame: typed,
-              node: last_node(layout.result, count: 1),
-              role: "any result",
+              node:  last_node(layout.result, count: 1),
+              role:  "any result",
               sort,
             )
             take_type_facts(mut walk, frame: mut alone, type_: declared, start: None, value: result)
@@ -5861,15 +5922,15 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
         }
         goal := eval(
           mut walk,
-          frame: mut alone,
+          frame:      mut alone,
           expression: condition,
-          start: layout.contracts[place],
+          start:      layout.contracts[place],
         )
         oblige(
           mut walk,
           frame: Frame { ...alone, emit: true },
-          kind: EnsuresSaysSomething,
-          node: node_at(expression: condition, start: layout.contracts[place]),
+          kind:  EnsuresSaysSomething,
+          node:  node_at(expression: condition, start: layout.contracts[place]),
           goal,
           blocked: None,
         )

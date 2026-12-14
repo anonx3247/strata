@@ -25,21 +25,21 @@ use syntax.walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ClauseN
 /// A function among its definition's nodes: the node of each type parameter (an impl's first, then its own) and of each parameter, the first node of each parameter's type, of its default (None with none), of the result type and of each contract, and the first node of its body.
 pub type FunctionLayout = {
   pub type_parameters: []usize,
-  pub parameters: []usize,
+  pub parameters:      []usize,
   pub parameter_types: []usize,
-  pub result: usize,
-  pub defaults: []usize?,
-  pub contracts: []usize,
-  pub body: usize,
+  pub result:          usize,
+  pub defaults:        []usize?,
+  pub contracts:       []usize,
+  pub body:            usize,
 }
 
 /// The parts of a function's interface.
 pub type Interface = {
   pub type_parameters: []TypeParameter,
-  pub parameters: []Parameter,
-  pub result: Expression,
-  pub contracts: []Clause,
-  pub body: Expression?,
+  pub parameters:      []Parameter,
+  pub result:          Expression,
+  pub contracts:       []Clause,
+  pub body:            Expression?,
 }
 
 /// The node of each type parameter that starts at `start`, and the index after them.
@@ -331,7 +331,7 @@ fn place_fields(type_: Expression, start: usize, mut found: Dict[Id, PlacedType]
       mut next := start
       for field in fields {
         mut found.insert(
-          key: field.id,
+          key:   field.id,
           value: PlacedType { declared: field.type_, start: next, default: field.default },
         )
         next += size(FieldNode(field))

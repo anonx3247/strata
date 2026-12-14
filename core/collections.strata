@@ -74,8 +74,8 @@ fn end_lending[T](buffer: Buffer[T]) {
   if lent_out(buffer) {
     _ := runtime_store(
       address: word_of(buffer),
-      offset: 1,
-      value: runtime_load(address: word_of(buffer), offset: 0),
+      offset:  1,
+      value:   runtime_load(address: word_of(buffer), offset: 0),
     )
   }
 }
@@ -279,8 +279,8 @@ pub fn store_list_bytes(_bytes: []u8, address: s64 where it != 0) {
     return
   }
   _ := runtime_copy_bytes(
-    to: address,
-    from: word_of(_bytes) + HEADER_WORDS * 8,
+    to:    address,
+    from:  word_of(_bytes) + HEADER_WORDS * 8,
     count: count_of(_bytes),
   )
 }
@@ -349,8 +349,8 @@ fn copied[T](list: []T, count: s64, room: s64 where it >= 0 && it <= 92233720368
   buffer := runtime_allocate(buffer_words(room, width))
   if count > 0 {
     _ := runtime_copy_bytes(
-      to: buffer + HEADER_WORDS * 8,
-      from: word_of(list) + HEADER_WORDS * 8,
+      to:    buffer + HEADER_WORDS * 8,
+      from:  word_of(list) + HEADER_WORDS * 8,
       count: item_bytes(count, width),
     )
   }
@@ -380,8 +380,8 @@ fn grown[T](list: []T, count: s64, room: s64 where it >= 0 && it <= 922337203685
   width := item_bits(items_of(list))
   buffer := allocate_beside(block: word_of(list), words: buffer_words(room, width))
   _ := runtime_copy_bytes(
-    to: buffer + HEADER_WORDS * 8,
-    from: word_of(list) + HEADER_WORDS * 8,
+    to:    buffer + HEADER_WORDS * 8,
+    from:  word_of(list) + HEADER_WORDS * 8,
     count: item_bytes(count, width),
   )
   _ := runtime_store(address: buffer, offset: 0, value: count)
@@ -512,8 +512,8 @@ impl[T] []T {
     width := item_bits(items_of(self))
     if count * width % 8 == 0 {
       _ := runtime_copy_bytes(
-        to: word_of(self) + HEADER_WORDS * 8 + count * width / 8,
-        from: word_of(_items) + HEADER_WORDS * 8,
+        to:    word_of(self) + HEADER_WORDS * 8 + count * width / 8,
+        from:  word_of(_items) + HEADER_WORDS * 8,
         count: item_bytes(count: added, width),
       )
       mut at: s64 = 0
@@ -1068,7 +1068,7 @@ fn same_elements[T, size: usize?](left, right: [size]T) -> Bool {
   while at < left.length
     invariant at >= 0 {
     if !same_value(
-      left: packed_load(buffer: left.buffer, index: left.start + at),
+      left:  packed_load(buffer: left.buffer, index: left.start + at),
       right: packed_load(buffer: right.buffer, index: right.start + at),
     ) {
       return false
@@ -1185,7 +1185,7 @@ impl[T, n: usize] Eq for [n]T {
     while at < word_of(n)
       invariant at >= 0 {
       if !same_value(
-        left: fixed_load(array: self, index: at),
+        left:  fixed_load(array: self, index: at),
         right: fixed_load(array: other, index: at),
       ) {
         return false

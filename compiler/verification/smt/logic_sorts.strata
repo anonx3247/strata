@@ -48,30 +48,30 @@ use verification.smt.terms.{
 
 /// Core's keys the logic gives a meaning of its own, found once.
 pub type LogicKeys = {
-  pub bool: Id?,
-  pub true_atom: Id?,
-  pub false_atom: Id?,
-  pub int: Id?,
-  pub string: Id?,
-  pub list: Id?,
-  pub list_len: Id?,
-  pub list_item: Id?,
-  pub list_push: Id?,
-  pub byte_len: Id?,
-  pub panic: Id?,
-  pub eq_contract: Id?,
+  pub bool:           Id?,
+  pub true_atom:      Id?,
+  pub false_atom:     Id?,
+  pub int:            Id?,
+  pub string:         Id?,
+  pub list:           Id?,
+  pub list_len:       Id?,
+  pub list_item:      Id?,
+  pub list_push:      Id?,
+  pub byte_len:       Id?,
+  pub panic:          Id?,
+  pub eq_contract:    Id?,
   pub index_contract: Id?,
   /// `Ref.snapshot` and `Ref.mutate` (SPEC.md 10.6): a snapshot is the same until the next write.
   pub ref_snapshot: Id?,
-  pub ref_mutate: Id?,
+  pub ref_mutate:   Id?,
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
 pub type Logic = {
-  pub index: Index,
-  pub keys: LogicKeys,
-  pub terms: Terms,
-  pub range_name: String,
+  pub index:                Index,
+  pub keys:                 LogicKeys,
+  pub terms:                Terms,
+  pub range_name:           String,
   pub range_inclusive_name: String,
   /// The type definitions whose shape or refinement a sort was made from, by key text.
   pub touched: Dict[String, Id],
@@ -176,7 +176,7 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
     return DatatypeSort { name }
   }
   _ := declare_datatype(
-    terms: mut logic.terms,
+    terms:       mut logic.terms,
     declaration: DatatypeDeclaration {
       name,
       constructors: [ConstructorDeclaration { name: "pending", fields: [] }],
@@ -256,17 +256,17 @@ fn named_sort(mut logic: Logic, key: Id, arguments: []Expression, whole: Express
           Hole { .. } => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
           RecordType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole, table: logic_table),
+            name:  type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           SumType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole, table: logic_table),
+            name:  type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           TupleType { .. } => declare_shape(
             mut logic,
-            name: type_key(whole, table: logic_table),
+            name:  type_key(whole, table: logic_table),
             shape: substituted(bindings, type_: value),
           ),
           _ => sort_of(mut logic, type_: substituted(bindings, type_: value)),
@@ -306,12 +306,12 @@ pub fn sort_of(mut logic: Logic, type_: Expression) -> Sort {
     },
     RecordType { .. } => declare_shape(
       mut logic,
-      name: type_key(plain, table: logic_table),
+      name:  type_key(plain, table: logic_table),
       shape: plain,
     ),
     SumType { .. } => declare_shape(
       mut logic,
-      name: type_key(plain, table: logic_table),
+      name:  type_key(plain, table: logic_table),
       shape: plain,
     ),
     _ => UninterpretedSort { name: "type " + type_key(plain, table: logic_table) },

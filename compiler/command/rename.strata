@@ -52,7 +52,7 @@ pub fn command(
   }
   done := rename(
     folder: options.folder,
-    name: around.name,
+    name:   around.name,
     selector,
     new,
     dependencies: around.packages,
@@ -190,7 +190,7 @@ pub fn rename(
   }
   write_texts(
     folder,
-    texts: [FileText { file: module.file, text: module.text } for module in renamed],
+    texts:   [FileText { file: module.file, text: module.text } for module in renamed],
     removed: [],
     cap disk,
   ) except problem { return Err([Unplaced { message: problem }]) }

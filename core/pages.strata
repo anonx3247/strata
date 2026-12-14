@@ -402,9 +402,9 @@ fn pool_push(
     put(address: page, offset: PAGE_POOL_NEXT, value: before & -PAGE_BYTES)
     tagged := page | before + 1 & PAGE_BYTES - 1
     done = runtime_atomic_compare_exchange(
-      address: region,
-      offset: REGION_POOL + pages,
-      expected: before,
+      address:     region,
+      offset:      REGION_POOL + pages,
+      expected:    before,
       replacement: tagged,
     )
       == before
@@ -422,9 +422,9 @@ fn pool_pop(region: s64, pages: s64 where 1 <= it <= RUN_LIMIT_PAGES) -> s64 {
     next := runtime_atomic_load(address: page, offset: PAGE_POOL_NEXT)
     tagged := next | before + 1 & PAGE_BYTES - 1
     if runtime_atomic_compare_exchange(
-      address: region,
-      offset: REGION_POOL + pages,
-      expected: before,
+      address:     region,
+      offset:      REGION_POOL + pages,
+      expected:    before,
       replacement: tagged,
     )
       == before {
@@ -496,8 +496,8 @@ fn heap_made(region, outer: s64) -> s64 {
     put(address: heap, offset: HEAP_FAMILY, value: get(address: outer, offset: HEAP_FAMILY))
     put(
       address: heap,
-      offset: HEAP_DEPTH,
-      value: get(address: outer, offset: HEAP_DEPTH).wrapping_add(1),
+      offset:  HEAP_DEPTH,
+      value:   get(address: outer, offset: HEAP_DEPTH).wrapping_add(1),
     )
   }
   heap
@@ -516,8 +516,8 @@ pub fn heap_reserved(heap, pages: s64) {
   region := get(address: heap, offset: HEAP_REGION)
   first := runtime_atomic_add(
     address: region,
-    offset: REGION_BUMP,
-    amount: pages.wrapping_mul(PAGE_BYTES),
+    offset:  REGION_BUMP,
+    amount:  pages.wrapping_mul(PAGE_BYTES),
   )
   if first.wrapping_add(pages.wrapping_mul(PAGE_BYTES)) > get(address: region, offset: REGION_END)
     || first == 0 {
@@ -531,8 +531,8 @@ pub fn heap_reserved(heap, pages: s64) {
   }
   put(
     address: heap,
-    offset: HEAP_PAGE_WORDS,
-    value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(pages.wrapping_mul(PAGE_WORDS)),
+    offset:  HEAP_PAGE_WORDS,
+    value:   get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(pages.wrapping_mul(PAGE_WORDS)),
   )
 }
 
@@ -570,8 +570,8 @@ pub fn heap_reset(heap: s64) {
     }
     put(
       address: heap,
-      offset: HEAP_PAGE_WORDS,
-      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_sub(words),
+      offset:  HEAP_PAGE_WORDS,
+      value:   get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_sub(words),
     )
     run_given_back(region, run)
     run = next
@@ -607,8 +607,8 @@ fn page_kept(heap, page: s64) {
   put(address: heap, offset: HEAP_EMPTY, value: page)
   put(
     address: heap,
-    offset: HEAP_EMPTY_COUNT,
-    value: get(address: heap, offset: HEAP_EMPTY_COUNT).wrapping_add(1),
+    offset:  HEAP_EMPTY_COUNT,
+    value:   get(address: heap, offset: HEAP_EMPTY_COUNT).wrapping_add(1),
   )
 }
 
@@ -723,8 +723,8 @@ pub fn heap_adopt(taker, giver: s64) {
   pages_dropped(region, first: get(address: giver, offset: HEAP_EMPTY))
   put(
     address: giver,
-    offset: HEAP_PAGE_WORDS,
-    value: get(address: giver, offset: HEAP_PAGE_WORDS).wrapping_sub(
+    offset:  HEAP_PAGE_WORDS,
+    value:   get(address: giver, offset: HEAP_PAGE_WORDS).wrapping_sub(
       get(address: giver, offset: HEAP_EMPTY_COUNT).wrapping_mul(PAGE_WORDS),
     ),
   )
@@ -843,21 +843,21 @@ pub fn allocate_in(
   }
   put(
     address: heap,
-    offset: HEAP_LIVE_BLOCKS,
-    value: get(address: heap, offset: HEAP_LIVE_BLOCKS).wrapping_add(1),
+    offset:  HEAP_LIVE_BLOCKS,
+    value:   get(address: heap, offset: HEAP_LIVE_BLOCKS).wrapping_add(1),
   )
   put(
     address: heap,
-    offset: HEAP_LIVE_WORDS,
-    value: get(address: heap, offset: HEAP_LIVE_WORDS).wrapping_add(total),
+    offset:  HEAP_LIVE_WORDS,
+    value:   get(address: heap, offset: HEAP_LIVE_WORDS).wrapping_add(total),
   )
   flags := get(address: heap, offset: HEAP_FLAGS)
   if flags != 0 {
     if flags & TALLIED != 0 {
       put(
         address: heap,
-        offset: HEAP_ALLOCATED,
-        value: get(address: heap, offset: HEAP_ALLOCATED).wrapping_add(1),
+        offset:  HEAP_ALLOCATED,
+        value:   get(address: heap, offset: HEAP_ALLOCATED).wrapping_add(1),
       )
       peak_noted(heap)
     }
@@ -889,8 +889,8 @@ fn small_slot(heap: s64, total: s64 where 2 <= it <= SMALL_LIMIT_WORDS) -> s64 {
       put(address: page, offset: PAGE_FREE, value: get(address: free, offset: LINK_WORD))
       put(
         address: page,
-        offset: PAGE_LIVE,
-        value: get(address: page, offset: PAGE_LIVE).wrapping_add(1),
+        offset:  PAGE_LIVE,
+        value:   get(address: page, offset: PAGE_LIVE).wrapping_add(1),
       )
       return free
     }
@@ -899,8 +899,8 @@ fn small_slot(heap: s64, total: s64 where 2 <= it <= SMALL_LIMIT_WORDS) -> s64 {
       put(address: page, offset: PAGE_BUMP, value: bump.wrapping_add(stride.wrapping_mul(8)))
       put(
         address: page,
-        offset: PAGE_LIVE,
-        value: get(address: page, offset: PAGE_LIVE).wrapping_add(1),
+        offset:  PAGE_LIVE,
+        value:   get(address: page, offset: PAGE_LIVE).wrapping_add(1),
       )
       return bump
     }
@@ -917,8 +917,8 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
       list_push(heap, offset: HEAP_AVAILABLE + class, page)
       put(
         address: heap,
-        offset: HEAP_CLASSES_USED,
-        value: get(address: heap, offset: HEAP_CLASSES_USED) | 1 << class,
+        offset:  HEAP_CLASSES_USED,
+        value:   get(address: heap, offset: HEAP_CLASSES_USED) | 1 << class,
       )
     }
     stride := get(address: page, offset: PAGE_STRIDE)
@@ -927,8 +927,8 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
       put(address: page, offset: PAGE_FREE, value: get(address: free, offset: LINK_WORD))
       put(
         address: page,
-        offset: PAGE_LIVE,
-        value: get(address: page, offset: PAGE_LIVE).wrapping_add(1),
+        offset:  PAGE_LIVE,
+        value:   get(address: page, offset: PAGE_LIVE).wrapping_add(1),
       )
       return free
     }
@@ -937,8 +937,8 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
       put(address: page, offset: PAGE_BUMP, value: bump.wrapping_add(stride.wrapping_mul(8)))
       put(
         address: page,
-        offset: PAGE_LIVE,
-        value: get(address: page, offset: PAGE_LIVE).wrapping_add(1),
+        offset:  PAGE_LIVE,
+        value:   get(address: page, offset: PAGE_LIVE).wrapping_add(1),
       )
       return bump
     }
@@ -972,8 +972,8 @@ fn packed_slot(heap: s64, total: s64 where 2 <= it <= SMALL_LIMIT_WORDS) -> s64 
   put(address: page, offset: PAGE_BUMP, value: bump.wrapping_add(total.wrapping_mul(8)))
   put(
     address: page,
-    offset: PAGE_LIVE,
-    value: get(address: page, offset: PAGE_LIVE).wrapping_add(1),
+    offset:  PAGE_LIVE,
+    value:   get(address: page, offset: PAGE_LIVE).wrapping_add(1),
   )
   bump
 }
@@ -995,22 +995,22 @@ fn page_for_class(heap, class: s64) -> s64 {
     put(address: heap, offset: HEAP_EMPTY, value: get(address: page, offset: PAGE_NEXT))
     put(
       address: heap,
-      offset: HEAP_EMPTY_COUNT,
-      value: get(address: heap, offset: HEAP_EMPTY_COUNT).wrapping_sub(1),
+      offset:  HEAP_EMPTY_COUNT,
+      value:   get(address: heap, offset: HEAP_EMPTY_COUNT).wrapping_sub(1),
     )
   } else {
     page = run_take(region: get(address: heap, offset: HEAP_REGION), pages: 1)
     put(
       address: heap,
-      offset: HEAP_PAGE_WORDS,
-      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(PAGE_WORDS),
+      offset:  HEAP_PAGE_WORDS,
+      value:   get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(PAGE_WORDS),
     )
   }
   put(address: page, offset: PAGE_CLASS, value: class)
   put(
     address: page,
-    offset: PAGE_STRIDE,
-    value: if 3 <= class < CLASS_COUNT {
+    offset:  PAGE_STRIDE,
+    value:   if 3 <= class < CLASS_COUNT {
       class_stride(class)
     } else {
       0
@@ -1057,8 +1057,8 @@ fn run_slot(heap: s64, total: s64 where it > SMALL_LIMIT_WORDS) -> s64 {
   list_push(heap, offset: HEAP_RUNS, page: run)
   put(
     address: heap,
-    offset: HEAP_PAGE_WORDS,
-    value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(pages.wrapping_mul(PAGE_WORDS)),
+    offset:  HEAP_PAGE_WORDS,
+    value:   get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(pages.wrapping_mul(PAGE_WORDS)),
   )
   run.wrapping_add(PAGE_DESCRIPTOR_WORDS * 8)
 }
@@ -1088,13 +1088,13 @@ pub fn free_from(
   }
   put(
     address: owner,
-    offset: HEAP_LIVE_BLOCKS,
-    value: get(address: owner, offset: HEAP_LIVE_BLOCKS).wrapping_sub(1),
+    offset:  HEAP_LIVE_BLOCKS,
+    value:   get(address: owner, offset: HEAP_LIVE_BLOCKS).wrapping_sub(1),
   )
   put(
     address: owner,
-    offset: HEAP_LIVE_WORDS,
-    value: get(address: owner, offset: HEAP_LIVE_WORDS).wrapping_sub(total),
+    offset:  HEAP_LIVE_WORDS,
+    value:   get(address: owner, offset: HEAP_LIVE_WORDS).wrapping_sub(total),
   )
   if get(address: owner, offset: HEAP_FLAGS) & POISON_FREED != 0 {
     poisoned(slot, total)
@@ -1109,8 +1109,8 @@ pub fn free_from(
     list_remove(heap: owner, offset: HEAP_RUNS, page)
     put(
       address: owner,
-      offset: HEAP_PAGE_WORDS,
-      value: get(address: owner, offset: HEAP_PAGE_WORDS).wrapping_sub(
+      offset:  HEAP_PAGE_WORDS,
+      value:   get(address: owner, offset: HEAP_PAGE_WORDS).wrapping_sub(
         run_pages(run: page).wrapping_mul(PAGE_WORDS),
       ),
     )
@@ -1125,8 +1125,8 @@ fn poisoned(slot, total: s64) {
   header_at := slot_header_words(slot) - 1
   put(
     address: slot,
-    offset: header_at,
-    value: get(address: slot, offset: header_at) & LOW_HALF | FREED_COUNT,
+    offset:  header_at,
+    value:   get(address: slot, offset: header_at) & LOW_HALF | FREED_COUNT,
   )
   put(address: slot, offset: header_at + 1, value: 0)
   mut at := header_at + 2
@@ -1182,7 +1182,7 @@ fn head_left_emptied(heap, head: s64) {
     list_remove(
       heap,
       offset: HEAP_AVAILABLE + get(address: former, offset: PAGE_CLASS),
-      page: former,
+      page:   former,
     )
     page_emptied(heap, page: former)
   }
@@ -1198,8 +1198,8 @@ fn page_emptied(heap, page: s64) {
   } else {
     put(
       address: heap,
-      offset: HEAP_PAGE_WORDS,
-      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_sub(PAGE_WORDS),
+      offset:  HEAP_PAGE_WORDS,
+      value:   get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_sub(PAGE_WORDS),
     )
     pool_push(region: get(address: heap, offset: HEAP_REGION), page, pages: 1)
   }
@@ -1212,9 +1212,9 @@ fn remote_push(page, slot: s64) {
     before := runtime_atomic_load(address: page, offset: PAGE_REMOTE)
     put(address: slot, offset: LINK_WORD, value: before)
     done = runtime_atomic_compare_exchange(
-      address: page,
-      offset: PAGE_REMOTE,
-      expected: before,
+      address:     page,
+      offset:      PAGE_REMOTE,
+      expected:    before,
       replacement: slot,
     )
       == before
@@ -1229,20 +1229,20 @@ fn remote_taken(heap, page, first: s64) {
     total := slot_total(slot)
     put(
       address: heap,
-      offset: HEAP_LIVE_BLOCKS,
-      value: get(address: heap, offset: HEAP_LIVE_BLOCKS).wrapping_sub(1),
+      offset:  HEAP_LIVE_BLOCKS,
+      value:   get(address: heap, offset: HEAP_LIVE_BLOCKS).wrapping_sub(1),
     )
     put(
       address: heap,
-      offset: HEAP_LIVE_WORDS,
-      value: get(address: heap, offset: HEAP_LIVE_WORDS).wrapping_sub(total),
+      offset:  HEAP_LIVE_WORDS,
+      value:   get(address: heap, offset: HEAP_LIVE_WORDS).wrapping_sub(total),
     )
     put(address: slot, offset: LINK_WORD, value: get(address: page, offset: PAGE_FREE))
     put(address: page, offset: PAGE_FREE, value: slot)
     put(
       address: page,
-      offset: PAGE_LIVE,
-      value: get(address: page, offset: PAGE_LIVE).wrapping_sub(1),
+      offset:  PAGE_LIVE,
+      value:   get(address: page, offset: PAGE_LIVE).wrapping_sub(1),
     )
     slot = next
   }
@@ -1277,9 +1277,9 @@ pub fn strata_record_taken(words: s64) -> s64 {
   mut table := runtime_atomic_load(address: region, offset: REGION_RECORD_HEAPS)
   if table == 0 {
     while runtime_atomic_compare_exchange(
-      address: region,
-      offset: REGION_CELLS_LOCK,
-      expected: 0,
+      address:     region,
+      offset:      REGION_CELLS_LOCK,
+      expected:    0,
       replacement: 1,
     )
       != 0 {}
@@ -1333,9 +1333,9 @@ pub fn site_heaps(site: s64 where it >= 1) -> s64 {
   }
   region := get(address: near, offset: HEAP_REGION)
   while runtime_atomic_compare_exchange(
-    address: region,
-    offset: REGION_CELLS_LOCK,
-    expected: 0,
+    address:     region,
+    offset:      REGION_CELLS_LOCK,
+    expected:    0,
     replacement: 1,
   )
     != 0 {}
@@ -1371,9 +1371,9 @@ pub fn thread_heap(table, counting: s64) -> s64 {
       _ := runtime_panic(word_of("more threads than a table of heaps holds"))
     }
     if runtime_atomic_compare_exchange(
-      address: table,
-      offset: claim * 2,
-      expected: 0,
+      address:     table,
+      offset:      claim * 2,
+      expected:    0,
       replacement: thread,
     )
       == 0 {
@@ -1457,9 +1457,9 @@ law given_back_slots_are_free(table: s64)
 /// The slots of the region's table of record heaps held now: one for each thread that takes records and has not ended.
 pub fn record_heap_slots_held() -> s64 {
   thread_slots_held(
-    table: runtime_atomic_load(
+    table:  runtime_atomic_load(
       address: get(address: running_heap(), offset: HEAP_REGION),
-      offset: REGION_RECORD_HEAPS,
+      offset:  REGION_RECORD_HEAPS,
     ),
     thread: 0,
   )
@@ -1489,9 +1489,9 @@ pub fn arc_heap() -> s64 {
   mut table := runtime_atomic_load(address: region, offset: REGION_ARC_HEAPS)
   if table == 0 {
     while runtime_atomic_compare_exchange(
-      address: region,
-      offset: REGION_CELLS_LOCK,
-      expected: 0,
+      address:     region,
+      offset:      REGION_CELLS_LOCK,
+      expected:    0,
       replacement: 1,
     )
       != 0 {}
@@ -1635,9 +1635,9 @@ pub fn cell_allocate(words: s64 where it >= 0) -> s64 {
   }
   region := get(address: heap, offset: HEAP_REGION)
   while runtime_atomic_compare_exchange(
-    address: region,
-    offset: REGION_CELLS_LOCK,
-    expected: 0,
+    address:     region,
+    offset:      REGION_CELLS_LOCK,
+    expected:    0,
     replacement: 1,
   )
     != 0 {}
@@ -1700,16 +1700,16 @@ pub fn strata_allocate_result(words: s64) -> s64 {
   if destination < 0 {
     placed = placed_list_made(
       arena_heap: heap,
-      outer: (0: s64).wrapping_sub(destination),
-      capacity: PLACED_FIRST_CAPACITY,
+      outer:      (0: s64).wrapping_sub(destination),
+      capacity:   PLACED_FIRST_CAPACITY,
     )
   }
   outer := get(address: placed, offset: PLACED_OUTER)
   block := allocate_in(heap: outer, words, packed: false)
   put(
     address: block - 8,
-    offset: 0,
-    value: get(address: block - 8, offset: 0) & LOW_HALF | NEVER_COUNTED | PLACED_BIT,
+    offset:  0,
+    value:   get(address: block - 8, offset: 0) & LOW_HALF | NEVER_COUNTED | PLACED_BIT,
   )
   mut count := get(address: placed, offset: PLACED_COUNT)
   if count == get(address: placed, offset: PLACED_CAPACITY) {
@@ -1749,8 +1749,8 @@ pub fn strata_staging_start(arena_heap, outer: s64) -> s64 {
 /// A new, empty placed list with room for `capacity` blocks, in the task's heap (so the arena's heap stays empty when its value is all placed), which the arena heap records.
 fn placed_list_made(arena_heap, outer: s64, capacity: s64 where it >= 0) -> s64 {
   placed := allocate_in(
-    heap: get(address: arena_heap, offset: HEAP_TASK),
-    words: PLACED_ENTRIES + capacity,
+    heap:   get(address: arena_heap, offset: HEAP_TASK),
+    words:  PLACED_ENTRIES + capacity,
     packed: false,
   )
   put(address: placed, offset: PLACED_OUTER, value: outer)
@@ -1765,7 +1765,7 @@ fn placed_list_grown(arena_heap, placed: s64) -> s64 {
   count := get(address: placed, offset: PLACED_COUNT)
   grown := placed_list_made(
     arena_heap,
-    outer: get(address: placed, offset: PLACED_OUTER),
+    outer:    get(address: placed, offset: PLACED_OUTER),
     capacity: count.wrapping_mul(2).wrapping_add(1),
   )
   mut at: s64 = 0
@@ -1773,8 +1773,8 @@ fn placed_list_grown(arena_heap, placed: s64) -> s64 {
     invariant at >= 0 {
     put(
       address: grown,
-      offset: PLACED_ENTRIES + at,
-      value: get(address: placed, offset: PLACED_ENTRIES + at),
+      offset:  PLACED_ENTRIES + at,
+      value:   get(address: placed, offset: PLACED_ENTRIES + at),
     )
     at += 1
   }
@@ -2121,7 +2121,7 @@ pub fn strata_walk_end(record: s64) -> s64 {
     scratch_given_back(
       region: get(address: heap, offset: HEAP_REGION),
       memory: get(address: record, offset: WALK_MEMO),
-      words: room.wrapping_mul(2),
+      words:  room.wrapping_mul(2),
     )
     put(address: record, offset: WALK_MEMO, value: 0)
     put(address: record, offset: WALK_MEMO_ROOM, value: 0)
@@ -2166,9 +2166,9 @@ fn walk_record_pushed(region, record: s64) {
     put(address: record, offset: WALK_OUTER, value: before & -PAGE_BYTES)
     tagged := record | before + 1 & PAGE_BYTES - 1
     done = runtime_atomic_compare_exchange(
-      address: region,
-      offset: REGION_WALK_RECORDS,
-      expected: before,
+      address:     region,
+      offset:      REGION_WALK_RECORDS,
+      expected:    before,
       replacement: tagged,
     )
       == before
@@ -2186,9 +2186,9 @@ fn walk_record_popped(region: s64) -> s64 {
     next := runtime_atomic_load(address: record, offset: WALK_OUTER)
     tagged := next | before + 1 & PAGE_BYTES - 1
     if runtime_atomic_compare_exchange(
-      address: region,
-      offset: REGION_WALK_RECORDS,
-      expected: before,
+      address:     region,
+      offset:      REGION_WALK_RECORDS,
+      expected:    before,
       replacement: tagged,
     )
       == before {
@@ -2241,7 +2241,7 @@ fn scratch_given_back(region, memory, words: s64) {
   if pages <= RUN_LIMIT_PAGES {
     pool_push(
       region,
-      page: memory,
+      page:  memory,
       pages: if pages < 1 {
         1
       } else {
@@ -2324,8 +2324,8 @@ fn memo_place(record, from: s64) -> s64 {
         word_set(address: grown, index: slot.wrapping_mul(2), value: held)
         word_set(
           address: grown,
-          index: slot.wrapping_mul(2).wrapping_add(1),
-          value: word_at(address: before, index: at.wrapping_mul(2).wrapping_add(1)),
+          index:   slot.wrapping_mul(2).wrapping_add(1),
+          value:   word_at(address: before, index: at.wrapping_mul(2).wrapping_add(1)),
         )
       }
       at += 1
@@ -2341,8 +2341,8 @@ fn memo_put(record, place, from, to: s64) {
   put(address: place, offset: 1, value: to)
   put(
     address: record,
-    offset: WALK_MEMO_COUNT,
-    value: get(address: record, offset: WALK_MEMO_COUNT).wrapping_add(1),
+    offset:  WALK_MEMO_COUNT,
+    value:   get(address: record, offset: WALK_MEMO_COUNT).wrapping_add(1),
   )
 }
 
@@ -2417,10 +2417,10 @@ pub fn strata_move_leaf(value: s64) -> s64 {
     put(address: record, offset: WALK_FAILED, value: 1)
     list_added(
       record,
-      list: WALK_OWNED,
-      first: get(address: record, offset: WALK_LAST),
+      list:   WALK_OWNED,
+      first:  get(address: record, offset: WALK_LAST),
       second: value,
-      two: true,
+      two:    true,
     )
     return value
   }
@@ -2482,7 +2482,7 @@ fn copy_step(record, value: s64) -> s64 {
     && strata_block_heap(block: value) == placed_heap {
     header_word_set(
       block: value,
-      word: ONE_COUNT | header & LOW_HALF & LOW_HALF - PLACED_BIT - HELD_TWICE_BIT,
+      word:  ONE_COUNT | header & LOW_HALF & LOW_HALF - PLACED_BIT - HELD_TWICE_BIT,
     )
     if get(address: record, offset: WALK_MEMO_ON) != 0 {
       memo_added(record, from: value, to: value)
@@ -2543,13 +2543,13 @@ fn copy_step(record, value: s64) -> s64 {
   }
   put(
     address: record,
-    offset: WALK_BLOCKS,
-    value: get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
+    offset:  WALK_BLOCKS,
+    value:   get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
   )
   put(
     address: record,
-    offset: WALK_WORDS,
-    value: get(address: record, offset: WALK_WORDS).wrapping_add(words_with_header(value, header)),
+    offset:  WALK_WORDS,
+    value:   get(address: record, offset: WALK_WORDS).wrapping_add(words_with_header(value, header)),
   )
   if memo_on {
     memo_put(record, place, from: value, to: copy)
@@ -2627,18 +2627,18 @@ fn arc_seal_step(record, value: s64) -> s64 {
   copy := block_copied(pages: get(address: record, offset: WALK_PAGES), block: value)
   header_word_set(
     block: copy,
-    word: COUNT_ARC_ZERO.wrapping_add(1) << 32 | header_word(copy) & LOW_HALF - FROZEN_BIT,
+    word:  COUNT_ARC_ZERO.wrapping_add(1) << 32 | header_word(copy) & LOW_HALF - FROZEN_BIT,
   )
   memo_put(record, place, from: value, to: copy)
   put(
     address: record,
-    offset: WALK_ARC_BLOCKS,
-    value: get(address: record, offset: WALK_ARC_BLOCKS).wrapping_add(1),
+    offset:  WALK_ARC_BLOCKS,
+    value:   get(address: record, offset: WALK_ARC_BLOCKS).wrapping_add(1),
   )
   put(
     address: record,
-    offset: WALK_ARC_BYTES,
-    value: get(address: record, offset: WALK_ARC_BYTES).wrapping_add(size_of(copy).wrapping_mul(8)),
+    offset:  WALK_ARC_BYTES,
+    value:   get(address: record, offset: WALK_ARC_BYTES).wrapping_add(size_of(copy).wrapping_mul(8)),
   )
   copy
 }
@@ -2695,13 +2695,13 @@ fn list_pushed(record, list, item: s64) {
 fn walked(record, value, header: s64) {
   put(
     address: record,
-    offset: WALK_BLOCKS,
-    value: get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
+    offset:  WALK_BLOCKS,
+    value:   get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
   )
   put(
     address: record,
-    offset: WALK_WORDS,
-    value: get(address: record, offset: WALK_WORDS).wrapping_add(words_with_header(value, header)),
+    offset:  WALK_WORDS,
+    value:   get(address: record, offset: WALK_WORDS).wrapping_add(words_with_header(value, header)),
   )
   put(address: record, offset: WALK_LAST, value)
 }
@@ -2734,13 +2734,13 @@ fn compact_step(record, value: s64) -> s64 {
   list_added(record, list: WALK_REACHED, first: value, second: header, two: true)
   put(
     address: record,
-    offset: WALK_BLOCKS,
-    value: get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
+    offset:  WALK_BLOCKS,
+    value:   get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
   )
   put(
     address: record,
-    offset: WALK_WORDS,
-    value: get(address: record, offset: WALK_WORDS).wrapping_add(size_of(value)).wrapping_add(
+    offset:  WALK_WORDS,
+    value:   get(address: record, offset: WALK_WORDS).wrapping_add(size_of(value)).wrapping_add(
       header_words_of(value),
     ),
   )
@@ -2758,7 +2758,7 @@ pub fn strata_compact_undone(record: s64) -> s64 {
     invariant at >= 0 {
     header_word_set(
       block: word_at(address: reached, index: at),
-      word: word_at(address: reached, index: at + 1),
+      word:  word_at(address: reached, index: at + 1),
     )
     at += 2
   }
@@ -2785,8 +2785,8 @@ pub fn strata_survey_undone(record: s64) -> s64 {
     invariant at >= 0 {
     put(
       address: word_at(address: owned, index: at),
-      offset: 1,
-      value: word_at(address: owned, index: at + 1),
+      offset:  1,
+      value:   word_at(address: owned, index: at + 1),
     )
     at += 2
   }
@@ -2840,8 +2840,8 @@ fn freeze_step(record, value: s64) -> s64 {
     holders := at.wrapping_mul(3).wrapping_add(2)
     word_set(
       address: reached,
-      index: holders,
-      value: word_at(address: reached, index: holders).wrapping_add(1),
+      index:   holders,
+      value:   word_at(address: reached, index: holders).wrapping_add(1),
     )
     return 0
   }
@@ -2850,8 +2850,8 @@ fn freeze_step(record, value: s64) -> s64 {
   list_pushed(record, list: WALK_REACHED, item: 1)
   put(
     address: record,
-    offset: WALK_BLOCKS,
-    value: get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
+    offset:  WALK_BLOCKS,
+    value:   get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
   )
   put(address: record, offset: WALK_LAST, value)
   value

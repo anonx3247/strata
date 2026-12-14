@@ -200,8 +200,8 @@ pub fn viewed(files: PackageFiles, dependencies: []Package, path: ModulePath) ->
   for member in loaded.package.modules {
     if member.path == path {
       return print_module(
-        module: member,
-        program: dependencies + [loaded.package],
+        module:   member,
+        program:  dependencies + [loaded.package],
         settings: default_settings(),
       )
     }
@@ -348,32 +348,32 @@ fn stored_shapes(name: String, core: Package, cap disk: Files) -> String {
   folder := empty_package(name, cap disk)
   _ := edit(
     folder,
-    name: None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: at(package: name, module: "shapes"), text: shapes_text(), removals: [] },
     ],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   )
   _ := edit(
     folder,
-    name: None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: at(package: name, module: "user"), text: user_text(), removals: [] },
     ],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   )
   _ := edit(
     folder,
-    name: None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: at(package: name, module: "alone"), text: alone_text(), removals: [] },
     ],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   )
   folder
@@ -436,18 +436,18 @@ integration test an_edit_keeps_ids_draws_new_ones_and_reports_removals(cap disk:
   }
   assert edit(
     folder,
-    name: None,
-    changes: [change],
+    name:         None,
+    changes:      [change],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   ) is Ok(_)
   gone := edit(
     folder,
-    name: None,
-    changes: [Change { module: path, text: "", removals: ["added"] }],
+    name:         None,
+    changes:      [Change { module: path, text: "", removals: ["added"] }],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   ) except {
     assert false
@@ -477,8 +477,8 @@ integration test a_refused_edit_writes_nothing(cap disk: Files) {
   assert before.len() > 52
   wrong_type := edit(
     folder,
-    name: None,
-    changes: [
+    name:         None,
+    changes:      [
       Change {
         module: path,
         text: "pub fn area(_shape: Shape) -> Int {\n  \"no\"\n}\n",
@@ -486,34 +486,34 @@ integration test a_refused_edit_writes_nothing(cap disk: Files) {
       },
     ],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   )
   assert wrong_type is Err(_)
   breaks_user := edit(
     folder,
-    name: None,
-    changes: [Change { module: path, text: "", removals: ["area"] }],
+    name:         None,
+    changes:      [Change { module: path, text: "", removals: ["area"] }],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   )
   assert breaks_user is Err(_)
   unread := edit(
     folder,
-    name: None,
-    changes: [Change { module: path, text: "pub fn (", removals: [] }],
+    name:         None,
+    changes:      [Change { module: path, text: "pub fn (", removals: [] }],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   )
   assert unread is Err(_)
   missing := edit(
     folder,
-    name: None,
-    changes: [Change { module: path, text: "", removals: ["no_such_name"] }],
+    name:         None,
+    changes:      [Change { module: path, text: "", removals: ["no_such_name"] }],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   )
   assert missing is Err(_)
@@ -702,13 +702,13 @@ integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it
   in_form := bag_text("  for item in _bag {\n    sum += item\n  }\n")
   stored := edit(
     folder,
-    name: None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: bag, text: in_form, removals: [] },
       Change { module: walk, text: walk_text(), removals: [] },
     ],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   )
   assert stored is Ok(_)
@@ -724,9 +724,9 @@ integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it
   }
   checked := format_package(
     folder,
-    name: None,
+    name:         None,
     dependencies: [core],
-    write: false,
+    write:        false,
     cap disk,
   ) except {
     assert false
@@ -763,10 +763,10 @@ integration test conflicts_are_listed_refused_and_resolved_by_an_edit(cap disk: 
   resolved := "pub fn price(total, tax: Int) -> Int {\n  total + tax\n}\n\npub fn fee() -> Int {\n  2\n}\n"
   assert edit(
     folder,
-    name: None,
-    changes: [Change { module: alone, text: resolved, removals: [] }],
+    name:         None,
+    changes:      [Change { module: alone, text: resolved, removals: [] }],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   ) is Ok(_)
   assert disk.read(file) == Ok(resolved)
@@ -805,18 +805,18 @@ integration test a_rename_rewrites_every_use_and_keeps_the_id(cap disk: Files) {
   assert found is Some(_)
   assert rename(
     folder,
-    name: None,
-    selector: "shapes.area",
-    new: "helper",
+    name:         None,
+    selector:     "shapes.area",
+    new:          "helper",
     dependencies: [core],
     cap disk,
   ) is Err(_)
   assert read_files(folder, name: None, cap disk) == Ok(before)
   written := rename(
     folder,
-    name: None,
-    selector: "shapes.area",
-    new: "surface",
+    name:         None,
+    selector:     "shapes.area",
+    new:          "surface",
     dependencies: [core],
     cap disk,
   ) except {
@@ -854,13 +854,13 @@ integration test members_are_renamed_with_every_use_and_every_id_kept(cap disk: 
   user := at(package: "members", module: "user")
   assert edit(
     folder,
-    name: None,
-    changes: [
+    name:         None,
+    changes:      [
       Change { module: figures, text: figures_text(), removals: [] },
       Change { module: user, text: figures_user_text(), removals: [] },
     ],
     dependencies: [core],
-    seed: "",
+    seed:         "",
     cap disk,
   ) is Ok(_)
   before := read_files(folder, name: None, cap disk) except {
@@ -888,9 +888,9 @@ integration test members_are_renamed_with_every_use_and_every_id_kept(cap disk: 
   assert before.texts.len() == 2
   assert rename(
     folder,
-    name: None,
-    selector: "figures.Figure.Square.side",
-    new: "side",
+    name:         None,
+    selector:     "figures.Figure.Square.side",
+    new:          "side",
     dependencies: [core],
     cap disk,
   ) is Err(_)

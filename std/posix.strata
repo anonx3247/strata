@@ -15,10 +15,10 @@ pub type Iovec = { pub iov_base: Ptr, pub iov_len: u64 }
 
 /// The C struct `struct sa_endpoints` of posix.
 pub type SaEndpoints = {
-  pub sae_srcif: u32,
-  pub sae_srcaddr: Ptr,
+  pub sae_srcif:      u32,
+  pub sae_srcaddr:    Ptr,
   pub sae_srcaddrlen: u32,
-  pub sae_dstaddr: Ptr,
+  pub sae_dstaddr:    Ptr,
   pub sae_dstaddrlen: u32,
 }
 
@@ -30,18 +30,18 @@ pub type SoNpExtensions = { pub npx_flags: u32, pub npx_mask: u32 }
 
 /// The C struct `struct sockaddr` of posix.
 pub type Sockaddr = {
-  pub sa_len: u8,
-  pub sa_family: u8,
-  pub sa_data_0: s8,
-  pub sa_data_1: s8,
-  pub sa_data_2: s8,
-  pub sa_data_3: s8,
-  pub sa_data_4: s8,
-  pub sa_data_5: s8,
-  pub sa_data_6: s8,
-  pub sa_data_7: s8,
-  pub sa_data_8: s8,
-  pub sa_data_9: s8,
+  pub sa_len:     u8,
+  pub sa_family:  u8,
+  pub sa_data_0:  s8,
+  pub sa_data_1:  s8,
+  pub sa_data_2:  s8,
+  pub sa_data_3:  s8,
+  pub sa_data_4:  s8,
+  pub sa_data_5:  s8,
+  pub sa_data_6:  s8,
+  pub sa_data_7:  s8,
+  pub sa_data_8:  s8,
+  pub sa_data_9:  s8,
   pub sa_data_10: s8,
   pub sa_data_11: s8,
   pub sa_data_12: s8,
@@ -56,13 +56,13 @@ pub type Sockproto = { pub sp_family: u16, pub sp_protocol: u16 }
 
 /// The C struct `struct msghdr` of posix.
 pub type Msghdr = {
-  pub msg_name: Ptr,
-  pub msg_namelen: u32,
-  pub msg_iov: Ptr,
-  pub msg_iovlen: s32,
-  pub msg_control: Ptr,
+  pub msg_name:       Ptr,
+  pub msg_namelen:    u32,
+  pub msg_iov:        Ptr,
+  pub msg_iovlen:     s32,
+  pub msg_control:    Ptr,
   pub msg_controllen: u32,
-  pub msg_flags: s32,
+  pub msg_flags:      s32,
 }
 
 /// The C struct `struct cmsghdr` of posix.
@@ -73,10 +73,10 @@ pub type SfHdtr = { pub headers: Ptr, pub hdr_cnt: s32, pub trailers: Ptr, pub t
 
 /// The C struct `struct hostent` of posix.
 pub type Hostent = {
-  pub h_name: Ptr,
-  pub h_aliases: Ptr,
-  pub h_addrtype: s32,
-  pub h_length: s32,
+  pub h_name:      Ptr,
+  pub h_aliases:   Ptr,
+  pub h_addrtype:  s32,
+  pub h_length:    s32,
   pub h_addr_list: Ptr,
 }
 
@@ -91,14 +91,14 @@ pub type Protoent = { pub p_name: Ptr, pub p_aliases: Ptr, pub p_proto: s32 }
 
 /// The C struct `struct addrinfo` of posix.
 pub type Addrinfo = {
-  pub ai_flags: s32,
-  pub ai_family: s32,
-  pub ai_socktype: s32,
-  pub ai_protocol: s32,
-  pub ai_addrlen: u32,
+  pub ai_flags:     s32,
+  pub ai_family:    s32,
+  pub ai_socktype:  s32,
+  pub ai_protocol:  s32,
+  pub ai_addrlen:   u32,
   pub ai_canonname: Ptr,
-  pub ai_addr: Ptr,
-  pub ai_next: Ptr,
+  pub ai_addr:      Ptr,
+  pub ai_next:      Ptr,
 }
 
 /// The C struct `struct rpcent` of posix.
@@ -107,9 +107,9 @@ pub type Rpcent = { pub r_name: Ptr, pub r_aliases: Ptr, pub r_number: s32 }
 /// The C struct `struct accessx_descriptor` of posix.
 pub type AccessxDescriptor = {
   pub ad_name_offset: u32,
-  pub ad_flags: s32,
-  pub ad_pad_0: s32,
-  pub ad_pad_1: s32,
+  pub ad_flags:       s32,
+  pub ad_pad_0:       s32,
+  pub ad_pad_1:       s32,
 }
 
 extern c fn accept(argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32

@@ -20,28 +20,28 @@ pub type Shape =
 
 /// An option or an argument of a command: its field's name, its flag (`level` for `--level`), its short name (`l` for `-l`), its help text, and how it is given.
 pub type Spec = {
-  pub name: String,
-  pub flag: String,
+  pub name:  String,
+  pub flag:  String,
   pub short: String,
-  pub help: String,
+  pub help:  String,
   pub shape: Shape,
 }
 
 /// What a command line gave, by field name: the flags, each valued option's values, the positional arguments in order, and those after `--`.
 pub type Given = {
-  pub flags: []String,
-  pub values: Dict[String, []String],
-  pub positional: []String,
+  pub flags:        []String,
+  pub values:       Dict[String, []String],
+  pub positional:   []String,
   pub after_dashes: []String,
 }
 
 /// A command line being read. Reading runs twice over a record's fields: `describing`, each field adds its `Spec` and gives a stand-in; then each reads its value from `given`, taking the positional ones in field order.
 pub type Line = {
-  pub program: String,
-  pub words: []String,
+  pub program:    String,
+  pub words:      []String,
   pub describing: Bool,
-  pub specs: []Spec,
-  pub given: Given,
+  pub specs:      []Spec,
+  pub given:      Given,
   /// The usage of the command read, once its fields are described.
   pub usage: String,
 }
@@ -177,11 +177,11 @@ fn placeholder(name: String) -> String {
 
 /// What a field's doc starts with: its short name, then `[NAME]`, `--name` (its flag, when not its name in kebab case) or `--`; and its help, what follows.
 pub type Marks = {
-  pub short: String,
-  pub optional: Bool,
-  pub flag: String,
+  pub short:        String,
+  pub optional:     Bool,
+  pub flag:         String,
   pub after_dashes: Bool,
-  pub help: String,
+  pub help:         String,
 }
 
 /// The marks at the start of a field's doc (`CommandLine`), and the rest as its help on one line.
@@ -525,7 +525,7 @@ derived impl[T: Sum] CommandLine for T {
         RecordKind { fields } => m { f: CommandLine.read(
           line: mut described,
           name: f.name,
-          doc: f.doc,
+          doc:  f.doc,
         )! for f in fields },
         WrapperKind => mistaken(line, message: "a command is a record or an atom")!,
         BuiltinKind => mistaken(line, message: "a command is a record or an atom")!,
@@ -539,7 +539,7 @@ derived impl[T: Sum] CommandLine for T {
         RecordKind { fields } => m { f: CommandLine.read(
           line: mut inner,
           name: f.name,
-          doc: f.doc,
+          doc:  f.doc,
         )! for f in fields },
         WrapperKind => mistaken(line, message: "a command is a record or an atom")!,
         BuiltinKind => mistaken(line, message: "a command is a record or an atom")!,

@@ -18,11 +18,11 @@ use command.line.{Options, load, report_problems, mistaken, paint_of, shown}
 
 /// Where a finding's routine is written: its module, its definition, the file and the line of the definition, and the line of the change it names (the definition's line when no line names it).
 pub type Place = {
-  pub module: String,
+  pub module:     String,
   pub definition: String,
-  pub file: String,
-  pub line: usize,
-  pub text: String,
+  pub file:       String,
+  pub line:       usize,
+  pub text:       String,
 }
 
 /// A finding with its place, one for each definition, block and slot: the instances of a generic routine give one.
@@ -195,7 +195,7 @@ pub fn place_of(texts: []SourceModule, finding: Finding) -> Place {
   found := line_in(
     text: source.text,
     definition,
-    called: finding.changed_by,
+    called:        finding.changed_by,
     earlier_calls: finding.earlier_calls,
   )
   Place { module: dotted(source.path), definition, file: source.file, line: found.0, text: found.1 }

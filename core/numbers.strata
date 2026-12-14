@@ -192,7 +192,7 @@ impl Int {
 impl Add for Real {
   fn add(self, other: Real) -> Real {
     ratio(
-      numerator: self.numerator * other.denominator + other.numerator * self.denominator,
+      numerator:   self.numerator * other.denominator + other.numerator * self.denominator,
       denominator: self.denominator * other.denominator,
     )
   }
@@ -201,7 +201,7 @@ impl Add for Real {
 impl Sub for Real {
   fn sub(self, other: Real) -> Real {
     ratio(
-      numerator: self.numerator * other.denominator - other.numerator * self.denominator,
+      numerator:   self.numerator * other.denominator - other.numerator * self.denominator,
       denominator: self.denominator * other.denominator,
     )
   }
@@ -210,7 +210,7 @@ impl Sub for Real {
 impl Mul for Real {
   fn mul(self, other: Real) -> Real {
     ratio(
-      numerator: self.numerator * other.numerator,
+      numerator:   self.numerator * other.numerator,
       denominator: self.denominator * other.denominator,
     )
   }
@@ -222,7 +222,7 @@ impl Div for Real {
       panic("a division by zero")
     }
     ratio(
-      numerator: self.numerator * other.denominator,
+      numerator:   self.numerator * other.denominator,
       denominator: self.denominator * other.numerator,
     )
   }
@@ -2345,8 +2345,8 @@ fn word_of_limbs(negative: Bool, limbs: []u64) -> s64 {
   _ := runtime_store(address: block, offset: 0, value: 0)
   _ := runtime_store(
     address: block,
-    offset: 1,
-    value: if negative {
+    offset:  1,
+    value:   if negative {
       1
     } else {
       0
@@ -2363,8 +2363,8 @@ fn word_of_limbs(negative: Bool, limbs: []u64) -> s64 {
   while at < count {
     _ := runtime_store(
       address: block,
-      offset: 3 + word_of(at),
-      value: word_of_bits(limbs.get(at) or 0),
+      offset:  3 + word_of(at),
+      value:   word_of_bits(limbs.get(at) or 0),
     )
     at += 1
   }
@@ -2684,7 +2684,7 @@ pub fn int_multiply(left, right: Int) -> Int {
   b := int_limbs(right)
   signed_int(
     negative: a.negative != b.negative,
-    limbs: multiply_magnitudes(left: a.limbs, right: b.limbs),
+    limbs:    multiply_magnitudes(left: a.limbs, right: b.limbs),
   )
 }
 
@@ -3030,7 +3030,7 @@ pub fn int_of(_word: s64) -> Int {
   width_ := limb_bits(_word)
   signed_int(
     negative: _word < 0,
-    limbs: [
+    limbs:    [
       if _word < 0 {
         all_ones().wrapping_sub(width_).wrapping_add(1)
       } else {

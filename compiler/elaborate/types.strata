@@ -61,9 +61,9 @@ use elaborate.value_arguments.{left_out, is_left_out}
 /// through `logged` while a mark is open, so `undo` can take it back.
 pub type Solver = {
   pub bindings: []Type?,
-  pub integer: []Bool,
-  pub decimal: []Bool,
-  pub cyclic: Bool,
+  pub integer:  []Bool,
+  pub decimal:  []Bool,
+  pub cyclic:   Bool,
   /// The old value of each change made since the oldest open mark.
   log: []SolverChange,
   /// The marks not yet undone or committed.
@@ -382,13 +382,148 @@ pub fn head(solver: Solver, world: World, declared: Type) -> Type {
 
 /// `type` with a variable at its head replaced by what it was unified with,
 /// as far as that is known.
-pub fn resolve(solver: Solver, declared: Type) -> Type {
+pub fn resolve(solver: Solver, declared: Type) -> Type
+  decreases binding_chain(solver, declared) {
   match declared {
     TypeVariable { index } => match solver.bindings.get(index) {
       Some(Some(bound)) => resolve(solver, declared: bound),
       _ => declared,
     },
     _ => declared,
+  }
+}
+
+/// The depth of `declared` with each bound variable replaced by its type:
+/// a binding adds no depth, a type's parts one. `fuel` is how many bindings
+/// one path may still follow; `None` when a path wants more.
+pub fn resolution_depth(solver: Solver, declared: Type, fuel: usize) -> usize?
+  decreases fuel, declared {
+  match declared {
+    TypeVariable { index } => match solver.bindings.get(index) {
+      Some(Some(bound)) => if fuel == 0 {
+        None
+      } else {
+        resolution_depth(solver, declared: bound, fuel: fuel - 1)
+      },
+      _ => 0,
+    },
+    TypeNamed { arguments, .. } => deepest_part(solver, parts: arguments, fuel),
+    TypeRecord { fields, .. } => deepest_part(
+      solver,
+      parts: [field.type_ for field in fields],
+      fuel,
+    ),
+    TypeTuple { elements } => deepest_part(solver, parts: elements, fuel),
+    TypeSum { members } => deepest_part(solver, parts: members, fuel),
+    TypeFunction { parameters, result } => {
+      mut parts := [parameter.type_ for parameter in parameters]
+      mut parts.push(result)
+      deepest_part(solver, parts, fuel)
+    },
+    TypeRefined { base, .. } => resolution_depth(solver, declared: base, fuel)? + 1,
+    TypeGeneric { .. } => 0,
+    TypeValue { .. } => 0,
+    TypeAnyValue => 0,
+  }
+}
+
+/// One more than the deepest of `parts` by `resolution_depth`; 0 for none.
+fn deepest_part(solver: Solver, parts: []Type, fuel: usize) -> usize?
+  decreases fuel, parts {
+  mut deepest: usize = 0
+  for part in parts {
+    depth := resolution_depth(solver, declared: part, fuel)?
+    if depth + 1 > deepest {
+      deepest = depth + 1
+    }
+  }
+  deepest
+}
+
+/// The depth of `declared` once resolved all through, in a solver whose
+/// substitution has no cycles (`acyclic`): the measure of every recursion
+/// through `resolve`.
+pub fn resolved_depth(solver: Solver, declared: Type) -> usize {
+  resolution_depth(solver, declared, fuel: solver.bindings.len()) or 0
+}
+
+/// How many bindings `resolve` follows from `declared`, in a solver whose
+/// substitution has no cycles (`acyclic`).
+pub fn binding_chain(solver: Solver, declared: Type) -> usize {
+  chain_within(solver, declared, fuel: solver.bindings.len())
+}
+
+/// `binding_chain`, following at most `fuel` bindings.
+fn chain_within(solver: Solver, declared: Type, fuel: usize) -> usize where it <= fuel
+  decreases fuel {
+  match declared {
+    TypeVariable { index } => match solver.bindings.get(index) {
+      Some(Some(bound)) => if fuel == 0 {
+        0
+      } else {
+        chain_within(solver, declared: bound, fuel: fuel - 1) + 1
+      },
+      _ => 0,
+    },
+    _ => 0,
+  }
+}
+
+/// A bound variable's type follows fewer bindings than the variable, in a
+/// solver with no cycles: what `resolve` ends by.
+law binding_shortens_chain(solver: Solver, index: usize, bound: Type)
+  requires acyclic(solver) && solver.bindings.get(index) == Some(Some(bound))
+  holds binding_chain(solver, declared: bound)
+    < binding_chain(solver, declared: TypeVariable { index })
+
+/// The solver's substitution has no cycles (user, 2026-12-14): following
+/// bindings from a variable, through types' parts, never comes back to it,
+/// so no path follows more bindings than there are variables. `bind`
+/// establishes it by the occurs check (`binding_keeps_acyclic`).
+pub fn acyclic(solver: Solver) -> Bool {
+  for index in 0..solver.bindings.len() {
+    if resolution_depth(
+      solver,
+      declared: TypeVariable { index },
+      fuel: solver.bindings.len(),
+    ) is None {
+      return false
+    }
+  }
+  true
+}
+
+/// Binding keeps the substitution free of cycles: the occurs check refuses
+/// a variable inside the type it would be bound to.
+law binding_keeps_acyclic(solver: Solver, core: CoreKeys, index: usize, bound: Type)
+  requires acyclic(solver)
+  holds {
+    mut changed := solver
+    _ := bind(solver: mut changed, core, index, bound)
+    acyclic(solver: changed)
+  }
+
+/// A part of a resolved type is less deep than the type, in a solver with no
+/// cycles: what each recursion through `resolve` ends by.
+law resolved_parts_shallower(solver: Solver, declared, part: Type)
+  requires acyclic(solver) && type_parts(declared: resolve(solver, declared)).contains(part)
+  holds resolved_depth(solver, declared: part) < resolved_depth(solver, declared)
+
+/// The types directly inside a type: arguments, fields' types, elements,
+/// members, parameters' types and the result, a refinement's base.
+pub fn type_parts(declared: Type) -> []Type {
+  match declared {
+    TypeNamed { arguments, .. } => arguments,
+    TypeRecord { fields, .. } => [field.type_ for field in fields],
+    TypeTuple { elements } => elements,
+    TypeSum { members } => members,
+    TypeFunction { parameters, result } => {
+      mut parts := [parameter.type_ for parameter in parameters]
+      mut parts.push(result)
+      parts
+    },
+    TypeRefined { base, .. } => [base],
+    _ => [],
   }
 }
 
@@ -428,7 +563,7 @@ pub fn fits(mut solver: Solver, world: World, core: CoreKeys, actual, expected: 
               world,
               core,
               key,
-              given: arguments,
+              given:  arguments,
               wanted: wanted_arguments,
             )
           },
@@ -511,7 +646,8 @@ fn bind(mut solver: Solver, core: CoreKeys, index: usize, bound: Type) -> Bool {
 }
 
 /// The occurs check: whether the variable `index` is inside `type`.
-pub fn occurs(solver: Solver, index: usize, declared: Type) -> Bool {
+pub fn occurs(solver: Solver, index: usize, declared: Type) -> Bool
+  decreases resolved_depth(solver, declared) {
   match resolve(solver, declared) {
     TypeNamed { arguments, .. } => arguments.any(
       argument -> occurs(solver, index, declared: argument),
@@ -616,7 +752,7 @@ pub fn unify(mut solver: Solver, world: World, core: CoreKeys, left, right: Type
             mut solver,
             world,
             core,
-            left: padded(core, items: arguments, length: other_arguments.len()),
+            left:  padded(core, items: arguments, length: other_arguments.len()),
             right: padded(core, items: other_arguments, length: arguments.len()),
           )
         }
@@ -639,7 +775,7 @@ pub fn unify(mut solver: Solver, world: World, core: CoreKeys, left, right: Type
         mut solver,
         world,
         core,
-        left: elements,
+        left:  elements,
         right: other_elements,
       ),
       _ => false,
@@ -719,7 +855,7 @@ pub fn instance_allowed(
             },
             DeriveBound { contract_: derived_contract } => if !derives(
               world,
-              declared: argument_head,
+              declared:     argument_head,
               contract_key: derived_contract,
             ) {
               return false
@@ -830,7 +966,7 @@ fn fits_plain(mut solver: Solver, world: World, core: CoreKeys, given, wanted: T
             world,
             core,
             key,
-            given: arguments,
+            given:  arguments,
             wanted: wanted_arguments,
           )
         }
@@ -951,7 +1087,7 @@ pub fn implements(
           mut solver,
           world,
           core,
-          left: given,
+          left:  given,
           right: substitute(declared: implementation.target, arguments: instantiation),
         )
           && same_arguments(
@@ -966,7 +1102,7 @@ pub fn implements(
             solver,
             world,
             core,
-            bounds: implementation.bounds,
+            bounds:    implementation.bounds,
             arguments: instantiation,
           ) {
           commit(mut solver, at)
@@ -984,22 +1120,22 @@ pub fn implements(
           mut solver,
           world,
           core,
-          left: as_sum(world, declared: given),
+          left:  as_sum(world, declared: given),
           right: substitute(declared: implementation.target, arguments: wide_instantiation),
         )
           && same_arguments(
             mut solver,
             world,
             core,
-            given: implementation.arguments,
+            given:         implementation.arguments,
             instantiation: wide_instantiation,
-            wanted: wanted_arguments,
+            wanted:        wanted_arguments,
           )
           && instance_allowed(
             solver,
             world,
             core,
-            bounds: implementation.bounds,
+            bounds:    implementation.bounds,
             arguments: wide_instantiation,
           ) {
           commit(mut solver, at)
@@ -1034,7 +1170,7 @@ fn same_arguments(
         mut solver,
         world,
         core,
-        left: substitute(declared: argument, arguments: instantiation),
+        left:  substitute(declared: argument, arguments: instantiation),
         right: other,
       ) {
         return false
@@ -1135,7 +1271,7 @@ law variance_safe(solver: Solver, world: World, core: CoreKeys, generic: Id, low
     solver,
     world,
     core,
-    actual: TypeNamed { key: generic, arguments: [low] },
+    actual:   TypeNamed { key: generic, arguments: [low] },
     expected: TypeNamed { key: generic, arguments: [high] },
   )
 
@@ -1165,7 +1301,8 @@ fn settled_after(solver: Solver, world: World, core: CoreKeys, left, right, show
 }
 
 /// `type` with every variable replaced by what it was unified with.
-pub fn settled(solver: Solver, declared: Type) -> Type {
+pub fn settled(solver: Solver, declared: Type) -> Type
+  decreases resolved_depth(solver, declared) {
   match resolve(solver, declared) {
     TypeNamed { key, arguments } => TypeNamed {
       key,
