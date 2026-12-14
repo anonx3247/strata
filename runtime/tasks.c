@@ -394,6 +394,9 @@ struct Task {
 #endif
 };
 
+// A task's record: the task, then its heap, then its outside world.
+#define TASK_RECORD_BYTES (sizeof(Task) + sizeof(Heap) + sizeof(Outside))
+
 struct Scope {
   Task *owner;
   Scope *outer;
@@ -712,8 +715,9 @@ static void timer_settle(Carrier *c, int at) {
 
 static void timer_add(Carrier *c, Task *task) {
   if (c->timer_count == c->timer_room) {
+    size_t old_room = (size_t)c->timer_room;
     c->timer_room = c->timer_room ? c->timer_room * 2 : 16;
-    c->timers = realloc(c->timers, (size_t)c->timer_room * sizeof *c->timers);
+    c->timers = record_grown(c->timers, old_room * sizeof *c->timers, (size_t)c->timer_room * sizeof *c->timers);
   }
   task->timer_at = c->timer_count;
   c->timers[c->timer_count++] = task;
@@ -766,7 +770,7 @@ static void settle(Carrier *c, Task *task) {
 #ifdef STRATA_TSAN
     __tsan_destroy_fiber(task->fiber);
 #endif
-    if (__atomic_sub_fetch(&task->refs, 1, __ATOMIC_ACQ_REL) == 0) free(task);
+    if (__atomic_sub_fetch(&task->refs, 1, __ATOMIC_ACQ_REL) == 0) record_given_back(task, TASK_RECORD_BYTES);
   }
 }
 
@@ -846,10 +850,13 @@ static void carrier_loop(void *given) {
   }
 }
 
+// The bytes of a carrier thread's stack for signals (`sigaltstack`).
+#define SIGNAL_STACK_BYTES ((size_t)1 << 16)
+
 static void carrier_thread_start(Carrier *c) {
   this_carrier = c;
-  c->signal_stack = malloc(1 << 16);
-  stack_t alternate = {.ss_sp = c->signal_stack, .ss_size = 1 << 16, .ss_flags = 0};
+  c->signal_stack = record_taken(SIGNAL_STACK_BYTES);
+  stack_t alternate = {.ss_sp = c->signal_stack, .ss_size = SIGNAL_STACK_BYTES, .ss_flags = 0};
   sigaltstack(&alternate, NULL);
 #ifdef STRATA_TSAN
   c->fiber = __tsan_get_current_fiber();
@@ -863,14 +870,14 @@ static void *carrier_thread(void *given) {
   // a thread of one task: that task has ended
   stack_t none = {.ss_flags = SS_DISABLE};
   sigaltstack(&none, NULL);
-  free(c->signal_stack);
+  record_given_back(c->signal_stack, SIGNAL_STACK_BYTES);
   close(c->poller);
 #if !defined(__APPLE__)
   close(c->wake_descriptor);
 #endif
-  free(c->timers);
+  record_given_back(c->timers, (size_t)c->timer_room * sizeof *c->timers);
   pthread_mutex_destroy(&c->lock);
-  free(c);
+  record_given_back(c, sizeof *c);
   return NULL;
 }
 
@@ -985,8 +992,9 @@ static void park(Task *me, pthread_mutex_t **locks, int count, int run_held, int
   pthread_mutex_unlock(&c->lock);
   if (on_virtual) {
     if (run.virtual_count == run.virtual_room) {
+      size_t old_room = (size_t)run.virtual_room;
       run.virtual_room = run.virtual_room ? run.virtual_room * 2 : 16;
-      run.virtual_timers = realloc(run.virtual_timers, (size_t)run.virtual_room * sizeof *run.virtual_timers);
+      run.virtual_timers = record_grown(run.virtual_timers, old_room * sizeof *run.virtual_timers, (size_t)run.virtual_room * sizeof *run.virtual_timers);
     }
     run.virtual_timers[run.virtual_count++] = me;
     me->in_virtual = 1;
@@ -1297,8 +1305,9 @@ static word share_marks_given;
 // Lists a block a walk marked shared by the scope (core.pages' `WALK_MARKED`), with the count it had.
 static void shared_listed(Scope *scope, word block, word count) {
   if (scope->shared_count == scope->shared_room) {
-    scope->shared_room = scope->shared_room ? scope->shared_room * 2 : 256;
-    scope->shared = realloc(scope->shared, scope->shared_room * sizeof *scope->shared);
+    size_t old_room = scope->shared_room;
+    scope->shared_room = old_room ? old_room * 2 : 256;
+    scope->shared = record_grown(scope->shared, old_room * sizeof *scope->shared, scope->shared_room * sizeof *scope->shared);
     if (!scope->shared) out_of_memory();
   }
   scope->shared[scope->shared_count++] = (SharedBlock){block, count};
@@ -1328,12 +1337,11 @@ static void shared_count(word value, word change) {
     SharedBlock *old = scope->changes;
     size_t old_room = scope->changes_room;
     scope->changes_room = old_room ? old_room * 2 : 64;
-    scope->changes = calloc(scope->changes_room, sizeof *scope->changes);
-    if (!scope->changes) out_of_memory();
+    scope->changes = record_taken(scope->changes_room * sizeof *scope->changes);
     for (size_t at = 0; at < old_room; at++) {
       if (old[at].block) scope->changes[change_slot(scope, old[at].block)] = old[at];
     }
-    free(old);
+    record_given_back(old, old_room * sizeof *old);
   }
   size_t at = change_slot(scope, value);
   if (!scope->changes[at].block) {
@@ -1371,8 +1379,9 @@ word strata_share(word value, word routine, word release) {
     // the first block marked is the value's own
     scope->shared[first].count++;
     if (scope->root_count == scope->root_room) {
-      scope->root_room = scope->root_room ? scope->root_room * 2 : 8;
-      scope->roots = realloc(scope->roots, scope->root_room * sizeof *scope->roots);
+      size_t old_room = scope->root_room;
+      scope->root_room = old_room ? old_room * 2 : 8;
+      scope->roots = record_grown(scope->roots, old_room * sizeof *scope->roots, scope->root_room * sizeof *scope->roots);
     }
     scope->roots[scope->root_count++] = (SharedRoot){value, release};
   }
@@ -1390,9 +1399,9 @@ static void shared_restore(Scope *scope, int let_go) {
     }
     for (size_t at = 0; at < scope->root_count; at++) drop_by(scope->roots[at].value, scope->roots[at].release);
   }
-  free(scope->shared);
-  free(scope->changes);
-  free(scope->roots);
+  record_given_back(scope->shared, scope->shared_room * sizeof *scope->shared);
+  record_given_back(scope->changes, scope->changes_room * sizeof *scope->changes);
+  record_given_back(scope->roots, scope->root_room * sizeof *scope->roots);
   scope->shared = scope->changes = NULL;
   scope->roots = NULL;
   scope->shared_room = scope->shared_count = scope->changes_room = scope->changes_count = scope->root_room = scope->root_count = 0;
@@ -1453,12 +1462,10 @@ typedef struct Handed {
 
 // The scope-shared blocks a walk found (core.pages' `WALK_SHARED`), as what comes with a heap given away.
 static Handed *handed_of(word record) {
-  Handed *handed = calloc(1, sizeof *handed);
-  if (!handed) out_of_memory();
   size_t count = (size_t)WALK(record, WALK_SHARED + 2);
+  Handed *handed = record_taken(sizeof *handed + count * sizeof(word));
   if (count) {
-    handed->shared = malloc(count * sizeof *handed->shared);
-    if (!handed->shared) out_of_memory();
+    handed->shared = (word *)(handed + 1);
     memcpy(handed->shared, (word *)WALK(record, WALK_SHARED), count * sizeof *handed->shared);
     handed->shared_count = count;
   }
@@ -1488,18 +1495,17 @@ static int handed_joinable(Heap *heap, Handed *handed) {
   return 1;
 }
 
+// Gives back a message's record of the scope-shared blocks its heap holds.
+static void handed_free(Handed *handed) {
+  record_given_back(handed, sizeof *handed + handed->shared_count * sizeof(word));
+}
+
 // The scope-shared blocks a heap given with a message holds, counted by the running task that takes it in.
 static void handed_join(Message *message) {
   Handed *handed = message->handed;
   for (size_t at = 0; at < handed->shared_count; at++) shared_count(handed->shared[at], 1);
-  free(handed->shared);
-  free(handed);
+  handed_free(handed);
   message->handed = NULL;
-}
-
-static void handed_free(Handed *handed) {
-  free(handed->shared);
-  free(handed);
 }
 
 // Whether `value` is all `heap` holds, as `heap_is_value` says, found by copying it with its type's routine `copy`
@@ -1691,8 +1697,8 @@ static void channel_let_go(Channel *channel) {
     message_drop(&message);
   }
   pthread_mutex_destroy(&channel->lock);
-  free(channel->buffer);
-  free(channel);
+  record_given_back(channel->buffer, (size_t)channel->capacity * sizeof *channel->buffer);
+  record_given_back(channel, sizeof *channel);
 }
 
 // Closes an end: the channel ends for its receivers when its last sender closes, and for its senders when its last receiver goes.
@@ -1739,10 +1745,10 @@ static word end_new(Channel *channel, word kind, word record) {
 }
 
 word strata_channel_new(word capacity, word reply, word sender, word receiver) {
-  Channel *channel = calloc(1, sizeof *channel);
+  Channel *channel = record_taken(sizeof *channel);
   pthread_mutex_init(&channel->lock, NULL);
   channel->capacity = capacity;
-  if (capacity > 0) channel->buffer = calloc((size_t)capacity, sizeof *channel->buffer);
+  if (capacity > 0) channel->buffer = record_taken((size_t)capacity * sizeof *channel->buffer);
   channel->holders = 2;
   channel->senders = channel->receivers = 1;
   end_new(channel, RECEIVER, receiver);
@@ -1935,8 +1941,9 @@ static int arms_wait(Task *me, Arm *arms, int count, int64_t deadline, const cha
 
 static Arm *arm_add(Task *me) {
   if (me->arm_count == me->arm_room) {
+    size_t old_room = (size_t)me->arm_room;
     me->arm_room = me->arm_room ? me->arm_room * 2 : 4;
-    me->arms = realloc(me->arms, (size_t)me->arm_room * sizeof *me->arms);
+    me->arms = record_grown(me->arms, old_room * sizeof *me->arms, (size_t)me->arm_room * sizeof *me->arms);
   }
   Arm *arm = &me->arms[me->arm_count++];
   memset(arm, 0, sizeof *arm);
@@ -2088,7 +2095,7 @@ word strata_task_carriers(void) { return carrier_count; }
 
 static Scope *scope_new(int race) {
   Task *me = me_now();
-  Scope *scope = calloc(1, sizeof *scope);
+  Scope *scope = record_taken(sizeof *scope);
   scope->owner = me;
   scope->heap = now()->heap;
   scope->outer = me->scopes;
@@ -2129,11 +2136,11 @@ static void scope_free(Task *me, Scope *scope) {
     free(task->panic_text);
     free(task->panic_trace);
     task->panic_text = task->panic_trace = NULL;
-    if (__atomic_sub_fetch(&task->refs, 1, __ATOMIC_ACQ_REL) == 0) free(task);
+    if (__atomic_sub_fetch(&task->refs, 1, __ATOMIC_ACQ_REL) == 0) record_given_back(task, TASK_RECORD_BYTES);
     task = next;
   }
   me->scopes = scope->outer;
-  free(scope);
+  record_given_back(scope, sizeof *scope);
 }
 
 word strata_scope_end(word given) {
@@ -2228,11 +2235,14 @@ static void task_end(Task *me, int outcome) {
     n->heap = arena->outer;
     strata_heap_set(n->heap->pages);
     heap_end(arena, 0);
-    free(arena);
+    record_given_back(arena, sizeof *arena);
   }
   heap_end(me->heap, outcome == ENDED_WELL);
-  free(me->arms);
+  record_given_back(me->arms, (size_t)me->arm_room * sizeof *me->arms);
+  me->arm_room = me->arm_count = 0;
   me->arms = NULL;
+  // contract: a task on a thread of its own allocates nothing on it from here; its slots in the tables of heaps go back before its scope or awaiters see it ended
+  if (me->own_thread) strata_thread_heaps_given_back(*(word *)main_heap.pages);
   Scope *scope = me->scope;
   pthread_mutex_lock(&run.lock);
   me->outcome = outcome;
@@ -2278,9 +2288,10 @@ static void task_stop(Task *me) {
   while (me->regions) {
     Region *region = me->regions;
     me->regions = region->outer;
-    free(region->thawed);
+    record_given_back(region->thawed, 2 * region->thawed_count * sizeof *region->thawed);
+    record_given_back(region->held, region->held_room * sizeof *region->held);
     message_drop(&region->message);
-    free(region);
+    record_given_back(region, sizeof *region);
   }
   message_drop(&me->captures);
   task_end(me, me->panic_text ? PANICKED : CANCELLED);
@@ -2324,7 +2335,7 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   Scope *open = me->scopes;
   while (open && open != scope) open = open->outer;
   if (!open) fail("a `spawn` into a scope that has ended: a lambda that spawns was kept past the end of the scope it was written in (SPEC.md 9.1)");
-  Task *task = calloc(1, sizeof *task + sizeof(Heap) + sizeof(Outside));
+  Task *task = record_taken(TASK_RECORD_BYTES);
   task->heap = (Heap *)(task + 1);
   task->outside = (Outside *)(task->heap + 1);
   heap_start(task->heap, NULL);
@@ -2351,7 +2362,7 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   if (seeded) {
     c = &carriers[0];
   } else if (placement == -3) {
-    c = calloc(1, sizeof *c);
+    c = record_taken(sizeof *c);
     carrier_prepare(c, -1);
     c->own = 1;
     task->own_thread = 1;
@@ -2711,7 +2722,7 @@ word strata_descriptor_wait(word descriptor, word writing, word until) {
 word strata_arena_begin(word size) {
   Now *n = now();
   if (n->heap->depth >= 250) fail("arenas inside each other too deep");
-  Heap *arena = malloc(sizeof *arena);
+  Heap *arena = record_taken(sizeof *arena);
   size_t words = (size_t)size / 8;
   heap_start(arena, n->heap);
   strata_heap_limit(arena->pages, (word)words);
@@ -2769,7 +2780,7 @@ word strata_arena_end(word given) {
   // nothing outside points into a sealed arena: its blocks, never counted, go all at once; blocks it placed outside and never gave (no value copied out) are freed
   if (((word *)arena->pages)[HEAP_DESTINATION] > 0) strata_placed_freed(arena->pages);
   heap_end(arena, 0);
-  free(arena);
+  record_given_back(arena, sizeof *arena);
   return 0;
 }
 
@@ -2788,8 +2799,7 @@ static int frozen_in_place(Region *region, word value, word copy) {
     strata_walk_end(record);
     return 0;
   }
-  region->thawed = malloc(2 * blocks * sizeof *region->thawed);
-  if (!region->thawed) out_of_memory();
+  region->thawed = record_taken(2 * blocks * sizeof *region->thawed);
   region->thawed_count = blocks;
   for (size_t at = 0; at < blocks; at++) {
     word block = reached[3 * at];
@@ -2806,7 +2816,7 @@ static int frozen_in_place(Region *region, word value, word copy) {
 
 word strata_freeze(word value, word copy) {
   Task *me = me_now();
-  Region *region = calloc(1, sizeof *region);
+  Region *region = record_taken(sizeof *region);
   if (!copy) region->message = (Message){.root = value};
   else if (!frozen_in_place(region, value, copy)) {
     word record = copy_walk_begin(1);
@@ -2838,9 +2848,9 @@ word strata_frozen_copy(word given, word value, word copy) {
       word *held = (word *)WALK(record, WALK_HELD);
       for (word at = 0; at < WALK(record, WALK_HELD + 2); at++) {
         if (region->held_count == region->held_room) {
-          region->held_room = region->held_room ? region->held_room * 2 : 1024;
-          region->held = realloc(region->held, region->held_room * sizeof *region->held);
-          if (!region->held) out_of_memory();
+          size_t old_room = region->held_room;
+          region->held_room = old_room ? old_room * 2 : 1024;
+          region->held = record_grown(region->held, old_room * sizeof *region->held, region->held_room * sizeof *region->held);
         }
         region->held[region->held_count++] = held[at];
       }
@@ -2872,14 +2882,14 @@ word strata_frozen_end(word given, word input) {
     HEADER_OF(block) &= ~FROZEN;
     COUNT_OF(block) = (int32_t)region->thawed[2 * at + 1];
   }
-  free(region->thawed);
+  record_given_back(region->thawed, 2 * region->thawed_count * sizeof *region->thawed);
   for (size_t at = 0; at < region->held_count; at++) {
     word block = region->held[at];
     if (!(HEADER_OF(block) & FROZEN)) COUNT_OF(block)++;
   }
-  free(region->held);
+  record_given_back(region->held, region->held_room * sizeof *region->held);
   message_drop(&region->message);
-  free(region);
+  record_given_back(region, sizeof *region);
   return 0;
 }
 
@@ -2911,7 +2921,7 @@ static void tasks_start(void) {
     atexit(report_stalls);
   }
   carrier_count = cores < 1 ? 1 : (int)cores;
-  carriers = calloc((size_t)carrier_count, sizeof *carriers);
+  carriers = record_taken((size_t)carrier_count * sizeof *carriers);
   for (int index = 0; index < carrier_count; index++) carrier_prepare(&carriers[index], index);
   Carrier *first = &carriers[0];
   first->started = 1;

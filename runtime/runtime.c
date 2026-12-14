@@ -60,6 +60,15 @@ word strata_copy_found(void);
 word strata_compact_undone(word record);
 word strata_survey_undone(word record);
 word strata_leaf_copied(word value);
+word strata_record_taken(word words);
+word strata_record_given_back(word record, word words);
+word strata_thread_heaps_given_back(word region);
+// The task runtime's records (core.pages' `strata_record_taken`): `bytes` zero bytes, given back from any thread with the same `bytes`.
+#define RECORD_WORDS(bytes) ((word)(((bytes) + 7) / 8))
+#define record_taken(bytes) ((void *)strata_record_taken(RECORD_WORDS(bytes)))
+#define record_given_back(record, bytes) do { if (record) strata_record_given_back((word)(record), RECORD_WORDS(bytes)); } while (0)
+// A record of `bytes` holding the `old_bytes` of `old`, which is given back.
+#define record_grown(old, old_bytes, bytes) ({ void *grown_ = record_taken(bytes); if (old) { memcpy(grown_, (old), (old_bytes)); strata_record_given_back((word)(old), RECORD_WORDS(old_bytes)); } grown_; })
 word strata_copy_leaf(word value);
 #define HEAP_WALK 69
 #define WALK(record, offset) (((word *)(record))[offset])

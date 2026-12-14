@@ -10,6 +10,7 @@ use runtime.{
   runtime_task_take,
 }
 use numbers.{int_word, int_of}
+use pages.record_heap_slots_held
 use run_model.{
   Run,
   Time,
@@ -69,6 +70,11 @@ pub type Placement =
 /// The number of carriers.
 pub fn carrier_count() -> Natural {
   int_of(runtime_task_carriers())
+}
+
+/// The threads holding a slot of the table of record heaps the task runtime takes its records from: the carriers and threads of tasks that took records and have not ended (a thread gives its slot back when it ends).
+pub fn record_threads() -> Natural {
+  int_of(record_heap_slots_held())
 }
 
 /// A size of memory, in bytes: a task's stack, an arena's region (SPEC.md 9.10, 10.3). `Bytes { count: n }`, or `kibibytes(n)`, `mebibytes(n)`.
