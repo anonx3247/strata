@@ -98,6 +98,7 @@ noalloc fn changes_in_substitution(_type: Expression) -> Bool {
     TypeApplication { arguments, .. } => any_changes(types: arguments),
     TupleType { elements } => any_changes(types: elements),
     SumType { members } => any_changes(types: members),
+    Named { inner, .. } => changes_in_substitution(inner),
     FunctionType { parameters, result } => {
       for parameter in parameters {
         if changes_in_substitution(parameter.type_) {
@@ -194,6 +195,10 @@ fn substituted_walk(
         )
       }
       Expression { type_: type_.type_, form: RecordType { fields: changed, open } }
+    },
+    Named { id, inner } => Expression {
+      type_: type_.type_,
+      form: Named { id, inner: substituted_walk(bindings, self_type, type_: inner) },
     },
     Refinement { base, .. } => substituted_walk(bindings, self_type, type_: base),
     _ => type_,
