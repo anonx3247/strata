@@ -299,15 +299,10 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
       index,
       keys,
       terms,
-      range_name: generic_name_start(
-        index,
-        module: "collections",
-        name: "Range",
-      ),
+      range_name: generic_name_start(index, name: "core:collections.Range"),
       range_inclusive_name: generic_name_start(
         index,
-        module: "collections",
-        name: "RangeInclusive",
+        name: "core:collections.RangeInclusive",
       ),
       touched: Dict {},
     },

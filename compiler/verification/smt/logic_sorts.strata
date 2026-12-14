@@ -77,9 +77,9 @@ pub type Logic = {
   pub touched: Dict[String, Id],
 }
 
-/// The start of the name of each datatype made from core's generic type of a name: its key and the bracket that opens its arguments. A text no name starts with when core has no such type.
-pub fn generic_name_start(index: Index, module, name: String) -> String {
-  match core_key(index, module, name) {
+/// The start of the name of each datatype made from core's generic type of a name, written whole (`core_key`): its key and the bracket that opens its arguments. A text no name starts with when core has no such type.
+pub fn generic_name_start(index: Index, name: String) -> String {
+  match core_key(index, name) {
     Some(key) => type_key(
       Expression { type_: None, form: Global { key } },
       table: index.table,
@@ -92,33 +92,21 @@ pub fn generic_name_start(index: Index, module, name: String) -> String {
 /// The keys, read from a program's index.
 pub fn find_logic_keys(_index: Index) -> LogicKeys {
   LogicKeys {
-    bool: core_key(index: _index, module: "types", name: "Bool"),
-    true_atom: core_key(index: _index, module: "types", name: "True"),
-    false_atom: core_key(index: _index, module: "types", name: "False"),
-    int: core_key(index: _index, module: "numbers", name: "Int"),
-    string: core_key(index: _index, module: "text", name: "String"),
-    list: core_key(index: _index, module: "collections", name: "List"),
-    list_len: core_key(index: _index, module: "collections", name: "List.len"),
-    list_item: core_key(
-      index: _index,
-      module: "collections",
-      name: "List.item",
-    ),
-    list_push: core_key(
-      index: _index,
-      module: "collections",
-      name: "List.push",
-    ),
-    byte_len: core_key(index: _index, module: "text", name: "String.byte_len"),
-    panic: core_key(index: _index, module: "errors", name: "panic"),
-    eq_contract: core_key(index: _index, module: "ops", name: "Eq"),
-    index_contract: core_key(index: _index, module: "ops", name: "Index"),
-    ref_snapshot: core_key(
-      index: _index,
-      module: "memory",
-      name: "Ref.snapshot",
-    ),
-    ref_mutate: core_key(index: _index, module: "memory", name: "Ref.mutate"),
+    bool: core_key(index: _index, name: "core:types.Bool"),
+    true_atom: core_key(index: _index, name: "core:types.True"),
+    false_atom: core_key(index: _index, name: "core:types.False"),
+    int: core_key(index: _index, name: "core:numbers.Int"),
+    string: core_key(index: _index, name: "core:text.String"),
+    list: core_key(index: _index, name: "core:collections.List"),
+    list_len: core_key(index: _index, name: "core:collections.List.len"),
+    list_item: core_key(index: _index, name: "core:collections.List.item"),
+    list_push: core_key(index: _index, name: "core:collections.List.push"),
+    byte_len: core_key(index: _index, name: "core:text.String.byte_len"),
+    panic: core_key(index: _index, name: "core:errors.panic"),
+    eq_contract: core_key(index: _index, name: "core:ops.Eq"),
+    index_contract: core_key(index: _index, name: "core:ops.Index"),
+    ref_snapshot: core_key(index: _index, name: "core:memory.Ref.snapshot"),
+    ref_mutate: core_key(index: _index, name: "core:memory.Ref.mutate"),
   }
 }
 
@@ -259,10 +247,9 @@ fn named_sort(
   }
   if Some(key) == logic.keys.int
     || machine_integer(index: logic.index, type_: whole) is Some(_)
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Signed")
     || Some(key)
-      == core_key(index: logic.index, module: "numbers", name: "Signed")
-    || Some(key)
-      == core_key(index: logic.index, module: "numbers", name: "Unsigned") {
+      == core_key(index: logic.index, name: "core:numbers.Unsigned") {
     return IntegerSort
   }
   if Some(key) == logic.keys.string {
@@ -439,10 +426,8 @@ pub fn is_integer_type(logic: Logic, type_: Expression) -> Bool {
   }
   Some(key) == logic.keys.int
     || machine_integer(index: logic.index, type_: plain) is Some(_)
-    || Some(key)
-      == core_key(index: logic.index, module: "numbers", name: "Signed")
-    || Some(key)
-      == core_key(index: logic.index, module: "numbers", name: "Unsigned")
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Signed")
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Unsigned")
 }
 
 /// The definition of the type a key names, when it is a type definition.

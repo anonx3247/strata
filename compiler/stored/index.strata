@@ -607,9 +607,9 @@ fn plain_base(_type: Expression) -> Expression {
   }
 }
 
-/// The key core declares `name` with in its module `module`: `core_key(index, "collections", "List.push")`.
-pub fn core_key(index: Index, module, name: String) -> Id? {
-  index.named.get("core:" + module + "." + name)
+/// The key core declares a name with, the name written whole with its module: `core_key(index, "core:collections.List.push")`.
+pub fn core_key(index: Index, name: String) -> Id? {
+  index.named.get(name)
 }
 
 /// The path of the module a key names something of.
