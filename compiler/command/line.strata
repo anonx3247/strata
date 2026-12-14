@@ -702,7 +702,7 @@ type Command =
     seed: String?,
     /// --skip Leave out the tests whose names hold this.
     skip: []String,
-    /// -o The test program (`.strata/tests` in the package when not given).
+    /// -o Where the tests are compiled: `OUTPUT.o`, and `OUTPUT.jit` naming the objects a test runs with (`.strata/tests` in the package when not given).
     output: String?,
     /// Check the lowered program is well formed, a check of the compiler.
     check_mir: Bool,
@@ -718,6 +718,14 @@ type Command =
     runtime: String?,
     /// The backend: `llvm`, the one there is, accepted for older scripts.
     backend: String?,
+  }
+  /// Runs one compiled test, a step of `test` and `verify`.
+  /// The test at POSITION of the tests PLACE names (`OUTPUT.jit` of `test`), linked and run in this process by the JIT; its exit code is the test's.
+  | TestRun {
+    /// The file naming the compiled tests' objects.
+    folder: String,
+    /// [POSITION] The test's position.
+    filter: String?,
   }
   /// Proves the package's obligations.
   /// Or those of the definitions SELECTOR names: a line for each with its verdict and rung, then the count for each verdict. A function with a check no rung decides is run on generated cases: it is reported as fuzzed, never as proven.

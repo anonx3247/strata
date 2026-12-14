@@ -1,20 +1,25 @@
-//! `test` (SPEC.md 14.4): the package's tests built as one program, run once for each test, a plain test's tasks in the order a seed gives (SPEC.md 9.7).
+//! `test` (SPEC.md 14.4): the package's tests compiled once for the JIT, then linked and run by it in a process of its own for each test, a plain test's tasks in the order a seed gives (SPEC.md 9.7).
 
 use std.io.Console
 use std.fs.Files
 use std.process.{Process, Finished}
 use std.io.IoError
-use backend.build_tests_llvm
+use backend.{
+  build_tests_jit,
+  compiled_tests_text,
+  compiled_tests_of,
+  run_compiled_test,
+  strata_program,
+}
 use command.line.{Options, LoadedProgram, load, failed, report_problems, home_path}
-use backend.llvm.link.program_path
 use command.edit.json_text
 use storage.files.{task_stack, linked_libraries}
 
-/// `strata test FOLDER [FILTER]` through the LLVM backend: one program of the
-/// package's tests, run once for each test whose name holds FILTER; each
+/// `strata test FOLDER [FILTER]` through the JIT: the package's tests whose
+/// names hold FILTER compiled once, then each run by `strata test-run`; each
 /// test's name, the first line of its description, and `ok` or `failed`
 /// (with what the failed run printed). The exit code is 1 when a test failed.
-fn run_tests_llvm(
+fn run_tests_jit(
   options: Options,
   loaded: LoadedProgram,
   cap console: Console,
@@ -33,7 +38,7 @@ fn run_tests_llvm(
     Ok(found) => found,
     Err(_) => "",
   }
-  tests := build_tests_llvm(
+  compiled := build_tests_jit(
     packages:     loaded.packages,
     filter:       options.filter,
     integration_: options.flags.contains("--integration"),
@@ -46,6 +51,12 @@ fn run_tests_llvm(
     cap disk,
     cap process,
   ) except messages { return report_problems(problems: messages, cap console) }
+  tests := compiled.tests
+  place := output + ".jit"
+  disk.write(path: place, text: compiled_tests_text(compiled)) except problem {
+    return failed(messages: [problem.message], cap console)
+  }
+  program := strata_program(cap disk, cap process)
   seeds := drawn_seeds(given: options.values.get("--seed"), cap process) except problem {
     return failed(messages: [problem], cap console)
   }
@@ -73,7 +84,7 @@ fn run_tests_llvm(
     } else {
       seed_at(seeds, position)
     }
-    match run_test(program: program_path(output), position, seed, cap process) {
+    match run_test(program, place, position, seed, cap process) {
       Ok(finished) => if finished.code == 0 {
         passed += 1
         say_test(
@@ -167,9 +178,9 @@ fn seed_at(_seeds: Seeds, position: usize) -> Int {
   }
 }
 
-/// Runs the test at a position of a test program; with a seed, its tasks run on one carrier in the order the seed gives (the runtime reads `STRATA_DETERMINISTIC_SCHEDULE`).
+/// Runs the test at a position of the compiled tests `place` names, in a process of its own (`strata test-run`, the `program`); with a seed, its tasks run on one carrier in the order the seed gives (the runtime reads `STRATA_DETERMINISTIC_SCHEDULE`).
 fn run_test(
-  program: String,
+  program, place: String,
   position: usize,
   seed: Int?,
   cap process: Process,
@@ -177,10 +188,34 @@ fn run_test(
   match seed {
     Some(number) => process.run(
       program:   "/usr/bin/env",
-      arguments: ["STRATA_DETERMINISTIC_SCHEDULE=" + number.text(), program, position.text()],
+      arguments: [
+        "STRATA_DETERMINISTIC_SCHEDULE=" + number.text(),
+        program,
+        "test-run",
+        place,
+        position.text(),
+      ],
       input:     "",
     ),
-    None => process.run(program, arguments: [position.text()], input: ""),
+    None => process.run(program, arguments: ["test-run", place, position.text()], input: ""),
+  }
+}
+
+/// `strata test-run PLACE POSITION`: the test at POSITION of the compiled tests PLACE names (`compiled_tests_text`), linked and run in this process by the JIT; its exit code.
+pub fn run_one(options: Options, cap console: Console, cap disk: Files) -> Int {
+  text := disk.read(options.folder) except problem {
+    return failed(messages: [problem.message], cap console)
+  }
+  position := match options.filter.parse_int() {
+    Some(number) => match usize(number) {
+      Ok(found) => found,
+      Err(_) => return failed(messages: ["`test-run` takes a position from 0"], cap console),
+    },
+    None => return failed(messages: ["`test-run` takes a position"], cap console),
+  }
+  match run_compiled_test(compiled: compiled_tests_of(text), position) {
+    Ok(code) => code,
+    Err(problem) => failed(messages: [problem], cap console),
   }
 }
 
@@ -194,7 +229,7 @@ pub fn command(
   loaded := load(options, cap disk, cap process) except messages {
     return report_problems(problems: messages, cap console)
   }
-  run_tests_llvm(options, loaded, cap console, cap disk, cap process)
+  run_tests_jit(options, loaded, cap console, cap disk, cap process)
 }
 
 /// Says how a test went: its name, the first line of its description and
