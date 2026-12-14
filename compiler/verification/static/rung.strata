@@ -1857,8 +1857,7 @@ fn grid_cells(names: []String, rows: usize) -> []Bool
   if rows <= 0 {
     []
   } else {
-    grid_cells(names, rows: rows - 1)
-      + row_cells(names, row: rows - 1, column: names.len())
+    grid_cells(names, rows: rows - 1) + row_cells(names, row: rows - 1, column: names.len())
   }
 }
 
@@ -1905,8 +1904,7 @@ law appended_at(first, second: []Bool, offset: usize)
       },
       [_, ..rest] => {
         appended_at(first: rest, second, offset)
-        lemma back: 1 + rest.len() + offset - 1
-          == rest.len() + offset by arithmetic
+        lemma back: 1 + rest.len() + offset - 1 == rest.len() + offset by arithmetic
         simplify
       },
     }
@@ -1918,8 +1916,7 @@ law grid_cells_keep(names: []String, rows, place: usize)
     && names.len() <= 18446744073709551615
     && 0 < rows
     && Int(place) < (Int(rows) - 1) * Int(names.len())
-  holds grid_cells(names, rows)[place]
-    == grid_cells(names, rows: rows - 1)[place]
+  holds grid_cells(names, rows)[place] == grid_cells(names, rows: rows - 1)[place]
   by {
     grid_cells_count(names, rows: rows - 1)
     simplify
@@ -1938,7 +1935,7 @@ law grid_cells_last(names: []String, rows, row, column: usize)
     grid_cells_count(names, rows: rows - 1)
     row_cells_count(names, row: rows - 1, column: names.len())
     appended_at(
-      first: grid_cells(names, rows: rows - 1),
+      first:  grid_cells(names, rows: rows - 1),
       second: row_cells(names, row: rows - 1, column: names.len()),
       offset: column,
     )
@@ -1956,11 +1953,7 @@ law grid_cells_at(names: []String, rows, row, column: usize)
     == cell(names, row, column)
   by {
     if row + 1 < rows {
-      scaled_at_most(
-        low: Int(row) + 1,
-        high: Int(rows) - 1,
-        times: Int(names.len()),
-      )
+      scaled_at_most(low: Int(row) + 1, high: Int(rows) - 1, times: Int(names.len()))
       grid_cells_keep(names, rows, place: row * names.len() + column)
       grid_cells_at(names, rows: rows - 1, row, column)
       simplify
