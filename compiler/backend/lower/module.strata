@@ -122,6 +122,7 @@ use syntax.walk.{
   PatternNode,
   StatementNode,
   ParameterNode,
+  DefinitionNode,
 }
 use backend.mir.{
   called_names,
@@ -328,7 +329,7 @@ use stored.evaluate.{
   literal as literal_of,
 }
 use syntax.bounds.Bounds
-use stored.made.with_made_types
+use stored.made.{with_made_types, made_from, open_applications_in}
 use stored.index.{
   key_module,
   Index,
@@ -6146,8 +6147,7 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
           if head_key(subject) == None {
             return base
           }
-          key := field_.id
-          return load_slot(mut f, address: base, slot: field_place(mut l, record, field: key))
+          return load_field(mut l, mut f, base, record, field: field_.id, type_: field_.declared)
         }
       }
     },
@@ -7007,19 +7007,37 @@ fn function_value(
   if !l.requested.contains(name) {
     mut l.requested.insert(name)
     mut b := new_builder(name, parameters: count + 1)
+    mut bindings: Dict[usize, Expression] = Dict {}
+    for node in nodes {
+      mut bindings.insert(key: node, value: found.get(node) or unknown_type())
+    }
+    mut result_type := Word
+    match interface_at(home) {
+      Some(interface) => {
+        mut position: usize = 0
+        for parameter in interface.parameters {
+          if !(parameter.mode is Mutable) {
+            set_parameter_type(
+              mut b,
+              position: position + 1,
+              type_:    machine_type(l, type_: substituted(bindings, type_: parameter.type_)),
+            )
+          }
+          position += 1
+        }
+        result_type = machine_type(l, type_: substituted(bindings, type_: interface.result))
+      },
+      None => {},
+    }
     mut arguments: []ValueIndex = []
     for position in 0..count {
       mut arguments.push(ValueIndex(position + 1))
     }
-    result := word(mut b, operation: CallNamed { function: target, arguments })
+    result := emit(mut b, gives: result_type, operation: CallNamed { function: target, arguments })
     dead := new_block(mut b)
     end_block(mut b, end: ReturnValue(result), next: dead)
     match interface_at(home) {
       Some(interface) => {
-        mut bindings: Dict[usize, Expression] = Dict {}
-        for node in nodes {
-          mut bindings.insert(key: node, value: found.get(node) or unknown_type())
-        }
         given := without_names(
           index: l.index,
           type_: substituted(bindings, type_: interface.result),
@@ -12884,6 +12902,18 @@ fn in_place_write(l: Lowering, f: Frame, key: Id, arguments: []Argument) -> InPl
     position += 1
   }
   InPlaceWrite { key: target, home, arguments: placed }
+/// Makes the types the type functions applied in an instance's definition make for its type arguments (`ROA[[..]T]` with `T` known), where they were not made yet: those over type parameters are known only per instance.
+fn make_applied_types(mut l: Lowering, instance: Instance) {
+  if l.index.made.len() == 0 || l.bindings.len() == 0 {
+    return
+  }
+  mut written: []Expression = []
+  open_applications_in(index: l.index, node: DefinitionNode(instance.home.top), found: mut written)
+  if written.len() == 0 {
+    return
+  }
+  pending := [concrete(l, type_: application) for application in written]
+  l.index = made_from(index: l.index, applications: pending)
 }
 
 /// A function compiled for its instance's type arguments: its `requires` and its parameters' refinements checked on entry (SPEC.md 7.6: at the call, after the arguments are evaluated), its `ensures` before it returns. An unchecked instance leaves the checks on entry out: the calls that reach it proved them.
@@ -12907,6 +12937,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   know_optional_values(mut l, layout, interface)
+  make_applied_types(mut l, instance)
   match instance.home.top.form {
     Impl { target, .. } => {
       l.self_type = without_names(

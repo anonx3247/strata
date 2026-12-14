@@ -1092,6 +1092,22 @@ fn put_in_place[T, I: Integer, size: usize?](
   requires index.to_int() < length_of(array).to_int()
   ensures length_of(array) == old length_of(array) {
   stored(array, index: word_of(index.as_index()), element)
+/// `array[index] = element` written where the array is, for a caller that knows one place holds it (`held_once`): a column of a `ROA` written back through its row (core.simd).
+pub fn written_in_place[T](array: [..]T, index: usize, element: T)
+  requires index < array.len() {
+  stored(array, index: word_of(index), element)
+}
+
+/// `array[key] = value` of a chunk written where the array is, the lanes on stored, for a caller that knows one place holds it (`held_once`).
+pub fn chunk_written_in_place[S: MachineScalar](array: [..]S, key: Chunk, value: Vector[S])
+  requires key.end() <= array.len() {
+  address := element_address(array, index: key.start())
+  on: Mask[S] = if fills(value, count: key.count()) {
+    lanes_below(255)
+  } else {
+    lanes_below(key.count())
+  }
+  vector_store(address, on, value)
 }
 
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
