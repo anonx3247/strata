@@ -5928,7 +5928,7 @@ fn lane_at(
   }
   shape := walk.vectors.get(vector) or VectorShape { form: LaneAny, on: [], lanes: 0, kind: kind }
   own_kind := shape.kind or kind
-  value := match shape.form {
+  value: smt_terms.TermId = match shape.form {
     LaneRead { count } => {
       element := any_lane(mut walk, frame, kind: own_kind, mut facts)
       zero := integer(terms: mut walk.logic.terms, value: 0)
@@ -6037,7 +6037,7 @@ fn mask_at(
     Some(known) => return known,
     None => (),
   }
-  value := match walk.masks.get(mask) {
+  value: smt_terms.TermId = match walk.masks.get(mask) {
     Some(MaskCompared { operator, left, right }) => {
       first := lane_at(mut walk, frame, vector: left, lane, kind, mut facts)
       second := lane_at(mut walk, frame, vector: right, lane, kind, mut facts)

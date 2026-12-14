@@ -8735,8 +8735,8 @@ fn lower_call(
                 mut l,
                 mut f,
                 expression,
-                key: write.key,
-                home: write.home,
+                key:       write.key,
+                home:      write.home,
                 arguments: write.arguments,
               ),
               None => match masked_call(mut l, mut f, expression, definition, arguments) {
@@ -12902,6 +12902,8 @@ fn in_place_write(l: Lowering, f: Frame, key: Id, arguments: []Argument) -> InPl
     position += 1
   }
   InPlaceWrite { key: target, home, arguments: placed }
+}
+
 /// Makes the types the type functions applied in an instance's definition make for its type arguments (`ROA[[..]T]` with `T` known), where they were not made yet: those over type parameters are known only per instance.
 fn make_applied_types(mut l: Lowering, instance: Instance) {
   if l.index.made.len() == 0 || l.bindings.len() == 0 {

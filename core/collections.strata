@@ -1092,6 +1092,8 @@ fn put_in_place[T, I: Integer, size: usize?](
   requires index.to_int() < length_of(array).to_int()
   ensures length_of(array) == old length_of(array) {
   stored(array, index: word_of(index.as_index()), element)
+}
+
 /// `array[index] = element` written where the array is, for a caller that knows one place holds it (`held_once`): a column of a `ROA` written back through its row (core.simd).
 pub fn written_in_place[T](array: [..]T, index: usize, element: T)
   requires index < array.len() {
