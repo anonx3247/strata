@@ -57,6 +57,10 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Core and verify
 
+- [ ] **the kernel times out on `loops.halving_eight`.** `strata verify examples/laws` gives `loops.halving_eight: unknown (timed out): the kernel was stopped after 30 s`, on main as built by the seed (2026-12-14), so `tools/check.sh kernel` fails. `halving_nine` on the same function is proven. Where: the kernel's evaluation of a `while` with a `break` (`repeat_of`). Confidence: sure.
+
+- [ ] **the kernel refuses a call that changes a `mut` argument inside a larger expression, and a function that calls itself and changes a parameter.** `y := 1 + f(mut x)` and `while g(mut x) { … }` are refused ("a call that changes an argument inside an expression"); a recursive function with a `mut` parameter is refused. A call in a statement's place, bound by `v := f(mut x)`, or in a function's last place is read (#1478). Where: compiler/verification/kernel/translate.strata (`changing_call`, `function_made`). Confidence: sure.
+
 - [ ] **a record that holds a list of itself has no datatype z3 accepts.** For `type Tree = { label: String, kids: []Tree }`, z3 refuses the declared datatype as "not well-founded": the list's sort is a sequence of `Tree`, and z3 takes no datatype through a sequence. Laws over such a record are unknown.
   Where: compiler verification.smt.logic_sorts (the datatype declarations; a list of the type itself needs a datatype list of its own in the logic). Source: encoder-gaps-2. Confidence: sure (z3's message, 2026-12-14).
 

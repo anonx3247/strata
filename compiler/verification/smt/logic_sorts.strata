@@ -285,6 +285,10 @@ fn named_sort(mut logic: Logic, key: Id, arguments: []Expression, whole: Express
         )
       }
     },
+    Some(AtomEntry { owner, .. }) => sort_of(
+      mut logic,
+      type_: Expression { type_: None, form: Global { key: owner.id } },
+    ),
     _ => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
   }
 }

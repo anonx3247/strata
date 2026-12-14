@@ -1,0 +1,35 @@
+//! The `ensures` of a `T ! E` read through `!`: an atom is a member of its sum, and an arm that returns gives the match no value.
+
+type Failure =
+  | Failed
+
+/// Positive or failed.
+fn positive(x: Int) -> (Int ! Failure) where match it {
+  Ok(value) => value > 0,
+  Err(_) => true,
+} {
+  if x <= 0 {
+    return Failed
+  }
+  x
+}
+
+/// The success is above one.
+fn doubled(x: Int) -> (Int ! Failure) where match it {
+  Ok(value) => value > 1,
+  Err(_) => true,
+} {
+  y := positive(x)!
+  y + y
+}
+
+/// Refuted: the success may be 2.
+fn tripled(x: Int) -> (Int ! Failure) where match it {
+  Ok(value) => value > 2,
+  Err(_) => true,
+} {
+  y := positive(x)!
+  y + y
+}
+
+fn main() {}

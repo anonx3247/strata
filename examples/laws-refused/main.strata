@@ -402,3 +402,39 @@ law named_shades_only(shade: Shade)
       _ => simplify,
     }
   }
+
+/// A false law over a function that changes a `mut` parameter: the call's change is not lost.
+fn bump_once(mut _count: Int) {
+  _count += 1
+}
+
+fn bumped_once(_start: Int) -> Int {
+  mut n := _start
+  bump_once(mut n)
+  n
+}
+
+law bumped_once_unchanged()
+  holds bumped_once(3) == 3
+  by simplify
+
+fn raise_to_zero(mut _value: Int) -> Bool {
+  if _value >= 0 {
+    return false
+  }
+  _value = 0
+  true
+}
+
+/// A false law over a changing call bound to a name inside an `if`: the change reaches past the `if`.
+fn raised_inside(_start: Int) -> Int {
+  mut held := _start
+  if _start < 10 {
+    changed := raise_to_zero(mut held)
+  }
+  held
+}
+
+law raised_inside_unchanged()
+  holds raised_inside(-4) == -4
+  by simplify

@@ -297,6 +297,8 @@ type Frame = {
   self_applied: NamedTerm?,
   /// Whether the expression read now is in the function's last place, where a `return` gives the function's value.
   may_return: Bool,
+  /// Whether a function's body is read for the values its `mut` parameters end with: a value its last place gives is not read.
+  discards_result: Bool,
 }
 
 fn unsupported(_what: String) -> ProofError {
@@ -330,6 +332,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     self_name: "Self",
     self_applied: None,
     may_return: false,
+    discards_result: false,
   }
 }
 
@@ -2445,6 +2448,135 @@ fn values(mut t: Translator, mut f: Frame, arguments: []Argument) -> []NamedTerm
   translated
 }
 
+/// The places of a function's `mut` parameters, in order.
+fn mutable_positions(t: Translator, key: Id) -> []usize {
+  match entry_of(index: t.index, key) {
+    Some(FunctionEntry { home }) => {
+      shapes := interfaces(home.top)
+      if home.method >= shapes.len() {
+        return []
+      }
+      mutable_places(parameters: shapes[home.method].parameters)
+    },
+    _ => [],
+  }
+}
+
+/// The places of the `mut` parameters among `parameters`, in order.
+fn mutable_places(parameters: []Parameter) -> []usize {
+  mut places: []usize = []
+  for position in 0..parameters.len() {
+    if parameters[position].mode == Mutable {
+      mut places.push(position)
+    }
+  }
+  places
+}
+
+/// The type arguments and dictionary methods a call of a function passes before its arguments: those the function takes (`taken`).
+fn call_items(
+  mut t: Translator,
+  f: Frame,
+  definition: Id,
+  arguments: []Argument,
+  type_: Expression?,
+) -> []NamedTerm ! ProofError {
+  mut items: []NamedTerm = []
+  match entry_of(index: t.index, key: definition) {
+    Some(FunctionEntry { home }) => {
+      layouts := function_layouts(home.top)
+      shapes := interfaces(home.top)
+      if home.method < layouts.len() && home.method < shapes.len() {
+        shape := shapes[home.method]
+        generics := match home.top.form {
+          Impl { type_parameters: outer, .. } => outer + shape.type_parameters,
+          _ => shape.type_parameters,
+        }
+        actuals := call_types(
+          type_parameters: [node.to_int() for node in layouts[home.method].type_parameters],
+          parameters:      shape.parameters,
+          arguments,
+          result:    shape.result,
+          call_type: type_,
+        )!
+        if generics.len() == actuals.len() {
+          given := generic_arguments(mut t, f, generics, actuals, with_laws: false)!
+          taken := t.taken.get(key_text(definition, table: t.index.table)) or []
+          for position in 0..given.len() {
+            if position >= taken.len() || taken[position] {
+              mut items.push(given[position])
+            }
+          }
+        }
+      }
+    },
+    _ => {},
+  }
+  items
+}
+
+/// A call of a function with `mut` parameters: its value, the values its `mut` arguments have after it (`after_name`), and those arguments, each a variable.
+fn changing_call(
+  mut t: Translator,
+  mut f: Frame,
+  definition: Id,
+  arguments: []Argument,
+  type_: Expression?,
+) -> (NamedTerm, NamedTerm, []Changed) ! ProofError {
+  name := function_added(mut t, key: definition)!
+  mut changed: []Changed = []
+  for position in mutable_positions(t, key: definition) {
+    if position >= arguments.len() {
+      return unsupported("a call that leaves out a `mut` argument")
+    }
+    given := unmoved(arguments[position].value)
+    match given.form {
+      Local { binder } => {
+        domain := type_term(mut t, frame: f, type_: given.type_ or given)!
+        mut changed.push(
+          Changed {
+            binder: binder.to_int(),
+            name: bound_name(frame: f, binder: binder.to_int()),
+            domain,
+          },
+        )
+      },
+      _ => {
+        return unsupported("a `mut` argument that is no variable")
+      },
+    }
+  }
+  items := call_items(mut t, f, definition, arguments, type_)!
+  operands := values(mut t, mut f, arguments)!
+  (
+    Applied { function: Name(name), arguments: items + operands },
+    Applied { function: Name(after_name(name)), arguments: items + operands },
+    changed,
+  )
+}
+
+/// The function and arguments of a call of a function with `mut` parameters, other than core's own operations on collections.
+fn changing_target(t: Translator, e: Expression) -> (Id, []Argument)? {
+  match unmoved(e).form {
+    Call { target: Static { definition, .. }, arguments } => if mutable_positions(
+      t,
+      key: definition,
+    ).len()
+      > 0
+      && !is_push(t, key: definition) {
+      (definition, arguments)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The library name of the function that gives the values of a function's `mut` parameters after it.
+fn after_name(name: String) -> String {
+  name + ".after"
+}
+
 fn operation(
   mut t: Translator,
   mut f: Frame,
@@ -2867,38 +2999,14 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           }
           return unsupported("a recursive call on a value that is no field of the matched one")
         }
-        name := function_added(mut t, key: definition)!
-        mut items: []NamedTerm = []
-        match entry_of(index: t.index, key: definition) {
-          Some(FunctionEntry { home }) => {
-            layouts := function_layouts(home.top)
-            shapes := interfaces(home.top)
-            if home.method < layouts.len() && home.method < shapes.len() {
-              shape := shapes[home.method]
-              generics := match home.top.form {
-                Impl { type_parameters: outer, .. } => outer + shape.type_parameters,
-                _ => shape.type_parameters,
-              }
-              actuals := call_types(
-                type_parameters: [node.to_int() for node in layouts[home.method].type_parameters],
-                parameters:      shape.parameters,
-                arguments,
-                result:    shape.result,
-                call_type: e.type_,
-              )!
-              if generics.len() == actuals.len() {
-                given := generic_arguments(mut t, f, generics, actuals, with_laws: false)!
-                taken := t.taken.get(key_text(definition, table: t.index.table)) or []
-                for position in 0..given.len() {
-                  if position >= taken.len() || taken[position] {
-                    mut items.push(given[position])
-                  }
-                }
-              }
-            }
-          },
-          _ => {},
+        if mutable_positions(t, key: definition).len() > 0 {
+          if !f.may_return {
+            return unsupported("a call that changes an argument inside an expression")
+          }
+          return changing_call(mut t, mut f, definition, arguments, type_: e.type_)!.0
         }
+        name := function_added(mut t, key: definition)!
+        items := call_items(mut t, f, definition, arguments, type_: e.type_)!
         operands := values(mut t, mut f, arguments)!
         Applied { function: Name(name), arguments: items + operands }
       },
@@ -3707,6 +3815,9 @@ fn changed_by(
           Evaluate { value: inner } => {
             changed_by(mut t, f, e: inner, before, mut found)!
           },
+          Bind { value: given, .. } => {
+            changed_by(mut t, f, e: given, before, mut found)!
+          },
           For { body, .. } => {
             changed_by(mut t, f, e: body, before, mut found)!
           },
@@ -3731,6 +3842,12 @@ fn changed_by(
           || is_list_put(mut t, f, key: definition, arguments)
           || dict_method(mut t, f, key: definition, arguments) == "insert" {
           note_changed(mut t, f, place: arguments[0].value, before, mut found)!
+        } else {
+          for position in mutable_positions(t, key: definition) {
+            if position < arguments.len() {
+              note_changed(mut t, f, place: unmoved(arguments[position].value), before, mut found)!
+            }
+          }
         }
         ()
       },
@@ -3863,7 +3980,8 @@ fn effect_inside(
   start: Int,
 ) -> []Entry ! ProofError {
   match e.form {
-    Tuple { elements } => if elements.len() == 0 {
+    Tuple { elements } => if elements.len() == 0
+      || f.discards_result && quiet(mut t, f, e, start)! {
       Ok([])
     } else {
       unsupported("a value thrown away in a function's body")
@@ -3909,7 +4027,14 @@ fn effect_inside(
             _ => unsupported("an assignment to an item of a list that is no variable"),
           }
         }
+        if !is_push(t, key: definition) && mutable_positions(t, key: definition).len() > 0 {
+          (_, after, changed) := changing_call(mut t, mut f, definition, arguments, type_: e.type_)!
+          return rebound(mut t, changed, term: after)
+        }
         if !is_push(t, key: definition) || arguments.len() != 2 {
+          if f.discards_result && quiet(mut t, f, e, start)! {
+            return Ok([])
+          }
           return unsupported("a call in a statement's place that is no push onto a list")
         }
         listed := arguments[0].value.type_
@@ -3940,7 +4065,11 @@ fn effect_inside(
           _ => unsupported("a push onto a list that is no variable"),
         }
       },
-      _ => unsupported("a call in a statement's place that is no push onto a list"),
+      _ => if f.discards_result && quiet(mut t, f, e, start)! {
+        Ok([])
+      } else {
+        unsupported("a call in a statement's place that is no push onto a list")
+      },
     },
     If { condition, then, otherwise } => {
       mut changed: []Changed = []
@@ -4021,10 +4150,25 @@ fn effect_inside(
         ],
       )
     },
-    _ => unsupported(
-      "a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,",
-    ),
+    _ => if f.discards_result && quiet(mut t, f, e, start)! {
+      Ok([])
+    } else {
+      unsupported(
+        "a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,",
+      )
+    },
   }
+}
+
+/// Whether an expression changes no variable declared before the node `start` and leaves by no `return`, `break` or `continue`: its value alone is what it gives.
+fn quiet(mut t: Translator, f: Frame, e: Expression, start: Int) -> Bool ! ProofError {
+  mut changed: []Changed = []
+  changed_by(mut t, f, e, before: start, found: mut changed)!
+  node := ExpressionNode(e)
+  changed.len() == 0
+    && !holds_return(node)
+    && !holds_escape(node, breaks: true)
+    && !holds_escape(node, breaks: false)
 }
 
 /// `changed` with `loop.returned` when a `return` inside the loop read now may set it.
@@ -4773,6 +4917,20 @@ fn entries_of(
             domain := type_term(mut t, frame: f, type_: pattern.type_ or { given.type_ or given })!
             if pattern.type_ is Some(_) {
               mut f.declared.insert(key: f.next - 1, value: domain)
+            }
+            if changing_target(t, e: given) is Some((definition, arguments)) {
+              (made, after, changed) := changing_call(
+                mut t,
+                mut f,
+                definition,
+                arguments,
+                type_: given.type_,
+              )!
+              mut entries.push(Entry { name, domain, term: made, parts: None })
+              entries += rebound(mut t, changed, term: after)!
+              f.next = end
+              position += 1
+              continue
             }
             one := match (domain, given.form) {
               (Applied { function: Name(family), arguments }, Construct { named, .. }) => if family
@@ -7436,6 +7594,11 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       if opaque_owner is Some(_) {
         return unsupported(f"the method `{name}` of a collection")
       }
+      mutable := mutable_places(parameters)
+      recursive := calls(node: ExpressionNode(given), key: text, table: t.index.table)
+      if mutable.len() > 0 && recursive {
+        return unsupported(f"`{name}`, which calls itself and changes a parameter,")
+      }
       mut t.busy.push(text)
       outer_lemmas := t.loop_lemmas
       t.loop_lemmas = []
@@ -7443,8 +7606,9 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       t.loop_refusals = []
       frame.next = layout.body.to_int()
       frame.may_return = true
+      start_frame := frame
       t.integer_recursion = None
-      attempt := if calls(node: ExpressionNode(given), key: text, table: t.index.table) {
+      attempt := if recursive {
         recursive_value(
           mut t,
           f:               mut frame,
@@ -7457,20 +7621,40 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       } else {
         value(mut t, f: mut frame, e: given)
       }
-      _ := mut t.busy.pop()
       mut lemmas := t.loop_lemmas
       recursion := t.integer_recursion
       t.integer_recursion = None
+      t.loop_lemmas = []
+      after_attempt: NamedTerm ! ProofError = if mutable.len() > 0 && attempt is Ok(_) {
+        after_value(
+          mut t,
+          f:       start_frame,
+          body:    given,
+          changed: [Changed {
+            binder: layout.parameters[position].to_int(),
+            name: plain[position].0,
+            domain: plain[position].1,
+          } for position in mutable],
+          result:  result_type,
+        )
+      } else {
+        Name("trivial")
+      }
+      after_lemmas := t.loop_lemmas
+      _ := mut t.busy.pop()
       t.loop_lemmas = outer_lemmas
       if t.loop_refusals.len() > 0 {
         mut t.loop_refusals_of.insert(key: text, value: t.loop_refusals)
       }
       t.loop_refusals = outer_refusals + t.loop_refusals
       translated := attempt!
+      after_translated := after_attempt!
       mut used: [](String, NamedTerm) = []
       mut taken: []Bool = []
       for binder in binders {
-        keep := binder.1 == Name("Type") || mentions(translated, name: binder.0)
+        keep := binder.1 == Name("Type")
+          || mentions(translated, name: binder.0)
+          || mutable.len() > 0 && mentions(after_translated, name: binder.0)
         mut taken.push(keep)
         if keep {
           mut used.push(binder)
@@ -7484,6 +7668,26 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         value:     function_of(binders: used + plain, body: translated),
       )!
       t.library = library
+      if mutable.len() > 0 {
+        mutated := [plain[position].1 for position in mutable]
+        after_type: NamedTerm = if mutated.len() == 1 {
+          mutated[0]
+        } else {
+          Applied {
+            function: Name(tuple_info(mut t, count: mutated.len().to_int())!.name),
+            arguments: mutated,
+          }
+        }
+        t.library = with_definition(
+          library:   t.library,
+          name:      after_name(name: name_),
+          statement: for_all(binders: used + plain, body: after_type),
+          value:     function_of(binders: used + plain, body: after_translated),
+        )!
+        if after_lemmas.len() > 0 {
+          mut t.library.loop_lemmas.insert(key: after_name(name: name_), value: after_lemmas)
+        }
+      }
       match recursion {
         Some(parts) => {
           used_names := [Name(binder.0) for binder in used]
@@ -7513,6 +7717,38 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       name_
     },
   }
+}
+
+/// The values a function's `mut` parameters (`changed`) end with, its body read from the frame at its start: a `return` leaves the rest of the body, as one in a loop leaves the loop.
+fn after_value(
+  mut t: Translator,
+  f: Frame,
+  body: Expression,
+  changed: []Changed,
+  result: NamedTerm,
+) -> NamedTerm ! ProofError {
+  mut frame := f
+  frame.may_return = false
+  frame.discards_result = true
+  frame.loop_returns = Some(result)
+  mut with_escapes := changed
+  with_returned(mut t, f: frame, changed: mut with_escapes)!
+  option := option_parts(mut t)!
+  read := after_block(mut t, f: mut frame, body, changed: with_escapes)!
+  kept := together(mut t, changed)!
+  wrapped(
+    entries: [
+      Entry {
+        name: "loop.returned",
+        domain: call(function: option.0, arguments: [result]),
+        term: call(function: option.2, arguments: [result]),
+        parts: None,
+      },
+    ]
+      + rebound(mut t, changed: with_escapes, term: read)!,
+    inner:   kept.0,
+    whole:   kept.1,
+  )
 }
 
 /// Whether `name` is a collection the kernel holds as a type with no definition: its methods are declared, each a function of its arguments that the kernel knows nothing more of.

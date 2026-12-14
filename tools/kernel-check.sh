@@ -27,6 +27,8 @@ grep -q "doubled_at_least .*, law: proven \[kernel" "$out/laws.txt" || { echo "F
 grep -q "sum_to_at_least .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a function that calls itself at an integer is not read by the kernel"; failed=1; }
 grep -q "products_natural .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL arithmetic does not know a product of non-negatives is non-negative"; failed=1; }
 grep -q "counter_step_default .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a record literal's left-out field is not read as its default"; failed=1; }
+grep -q "exchanged_difference_flips .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call does not give its \`mut\` arguments their new values"; failed=1; }
+grep -q "bumped_in_loop_four .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument in a loop is not read"; failed=1; }
 grep -q ", law: proven \[kernel" "$out/laws.txt" || { echo "FAIL no law of examples/laws was read"; tail -5 "$out/laws.txt"; failed=1; }
 run 3000 300 "$next" verify examples/laws-refused --core core > "$out/refused.txt" 2>&1
 if grep ", law: proven" "$out/refused.txt"; then
