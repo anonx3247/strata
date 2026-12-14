@@ -2048,6 +2048,16 @@ fn lower_item(
 
 /// A machine integer type a record holds at its own size (SPEC.md 10.2): narrower than a word, packed with others, or wider, in two words.
 fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
+  match vector_value_type(
+    l,
+    type_: without_names(index: l.index, type_: concrete(l, type_: type_)),
+  ) {
+    Some(vector) => return IntegerKind {
+      width: 64 * words_held(vector),
+      signed: 0,
+    },
+    None => {},
+  }
   words := inline_words(l, type_)
   if words >= 2 {
     return IntegerKind { width: 64 * words, signed: 0 }
@@ -2625,6 +2635,12 @@ fn held_words(
   for field in fields {
     if !plain_scalar(l, type_: field.declared, depth)
       && !counted_word(l, type_: field.declared) {
+      return 0
+    }
+    if vector_value_type(
+      l,
+      type_: without_names(index: l.index, type_: field.declared),
+    ) is Some(_) {
       return 0
     }
     plain := without_names(index: l.index, type_: field.declared)
@@ -6157,7 +6173,7 @@ fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
     },
     FieldAccess { record, field } => {
       base := read_place(mut l, mut f, place: record)
-      load_slot(mut f, address: base, slot: field_place(mut l, record, field))
+      load_field(mut l, mut f, base, record, field, type_: place.type_)
     },
     TupleElement { tuple, index } => {
       base := read_place(mut l, mut f, place: tuple)
@@ -6216,6 +6232,30 @@ fn lower_operands(
 }
 
 /// The slot of a record's block that holds a field.
+/// The field `field` of the record `record` whose value is `base`: a `simd` vector read whole, in its own type, any other field by its slot.
+fn load_field(
+  mut l: Lowering,
+  mut f: Frame,
+  base: ValueIndex,
+  record: Expression,
+  field: Id,
+  type_: Expression?,
+) -> ValueIndex {
+  slot := field_place(mut l, record, field)
+  held := machine_type(l, type_)
+  match held {
+    Vector { .. } => if !slot.inline {
+      return emit(
+        b: mut f.builder,
+        gives: held,
+        operation: Load { address: base, offset: slot.word },
+      )
+    },
+    _ => {},
+  }
+  load_slot(mut f, address: base, slot)
+}
+
 fn field_place(mut l: Lowering, record: Expression, field: Id) -> FieldSlot {
   subject := concrete(l, type_: record.type_)
   whole := FieldSlot { word: 1, bit: 0, width: 64, signed: false }
@@ -7653,7 +7693,7 @@ fn lower_form(
     },
     FieldAccess { record, field } => {
       base := lower_expression(mut l, mut f, expression: record)
-      load_slot(mut f, address: base, slot: field_place(mut l, record, field))
+      load_field(mut l, mut f, base, record, field, type_: expression.type_)
     },
     TupleElement { tuple, index } => {
       base := lower_expression(mut l, mut f, expression: tuple)
@@ -13909,7 +13949,45 @@ fn lower_for(
   mut length := ""
   mut item := ""
   mut int_counter := false
+  mut stride: SlotIndex? = None
   if same_key(
+    left: head_of,
+    right: core_key(index: l.index, name: "core:simd.Chunks"),
+  ) {
+    fields := record_fields(
+      index: l.index,
+      source: l.source,
+      type_: subject,
+    ) or []
+    slots := slots_held(l, record: subject, slots: slots_of_fields(l, fields))
+    mut position: usize = 0
+    taken := new_slot(mut f.builder)
+    for field_ in fields {
+      read := load_slot(
+        mut f,
+        address: whole,
+        slot: slots.get(position) or whole_slot(position + 1),
+      )
+      if field_.name == "next" {
+        effect(
+          b: mut f.builder,
+          operation: WriteSlot { slot: counter, value: read },
+        )
+      } else if field_.name == "length" {
+        effect(
+          b: mut f.builder,
+          operation: WriteSlot { slot: limit, value: read },
+        )
+      } else {
+        effect(
+          b: mut f.builder,
+          operation: WriteSlot { slot: taken, value: read },
+        )
+      }
+      position += 1
+    }
+    stride = Some(taken)
+  } else if same_key(
     left: head_of,
     right: core_key(index: l.index, name: "core:collections.Range"),
   )
@@ -14081,7 +14159,7 @@ fn lower_for(
     key_table := l.index.table
     report(
       mut l,
-      message: f"a `for` over the type {type_key(subject, table: key_table)}: only a list, a set, a dict, a range and a receiver are lowered yet",
+      message: f"a `for` over the type {type_key(subject, table: key_table)}: only a list, a set, a dict, a range, a receiver and `simd.Chunks` are lowered yet",
     )
   }
   head := new_block(mut f.builder)
@@ -14124,6 +14202,9 @@ fn lower_for(
   )
   position := read_slot(mut f, slot: counter)
   mut current := position
+  if stride is Some(taken) {
+    current = chunk_at(mut f, counter, limit, stride: taken)
+  }
   if list {
     held := read_slot(mut f, slot: source)
     lent_item := word(
@@ -14149,7 +14230,20 @@ fn lower_for(
   _ := mut f.loops.pop()
   end_block(b: mut f.builder, end: Jump(advance), next: advance)
   before := read_slot(mut f, slot: counter)
-  next := counter_step(mut l, mut f, int_counter, value: before)
+  next := match stride {
+    Some(taken) => {
+      step := read_slot(mut f, slot: taken)
+      word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: WrappingAdd,
+          left: before,
+          right: step,
+        },
+      )
+    },
+    None => counter_step(mut l, mut f, int_counter, value: before),
+  }
   effect(b: mut f.builder, operation: WriteSlot { slot: counter, value: next })
   end_block(b: mut f.builder, end: Jump(head), next: after)
 }
@@ -14234,6 +14328,61 @@ fn range_ends(l: Lowering, iterable: Expression) -> RangeEnds? {
 
 /// The first and last ends of a range literal, in the order written.
 type RangeEnds = { first: Expression, last: Expression }
+
+/// The `simd.Chunk` from the index in `counter`, `stride` indices or the fewer left below `limit`: one word, `start * 256 + count`. Values reach the joined block through slots only.
+fn chunk_at(mut f: Frame, counter, limit, stride: SlotIndex) -> ValueIndex {
+  count := new_slot(mut f.builder)
+  full := read_slot(mut f, slot: stride)
+  effect(b: mut f.builder, operation: WriteSlot { slot: count, value: full })
+  bound := read_slot(mut f, slot: limit)
+  position := read_slot(mut f, slot: counter)
+  rest := word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingSubtract,
+      left: bound,
+      right: position,
+    },
+  )
+  left_over := kept(mut f, value: rest)
+  short := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: LessUnsigned, left: rest, right: full },
+  )
+  fewer := new_block(mut f.builder)
+  joined := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: short, then: fewer, otherwise: joined },
+    next: fewer,
+  )
+  fewer_count := read_slot(mut f, slot: left_over)
+  effect(
+    b: mut f.builder,
+    operation: WriteSlot { slot: count, value: fewer_count },
+  )
+  end_block(b: mut f.builder, end: Jump(joined), next: joined)
+  shift := constant(b: mut f.builder, value: 256)
+  first := read_slot(mut f, slot: counter)
+  start := word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingMultiply,
+      left: first,
+      right: shift,
+    },
+  )
+  lanes := read_slot(mut f, slot: count)
+  word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: start,
+      right: lanes,
+    },
+  )
+}
 
 /// The key of the function or method a home holds.
 fn function_key(home: Home) -> Id {

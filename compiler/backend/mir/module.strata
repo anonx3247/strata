@@ -675,12 +675,14 @@ fn instruction_fits(
       gives: instruction.gives,
     ),
     Load { address, width, .. } => (is_integer_type(instruction.gives)
-      || is_aggregate(instruction.gives) && width == Whole)
+      || (is_aggregate(instruction.gives) || is_vector(instruction.gives))
+        && width == Whole)
       && usable(function, defined, index: address, wanted: Word),
     Store { address, value, width, .. } => instruction.gives == Nothing
       && usable(function, defined, index: address, wanted: Word)
       && (is_integer_type(type_of_value(function, defined, index: value))
-        || is_aggregate(type_of_value(function, defined, index: value))
+        || (is_aggregate(type_of_value(function, defined, index: value))
+          || is_vector(type_of_value(function, defined, index: value)))
           && width == Whole),
     Replace { address, value, .. } => is_held_type(instruction.gives)
       && usable(function, defined, index: address, wanted: Word)

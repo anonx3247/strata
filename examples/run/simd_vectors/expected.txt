@@ -4,3 +4,4 @@ sqrt 1.4142135, abs 1, div 8
 less all true, equal any false, select 16
 raised 100 109 total 1045
 dot 32.0
+spread 6.0 8.0 2 14.0

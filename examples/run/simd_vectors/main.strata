@@ -33,12 +33,18 @@ fn chunks_like(values: [..]s32) -> Chunks[s32] {
 /// The sum of the elements, a vector at a time.
 fn total(values: [..]s32) -> s32 {
   mut running: Vector[s32] = splat(0)
-  mut steps := chunks_like(values)
-  while steps.len() > 0 {
-    c := mut steps.next() or chunk(start: 0, count: 0)
+  for c in chunks_like(values) {
     running += values[c]
   }
   sum(running)
+}
+
+/// A point's coordinates, each for a chunk of points.
+type Spread = { xs: Vector[f64], count: s32, ys: Vector[f64] }
+
+/// The points scaled by `factor`, the scalar on the left.
+fn scaled(spread: Spread, factor: f64) -> Spread {
+  Spread { xs: factor * spread.xs, count: spread.count, ys: factor * spread.ys }
 }
 
 /// The dot product of two arrays of the same length.
@@ -77,4 +83,11 @@ fn main(cap console: Console) {
   left: []f64 = [1.0, 2.0, 3.0]
   right: []f64 = [4.0, 5.0, 6.0]
   console.print(f"dot {dot(left: left.to_array(), right: right.to_array())}")
+  spread := scaled(
+    spread: Spread { xs: splat(1.5), count: 2, ys: splat(2.0) },
+    factor: 2.0,
+  )
+  console.print(
+    f"spread {sum(spread.xs)} {sum(spread.ys)} {spread.count} {sum(1e1 - spread.xs)}",
+  )
 }
