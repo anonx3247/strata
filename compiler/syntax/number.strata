@@ -37,32 +37,17 @@ pub fn nodes(_definition: Definition) -> []Node {
   mut ordered: []Node = []
   mut bodies: []Expression = []
   mut pending: []Node = []
-  collect(
-    node: DefinitionNode(_definition),
-    mut ordered,
-    mut bodies,
-    mut pending,
-  )
+  collect(node: DefinitionNode(_definition), mut ordered, mut bodies, mut pending)
   for body in bodies {
     mut none: []Expression = []
-    collect(
-      node: ExpressionNode(body),
-      mut ordered,
-      bodies: mut none,
-      mut pending,
-    )
+    collect(node: ExpressionNode(body), mut ordered, bodies: mut none, mut pending)
   }
   ordered
 }
 
 /// Appends the nodes below `node` and then `node`, in postorder, to
 /// `ordered`. Each body is left out and appended to `bodies`.
-fn collect(
-  node: Node,
-  mut ordered: []Node,
-  mut bodies: []Expression,
-  mut pending: []Node,
-) {
+fn collect(node: Node, mut ordered: []Node, mut bodies: []Expression, mut pending: []Node) {
   start := pending.len()
   push_interface_children(node, mut bodies, mut pending)
   end := pending.len()
@@ -74,11 +59,7 @@ fn collect(
 }
 
 /// Appends a node's children to `pending`: a definition's `interface_children`, any other node's `children`.
-fn push_interface_children(
-  node: Node,
-  mut bodies: []Expression,
-  mut pending: []Node,
-) {
+fn push_interface_children(node: Node, mut bodies: []Expression, mut pending: []Node) {
   match node {
     DefinitionNode(definition) => {
       for child in interface_children(definition, mut bodies) {
@@ -92,10 +73,7 @@ fn push_interface_children(
 /// A definition's children with each body left out, and those bodies in
 /// order. A body is a function's or a test's `body`, a law's proof, and an
 /// impl's proof of a law (SPEC.md 4.4).
-fn interface_children(
-  definition: Definition,
-  mut bodies: []Expression,
-) -> []Node {
+fn interface_children(definition: Definition, mut bodies: []Expression) -> []Node {
   match definition.form {
     Function { type_parameters, parameters, result, contracts, body, .. } => {
       match body {
@@ -107,13 +85,7 @@ fn interface_children(
           Definition {
             id: definition.id,
             public: definition.public,
-            form: Function {
-              type_parameters,
-              parameters,
-              result,
-              contracts,
-              body: None,
-            },
+            form: Function { type_parameters, parameters, result, contracts, body: None },
           },
         ),
       )
@@ -184,12 +156,7 @@ pub fn own_index(_definition: Definition) -> usize {
   mut ordered: []Node = []
   mut bodies: []Expression = []
   mut pending: []Node = []
-  collect(
-    node: DefinitionNode(_definition),
-    mut ordered,
-    mut bodies,
-    mut pending,
-  )
+  collect(node: DefinitionNode(_definition), mut ordered, mut bodies, mut pending)
   ordered.len() - 1
 }
 
@@ -248,9 +215,7 @@ fn place_under(
   mut below: []usize = list_with_room(room: end - start)
   for at in start..end {
     child := pending.item(at)
-    mut below.push(
-      place_under(node: child, mut found, mut bodies, mut owners, mut pending),
-    )
+    mut below.push(place_under(node: child, mut found, mut bodies, mut owners, mut pending))
   }
   index := found.len()
   mut found.push(None)
@@ -299,20 +264,14 @@ pub fn parameter_indices(_ordered: []Node) -> Dict[Id, usize] {
 }
 
 /// The `///` text of a definition, of each member it declares and of each field, by key: its lines in `module` joined by newlines.
-pub fn declared_docs_of(
-  module: Module,
-  definition: Definition,
-) -> Dict[Id, String] {
+pub fn declared_docs_of(module: Module, definition: Definition) -> Dict[Id, String] {
   mut found: Dict[Id, String] = Dict {}
   for (index, node) in nodes(definition).enumerate() {
     match (
       module.docs.get(NodeKey { definition: definition.id, node: index }),
       declared_key(node),
     ) {
-      (Some(lines), Some(key)) => mut found.insert(
-        key,
-        value: join(parts: lines, separator: "\n"),
-      ),
+      (Some(lines), Some(key)) => mut found.insert(key, value: join(parts: lines, separator: "\n")),
       _ => (),
     }
   }

@@ -25,8 +25,7 @@ pub fn symbol(_definition: Definition) -> String {
 /// SPEC.md 11.4 `c_bindings_agree`: an extern of a c_bindings module agrees with the library's declaration it replaces.
 law c_bindings_agree(written: Definition, library: String)
   requires replaces(written, library)
-  holds foreign_signature(written)
-    == declared_signature(library, symbol: symbol(written))
+  holds foreign_signature(written) == declared_signature(library, symbol: symbol(written))
 
 /// Whether a type is a foreign object's handle.
 pub fn is_foreign_handle(_declared: Expression) -> Bool {

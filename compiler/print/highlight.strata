@@ -42,12 +42,7 @@ fn code_commands(text: String, tokens: []Token) -> []Command {
     if token.position >= at && token.length > 0 {
       if token.position > at {
         mut commands.push(
-          Write {
-            span: Span {
-              text: text.slice(from: at, to: token.position),
-              style: PLAIN,
-            },
-          },
+          Write { span: Span { text: text.slice(from: at, to: token.position), style: PLAIN } },
         )
       }
       called := index + 1 < tokens.len()
@@ -56,10 +51,7 @@ fn code_commands(text: String, tokens: []Token) -> []Command {
       mut commands.push(
         Write {
           span: Span {
-            text: text.slice(
-              from: token.position,
-              to: token.position + token.length,
-            ),
+            text: text.slice(from: token.position, to: token.position + token.length),
             style: token_style(token, text, called),
           },
         },
@@ -70,12 +62,7 @@ fn code_commands(text: String, tokens: []Token) -> []Command {
   }
   if at < text.byte_len() {
     mut commands.push(
-      Write {
-        span: Span {
-          text: text.slice(from: at, to: text.byte_len()),
-          style: PLAIN,
-        },
-      },
+      Write { span: Span { text: text.slice(from: at, to: text.byte_len()), style: PLAIN } },
     )
   }
   commands

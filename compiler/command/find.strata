@@ -13,14 +13,7 @@ use package.planning.dotted
 use syntax.lex.is_word_byte
 use print.highlight.highlighted
 use command.pick.{picks, picked_line, place_preview}
-use command.line.{
-  Options,
-  failed,
-  paint_of,
-  core_folder_of,
-  std_folder_of,
-  shown,
-}
+use command.line.{Options, failed, paint_of, core_folder_of, std_folder_of, shown}
 
 /// A definition as its text shows it: its name, kind, first line of code,
 /// first line of doc, and where it is.
@@ -63,15 +56,9 @@ pub fn command(
     paint,
     cap disk,
     cap process,
-  ) except problem {
-    return failed(messages: ["strata find: " + problem], cap console)
-  }
+  ) except problem { return failed(messages: ["strata find: " + problem], cap console) }
   if wanted == "" && picks(options, cap terminal, cap process) {
-    chosen := picked_line(
-      lines: all,
-      preview: place_preview(),
-      cap process,
-    ) or { return 130 }
+    chosen := picked_line(lines: all, preview: place_preview(), cap process) or { return 130 }
     console.print(chosen)
     return 0
   }

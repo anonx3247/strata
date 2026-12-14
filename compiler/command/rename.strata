@@ -17,13 +17,7 @@ use syntax.program.{modules_of, Package, PackageModule, Report, Unplaced}
 use print.print_module
 use print.settings.default_settings
 use storage.files.SourceModule
-use storage.store.{
-  PackageFiles,
-  FileText,
-  lock_package,
-  unlock_package,
-  write_texts,
-}
+use storage.store.{PackageFiles, FileText, lock_package, unlock_package, write_texts}
 use package.current.load_current
 use storage.renumber.placed_ids
 use package.loading.names_world
@@ -53,11 +47,9 @@ pub fn command(
   around := load_around(options, cap disk, cap process) except messages {
     return report_problems(problems: messages, cap console)
   }
-  lock := lock_package(
-    folder: options.folder,
-    cap disk,
-    cap process,
-  ) except problem { return failed(messages: [problem], cap console) }
+  lock := lock_package(folder: options.folder, cap disk, cap process) except problem {
+    return failed(messages: [problem], cap console)
+  }
   done := rename(
     folder: options.folder,
     name: around.name,
@@ -105,10 +97,7 @@ pub fn rename(
   for count in 1..parts.len() {
     module := numbered_path(package: files.name, path: parts.take(count))
     place := join(parts: parts.drop(count), separator: ".")
-    wanted := join(
-      parts: parts.drop(count).take(parts.len() - count - 1) + [new],
-      separator: ".",
-    )
+    wanted := join(parts: parts.drop(count).take(parts.len() - count - 1) + [new], separator: ".")
     for member in current.loaded.package.modules {
       if member.path == module {
         mut here: Id? = None
@@ -134,9 +123,7 @@ pub fn rename(
     }
   }
   if taken {
-    return Err(
-      [Unplaced { message: f"{selector}: there is a `{new}` there already" }],
-    )
+    return Err([Unplaced { message: f"{selector}: there is a `{new}` there already" }])
   }
   old_ := parts.last() or ""
   id := found or {
@@ -155,12 +142,7 @@ pub fn rename(
       PackageModule {
         path: member.path,
         module_id: member.module_id,
-        module: with_name(
-          module: member.module,
-          own: member.module_id,
-          key,
-          new,
-        ),
+        module: with_name(module: member.module, own: member.module_id, key, new),
       },
     )
   }
@@ -174,11 +156,7 @@ pub fn rename(
     for member in modules {
       if member.path == source.path
         && (member.path == path || uses(module: member.module, key, home)) {
-        text = print_module(
-          module: member,
-          program: whole,
-          settings: default_settings(),
-        )
+        text = print_module(module: member, program: whole, settings: default_settings())
         mut renamed.push(Renamed { path: member.path, file: source.file, text })
         mut changes.push(Change { module: member.path, text: "", removals: [] })
       }
@@ -207,21 +185,12 @@ pub fn rename(
   }
   for module in planned.modules {
     if module.path == path && module.module.names.get(id) != Some(new) {
-      return Err(
-        [
-          Unplaced {
-            message: f"{selector}: `{new}` did not keep the id of `{old_}`",
-          },
-        ],
-      )
+      return Err([Unplaced { message: f"{selector}: `{new}` did not keep the id of `{old_}`" }])
     }
   }
   write_texts(
     folder,
-    texts: [FileText {
-      file: module.file,
-      text: module.text,
-    } for module in renamed],
+    texts: [FileText { file: module.file, text: module.text } for module in renamed],
     removed: [],
     cap disk,
   ) except problem { return Err([Unplaced { message: problem }]) }

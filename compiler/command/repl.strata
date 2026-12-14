@@ -104,10 +104,7 @@ pub fn command(
   cap terminal: Terminal,
 ) -> Int {
   if !terminal.is_terminal() {
-    return failed(
-      messages: ["strata repl: reads keys from a terminal: run it in one"],
-      cap console,
-    )
+    return failed(messages: ["strata repl: reads keys from a terminal: run it in one"], cap console)
   }
   home := process.variable("HOME") or "/tmp"
   folder := home + "/.cache/strata/repl"
@@ -116,10 +113,7 @@ pub fn command(
     Err(problem) => return failed(messages: [problem.message], cap console),
   }
   runtime := options.runtime or {
-    process.variable("STRATA_RUNTIME") or home_path(
-      name: "runtime/runtime.c",
-      cap process,
-    )
+    process.variable("STRATA_RUNTIME") or home_path(name: "runtime/runtime.c", cap process)
   }
   session := Session {
     definitions: [],
@@ -135,19 +129,10 @@ pub fn command(
     },
   }
   names := names_of(options, cap disk, cap process)
-  result := read_entries(
-    first: session,
-    names,
-    cap disk,
-    cap process,
-    cap terminal,
-  )
+  result := read_entries(first: session, names, cap disk, cap process, cap terminal)
   match result {
     Ok(_) => 0,
-    Err(problem) => failed(
-      messages: ["strata repl: " + problem.message],
-      cap console,
-    ),
+    Err(problem) => failed(messages: ["strata repl: " + problem.message], cap console),
   }
 }
 
@@ -159,12 +144,7 @@ fn started_live(
   cap disk: Files,
   cap process: Process,
 ) -> Live? {
-  written := written_program(
-    folder,
-    name: "repl",
-    text: "fn main() {}\n",
-    cap disk,
-  )
+  written := written_program(folder, name: "repl", text: "fn main() {}\n", cap disk)
   if written != "" {
     return None
   }
@@ -173,11 +153,7 @@ fn started_live(
     cap disk,
     cap process,
   ) except { return None }
-  left_out := proven_checks(
-    packages: dependencies.packages,
-    files: dependencies.files,
-    cap disk,
-  )
+  left_out := proven_checks(packages: dependencies.packages, files: dependencies.files, cap disk)
   program := live_program(
     packages: dependencies.packages,
     runtime_path: runtime,
@@ -191,16 +167,9 @@ fn started_live(
 
 /// The names Tab offers: core's and std's definitions by their last name,
 /// with their first lines.
-fn names_of(
-  options: Options,
-  cap disk: Files,
-  cap process: Process,
-) -> []Completion {
+fn names_of(options: Options, cap disk: Files, cap process: Process) -> []Completion {
   lines := found_lines(
-    options: Options {
-      ...options,
-      folder: core_folder_of(options, cap process),
-    },
+    options: Options { ...options, folder: core_folder_of(options, cap process) },
     wanted: "",
     own_only: false,
     paint: Paint { on: false },
@@ -232,16 +201,10 @@ fn read_entries(
   mut previous := NOT_DRAWN
   mut raw := terminal.raw_mode()!
   opening: []Command = [BracketedPaste { on: true }, KeyReports { on: true }]
-  write_commands(
-    opening + [Write { span } for span in header()] + [NewLine],
-    cap terminal,
-  )!
+  write_commands(opening + [Write { span } for span in header()] + [NewLine], cap terminal)!
   loop {
     current := entry
-    view := View {
-      prompt: line -> prompt_of(entry: current, line),
-      highlight: strata_spans,
-    }
+    view := View { prompt: line -> prompt_of(entry: current, line), highlight: strata_spans }
     (commands, now) := drawn(editor, view, previous)
     write_commands(commands, cap terminal)!
     previous = now
@@ -291,20 +254,12 @@ fn read_entries(
     }
   }
   raw.close()
-  write_commands(
-    [BracketedPaste { on: false }, KeyReports { on: false }],
-    cap terminal,
-  )
+  write_commands([BracketedPaste { on: false }, KeyReports { on: false }], cap terminal)
 }
 
 /// What an entry gives: a command's answer, a definition kept when the
 /// program checks with it, or an expression's value.
-fn answered(
-  session: Session,
-  text: String,
-  cap disk: Files,
-  cap process: Process,
-) -> Answer {
+fn answered(session: Session, text: String, cap disk: Files, cap process: Process) -> Answer {
   if text == "" {
     return Answer { lines: [], failed: false, session }
   }
@@ -334,11 +289,7 @@ fn answered(
     }
   }
   if text.starts_with(":") {
-    return Answer {
-      lines: [f"no command {text}: :help lists them"],
-      failed: true,
-      session,
-    }
+    return Answer { lines: [f"no command {text}: :help lists them"], failed: true, session }
   }
   if is_definition(text) {
     tried := Session {
@@ -348,24 +299,12 @@ fn answered(
     }
     (ok, lines) := ran(session: tried, expression: None, cap disk, cap process)
     if ok {
-      return Answer {
-        lines: [f"defined {declared(text) or "it"}"],
-        failed: false,
-        session: tried,
-      }
+      return Answer { lines: [f"defined {declared(text) or "it"}"], failed: false, session: tried }
     }
-    return Answer {
-      lines,
-      failed: true,
-      session: Session { ...session, programs: tried.programs },
-    }
+    return Answer { lines, failed: true, session: Session { ...session, programs: tried.programs } }
   }
   (ok, lines) := ran(session, expression: text, cap disk, cap process)
-  Answer {
-    lines,
-    failed: !ok,
-    session: Session { ...session, programs: session.programs + 1 },
-  }
+  Answer { lines, failed: !ok, session: Session { ...session, programs: session.programs + 1 } }
 }
 
 /// Whether an entry is a definition: its first word, after `pub`, starts
@@ -421,10 +360,7 @@ fn ran(
     Ok(_) => (),
     Err(problem) => return (false, [problem.message]),
   }
-  written := disk.write(
-    path: session.folder + "/strata.toml",
-    text: "[package]\nname = \"repl\"\n",
-  )
+  written := disk.write(path: session.folder + "/strata.toml", text: "[package]\nname = \"repl\"\n")
   if written is Err(_) {
     return (false, ["the session's folder cannot be written"])
   }
@@ -435,23 +371,13 @@ fn ran(
   done := process.run(
     program: session.strata,
     arguments: arguments
-      + [
-        "--core",
-        session.core,
-        "--std",
-        session.std,
-        "--runtime",
-        session.runtime,
-      ],
+      + ["--core", session.core, "--std", session.std, "--runtime", session.runtime],
     input: "",
   ) except problem { return (false, [problem.message]) }
   if done.code == 0 {
     (true, text_lines(done.output))
   } else {
-    (
-      false,
-      [problem_of(line) for line in text_lines(done.errors + done.output)],
-    )
+    (false, [problem_of(line) for line in text_lines(done.errors + done.output)])
   }
 }
 
@@ -480,15 +406,10 @@ fn ran_live(
     Err(problems) => return (false, report_lines(problems)),
   }
   numbering := numbered_modules(
-    paths: live.dependencies.modules.paths.drop(1)
-      + [numbered_path(package: name, path: ["main"])],
+    paths: live.dependencies.modules.paths.drop(1) + [numbered_path(package: name, path: ["main"])],
     main_package: name,
   )
-  current := match load_read(
-    parsed,
-    dependencies: live.dependencies.direct,
-    numbering: numbering,
-  ) {
+  current := match load_read(parsed, dependencies: live.dependencies.direct, numbering: numbering) {
     Ok(found) => found,
     Err(problems) => return (false, report_lines(problems)),
   }
@@ -512,10 +433,7 @@ fn ran_live(
 /// The package `name` with the one module `text` written in `folder`; a
 /// problem, or "".
 fn written_program(folder, name, text: String, cap disk: Files) -> String {
-  match disk.write(
-    path: folder + "/strata.toml",
-    text: f"[package]\nname = \"{name}\"\n",
-  ) {
+  match disk.write(path: folder + "/strata.toml", text: f"[package]\nname = \"{name}\"\n") {
     Ok(_) => (),
     Err(_) => return "the session's folder cannot be written",
   }
@@ -647,10 +565,7 @@ fn prompt_of(entry, line: usize) -> []Span {
   }
   [
     Span { text: number, style: Style { ...PLAIN, dim: true } },
-    Span {
-      text: " › ",
-      style: Style { ...PLAIN, foreground: Basic { index: 6 } },
-    },
+    Span { text: " › ", style: Style { ...PLAIN, foreground: Basic { index: 6 } } },
   ]
 }
 

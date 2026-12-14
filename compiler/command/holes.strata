@@ -5,26 +5,9 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.tree.{
-  Id,
-  NodeKey,
-  Definition,
-  Expression,
-  Hole,
-  Conflict,
-  Binding,
-  Bind,
-}
+use syntax.tree.{Id, NodeKey, Definition, Expression, Hole, Conflict, Binding, Bind}
 use syntax.program.{Package, PackageModule}
-use syntax.walk.{
-  Node,
-  children,
-  size,
-  ExpressionNode,
-  PatternNode,
-  StatementNode,
-  ParameterNode,
-}
+use syntax.walk.{Node, children, size, ExpressionNode, PatternNode, StatementNode, ParameterNode}
 use syntax.number.nodes
 use stored.layout.{interfaces, function_layouts}
 use syntax.dump.type_text
@@ -67,20 +50,12 @@ type Met = { node: usize, in_scope: []Binder }
 fn binders_of(node: Node, first: usize, mut found: []Binder) {
   match node {
     ParameterNode(parameter) => mut found.push(
-      Binder {
-        node: first + size(node) - 1,
-        type_: parameter.type_,
-        named: parameter.id,
-      },
+      Binder { node: first + size(node) - 1, type_: parameter.type_, named: parameter.id },
     ),
     PatternNode(pattern) => {
       match pattern.form {
         Binding { .. } => mut found.push(
-          Binder {
-            node: first + size(node) - 1,
-            type_: pattern.type_,
-            named: None,
-          },
+          Binder { node: first + size(node) - 1, type_: pattern.type_, named: None },
         ),
         _ => (),
       }
@@ -94,11 +69,7 @@ fn binders_of(node: Node, first: usize, mut found: []Binder) {
       }
     },
     StatementNode(statement) => match statement {
-      Bind { pattern, .. } => binders_of(
-        node: PatternNode(pattern),
-        first,
-        mut found,
-      ),
+      Bind { pattern, .. } => binders_of(node: PatternNode(pattern), first, mut found),
       _ => (),
     },
     _ => (),
@@ -113,9 +84,7 @@ fn binders_of(node: Node, first: usize, mut found: []Binder) {
 fn walk_scope(node: Node, first: usize, in_scope: []Binder, mut met: []Met) {
   match node {
     ExpressionNode(expression) => match expression.form {
-      Hole { .. } => mut met.push(
-        Met { node: first + size(node) - 1, in_scope },
-      ),
+      Hole { .. } => mut met.push(Met { node: first + size(node) - 1, in_scope }),
       _ => (),
     },
     _ => (),
@@ -152,12 +121,7 @@ fn holes_of(
   settings: Settings,
   definition: Definition,
 ) -> []FoundHole {
-  place := definition_place(
-    path: member.path,
-    module: member.module,
-    world,
-    definition,
-  )
+  place := definition_place(path: member.path, module: member.module, world, definition)
   mut found: []FoundHole = []
   match definition.form {
     Conflict { .. } => {
@@ -247,12 +211,7 @@ fn holes_of(
                   ) or "",
                 }
                 if name != "" {
-                  mut in_scope.push(
-                    InScope {
-                      name,
-                      type_: shown_type(world, type_: binder.type_),
-                    },
-                  )
+                  mut in_scope.push(InScope { name, type_: shown_type(world, type_: binder.type_) })
                 }
               }
             }
@@ -283,11 +242,7 @@ fn holes_of(
 /// Every hole of the program's own package (the last of `program`), those
 /// of the definitions a selector names when one is given: a module's path,
 /// or a definition's name with or without its module's.
-pub fn holes_in(
-  program: []Package,
-  selector: String?,
-  settings: Settings,
-) -> []FoundHole {
+pub fn holes_in(program: []Package, selector: String?, settings: Settings) -> []FoundHole {
   mut own := Package { name: "", modules: [] }
   for package in program {
     own = package
@@ -322,10 +277,7 @@ pub fn hole_lines(hole: FoundHole) -> []String {
   } else {
     "?" + hole.name
   }
-  mut lines := [
-    f"{hole.module}.{hole.definition}: {what}",
-    "  goal: " + hole.goal,
-  ]
+  mut lines := [f"{hole.module}.{hole.definition}: {what}", "  goal: " + hole.goal]
   if hole.in_scope.len() > 0 {
     mut names: []String = []
     for seen in hole.in_scope {
@@ -346,11 +298,7 @@ pub fn hole_json(hole: FoundHole) -> String {
   mut in_scope: []String = []
   for seen in hole.in_scope {
     mut in_scope.push(
-      "{\"name\": "
-        + json_text(seen.name)
-        + ", \"type\": "
-        + json_text(seen.type_)
-        + "}",
+      "{\"name\": " + json_text(seen.name) + ", \"type\": " + json_text(seen.type_) + "}",
     )
   }
   "{\"module\": "

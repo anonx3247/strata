@@ -5,29 +5,15 @@ use syntax.failures.none_failed
 use syntax.tree.{Module, Definition}
 use syntax.program.{Package, PackageModule}
 use syntax.walk.{Node, DefinitionNode}
-use laws.elaborate.{
-  Source,
-  sources_in,
-  elaborate_sources,
-  stored_core as core_as_stored,
-}
+use laws.elaborate.{Source, sources_in, elaborate_sources, stored_core as core_as_stored}
 use print.settings.{Settings, default_settings, nodes_in_order}
 use print.print_module
 
 /// What the laws find wrong for each text of a folder, each a package of
 /// one module read against core. With `only_read`, a text
 /// that does not elaborate is passed over.
-fn folder_failures(
-  folder: String,
-  only_read: Bool,
-  cap disk: Files,
-) -> []String {
-  folder_failures_under(
-    folder,
-    only_read,
-    settings: default_settings(),
-    cap disk,
-  )
+fn folder_failures(folder: String, only_read: Bool, cap disk: Files) -> []String {
+  folder_failures_under(folder, only_read, settings: default_settings(), cap disk)
 }
 
 /// The same under a reader's settings.
@@ -109,16 +95,8 @@ pub fn round_trip_failures(
             f"{title}: stored_round_trip fails: {first_difference(first: module.module, second: read_back.module)}",
           )
         }
-        first := print_module(
-          module,
-          program: dependencies + [stored],
-          settings,
-        )
-        second := print_module(
-          module: read_back,
-          program: dependencies + [again],
-          settings,
-        )
+        first := print_module(module, program: dependencies + [stored], settings)
+        second := print_module(module: read_back, program: dependencies + [again], settings)
         if first != second {
           mut failures.push(
             f"{title}: printing_is_stable fails: {first_line_difference(first, second)}",
@@ -246,33 +224,19 @@ fn first_line_difference(first, second: String) -> String {
 }
 
 /// the round-trip laws hold for the accepted samples
-integration test the_round_trip_laws_hold_for_the_accepted_samples(
-  cap disk: Files,
-) {
-  failures := folder_failures(
-    folder: "../elaborate_samples/accepted",
-    only_read: false,
-    cap disk,
-  )
+integration test the_round_trip_laws_hold_for_the_accepted_samples(cap disk: Files) {
+  failures := folder_failures(folder: "../elaborate_samples/accepted", only_read: false, cap disk)
   none_failed(failures)
 }
 
 /// the round-trip laws hold for the printer's samples
-integration test the_round_trip_laws_hold_for_the_printers_samples(
-  cap disk: Files,
-) {
-  failures := folder_failures(
-    folder: "../examples/print",
-    only_read: false,
-    cap disk,
-  )
+integration test the_round_trip_laws_hold_for_the_printers_samples(cap disk: Files) {
+  failures := folder_failures(folder: "../examples/print", only_read: false, cap disk)
   none_failed(failures)
 }
 
 /// the round-trip laws hold for the spec's samples that elaborate
-integration test the_round_trip_laws_hold_for_the_specs_samples_that_elaborate(
-  cap disk: Files,
-) {
+integration test the_round_trip_laws_hold_for_the_specs_samples_that_elaborate(cap disk: Files) {
   failures := folder_failures(folder: "../examples", only_read: true, cap disk)
   none_failed(failures)
 }
@@ -305,9 +269,7 @@ integration test the_round_trip_laws_hold_under_the_short_notations_and_a_narrow
 }
 
 /// the round-trip laws hold with every type written
-integration test the_round_trip_laws_hold_with_every_type_written(
-  cap disk: Files,
-) {
+integration test the_round_trip_laws_hold_with_every_type_written(cap disk: Files) {
   settings := Settings {
     ...default_settings(),
     short_option: false,

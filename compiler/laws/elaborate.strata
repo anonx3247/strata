@@ -33,15 +33,7 @@ use syntax.walk.{
   kind,
 }
 use syntax.number.nodes
-use elaborate.world.{
-  World,
-  empty_world,
-  index_methods,
-  Type,
-  TypeNamed,
-  TypeTuple,
-  TypeSum,
-}
+use elaborate.world.{World, empty_world, index_methods, Type, TypeNamed, TypeTuple, TypeSum}
 use elaborate.read.{read_names, read_module}
 use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
 use elaborate.types.{empty_solver, fresh, fits_without_change, unified, settled}
@@ -65,11 +57,7 @@ pub fn sample_failures(_folder: String, cap disk: Files) -> []String {
   core := stored_core(cap disk) except { return ["core does not elaborate"] }
   mut failures: []String = []
   for source in sources_in(_folder, cap disk) {
-    match elaborate_sources(
-      name: "sample",
-      sources: [source],
-      dependencies: [core],
-    ) {
+    match elaborate_sources(name: "sample", sources: [source], dependencies: [core]) {
       Ok(stored) => {
         for line in violations(dependencies: [core], stored).take(40) {
           mut failures.push(line)
@@ -87,12 +75,7 @@ pub fn sample_failures(_folder: String, cap disk: Files) -> []String {
 
 /// Core, as its folder holds it: or the problems found in it.
 pub fn stored_core(cap disk: Files) -> Package ! []Report {
-  loaded := load_package(
-    folder: "../core",
-    name: "core",
-    dependencies: [],
-    cap disk,
-  )!
+  loaded := load_package(folder: "../core", name: "core", dependencies: [], cap disk)!
   loaded.package
 }
 
@@ -114,10 +97,7 @@ pub fn elaborate_sources(
 
 /// The package these texts write, or the first error of the lexer or the
 /// parser in each.
-pub fn written_package(
-  name: String,
-  sources: []Source,
-) -> WrittenPackage ! []Problem {
+pub fn written_package(name: String, sources: []Source) -> WrittenPackage ! []Problem {
   mut modules: []WrittenPackageModule = []
   mut problems: []Problem = []
   for source in sources {
@@ -132,12 +112,7 @@ pub fn written_package(
           Problem { module: path, position: e.position, message: e.message },
         ),
         Ok(module) => mut modules.push(
-          WrittenPackageModule {
-            path,
-            folder: place.folder,
-            text: source.text,
-            module,
-          },
+          WrittenPackageModule { path, folder: place.folder, text: source.text, module },
         ),
       },
     }
@@ -150,17 +125,12 @@ pub fn written_package(
 }
 
 /// Each problem as `module:line:column: message`.
-pub fn problem_lines(
-  name: String,
-  sources: []Source,
-  problems: []Problem,
-) -> []String {
+pub fn problem_lines(name: String, sources: []Source, problems: []Problem) -> []String {
   mut lines: []String = []
   for problem in problems {
     mut text := ""
     for source in sources {
-      if problem.module.package == name
-        && problem.module.path == module_place(source.path).path {
+      if problem.module.package == name && problem.module.path == module_place(source.path).path {
         text = source.text
       }
     }
@@ -179,9 +149,7 @@ pub fn sources_in(_folder: String, cap disk: Files) -> []Source {
   for name in disk.list(_folder) except [] {
     if name.ends_with(".strata") && !name.starts_with(".") {
       text := disk.read(_folder + "/" + name) except ""
-      mut sources.push(
-        Source { path: [name.slice(from: 0, to: name.byte_len() - 7)], text },
-      )
+      mut sources.push(Source { path: [name.slice(from: 0, to: name.byte_len() - 7)], text })
     }
   }
   sources
@@ -189,11 +157,7 @@ pub fn sources_in(_folder: String, cap disk: Files) -> []Source {
 
 /// The texts of the `.strata` files under a folder and its folders, each at the
 /// path of its file.
-pub fn sources_under(
-  folder: String,
-  inside: []String,
-  cap disk: Files,
-) -> []Source {
+pub fn sources_under(folder: String, inside: []String, cap disk: Files) -> []Source {
   mut sources: []Source = []
   for name in disk.list(folder) except [] {
     file := folder + "/" + name
@@ -202,21 +166,14 @@ pub fn sources_under(
     }
     if disk.is_folder(file) {
       if inside.len() < 8 {
-        for source in sources_under(
-          folder: file,
-          inside: inside + [name],
-          cap disk,
-        ) {
+        for source in sources_under(folder: file, inside: inside + [name], cap disk) {
           mut sources.push(source)
         }
       }
     } else if name.ends_with(".strata") {
       text := disk.read(file) except ""
       mut sources.push(
-        Source {
-          path: inside + [name.slice(from: 0, to: name.byte_len() - 7)],
-          text,
-        },
+        Source { path: inside + [name.slice(from: 0, to: name.byte_len() - 7)], text },
       )
     }
   }
@@ -226,11 +183,7 @@ pub fn sources_under(
 /// What stops each package sample (a folder of a folder) from elaborating
 /// against core; with `refused`, each must instead be refused with the
 /// problem its `expected.txt` names.
-pub fn package_sample_failures(
-  folder: String,
-  refused: Bool,
-  cap disk: Files,
-) -> []String {
+pub fn package_sample_failures(folder: String, refused: Bool, cap disk: Files) -> []String {
   core := stored_core(cap disk) except { return ["core does not elaborate"] }
   mut failures: []String = []
   for name in disk.list(folder) except [] {
@@ -246,9 +199,7 @@ pub fn package_sample_failures(
         mut failures.push(f"{name}: no expected.txt")
       } else {
         match result {
-          Ok(_) => mut failures.push(
-            f"{name}: elaborates, and `{expected}` was expected",
-          ),
+          Ok(_) => mut failures.push(f"{name}: elaborates, and `{expected}` was expected"),
           Err(lines) => if !lines.any(line -> line.contains(expected)) {
             mut failures.push(
               f"{name}: `{expected}` was expected, found: {join(parts: lines.take(4), separator: " ;; ")}",
@@ -293,15 +244,9 @@ pub fn refusal_failures(_folder: String, cap disk: Files) -> []String {
       ""
     }
     if expected == "" {
-      mut failures.push(
-        f"{join(parts: source.path, separator: ".")}: no `// expect: ` line",
-      )
+      mut failures.push(f"{join(parts: source.path, separator: ".")}: no `// expect: ` line")
     } else {
-      match elaborate_sources(
-        name: "sample",
-        sources: [source],
-        dependencies: [core],
-      ) {
+      match elaborate_sources(name: "sample", sources: [source], dependencies: [core]) {
         Ok(_) => mut failures.push(
           f"{join(parts: source.path, separator: ".")}: elaborates, and `{expected}` was expected",
         ),
@@ -334,11 +279,7 @@ pub fn lines_for(text, name: String, cap disk: Files) -> []String {
 /// when it elaborates and keeps the laws.
 pub fn package_lines(_sources: []Source, cap disk: Files) -> []String {
   core := stored_core(cap disk) except { return ["core does not elaborate"] }
-  match elaborate_sources(
-    name: "shop",
-    sources: _sources,
-    dependencies: [core],
-  ) {
+  match elaborate_sources(name: "shop", sources: _sources, dependencies: [core]) {
     Ok(stored) => violations(dependencies: [core], stored),
     Err(lines) => lines,
   }
@@ -363,9 +304,7 @@ pub fn walk_failures(_stored: Package) -> []String {
           != [without_type(child) for child in children(node)] {
           mut failures.push("map_children_maps")
         }
-        if children(node).any(
-          child -> kind(without_type(child)) != kind(child),
-        ) {
+        if children(node).any(child -> kind(without_type(child)) != kind(child)) {
           mut failures.push("the change keeps kinds")
         }
         if children(node).any(child -> size(child) >= size(node)) {
@@ -384,9 +323,7 @@ fn without_type(_node: Node) -> Node {
     ExpressionNode(expression) => ExpressionNode(
       tree.Expression { type_: None, form: expression.form },
     ),
-    PatternNode(pattern) => PatternNode(
-      tree.Pattern { type_: None, form: pattern.form },
-    ),
+    PatternNode(pattern) => PatternNode(tree.Pattern { type_: None, form: pattern.form }),
     other => other,
   }
 }
@@ -408,11 +345,7 @@ pub fn core_world(_core: Package) -> World {
 /// atoms, options and results with their members, a list, a tuple, a sum
 /// written in place.
 fn sample_types(_keys: CoreKeys) -> []Type {
-  machine_integer := builtin_keys.integer_of_width(
-    core: _keys,
-    signed: true,
-    width: 64,
-  )
+  machine_integer := builtin_keys.integer_of_width(core: _keys, signed: true, width: 64)
   text := plain(_keys.string)
   [
     machine_integer,
@@ -432,10 +365,7 @@ fn sample_types(_keys: CoreKeys) -> []Type {
     TypeTuple { elements: [machine_integer, text] },
     TypeTuple { elements: [] },
     TypeSum {
-      members: [
-        plain(_keys.true_atom),
-        TypeNamed { key: _keys.none, arguments: [machine_integer] },
-      ],
+      members: [plain(_keys.true_atom), TypeNamed { key: _keys.none, arguments: [machine_integer] }],
     },
     TypeSum { members: [plain(_keys.true_atom), plain(_keys.false_atom)] },
   ]
@@ -465,12 +395,7 @@ fn broken(_node: Node) -> Node {
 
 /// Std, as its folder holds it, against core: or the problems found in it.
 pub fn stored_std(_core: Package, cap disk: Files) -> Package ! []Report {
-  loaded := load_package(
-    folder: "../std",
-    name: "std",
-    dependencies: [_core],
-    cap disk,
-  )!
+  loaded := load_package(folder: "../std", name: "std", dependencies: [_core], cap disk)!
   loaded.package
 }
 
@@ -493,9 +418,7 @@ integration test the_accepted_samples_elaborate(cap disk: Files) {
 }
 
 /// the refused samples are refused with the problem each expects
-integration test the_refused_samples_are_refused_with_the_problem_each_expects(
-  cap disk: Files,
-) {
+integration test the_refused_samples_are_refused_with_the_problem_each_expects(cap disk: Files) {
   failures := refusal_failures("../elaborate_samples/refused", cap disk)
   none_failed(failures)
 }
@@ -528,10 +451,7 @@ integration test a_package_of_several_modules_imports_in_every_form_methods_and_
 ) {
   orders := "use money.{Money, free as nothing}\nuse money as m\nuse shop.money.free\n\npub fn total(prices: List[Money]) -> Money {\n  mut sum := nothing()\n  for price in prices {\n    sum = sum + price.doubled()\n  }\n  sum + m.free() + free()\n}\n\nfn cents(price: m.Money) -> s64 {\n  price.cents\n}\n"
   lines := package_lines(
-    [
-      Source { path: ["orders"], text: orders },
-      Source { path: ["money"], text: money_text() },
-    ],
+    [Source { path: ["orders"], text: orders }, Source { path: ["money"], text: money_text() }],
     cap disk,
   )
   none_failed(lines)
@@ -543,28 +463,13 @@ integration test a_private_definition_a_private_field_and_a_missing_module_are_r
 ) {
   orders := "use money\nuse money.{hidden}\nuse nowhere\n\nfn f(price: money.Money) -> s64 {\n  money.hidden() + price.secret\n}\n\nfn g() -> money.Money {\n  money.Money { cents: 1, secret: 2 }\n}\n"
   lines := package_lines(
-    [
-      Source { path: ["orders"], text: orders },
-      Source { path: ["money"], text: money_text() },
-    ],
+    [Source { path: ["orders"], text: orders }, Source { path: ["money"], text: money_text() }],
     cap disk,
   )
-  assert lines.any(
-    line -> line.contains(
-      "orders:2:12: `hidden` is private to module `shop.money`",
-    ),
-  )
+  assert lines.any(line -> line.contains("orders:2:12: `hidden` is private to module `shop.money`"))
   assert lines.any(line -> line.contains("orders:3:1: no module `nowhere`"))
-  assert lines.any(
-    line -> line.contains(
-      "orders:6:3: `hidden` is private to module `shop.money`",
-    ),
-  )
-  assert lines.any(
-    line -> line.contains(
-      "the field `secret` is private to module `shop.money`",
-    ),
-  )
+  assert lines.any(line -> line.contains("orders:6:3: `hidden` is private to module `shop.money`"))
+  assert lines.any(line -> line.contains("the field `secret` is private to module `shop.money`"))
   assert lines.any(
     line -> line.contains("orders:10:")
       && line.contains("the field `secret` is private to module `shop.money`"),
@@ -572,37 +477,25 @@ integration test a_private_definition_a_private_field_and_a_missing_module_are_r
 }
 
 /// the modules of one package may import each other
-integration test the_modules_of_one_package_may_import_each_other(
-  cap disk: Files,
-) {
+integration test the_modules_of_one_package_may_import_each_other(cap disk: Files) {
   first := "use second\nuse second.{Even}\n\npub type Odd =\n  | One\n  | After(Even)\n\npub fn f(_n: s64) -> s64 {\n  if _n <= 0 {\n    0\n  } else {\n    second.g(_n - 1)\n  }\n}\n"
   second := "use first\nuse first.{Odd}\n\npub type Even =\n  | Zero\n  | Next(Odd)\n\npub fn g(_n: s64) -> s64 {\n  if _n <= 0 {\n    0\n  } else {\n    first.f(_n - 1)\n  }\n}\n"
   lines := package_lines(
-    [
-      Source { path: ["first"], text: first },
-      Source { path: ["second"], text: second },
-    ],
+    [Source { path: ["first"], text: first }, Source { path: ["second"], text: second }],
     cap disk,
   )
   none_failed(lines)
 }
 
 /// an import that brings in a name the module defines is refused
-integration test an_import_that_brings_in_a_name_the_module_defines_is_refused(
-  cap disk: Files,
-) {
+integration test an_import_that_brings_in_a_name_the_module_defines_is_refused(cap disk: Files) {
   orders := "use money.{free}\n\nfn free() -> s64 {\n  1\n}\n"
   lines := package_lines(
-    [
-      Source { path: ["orders"], text: orders },
-      Source { path: ["money"], text: money_text() },
-    ],
+    [Source { path: ["orders"], text: orders }, Source { path: ["money"], text: money_text() }],
     cap disk,
   )
   assert lines.any(
-    line -> line.contains(
-      "`free` is defined in this module and brought in by this import",
-    ),
+    line -> line.contains("`free` is defined in this module and brought in by this import"),
   )
 }
 
@@ -804,11 +697,7 @@ integration test the_laws_of_children_and_map_children_hold_on_every_node_of_cor
   core := stored_core(cap disk) except panic("core does not elaborate")
   assert walk_failures(core) == []
   for source in sources_in("../elaborate_samples/accepted", cap disk) {
-    match elaborate_sources(
-      name: "sample",
-      sources: [source],
-      dependencies: [core],
-    ) {
+    match elaborate_sources(name: "sample", sources: [source], dependencies: [core]) {
       Ok(stored) => {
         assert walk_failures(stored) == []
       },
@@ -831,47 +720,20 @@ integration test subtyping_is_reflexive_and_transitive_on_types_over_core_spec_m
   samples := sample_types(keys)
   mut pairs: usize = 0
   for low in samples {
-    assert fits_without_change(
-      solver,
-      world,
-      core: keys,
-      actual: low,
-      expected: low,
-    )
+    assert fits_without_change(solver, world, core: keys, actual: low, expected: low)
     for middle in samples {
-      if fits_without_change(
-        solver,
-        world,
-        core: keys,
-        actual: low,
-        expected: middle,
-      ) {
+      if fits_without_change(solver, world, core: keys, actual: low, expected: middle) {
         pairs += 1
         for high in samples {
-          if fits_without_change(
-            solver,
-            world,
-            core: keys,
-            actual: middle,
-            expected: high,
-          ) {
-            assert fits_without_change(
-              solver,
-              world,
-              core: keys,
-              actual: low,
-              expected: high,
-            )
+          if fits_without_change(solver, world, core: keys, actual: middle, expected: high) {
+            assert fits_without_change(solver, world, core: keys, actual: low, expected: high)
           }
         }
       }
     }
   }
   assert pairs > samples.len()
-  option := TypeNamed {
-    key: keys.option,
-    arguments: [samples.get(0) or plain(keys.bool)],
-  }
+  option := TypeNamed { key: keys.option, arguments: [samples.get(0) or plain(keys.bool)] }
   assert fits_without_change(
     solver,
     world,
@@ -930,19 +792,13 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
   machine_integer := sample_types(keys).get(0) or plain(keys.bool)
   text := plain(keys.string)
   list_of_first := TypeNamed { key: keys.list, arguments: [first] }
-  pair := TypeTuple {
-    elements: [first, TypeNamed { key: keys.option, arguments: [second] }],
-  }
+  pair := TypeTuple { elements: [first, TypeNamed { key: keys.option, arguments: [second] }] }
   wanted := TypeTuple {
-    elements: [
-      machine_integer,
-      TypeNamed { key: keys.option, arguments: [text] },
-    ],
+    elements: [machine_integer, TypeNamed { key: keys.option, arguments: [text] }],
   }
   match unified(solver, world, core: keys, left: pair, right: wanted) {
     Some(after) => {
-      assert settled(solver: after, declared: pair)
-        == settled(solver: after, declared: wanted)
+      assert settled(solver: after, declared: pair) == settled(solver: after, declared: wanted)
       assert settled(solver: after, declared: first) == machine_integer
       assert settled(solver: after, declared: second) == text
     },
@@ -950,13 +806,7 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
       assert false
     },
   }
-  assert unified(
-    solver,
-    world,
-    core: keys,
-    left: first,
-    right: list_of_first,
-  ) is None
+  assert unified(solver, world, core: keys, left: first, right: list_of_first) is None
   assert unified(
     solver,
     world,
@@ -964,30 +814,12 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
     left: list_of_first,
     right: TypeNamed { key: keys.list, arguments: [list_of_first] },
   ) is None
-  assert unified(
-    solver,
-    world,
-    core: keys,
-    left: machine_integer,
-    right: text,
-  ) is None
+  assert unified(solver, world, core: keys, left: machine_integer, right: text) is None
   assert unified(solver, world, core: keys, left: number, right: text) is None
-  assert unified(
-    solver,
-    world,
-    core: keys,
-    left: number,
-    right: machine_integer,
-  ) is Some(_)
+  assert unified(solver, world, core: keys, left: number, right: machine_integer) is Some(_)
   match unified(solver, world, core: keys, left: number, right: first) {
     Some(after) => {
-      assert unified(
-        solver: after,
-        world,
-        core: keys,
-        left: first,
-        right: text,
-      ) is None
+      assert unified(solver: after, world, core: keys, left: first, right: text) is None
     },
     None => {
       assert false
@@ -996,56 +828,20 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
 }
 
 /// exhaustiveness is exact on small sums (SPEC.md 6.5)
-integration test exhaustiveness_is_exact_on_small_sums_spec_md_6_5(
-  cap disk: Files,
-) {
+integration test exhaustiveness_is_exact_on_small_sums_spec_md_6_5(cap disk: Files) {
   core := stored_core(cap disk) except panic("core does not elaborate")
   world := core_world(core)
   keys := find_builtin_keys(world)
   truth := plain(keys.bool)
   yes := member(key: keys.true_atom, parts: [])
   no := member(key: keys.false_atom, parts: [])
-  assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [yes, no],
-    subject: truth,
-  ) is None
-  assert uncovered(world_: world, core: keys, arms: [yes], subject: truth)
-    == Some("False")
-  assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [],
-    subject: truth,
-  ) is Some(_)
-  assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [ShapeAny],
-    subject: truth,
-  ) is None
-  assert !reachable(
-    world_: world,
-    core: keys,
-    before: [yes, no],
-    arm: ShapeAny,
-    subject: truth,
-  )
-  assert !reachable(
-    world_: world,
-    core: keys,
-    before: [yes],
-    arm: yes,
-    subject: truth,
-  )
-  assert reachable(
-    world_: world,
-    core: keys,
-    before: [yes],
-    arm: no,
-    subject: truth,
-  )
+  assert uncovered(world_: world, core: keys, arms: [yes, no], subject: truth) is None
+  assert uncovered(world_: world, core: keys, arms: [yes], subject: truth) == Some("False")
+  assert uncovered(world_: world, core: keys, arms: [], subject: truth) is Some(_)
+  assert uncovered(world_: world, core: keys, arms: [ShapeAny], subject: truth) is None
+  assert !reachable(world_: world, core: keys, before: [yes, no], arm: ShapeAny, subject: truth)
+  assert !reachable(world_: world, core: keys, before: [yes], arm: yes, subject: truth)
+  assert reachable(world_: world, core: keys, before: [yes], arm: no, subject: truth)
   option := TypeNamed { key: keys.option, arguments: [truth] }
   some_yes := member(key: keys.some, parts: [yes])
   some_no := member(key: keys.some, parts: [no])
@@ -1056,19 +852,9 @@ integration test exhaustiveness_is_exact_on_small_sums_spec_md_6_5(
     arms: [some_yes, some_no, none],
     subject: option,
   ) is None
-  assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [some_yes, none],
-    subject: option,
-  )
+  assert uncovered(world_: world, core: keys, arms: [some_yes, none], subject: option)
     == Some("Some(False)")
-  assert uncovered(
-    world_: world,
-    core: keys,
-    arms: [some_yes, some_no],
-    subject: option,
-  )
+  assert uncovered(world_: world, core: keys, arms: [some_yes, some_no], subject: option)
     == Some("None")
   assert uncovered(
     world_: world,
@@ -1104,9 +890,7 @@ integration test exhaustiveness_is_exact_on_small_sums_spec_md_6_5(
 }
 
 /// the checks of the laws find a tree that breaks them
-integration test the_checks_of_the_laws_find_a_tree_that_breaks_them(
-  cap disk: Files,
-) {
+integration test the_checks_of_the_laws_find_a_tree_that_breaks_them(cap disk: Files) {
   core := stored_core(cap disk) except panic("core does not elaborate")
   text := "fn double(value: s64) -> s64 {\n  value + value\n}\n"
   stored := elaborate_sources(
@@ -1125,30 +909,20 @@ integration test the_checks_of_the_laws_find_a_tree_that_breaks_them(
       }
     }
     mut modules.push(
-      program.PackageModule {
-        ...module,
-        module: tree.Module { ...module.module, definitions },
-      },
+      program.PackageModule { ...module, module: tree.Module { ...module.module, definitions } },
     )
   }
-  found := violations(
-    dependencies: [core],
-    stored: Package { name: stored.name, modules },
-  )
+  found := violations(dependencies: [core], stored: Package { name: stored.name, modules })
   assert found.any(line -> line.contains("binder_in_scope"))
   assert found.any(line -> line.contains("types_end"))
 }
 
 /// R4: a member of a private sum that nothing uses is found
-integration test r4_a_member_of_a_private_sum_that_nothing_uses_is_found(
-  cap disk: Files,
-) {
+integration test r4_a_member_of_a_private_sum_that_nothing_uses_is_found(cap disk: Files) {
   core := stored_core(cap disk) except panic("core does not elaborate")
   text := "type Colour =\n  | Red\n  | Green\n  | Blue\n\npub type Open =\n  | Left\n  | Right\n\nfn pick(flag: Bool) -> Colour {\n  if flag {\n    Red\n  } else {\n    Green\n  }\n}\n"
   sources := [Source { path: ["main"], text }]
-  written := written_package(name: "sample", sources) except panic(
-    "the sample does not parse",
-  )
+  written := written_package(name: "sample", sources) except panic("the sample does not parse")
   stored := elaborate_package(written, dependencies: [core]) except panic(
     "the sample does not elaborate",
   )
@@ -1162,24 +936,15 @@ fn variance_line(text, name: String, cap disk: Files) -> String {
 }
 
 /// variance is found for each type parameter and stored (SPEC.md 6.3)
-integration test variance_is_found_for_each_type_parameter_and_stored_spec_md_6_3(
-  cap disk: Files,
-) {
+integration test variance_is_found_for_each_type_parameter_and_stored_spec_md_6_3(cap disk: Files) {
   text := "type Box[T] = { held: T }\n\ntype Sink[T] = { put: (T) -> () }\n\ntype Cell[T] = { get: () -> T, set: (T) -> () }\n\ntype Unused[T] = { count: Int }\n\ntype Nested[T] = { boxes: List[Box[T]], sinks: Sink[Sink[T]] }\n\ntype Tree[T] =\n  | Leaf\n  | Node { left: Tree[T], value: T, right: Tree[T] }\n\ntype Changer[T] = { change: (mut T) -> () }\n"
-  assert variance_line(text, name: "Box", cap disk)
-    == "1 TypeParameter covariant \"T\""
-  assert variance_line(text, name: "Sink", cap disk)
-    == "1 TypeParameter contravariant \"T\""
-  assert variance_line(text, name: "Cell", cap disk)
-    == "1 TypeParameter invariant \"T\""
-  assert variance_line(text, name: "Unused", cap disk)
-    == "1 TypeParameter invariant \"T\""
-  assert variance_line(text, name: "Nested", cap disk)
-    == "1 TypeParameter covariant \"T\""
-  assert variance_line(text, name: "Tree", cap disk)
-    == "1 TypeParameter covariant \"T\""
-  assert variance_line(text, name: "Changer", cap disk)
-    == "1 TypeParameter invariant \"T\""
+  assert variance_line(text, name: "Box", cap disk) == "1 TypeParameter covariant \"T\""
+  assert variance_line(text, name: "Sink", cap disk) == "1 TypeParameter contravariant \"T\""
+  assert variance_line(text, name: "Cell", cap disk) == "1 TypeParameter invariant \"T\""
+  assert variance_line(text, name: "Unused", cap disk) == "1 TypeParameter invariant \"T\""
+  assert variance_line(text, name: "Nested", cap disk) == "1 TypeParameter covariant \"T\""
+  assert variance_line(text, name: "Tree", cap disk) == "1 TypeParameter covariant \"T\""
+  assert variance_line(text, name: "Changer", cap disk) == "1 TypeParameter invariant \"T\""
 }
 
 /// a call through a bound and a call through a contract value are stored as Bound and Dynamic
@@ -1213,14 +978,10 @@ integration test a_call_through_a_bound_and_a_call_through_a_contract_value_are_
 }
 
 /// std's first modules elaborate, and the samples that use them
-integration test stds_first_modules_elaborate_and_the_samples_that_use_them(
-  cap disk: Files,
-) {
+integration test stds_first_modules_elaborate_and_the_samples_that_use_them(cap disk: Files) {
   core := stored_core(cap disk) except panic("core does not elaborate")
   std := stored_std(core, cap disk) except lines {
-    panic(
-      "std does not elaborate:\n" + join(parts: texts(lines), separator: "\n"),
-    )
+    panic("std does not elaborate:\n" + join(parts: texts(lines), separator: "\n"))
   }
   assert violations(dependencies: [core], stored: std) == []
   mut failures: []String = []
@@ -1231,11 +992,7 @@ integration test stds_first_modules_elaborate_and_the_samples_that_use_them(
     } else {
       ""
     }
-    match elaborate_sources(
-      name: "sample",
-      sources: [source],
-      dependencies: [core, std],
-    ) {
+    match elaborate_sources(name: "sample", sources: [source], dependencies: [core, std]) {
       Ok(stored) => {
         if expected != "" {
           mut failures.push(
@@ -1246,8 +1003,7 @@ integration test stds_first_modules_elaborate_and_the_samples_that_use_them(
           mut failures.push(line)
         }
       },
-      Err(lines) => if expected == ""
-        || !lines.any(line -> line.contains(expected)) {
+      Err(lines) => if expected == "" || !lines.any(line -> line.contains(expected)) {
         for line in lines.take(6) {
           mut failures.push(line)
         }
@@ -1266,11 +1022,7 @@ integration test purity_follows_the_stored_calls_spec_md_6_9(cap disk: Files) {
     name: "sample",
     sources: [Source { path: ["main"], text }],
     dependencies: [core, std],
-  ) except lines {
-    panic(
-      "the sample does not elaborate:\n" + join(parts: lines, separator: "\n"),
-    )
-  }
+  ) except lines { panic("the sample does not elaborate:\n" + join(parts: lines, separator: "\n")) }
   mut names: []String = []
   for key in pure_functions([core, std, stored]) {
     for module in stored.modules {
@@ -1294,10 +1046,7 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     dependencies: [core, std],
     cap disk,
   ) except lines {
-    panic(
-      "the compiler does not load:\n"
-        + join(parts: texts(lines), separator: "\n"),
-    )
+    panic("the compiler does not load:\n" + join(parts: texts(lines), separator: "\n"))
   }
   packages := [core, std, compiler.package]
   loader := [
@@ -1331,9 +1080,7 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     }
   }
   if outside.len() > 0 {
-    panic(
-      "called outside the loader from " + join(parts: outside, separator: ", "),
-    )
+    panic("called outside the loader from " + join(parts: outside, separator: ", "))
   }
 }
 
