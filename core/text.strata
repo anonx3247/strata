@@ -603,7 +603,8 @@ fn integer_text(_word: s64, signed: Bool) -> String {
 fn group_digits(_group: u64) -> s64 {
   mut count: s64 = 1
   mut left := _group / 10
-  while left != 0 {
+  while left != 0
+    decreases left {
     count += 1
     left /= 10
   }
@@ -636,10 +637,12 @@ fn decimal_text(negative: Bool, groups: []u64) -> String {
   }
   mut at := length
   mut index: usize = 0
-  while index < count || index == 0 {
+  while index < count || index == 0
+    decreases count + 1 - index {
     mut group := groups.get(index) or 0
     mut written: s64 = 0
-    while written < 9 && (index + 1 < count || written == 0 || group != 0) {
+    while written < 9 && (index + 1 < count || written == 0 || group != 0)
+      decreases 9 - written {
       at -= 1
       _ := runtime_store_byte(address, offset: at, value: word_of(group % 10) + 48)
       group /= 10
