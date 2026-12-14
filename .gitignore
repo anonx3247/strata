@@ -6,3 +6,4 @@ __pycache__/
 # the proof cache (SPEC.md 8.7): local, never committed
 strata.proofs
 !core/strata.proofs
+.DS_Store
