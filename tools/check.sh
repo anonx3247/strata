@@ -174,7 +174,7 @@ verdicts() {
 # prover_hash: compiler/verification/prover_hash.strata holds the hash tools/prover-hash.sh
 # computes, so a change to the prover invalidates every kept verdict.
 prover_hash() {
-  grep -q "\"$("$root/tools/prover-hash.sh")\"" "$root/compiler/verification/prover_hash.strata" ||
+  grep -q "\"$(STRATA="$next" "$root/tools/prover-hash.sh")\"" "$root/compiler/verification/prover_hash.strata" ||
     { echo "stale: run tools/prover-hash.sh --write, then refresh each strata.proofs"; return 1; }
 }
 

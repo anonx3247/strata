@@ -1338,11 +1338,7 @@ fn saved_every() -> usize {
 }
 
 /// The definitions a kernel proof read, with their hashes now, when the line is that proof's verdict kept for this code (`FromCache`, by the kernel) and none of those definitions changed: then the kernel is not run again.
-fn kernel_kept(
-  mut walk: Walk,
-  line: Line,
-  entry: CachedVerdict?,
-) -> ([]OriginStamp)? {
+fn kernel_kept(mut walk: Walk, line: Line, entry: CachedVerdict?) -> ([]OriginStamp)? {
   if !(line.outcome.how is FromCache) {
     return None
   }
@@ -1351,9 +1347,7 @@ fn kernel_kept(
     _ => return None,
   }
   found := entry?
-  reads := [origin for origin in found.origins where origin.origin.starts_with(
-    "definition:",
-  )]
+  reads := [origin for origin in found.origins where origin.origin.starts_with("definition:")]
   for read in reads {
     if current_hash(mut walk, origin: read.origin) != read.stamp {
       return None

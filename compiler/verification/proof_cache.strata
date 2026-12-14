@@ -366,6 +366,16 @@ pub fn entry_for(cache: ProofCache, definition: String, node: usize, part: Int) 
   )
 }
 
+/// The verdict kept for the `holds` of the law `key` (its key as the cache holds it: `read_run_cache` gives this run's), with the rung that gave it (1 static, 2 the solver, 3 the kernel). It stands only for the code hash and stamp it records: a caller compares them with the law's now before trusting it.
+pub fn law_verdict(cache: ProofCache, key: String) -> CachedVerdict? {
+  cache.verdicts.find(cached -> cached.definition == key && cached.what == law_holds_code())
+}
+
+/// The number `kind_code` gives a law's `holds`.
+fn law_holds_code() -> Int {
+  6
+}
+
 /// What the cache gives for an obligation of a definition with this code hash and stamp, whose facts come from `origins`.
 pub fn look_up(
   cache: ProofCache,

@@ -220,6 +220,26 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
   hashes
 }
 
+/// The hash of the code hashes of the definitions in `package`'s modules under `folder`, but the module `leaving`: their formatting and comments don't enter it.
+pub fn folder_hash(packages: []Package, package: String, folder: String, leaving: []String) -> Hash {
+  table := modules_of(packages)
+  names := key_names(packages)
+  mut hash := word_hash()
+  for each in packages {
+    if each.name == package {
+      for placed in each.modules {
+        if placed.path.path.get(0) == Some(folder) && placed.path.path != leaving {
+          own := Own { path: placed.path, module_id: placed.module_id, table, names }
+          for definition in placed.module.definitions {
+            take_hash(mut hash, taken: entry_hashes(own, definition).code_hash)
+          }
+        }
+      }
+    }
+  }
+  finished(hash)
+}
+
 /// The name path of every key of `packages` (SPEC.md 4.1): a definition's
 /// name; an impl's `impl` and the hash of its contract and target; a
 /// structural id `~` and its name; any other declared id its owner's path,

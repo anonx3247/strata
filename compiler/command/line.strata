@@ -752,6 +752,8 @@ type Command =
     no_cache: Bool,
     /// Verify the compiler's own sample obligations.
     samples: Bool,
+    /// Print the prover's hash: the hash of the code hashes of the definitions of `verification` (run on `compiler`).
+    prover_hash: Bool,
     /// Results as JSON, one object a line.
     json: Bool,
     /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
