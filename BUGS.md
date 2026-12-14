@@ -43,6 +43,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
+- [ ] **`xs.sorted()` is accepted when the element type has no `Ord`.** `distinct type Index = usize` / `fn earlier(items: []Index) -> []Index { items.sorted() }` checks ("ok"), then `build` fails in the backend: "no impl of `Ord` gives `lt` for the type …, in strata$less<…>". `first < second` on two `Index` is refused correctly ("no impl of `Ord` takes `Index` and `Index`"); the gap is `List.sorted`, which has no bound on `T` (its doc: "bounds are not built yet") and which lowering turns into `sorted_by` with `<`. By SPEC §6.6 a distinct type has no `Ord`, so the checker should refuse the call. Needs bounds on a method of a generic type (`fn sorted(self) -> []T where T: Ord`), or the checker requiring `Ord` on `T` at a `sorted` call. Seen in #1488 (`mir` `kept: Set[ValueIndex]` sorted).
+  Where: compiler elaborate (method bounds), core/collections.strata `List.sorted`. Confidence: sure (reproduced with the shared seed, 2026-12-14).
+
 - [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
   Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
