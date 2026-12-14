@@ -602,7 +602,7 @@ fn type_parameters(
           mut bounds.push(
             RecordBound {
               type_: TypeRecord { fields: [], open: true },
-              fields: Some(field_contract),
+              fields: field_contract,
             },
           )
           continue

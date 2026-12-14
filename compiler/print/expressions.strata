@@ -202,6 +202,7 @@ use elaborate.world.{
   FieldInfo,
   DistinctShape,
   SumShape,
+  FunctionShape,
   WrapperPayload,
   TuplePayload,
   TupleShape,
@@ -1416,7 +1417,8 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
         items: arguments,
         start: part.start + expression_size(generic),
       )
-      notation := if place.in_type {
+      notation := if place.in_type
+        && !arguments.any(argument -> argument.form is FieldAccess { .. }) {
         short_notation(site, generic, arguments)
       } else {
         0
@@ -1461,7 +1463,13 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
     Local { binder } => Words(binder_name(site, index: binder)),
     Global { key } => Words(written_name(site, key)),
     SelfType => Words("Self"),
-    _ => operand(site, part, place: Place { ...place, in_type: false }, limit: 17),
+    KnownType { binder } => Words(binder_name(site, index: binder)),
+    _ => operand(
+      site,
+      part,
+      place: Place { ...place, in_type: false },
+      limit: 17,
+    ),
   }
 }
 
@@ -1871,15 +1879,15 @@ fn record_comprehension_form(
   generator: ArmGenerator,
   value: Expression,
 ) -> Document {
-  name := match part.written.type_ {
+  head := match part.written.type_ {
     Some(built) => match built.form {
-      Local { binder } => binder_name(site, index: binder),
-      KnownType { binder } => binder_name(site, index: binder),
-      Global { key } => written_name(site, key),
-      SelfType => "Self",
-      _ => "?",
+      Local { binder } => Words(binder_name(site, index: binder)),
+      KnownType { binder } => Words(binder_name(site, index: binder)),
+      Global { key } => Words(written_name(site, key)),
+      SelfType => Words("Self"),
+      _ => type_document(site, part: placed(written: built, start: 0), place),
     },
-    None => "?",
+    None => Words("?"),
   }
   field_name := match generator.pattern.form {
     Binding { .. } => binder_name(site, index: part.start),
@@ -1889,7 +1897,8 @@ fn record_comprehension_form(
   value_start := iterable_start + expression_size(generator.iterable)
   Sequence(
     [
-      Words(name + " { " + field_name + ": "),
+      head,
+      Words(" { " + field_name + ": "),
       operand(
         site,
         part:  placed(written: value, start: value_start),
@@ -2057,6 +2066,9 @@ fn kept_annotation(site: Site, part: Placed, place: Place) -> Document? {
         return None
       }
       written_type := part.written.type_?
+      if mentions_unnamed(site, written: written_type) {
+        return None
+      }
       annotated(site, part, place, written_type)
     },
     _ => None,
@@ -2682,6 +2694,14 @@ fn has_value_parameters(site: Site, key: Id) -> Bool {
   }
 }
 
+/// Whether a type is a type function (SPEC.md 6.7): the fields of the type it makes name none of its parameters, so a literal of it never gives its arguments.
+fn is_type_function(site: Site, key: Id) -> Bool {
+  match site.world.types.get(key) {
+    Some(info) => info.shape is FunctionShape { .. },
+    None => false,
+  }
+}
+
 /// Whether an expression's stored type is the one inference gives it with no
 /// expected type. True only for the forms where that is sure: names, fields,
 /// literals of the default types, logic, calls of functions with no type
@@ -2743,7 +2763,8 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
     Construct { named, value } => declared_without_parameters(site, key: named)
       || synthesizes(site, written: value)
         && has_head(written, key: named)
-        && !has_value_parameters(site, key: named),
+        && !has_value_parameters(site, key: named)
+        && !is_type_function(site, key: named),
     Tuple { elements } => {
       for element in elements {
         if !synthesizes(site, written: element) {

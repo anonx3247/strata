@@ -545,13 +545,11 @@ pub type Lanes[T: Record] = Record {
 
 /// A record of arrays (SPEC.md 12.13): for `A` an array of records, one column per field of its rows, each an array of that field's type. `ROA[[..]Vec3]` is `{ x, y, z: [..]f32 }`.
 pub type ROA[A] = Record {
-  fields: A.parameters.flat_map(
-    row -> [Field {
-      name: f.name,
-      type_: Array[f.type_],
-      public: true,
-    } for f in row.fields],
-  ),
+  fields: [Field {
+    name: f.name,
+    type_: Array[f.type_],
+    public: true,
+  } for row in A.parameters for f in row.fields],
 }
 
 /// `rows[i]`, the row `i`, and `rows[i] = row`, written field by field into the columns (SPEC.md 12.13).
@@ -560,7 +558,11 @@ impl[T: Record] Index[usize, T] for ROA[[..]T] {
     T { f: f.get(self)[key] for f in T.fields }
   }
   fn set(mut self, key: usize, value: T) {
-    self = ROA[[..]T] { f: with_item(column: f.get(self), index: key, item: f.get(value)) for f in T.fields }
+    self = ROA[[..]T] { f: with_item(
+      column: f.get(self),
+      index: key,
+      item: f.get(value),
+    ) for f in T.fields }
   }
 }
 
@@ -603,7 +605,11 @@ impl[T: Record[MachineScalar]] Index[Chunk, Lanes[T]] for ROA[[..]T] {
     Lanes[T] { f: f.get(self)[key] for f in T.fields }
   }
   fn set(mut self, key: Chunk, value: Lanes[T]) {
-    self = ROA[[..]T] { f: with_lanes(column: f.get(self), at: key, lanes: f.get(value)) for f in T.fields }
+    self = ROA[[..]T] { f: with_lanes(
+      column: f.get(self),
+      at: key,
+      lanes: f.get(value),
+    ) for f in T.fields }
   }
 }
 
@@ -638,7 +644,7 @@ impl[T: Record[MachineScalar]] RowLanes[T] {
 impl[T: Record[MachineScalar]] Iterator[Lanes[T]] for RowLanes[T] {
   fn next(mut self) -> Lanes[T]? {
     c := mut self.steps.next()?
-    self.rows[c]
+    Some(self.rows[c])
   }
 }
 
@@ -649,6 +655,7 @@ pub fn update[T: Record[MachineScalar]](
 ) {
   for c in rows.chunks() {
     rows[c] = change(rows[c])
+    ()
   }
 }
 
@@ -657,9 +664,12 @@ pub fn map[T: Record[MachineScalar], S: MachineScalar](
   rows: ROA[[..]T],
   each: (Lanes[T]) -> Vector[S],
 ) -> [..]S {
-  mut column := filled_list(count: rows.len(), item: (value_of(0): S)).to_array()
+  count := rows.len()
+  zeros: Vector[S] = splat(value_of(0))
+  mut column: [..]S = filled_list(count, item: vector_lane(zeros, 0)).to_array()
   for c in rows.chunks() {
     column[c] = each(rows[c])
+    ()
   }
   column
 }

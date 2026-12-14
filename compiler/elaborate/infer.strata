@@ -432,7 +432,9 @@ pub fn finish_types(mut _state: State) -> []Type {
         world.ContractBound { contract_: implemented, .. } => _state.world.names.get(
           implemented,
         ) or "?",
-        world.RecordBound { type_: declared, .. } => if is_record_kind(declared) {
+        world.RecordBound { type_: declared, .. } => if is_record_kind(
+          declared,
+        ) {
           "Record"
         } else {
           show(state: _state, declared)
@@ -716,8 +718,7 @@ fn meets(mut state: State, declared: Type, bound: world.Bound, depth: Int) -> Bo
       }
       match fields {
         Some(implemented) => {
-          for field in world.fields_of(world: state.world, declared: subject)
-            or [] {
+          for field in fields_of(world: state.world, declared: subject) or [] {
             field_bound := bound_named(state, key: implemented)
             if !meets(
               mut state,
@@ -5345,8 +5346,11 @@ fn record_comprehension(
               name: "the field's type",
               member_of: None,
             )
-            made_field_type(state, record: own, field_type: own_field)
-              or own_field
+            made_field_type(
+              state,
+              record: own,
+              field_type: own_field,
+            ) or own_field
           },
           None => fresh_types(mut state, count: 1)[0],
         }
@@ -5411,7 +5415,7 @@ fn field_get(
       arguments,
     )
     record := match choice.instantiation.get(0) {
-      Some(read) => types.settled(solver: state.solver, declared: read),
+      Some(read) => settled(solver: state.solver, declared: read),
       None => field_type,
     }
     match made_field_type(state, record, field_type) {
@@ -5436,7 +5440,7 @@ fn field_get(
 }
 
 /// The type of the field a type function makes from a field of its argument whose own type is `field_type` (SPEC.md 6.6): the made field written `type_: G[f.type_]` has `G[field_type]`; written `type_: f.type_`, `field_type`. None when `record` is not a type function's application, or its field's type is written another way.
-fn made_field_type(state: State, record: Type, field_type: Type) -> Type? {
+fn made_field_type(state: State, record, field_type: Type) -> Type? {
   key := match top(state, declared: record) {
     TypeNamed { key, .. } => key,
     _ => return None,

@@ -752,20 +752,16 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
                 },
                 TypeApplication { generic, arguments } => match generic.form {
                   Global { key } => if Some(key) == _context.record_kind {
-                    mut bounds.push(
-                      RecordBound {
-                        type_: TypeRecord { fields: [], open: true },
-                        fields: match arguments.get(0) {
-                          Some(argument) => match argument.form {
-                            Global { key: field_contract } => Some(
-                              field_contract,
-                            ),
-                            _ => None,
-                          },
-                          None => None,
+                    mut bounds.push(RecordBound {
+                      type_: TypeRecord { fields: [], open: true },
+                      fields: match arguments.get(0) {
+                        Some(argument) => match argument.form {
+                          Global { key: field_contract } => field_contract,
+                          _ => None,
                         },
+                        None => None,
                       },
-                    )
+                    })
                   } else {
                     mut bounds.push(
                       ContractBound {
