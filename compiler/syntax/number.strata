@@ -23,7 +23,15 @@ use syntax.walk.{
   FieldNode,
   children,
   push_children,
+  size,
 }
+
+/// A tree's count of nodes is bounded by the list that stores them: a node
+/// of a definition, with everything below it, is items of `nodes`, a list
+/// whose length is below 2^63 (user, 2026-12-14).
+law size_within_store(_definition: Definition, node: Node)
+  requires nodes(_definition).contains(node)
+  holds size(node) <= nodes(_definition).len() && nodes(_definition).len() < 9223372036854775808
 
 /// The number of nodes of a definition.
 pub fn node_count(_definition: Definition) -> usize {

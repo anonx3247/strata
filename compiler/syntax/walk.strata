@@ -1141,8 +1141,10 @@ law children_smaller(node, child: Node)
   requires children(node).contains(child)
   holds size(child) < size(node)
 
-/// The number of nodes in `node`: itself and everything below it.
-pub fn size(_node: Node) -> usize where it >= 1 {
+/// The number of nodes in `node`: itself and everything below it. Its
+/// upper bound is `syntax.number.size_within_store`: the nodes are items of
+/// their definition's list of nodes, whose length is below 2^63.
+pub fn size(_node: Node) -> usize where it >= 1 && it < 9223372036854775808 {
   mut total: usize = 1
   for child in children(_node) {
     total += size(child)

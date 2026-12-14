@@ -1012,7 +1012,7 @@ pub fn is_positional(_name: String) -> Bool {
 }
 
 /// The nodes of a pattern.
-pub fn pattern_size(_pattern: Pattern) -> usize {
+pub fn pattern_size(_pattern: Pattern) -> usize where it >= 1 && it < 9223372036854775808 {
   size(PatternNode(_pattern))
 }
 
