@@ -339,7 +339,9 @@ fn add_impl(
     None => {},
   }
   mut position: usize = 0
-  for method in methods {
+  for at in 0..methods.len()
+    invariant position <= at {
+    method := methods[at]
     match method.form {
       Function { parameters, body, .. } => {
         method_name := source.names.get(method.id) or ""
@@ -441,7 +443,9 @@ fn add_definition(
     Contract { methods, .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut position: usize = 0
-      for method in methods {
+      for at in 0..methods.len()
+        invariant position <= at {
+        method := methods[at]
         method_name := source.names.get(method.id) or ""
         method_key := method.id
         mut index.names.insert(key: method_key, value: method_name)

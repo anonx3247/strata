@@ -8793,6 +8793,17 @@ fn lower_call(
                 arguments: [values.get(0) or ValueIndex(0), closure],
               },
             )
+          } else if name == "count_of" || name == "set_count" {
+            routine := core_routine(
+              mut l,
+              name:      if name == "count_of" {
+                "core:collections.block_count"
+              } else {
+                "core:collections.store_count"
+              },
+              arguments: [],
+            )
+            word(b: mut f.builder, operation: CallNamed { function: routine, arguments: values })
           } else if name == "item_bits" || name == "item_load" || name == "item_store" {
             lower_item(
               mut l,
