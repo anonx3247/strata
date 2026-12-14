@@ -1,0 +1,8 @@
+main.positive node 25, ensures: proven [z3] by 0 facts (full query)
+main.positive node 32, ensures: proven [z3] by 1 facts (full query)
+main.doubled node 31, ensures: proven [z3] by 0 facts (full query)
+main.doubled node 39, ensures: proven [z3] by 2 facts (full query)
+main.tripled node 31, ensures: proven [z3] by 0 facts (full query)
+main.tripled node 39, ensures: refuted [z3] when main.tripled#1.parameter = 1 (full query)
+5 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1

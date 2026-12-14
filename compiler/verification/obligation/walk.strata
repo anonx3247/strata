@@ -4342,6 +4342,10 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       mut guard := walk.no
       mut index := arms.len().to_int() - 1
       while index >= 0 {
+        if ends[index] == walk.no && arms.len() > 1 {
+          index -= 1
+          continue
+        }
         (arm_value, later_value) := if result < 0 {
           (results[index], result)
         } else {
