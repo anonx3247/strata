@@ -9177,14 +9177,14 @@ fn leave_region(
         name: "core:allocator.arena_left",
         arguments: [],
       )
-      arena := read_slot(mut f, slot)
+      scratch := read_slot(mut f, slot)
       routine := copy_address(mut l, mut f, kind)
       outer_arena := read_slot(mut f, slot: before)
       copied := word(
         b: mut f.builder,
         operation: CallNamed {
           function: left,
-          arguments: [arena, value, routine, outer_arena, counted],
+          arguments: [scratch, value, routine, outer_arena, counted],
         },
       )
       taken := word(b: mut f.builder, operation: Take(copied))
@@ -13599,10 +13599,10 @@ fn lowered_arena(
     name: "core:allocator.arena_entered",
     arguments: [],
   )
-  arena := read_slot(mut f, slot)
+  scratch := read_slot(mut f, slot)
   outer_arena := word(
     b: mut f.builder,
-    operation: CallNamed { function: entered, arguments: [arena] },
+    operation: CallNamed { function: entered, arguments: [scratch] },
   )
   before := kept(mut f, value: outer_arena)
   start := core_routine(
