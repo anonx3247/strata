@@ -1,6 +1,7 @@
 //! The translation from the stored tree to the kernel (SPEC.md section 8.5): type definitions to inductive types, terminating functions to definitions through recursors, laws to statements, written proofs to the kernel's steps. Untrusted: every type, definition and proof it makes is checked by `kernel_core` as it is added, and a law is proven only when `kernel_core.prove` gives its theorem.
 
 use syntax.tree.{
+  Field,
   Modules,
   SelfValue,
   node_index,
@@ -222,6 +223,10 @@ pub type Translator = {
   outside: Dict[String, NamedTerm],
   /// The containers of a group whose conversions are not made yet, by library name, with the container and the held type's key: made when a value of that field is first built or read.
   waiting_conversions: Dict[String, (String, Id)],
+  /// For each container whose conversions are made, whether a value of it was built (its `in` asked) and read (its `out` asked): the two lemmas that each conversion undoes the other are made once both were asked, and kept waiting until then.
+  conversion_uses: Dict[String, (Bool, Bool)],
+  /// The containers whose two conversion lemmas are made, which every `simplify` knows.
+  conversion_lemmas: []String,
   /// For each function over bounds, by its key: which of its type parameters and dictionary methods it takes, in order. A method its body never calls is left out, so a call of the function shows every argument it has.
   taken: Dict[String, []Bool],
   /// The `Bool`-valued equality of each type it was asked at: the type's text, and the library name of the function.
@@ -397,6 +402,8 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     specialized: Dict {},
     outside: Dict {},
     waiting_conversions: Dict {},
+    conversion_uses: Dict {},
+    conversion_lemmas: [],
     taken: Dict {},
     sames: Dict {},
     unequal: [],
@@ -956,6 +963,38 @@ fn special_key(container: String, key: Id, table: Modules) -> String {
   f"{container}<{key_text(key, table)}>"
 }
 
+/// The declared fields of the record type or record member `member`, with the module and definition they are written in.
+fn declared_fields(t: Translator, member: Id) -> (Module, Id, []Field)? {
+  module := t.index.modules.get(module_text(key_module(index: t.index, key: member)))?
+  for definition in module.definitions {
+    match definition.form {
+      TypeDefinition { value, .. } => match value.form {
+        RecordType { fields, .. } => if definition.id == member {
+          return (module, definition.id, fields)
+        },
+        SumType { members } => {
+          for one in members {
+            match one.form {
+              Named { id, inner } => if id == member {
+                match inner.form {
+                  RecordType { fields, .. } => {
+                    return (module, definition.id, fields)
+                  },
+                  _ => (),
+                }
+              },
+              _ => (),
+            }
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
 /// The members of a sum or record type definition with no type parameters.
 fn plain_members(t: Translator, key: Id) -> (Module, Definition, []Expression)? {
   found := top_definition(t, key)?
@@ -1229,29 +1268,43 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
   ()
 }
 
-/// Makes the conversions of each container field of `constructor` not made yet.
-fn conversions_ready(mut t: Translator, constructor: ConstructorInfo) -> () ! ProofError {
+/// Makes the conversions of each container field of `constructor` not made yet, for a value of it built, or read when `read`.
+fn conversions_ready(
+  mut t: Translator,
+  constructor: ConstructorInfo,
+  read: Bool,
+) -> () ! ProofError {
   for raw in constructor.raw {
-    conversion_ready(mut t, raw)!
+    conversion_ready(mut t, raw, read)!
   }
   ()
 }
 
-/// Makes the conversions of the container `raw` (a library name, or "" for none) if they are not made yet.
-fn conversion_ready(mut t: Translator, raw: String) -> () ! ProofError {
+/// Makes the conversions of the container `raw` (a library name, or "" for none) if they are not made yet, for a value of it built, or read when `read`; and their lemmas once it was both built and read.
+fn conversion_ready(mut t: Translator, raw: String, read: Bool) -> () ! ProofError {
   match t.waiting_conversions.get(raw) {
     Some(usage) => {
-      mut t.waiting_conversions.remove(raw)
-      conversions_added(mut t, container: usage.0, key: usage.1)
+      before := t.conversion_uses.get(raw) or (false, false)
+      built_now := before.0 || !read
+      read_now := before.1 || read
+      if built_now == before.0 && read_now == before.1 && t.outside.contains(raw) {
+        return ()
+      }
+      mut t.conversion_uses.insert(key: raw, value: (built_now, read_now))
+      lemmas := built_now && read_now
+      if lemmas {
+        mut t.waiting_conversions.remove(raw)
+      }
+      conversions_added(mut t, container: usage.0, key: usage.1, lemmas)
     },
     None => (),
   }
 }
 
-/// Makes every conversion not made yet.
+/// Makes every conversion not made yet, for values of them read.
 fn all_conversions_ready(mut t: Translator) -> () ! ProofError {
   for raw in t.waiting_conversions.keys() {
-    conversion_ready(mut t, raw)!
+    conversion_ready(mut t, raw, read: true)!
   }
   ()
 }
@@ -2092,7 +2145,7 @@ fn known_rewrites(_t: Translator) -> []NamedTerm {
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))
   }
-  for name in _t.outside.keys() {
+  for name in _t.conversion_lemmas {
     mut found.push(Name(f"{name}.out_in"))
     mut found.push(Name(f"{name}.in_out"))
   }
@@ -2815,7 +2868,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
                 mut names.push(f"field{position}")
                 mut parts.push(Name(f"field{position}"))
               }
-              conversions_ready(mut t, constructor)!
+              conversions_ready(mut t, constructor, read: true)!
+              conversions_ready(mut t, constructor, read: false)!
               for field in given {
                 one := value(mut t, mut f, e: field.value)!
                 wanted := field_name(t, field: field.field)
@@ -2842,9 +2896,43 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
             },
             None => {},
           }
-          for field in given {
-            one := value(mut t, mut f, e: field.value)!
-            mut fields.push(one)
+          match declared_fields(t, member: named) {
+            Some(declared) => {
+              for field in declared.2 {
+                mut written: Expression? = None
+                for one in given {
+                  if one.field == field.id {
+                    written = Some(one.value)
+                  }
+                }
+                match written {
+                  Some(one) => {
+                    made := value(mut t, mut f, e: one)!
+                    mut fields.push(made)
+                  },
+                  None => match field.default {
+                    Some(default) => {
+                      mut home := frame_of(
+                        module:     declared.0,
+                        path:       key_module(index: t.index, key: declared.1),
+                        definition: declared.1,
+                      )
+                      made := value(mut t, f: mut home, e: default)!
+                      mut fields.push(made)
+                    },
+                    None => {
+                      return unsupported("a record literal that leaves out a field with no default")
+                    },
+                  },
+                }
+              }
+            },
+            None => {
+              for field in given {
+                one := value(mut t, mut f, e: field.value)!
+                mut fields.push(one)
+              }
+            },
           }
         },
         Tuple { elements } => {
@@ -2859,7 +2947,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         },
       }
       made := constructor_of(info, position: member.position)!
-      conversions_ready(mut t, constructor: made)!
+      conversions_ready(mut t, constructor: made, read: false)!
       mut given_fields: []NamedTerm = []
       for position in 0..fields.len() {
         mut given_fields.push(
@@ -2892,7 +2980,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         for position in 0..constructor.fields.len() {
           if constructor.fields[position] == wanted {
             raw := raw_of(constructor, position: position.to_int())
-            conversion_ready(mut t, raw)!
+            conversion_ready(mut t, raw, read: true)!
             chosen = if raw == "" {
               Name(f"field{position}")
             } else {
@@ -4617,7 +4705,11 @@ fn entries_of(
             items := type_arguments(mut t, frame: f, type_: pattern.type_)!
             read := shape_of(t, mut f, info, pattern)!
             shape := if read.position is Some(place) {
-              conversions_ready(mut t, constructor: constructor_of(info, position: place)!)!
+              conversions_ready(
+                mut t,
+                constructor: constructor_of(info, position: place)!,
+                read:        true,
+              )!
               outward_shape(mut f, constructor: constructor_of(info, position: place)!, shape: read)
             } else {
               read
@@ -5269,7 +5361,7 @@ fn arms_of(
     }
     names := if shape.position is Some(place) {
       constructor := constructor_of(info, position: place)!
-      conversions_ready(mut t, constructor)!
+      conversions_ready(mut t, constructor, read: true)!
       arm_names(mut f, constructor, shape)
     } else {
       []
@@ -6051,7 +6143,7 @@ fn proof_inside(mut t: Translator, mut f: Frame, e: Expression) -> []Step ! Proo
           shape := shape_of(t, mut f, info, pattern: arm.pattern)!
           names := if shape.position is Some(place) {
             constructor := constructor_of(info, position: place)!
-            conversions_ready(mut t, constructor)!
+            conversions_ready(mut t, constructor, read: true)!
             arm_names(mut f, constructor, shape)
           } else {
             []
@@ -6523,8 +6615,13 @@ fn local_value(f: Frame, binder: Int) -> NamedTerm {
   }
 }
 
-/// The functions between a container held inside its own type's group (`List<T>`, `Option<T>`) and the library's container of that type, with the two lemmas that each undoes the other, which every `simplify` knows.
-fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! ProofError {
+/// The functions between a container held inside its own type's group (`List<T>`, `Option<T>`) and the library's container of that type, unless made already; with `lemmas`, also the two lemmas that each undoes the other, which every `simplify` knows.
+fn conversions_added(
+  mut t: Translator,
+  container: String,
+  key: Id,
+  lemmas: Bool,
+) -> () ! ProofError {
   held := Name(qualified(t, key))
   name := f"{container}<{qualified(t, key)}>"
   inside := Name(name)
@@ -6610,40 +6707,47 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
       ProofArm { names: [], proof: [step_decide(3)] },
     ]
   }
-  first := with_definition(
-    library:   t.library,
-    name:      outward,
-    statement: implies(condition: inside, conclusion: outside),
-    value:     function_of(
-      binders: [("inner", inside)],
-      body:    MatchOn {
-        others: [],
-        inductive: name,
-        parameters: [],
-        motive: function_of(binders: [("_", inside)], body: outside),
-        subject: Name("inner"),
-        arms: outward_arms,
-      },
-    ),
-  )!
-  second := with_definition(
-    library:   first,
-    name:      inward,
-    statement: implies(condition: outside, conclusion: inside),
-    value:     function_of(
-      binders: [("outer", outside)],
-      body:    MatchOn {
-        others: [],
-        inductive: library_name,
-        parameters: [held],
-        motive: function_of(binders: [("_", outside)], body: inside),
-        subject: Name("outer"),
-        arms: inward_arms,
-      },
-    ),
-  )!
+  if !t.outside.contains(name) {
+    first := with_definition(
+      library:   t.library,
+      name:      outward,
+      statement: implies(condition: inside, conclusion: outside),
+      value:     function_of(
+        binders: [("inner", inside)],
+        body:    MatchOn {
+          others: [],
+          inductive: name,
+          parameters: [],
+          motive: function_of(binders: [("_", inside)], body: outside),
+          subject: Name("inner"),
+          arms: outward_arms,
+        },
+      ),
+    )!
+    second := with_definition(
+      library:   first,
+      name:      inward,
+      statement: implies(condition: outside, conclusion: inside),
+      value:     function_of(
+        binders: [("outer", outside)],
+        body:    MatchOn {
+          others: [],
+          inductive: library_name,
+          parameters: [held],
+          motive: function_of(binders: [("_", outside)], body: inside),
+          subject: Name("outer"),
+          arms: inward_arms,
+        },
+      ),
+    )!
+    t.library = second
+    mut t.outside.insert(key: name, value: outside)
+  }
+  if !lemmas {
+    return ()
+  }
   third := proven(
-    library:   second,
+    library:   t.library,
     name:      f"{name}.out_in",
     statement: for_all(
       binders: [("outer", outside)],
@@ -6675,7 +6779,7 @@ fn conversions_added(mut t: Translator, container: String, key: Id) -> () ! Proo
     steps:     [kernel_steps.Match { subject: "inner", arms: inner_proofs }],
   )!
   t.library = fourth.0
-  mut t.outside.insert(key: name, value: outside)
+  mut t.conversion_lemmas.push(name)
   ()
 }
 
