@@ -179,6 +179,8 @@ use verification.kernel.decisions.{
   LoopParts,
   range_loop_lemma,
   returning_loop_lemma,
+  plus_minus_one,
+  integer_recursion_lemmas,
 }
 use verification.kernel.steps as kernel_steps
 use verification.kernel.steps.{
@@ -245,6 +247,16 @@ pub type Translator = {
   pub loop_refusals: []String,
   /// The loop refusals of each function made, by the function's key text.
   loop_refusals_of: Dict[String, []String],
+  /// The parts of the function just read as one that calls itself at its integer minus 1.
+  integer_recursion: IntegerRecursion?,
+}
+
+/// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
+type IntegerRecursion = {
+  counted: String,
+  base: NamedTerm,
+  step: NamedTerm,
+  again: String,
 }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
@@ -279,6 +291,8 @@ type Frame = {
   parameter_types: [](String, NamedTerm),
   own: String,
   subject: usize?,
+  /// In a function that calls itself at its integer minus 1: the name its calls of itself are read as (none where they are refused) and that integer minus 1.
+  integer_again: (String, NamedTerm)?,
   it_name: String,
   self_name: String,
   /// `Self` as a type applied to others, in a method of an impl for a collection held with no definition.
@@ -317,6 +331,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     parameter_types: [],
     own: "",
     subject: None,
+    integer_again: None,
     it_name: "it",
     self_name: "Self",
     self_applied: None,
@@ -426,6 +441,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     loop_lemma_variables: Dict {},
     loop_refusals: [],
     loop_refusals_of: Dict {},
+    integer_recursion: None,
   }
 }
 
@@ -2931,6 +2947,22 @@ fn value_inside(
         if key_text(definition, table: t.index.table) == f.own
           && f.subject is Some {
           operands := values(mut t, mut f, arguments)!
+          match f.integer_again {
+            Some(again) => {
+              if again.0 == "" {
+                return unsupported(
+                  "a function that calls itself where its integer is at most 0",
+                )
+              }
+              if subject >= operands.len() || operands[subject] != again.1 {
+                return unsupported(
+                  "a function that calls itself at another integer than its own minus 1",
+                )
+              }
+              return Applied { function: Name(again.0), arguments: operands }
+            },
+            None => {},
+          }
           if subject < arguments.len() {
             match unmoved(arguments[subject].value).form {
               Local { binder } => match f.again.get(binder.to_int()) {
@@ -6088,9 +6120,73 @@ fn recursive_value(
         "a function that calls itself and matches a value that is no parameter",
       ),
     },
+    If { condition, then, otherwise } => integer_recursive_value(
+      mut t,
+      mut f,
+      own,
+      parameters,
+      result,
+      condition,
+      then,
+      otherwise,
+    ),
     _ => unsupported(
       "a function that calls itself outside a match on a parameter",
     ),
+  }
+}
+
+/// The value of a function whose body is `if n <= 0 { base } else { step }` on an integer parameter `n`, where `step` calls the function at `n - 1`: the recursor of the natural number `Integer.to_natural(n)`, which carries the parameters, `n` among them. `t.integer_recursion` keeps the two branches for the function's equations.
+fn integer_recursive_value(
+  mut t: Translator,
+  mut f: Frame,
+  own: String,
+  parameters: [](String, NamedTerm),
+  result: NamedTerm,
+  condition, then, otherwise: Expression,
+) -> NamedTerm ! ProofError {
+  f.next += 1
+  tested := value(mut t, mut f, e: condition)!
+  mut found: usize? = None
+  for index in 0..parameters.len() {
+    if parameters[index].1 == Name("Integer")
+      && tested
+        == at_most_value(left: Name(parameters[index].0), right: Number(0)) {
+      found = Some(index)
+    }
+  }
+  place := found or {
+    return unsupported(
+      "a function that calls itself outside a match on a parameter or an `if n <= 0` on an integer parameter",
+    )
+  }
+  counted := parameters[place].0
+  again := "recursion.again"
+  f.own = own
+  f.subject = Some(place)
+  f.integer_again = Some(("", Name(counted)))
+  base_read := value(mut t, mut f, e: then)
+  f.integer_again = Some((again, plus_minus_one(Name(counted))))
+  step_read := value(mut t, mut f, e: otherwise)
+  f.integer_again = None
+  base := base_read!
+  step := step_read!
+  every := for_all(binders: parameters, body: result)
+  t.integer_recursion = Some(IntegerRecursion { counted, base, step, again })
+  Applied {
+    function: call(
+      function: "Natural.recursor",
+      arguments: [
+        function_of(binders: [("_", Name("Natural"))], body: every),
+        function_of(binders: parameters, body: base),
+        function_of(
+          binders: [("recursion.count", Name("Natural")), (again, every)],
+          body: function_of(binders: parameters, body: step),
+        ),
+        call(function: "Integer.to_natural", arguments: [Name(counted)]),
+      ],
+    ),
+    arguments: [Name(parameter.0) for parameter in parameters],
   }
 }
 
@@ -8105,6 +8201,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       t.loop_refusals = []
       frame.next = layout.body.to_int()
       frame.may_return = true
+      t.integer_recursion = None
       attempt := if calls(
         node: ExpressionNode(given),
         key: text,
@@ -8123,7 +8220,9 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         value(mut t, f: mut frame, e: given)
       }
       _ := mut t.busy.pop()
-      lemmas := t.loop_lemmas
+      mut lemmas := t.loop_lemmas
+      recursion := t.integer_recursion
+      t.integer_recursion = None
       t.loop_lemmas = outer_lemmas
       if t.loop_refusals.len() > 0 {
         mut t.loop_refusals_of.insert(key: text, value: t.loop_refusals)
@@ -8147,6 +8246,31 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         value: function_of(binders: used + plain, body: translated),
       )!
       t.library = library
+      match recursion {
+        Some(parts) => {
+          used_names := [Name(binder.0) for binder in used]
+          (larger, equations) := integer_recursion_lemmas(
+            library: t.library,
+            name: name_,
+            binders: used + plain,
+            counted: parts.counted,
+            result: result_type,
+            base: parts.base,
+            step: substituted(
+              parts.step,
+              replaced: Dict {
+                parts.again: Applied {
+                  function: Name(name_),
+                  arguments: used_names,
+                },
+              },
+            ),
+          )!
+          t.library = larger
+          lemmas += equations
+        },
+        None => {},
+      }
       if lemmas.len() > 0 {
         mut t.library.loop_lemmas.insert(key: name_, value: lemmas)
       }

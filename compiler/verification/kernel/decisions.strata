@@ -28,6 +28,7 @@ use verification.kernel.steps.{
   Arithmetic,
   Lemma,
   Cases,
+  Unfold,
   proven,
 }
 
@@ -3260,7 +3261,7 @@ fn range_member_below_end(library: Library) -> Library ! ProofError {
     ),
     steps: [Simplify { laws: [], once_only: false }],
   )!
-  added(
+  stepped := added(
     library: known,
     name: "Integer.range_member_below_end",
     statement: for_all(
@@ -3348,6 +3349,363 @@ fn range_member_below_end(library: Library) -> Library ! ProofError {
           },
         ],
       },
+    ],
+  )!
+  natural_steps(library: stepped)
+}
+
+/// `Integer.to_natural(value)`'s body at a decision of `0 <= value` and its proof.
+fn decided_natural(_value, _decision, _known: NamedTerm) -> NamedTerm {
+  decided := at_most_value(left: Number(0), right: _value)
+  call(
+    function: "Bool.recursor",
+    arguments: [
+      function_of(
+        binders: [("decision", bool())],
+        body: implies(
+          condition: equals(
+            carrier: bool(),
+            left: decided,
+            right: Name("decision"),
+          ),
+          conclusion: Name("Natural"),
+        ),
+      ),
+      function_of(
+        binders: [("holds", is_true(decided))],
+        body: counting(
+          _value,
+          call(
+            function: "Integer.at_most_value_gives",
+            arguments: [Number(0), _value, Name("holds")],
+          ),
+        ),
+      ),
+      function_of(binders: [("_", is_false(decided))], body: Name("zero")),
+      _decision,
+      _known,
+    ],
+  )
+}
+
+/// `Integer.to_natural_next` (`to_natural(k + 1)` is the successor of `to_natural(k)`, for `0 <= k`), `Integer.to_natural_shifted`, `Integer.to_natural_step` (`to_natural(n)` is the successor of `to_natural(n - 1)`, for `1 <= n`) and `Integer.to_natural_at_most_zero` (`to_natural(n)` is `zero` for `n <= 0`): the equations of a function that calls itself at its integer minus one.
+fn natural_steps(library: Library) -> Library ! ProofError {
+  k := Name("k")
+  n := Name("n")
+  natural := Name("Natural")
+  next := after(k)
+  decided_next := at_most_value(left: Number(0), right: next)
+  decided_here := at_most_value(left: Number(0), right: k)
+  successor_of := (_inner: NamedTerm) -> call(
+    function: "successor",
+    arguments: [_inner],
+  )
+  to_natural := (_inner: NamedTerm) -> call(
+    function: "Integer.to_natural",
+    arguments: [_inner],
+  )
+  next_held := call(
+    function: "Integer.at_most_value_gives",
+    arguments: [Number(0), next, Name("known.next")],
+  )
+  inner_goal := (_decision: NamedTerm, _known: NamedTerm) -> equals(
+    carrier: natural,
+    left: counting(next, next_held),
+    right: successor_of(decided_natural(k, _decision, _known)),
+  )
+  outer_goal := (_decision: NamedTerm, _known: NamedTerm) -> equals(
+    carrier: natural,
+    left: decided_natural(next, _decision, _known),
+    right: successor_of(to_natural(k)),
+  )
+  binders := [
+    ("k", integer()),
+    ("above", at_least_zero(k)),
+    ("above.next", at_least_zero(next)),
+  ]
+  mut known := with_definition(
+    library,
+    name: "Integer.to_natural_next",
+    statement: for_all(
+      binders,
+      body: equals(
+        carrier: natural,
+        left: to_natural(next),
+        right: successor_of(to_natural(k)),
+      ),
+    ),
+    value: function_of(
+      binders,
+      body: call(
+        function: "Bool.recursor",
+        arguments: [
+          function_of(
+            binders: [("decision", bool())],
+            body: for_all(
+              binders: [
+                (
+                  "known.next",
+                  equals(
+                    carrier: bool(),
+                    left: decided_next,
+                    right: Name("decision"),
+                  ),
+                ),
+              ],
+              body: outer_goal(Name("decision"), Name("known.next")),
+            ),
+          ),
+          function_of(
+            binders: [("known.next", is_true(decided_next))],
+            body: call(
+              function: "Bool.recursor",
+              arguments: [
+                function_of(
+                  binders: [("decision", bool())],
+                  body: for_all(
+                    binders: [
+                      (
+                        "known",
+                        equals(
+                          carrier: bool(),
+                          left: decided_here,
+                          right: Name("decision"),
+                        ),
+                      ),
+                    ],
+                    body: inner_goal(Name("decision"), Name("known")),
+                  ),
+                ),
+                function_of(
+                  binders: [("known", is_true(decided_here))],
+                  body: call(
+                    function: "Integer.recursor_step",
+                    arguments: [
+                      counting_motive(),
+                      Name("zero"),
+                      counting_step(),
+                      k,
+                      call(
+                        function: "Integer.at_most_value_gives",
+                        arguments: [Number(0), k, Name("known")],
+                      ),
+                      next_held,
+                    ],
+                  ),
+                ),
+                function_of(
+                  binders: [("known", is_false(decided_here))],
+                  body: absurd(
+                    goal: inner_goal(Name("false"), Name("known")),
+                    value: decided_here,
+                    holds_: call(
+                      function: "Integer.at_most_value_holds",
+                      arguments: [Number(0), k, Name("above")],
+                    ),
+                    fails: Name("known"),
+                  ),
+                ),
+                decided_here,
+                call(function: "Reflexive", arguments: [bool(), decided_here]),
+              ],
+            ),
+          ),
+          function_of(
+            binders: [("known.next", is_false(decided_next))],
+            body: absurd(
+              goal: outer_goal(Name("false"), Name("known.next")),
+              value: decided_next,
+              holds_: call(
+                function: "Integer.at_most_value_holds",
+                arguments: [Number(0), next, Name("above.next")],
+              ),
+              fails: Name("known.next"),
+            ),
+          ),
+          decided_next,
+          call(function: "Reflexive", arguments: [bool(), decided_next]),
+        ],
+      ),
+    ),
+  )!
+  known = added(
+    library: known,
+    name: "Integer.to_natural_shifted",
+    statement: for_all(
+      binders: [
+        ("n", integer()),
+        ("k", integer()),
+        ("same", equals(carrier: integer(), left: n, right: next)),
+        ("above", at_least_zero(k)),
+      ],
+      body: equals(
+        carrier: natural,
+        left: to_natural(n),
+        right: successor_of(to_natural(k)),
+      ),
+    ),
+    steps: [
+      Simplify { laws: [Name("same")], once_only: false },
+      Lemma {
+        name: "above.next",
+        statement: at_least_zero(next),
+        proof: [Decide(Arithmetic)],
+      },
+      Fact {
+        name: "done",
+        proof: call(
+          function: "Integer.to_natural_next",
+          arguments: [k, Name("above"), Name("above.next")],
+        ),
+      },
+    ],
+  )!
+  less := plus_minus_one(n)
+  known = added(
+    library: known,
+    name: "Integer.to_natural_step",
+    statement: for_all(
+      binders: [
+        ("n", integer()),
+        (
+          "held",
+          call(function: "Integer.less_equal", arguments: [Number(1), n]),
+        ),
+      ],
+      body: equals(
+        carrier: natural,
+        left: to_natural(n),
+        right: successor_of(to_natural(less)),
+      ),
+    ),
+    steps: [
+      Lemma {
+        name: "same",
+        statement: equals(carrier: integer(), left: n, right: after(less)),
+        proof: [Decide(Arithmetic)],
+      },
+      Lemma {
+        name: "above",
+        statement: at_least_zero(less),
+        proof: [Decide(Arithmetic)],
+      },
+      Fact {
+        name: "done",
+        proof: call(
+          function: "Integer.to_natural_shifted",
+          arguments: [n, less, Name("same"), Name("above")],
+        ),
+      },
+    ],
+  )!
+  added(
+    library: known,
+    name: "Integer.to_natural_at_most_zero",
+    statement: for_all(
+      binders: [
+        ("n", integer()),
+        (
+          "held",
+          call(function: "Integer.less_equal", arguments: [n, Number(0)]),
+        ),
+      ],
+      body: equals(carrier: natural, left: to_natural(n), right: Name("zero")),
+    ),
+    steps: [
+      Cases {
+        condition: at_most_value(left: Number(0), right: n),
+        name: "ordered",
+        holds_proof: [
+          Fact {
+            name: "ordered.below",
+            proof: call(
+              function: "Integer.at_most_value_gives",
+              arguments: [Number(0), n, Name("ordered")],
+            ),
+          },
+          Lemma {
+            name: "nothing",
+            statement: equals(carrier: integer(), left: n, right: Number(0)),
+            proof: [Decide(Arithmetic)],
+          },
+          Simplify { laws: [Name("nothing")], once_only: false },
+          Decide(Compute),
+        ],
+        fails_proof: [
+          Fact {
+            name: "done",
+            proof: call(
+              function: "Integer.to_natural_negative",
+              arguments: [n, Name("ordered")],
+            ),
+          },
+        ],
+      },
+    ],
+  )
+}
+
+/// The equations of the function `name`, which calls itself at its integer parameter `counted` minus 1: `name.zero`, its value `base` when `counted <= 0`, and `name.step`, its value `step` (where it calls itself) when `1 <= counted`. Both are proven from `Integer.to_natural_at_most_zero` and `Integer.to_natural_step`.
+pub fn integer_recursion_lemmas(
+  library: Library,
+  name: String,
+  binders: [](String, NamedTerm),
+  counted: String,
+  result, base, step: NamedTerm,
+) -> (Library, []String) ! ProofError {
+  applied := Applied {
+    function: Name(name),
+    arguments: [Name(binder.0) for binder in binders],
+  }
+  n := Name(counted)
+  mut known := library
+  mut made: []String = []
+  for equation in [
+    (
+      "zero",
+      call(function: "Integer.less_equal", arguments: [n, Number(0)]),
+      "Integer.to_natural_at_most_zero",
+      base,
+    ),
+    (
+      "step",
+      call(function: "Integer.less_equal", arguments: [Number(1), n]),
+      "Integer.to_natural_step",
+      step,
+    ),
+  ] {
+    equation_name := f"{name}.{equation.0}"
+    known = added(
+      library: known,
+      name: equation_name,
+      statement: for_all(
+        binders: binders + [("recursion.held", equation.1)],
+        body: equals(carrier: result, left: applied, right: equation.3),
+      ),
+      steps: [
+        Fact {
+          name: "recursion.counted",
+          proof: call(
+            function: equation.2,
+            arguments: [n, Name("recursion.held")],
+          ),
+        },
+        Unfold { functions: [name] },
+        Simplify { laws: [Name("recursion.counted")], once_only: false },
+      ],
+    )!
+    mut made.push(equation_name)
+  }
+  (known, made)
+}
+
+/// `value - 1` as the translation reads it: `value + -1 * 1`.
+pub fn plus_minus_one(_value: NamedTerm) -> NamedTerm {
+  call(
+    function: "Integer.add",
+    arguments: [
+      _value,
+      call(function: "Integer.multiply", arguments: [Number(-1), Number(1)]),
     ],
   )
 }

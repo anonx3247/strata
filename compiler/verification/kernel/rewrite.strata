@@ -85,12 +85,12 @@ pub fn normalize_fully(
   }
 }
 
-/// What a rewrite is looking for, for `normalize_for` to leave in sight: heads (each with how many arguments it takes, any number when negative), and laws' left sides.
-pub type Wanted = { heads: [](Term, Int), patterns: []Pattern }
+/// What a rewrite is looking for, for `normalize_for` to leave in sight: heads (each with how many arguments it takes, any number when negative), and laws' left sides; and the functions never opened for them, whose equations are rewritten with instead.
+pub type Wanted = { heads: [](Term, Int), patterns: []Pattern, closed: []Term }
 
 /// The wanted terms that are headed by one of `heads`.
 pub fn wanted_heads(_heads: [](Term, Int)) -> Wanted {
-  Wanted { heads: _heads, patterns: [] }
+  Wanted { heads: _heads, patterns: [], closed: [] }
 }
 
 /// A definition that may be folded back: the constant, how many arguments its value takes, and its value's body reduced at the head, with those arguments as the innermost variables.
@@ -155,7 +155,8 @@ pub fn opened_once(
   }
   match head {
     Constant(id) => {
-      if constant_value(environment, id)! is Some(_) {
+      if !wanted.closed.contains(head)
+        && constant_value(environment, id)! is Some(_) {
         reduced := weak_head(environment, term, fuel: DEFAULT_FUEL)!
         if is_waiting(reduced)
           && stays_open(environment, reduced, wanted, visible: arguments) {
@@ -1258,7 +1259,18 @@ pub fn simplified(
       },
     }
   }
-  wanted := Wanted { heads, patterns: general }
+  mut closed: []Term = []
+  for (function, lemmas) in library.loop_lemmas.items() {
+    if lemmas.contains(f"{function}.step") {
+      match library.table.get(function) {
+        Some(constant) => {
+          mut closed.push(constant)
+        },
+        None => {},
+      }
+    }
+  }
+  wanted := Wanted { heads, patterns: general, closed }
   mut statement := normalize_noting(
     environment,
     term: goal.statement,
