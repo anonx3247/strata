@@ -76,6 +76,9 @@ static word spawn_supervised(word scope, word c) {
   return task;
 }
 
+// The words of a channel's end (core.pages' `END_WORDS`).
+#define END_WORDS 6
+
 static int64_t clock_ns(void) { return real_now(); }
 
 static word receive(word receiver, int *ended) {
@@ -122,8 +125,8 @@ static word ponger(word c) {
 }
 
 static void ping_pong(word placement, const char *label, int rounds) {
-  word to = strata_channel_new(0, 0), to_receiver = strata_channel_receiver();
-  word back = strata_channel_new(0, 0), back_receiver = strata_channel_receiver();
+  word to_receiver = strata_allocate(END_WORDS), to = strata_channel_new(0, 0, strata_allocate(END_WORDS), to_receiver);
+  word back_receiver = strata_allocate(END_WORDS), back = strata_channel_new(0, 0, strata_allocate(END_WORDS), back_receiver);
   word scope = strata_scope_begin();
   spawn_with(scope, closure(ponger, 2, 0, to_receiver, back), placement, 0);
   int ended;
@@ -175,8 +178,8 @@ static word doubler(word c) {
 }
 
 static void test_pipeline(void) {
-  word first = strata_channel_new(4, 0), first_receiver = strata_channel_receiver();
-  word second = strata_channel_new(0, 0), second_receiver = strata_channel_receiver();
+  word first_receiver = strata_allocate(END_WORDS), first = strata_channel_new(4, 0, strata_allocate(END_WORDS), first_receiver);
+  word second_receiver = strata_allocate(END_WORDS), second = strata_channel_new(0, 0, strata_allocate(END_WORDS), second_receiver);
   word scope = strata_scope_begin();
   // the producers' copies close when they end; the stage's copy of `second` when it ends
   for (int at = 0; at < 3; at++) spawn(scope, closure(producer, 1, 0, first));
@@ -195,7 +198,7 @@ static void test_pipeline(void) {
   strata_scope_end(scope);
   // a send with no receiver left
   strata_resource_drop(first_receiver);
-  word lonely = strata_channel_new(1, 0), lonely_receiver = strata_channel_receiver();
+  word lonely_receiver = strata_allocate(END_WORDS), lonely = strata_channel_new(1, 0, strata_allocate(END_WORDS), lonely_receiver);
   strata_resource_drop(lonely_receiver);
   printf("send with no receiver: %lld\n", (long long)strata_channel_send(lonely, 5, 0));
   strata_sender_close(lonely);
@@ -214,7 +217,7 @@ static word late_sender(word c) {
 }
 
 static void test_select(void) {
-  word quiet = strata_channel_new(0, 0), quiet_receiver = strata_channel_receiver();
+  word quiet_receiver = strata_allocate(END_WORDS), quiet = strata_channel_new(0, 0, strata_allocate(END_WORDS), quiet_receiver);
   // nothing comes: the deadline's arm (1) wins
   int64_t start = clock_ns();
   strata_select_begin();
@@ -226,7 +229,7 @@ static void test_select(void) {
   int64_t waited = (clock_ns() - start) / 1000000;
   printf("select timeout: arm %lld, waited enough %d\n", (long long)chosen, waited >= 19);
   // a send arm and a receive arm: the receiver of `out` is the other task, which sends on `quiet` late
-  word out = strata_channel_new(0, 0), out_receiver = strata_channel_receiver();
+  word out_receiver = strata_allocate(END_WORDS), out = strata_channel_new(0, 0, strata_allocate(END_WORDS), out_receiver);
   word scope = strata_scope_begin();
   spawn(scope, closure(late_sender, 1, 0, quiet));
   strata_select_begin();
@@ -284,7 +287,7 @@ static word nested_spinner(word c) {
 }
 
 static void test_race(void) {
-  word never = strata_channel_new(0, 0), never_receiver = strata_channel_receiver();
+  word never_receiver = strata_allocate(END_WORDS), never = strata_channel_new(0, 0, strata_allocate(END_WORDS), never_receiver);
   word race = strata_race_begin();
   word arms[4];
   arms[0] = spawn_with(race, closure(spin_forever, 0, 0), HERE, 0);
@@ -337,7 +340,7 @@ static word overflows(word c) {
 }
 
 static void test_supervised(void) {
-  word never = strata_channel_new(0, 0), never_receiver = strata_channel_receiver();
+  word never_receiver = strata_allocate(END_WORDS), never = strata_channel_new(0, 0, strata_allocate(END_WORDS), never_receiver);
   word scope = strata_scope_begin();
   word bad = spawn_supervised(scope, closure(starts_a_panicking_child, 1, 0, never_receiver));
   word good = spawn(scope, closure(sleep_then, 0, 2, (word)5, (word)8));
@@ -369,7 +372,7 @@ word awaits_the_channel(word c) {
 }
 
 static void test_deadlock(void) {
-  word channel = strata_channel_new(0, 0), receiver = strata_channel_receiver();
+  word receiver = strata_allocate(END_WORDS), channel = strata_channel_new(0, 0, strata_allocate(END_WORDS), receiver);
   word scope = strata_scope_begin();
   spawn(scope, closure(awaits_the_channel, 1, 0, receiver));
   // the main task holds the sender and waits for the scope: nobody can send
@@ -506,7 +509,7 @@ static void test_waiting_outside(void) {
 
 static void test_many(void) {
   int count = getenv("TASKS") ? atoi(getenv("TASKS")) : 100000;
-  word channel = strata_channel_new(0, 0), receiver = strata_channel_receiver();
+  word receiver = strata_allocate(END_WORDS), channel = strata_channel_new(0, 0, strata_allocate(END_WORDS), receiver);
   struct rusage before, after;
   getrusage(RUSAGE_SELF, &before);
   int64_t start = clock_ns();
@@ -577,8 +580,8 @@ static word worker(word c) {
 }
 
 static void test_stress(void) {
-  word jobs = strata_channel_new(2, 0), jobs_receiver = strata_channel_receiver();
-  word results = strata_channel_new(0, 0), results_receiver = strata_channel_receiver();
+  word jobs_receiver = strata_allocate(END_WORDS), jobs = strata_channel_new(2, 0, strata_allocate(END_WORDS), jobs_receiver);
+  word results_receiver = strata_allocate(END_WORDS), results = strata_channel_new(0, 0, strata_allocate(END_WORDS), results_receiver);
   word scope = strata_scope_begin();
   word workers[6];
   for (int at = 0; at < 6; at++) workers[at] = spawn(scope, closure(worker, 2, 0, jobs_receiver, results));

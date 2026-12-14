@@ -5,7 +5,6 @@ use runtime.{
   owned_of,
   copy_routine_of,
   runtime_channel_new,
-  runtime_channel_receiver,
   runtime_channel_send,
   runtime_channel_receive,
   runtime_channel_received,
@@ -14,6 +13,7 @@ use runtime.{
   release,
 }
 use numbers.int_word
+use pages.end_record_made
 use run_model.{
   Run,
   Time,
@@ -48,17 +48,31 @@ pub type Deadline = { pub at: s64 }
 
 /// A channel's two ends. With no capacity a `send` waits until a `recv` takes the value.
 pub fn channel[T](capacity: Natural = 0) -> (Sender[T], Receiver[T]) {
+  receiver_end := end_record_made()
   sender: Sender[T] = owned_of(
-    runtime_channel_new(capacity: int_word(capacity), reply: 0),
+    runtime_channel_new(
+      capacity: int_word(capacity),
+      reply: 0,
+      sender: end_record_made(),
+      receiver: receiver_end,
+    ),
   )
-  receiver: Receiver[T] = owned_of(runtime_channel_receiver())
+  receiver: Receiver[T] = owned_of(receiver_end)
   (sender, receiver)
 }
 
 /// A channel for one answer: the `Reply` a request carries, and the receiver its asker keeps.
 pub fn reply_channel[T]() -> (Reply[T], Receiver[T]) {
-  reply: Reply[T] = owned_of(runtime_channel_new(capacity: 1, reply: 1))
-  receiver: Receiver[T] = owned_of(runtime_channel_receiver())
+  receiver_end := end_record_made()
+  reply: Reply[T] = owned_of(
+    runtime_channel_new(
+      capacity: 1,
+      reply: 1,
+      sender: end_record_made(),
+      receiver: receiver_end,
+    ),
+  )
+  receiver: Receiver[T] = owned_of(receiver_end)
   (reply, receiver)
 }
 

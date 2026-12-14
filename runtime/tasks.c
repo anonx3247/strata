@@ -35,8 +35,9 @@
 //
 // Channels (9.3). An end is a counted block (a sender, a receiver or a reply):
 // a copy for another task is another holder, and its release closes it.
-//   word strata_channel_new(capacity, reply)   a channel: its sender (a reply when `reply` is 1), held by the caller
-//   word strata_channel_receiver(void)         the receiver of the channel just made, held by the caller
+//   word strata_channel_new(capacity, reply, sender, receiver)   a channel whose ends are the blocks `sender`
+//                                              (a reply when `reply` is 1) and `receiver`, made by core.pages'
+//                                              `end_record_made` in the task's own heap: the sender
 //   word strata_channel_send(sender, value, copy)   0 sent, 1 no receiver is left; `copy` is the value's
 //                                     type's copy routine (0: plain). The value is copied; the caller keeps its own
 //   word strata_channel_receive(receiver)      1 a value was taken, 0 the channel has ended
@@ -44,8 +45,8 @@
 //   word strata_sender_close(sender)           closes this holder's copy
 //   word strata_resource_drop(end)             the release routine of an end
 //   word strata_resource_copy(end)             the copy routine of an end
-//   word strata_resource_hold(value, close)    the running task closes `value` by `close(value)` when it ends, unless let go of first: 1, or 0 when it holds it already
-//   word strata_resource_let_go(value)         the running task no longer closes `value` when it ends: 1, or 0 when it did not hold it
+//   word strata_resource_hold(value, close, record)   the running task closes `value` by `close(value)` when it ends, unless let go of first, its entry the block `record` (core.memory's `resource_held` makes it): 1, or 0 when it holds it already
+//   word strata_resource_let_go(value)         the running task no longer closes `value` when it ends: its entry, taken out of its list for the caller to free, or 0 when it did not hold it
 //
 // Select (9.4): between `begin` and `wait` a send or a receive of the running
 // task is not carried out: it adds an arm, numbered from 0
@@ -384,7 +385,7 @@ struct Task {
   int arm_count, arm_room, selecting;
   int64_t select_deadline;
   int select_deadline_arm, select_outcome;
-  word received, made_receiver;
+  word received;
   int64_t slice;
   void *spawn_site;
   int ready_descriptor;
@@ -1723,9 +1724,9 @@ static void end_close(End *end) {
   for (int at = 0; at < dropping; at++) message_drop(&dropped[at]);
 }
 
-static word end_new(Channel *channel, word kind) {
-  // in the task's own heap, not an arena's: the task's list of ends outlives any arena it is in
-  End *end = (End *)strata_allocate_in(me_now()->heap->pages, sizeof(End) / 8);
+// Makes the block `record` (core.pages' `end_record_made`, in the task's own heap) an end of the channel, in the running task's list.
+static word end_new(Channel *channel, word kind, word record) {
+  End *end = (End *)record;
   end->kind = kind;
   end->channel = channel;
   end->open = 1;
@@ -1737,22 +1738,15 @@ static word end_new(Channel *channel, word kind) {
   return (word)end;
 }
 
-word strata_channel_new(word capacity, word reply) {
+word strata_channel_new(word capacity, word reply, word sender, word receiver) {
   Channel *channel = calloc(1, sizeof *channel);
   pthread_mutex_init(&channel->lock, NULL);
   channel->capacity = capacity;
   if (capacity > 0) channel->buffer = calloc((size_t)capacity, sizeof *channel->buffer);
   channel->holders = 2;
   channel->senders = channel->receivers = 1;
-  me_now()->made_receiver = end_new(channel, RECEIVER);
-  return end_new(channel, reply ? REPLY : SENDER);
-}
-
-word strata_channel_receiver(void) {
-  Task *me = me_now();
-  word receiver = me->made_receiver;
-  me->made_receiver = 0;
-  return receiver;
+  end_new(channel, RECEIVER, receiver);
+  return end_new(channel, reply ? REPLY : SENDER, sender);
 }
 
 word strata_sender_close(word sender) {
@@ -1770,10 +1764,10 @@ static End *resource_entry(word value) {
   return NULL;
 }
 
-word strata_resource_hold(word value, word close) {
+// Makes the block `record` (core.pages' `end_record_made`) the running task's entry for `value`: 0 when it has one already.
+word strata_resource_hold(word value, word close, word record) {
   if (resource_entry(value)) return 0;
-  // in the task's own heap, not an arena's: the task's list of ends outlives any arena it is in
-  End *end = (End *)strata_allocate_in(me_now()->heap->pages, sizeof(End) / 8);
+  End *end = (End *)record;
   end->kind = RESOURCE;
   end->channel = (Channel *)value;
   end->open = 1;
@@ -1791,8 +1785,7 @@ word strata_resource_let_go(word value) {
   if (!end) return 0;
   end->links.before->after = end->links.after;
   end->links.after->before = end->links.before;
-  strata_free((word)end);
-  return 1;
+  return (word)end;
 }
 
 // The release routine of an end: its last holder closes it.
@@ -2210,7 +2203,8 @@ static void task_end(Task *me, int outcome) {
     if (!latest) break;
     word value = (word)latest->channel;
     ((word (*)(word))latest->close)(value);
-    strata_resource_let_go(value);
+    word entry = strata_resource_let_go(value);
+    if (entry) strata_free(entry);
   }
   free(outside->last_error.bytes);
   free(outside->run_output.bytes);

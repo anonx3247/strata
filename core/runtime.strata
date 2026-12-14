@@ -690,21 +690,16 @@ pub fn runtime_race_wait(_scope: s64 where it != 0) -> s64 {
 extern c fn strata_channel_new(
   capacity: s64 where it >= 0,
   reply: s64 where it == 0 || it == 1,
+  sender, receiver: s64 where it != 0,
 ) -> s64 where it != 0
 
-/// A channel with room for `capacity` values: its sender (a reply when `reply` is 1), held by the caller. Its receiver is `runtime_channel_receiver`'s.
+/// A channel with room for `capacity` values: its sender (a reply when `reply` is 1), held by the caller, made into the block `sender`; its receiver made into the block `receiver`. Both blocks are `end_record_made`'s (core.pages).
 pub fn runtime_channel_new(
   capacity: s64 where it >= 0,
   reply: s64 where it == 0 || it == 1,
+  sender, receiver: s64 where it != 0,
 ) -> s64 {
-  strata_channel_new(capacity, reply)
-}
-
-extern c fn strata_channel_receiver() -> s64 where it != 0
-
-/// The receiver of the channel the running task just made, held by the caller.
-pub fn runtime_channel_receiver() -> s64 {
-  strata_channel_receiver()
+  strata_channel_new(capacity, reply, sender, receiver)
 }
 
 extern c fn strata_channel_send(
@@ -743,11 +738,16 @@ pub fn runtime_sender_close(_sender: s64 where it != 0) -> s64 {
   strata_sender_close(_sender)
 }
 
-extern c fn strata_resource_let_go(_value: s64) -> s64 where it == 0 || it == 1
+extern c fn strata_resource_let_go(_value: s64) -> s64
 
-/// The running task no longer closes a value when it ends (SPEC.md 9.3): 1 when it held it, and the caller gives back the count it held; 0 when it did not.
+/// The running task no longer closes a value when it ends (SPEC.md 9.3): 1 when it held it, and the caller gives back the count it held; 0 when it did not. The task's entry for it is freed.
 pub fn runtime_resource_let_go(_value: s64) -> s64 {
-  strata_resource_let_go(_value)
+  entry := strata_resource_let_go(_value)
+  if entry == 0 {
+    return 0
+  }
+  _ := runtime_free(entry)
+  1
 }
 
 extern c fn strata_select_begin() -> s64 where it == 0
