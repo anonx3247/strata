@@ -97,7 +97,7 @@ fn interface_children(
   mut bodies: []Expression,
 ) -> []Node {
   match definition.form {
-    Function { type_parameters, parameters, result, contracts, body } => {
+    Function { type_parameters, parameters, result, contracts, body, .. } => {
       match body {
         Some(expression) => mut bodies.push(expression),
         None => (),

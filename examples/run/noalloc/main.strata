@@ -1,0 +1,37 @@
+//! `noalloc` functions (SPEC.md 10.10): the build checks each instance makes no block.
+
+use std.io.Console
+
+/// `x` held between `low` and `high`.
+noalloc fn clamp(x, low, high: s64) -> s64 {
+  if x < low {
+    low
+  } else if x > high {
+    high
+  } else {
+    x
+  }
+}
+
+/// The sum of a list's items.
+noalloc fn total(xs: []s64) -> s64 {
+  mut sum: s64 = 0
+  for x in xs {
+    sum += x
+  }
+  sum
+}
+
+/// A list's first item, or `default`: checked for `s64` and for `String`.
+noalloc fn first_or[T](xs: []T, default: T) -> T {
+  xs.get(0) or default
+}
+
+fn main(cap console: Console) {
+  xs: []s64 = [1, 2, 3]
+  words := ["a"]
+  console.print(
+    f"{clamp(x: 5, low: 0, high: 3)} {total(xs)} {first_or(xs, default: 0)}",
+  )
+  console.print(first_or(xs: words, default: "b"))
+}

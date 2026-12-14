@@ -377,6 +377,8 @@ pub type Program = {
   pub aggregate_parts: Dict[String, []CountedWord] = Dict {},
   /// The release routines of the kinds of `Owned` values (SPEC.md 10.7): such a value has one holder, is never given a second one, and is let go of once on every path.
   pub owned_releases: Set[String] = Set {},
+  /// The routines marked `noalloc` (SPEC.md 10.10), by their names with the type arguments left out: each instance is checked to make no block (`backend.mir.no_block`).
+  pub noalloc_marked: Set[String] = Set {},
 }
 
 /// A counted word of an aggregate: its position among the aggregate's words, and the routine that releases it.

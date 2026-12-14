@@ -36,6 +36,7 @@ use backend.mir.{Program, Routine}
 use backend.lower.lower_program
 use backend.mir.passes.{pass_names, program_after}
 use backend.mir.text.program_text
+use backend.mir.no_block.{noalloc_routines, shown_name}
 use command.verify.verify_packages
 use verification.proven_checks.standing_verdicts_in
 use verification.obligation.walk.walk_with_hashes
@@ -267,9 +268,10 @@ fn certify(
   }
 }
 
-/// `strata dump FOLDER [WORDS] --mir [--after PASS]`: the program's mid-level
+/// `strata dump FOLDER [WORDS] --mir [--after PASS] [--noalloc]`: the program's mid-level
 /// IR as text, after the pass named (after the last one when none is): the
-/// routines whose names hold `WORDS`, to the file `-o` names or printed.
+/// routines whose names hold `WORDS`, to the file `-o` names or printed. With
+/// `--noalloc`, the names of those routines that make no block (SPEC.md 10.10).
 fn dump_mir(
   options: Options,
   loaded: LoadedProgram,
@@ -320,7 +322,11 @@ fn dump_mir(
       mut kept.push(function)
     }
   }
-  text := program_text(Program { ...reached, functions: kept })
+  text := if options.flags.contains("--noalloc") {
+    noalloc_text(program: reached, filter: options.filter)
+  } else {
+    program_text(Program { ...reached, functions: kept })
+  }
   match options.output {
     Some(path) => match disk.write(path, text) {
       Ok(_) => 0,
@@ -331,6 +337,18 @@ fn dump_mir(
       0
     },
   }
+}
+
+/// The routines of `program` whose names hold `filter` and that make no block, one name a line, sorted.
+fn noalloc_text(program: Program, filter: String) -> String {
+  found := noalloc_routines(program)
+  mut names: []String = []
+  for name in found.to_list() {
+    if name.contains(filter) {
+      mut names.push(shown_name(name))
+    }
+  }
+  join(parts: names.sorted(), separator: "\n") + "\n"
 }
 
 /// `strata build|run|dump|precompile FOLDER`: the program built through LLVM (with `--release`, an unused member of a sum is an error, SPEC.md R4); `run` runs

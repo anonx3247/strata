@@ -387,6 +387,8 @@ pub type WrittenDefinitionForm =
     pub result_names: []String,
     pub contracts: []WrittenClause,
     pub body: WrittenExpression?,
+    /// Marked `noalloc` (SPEC.md 10.10): checked to make no block.
+    pub noalloc_: Bool = false,
   }
   | WrittenExtern {
     pub language: ForeignLanguage,

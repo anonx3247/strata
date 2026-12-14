@@ -66,6 +66,7 @@ pub type KeywordName =
   | KeywordWith
   | KeywordBlocking
   | KeywordPure
+  | KeywordNoalloc
   | KeywordGhost
   | KeywordLet
   | KeywordMut
@@ -169,7 +170,7 @@ pub type PunctuationMark =
   | MarkCaret
 
 /// The text of a keyword.
-pub fn keyword_text(_word: KeywordName) -> String {
+pub noalloc fn keyword_text(_word: KeywordName) -> String {
   match _word {
     KeywordFn => "fn",
     KeywordType => "type",
@@ -191,6 +192,7 @@ pub fn keyword_text(_word: KeywordName) -> String {
     KeywordWith => "with",
     KeywordBlocking => "blocking",
     KeywordPure => "pure",
+    KeywordNoalloc => "noalloc",
     KeywordGhost => "ghost",
     KeywordLet => "let",
     KeywordMut => "mut",
@@ -248,7 +250,7 @@ pub fn keyword_text(_word: KeywordName) -> String {
 }
 
 /// The text of a punctuation mark.
-pub fn punctuation_text(_mark: PunctuationMark) -> String {
+pub noalloc fn punctuation_text(_mark: PunctuationMark) -> String {
   match _mark {
     MarkEquivalent => "<=>",
     MarkImplies => "==>",
@@ -300,7 +302,11 @@ pub fn punctuation_text(_mark: PunctuationMark) -> String {
 
 /// Whether the bytes of `text` from `start` up to `end` are those of
 /// `expected`.
-pub fn span_is(text: String, start, end: usize, expected: String) -> Bool {
+pub noalloc fn span_is(
+  text: String,
+  start, end: usize,
+  expected: String,
+) -> Bool {
   if end < start
     || end > text.byte_len()
     || end - start != expected.byte_len() {
@@ -327,7 +333,11 @@ pub fn token_text(source: String, token: Token) -> String {
 }
 
 /// Whether the text a token spans is `expected`.
-pub fn token_is(source: String, token: Token, expected: String) -> Bool {
+pub noalloc fn token_is(
+  source: String,
+  token: Token,
+  expected: String,
+) -> Bool {
   span_is(
     text: source,
     start: token.position,
@@ -337,7 +347,7 @@ pub fn token_is(source: String, token: Token, expected: String) -> Bool {
 }
 
 /// The byte at a position, or 0 past the end of the text.
-pub fn byte_or_zero(text: String, position: usize) -> u8 {
+pub noalloc fn byte_or_zero(text: String, position: usize) -> u8 {
   if position < text.byte_len() {
     text.byte_at(position)
   } else {
@@ -673,6 +683,12 @@ pub fn keyword_of(source: String, start, end: usize) -> KeywordName? {
   if size == 7 && first == 101 {
     if span_is(text: source, start, end, expected: "ensures") {
       return KeywordEnsures
+    }
+    return None
+  }
+  if size == 7 && first == 110 {
+    if span_is(text: source, start, end, expected: "noalloc") {
+      return KeywordNoalloc
     }
     return None
   }

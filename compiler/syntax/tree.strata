@@ -194,6 +194,8 @@ type DefinitionForm =
     pub result: Expression,
     pub contracts: []Clause,
     pub body: Expression?,
+    /// Marked `noalloc` (SPEC.md 10.10): checked to make no block.
+    pub noalloc_: Bool = false,
   }
   | Extern {
     pub language: ForeignLanguage,

@@ -637,6 +637,8 @@ type Command =
     words: String?,
     /// Print the mid-level IR.
     mir: Bool,
+    /// With `--mir`: print instead the names of the routines that make no block (SPEC.md 10.10).
+    noalloc_: Bool,
     /// The pass the IR is printed after: translate, insert_counts (the last when not given).
     after: String?,
     /// -o The file written (`stored.txt` when not given).

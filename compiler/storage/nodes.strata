@@ -188,7 +188,7 @@ pub fn names_a_node(_node: Node) -> Bool {
 
 /// The type stored in a node's `typed` field: an expression's or a
 /// pattern's, when it has one.
-pub fn stored_type(_node: Node) -> Expression? {
+pub noalloc fn stored_type(_node: Node) -> Expression? {
   match _node {
     ExpressionNode(expression) => expression.type_,
     PatternNode(pattern) => pattern.type_,

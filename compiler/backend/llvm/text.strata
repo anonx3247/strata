@@ -1274,7 +1274,7 @@ fn multiplier() -> usize {
 }
 
 /// `_text` with its hash and power.
-pub fn hashed(_text: String) -> HashedText {
+pub noalloc fn hashed(_text: String) -> HashedText {
   mut hash: usize = 0
   mut power: usize = 1
   mut at: usize = 0

@@ -5,6 +5,7 @@ use syntax.tree.{
   Modules,
   NO_MODULE,
   Extern,
+  Function,
   Module,
   ModulePath,
   Id,
@@ -8525,7 +8526,7 @@ fn may_start_tasks(routines: []Routine, releases: Set[String]) -> Bool {
 }
 
 /// Whether `routine` calls the runtime's `strata_task_spawn` (a `spawn`, or a `race`'s arms).
-fn spawns_task(routine: Routine) -> Bool {
+noalloc fn spawns_task(routine: Routine) -> Bool {
   for block in routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
@@ -13470,7 +13471,7 @@ fn write_error(mut l: Lowering, mut f: Frame, text: ValueIndex) {
 }
 
 /// Whether two keys are present and the same key, compared by their fields: the module's number first.
-fn same_key(left, right: Id?) -> Bool {
+noalloc fn same_key(left, right: Id?) -> Bool {
   match left {
     Some(first) => match right {
       Some(second) => first == second,
@@ -16138,8 +16139,35 @@ fn lowered_program(mut l: Lowering, entry: String) -> Program {
       entry,
       aggregate_parts: parts,
       owned_releases: owned_releases(l),
+      noalloc_marked: marked_noalloc(l),
     },
   )
+}
+
+/// The routine names, type arguments left out, of the functions and methods marked `noalloc` (SPEC.md 10.10).
+fn marked_noalloc(l: Lowering) -> Set[String] {
+  mut marked: Set[String] = Set {}
+  for (key, entry) in l.index.entries.items() {
+    match entry {
+      FunctionEntry { home } => {
+        form := match home.top.form {
+          Impl { methods, .. } => match methods.get(home.method) {
+            Some(method) => method.form,
+            None => home.top.form,
+          },
+          _ => home.top.form,
+        }
+        match form {
+          Function { noalloc_, .. } => if noalloc_ {
+            mut marked.insert(routine_name(l, key, arguments: []))
+          },
+          _ => {},
+        }
+      },
+      _ => {},
+    }
+  }
+  marked
 }
 
 /// `l` lowered against `library`: without the routines the library defines (those every program has, as `strata$tag`), with each of them it calls declared as a foreign function, and with the library's aggregate parts and owned releases.
@@ -16617,6 +16645,7 @@ fn lower_tests_indexed(
         entry: "strata$entry",
         aggregate_parts: parts,
         owned_releases: owned_releases(l),
+        noalloc_marked: marked_noalloc(l),
       },
     ),
     tests,

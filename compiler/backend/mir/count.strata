@@ -299,7 +299,7 @@ fn plain_words(_routine: Routine) -> []Bool {
 }
 
 /// Whether a value's flag is set: false past the flags' end.
-fn flagged(_flags: []Bool, _value: ValueIndex) -> Bool {
+noalloc fn flagged(_flags: []Bool, _value: ValueIndex) -> Bool {
   _value.value < _flags.len() && _flags.item(_value.value)
 }
 
@@ -565,6 +565,7 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     entry: _program.entry,
     aggregate_parts: _program.aggregate_parts,
     owned_releases: _program.owned_releases,
+    noalloc_marked: _program.noalloc_marked,
   }
 }
 
@@ -1158,7 +1159,7 @@ impl[I: Indexed] BlockNumbers[I] {
 }
 
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
-fn never_counted(_operation: Operation) -> Bool {
+noalloc fn never_counted(_operation: Operation) -> Bool {
   match _operation {
     IntegerConstant(_) | Extend { .. } | Truncate(_) | Assemble(_) | ExtractWord { .. } | InsertWord { .. } | TextAddress(_) | IntegerAddress(_) | StaticBlock(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | SlotAddress(_) | PartAddress { .. } => true,
     _ => false,
@@ -1166,7 +1167,7 @@ fn never_counted(_operation: Operation) -> Bool {
 }
 
 /// Whether an operation makes an aggregate or reads a word of one: its value is counted when lowering says so or a counted slot takes it, as a word read out of a block is.
-fn is_aggregate_part(_operation: Operation) -> Bool {
+noalloc fn is_aggregate_part(_operation: Operation) -> Bool {
   match _operation {
     Assemble(_) | ExtractWord { .. } | InsertWord { .. } => true,
     _ => false,
@@ -1412,7 +1413,10 @@ fn lent_slots(
 }
 
 /// Whether each argument is lasting or a plain word.
-fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool {
+noalloc fn all_lasting(
+  _arguments: []ValueIndex,
+  lasting, never: []Bool,
+) -> Bool {
   for argument in _arguments {
     if !flagged(lasting, argument) && !flagged(never, argument) {
       return false
@@ -1611,7 +1615,7 @@ fn instructions_without_copies(
 }
 
 /// Whether a call may be given a place (a `mut` argument, whose word is an address): one of its arguments is neither a counted value nor a word made by `is_plain_word`.
-fn may_give_a_place(
+noalloc fn may_give_a_place(
   facts: Facts,
   arguments: []ValueIndex,
   plain_words: BlockNumbers[ValueIndex],
@@ -1626,7 +1630,7 @@ fn may_give_a_place(
 }
 
 /// Whether an operation's word is never a place's address nor a block's: a constant, arithmetic, a comparison.
-fn is_plain_word(_operation: Operation) -> Bool {
+noalloc fn is_plain_word(_operation: Operation) -> Bool {
   match _operation {
     SlotAddress(_) | PartAddress { .. } => false,
     _ => never_counted(_operation),
@@ -1854,7 +1858,7 @@ fn rewrite_for(values, slots: usize) -> Rewrite {
 }
 
 /// Whether `stamps` holds `block` at `at`.
-fn stamped(stamps: []usize, at, block: usize) -> Bool {
+noalloc fn stamped(stamps: []usize, at, block: usize) -> Bool {
   at < stamps.len() && stamps.item(at) == block
 }
 
@@ -2040,7 +2044,7 @@ fn can_wait(r: Rewrite, value: ValueIndex) -> Bool {
   }
 }
 
-fn release_of(_kind: Kind) -> String {
+noalloc fn release_of(_kind: Kind) -> String {
   match _kind {
     Counted { release } => release,
     Plain => "",
@@ -2468,7 +2472,7 @@ fn without_counts(block: BasicBlock) -> BasicBlock {
 }
 
 /// Whether an operation lets go of a holder or adds one by hand: a `Drop`, a `Retain` or a `Release`.
-fn is_release(_operation: Operation) -> Bool {
+noalloc fn is_release(_operation: Operation) -> Bool {
   match _operation {
     Retain(_) | Drop { .. } | Release { .. } => true,
     _ => false,

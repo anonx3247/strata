@@ -349,12 +349,13 @@ fn map_definition(
   change: (Node) -> Node,
 ) -> Definition {
   form := match definition.form {
-    Function { type_parameters, parameters, result, contracts, body } => Function {
+    Function { type_parameters, parameters, result, contracts, body, noalloc_ } => Function {
       type_parameters: through_all(change, items: type_parameters),
       parameters: through_all(change, items: parameters),
       result: through(change, item: result),
       contracts: through_all(change, items: contracts),
       body: through_optional(change, item: body),
+      noalloc_,
     },
     Extern { language, blocking_, pure_: is_pure, parameters, result, contracts, symbol } => Extern {
       language,
@@ -943,7 +944,7 @@ fn definition_children(_definition: Definition) -> []Node {
 
 fn push_definition_children(_definition: Definition, mut into: []Node) {
   match _definition.form {
-    Function { type_parameters, parameters, result, contracts, body } => {
+    Function { type_parameters, parameters, result, contracts, body, .. } => {
       push_nodes(items: type_parameters, mut into)
       push_nodes(items: parameters, mut into)
       mut into.push(ExpressionNode(result))

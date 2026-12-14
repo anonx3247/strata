@@ -391,7 +391,7 @@ fn place_functions(
 /// The parts of a function, an extern or a law.
 fn signature_of(_definition: Definition) -> Signature? {
   match _definition.form {
-    Function { type_parameters, parameters, result, contracts, body } => Signature {
+    Function { type_parameters, parameters, result, contracts, body, .. } => Signature {
       type_parameters,
       parameters,
       result: result,
