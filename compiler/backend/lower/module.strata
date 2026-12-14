@@ -462,6 +462,8 @@ type Frame = {
   lane_masks: Dict[ValueIndex, ValueIndex] = Dict {},
   /// The lanes on of the variables bound once to such a value, by their binders.
   binder_masks: Dict[usize, ValueIndex] = Dict {},
+  /// The `mut` array parameters made unshared on entry that the routine shares with nothing (`parameter_use`), by their binders: `xs[i] = v` through one takes `put_in_place`.
+  unshared: Set[usize] = Set {},
 }
 
 /// The blocks `first` to before `past`, made inside a loop that may run without bound.
@@ -8664,20 +8666,48 @@ fn lower_call(
     Static { definition, .. } => match entry_of(index: l.index, key: definition) {
       Some(entry) => match entry {
         FunctionEntry { home } => match l.count_operations.get(definition) {
-          Some(operation) => lower_count_operation(mut l, mut f, name: operation, arguments),
-          None => match masked_call(mut l, mut f, expression, definition, arguments) {
-            Some(made) => made,
-            None => {
-              made := lower_function_call(
-                mut l,
-                mut f,
-                expression,
-                key: definition,
-                home,
-                arguments,
-              )
-              note_chunk_read(mut l, mut f, expression, definition, arguments, value: made)
-              made
+          Some(operation) => lower_count_operation(
+            mut l,
+            mut f,
+            name: operation,
+            arguments,
+          ),
+          None => match in_place_write(l, f, key: definition, arguments) {
+            Some(write) => lower_function_call(
+              mut l,
+              mut f,
+              expression,
+              key: write.key,
+              home: write.home,
+              arguments: write.arguments,
+            ),
+            None => match masked_call(
+              mut l,
+              mut f,
+              expression,
+              definition,
+              arguments,
+            ) {
+              Some(made) => made,
+              None => {
+                made := lower_function_call(
+                  mut l,
+                  mut f,
+                  expression,
+                  key: definition,
+                  home,
+                  arguments,
+                )
+                note_chunk_read(
+                  mut l,
+                  mut f,
+                  expression,
+                  definition,
+                  arguments,
+                  value: made,
+                )
+                made
+              },
             },
           },
         },
@@ -10239,7 +10269,7 @@ fn masked_call(
   made
 }
 
-/// For a call of core's `at` or `set` of a list or an array whose key is an `Int` with a narrow range of no negative integers: the key's parameter. The call then takes the instance for `usize` keys, given the narrow word.
+/// For a call of core's `at`, `set` or `put_in_place` of a list or an array whose key is an `Int` with a narrow range of no negative integers: the key's parameter. The call then takes the instance for `usize` keys, given the narrow word.
 fn narrow_index(
   l: Lowering,
   f: Frame,
@@ -10248,7 +10278,8 @@ fn narrow_index(
   arguments: []Argument,
 ) -> Id? {
   name := l.index.names.get(key)?
-  if name != "at" && name != "set" || !in_core_module(index: l.index, key, module: "collections") {
+  if name != "at" && name != "set" && name != "put_in_place"
+    || !in_core_module(index: l.index, key, module: "collections") {
     return None
   }
   receiver := interface.parameters.get(0)?.id?
@@ -12356,6 +12387,202 @@ fn know_optional_values(mut l: Lowering, layout: FunctionLayout, interface: Inte
   }
 }
 
+/// How a routine uses one of its `mut` array parameters: whether only as core's array reads and writes take it (`stays_unshared`), and whether it writes an element through it.
+type ParameterUse = { stays_unshared: Bool, writes: Bool }
+
+/// The core functions of `[..]T` that read or write an element, or the length, of an array they are given, and keep no holder of it.
+fn array_access_names() -> []String {
+  ["at", "set", "len", "element", "put"]
+}
+
+/// How the nodes under `node` use the parameter bound at `binder`: it stays unshared when each use is the receiver of one of `array_access_names`; `set` and `put` write through it.
+fn parameter_use(l: Lowering, node: Node, binder: usize) -> ParameterUse {
+  mut writes := false
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder: used } => return ParameterUse {
+        stays_unshared: used != binder,
+        writes: false,
+      },
+      Call { target: Static { definition, .. }, arguments } => {
+        name := name_of(index: l.index, key: definition)
+        if in_core_module(
+          index: l.index,
+          key: definition,
+          module: "collections",
+        )
+          && array_access_names().contains(name) {
+          receiver := receiver_parameter(l, key: definition)
+          for argument in arguments {
+            given := argument.value
+            names_parameter := match given.form {
+              Local { binder: used } => used == binder
+                && Some(argument.parameter) == receiver,
+              _ => false,
+            }
+            if names_parameter {
+              if name == "set" || name == "put" {
+                writes = true
+              }
+            } else {
+              inner := parameter_use(l, node: ExpressionNode(given), binder)
+              if !inner.stays_unshared {
+                return inner
+              }
+              writes = writes || inner.writes
+            }
+          }
+          return ParameterUse { stays_unshared: true, writes }
+        }
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(node) {
+    inner := parameter_use(l, node: child, binder)
+    if !inner.stays_unshared {
+      return inner
+    }
+    writes = writes || inner.writes
+  }
+  ParameterUse { stays_unshared: true, writes }
+}
+
+/// The first parameter of a function, its receiver when it is a method.
+fn receiver_parameter(l: Lowering, key: Id) -> Id? {
+  home := match entry_of(index: l.index, key)? {
+    FunctionEntry { home } => home,
+    _ => return None,
+  }
+  interface_at(home)?.parameters.get(0)?.id
+}
+
+/// Makes each `mut` `[..]T` parameter that the routine writes through and shares with nothing unshared, once, on entry (SPEC.md 10.1, a `mut` array parameter), and notes it in `f.unshared`.
+fn unshare_parameters(
+  mut l: Lowering,
+  mut f: Frame,
+  layout: FunctionLayout,
+  interface: Interface,
+) {
+  body := interface.body or return
+  mut position: usize = 0
+  for parameter in interface.parameters {
+    node := layout.parameters.get(position) or 0
+    position += 1
+    if !(parameter.mode is Mutable) {
+      continue
+    }
+    type_ := without_names(
+      index: l.index,
+      type_: concrete(l, type_: parameter.type_),
+    )
+    if !is_core(l, type_, name: "core:collections.Array")
+      || type_arguments(type_).len() != 1 {
+      continue
+    }
+    mut use_ := parameter_use(l, node: ExpressionNode(body), binder: node)
+    for clause in interface.contracts {
+      conditions := match clause.form {
+        Requires { condition } => [condition],
+        Ensures { condition } => [condition],
+        _ => [],
+      }
+      for condition in conditions {
+        clause_use := parameter_use(
+          l,
+          node: ExpressionNode(condition),
+          binder: node,
+        )
+        use_ = ParameterUse {
+          stays_unshared: use_.stays_unshared && clause_use.stays_unshared,
+          writes: use_.writes,
+        }
+      }
+    }
+    if !(use_.stays_unshared && use_.writes) {
+      continue
+    }
+    routine := core_routine(
+      mut l,
+      name: "core:collections.unshare_parameter",
+      arguments: type_arguments(type_),
+    )
+    _ := word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [position - 1] },
+    )
+    mut f.unshared.insert(node)
+  }
+}
+
+/// A call of core's `put_in_place` in place of one of `set` or `put` on an array.
+type InPlaceWrite = { key: Id, home: Home, arguments: []Argument }
+
+/// For `xs[i] = v` (or `xs.put(i, v)`) where `xs` is a parameter in `f.unshared` and `i` a `usize` or an `Int` in a narrow range of no negative integers (`narrow_index`): the same call of core's `put_in_place`, its arguments in the same order.
+fn in_place_write(
+  l: Lowering,
+  f: Frame,
+  key: Id,
+  arguments: []Argument,
+) -> InPlaceWrite? {
+  if f.unshared.len() == 0
+    || !in_core_module(index: l.index, key, module: "collections") {
+    return None
+  }
+  name := name_of(index: l.index, key)
+  if name != "set" && name != "put" {
+    return None
+  }
+  written := interface_at(match entry_of(index: l.index, key)? {
+    FunctionEntry { home } => home,
+    _ => return None,
+  })?
+  target := core_key(index: l.index, name: "core:collections.put_in_place")?
+  home := match entry_of(index: l.index, key: target)? {
+    FunctionEntry { home } => home,
+    _ => return None,
+  }
+  replacing := interface_at(home)?
+  if written.parameters.len() != 3 || arguments.len() != 3 {
+    return None
+  }
+  mut placed: []Argument = []
+  for position in 0..3 {
+    from := written.parameters.get(position)?.id?
+    to := replacing.parameters.get(position)?.id?
+    mut found: Argument? = None
+    for argument in arguments {
+      if argument.parameter == from {
+        found = Some(argument)
+      }
+    }
+    given := found?.value
+    if position == 0 {
+      match given.form {
+        Local { binder } => if !f.unshared.contains(binder) {
+          return None
+        },
+        _ => return None,
+      }
+    }
+    if position == 1
+      && !is_core(
+        l,
+        type_: concrete(l, type_: given.type_),
+        name: "core:numbers.usize",
+      )
+      && match narrow_range(l, f, expression: given) {
+        Some(range) => range.low < 0,
+        None => true,
+      } {
+      return None
+    }
+    mut placed.push(Argument { parameter: to, value: given })
+  }
+  InPlaceWrite { key: target, home, arguments: placed }
+}
+
 /// A function compiled for its instance's type arguments: its `requires` and its parameters' refinements checked on entry (SPEC.md 7.6: at the call, after the arguments are evaluated), its `ensures` before it returns. An unchecked instance leaves the checks on entry out: the calls that reach it proved them.
 fn lower_function_instance(mut l: Lowering, instance: Instance) {
   enter(mut l, instance)
@@ -12493,7 +12720,13 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     }
     position += 1
   }
-  match lower_inline_array_function(mut l, mut f, home: instance.home, interface) {
+  unshare_parameters(mut l, mut f, layout, interface)
+  match lower_inline_array_function(
+    mut l,
+    mut f,
+    home: instance.home,
+    interface,
+  ) {
     Some(result) => finish_frame(mut l, mut f, value: result),
     None => match interface.body {
       Some(body) => {
