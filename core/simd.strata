@@ -536,11 +536,7 @@ pub fn chunks_of[S: MachineScalar](array: [..]S) -> Chunks[S] {
 
 /// One chunk of rows of a record `T` of machine numbers (SPEC.md 12.13): the same record with each field a `Vector` of its type, `Lanes[Vec3]` being `{ x, y, z: Vector[f32] }`.
 pub type Lanes[T: Record] = Record {
-  fields: [Field {
-    name: f.name,
-    type_: Vector[f.type_],
-    public: true,
-  } for f in T.fields],
+  fields: [Field { name: f.name, type_: Vector[f.type_], public: true } for f in T.fields],
 }
 
 /// A record of arrays (SPEC.md 12.13): for `A` an array of records, one column per field of its rows, each an array of that field's type. `ROA[[..]Vec3]` is `{ x, y, z: [..]f32 }`.
@@ -614,21 +610,14 @@ impl[T: Record[MachineScalar]] Index[Chunk, Lanes[T]] for ROA[[..]T] {
 }
 
 /// `column` with the lanes on of `at` replaced by those of `lanes`.
-fn with_lanes[S: MachineScalar](
-  column: [..]S,
-  at: Chunk,
-  lanes: Vector[S],
-) -> [..]S {
+fn with_lanes[S: MachineScalar](column: [..]S, at: Chunk, lanes: Vector[S]) -> [..]S {
   mut changed := column
   changed[at] = lanes
   changed
 }
 
 /// The chunks of rows of a `ROA`, each a `Lanes[T]`: `rows.lanes()`.
-pub type RowLanes[T: Record[MachineScalar]] = {
-  rows: ROA[[..]T],
-  steps: Chunks[u8],
-}
+pub type RowLanes[T: Record[MachineScalar]] = { rows: ROA[[..]T], steps: Chunks[u8] }
 
 impl[T: Record[MachineScalar]] RowLanes[T] {
   /// The chunks left combined from a first value, in order: `rows.lanes().fold(…)`.
@@ -649,10 +638,7 @@ impl[T: Record[MachineScalar]] Iterator[Lanes[T]] for RowLanes[T] {
 }
 
 /// Each chunk of rows replaced by `change` of it (SPEC.md 12.13).
-pub fn update[T: Record[MachineScalar]](
-  mut rows: ROA[[..]T],
-  change: (Lanes[T]) -> Lanes[T],
-) {
+pub fn update[T: Record[MachineScalar]](mut rows: ROA[[..]T], change: (Lanes[T]) -> Lanes[T]) {
   for c in rows.chunks() {
     rows[c] = change(rows[c])
     ()

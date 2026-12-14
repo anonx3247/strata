@@ -460,13 +460,7 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
     core = find_builtin_keys(first_world)
   }
   record_capability_types(mut first_world, capability: core.capability)
-  mut second := declare_all(
-    works: first,
-    writtens,
-    seen: first_world,
-    core,
-    expressions: true,
-  )
+  mut second := declare_all(works: first, writtens, seen: first_world, core, expressions: true)
   if defines_type_function(world: first_world, package: package_name)
     || applies_type_functions(world: first_world) {
     mut unread_early: []Problem = []

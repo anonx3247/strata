@@ -432,9 +432,7 @@ pub fn finish_types(mut _state: State) -> []Type {
         world.ContractBound { contract_: implemented, .. } => _state.world.names.get(
           implemented,
         ) or "?",
-        world.RecordBound { type_: declared, .. } => if is_record_kind(
-          declared,
-        ) {
+        world.RecordBound { type_: declared, .. } => if is_record_kind(declared) {
           "Record"
         } else {
           show(state: _state, declared)
@@ -720,12 +718,7 @@ fn meets(mut state: State, declared: Type, bound: world.Bound, depth: Int) -> Bo
         Some(implemented) => {
           for field in fields_of(world: state.world, declared: subject) or [] {
             field_bound := bound_named(state, key: implemented)
-            if !meets(
-              mut state,
-              declared: field.type_,
-              bound: field_bound,
-              depth: depth + 1,
-            ) {
+            if !meets(mut state, declared: field.type_, bound: field_bound, depth: depth + 1) {
               return false
             }
           }
@@ -5346,11 +5339,7 @@ fn record_comprehension(
               name: "the field's type",
               member_of: None,
             )
-            made_field_type(
-              state,
-              record: own,
-              field_type: own_field,
-            ) or own_field
+            made_field_type(state, record: own, field_type: own_field) or own_field
           },
           None => fresh_types(mut state, count: 1)[0],
         }
@@ -5452,10 +5441,7 @@ fn made_field_type(state: State, record, field_type: Type) -> Type? {
   written := written_field_type(state, node: walk.ExpressionNode(value))?
   match written.form {
     TypeApplication { generic, .. } => match generic.form {
-      Global { key: generic_key } => TypeNamed {
-        key: generic_key,
-        arguments: [field_type],
-      },
+      Global { key: generic_key } => TypeNamed { key: generic_key, arguments: [field_type] },
       _ => None,
     },
     FieldAccess { .. } => field_type,

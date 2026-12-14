@@ -766,10 +766,7 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
                     mut bounds.push(
                       ContractBound {
                         contract_: key,
-                        arguments: stored_types(
-                          context: _context,
-                          expressions: arguments,
-                        )!,
+                        arguments: stored_types(context: _context, expressions: arguments)!,
                       },
                     )
                   },

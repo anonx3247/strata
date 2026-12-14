@@ -1913,9 +1913,7 @@ fn type_arguments_value(e: Evaluation, read: Expression) -> Value {
     TypeApplication { arguments, .. } => {
       for argument in arguments {
         if !(argument.form is Integer { .. }) {
-          mut types.push(
-            Value { type_: type_of_types(e), form: TypeValue(argument) },
-          )
+          mut types.push(Value { type_: type_of_types(e), form: TypeValue(argument) })
         }
       }
     },

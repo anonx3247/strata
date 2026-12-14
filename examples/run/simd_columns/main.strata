@@ -8,8 +8,7 @@ type Vec3 = { x: f32, y: f32, z: f32 }
 /// Adds `offsets` to `points`, row by row.
 fn translate_each(
   mut points: ROA[[..]Vec3],
-  offsets: ROA[[..]Vec3] where it.y.len() == it.x.len()
-    && it.z.len() == it.x.len(),
+  offsets: ROA[[..]Vec3] where it.y.len() == it.x.len() && it.z.len() == it.x.len(),
 )
   requires points.x.len() == offsets.x.len()
   requires points.y.len() == offsets.x.len()
@@ -61,23 +60,13 @@ fn add_z(total: f32, p: Lanes[Vec3]) -> f32 {
 fn main(cap console: Console) {
   xs: []f32 = [1.0, 2.0, 3.0, 4.0, 5.0]
   ones: []f32 = [1.0, 1.0, 1.0, 1.0, 1.0]
-  mut points: ROA[[..]Vec3] = ROA {
-    x: xs.to_array(),
-    y: xs.to_array(),
-    z: xs.to_array(),
-  }
-  offsets: ROA[[..]Vec3] = ROA {
-    x: ones.to_array(),
-    y: ones.to_array(),
-    z: ones.to_array(),
-  }
+  mut points: ROA[[..]Vec3] = ROA { x: xs.to_array(), y: xs.to_array(), z: xs.to_array() }
+  offsets: ROA[[..]Vec3] = ROA { x: ones.to_array(), y: ones.to_array(), z: ones.to_array() }
   translate_each(mut points, offsets)
   console.print(f"translated {points.x[0]} {points.y[4]} {points.z[2]}")
   points[1] = Vec3 { x: 0.5, y: 0.25, z: 0.125 }
   middle := points[1]
-  console.print(
-    f"rows {points.len()}, row 1 {middle.x} {middle.y} {points.z[1]}",
-  )
+  console.print(f"rows {points.len()}, row 1 {middle.x} {middle.y} {points.z[1]}")
   quarter_turn(mut points)
   console.print(f"turned {points.x[0]} {points.y[0]} {points[4].x}")
   console.print(f"total squared {total_squared(points)}")
@@ -87,10 +76,6 @@ fn main(cap console: Console) {
   z_start: f32 = 0.0
   z_total: f32 = fold(rows: points, start: z_start, combine: add_z)
   console.print(f"z total {z_total}")
-  p: Lanes[Vec3] = Lanes {
-    x: splat((1.0: f32)),
-    y: splat((2.0: f32)),
-    z: splat((3.0: f32)),
-  }
+  p: Lanes[Vec3] = Lanes { x: splat((1.0: f32)), y: splat((2.0: f32)), z: splat((3.0: f32)) }
   console.print(f"length squared {sum(length_squared(p))}")
 }

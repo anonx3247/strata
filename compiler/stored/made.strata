@@ -103,11 +103,7 @@ pub fn open_applications_in(index: Index, node: Node, mut found: []Expression) {
         mut found.push(expression)
       }
       match expression.type_ {
-        Some(declared) => open_applications_in(
-          index,
-          node: ExpressionNode(declared),
-          mut found,
-        ),
+        Some(declared) => open_applications_in(index, node: ExpressionNode(declared), mut found),
         None => (),
       }
     },

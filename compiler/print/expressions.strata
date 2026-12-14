@@ -1464,12 +1464,7 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
     Global { key } => Words(written_name(site, key)),
     SelfType => Words("Self"),
     KnownType { binder } => Words(binder_name(site, index: binder)),
-    _ => operand(
-      site,
-      part,
-      place: Place { ...place, in_type: false },
-      limit: 17,
-    ),
+    _ => operand(site, part, place: Place { ...place, in_type: false }, limit: 17),
   }
 }
 
