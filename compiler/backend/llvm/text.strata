@@ -116,7 +116,7 @@ law in_signed_range_keeps_small(value: Int, wide: Bool)
   requires value >= -9223372036854775808 && value < 9223372036854775808
   holds in_signed_range(value, wide) == value
 
-/// The routines inlined at every call: core's word loads and stores, and the steps of core.pages that each allocation and free runs. A table, while one module needs it.
+/// The routines inlined at every call: core's word loads and stores, an array's `put_at`, and the steps of core.pages that each allocation and free runs. A table, while one module needs it.
 pub fn always_inlined(_name: String) -> Bool {
   routine := match _name.split("#").first() {
     Some(head) => head,
@@ -128,6 +128,7 @@ pub fn always_inlined(_name: String) -> Bool {
     "core:runtime.runtime_store_zeros",
     "core:runtime.runtime_load_byte",
     "core:runtime.runtime_store_byte",
+    "core:collections.put_at",
     "core:pages.get",
     "core:pages.put",
     "core:pages.zero_words",
