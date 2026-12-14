@@ -1091,6 +1091,23 @@ fn put_unshared[T, size: usize?](mut array: [size]T, index: s64, element: T)
   stored(array, index, element)
 }
 
+/// Makes an array changeable where it is: a copy in a buffer of its own unless one place holds it and its buffer (or the buffer is lent to a `mut` parameter).
+fn unshare[T, size: usize?](mut array: [size]T)
+  ensures array.length == old array.length {
+  if held_once(array)
+    && (held_once(array.buffer) || lent_out(buffer: array.buffer)) {
+    return
+  }
+  copy: [..]T = copied_array(
+    array: Array {
+      buffer: array.buffer,
+      start: array.start,
+      length: array.length,
+    },
+  )
+  array = Array { buffer: copy.buffer, start: copy.start, length: copy.length }
+}
+
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
 fn stored[T, size: usize?](array: [size]T, index: s64, element: T)
   requires 0 <= index < array.length {

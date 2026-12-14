@@ -1287,8 +1287,8 @@ fn machine_type(l: Lowering, type_: Expression?) -> ValueType {
 
 /// The value type of `simd`'s `Vector[S, lanes]` or `Mask[S, lanes]` (SPEC.md 12.13): `lanes` lanes, or with `lanes` left out the target's width, 128 bits over `S`'s (arm64 NEON). None for another type, or for lanes of a type no vector holds.
 fn vector_value_type(l: Lowering, type_: Expression) -> ValueType? {
-  is_mask := is_core(l, type_, module: "simd", name: "Mask")
-  if !is_mask && !is_core(l, type_, module: "simd", name: "Vector") {
+  is_mask := is_core(l, type_, name: "core:simd.Mask")
+  if !is_mask && !is_core(l, type_, name: "core:simd.Vector") {
     return None
   }
   arguments := type_arguments(type_)
@@ -1336,9 +1336,9 @@ fn scalar_lane(l: Lowering, type_: Expression) -> Lane? {
     },
     None => {},
   }
-  if is_core(l, type_, module: "numbers", name: "f32") {
+  if is_core(l, type_, name: "core:numbers.f32") {
     FloatLane { width: 32 }
-  } else if is_core(l, type_, module: "numbers", name: "f64") {
+  } else if is_core(l, type_, name: "core:numbers.f64") {
     FloatLane { width: 64 }
   } else {
     None
