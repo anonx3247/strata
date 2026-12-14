@@ -446,19 +446,19 @@ pub fn equality_is_structural(logic: Logic, type_: Expression, seen: []String, l
           RecordType { .. } => shape_is_structural(
             logic,
             shape: body,
-            seen: seen + [name],
+            seen:  seen + [name],
             limit: limit - 1,
           ),
           SumType { .. } => shape_is_structural(
             logic,
             shape: body,
-            seen: seen + [name],
+            seen:  seen + [name],
             limit: limit - 1,
           ),
           TupleType { .. } => shape_is_structural(
             logic,
             shape: body,
-            seen: seen + [name],
+            seen:  seen + [name],
             limit: limit - 1,
           ),
           _ => equality_is_structural(logic, type_: body, seen: seen + [name], limit: limit - 1),
