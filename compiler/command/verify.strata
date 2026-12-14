@@ -526,7 +526,7 @@ fn wanted_by(selector: String?, name: String) -> Bool {
 
 /// `MODULE.*` selects what is inside `MODULE` and nothing else.
 law module_selector_selects_inside(module, name: String)
-  holds wanted_by(selector: Some(module + ".*"), name) == name.starts_with(module + ".")
+  holds wanted_by(selector: module + ".*", name) == name.starts_with(module + ".")
 
 /// Prints a line of `verify`'s report on standard output, unless `quiet`.
 fn say(quiet: Bool, cap console: Console, line: String) {
