@@ -31,7 +31,7 @@ pub type MemberKind =
   /// A type core declares (the numbers, `String`, `Bool`, `List`, `Option`, …): generic code reaches it only through its own impls.
   | BuiltinKind
 
-/// A field of a record type, as a value while compiling (SPEC.md 12). A field read from a type also reads `f.key`, its key (SPEC.md 12.10), and `f.doc`, its `///` lines joined by newlines (`""` for a field the program builds); one a program builds has no key until its type is made. Its default waits for core's `Expression` (compiler/GAPS.md).
+/// A field of a record type, as a value while compiling (SPEC.md 12). A field read from a type also reads `f.key`, its key (SPEC.md 12.10), and `f.doc`, its `///` lines joined by newlines (`""` for a field the program builds); one a program builds has no key until its type is made. Its default waits for core's `Expression`.
 pub type Field = { pub name: String, pub type_: Type, pub public: Bool }
 
 impl Field {

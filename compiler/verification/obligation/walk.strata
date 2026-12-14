@@ -303,10 +303,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
       keys,
       terms,
       range_name: generic_name_start(index, name: "core:collections.Range"),
-      range_inclusive_name: generic_name_start(
-        index,
-        name: "core:collections.RangeInclusive",
-      ),
+      range_inclusive_name: generic_name_start(index, name: "core:collections.RangeInclusive"),
       touched: Dict {},
     },
     places,
@@ -417,13 +414,7 @@ fn signature_of(_definition: Definition) -> Signature? {
         ),
         None => (),
       }
-      Signature {
-        type_parameters,
-        parameters,
-        result: None,
-        contracts,
-        body: held,
-      }
+      Signature { type_parameters, parameters, result: None, contracts, body: held }
     },
     _ => None,
   }
@@ -502,10 +493,7 @@ fn part_is_refined(walk: Walk, node: Node, mut seen: []String) -> Bool {
       ) is Some(_) {
         return true
       },
-      Global { key } => if machine_integer(
-        index: walk.logic.index,
-        type_: expression,
-      ) is Some(_) {
+      Global { key } => if machine_integer(index: walk.logic.index, type_: expression) is Some(_) {
         return true
       } else {
         match type_definition_of(index: walk.logic.index, key) {
@@ -593,13 +581,7 @@ fn top_interface_size(_top: Definition) -> usize {
 /// Where a placed function's parts start. A law's statement is its body; an impl's bodies follow its interface in the order of its methods.
 fn layout_of(_placed: Placed) -> Layout {
   signature := signature_of(_placed.function) or {
-    return Layout {
-      parameter_types: [],
-      parameters: [],
-      result: None,
-      contracts: [],
-      body: None,
-    }
+    return Layout { parameter_types: [], parameters: [], result: None, contracts: [], body: None }
   }
   mut next := _placed.start
   for type_parameter in signature.type_parameters {
@@ -715,13 +697,7 @@ fn sort_at(walk: Walk, term: Int) -> Sort {
 }
 
 /// An unknown that stands for a node's part in a frame. Each but a parameter and a loop's item in the definition's own code is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
-fn fresh(
-  mut walk: Walk,
-  frame: Frame,
-  node: usize?,
-  role: String,
-  sort: Sort,
-) -> Int {
+fn fresh(mut walk: Walk, frame: Frame, node: usize?, role: String, sort: Sort) -> Int {
   mut role_ := frame.prefix + role
   if role != "parameter" {
     walk.made_unknowns += 1
@@ -760,13 +736,7 @@ fn fresh(
 }
 
 /// The unknown of an expression the encoder does not read.
-fn unread(
-  mut walk: Walk,
-  frame: Frame,
-  expression: Expression,
-  node: usize?,
-  role: String,
-) -> Int {
+fn unread(mut walk: Walk, frame: Frame, expression: Expression, node: usize?, role: String) -> Int {
   result_unknown(mut walk, frame, expression, node, role)
 }
 
@@ -795,9 +765,7 @@ fn note_range(mut walk: Walk, frame: Frame, term: Int, of: Expression) {
   match machine_integer_of(walk, expression: of) {
     Some(kind) => {
       (origin, claim, _) := range_claim(mut walk, kind, value: term)
-      mut walk.unknown_ranges.push(
-        (term, Fact { origin, stamp: frame.stamp, term: claim }),
-      )
+      mut walk.unknown_ranges.push((term, Fact { origin, stamp: frame.stamp, term: claim }))
     },
     None => (),
   }
@@ -833,13 +801,7 @@ fn made(
 ) -> Int {
   match apply(terms: mut walk.logic.terms, operator, arguments) {
     Ok(term) => term,
-    Err(error) => unread(
-      mut walk,
-      frame,
-      expression,
-      node,
-      role: "value: " + refusal_name(error),
-    ),
+    Err(error) => unread(mut walk, frame, expression, node, role: "value: " + refusal_name(error)),
   }
 }
 
@@ -902,21 +864,11 @@ fn negation(mut walk: Walk, term: Int) -> Int {
   if term == walk.no {
     return walk.yes
   }
-  apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Not,
-    arguments: [term],
-  ) except walk.no
+  apply(terms: mut walk.logic.terms, operator: smt_terms.Not, arguments: [term]) except walk.no
 }
 
 /// A 64-bit word read as the other sign (two's complement): an unsigned value of 2^63 or more less 2^64 as signed; a negative signed value plus 2^64 as unsigned; any other value itself.
-fn same_bits(
-  mut walk: Walk,
-  frame: Frame,
-  value: Int,
-  to_signed: Bool,
-  node: usize?,
-) -> Int {
+fn same_bits(mut walk: Walk, frame: Frame, value: Int, to_signed: Bool, node: usize?) -> Int {
   whole := integer(terms: mut walk.logic.terms, value: 18446744073709551616)
   half := integer(terms: mut walk.logic.terms, value: 9223372036854775808)
   zero := integer(terms: mut walk.logic.terms, value: 0)
@@ -946,12 +898,7 @@ fn same_bits(
 }
 
 /// The value that is `then` where `condition` holds and `otherwise` elsewhere.
-fn chosen(
-  mut walk: Walk,
-  frame: Frame,
-  condition, then, otherwise: Int,
-  node: usize?,
-) -> Int {
+fn chosen(mut walk: Walk, frame: Frame, condition, then, otherwise: Int, node: usize?) -> Int {
   if then == otherwise || condition == walk.yes {
     return then
   }
@@ -966,25 +913,13 @@ fn chosen(
     Ok(term) => term,
     Err(_) => {
       sort := sort_at(walk, term: then)
-      fresh(
-        mut walk,
-        frame,
-        node,
-        role: "choice: branches of different sorts",
-        sort,
-      )
+      fresh(mut walk, frame, node, role: "choice: branches of different sorts", sort)
     },
   }
 }
 
 /// Adds a fact that holds where the frame's guard does.
-fn take_fact(
-  mut walk: Walk,
-  mut frame: Frame,
-  origin: Origin,
-  stamp: String,
-  term: Int,
-) {
+fn take_fact(mut walk: Walk, mut frame: Frame, origin: Origin, stamp: String, term: Int) {
   if term == walk.yes || sort_at(walk, term) != BooleanSort {
     return
   }
@@ -1025,9 +960,7 @@ fn oblige(
     }
   }
   if frame.guard != walk.yes {
-    mut held.push(
-      Fact { origin: PathNode { node }, stamp: frame.code, term: frame.guard },
-    )
+    mut held.push(Fact { origin: PathNode { node }, stamp: frame.code, term: frame.guard })
   }
   at := node or 0
   mut part := 0
@@ -1094,8 +1027,7 @@ pub fn kernel_reason() -> String {
 fn is_primitive(_body: Expression) -> Bool {
   match _body.form {
     tree.Hole { .. } => true,
-    Block { statements, result } => statements.len() == 0
-      && is_primitive(result),
+    Block { statements, result } => statements.len() == 0 && is_primitive(result),
     _ => false,
   }
 }
@@ -1111,11 +1043,7 @@ fn gone_hash() -> String {
 }
 
 /// The two hashes of a top-level definition (SPEC.md 4.7), as hex, found once: its interface hash and its code hash.
-fn hashes_of(
-  mut walk: Walk,
-  module: ModulePath,
-  top: Definition,
-) -> (String, String) {
+fn hashes_of(mut walk: Walk, module: ModulePath, top: Definition) -> (String, String) {
   key := key_text(top.id, table: walk.logic.index.table)
   match (walk.interface_hashes.get(key), walk.code_hashes.get(key)) {
     (Some(interface), Some(code)) => (interface, code),
@@ -1155,10 +1083,7 @@ pub fn walk_with_hashes(packages: []Package) -> (Walk, []Hash) {
           definition: top,
         )
         key := key_text(top.id, table: walk.logic.index.table)
-        mut walk.interface_hashes.insert(
-          key,
-          value: hexadecimal(found.interface_hash),
-        )
+        mut walk.interface_hashes.insert(key, value: hexadecimal(found.interface_hash))
         mut walk.code_hashes.insert(key, value: hexadecimal(found.code_hash))
         mut codes.push(found.code_hash)
       }
@@ -1176,20 +1101,12 @@ pub fn code_hash_of(mut walk: Walk, placed: Placed) -> String {
 pub fn current_hash(mut walk: Walk, origin: String) -> String {
   if origin.starts_with("contract:") {
     match walk.places.get(origin.slice(from: 9, to: origin.byte_len())) {
-      Some(placed) => hashes_of(
-        mut walk,
-        module: placed.module,
-        top: placed.top,
-      ).0,
+      Some(placed) => hashes_of(mut walk, module: placed.module, top: placed.top).0,
       None => no_hash(),
     }
   } else if origin.starts_with("body:") {
     match walk.places.get(origin.slice(from: 5, to: origin.byte_len())) {
-      Some(placed) => hashes_of(
-        mut walk,
-        module: placed.module,
-        top: placed.top,
-      ).1,
+      Some(placed) => hashes_of(mut walk, module: placed.module, top: placed.top).1,
       None => gone_hash(),
     }
   } else if origin.starts_with("type:") {
@@ -1209,11 +1126,7 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
     }
   } else if origin.starts_with("definition:") {
     match walk.tops.get(origin.slice(from: 11, to: origin.byte_len())) {
-      Some(placed) => hashes_of(
-        mut walk,
-        module: placed.module,
-        top: placed.top,
-      ).1,
+      Some(placed) => hashes_of(mut walk, module: placed.module, top: placed.top).1,
       None => gone_hash(),
     }
   } else {
@@ -1267,11 +1180,7 @@ fn frame_for(
 }
 
 /// That a value is in the range of a machine integer type, as a claim of `type_claims`.
-fn range_claim(
-  mut walk: Walk,
-  kind: IntegerKind,
-  value: Int,
-) -> (Origin, Int, Bool) {
+fn range_claim(mut walk: Walk, kind: IntegerKind, value: Int) -> (Origin, Int, Bool) {
   (least, most) := integer_range(kind)
   low := integer(terms: mut walk.logic.terms, value: least)
   high := integer(terms: mut walk.logic.terms, value: most)
@@ -1337,30 +1246,16 @@ fn type_claims(
           index_ += 1
         }
         frame.facts = restored
-        mut claims.push(
-          (
-            origin_at(frame, node: node_at(expression: type_, start)),
-            term,
-            false,
-          ),
-        )
+        mut claims.push((origin_at(frame, node: node_at(expression: type_, start)), term, false))
       }
     },
-    TypeApplication { .. } => match machine_integer(
-      index: walk.logic.index,
-      type_,
-    ) {
+    TypeApplication { .. } => match machine_integer(index: walk.logic.index, type_) {
       Some(kind) => {
         mut claims.push(range_claim(mut walk, kind, value))
       },
       None => match head_key(type_) {
         Some(key) => {
-          for claim in named_refinement_claims(
-            mut walk,
-            mut frame,
-            key,
-            value,
-          ) {
+          for claim in named_refinement_claims(mut walk, mut frame, key, value) {
             mut claims.push(claim)
           }
         },
@@ -1373,12 +1268,7 @@ fn type_claims(
           mut claims.push(range_claim(mut walk, kind, value))
         },
         None => {
-          for claim in named_refinement_claims(
-            mut walk,
-            mut frame,
-            key,
-            value,
-          ) {
+          for claim in named_refinement_claims(mut walk, mut frame, key, value) {
             mut claims.push(claim)
           }
         },
@@ -1443,13 +1333,7 @@ fn named_refinement_claims(
 }
 
 /// Takes what a type says of a value as facts.
-fn take_type_facts(
-  mut walk: Walk,
-  mut frame: Frame,
-  type_: Expression,
-  start: usize?,
-  value: Int,
-) {
+fn take_type_facts(mut walk: Walk, mut frame: Frame, type_: Expression, start: usize?, value: Int) {
   for claim in type_claims(mut walk, mut frame, type_, start, value) {
     stamp := frame.stamp
     take_fact(mut walk, mut frame, origin: claim.0, stamp, term: claim.1)
@@ -1526,9 +1410,7 @@ fn atom_constructor(walk: Walk, datatype: String, key: Id) -> String? {
     elsewhere
   }
   declaration := datatype_named(terms: walk.logic.terms, name: datatype)?
-  member := declaration.constructors.find(
-    declared -> declared.name == constructor,
-  )?
+  member := declaration.constructors.find(declared -> declared.name == constructor)?
   if member.fields.len() != 0 {
     return None
   }
@@ -1589,13 +1471,7 @@ fn at_one_sort(mut walk: Walk, first, second: Int) -> (Int, Int) {
 }
 
 /// Whether a value matches a pattern, as a term; each binding's node gets its value. A pattern the encoder does not read is an unknown condition.
-fn matches(
-  mut walk: Walk,
-  mut frame: Frame,
-  pattern: Pattern,
-  start: usize?,
-  value: Int,
-) -> Int {
+fn matches(mut walk: Walk, mut frame: Frame, pattern: Pattern, start: usize?, value: Int) -> Int {
   node := last_node(start, count: size(PatternNode(pattern)))
   match pattern.form {
     Wildcard => walk.yes,
@@ -1605,13 +1481,7 @@ fn matches(
         None => (),
       }
       match pattern.type_ {
-        Some(declared) => take_type_facts(
-          mut walk,
-          mut frame,
-          type_: declared,
-          start: None,
-          value,
-        ),
+        Some(declared) => take_type_facts(mut walk, mut frame, type_: declared, start: None, value),
         None => (),
       }
       walk.yes
@@ -1682,13 +1552,7 @@ fn matches(
           operator: smt_terms.FieldOf { datatype, constructor, field: "0" },
           arguments: [value],
         ) {
-          Ok(payload) => matches(
-            mut walk,
-            mut frame,
-            pattern: inner,
-            start,
-            value: payload,
-          ),
+          Ok(payload) => matches(mut walk, mut frame, pattern: inner, start, value: payload),
           Err(_) => matches(mut walk, mut frame, pattern: inner, start, value),
         },
       }
@@ -1756,11 +1620,7 @@ fn parts_match(
       for part in fields {
         field := apply(
           terms: mut walk.logic.terms,
-          operator: smt_terms.FieldOf {
-            datatype,
-            constructor,
-            field: f"{part.field.id}",
-          },
+          operator: smt_terms.FieldOf { datatype, constructor, field: f"{part.field.id}" },
           arguments: [value],
         ) except fresh(
           mut walk,
@@ -1769,13 +1629,7 @@ fn parts_match(
           role: "field: a record pattern's field the constructor lacks",
           sort: BooleanSort,
         )
-        matched := matches(
-          mut walk,
-          mut frame,
-          pattern: part.pattern,
-          start: next,
-          value: field,
-        )
+        matched := matches(mut walk, mut frame, pattern: part.pattern, start: next, value: field)
         condition = both(mut walk, left: condition, right: matched)
         next = past(next, count: size(PatternNode(part.pattern)))
       }
@@ -1785,11 +1639,7 @@ fn parts_match(
       for element in elements {
         field := apply(
           terms: mut walk.logic.terms,
-          operator: smt_terms.FieldOf {
-            datatype,
-            constructor,
-            field: f"{place}",
-          },
+          operator: smt_terms.FieldOf { datatype, constructor, field: f"{place}" },
           arguments: [value],
         ) except fresh(
           mut walk,
@@ -1798,13 +1648,7 @@ fn parts_match(
           role: "field: a tuple pattern's place the constructor lacks",
           sort: BooleanSort,
         )
-        matched := matches(
-          mut walk,
-          mut frame,
-          pattern: element,
-          start: next,
-          value: field,
-        )
+        matched := matches(mut walk, mut frame, pattern: element, start: next, value: field)
         condition = both(mut walk, left: condition, right: matched)
         next = past(next, count: size(PatternNode(element)))
         place += 1
@@ -1830,14 +1674,7 @@ fn joined(
       Some(other) => if other != value {
         mut result.insert(
           key: binder,
-          value: chosen(
-            mut walk,
-            frame,
-            condition,
-            then: value,
-            otherwise: other,
-            node,
-          ),
+          value: chosen(mut walk, frame, condition, then: value, otherwise: other, node),
         )
       },
       None => mut result.insert(key: binder, value),
@@ -1868,8 +1705,7 @@ fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
     ) {
       Some(placed) => match signature_of(placed.function) {
         Some(signature) => signature.parameters.any(
-          parameter_ -> parameter_.id == Some(parameter)
-            && parameter_.mode == Mutable,
+          parameter_ -> parameter_.id == Some(parameter) && parameter_.mode == Mutable,
         ),
         None => true,
       },
@@ -1939,12 +1775,8 @@ fn loops_or_calls(node: Node, key: String, table: Modules) -> Bool {
     ExpressionNode(expression) => match expression.form {
       Call { target, .. } => match target {
         Static { definition, .. } => key_text(definition, table) == key
-          || children(node).any(
-            child -> loops_or_calls(node: child, key, table),
-          ),
-        _ => children(node).any(
-          child -> loops_or_calls(node: child, key, table),
-        ),
+          || children(node).any(child -> loops_or_calls(node: child, key, table)),
+        _ => children(node).any(child -> loops_or_calls(node: child, key, table)),
       },
       _ => children(node).any(child -> loops_or_calls(node: child, key, table)),
     },
@@ -1957,9 +1789,7 @@ fn called(node: Node, mut found: []String, table: Modules) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Call { target, .. } => match target {
-        Static { definition, .. } => if !found.contains(
-          key_text(definition, table),
-        ) {
+        Static { definition, .. } => if !found.contains(key_text(definition, table)) {
           mut found.push(key_text(definition, table))
         },
         _ => (),
@@ -2010,9 +1840,7 @@ pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
 
 /// What a trait method of a key stands for in a call through a bound or a trait value: each impl's method of its name, and what its default body calls. None for a key that names no trait method.
 pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
-  match walk.logic.index.entries.get(
-    lower_index.key_of_text(key, table: walk.logic.index.table)?,
-  ) {
+  match walk.logic.index.entries.get(lower_index.key_of_text(key, table: walk.logic.index.table)?) {
     Some(ContractMethodEntry { implemented, name: method_name, home, .. }) => {
       list_impl_methods(mut walk)
       mut calls := Calls {
@@ -2058,9 +1886,7 @@ fn list_impl_methods(mut walk: Walk) {
       Impl { contract_: of_contract, .. } => match of_contract {
         Some(written) => match head_key(written) {
           Some(contract_key) => {
-            name := match walk.logic.index.modules.get(
-              module_text(placed.module),
-            ) {
+            name := match walk.logic.index.modules.get(module_text(placed.module)) {
               Some(module) => module.names.get(placed.function.id) or "",
               None => "",
             }
@@ -2088,20 +1914,12 @@ fn is_known_function(_value: Expression, own: []Int) -> Bool {
 }
 
 /// Adds what the nodes at and below `node` call. `in_lambda`: a loop here states no termination line of its own.
-fn scan_calls(
-  mut walk: Walk,
-  node: Node,
-  own: []Int,
-  in_lambda: Bool,
-  mut calls: Calls,
-) {
+fn scan_calls(mut walk: Walk, node: Node, own: []Int, in_lambda: Bool, mut calls: Calls) {
   mut below_lambda := in_lambda
   match node {
     StatementNode(statement) => match statement {
       While { .. } => if in_lambda && calls.unknown is None {
-        calls.unknown = Some(
-          "a loop in a lambda or a trait's own method states no termination",
-        )
+        calls.unknown = Some("a loop in a lambda or a trait's own method states no termination")
       },
       _ => (),
     },
@@ -2111,50 +1929,33 @@ fn scan_calls(
           Static { definition, .. } => if !calls.named.contains(
             key_text(definition, table: walk.logic.index.table),
           ) {
-            mut calls.named.push(
-              key_text(definition, table: walk.logic.index.table),
-            )
+            mut calls.named.push(key_text(definition, table: walk.logic.index.table))
           },
           tree.Bound { method, .. } => if !calls.named.contains(
             key_text(method, table: walk.logic.index.table),
           ) {
-            mut calls.named.push(
-              key_text(method, table: walk.logic.index.table),
-            )
+            mut calls.named.push(key_text(method, table: walk.logic.index.table))
           },
           tree.Dynamic { method } => if !calls.named.contains(
             key_text(method, table: walk.logic.index.table),
           ) {
-            mut calls.named.push(
-              key_text(method, table: walk.logic.index.table),
-            )
+            mut calls.named.push(key_text(method, table: walk.logic.index.table))
           },
-          Value { function } => if !is_known_function(function, own)
-            && calls.unknown is None {
-            calls.unknown = Some(
-              "a call of a function value: what it calls is not known",
-            )
+          Value { function } => if !is_known_function(function, own) && calls.unknown is None {
+            calls.unknown = Some("a call of a function value: what it calls is not known")
           },
         }
         for argument in arguments {
           passes_function := match argument.value.type_ {
-            Some(declared) => unrefined(
-              declared,
-            ).form is tree.FunctionType { .. },
+            Some(declared) => unrefined(declared).form is tree.FunctionType { .. },
             None => false,
           }
-          if passes_function
-            && !is_known_function(argument.value, own)
-            && calls.unknown is None {
-            calls.unknown = Some(
-              "a function value is passed on: what it calls is not known",
-            )
+          if passes_function && !is_known_function(argument.value, own) && calls.unknown is None {
+            calls.unknown = Some("a function value is passed on: what it calls is not known")
           }
         }
       },
-      Global { key } => if !calls.named.contains(
-        key_text(key, table: walk.logic.index.table),
-      ) {
+      Global { key } => if !calls.named.contains(key_text(key, table: walk.logic.index.table)) {
         mut calls.named.push(key_text(key, table: walk.logic.index.table))
       },
       tree.Lambda { .. } => {
@@ -2209,18 +2010,10 @@ fn ends_plainly(mut walk: Walk, key: String, mut asking: []String) -> Bool {
     None => return true,
   }
   mut asking.push(key)
-  mut ends := !loops_or_calls(
-    node: ExpressionNode(body),
-    key,
-    table: walk.logic.index.table,
-  )
+  mut ends := !loops_or_calls(node: ExpressionNode(body), key, table: walk.logic.index.table)
   if ends {
     mut callees: []String = []
-    called(
-      node: ExpressionNode(body),
-      found: mut callees,
-      table: walk.logic.index.table,
-    )
+    called(node: ExpressionNode(body), found: mut callees, table: walk.logic.index.table)
     for callee in callees {
       if ends && !ends_plainly(mut walk, key: callee, mut asking) {
         ends = false
@@ -2274,11 +2067,7 @@ fn integer_operator(_name: String) -> (Operator, Bool)? {
 }
 
 /// A shift right by a literal `k` as division by `2^k` (rounding down, as an arithmetic shift does), and a mask by a literal `2^k - 1` as the remainder of `2^k`: the operator and `2^k`, for integer operands of core's primitives.
-fn power_operator(
-  _name: String,
-  walk: Walk,
-  values: []Int,
-) -> (Operator, Int)? {
+fn power_operator(_name: String, walk: Walk, values: []Int) -> (Operator, Int)? {
   parts := _name.split(".")
   if parts.len() != 3 || values.len() != 2 {
     return None
@@ -2320,8 +2109,7 @@ fn power_operator(
 fn written_as_equal(walk: Walk, target: Target) -> Bool {
   match target {
     Static { definition, written_as } => {
-      in_core := key_module(index: walk.logic.index, key: definition).package
-        == "core"
+      in_core := key_module(index: walk.logic.index, key: definition).package == "core"
       match written_as {
         Some(method) => match entry_of(index: walk.logic.index, key: method) {
           Some(ContractMethodEntry { implemented, name, .. }) => in_core
@@ -2356,16 +2144,13 @@ fn eval_call(
   }
   mut values: []Int = []
   for argument in arguments {
-    mut values.push(
-      eval(mut walk, mut frame, expression: argument.value, start: next),
-    )
+    mut values.push(eval(mut walk, mut frame, expression: argument.value, start: next))
     next = past(next, count: size(ExpressionNode(argument.value)))
   }
   definition := match target {
     Static { definition: called_key, .. } => called_key,
     _ => {
-      if values.len() == 1
-        && is_integer_method(walk, target, name: "as_index") {
+      if values.len() == 1 && is_integer_method(walk, target, name: "as_index") {
         match index_by_law(mut walk, mut frame, value: values[0]) {
           Some(term) => return term,
           None => (),
@@ -2392,14 +2177,7 @@ fn eval_call(
         }
       }
       walk.ref_epoch += 1
-      havoc_arguments(
-        mut walk,
-        mut frame,
-        target,
-        arguments,
-        node,
-        by_contract: false,
-      )
+      havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract: false)
       result := unread(mut walk, frame, expression, node, role: "call")
       match expression.type_ {
         Some(declared) => take_type_facts(
@@ -2418,14 +2196,7 @@ fn eval_call(
   call_role := "call of " + name_of(index: walk.logic.index, key: definition)
   match walk.logic.keys.ref_snapshot {
     Some(snapshot) => if snapshot == definition {
-      return ref_snapshot(
-        mut walk,
-        mut frame,
-        expression,
-        arguments,
-        values,
-        node,
-      )
+      return ref_snapshot(mut walk, mut frame, expression, arguments, values, node)
     },
     None => (),
   }
@@ -2445,23 +2216,9 @@ fn eval_call(
                 operator: smt_terms.Distinct,
                 arguments: [values[1], zero],
               ) except walk.yes
-              oblige(
-                mut walk,
-                frame,
-                kind: DivisorNotZero,
-                node,
-                goal: nonzero,
-                blocked: None,
-              )
+              oblige(mut walk, frame, kind: DivisorNotZero, node, goal: nonzero, blocked: None)
             }
-            result := made(
-              mut walk,
-              frame,
-              operator,
-              arguments: values,
-              expression,
-              node,
-            )
+            result := made(mut walk, frame, operator, arguments: values, expression, node)
             match expression.type_ {
               Some(declared) => oblige_type(
                 mut walk,
@@ -2507,45 +2264,29 @@ fn eval_call(
         },
         None => (),
       }
-      if (primitive == "word_of" || primitive == "value_of")
-        && values.len() == 1 {
+      if (primitive == "word_of" || primitive == "value_of") && values.len() == 1 {
         match (
           machine_integer_of(walk, expression: arguments[0].value),
           machine_integer_of(walk, expression),
         ) {
           (Some(from), Some(to)) => {
-            if (from.width < 64 || from.signed == 1)
-              && to.width == 64
-              && to.signed == 1 {
+            if (from.width < 64 || from.signed == 1) && to.width == 64 && to.signed == 1 {
               return values[0]
             }
             if from.width == 64 && to.width == 64 && from.signed != to.signed {
-              return same_bits(
-                mut walk,
-                frame,
-                value: values[0],
-                to_signed: to.signed == 1,
-                node,
-              )
+              return same_bits(mut walk, frame, value: values[0], to_signed: to.signed == 1, node)
             }
           },
           _ => (),
         }
-        if primitive == "word_of"
-          && stands_for_one_value(walk, term: values[0]) {
+        if primitive == "word_of" && stands_for_one_value(walk, term: values[0]) {
           read := f"{values[0]} word"
           match walk.read_once.get(read) {
             Some(word) => {
               return word
             },
             None => {
-              word := result_unknown(
-                mut walk,
-                frame,
-                expression,
-                node,
-                role: "result of word_of",
-              )
+              word := result_unknown(mut walk, frame, expression, node, role: "result of word_of")
               match expression.type_ {
                 Some(declared) => take_type_facts(
                   mut walk,
@@ -2561,8 +2302,7 @@ fn eval_call(
             },
           }
         }
-        if primitive == "word_of"
-          && is_list_buffer(walk, expression: arguments[0].value) {
+        if primitive == "word_of" && is_list_buffer(walk, expression: arguments[0].value) {
           return values[0]
         }
         result_sort := match expression.type_ {
@@ -2599,8 +2339,7 @@ fn eval_call(
         && values.len() == 1
         && sort_at(walk, term: values[0]) == IntegerSort {
         match expression.type_ {
-          Some(declared) => if sort_of(logic: mut walk.logic, type_: declared)
-            == IntegerSort {
+          Some(declared) => if sort_of(logic: mut walk.logic, type_: declared) == IntegerSort {
             return values[0]
           },
           None => (),
@@ -2614,14 +2353,7 @@ fn eval_call(
     && written_as_equal(walk, target)
     && values.len() == 2
     && sort_at(walk, term: values[0]) == sort_at(walk, term: values[1]) {
-    return made(
-      mut walk,
-      frame,
-      operator: smt_terms.Equal,
-      arguments: values,
-      expression,
-      node,
-    )
+    return made(mut walk, frame, operator: smt_terms.Equal, arguments: values, expression, node)
   }
   if plain
     && (Some(definition) == walk.logic.keys.list_len
@@ -2637,11 +2369,7 @@ fn eval_call(
           expression,
           node,
         )
-        claim := range_claim(
-          mut walk,
-          kind: IntegerKind { width: 64, signed: 0 },
-          value: length,
-        )
+        claim := range_claim(mut walk, kind: IntegerKind { width: 64, signed: 0 }, value: length)
         stamp := frame.stamp
         take_fact(mut walk, mut frame, origin: claim.0, stamp, term: claim.1)
         return length
@@ -2650,18 +2378,9 @@ fn eval_call(
     }
   }
   if Some(definition) == walk.logic.keys.panic {
-    oblige_constant(
-      mut walk,
-      frame,
-      kind: PanicUnreachable,
-      node,
-      holds_: false,
-      blocked: None,
-    )
+    oblige_constant(mut walk, frame, kind: PanicUnreachable, node, holds_: false, blocked: None)
   }
-  if plain
-    && Some(definition) == walk.logic.keys.list_push
-    && values.len() == 2 {
+  if plain && Some(definition) == walk.logic.keys.list_push && values.len() == 2 {
     match root_of_argument(arguments, place: 0) {
       Some(binder) => {
         unit := apply(
@@ -2687,9 +2406,7 @@ fn eval_call(
   indexed := match target {
     Static { written_as, .. } => match written_as {
       Some(method) => match entry_of(index: walk.logic.index, key: method) {
-        Some(ContractMethodEntry { implemented, name: method_name, .. }) => Some(
-          implemented,
-        )
+        Some(ContractMethodEntry { implemented, name: method_name, .. }) => Some(implemented)
           == walk.logic.keys.index_contract
           && method_name == "at",
         _ => false,
@@ -2719,14 +2436,7 @@ fn eval_call(
       ),
       _ => (),
     }
-    havoc_arguments(
-      mut walk,
-      mut frame,
-      target,
-      arguments,
-      node,
-      by_contract: false,
-    )
+    havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract: false)
     result := unread(mut walk, frame, expression, node, role: call_role)
     match expression.type_ {
       Some(declared) => take_type_facts(
@@ -2752,9 +2462,7 @@ fn eval_call(
     return unread(mut walk, frame, expression, node, role: call_role)
   }
   if signature.type_parameters.len() > 0
-    || signature.parameters.any(
-      parameter -> parameter.type_.form is tree.FunctionType { .. },
-    ) {
+    || signature.parameters.any(parameter -> parameter.type_.form is tree.FunctionType { .. }) {
     walk.ref_epoch += 1
   }
   layout := layout_of(placed)
@@ -2822,8 +2530,7 @@ fn eval_call(
             )
           }
         },
-        None => if !stated_whole
-          || refined_at_top(walk, type_: parameter.type_) {
+        None => if !stated_whole || refined_at_top(walk, type_: parameter.type_) {
           oblige_constant(
             mut walk,
             frame,
@@ -2890,34 +2597,13 @@ fn eval_call(
     match frame.own {
       Some(own) => if key_text(own.function.id, table: own_table) == name {
         if in_group(mut walk, key: name) {
-          state_group_self_decrease(
-            mut walk,
-            frame,
-            own,
-            signature,
-            layout,
-            callee,
-            node,
-          )
+          state_group_self_decrease(mut walk, frame, own, signature, layout, callee, node)
         } else {
           state_decrease(mut walk, frame, own, signature, layout, callee, node)
         }
       } else if frame.depth == 0
-        && leads_to(
-          mut walk,
-          from: name,
-          to: key_text(own.function.id, table: own_table),
-        ) {
-        state_group_decrease(
-          mut walk,
-          frame,
-          own,
-          placed,
-          signature,
-          layout,
-          callee,
-          node,
-        )
+        && leads_to(mut walk, from: name, to: key_text(own.function.id, table: own_table)) {
+        state_group_decrease(mut walk, frame, own, placed, signature, layout, callee, node)
       },
       None => (),
     }
@@ -2931,13 +2617,7 @@ fn eval_call(
   } else {
     call_role
   }
-  mut result := result_unknown(
-    mut walk,
-    frame,
-    expression,
-    node,
-    role: shown_role,
-  )
+  mut result := result_unknown(mut walk, frame, expression, node, role: shown_role)
   pure_callee := match placed.function.form {
     Extern { pure_: pure_extern, .. } => pure_extern,
     _ => by_contract,
@@ -2946,21 +2626,12 @@ fn eval_call(
     && pure_callee
     && signature.type_parameters.len() == 0
     && signature.parameters.all(
-      parameter -> parameter.mode != Mutable
-        && parameter.mode != tree.Capability,
+      parameter -> parameter.mode != Mutable && parameter.mode != tree.Capability,
     ) {
     result_sort := sort_at(walk, term: result)
-    match applied(
-      mut walk,
-      callee: name,
-      arguments: values,
-      result: result_sort,
-    ) {
+    match applied(mut walk, callee: name, arguments: values, result: result_sort) {
       Some(term) => {
-        mut walk.gaps.insert(
-          key: term,
-          value: f"the {shown_role}, known by its contract alone",
-        )
+        mut walk.gaps.insert(key: term, value: f"the {shown_role}, known by its contract alone")
         result = term
       },
       None => (),
@@ -2991,24 +2662,12 @@ fn eval_call(
       inside.before = callee.env
       inside.own = Some(placed)
       inside.emit = false
-      last := eval(
-        mut walk,
-        frame: mut inside,
-        expression: body,
-        start: layout.body,
-      )
+      last := eval(mut walk, frame: mut inside, expression: body, start: layout.body)
       mut value := last
       mut index := inside.returned.len().to_int() - 1
       while index >= 0 {
         (condition, returned) := inside.returned[index]
-        value = chosen(
-          mut walk,
-          frame,
-          condition,
-          then: returned,
-          otherwise: value,
-          node,
-        )
+        value = chosen(mut walk, frame, condition, then: returned, otherwise: value, node)
         index -= 1
       }
       if sort_at(walk, term: value) == sort_at(walk, term: result) {
@@ -3040,15 +2699,7 @@ fn eval_call(
     },
     None => (),
   }
-  havoc_arguments(
-    mut walk,
-    mut frame,
-    target,
-    arguments,
-    node,
-    by_contract,
-    known: changed_inside,
-  )
+  havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract, known: changed_inside)
   place = 0
   for parameter in signature.parameters {
     if parameter.mode == Mutable && place < layout.parameters.len() {
@@ -3060,12 +2711,8 @@ fn eval_call(
               match root_local(argument.value) {
                 Some(binder) => match frame.env.get(binder) {
                   Some(after) => if at < values.len().to_int()
-                    && sort_at(walk, term: after)
-                      == sort_at(walk, term: values[at]) {
-                    mut callee.env.insert(
-                      key: layout.parameters[place],
-                      value: after,
-                    )
+                    && sort_at(walk, term: after) == sort_at(walk, term: values[at]) {
+                    mut callee.env.insert(key: layout.parameters[place], value: after)
                   },
                   None => (),
                 },
@@ -3163,25 +2810,14 @@ fn ref_snapshot(
     None => result_unknown(mut walk, frame, expression, node, role: "snapshot"),
   }
   match value_type {
-    Some(found) => take_type_facts(
-      mut walk,
-      mut frame,
-      type_: found,
-      start: None,
-      value: result,
-    ),
+    Some(found) => take_type_facts(mut walk, mut frame, type_: found, start: None, value: result),
     None => (),
   }
   result
 }
 
 /// A pure callee with no body to read and no type parameter, applied to its arguments: one function of the logic for each callee and sorts, so two calls with equal arguments give equal results (SPEC.md 8.3). None when its sorts can't be declared.
-fn applied(
-  mut walk: Walk,
-  callee: String,
-  arguments: []Int,
-  result: Sort,
-) -> Int? {
+fn applied(mut walk: Walk, callee: String, arguments: []Int, result: Sort) -> Int? {
   sorts := [sort_at(walk, term: argument) for argument in arguments]
   function := f"{callee}({join(parts: [smt_terms.sort_text(sort).replace(old_: "|", new: "") for sort in sorts], separator: ",")})"
   if !smt_terms.is_symbol_text(function) {
@@ -3193,21 +2829,13 @@ fn applied(
     },
     None => match smt_terms.declare_function(
       terms: mut walk.logic.terms,
-      declaration: smt_terms.FunctionDeclaration {
-        name: function,
-        parameters: sorts,
-        result,
-      },
+      declaration: smt_terms.FunctionDeclaration { name: function, parameters: sorts, result },
     ) {
       Ok(_) => (),
       Err(_) => return None,
     },
   }
-  match apply(
-    terms: mut walk.logic.terms,
-    operator: smt_terms.Call { function },
-    arguments,
-  ) {
+  match apply(terms: mut walk.logic.terms, operator: smt_terms.Call { function }, arguments) {
     Ok(term) => term,
     Err(_) => None,
   }
@@ -3269,14 +2897,7 @@ fn havoc_arguments(
         None => false,
       }
       if !written
-        && !written_part(
-          mut walk,
-          mut frame,
-          place: argument.value,
-          value: None,
-          node,
-          role,
-        ) {
+        && !written_part(mut walk, mut frame, place: argument.value, value: None, node, role) {
         match root_local(argument.value) {
           Some(binder) => match frame.env.get(binder) {
             Some(current) => {
@@ -3319,10 +2940,7 @@ fn written_part(
     FieldAccess { record, field } => {
       whole := current_of(mut walk, frame, place: record) or { return false }
       datatype := datatype_at(walk, term: whole) or { return false }
-      declaration := datatype_named(
-        terms: walk.logic.terms,
-        name: datatype,
-      ) or { return false }
+      declaration := datatype_named(terms: walk.logic.terms, name: datatype) or { return false }
       if declaration.constructors.len() != 1 {
         return false
       }
@@ -3331,9 +2949,7 @@ fn written_part(
         return false
       }
       name := f"{field.id}"
-      declared := constructor.fields.find(part -> part.name == name) or {
-        return false
-      }
+      declared := constructor.fields.find(part -> part.name == name) or { return false }
       given := value or fresh(mut walk, frame, node, role, sort: declared.sort)
       if sort_at(walk, term: given) != declared.sort {
         return false
@@ -3357,20 +2973,10 @@ fn written_part(
       }
       rebuilt := apply(
         terms: mut walk.logic.terms,
-        operator: smt_terms.Construct {
-          datatype,
-          constructor: constructor.name,
-        },
+        operator: smt_terms.Construct { datatype, constructor: constructor.name },
         arguments: parts,
       ) except { return false }
-      written_part(
-        mut walk,
-        mut frame,
-        place: record,
-        value: rebuilt,
-        node,
-        role,
-      )
+      written_part(mut walk, mut frame, place: record, value: rebuilt, node, role)
     },
     _ => false,
   }
@@ -3385,19 +2991,14 @@ fn current_of(mut walk: Walk, frame: Frame, place: Expression) -> Int? {
       datatype := datatype_at(walk, term: whole)?
       declaration := datatype_named(terms: walk.logic.terms, name: datatype)?
       constructor := declaration.constructors.first()?
-      if declaration.constructors.len() != 1
-        || constructor.name != whole_constructor() {
+      if declaration.constructors.len() != 1 || constructor.name != whole_constructor() {
         return None
       }
       name := f"{field.id}"
       _ := constructor.fields.find(part -> part.name == name)?
       apply(
         terms: mut walk.logic.terms,
-        operator: smt_terms.FieldOf {
-          datatype,
-          constructor: constructor.name,
-          field: name,
-        },
+        operator: smt_terms.FieldOf { datatype, constructor: constructor.name, field: name },
         arguments: [whole],
       ) except None
     },
@@ -3420,8 +3021,7 @@ fn state_decrease(
   for clause in signature.contracts {
     match clause.form {
       Decreases { measures } => match measures.first() {
-        Some(measure) => if place < layout.contracts.len().to_int()
-          && measures.len() == 1 {
+        Some(measure) => if place < layout.contracts.len().to_int() && measures.len() == 1 {
           after := eval(
             mut walk,
             frame: mut reader,
@@ -3447,14 +3047,7 @@ fn state_decrease(
             arguments: [zero, start_value],
           ) except walk.no
           measured := both(mut walk, left: down, right: bounded)
-          oblige(
-            mut walk,
-            frame,
-            kind: Terminates,
-            node,
-            goal: measured,
-            blocked: None,
-          )
+          oblige(mut walk, frame, kind: Terminates, node, goal: measured, blocked: None)
           return
         } else {
           oblige_constant(
@@ -3499,18 +3092,8 @@ fn state_decrease(
       mut start_reader := Frame { ...frame, env: frame.before, emit: false }
       measure := CountedParameter { place: counted }
       goal := match (
-        integer_measure_value(
-          mut walk,
-          frame: mut call_reader,
-          layout,
-          measure,
-        ),
-        integer_measure_value(
-          mut walk,
-          frame: mut start_reader,
-          layout,
-          measure,
-        ),
+        integer_measure_value(mut walk, frame: mut call_reader, layout, measure),
+        integer_measure_value(mut walk, frame: mut start_reader, layout, measure),
       ) {
         (Some(after), Some(start_value)) => integer_decrease(
           mut walk,
@@ -3583,12 +3166,8 @@ fn settle_self_calls(mut walk: Walk) {
     while !found && place < width
       decreases width - place {
       if !taken.contains(place)
-        && left.all(
-          call -> place < call.steps.len() && !(call.steps[place] is Changed),
-        )
-        && left.any(
-          call -> place < call.steps.len() && call.steps[place] is Shrinks,
-        ) {
+        && left.all(call -> place < call.steps.len() && !(call.steps[place] is Changed))
+        && left.any(call -> place < call.steps.len() && call.steps[place] is Shrinks) {
         found = true
         mut taken.push(place)
         mut kept: []SelfCall = []
@@ -3623,15 +3202,13 @@ fn is_part_of(walk: Walk, part, whole: Int) -> Bool
     return false
   }
   match walk.items.get(part) {
-    Some(list) => return list == whole
-      || 0 <= list < part && is_part_of(walk, part: list, whole),
+    Some(list) => return list == whole || 0 <= list < part && is_part_of(walk, part: list, whole),
     None => (),
   }
   match walk.logic.terms.nodes[part].form {
     Apply { operator, arguments } => match operator {
       smt_terms.FieldOf { .. } => match arguments.first() {
-        Some(inner) => inner == whole
-          || inner < part && is_part_of(walk, part: inner, whole),
+        Some(inner) => inner == whole || inner < part && is_part_of(walk, part: inner, whole),
         None => false,
       },
       _ => false,
@@ -3788,15 +3365,10 @@ fn keys_of_definition(walk: Walk, key: Id) -> []Id {
   mut found: []Id = []
   match entry_of(index: walk.logic.index, key) {
     Some(lower_index.TypeEntry { definition, .. }) => match definition.form {
-      TypeDefinition { value, .. } => keys_named(
-        node: ExpressionNode(value),
-        mut found,
-      ),
+      TypeDefinition { value, .. } => keys_named(node: ExpressionNode(value), mut found),
       _ => (),
     },
-    Some(lower_index.MemberEntry { module, owner, .. }) => mut found.push(
-      owner.id,
-    ),
+    Some(lower_index.MemberEntry { module, owner, .. }) => mut found.push(owner.id),
     _ => (),
   }
   found
@@ -3899,14 +3471,8 @@ fn integer_measure_value(
   measure: IntegerMeasure,
 ) -> Int? {
   match measure {
-    WrittenMeasure { place, measure: written } => if place
-      < layout.contracts.len() {
-      eval(
-        mut walk,
-        mut frame,
-        expression: written,
-        start: layout.contracts[place],
-      )
+    WrittenMeasure { place, measure: written } => if place < layout.contracts.len() {
+      eval(mut walk, mut frame, expression: written, start: layout.contracts[place])
     } else {
       None
     },
@@ -3919,11 +3485,7 @@ fn integer_measure_value(
 }
 
 /// The values of the measured parameters at the indexes `places`, from a function's terms of its parameters. None when one is missing.
-fn measured_values(
-  values: Dict[Int, Int],
-  layout: Layout,
-  places: []usize,
-) -> ([]Int)? {
+fn measured_values(values: Dict[Int, Int], layout: Layout, places: []usize) -> ([]Int)? {
   mut found: []Int = []
   for place in places {
     if place >= layout.parameters.len() {
@@ -3947,9 +3509,7 @@ fn in_group(mut walk: Walk, key: String) -> Bool {
   match walk.places.get(key) {
     Some(placed) => {
       for callee in static_callees(placed, table: walk.logic.index.table) {
-        if !found
-          && callee != key
-          && leads_to(mut walk, from: callee, to: key) {
+        if !found && callee != key && leads_to(mut walk, from: callee, to: key) {
           found = true
         }
       }
@@ -3965,9 +3525,7 @@ fn static_calls(node: Node, mut found: [](String, []Argument), table: Modules) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Call { target, arguments } => match target {
-        Static { definition, .. } => mut found.push(
-          (key_text(definition, table), arguments),
-        ),
+        Static { definition, .. } => mut found.push((key_text(definition, table), arguments)),
         _ => (),
       },
       _ => (),
@@ -4006,8 +3564,7 @@ fn same_size_callees(mut walk: Walk, key: String) -> []String {
           None => (),
         }
         for (callee_key, arguments) in calls {
-          if !found.contains(callee_key)
-            && passes_unchanged(mut walk, callee_key, arguments, own) {
+          if !found.contains(callee_key) && passes_unchanged(mut walk, callee_key, arguments, own) {
             mut found.push(callee_key)
           }
         }
@@ -4021,12 +3578,7 @@ fn same_size_callees(mut walk: Walk, key: String) -> []String {
 }
 
 /// Whether a call gives each measured parameter of its callee a different one of `own`, the binders of the caller's measured parameters, and gives them all.
-fn passes_unchanged(
-  mut walk: Walk,
-  callee_key: String,
-  arguments: []Argument,
-  own: []Int,
-) -> Bool {
+fn passes_unchanged(mut walk: Walk, callee_key: String, arguments: []Argument, own: []Int) -> Bool {
   placed := walk.places.get(callee_key) or { return false }
   signature := signature_of(placed.function) or { return false }
   if measures_by_integer(mut walk, signature) {
@@ -4139,8 +3691,7 @@ fn state_group_decrease(
   own_layout := layout_of(own)
   placed_text := key_text(placed.function.id, table: walk.logic.index.table)
   own_text := key_text(own.function.id, table: walk.logic.index.table)
-  lower := group_rank(mut walk, key: placed_text)
-    < group_rank(mut walk, key: own_text)
+  lower := group_rank(mut walk, key: placed_text) < group_rank(mut walk, key: own_text)
   own_by_integer := measures_by_integer(mut walk, signature: own_signature)
   if own_by_integer || measures_by_integer(mut walk, signature) {
     own_integer := integer_measure(mut walk, signature: own_signature)
@@ -4254,12 +3805,7 @@ fn state_group_self_decrease(
           integer_measure_value(mut walk, frame: mut start, layout, measure),
         ) {
           (Some(after), Some(start_value)) => {
-            goal = integer_decrease(
-              mut walk,
-              after,
-              start: start_value,
-              lower: false,
-            )
+            goal = integer_decrease(mut walk, after, start: start_value, lower: false)
           },
           _ => (),
         }
@@ -4290,15 +3836,7 @@ fn state_group_self_decrease(
       holds_: true,
       blocked: None,
     ),
-    Unchanged => state_decrease(
-      mut walk,
-      frame,
-      own,
-      signature,
-      layout,
-      callee,
-      node,
-    ),
+    Unchanged => state_decrease(mut walk, frame, own, signature, layout, callee, node),
     NotSmaller => oblige_constant(
       mut walk,
       frame,
@@ -4311,12 +3849,7 @@ fn state_group_self_decrease(
 }
 
 /// The value of an expression that starts at `start` among its definition's nodes (-1 when it is no node), in a frame.
-fn eval(
-  mut walk: Walk,
-  mut frame: Frame,
-  expression: Expression,
-  start: usize?,
-) -> Int {
+fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?) -> Int {
   node := node_at(expression, start)
   match expression.form {
     Integer { value } => match value {
@@ -4349,10 +3882,7 @@ fn eval(
         )
       }
       if units.len() == 0 {
-        smt_terms.empty_sequence(
-          terms: mut walk.logic.terms,
-          element: IntegerSort,
-        ) except walk.no
+        smt_terms.empty_sequence(terms: mut walk.logic.terms, element: IntegerSort) except walk.no
       } else if units.len() == 1 {
         units[0]
       } else {
@@ -4416,10 +3946,7 @@ fn eval(
           return made(
             mut walk,
             frame,
-            operator: smt_terms.Construct {
-              datatype,
-              constructor: f"{key.id}",
-            },
+            operator: smt_terms.Construct { datatype, constructor: f"{key.id}" },
             arguments: [],
             expression,
             node,
@@ -4431,10 +3958,7 @@ fn eval(
         Some(lower_index.ConstantEntry { home }) => match home.top.form {
           tree.Constant { value: written, .. } => match written.form {
             Integer { value: literal } => match literal {
-              Small(number) => return integer(
-                terms: mut walk.logic.terms,
-                value: number,
-              ),
+              Small(number) => return integer(terms: mut walk.logic.terms, value: number),
               _ => (),
             },
             _ => (),
@@ -4448,9 +3972,7 @@ fn eval(
         node: 0,
         role: "constant",
       }
-      constant := unknown(terms: mut walk.logic.terms, standing, sort) except {
-        return walk.yes
-      }
+      constant := unknown(terms: mut walk.logic.terms, standing, sort) except { return walk.yes }
       if is_atom(index: walk.logic.index, key) {
         mut walk.atoms.insert(key: constant, value: key)
       }
@@ -4481,15 +4003,7 @@ fn eval(
       datatype := match sort {
         DatatypeSort { name } => name,
         SequenceSort { .. } => {
-          return list_made(
-            mut walk,
-            mut frame,
-            expression,
-            value,
-            start,
-            sort,
-            node,
-          )
+          return list_made(mut walk, mut frame, expression, value, start, sort, node)
         },
         _ => {
           _ := eval(mut walk, mut frame, expression: value, start)
@@ -4517,9 +4031,7 @@ fn eval(
           mut next := start
           mut found: []Int = []
           for field in fields {
-            mut found.push(
-              eval(mut walk, mut frame, expression: field.value, start: next),
-            )
+            mut found.push(eval(mut walk, mut frame, expression: field.value, start: next))
             next = past(next, count: size(ExpressionNode(field.value)))
           }
           found
@@ -4530,9 +4042,7 @@ fn eval(
           mut next := start
           mut found: []Int = []
           for element in elements {
-            mut found.push(
-              eval(mut walk, mut frame, expression: element, start: next),
-            )
+            mut found.push(eval(mut walk, mut frame, expression: element, start: next))
             next = past(next, count: size(ExpressionNode(element)))
           }
           found
@@ -4555,53 +4065,29 @@ fn eval(
       mut next := start
       mut parts: []Int = []
       for element in elements {
-        mut parts.push(
-          eval(mut walk, mut frame, expression: element, start: next),
-        )
+        mut parts.push(eval(mut walk, mut frame, expression: element, start: next))
         next = past(next, count: size(ExpressionNode(element)))
       }
       match expression.type_ {
-        Some(declared) => match sort_of(
-          logic: mut walk.logic,
-          type_: declared,
-        ) {
+        Some(declared) => match sort_of(logic: mut walk.logic, type_: declared) {
           DatatypeSort { name: datatype } => made(
             mut walk,
             frame,
-            operator: smt_terms.Construct {
-              datatype,
-              constructor: whole_constructor(),
-            },
+            operator: smt_terms.Construct { datatype, constructor: whole_constructor() },
             arguments: parts,
             expression,
             node,
           ),
-          _ => unread(
-            mut walk,
-            frame,
-            expression,
-            node,
-            role: "value: a tuple of no datatype",
-          ),
+          _ => unread(mut walk, frame, expression, node, role: "value: a tuple of no datatype"),
         },
-        None => unread(
-          mut walk,
-          frame,
-          expression,
-          node,
-          role: "value: a tuple of no type",
-        ),
+        None => unread(mut walk, frame, expression, node, role: "value: a tuple of no type"),
       }
     },
     FieldAccess { record, field } => {
       whole := eval(mut walk, mut frame, expression: record, start)
       match datatype_at(walk, term: whole) {
         Some(datatype) => {
-          read := if has_constructor(
-            walk,
-            datatype,
-            constructor: whole_constructor(),
-          ) {
+          read := if has_constructor(walk, datatype, constructor: whole_constructor()) {
             made(
               mut walk,
               frame,
@@ -4615,15 +4101,7 @@ fn eval(
               node,
             )
           } else {
-            shared_field(
-              mut walk,
-              frame,
-              datatype,
-              field: f"{field.id}",
-              whole,
-              expression,
-              node,
-            )
+            shared_field(mut walk, frame, datatype, field: f"{field.id}", whole, expression, node)
           }
           match expression.type_ {
             Some(declared) => take_type_facts(
@@ -4637,15 +4115,7 @@ fn eval(
           }
           read
         },
-        None => list_field(
-          mut walk,
-          mut frame,
-          record,
-          field,
-          whole,
-          expression,
-          node,
-        ),
+        None => list_field(mut walk, mut frame, record, field, whole, expression, node),
       }
     },
     TupleElement { tuple, index } => {
@@ -4706,10 +4176,7 @@ fn eval(
         )
       } else {
         match expression.type_ {
-          Some(declared) => match sort_of(
-            logic: mut walk.logic,
-            type_: declared,
-          ) {
+          Some(declared) => match sort_of(logic: mut walk.logic, type_: declared) {
             SequenceSort { element } => smt_terms.empty_sequence(
               terms: mut walk.logic.terms,
               element,
@@ -4759,12 +4226,7 @@ fn eval(
       frame.env = env
       denied := negation(mut walk, term: tested)
       frame.guard = both(mut walk, left: outer, right: denied)
-      second := eval(
-        mut walk,
-        mut frame,
-        expression: otherwise,
-        start: else_start,
-      )
+      second := eval(mut walk, mut frame, expression: otherwise, start: else_start)
       frame.env = joined(
         mut walk,
         frame,
@@ -4782,26 +4244,13 @@ fn eval(
       }
       (then_value, else_value) := at_one_sort(mut walk, first, second)
       if sort_at(walk, term: then_value) == sort_at(walk, term: else_value) {
-        chosen(
-          mut walk,
-          frame,
-          condition: tested,
-          then: then_value,
-          otherwise: else_value,
-          node,
-        )
+        chosen(mut walk, frame, condition: tested, then: then_value, otherwise: else_value, node)
       } else if then_guard == walk.no {
         second
       } else if frame.guard == walk.no || else_whole == walk.no {
         first
       } else {
-        unread(
-          mut walk,
-          frame,
-          expression,
-          node,
-          role: "value: branches of different sorts",
-        )
+        unread(mut walk, frame, expression, node, role: "value: branches of different sorts")
       }
     },
     Match { subject, name, arms } => {
@@ -4824,35 +4273,19 @@ fn eval(
       for arm in arms {
         frame.env = env
         frame.guard = open
-        mut matched := matches(
-          mut walk,
-          mut frame,
-          pattern: arm.pattern,
-          start: next,
-          value,
-        )
+        mut matched := matches(mut walk, mut frame, pattern: arm.pattern, start: next, value)
         mut body_start := past(next, count: size(PatternNode(arm.pattern)))
         match arm.condition {
           Some(condition) => {
             frame.guard = both(mut walk, left: open, right: matched)
-            held := eval(
-              mut walk,
-              mut frame,
-              expression: condition,
-              start: body_start,
-            )
+            held := eval(mut walk, mut frame, expression: condition, start: body_start)
             matched = both(mut walk, left: matched, right: held)
-            body_start = past(
-              body_start,
-              count: size(ExpressionNode(condition)),
-            )
+            body_start = past(body_start, count: size(ExpressionNode(condition)))
           },
           None => (),
         }
         frame.guard = both(mut walk, left: open, right: matched)
-        mut results.push(
-          eval(mut walk, mut frame, expression: arm.body, start: body_start),
-        )
+        mut results.push(eval(mut walk, mut frame, expression: arm.body, start: body_start))
         mut conditions.push(matched)
         mut ends.push(frame.guard)
         mut envs.push(frame.env)
@@ -4873,8 +4306,7 @@ fn eval(
         if result < 0 {
           result = results[index]
           merged = envs[index]
-        } else if sort_at(walk, term: arm_value)
-          == sort_at(walk, term: later_value) {
+        } else if sort_at(walk, term: arm_value) == sort_at(walk, term: later_value) {
           result = chosen(
             mut walk,
             frame,
@@ -4918,13 +4350,7 @@ fn eval(
         guard
       }
       if result < 0 {
-        unread(
-          mut walk,
-          frame,
-          expression,
-          node,
-          role: "value: a match whose arms give no value",
-        )
+        unread(mut walk, frame, expression, node, role: "value: a match whose arms give no value")
       } else {
         result
       }
@@ -4986,27 +4412,14 @@ fn eval(
         expression: right,
         start: past(start, count: size(ExpressionNode(left))),
       )
-      made(
-        mut walk,
-        frame,
-        operator: smt_terms.Iff,
-        arguments: [first, second],
-        expression,
-        node,
-      )
+      made(mut walk, frame, operator: smt_terms.Iff, arguments: [first, second], expression, node)
     },
     Not { value } => {
       inner := eval(mut walk, mut frame, expression: value, start)
       if sort_at(walk, term: inner) == BooleanSort {
         negation(mut walk, term: inner)
       } else {
-        unread(
-          mut walk,
-          frame,
-          expression,
-          node,
-          role: "value: negation of no Boolean",
-        )
+        unread(mut walk, frame, expression, node, role: "value: negation of no Boolean")
       }
     },
     Is { subject, pattern } => {
@@ -5033,25 +4446,12 @@ fn list_field_set(
   before, after, value: Int,
   node: usize?,
 ) {
-  set := list_field(
-    mut walk,
-    mut frame,
-    record,
-    field,
-    whole: after,
-    expression: assigned,
-    node,
-  )
+  set := list_field(mut walk, mut frame, record, field, whole: after, expression: assigned, node)
   if machine_integer_of(walk, expression: assigned) is Some(_) {
     take_list_equal(mut walk, mut frame, left: set, right: value)
     buffer_after := list_buffer(mut walk, mut frame, record, whole: after)
     buffer_before := list_buffer(mut walk, mut frame, record, whole: before)
-    take_list_equal(
-      mut walk,
-      mut frame,
-      left: buffer_after,
-      right: buffer_before,
-    )
+    take_list_equal(mut walk, mut frame, left: buffer_after, right: buffer_before)
   } else {
     take_list_equal(mut walk, mut frame, left: set, right: value)
     length_after := apply(
@@ -5064,32 +4464,19 @@ fn list_field_set(
       operator: smt_terms.SequenceLength,
       arguments: [before],
     ) except walk.yes
-    take_list_equal(
-      mut walk,
-      mut frame,
-      left: length_after,
-      right: length_before,
-    )
+    take_list_equal(mut walk, mut frame, left: length_after, right: length_before)
   }
 }
 
 /// The buffer of a list (`list_field`), of the integer sort.
-fn list_buffer(
-  mut walk: Walk,
-  mut frame: Frame,
-  record: Expression,
-  whole: Int,
-) -> Int {
+fn list_buffer(mut walk: Walk, mut frame: Frame, record: Expression, whole: Int) -> Int {
   buffer := applied(
     mut walk,
     callee: "core.collections.List.buffer",
     arguments: [whole],
     result: IntegerSort,
   ) or { return walk.yes }
-  mut walk.gaps.insert(
-    key: buffer,
-    value: "the buffer of a list, known by the list's type alone",
-  )
+  mut walk.gaps.insert(key: buffer, value: "the buffer of a list, known by the list's type alone")
   model := list_model(mut walk, list: whole, buffer)
   code := frame.code
   take_fact(
@@ -5249,7 +4636,7 @@ fn list_field(
   list_buffer(mut walk, mut frame, record, whole)
 }
 
-/// A field of a value the logic gives no fields: an unknown, the same one at each read of one unknown value, with the facts of the field's type without its refinements (PROVER_GAPS.md 30).
+/// A field of a value the logic gives no fields: an unknown, the same one at each read of one unknown value, with the facts of the field's type without its refinements.
 fn field_of_unread(
   mut walk: Walk,
   mut frame: Frame,
@@ -5328,42 +4715,23 @@ fn shared_field(
     || !declaration.constructors.all(
       constructor -> constructor.fields.any(declared -> declared.name == field),
     ) {
-    return unread(
-      mut walk,
-      frame,
-      expression,
-      node,
-      role: "field: a field some member lacks",
-    )
+    return unread(mut walk, frame, expression, node, role: "field: a field some member lacks")
   }
   mut value := -1
   for constructor in declaration.constructors {
     read := apply(
       terms: mut walk.logic.terms,
-      operator: smt_terms.FieldOf {
-        datatype,
-        constructor: constructor.name,
-        field,
-      },
+      operator: smt_terms.FieldOf { datatype, constructor: constructor.name, field },
       arguments: [whole],
     ) except {
-      return unread(
-        mut walk,
-        frame,
-        expression,
-        node,
-        role: "field: a field some member lacks",
-      )
+      return unread(mut walk, frame, expression, node, role: "field: a field some member lacks")
     }
     if value < 0 {
       value = read
     } else {
       is_made := apply(
         terms: mut walk.logic.terms,
-        operator: smt_terms.IsConstructor {
-          datatype,
-          constructor: constructor.name,
-        },
+        operator: smt_terms.IsConstructor { datatype, constructor: constructor.name },
         arguments: [whole],
       ) except {
         return unread(
@@ -5374,14 +4742,7 @@ fn shared_field(
           role: "field: a member test the logic refuses",
         )
       }
-      value = chosen(
-        mut walk,
-        frame,
-        condition: is_made,
-        then: read,
-        otherwise: value,
-        node,
-      )
+      value = chosen(mut walk, frame, condition: is_made, then: read, otherwise: value, node)
     }
   }
   value
@@ -5427,13 +4788,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
               node,
             )
           }
-          take_type_facts(
-            mut walk,
-            mut frame,
-            type_: declared,
-            start: None,
-            value: term,
-          )
+          take_type_facts(mut walk, mut frame, type_: declared, start: None, value: term)
         },
         None => (),
       }
@@ -5446,10 +4801,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
         start: past(start, count: size(ExpressionNode(place))),
       )
       match place.form {
-        Local { binder } => mut frame.env.insert(
-          key: binder.to_int(),
-          value: term,
-        ),
+        Local { binder } => mut frame.env.insert(key: binder.to_int(), value: term),
         _ => match root_local(place) {
           Some(binder) => match frame.env.get(binder) {
             Some(current) => {
@@ -5529,13 +4881,9 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
         expression: iterable,
         start: past(start, count: size(PatternNode(pattern))),
       )
-      after_head := past(
-        start,
-        count: size(PatternNode(pattern)) + size(ExpressionNode(iterable)),
-      )
+      after_head := past(start, count: size(PatternNode(pattern)) + size(ExpressionNode(iterable)))
       element := match iterable.type_ {
-        Some(declared) => if head_key(unrefined(declared))
-          == walk.logic.keys.list {
+        Some(declared) => if head_key(unrefined(declared)) == walk.logic.keys.list {
           type_arguments(unrefined(declared)).first()
         } else {
           None
@@ -5580,16 +4928,8 @@ fn run_loop(
   }
   first_invariant := invariant_start
   for stated_invariant in invariants {
-    if !is_skipped(
-      walk,
-      node: node_at(expression: stated_invariant, start: invariant_start),
-    ) {
-      goal := eval(
-        mut walk,
-        mut frame,
-        expression: stated_invariant,
-        start: invariant_start,
-      )
+    if !is_skipped(walk, node: node_at(expression: stated_invariant, start: invariant_start)) {
+      goal := eval(mut walk, mut frame, expression: stated_invariant, start: invariant_start)
       oblige(
         mut walk,
         frame,
@@ -5599,10 +4939,7 @@ fn run_loop(
         blocked: None,
       )
     }
-    invariant_start = past(
-      invariant_start,
-      count: size(ExpressionNode(stated_invariant)),
-    )
+    invariant_start = past(invariant_start, count: size(ExpressionNode(stated_invariant)))
   }
   mut measure_start := invariant_start
   mut body_start := measure_start
@@ -5618,13 +4955,7 @@ fn run_loop(
     match frame.env.get(binder) {
       Some(current) => {
         sort := sort_at(walk, term: current)
-        any_pass := fresh(
-          mut walk,
-          frame,
-          node,
-          role: f"in pass {binder}",
-          sort,
-        )
+        any_pass := fresh(mut walk, frame, node, role: f"in pass {binder}", sort)
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: any_pass, of: place),
           None => (),
@@ -5668,15 +4999,9 @@ fn run_loop(
   }
   mut at := first_invariant
   for stated_invariant in invariants {
-    if !is_skipped(
-      walk,
-      node: node_at(expression: stated_invariant, start: at),
-    ) {
+    if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
       held := eval(mut walk, mut frame, expression: stated_invariant, start: at)
-      origin := origin_at(
-        frame,
-        node: node_at(expression: stated_invariant, start: at),
-      )
+      origin := origin_at(frame, node: node_at(expression: stated_invariant, start: at))
       code := frame.code
       take_fact(mut walk, mut frame, origin, stamp: code, term: held)
     }
@@ -5685,28 +5010,18 @@ fn run_loop(
   outer := frame.guard
   loop_env := frame.env
   tested := match condition {
-    Some(condition_) => eval(
-      mut walk,
-      mut frame,
-      expression: condition_,
-      start: head,
-    ),
+    Some(condition_) => eval(mut walk, mut frame, expression: condition_, start: head),
     None => fresh(mut walk, frame, node, role: "more items", sort: BooleanSort),
   }
   frame.guard = both(mut walk, left: outer, right: tested)
   before := match measures.first() {
-    Some(measure) => Some(
-      eval(mut walk, mut frame, expression: measure, start: measure_start),
-    ),
+    Some(measure) => Some(eval(mut walk, mut frame, expression: measure, start: measure_start)),
     None => None,
   }
   _ := eval(mut walk, mut frame, expression: body, start: body_start)
   at = first_invariant
   for stated_invariant in invariants {
-    if !is_skipped(
-      walk,
-      node: node_at(expression: stated_invariant, start: at),
-    ) {
+    if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
       goal := eval(mut walk, mut frame, expression: stated_invariant, start: at)
       oblige(
         mut walk,
@@ -5723,12 +5038,7 @@ fn run_loop(
     Some(looped) => match before {
       Some(start_value) => match measures.first() {
         Some(measure) => {
-          after := eval(
-            mut walk,
-            mut frame,
-            expression: measure,
-            start: measure_start,
-          )
+          after := eval(mut walk, mut frame, expression: measure, start: measure_start)
           zero := integer(terms: mut walk.logic.terms, value: 0)
           down := apply(
             terms: mut walk.logic.terms,
@@ -5758,19 +5068,11 @@ fn run_loop(
       },
       None => {
         mut reader := Frame { ...frame, emit: false }
-        again := eval(
-          mut walk,
-          frame: mut reader,
-          expression: looped,
-          start: head,
-        )
+        again := eval(mut walk, frame: mut reader, expression: looped, start: head)
         inferred := if continues(ExpressionNode(body)) {
           None
         } else {
-          match (
-            measure_of(mut walk, condition: tested),
-            measure_of(mut walk, condition: again),
-          ) {
+          match (measure_of(mut walk, condition: tested), measure_of(mut walk, condition: again)) {
             (Some(start_value), Some(after)) => Some((start_value, after)),
             _ => None,
           }
@@ -5793,14 +5095,7 @@ fn run_loop(
               key: walk.stated.len().to_int(),
               value: "the measure tried (from the loop's condition) does not go down: write a `decreases`",
             )
-            oblige(
-              mut walk,
-              frame,
-              kind: Terminates,
-              node,
-              goal: measured,
-              blocked: None,
-            )
+            oblige(mut walk, frame, kind: Terminates, node, goal: measured, blocked: None)
           },
           None => oblige_constant(
             mut walk,
@@ -5821,13 +5116,7 @@ fn run_loop(
     match frame.env.get(binder) {
       Some(current) => {
         sort := sort_at(walk, term: current)
-        after := fresh(
-          mut walk,
-          frame,
-          node,
-          role: f"after the loop {binder}",
-          sort,
-        )
+        after := fresh(mut walk, frame, node, role: f"after the loop {binder}", sort)
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: after, of: place),
           None => (),
@@ -5838,13 +5127,7 @@ fn run_loop(
     }
   }
   if returns(ExpressionNode(body)) {
-    left := fresh(
-      mut walk,
-      frame,
-      node,
-      role: "left the loop",
-      sort: BooleanSort,
-    )
+    left := fresh(mut walk, frame, node, role: "left the loop", sort: BooleanSort)
     frame.guard = both(mut walk, left: outer, right: left)
   }
   if breaks(ExpressionNode(body)) {
@@ -5852,15 +5135,9 @@ fn run_loop(
   }
   at = first_invariant
   for stated_invariant in invariants {
-    if !is_skipped(
-      walk,
-      node: node_at(expression: stated_invariant, start: at),
-    ) {
+    if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
       held := eval(mut walk, mut frame, expression: stated_invariant, start: at)
-      origin := origin_at(
-        frame,
-        node: node_at(expression: stated_invariant, start: at),
-      )
+      origin := origin_at(frame, node: node_at(expression: stated_invariant, start: at))
       code := frame.code
       take_fact(mut walk, mut frame, origin, stamp: code, term: held)
     }
@@ -5879,12 +5156,7 @@ fn run_loop(
 }
 
 /// What a loop's item is known to be from what the loop goes through (an instance the encoder makes, SPEC.md 8.2): an item of a list is the list's value at some place in range; an item of a range of integers lies in the range.
-fn take_item_facts(
-  mut walk: Walk,
-  mut frame: Frame,
-  iterated, item: Int,
-  node: usize?,
-) {
+fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: usize?) {
   if iterated < 0 {
     return
   }
@@ -5892,13 +5164,7 @@ fn take_item_facts(
   code := frame.code
   match sort_at(walk, term: iterated) {
     SequenceSort { element } => if element == sort_at(walk, term: item) {
-      place := fresh(
-        mut walk,
-        frame,
-        node,
-        role: "item place",
-        sort: IntegerSort,
-      )
+      place := fresh(mut walk, frame, node, role: "item place", sort: IntegerSort)
       zero := integer(terms: mut walk.logic.terms, value: 0)
       length := apply(
         terms: mut walk.logic.terms,
@@ -5936,10 +5202,7 @@ fn take_item_facts(
         || !(inclusive || datatype.starts_with(walk.logic.range_name)) {
         return
       }
-      declaration := datatype_named(
-        terms: walk.logic.terms,
-        name: datatype,
-      ) or return
+      declaration := datatype_named(terms: walk.logic.terms, name: datatype) or return
       whole := declaration.constructors.first() or return
       if whole.fields.len() != 2 {
         return
@@ -5999,8 +5262,7 @@ fn measure_of(mut walk: Walk, condition: Int) -> Int? {
         }
         return None
       }
-      if arguments.len() != 2
-        || sort_at(walk, term: arguments[0]) != IntegerSort {
+      if arguments.len() != 2 || sort_at(walk, term: arguments[0]) != IntegerSort {
         return None
       }
       if operator == smt_terms.Less {
@@ -6115,8 +5377,7 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
   mut place := 0
   for clause in signature.contracts {
     match clause.form {
-      Ensures { condition } => if place < layout.contracts.len().to_int()
-        && !clause.assumed_ {
+      Ensures { condition } => if place < layout.contracts.len().to_int() && !clause.assumed_ {
         mut reader := Frame { ...frame, emit: false }
         goal := eval(
           mut walk,
@@ -6124,14 +5385,7 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
           expression: condition,
           start: layout.contracts[place],
         )
-        oblige(
-          mut walk,
-          frame,
-          kind: EnsuresAtReturn,
-          node,
-          goal,
-          blocked: None,
-        )
+        oblige(mut walk, frame, kind: EnsuresAtReturn, node, goal, blocked: None)
       },
       _ => (),
     }
@@ -6196,10 +5450,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   mut place := 0
   for parameter in signature.parameters {
     if place < layout.parameters.len().to_int() {
-      sort := sort_of(
-        logic: mut walk.logic,
-        type_: own_type(placed, type_: parameter.type_),
-      )
+      sort := sort_of(logic: mut walk.logic, type_: own_type(placed, type_: parameter.type_))
       value := fresh(
         mut walk,
         frame,
@@ -6247,8 +5498,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
               value,
             )
           }
-          if frame.facts.len() > count
-            && parameter.type_.form is (Refinement { .. }) {
+          if frame.facts.len() > count && parameter.type_.form is (Refinement { .. }) {
             constrained = true
           }
         },
@@ -6273,9 +5523,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
         take_fact(
           mut walk,
           mut frame,
-          origin: OwnCode {
-            node: node_at(expression: condition, start: layout.contracts[place]),
-          },
+          origin: OwnCode { node: node_at(expression: condition, start: layout.contracts[place]) },
           stamp: code,
           term: required,
         )
@@ -6354,10 +5602,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   for stated in walk.stated {
     if index >= first {
       mut restamped.push(
-        Stated {
-          ...stated,
-          obligation: Obligation { ...stated.obligation, stamp },
-        },
+        Stated { ...stated, obligation: Obligation { ...stated.obligation, stamp } },
       )
     } else {
       mut restamped.push(stated)
@@ -6379,23 +5624,17 @@ pub fn provable(walk: Walk, package: Package) -> []Placed {
   for item in package.modules {
     for top in item.module.definitions {
       match top.form {
-        Function { .. } => match walk.places.get(
-          key_text(top.id, table: walk.logic.index.table),
-        ) {
+        Function { .. } => match walk.places.get(key_text(top.id, table: walk.logic.index.table)) {
           Some(placed) => mut found.push(placed),
           None => (),
         },
-        Law { .. } => match walk.places.get(
-          key_text(top.id, table: walk.logic.index.table),
-        ) {
+        Law { .. } => match walk.places.get(key_text(top.id, table: walk.logic.index.table)) {
           Some(placed) => mut found.push(placed),
           None => (),
         },
         Impl { methods, .. } => {
           for method in methods {
-            match walk.places.get(
-              key_text(method.id, table: walk.logic.index.table),
-            ) {
+            match walk.places.get(key_text(method.id, table: walk.logic.index.table)) {
               Some(placed) => mut found.push(placed),
               None => (),
             }
@@ -6418,10 +5657,7 @@ pub fn doubt_of(walk: Walk, obligation: Obligation) -> String? {
   mut roles: []String = []
   for entry in walk.gaps.items() {
     (term, role) := entry
-    if term >= 0
-      && term < marks.len().to_int()
-      && marks[term]
-      && !roles.contains(role) {
+    if term >= 0 && term < marks.len().to_int() && marks[term] && !roles.contains(role) {
       mut roles.push(role)
     }
   }
@@ -6452,16 +5688,11 @@ fn refined_at_top(walk: Walk, type_: Expression) -> Bool {
 /// Whether `type_claims` states every refinement at the top of a type written at `start`: an obligation for each condition a value given the type is checked against.
 fn states_refinements(walk: Walk, type_: Expression, start: usize?) -> Bool {
   match type_.form {
-    Refinement { base, .. } => start is Some
-      && states_refinements(walk, type_: base, start),
+    Refinement { base, .. } => start is Some && states_refinements(walk, type_: base, start),
     Global { key } => match type_definition_of(index: walk.logic.index, key) {
       Some(definition) => match definition.form {
         TypeDefinition { value: value_, .. } => match value_.form {
-          Refinement { base, .. } => states_refinements(
-            walk,
-            type_: base,
-            start: 0,
-          ),
+          Refinement { base, .. } => states_refinements(walk, type_: base, start: 0),
           _ => true,
         },
         _ => true,
@@ -6492,9 +5723,7 @@ fn checks_on_entry(walk: Walk, key: String) -> Bool {
   placed := walk.places.get(key) or { return true }
   signature := signature_of(placed.function) or { return true }
   signature.contracts.any(clause -> clause.form is Requires)
-    || signature.parameters.any(
-      parameter -> refined_at_top(walk, type_: parameter.type_),
-    )
+    || signature.parameters.any(parameter -> refined_at_top(walk, type_: parameter.type_))
 }
 
 /// `value.as_index()` of a value of an `Integer` type parameter: a term of its own, with the fact `core.Integer.as_index_keeps` states, that it is the value's `to_int` when that is between 0 and the largest signed word, and in `usize`'s range.
@@ -6502,12 +5731,7 @@ fn index_by_law(mut walk: Walk, mut frame: Frame, value: Int) -> Int? {
   whole := if sort_at(walk, term: value) == IntegerSort {
     value
   } else {
-    applied(
-      mut walk,
-      callee: "core.Integer.to_int",
-      arguments: [value],
-      result: IntegerSort,
-    )?
+    applied(mut walk, callee: "core.Integer.to_int", arguments: [value], result: IntegerSort)?
   }
   index := applied(
     mut walk,
@@ -6558,14 +5782,9 @@ fn index_by_law(mut walk: Walk, mut frame: Frame, value: Int) -> Int? {
 /// Whether a call's target is `to_int` of core's `Integer`, through a bound: in the logic an integer of any type is its value (SPEC.md 8.3), so the call is its argument; for a value of a type parameter it is one function of the logic, the same for equal arguments.
 fn is_integer_method(walk: Walk, target: Target, name: String) -> Bool {
   match target {
-    tree.Bound { method, .. } => match entry_of(
-      index: walk.logic.index,
-      key: method,
-    ) {
-      Some(ContractMethodEntry { implemented, name: method_name, .. }) => method_name
-        == name
-        && key_module(index: walk.logic.index, key: implemented).package
-          == "core"
+    tree.Bound { method, .. } => match entry_of(index: walk.logic.index, key: method) {
+      Some(ContractMethodEntry { implemented, name: method_name, .. }) => method_name == name
+        && key_module(index: walk.logic.index, key: implemented).package == "core"
         && name_of(index: walk.logic.index, key: implemented) == "Integer",
       _ => false,
     },
@@ -6590,8 +5809,7 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
         mut alone := Frame { ...typed, emit: false }
         mut at := 0
         for parameter in signature.parameters {
-          if parameter.mode == Mutable
-            && at < layout.parameters.len().to_int() {
+          if parameter.mode == Mutable && at < layout.parameters.len().to_int() {
             declared := own_type(placed: own, type_: parameter.type_)
             sort := sort_of(logic: mut walk.logic, type_: declared)
             after := fresh(
@@ -6601,13 +5819,7 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
               role: "any value afterwards",
               sort,
             )
-            take_type_facts(
-              mut walk,
-              frame: mut alone,
-              type_: declared,
-              start: None,
-              value: after,
-            )
+            take_type_facts(mut walk, frame: mut alone, type_: declared, start: None, value: after)
             mut alone.env.insert(key: layout.parameters[at], value: after)
           }
           at += 1
@@ -6623,13 +5835,7 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
               role: "any result",
               sort,
             )
-            take_type_facts(
-              mut walk,
-              frame: mut alone,
-              type_: declared,
-              start: None,
-              value: result,
-            )
+            take_type_facts(mut walk, frame: mut alone, type_: declared, start: None, value: result)
             alone.subject = result
           },
           None => (),

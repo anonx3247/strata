@@ -85,10 +85,7 @@ pub fn module_hashes_from(
 /// The two hashes a definition's entry stores.
 pub fn entry_hashes(own: Own, definition: Definition) -> EntryHashes {
   interface := interface_hash(own, definition)
-  EntryHashes {
-    interface_hash: interface,
-    code_hash: code_hash_after(own, definition, interface),
-  }
+  EntryHashes { interface_hash: interface, code_hash: code_hash_after(own, definition, interface) }
 }
 
 /// The hash of what other code relies on: `public`, the variant's tag and
@@ -214,12 +211,7 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
   mut hashes: []Hash = []
   for package in packages {
     for placed in package.modules {
-      own := Own {
-        path: placed.path,
-        module_id: placed.module_id,
-        table,
-        names,
-      }
+      own := Own { path: placed.path, module_id: placed.module_id, table, names }
       for definition in placed.module.definitions {
         mut hashes.push(entry_hashes(own, definition).code_hash)
       }
@@ -254,12 +246,7 @@ pub fn key_names(packages: []Package) -> Dict[Id, []String] {
   }
   for package in packages {
     for placed in package.modules {
-      own := Own {
-        path: placed.path,
-        module_id: placed.module_id,
-        table,
-        names,
-      }
+      own := Own { path: placed.path, module_id: placed.module_id, table, names }
       for definition in placed.module.definitions {
         if !names.contains(definition.id) {
           label := hash_text(unnamed_label(own, definition))
@@ -320,9 +307,7 @@ fn pending_names(packages: []Package) -> [](Id, []String) {
         for index in 0..package.modules.len() {
           module_id := package.modules[index].module_id
           for (name, id) in entry.own_names[index] {
-            mut found.push(
-              (Id { module_id, id: u32(id) except 0 }, name.split("/")),
-            )
+            mut found.push((Id { module_id, id: u32(id) except 0 }, name.split("/")))
           }
         }
       },
@@ -372,21 +357,16 @@ law same_definition_same_hashes(own: Own, a, b: Definition)
 
 /// The interface hash is the hash of the interface's words.
 law interface_hash_is_of_its_words(own: Own, definition: Definition)
-  holds interface_hash(own, definition)
-    == hash_words(interface_words(own, definition))
+  holds interface_hash(own, definition) == hash_words(interface_words(own, definition))
 
 /// The code hash is the hash of the interface hash's words, then the body's.
 law code_hash_is_of_its_words(own: Own, definition: Definition)
   holds code_hash(own, definition)
-    == hash_words(
-      hash_as_words(interface_hash(own, definition))
-        + body_words(own, definition),
-    )
+    == hash_words(hash_as_words(interface_hash(own, definition)) + body_words(own, definition))
 
 /// The words leave nothing of a definition out: two definitions of one
 /// module with the same interface words and body words are the same.
 law words_tell_definitions_apart(own: Own, a, b: Definition)
-  requires interface_words(own, definition: a)
-    == interface_words(own, definition: b)
+  requires interface_words(own, definition: a) == interface_words(own, definition: b)
     && body_words(own, definition: a) == body_words(own, definition: b)
   holds a == b

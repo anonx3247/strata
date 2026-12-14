@@ -15,11 +15,7 @@ pub fn with_made_types(index: Index) -> Index {
   mut pending: []Expression = []
   for module in index.modules.values() {
     for definition in module.definitions {
-      applications_in(
-        index,
-        node: DefinitionNode(definition),
-        found: mut pending,
-      )
+      applications_in(index, node: DefinitionNode(definition), found: mut pending)
     }
   }
   mut made := index
@@ -46,20 +42,12 @@ pub fn with_made_types(index: Index) -> Index {
         match type_ {
           MadeRecord(fields) => {
             for field in fields {
-              applications_in(
-                index: made,
-                node: ExpressionNode(field.type_),
-                found: mut pending,
-              )
+              applications_in(index: made, node: ExpressionNode(field.type_), found: mut pending)
             }
           },
           MadeSum(members) => {
             for member in members {
-              applications_in(
-                index: made,
-                node: ExpressionNode(member),
-                found: mut pending,
-              )
+              applications_in(index: made, node: ExpressionNode(member), found: mut pending)
             }
           },
         }
@@ -90,11 +78,7 @@ fn applications_in(index: Index, node: Node, mut found: []Expression) {
         mut found.push(expression)
       }
       match expression.type_ {
-        Some(declared) => applications_in(
-          index,
-          node: ExpressionNode(declared),
-          mut found,
-        ),
+        Some(declared) => applications_in(index, node: ExpressionNode(declared), mut found),
         None => (),
       }
     },
@@ -110,9 +94,7 @@ fn is_made_application(index: Index, expression: Expression) -> Bool {
   match expression.form {
     Global { key } => match entry_of(index, key) {
       Some(TypeEntry { definition, .. }) => match definition.form {
-        TypeDefinition { value, type_parameters, .. } => is_type_function_value(
-          value,
-        )
+        TypeDefinition { value, type_parameters, .. } => is_type_function_value(value)
           && type_parameters.len() > 0,
         _ => false,
       },

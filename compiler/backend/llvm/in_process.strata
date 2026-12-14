@@ -40,15 +40,9 @@ extern c "LLVMCreateMemoryBufferWithContentsOfFile" fn memory_buffer_of_file(
   mut buffer, message: Ptr,
 ) -> s32
 
-extern c "LLVMParseIRInContext" fn parse_ir(
-  context, buffer: Ptr,
-  mut module, message: Ptr,
-) -> s32
+extern c "LLVMParseIRInContext" fn parse_ir(context, buffer: Ptr, mut module, message: Ptr) -> s32
 
-extern c "LLVMParseBitcodeInContext2" fn parse_bitcode(
-  context, buffer: Ptr,
-  mut module: Ptr,
-) -> s32
+extern c "LLVMParseBitcodeInContext2" fn parse_bitcode(context, buffer: Ptr, mut module: Ptr) -> s32
 
 extern c "LLVMDisposeMemoryBuffer" fn dispose_memory_buffer(_buffer: Ptr)
 
@@ -58,15 +52,9 @@ extern c "LLVMDisposeModule" fn dispose_module_pointer(_module: Ptr)
 
 extern c "LLVMCreatePassBuilderOptions" fn create_pass_builder_options() -> Ptr
 
-extern c "LLVMDisposePassBuilderOptions" fn dispose_pass_builder_options(
-  _options: Ptr,
-)
+extern c "LLVMDisposePassBuilderOptions" fn dispose_pass_builder_options(_options: Ptr)
 
-extern c "LLVMRunPasses" fn run_passes(
-  module: Ptr,
-  passes: CString,
-  machine, options: Ptr,
-) -> Ptr
+extern c "LLVMRunPasses" fn run_passes(module: Ptr, passes: CString, machine, options: Ptr) -> Ptr
 
 extern c "LLVMGetErrorMessage" fn error_message(_error: Ptr) -> Ptr
 
@@ -97,9 +85,7 @@ extern c "LLVMSetTargetMachineGlobalISel" fn set_global_instruction_selection(
 
 extern c "LLVMDisposeTargetMachine" fn dispose_target_machine(_machine: Ptr)
 
-extern c "LLVMCreateTargetDataLayout" fn create_data_layout(
-  _machine: Ptr,
-) -> Ptr
+extern c "LLVMCreateTargetDataLayout" fn create_data_layout(_machine: Ptr) -> Ptr
 
 extern c "LLVMSetModuleDataLayout" fn set_data_layout(module, layout: Ptr)
 
@@ -128,11 +114,7 @@ extern c "LLVMGetStringAttributeAtIndex" fn string_attribute_at(
   key_length: u32,
 ) -> Ptr
 
-extern c "LLVMAddAttributeAtIndex" fn add_attribute(
-  function: Ptr,
-  index: s32,
-  attribute: Ptr,
-)
+extern c "LLVMAddAttributeAtIndex" fn add_attribute(function: Ptr, index: s32, attribute: Ptr)
 
 extern c "LLVMTargetMachineEmitToFile" fn emit_to_file(
   machine, module: Ptr,
@@ -176,11 +158,7 @@ pub fn prepare_in_process(inline_limit: Int) {
   initialize_assembly_printer()
   initialize_assembly_parser()
   arguments := c_strings(texts: ["strata", f"-inline-threshold={inline_limit}"])
-  parse_command_line_options(
-    count: 2,
-    arguments: arguments.to_array(),
-    overview: "",
-  )
+  parse_command_line_options(count: 2, arguments: arguments.to_array(), overview: "")
   disposed_strings(strings: arguments)
 }
 
@@ -248,9 +226,7 @@ fn bitcode_module(context: Ptr, path: String) -> Ptr ! String {
 /// `module` through the pass pipeline `passes`, as `opt -disable-verify` runs it on a module with no target; a problem, or "".
 fn passed(module: Ptr, passes: String) -> String {
   options := create_pass_builder_options()
-  problem := taken_error(
-    run_passes(module, passes, machine: null_pointer(), options),
-  )
+  problem := taken_error(run_passes(module, passes, machine: null_pointer(), options))
   dispose_pass_builder_options(options)
   if problem == "" {
     ""
@@ -312,11 +288,7 @@ pub fn disposed_strings(strings: []Ptr) {
 }
 
 /// `module` compiled to the object file `object_path` as `llc` compiles a module with no triple: for the default target, position-independent code, every frame pointer kept that the IR leaves to `llc` (`keep_frame_pointers`), at `generation`; a problem, or "".
-fn emitted(
-  context, module: Ptr,
-  object_path: String,
-  generation: CodeGeneration,
-) -> String {
+fn emitted(context, module: Ptr, object_path: String, generation: CodeGeneration) -> String {
   triple := taken_message(default_target_triple())
   machine := match target_machine(generation) {
     Ok(made) => made,
@@ -328,13 +300,7 @@ fn emitted(
   dispose_target_data(layout)
   keep_frame_pointers(context, module)
   mut message := null_pointer()
-  failed := emit_to_file(
-    machine,
-    module,
-    path: object_path,
-    kind: 1,
-    mut message,
-  )
+  failed := emit_to_file(machine, module, path: object_path, kind: 1, mut message)
   dispose_target_machine(machine)
   if failed != 0 {
     object_path + ": " + taken_message(message)
@@ -350,18 +316,11 @@ fn keep_frame_pointers(context, module: Ptr) {
   mut function := first_function(module)
   while function != null_pointer() {
     if is_declaration(function) == 0
-      && string_attribute_at(function, index: -1, key, key_length: 13)
-        == null_pointer() {
+      && string_attribute_at(function, index: -1, key, key_length: 13) == null_pointer() {
       add_attribute(
         function,
         index: -1,
-        attribute: string_attribute(
-          context,
-          key,
-          key_length: 13,
-          value,
-          value_length: 3,
-        ),
+        attribute: string_attribute(context, key, key_length: 13, value, value_length: 3),
       )
     }
     function = next_function(function)

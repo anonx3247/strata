@@ -37,13 +37,7 @@ use syntax.tree.{
   TypeScript,
 }
 use syntax.program.{Package, PackageModule}
-use syntax.walk.{
-  DefinitionNode,
-  ParameterNode,
-  TypeParameterNode,
-  ClauseNode,
-  size,
-}
+use syntax.walk.{DefinitionNode, ParameterNode, TypeParameterNode, ClauseNode, size}
 use print.layout.{
   Document,
   Words,
@@ -113,11 +107,7 @@ type Container =
   | InOwnImpl
 
 /// A stored module as text.
-pub fn print_module(
-  module: PackageModule,
-  program: []Package,
-  settings: Settings,
-) -> String {
+pub fn print_module(module: PackageModule, program: []Package, settings: Settings) -> String {
   site := module_scope(module, program, settings)
   first := module_text(site)
   unused := unwritten_imports(site, text: first)
@@ -150,8 +140,7 @@ fn module_text(_site: Site) -> String {
     parts += [Words(marked_line(marker: "//!", text: line)), Forced]
   }
   if module.module.doc.len() > 0
-    && (module.module.imports.len() > 0
-      || module.module.definitions.len() > 0) {
+    && (module.module.imports.len() > 0 || module.module.definitions.len() > 0) {
     mut parts.push(Blank)
   }
   for imported in module.module.imports {
@@ -188,9 +177,7 @@ fn module_text(_site: Site) -> String {
 fn import_form(site: Site, imported: Import) -> Document {
   match imported {
     WholeModule { module, alias } => match alias {
-      Some(name) => Words(
-        "use " + path_text(site, path: module) + " as " + name,
-      ),
+      Some(name) => Words("use " + path_text(site, path: module) + " as " + name),
       None => Words("use " + path_text(site, path: module)),
     },
     Names { module, names } => {
@@ -210,9 +197,7 @@ fn import_form(site: Site, imported: Import) -> Document {
         }
       }
       if plain {
-        Sequence(
-          [Words("use " + path_text(site, path: module) + "."), Sequence(items)],
-        )
+        Sequence([Words("use " + path_text(site, path: module) + "."), Sequence(items)])
       } else {
         Sequence(
           [
@@ -332,11 +317,7 @@ fn definition_form(
         generics,
         parameters_form(site, parameters: listed_parameters),
         result_form(site, result: result_part, names),
-        contracts_form(
-          site: with_results(site, results: names),
-          contracts,
-          start: next,
-        ),
+        contracts_form(site: with_results(site, results: names), contracts, start: next),
       ]
       match body {
         Some(written) => {
@@ -400,12 +381,7 @@ fn definition_form(
       mut text := visibility
       if derives.len() > 0 && !site.settings.core {
         parts += [
-          Words(
-            visibility
-              + "derive "
-              + join(parts: derives, separator: ", ")
-              + " for",
-          ),
+          Words(visibility + "derive " + join(parts: derives, separator: ", ") + " for"),
           Forced,
         ]
         text = ""
@@ -419,13 +395,7 @@ fn definition_form(
       }
       parts += [
         Words(text + "type " + name),
-        type_parameters_form(
-          site,
-          type_parameters,
-          start,
-          skipped: 0,
-          conditions_inside: true,
-        ),
+        type_parameters_form(site, type_parameters, start, skipped: 0, conditions_inside: true),
         Words(" ="),
       ]
       value_part := placed(written: value, start: next)
@@ -461,13 +431,7 @@ fn definition_form(
       }
       parts += [
         Words(visibility + "contract " + name),
-        type_parameters_form(
-          site,
-          type_parameters,
-          start,
-          skipped: 1,
-          conditions_inside: true,
-        ),
+        type_parameters_form(site, type_parameters, start, skipped: 1, conditions_inside: true),
       ]
       if supercontracts.len() > 0 {
         mut parts.push(Words(": "))
@@ -491,9 +455,7 @@ fn definition_form(
         mut lines.push(
           Sequence(
             [
-              Words(
-                "ghost " + name_of_id(site, id: model_declaration.id) + ": ",
-              ),
+              Words("ghost " + name_of_id(site, id: model_declaration.id) + ": "),
               type_document(
                 site,
                 part: placed(written: model_declaration.type_, start: next),
@@ -552,13 +514,7 @@ fn definition_form(
             "impl"
           },
         ),
-        type_parameters_form(
-          site,
-          type_parameters,
-          start,
-          skipped: 0,
-          conditions_inside: false,
-        ),
+        type_parameters_form(site, type_parameters, start, skipped: 0, conditions_inside: false),
         Words(" "),
       ]
       head := Place { ...before_block(anywhere()), in_type: true }
@@ -578,19 +534,11 @@ fn definition_form(
         None => (),
       }
       mut parts.push(
-        type_operand(
-          site,
-          part: placed(written: target, start: next),
-          place: head,
-          limit: 4,
-        ),
+        type_operand(site, part: placed(written: target, start: next), place: head, limit: 4),
       )
       conditions := value_conditions(site, type_parameters, start)
       if conditions.len() > 0 {
-        parts += [
-          Words(" where "),
-          joined(items: conditions, separator: " && "),
-        ]
+        parts += [Words(" where "), joined(items: conditions, separator: " && ")]
       }
       next += expression_size(target)
       mut lines: []Document = []
@@ -598,9 +546,7 @@ fn definition_form(
         mut lines.push(
           Sequence(
             [
-              Words(
-                "ghost " + name_of_key(site, key: model_value.model) + " = ",
-              ),
+              Words("ghost " + name_of_key(site, key: model_value.model) + " = "),
               expression(
                 site: with_self(site),
                 part: placed(written: model_value.value, start: next),
@@ -618,16 +564,11 @@ fn definition_form(
             mut lines.push(
               Sequence(
                 [
-                  Words(
-                    "law " + name_of_key(site, key: law_proof.law_) + " by ",
-                  ),
+                  Words("law " + name_of_key(site, key: law_proof.law_) + " by "),
                   proof_form(
                     site,
                     part: law_proof_steps(
-                      part: placed(
-                        written: given,
-                        start: body_start(starts, ordinal: body_ordinal),
-                      ),
+                      part: placed(written: given, start: body_start(starts, ordinal: body_ordinal)),
                     ),
                     place: anywhere(),
                   ),
@@ -671,10 +612,7 @@ fn definition_form(
       mut parts_of_head: []Document = [Words(keyword + name)]
       if parameters.len() > 0 {
         mut parts_of_head.push(
-          parameters_form(
-            site,
-            parameters: placed_parameters(parameters, start),
-          ),
+          parameters_form(site, parameters: placed_parameters(parameters, start)),
         )
       }
       parts += parts_of_head
@@ -692,14 +630,7 @@ fn definition_form(
       parts += [
         AtMargin("<<<<<<< ours"),
         Forced,
-        definition_form(
-          site,
-          definition: ours,
-          start,
-          ordinal,
-          starts,
-          container,
-        ),
+        definition_form(site, definition: ours, start, ordinal, starts, container),
         AtMargin("======="),
         Forced,
         definition_form(
@@ -716,18 +647,11 @@ fn definition_form(
     Constant { type_: declared, value } => {
       parts += [
         Words(visibility + "let " + name + ": "),
-        type_document(
-          site,
-          part: placed(written: declared, start),
-          place: anywhere(),
-        ),
+        type_document(site, part: placed(written: declared, start), place: anywhere()),
         Words(" = "),
         expression(
           site,
-          part: placed(
-            written: value,
-            start: start + expression_size(declared),
-          ),
+          part: placed(written: value, start: start + expression_size(declared)),
           place: Place { ...anywhere(), untyped: true },
         ),
       ]
@@ -763,12 +687,7 @@ fn definition_form(
         Forced,
         Words("holds "),
         match held.form {
-          Block { .. } => block_form(
-            site,
-            part: held_part,
-            place: anywhere(),
-            lined: true,
-          ),
+          Block { .. } => block_form(site, part: held_part, place: anywhere(), lined: true),
           _ => operand(
             site,
             part: held_part,
@@ -793,13 +712,7 @@ fn definition_form(
       }
       parts += [
         Words(visibility + "law " + name),
-        type_parameters_form(
-          site,
-          type_parameters,
-          start,
-          skipped: 0,
-          conditions_inside: true,
-        ),
+        type_parameters_form(site, type_parameters, start, skipped: 0, conditions_inside: true),
         parameters_form(site, parameters: listed_parameters),
         Nested(Sequence(clauses)),
       ]
@@ -811,11 +724,7 @@ fn definition_form(
 /// `[T: A + B = D, N: s64]`; the first `skipped` are not written (a
 /// contract's `Self`).
 /// The conditions an impl's `where` puts on its value parameters (SPEC.md 6.7), stored as the bounds of a value parameter.
-fn value_conditions(
-  site: Site,
-  type_parameters: []TypeParameter,
-  start: usize,
-) -> []Document {
+fn value_conditions(site: Site, type_parameters: []TypeParameter, start: usize) -> []Document {
   mut conditions: []Document = []
   mut next := start
   for type_parameter in type_parameters {
@@ -848,11 +757,7 @@ fn type_parameters_form(
     if position >= skipped {
       mut parts: []Document = [Words(binder_name(site, index))]
       mut bounds: []Document = []
-      value_parameter := !is_core_global(
-        site,
-        written: type_parameter.type_,
-        name: "Type",
-      )
+      value_parameter := !is_core_global(site, written: type_parameter.type_, name: "Type")
       if value_parameter {
         mut bounds.push(
           type_operand(
@@ -889,10 +794,7 @@ fn type_parameters_form(
           start: next + expression_size(type_parameter.type_),
         )]
         if conditions.len() > 0 {
-          parts += [
-            Words(" where "),
-            joined(items: conditions, separator: " && "),
-          ]
+          parts += [Words(" where "), joined(items: conditions, separator: " && ")]
         }
       }
       match type_parameter.default {
@@ -1083,19 +985,12 @@ fn result_form(site: Site, result: Placed, names: []String) -> Document {
           )
           index += 1
         }
-        return Sequence(
-          [
-            Words(" -> "),
-            on_one_line(listed(opening: "(", items, closing: ")")),
-          ],
-        )
+        return Sequence([Words(" -> "), on_one_line(listed(opening: "(", items, closing: ")"))])
       }
     },
     _ => (),
   }
-  Sequence(
-    [Words(" -> "), on_one_line(type_document(site, part: result, place: head))],
-  )
+  Sequence([Words(" -> "), on_one_line(type_document(site, part: result, place: head))])
 }
 
 /// A document as words on one line when it can stand on one of at most 60
@@ -1135,23 +1030,13 @@ fn clause_form(site: Site, clause: Clause, start: usize) -> Document {
     Requires { condition } => Sequence(
       [
         Words(prefix + "requires "),
-        operand(
-          site,
-          part: placed(written: condition, start),
-          place: head,
-          limit: 17,
-        ),
+        operand(site, part: placed(written: condition, start), place: head, limit: 17),
       ],
     ),
     Ensures { condition } => Sequence(
       [
         Words(prefix + "ensures "),
-        operand(
-          site,
-          part: placed(written: condition, start),
-          place: head,
-          limit: 17,
-        ),
+        operand(site, part: placed(written: condition, start), place: head, limit: 17),
       ],
     ),
     Decreases { measures } => Sequence(
@@ -1181,8 +1066,7 @@ fn derived_for(site: Site, id: Id) -> []String {
   mut contracts: []String = []
   for definition in site.module.module.definitions {
     match definition.form {
-      Impl { derived_, target, contract_: implemented, .. } => if derived_
-        != None
+      Impl { derived_, target, contract_: implemented, .. } => if derived_ != None
         && target_definition(module: site.module.module, target) == Some(id) {
         match implemented {
           Some(implemented_contract) => mut contracts.push(
@@ -1285,10 +1169,8 @@ fn has_word(text, word: String) -> Bool {
   for part in parts {
     if index + 1 < parts.len() {
       following := parts.get(index + 1) or ""
-      before_ok := part.byte_len() == 0
-        || !is_word_byte(Int(part.byte_at(part.byte_len() - 1)))
-      after_ok := following.byte_len() == 0
-        || !is_word_byte(Int(following.byte_at(0)))
+      before_ok := part.byte_len() == 0 || !is_word_byte(Int(part.byte_at(part.byte_len() - 1)))
+      after_ok := following.byte_len() == 0 || !is_word_byte(Int(following.byte_at(0)))
       if before_ok && after_ok {
         return true
       }

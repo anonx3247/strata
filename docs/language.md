@@ -196,9 +196,9 @@ test doubling {
 
 ## Not built yet
 
-[compiler/GAPS.md](../compiler/GAPS.md) lists every gap with its section of the spec. The larger ones:
+The larger gaps:
 
 - std: `derive CommandLine` reads a program's options (std.cli; `main` may take them as a parameter); json, toml, regex, unicode, sqlite, orm and agent are planned; web pages through `serve_app` later.
-- Foreign code other than C: the Rust, Python and TypeScript importers come after the tools.
-- The tools of SPEC.md section 14 beyond the commands in [tools.md](tools.md): pickers, `find`, `refs`, `history`, `diff`, `tour`, `move`, `new`, `revert`, an LSP.
+- Foreign code other than C: the Rust, Python and TypeScript importers.
+- The tools of SPEC.md section 14 beyond the commands in [tools.md](tools.md): `history`, `diff`, `move`, `new`, `revert`, an LSP.
 - Platforms: macOS on Apple silicon only.

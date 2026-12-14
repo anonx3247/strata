@@ -42,9 +42,7 @@ pub type Mention = { pub module: String, pub name: String, pub text: String }
 
 /// The `///` lines of a definition.
 pub fn doc_lines(member: PackageModule, definition: Definition) -> []String {
-  member.module.docs.get(
-    NodeKey { definition: definition.id, node: own_index(definition) },
-  ) or []
+  member.module.docs.get(NodeKey { definition: definition.id, node: own_index(definition) }) or []
 }
 
 /// The interface of a definition as text, its doc lines left out: they are
@@ -86,12 +84,7 @@ pub fn definition_doc(
 ) -> DefinitionDoc {
   DefinitionDoc {
     module: dotted(member.path),
-    name: definition_place(
-      path: member.path,
-      module: member.module,
-      world,
-      definition,
-    ),
+    name: definition_place(path: member.path, module: member.module, world, definition),
     kind: kind_of(definition),
     public: definition.public,
     doc: doc_lines(member, definition),
@@ -141,23 +134,12 @@ pub fn mentions_of(
     for definition in member.module.definitions {
       is_law := definition.form is Law { .. }
       is_test := definition.form is Test { .. }
-      if (wanted_laws && is_law || !wanted_laws && is_test)
-        && mentions(definition, key) {
+      if (wanted_laws && is_law || !wanted_laws && is_test) && mentions(definition, key) {
         mut found.push(
           Mention {
             module: dotted(member.path),
-            name: definition_place(
-              path: member.path,
-              module: member.module,
-              world,
-              definition,
-            ),
-            text: print_definition(
-              module: member,
-              program,
-              settings,
-              definition,
-            ),
+            name: definition_place(path: member.path, module: member.module, world, definition),
+            text: print_definition(module: member, program, settings, definition),
           },
         )
       }
@@ -371,15 +353,7 @@ pub fn doc_shown(
       selector: wanted,
       prefix: dotted(member.path) + ".",
     ) {
-      lines += show_definition(
-        program,
-        own,
-        member,
-        world,
-        settings,
-        definition,
-        json,
-      )
+      lines += show_definition(program, own, member, world, settings, definition, json)
       count += 1
     }
   }
@@ -417,25 +391,11 @@ fn painted_line(_line: String, paint: Paint) -> String {
     highlighted(_line, paint)
   } else if _line.starts_with("  ") {
     rendered(
-      [
-        Write {
-          span: Span {
-            text: _line,
-            style: palette.class_style(palette.DocToken),
-          },
-        },
-      ],
+      [Write { span: Span { text: _line, style: palette.class_style(palette.DocToken) } }],
       paint,
     )
   } else {
-    rendered(
-      [
-        Write {
-          span: Span { text: _line, style: Style { ...PLAIN, bold: true } },
-        },
-      ],
-      paint,
-    )
+    rendered([Write { span: Span { text: _line, style: Style { ...PLAIN, bold: true } } }], paint)
   }
 }
 
@@ -492,13 +452,7 @@ integration test a_definitions_documentation_is_its_doc_its_interface_and_what_m
   member := sample.modules.get(0) or return
   double := member.module.definitions.get(0) or return
   other := member.module.definitions.get(1) or return
-  found := definition_doc(
-    program,
-    member,
-    world,
-    settings: default_settings(),
-    definition: double,
-  )
+  found := definition_doc(program, member, world, settings: default_settings(), definition: double)
   assert found.module == "main" && found.name == "double" && found.kind == "fn"
   assert !found.public
   assert found.doc == ["Twice a number."]

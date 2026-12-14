@@ -65,20 +65,14 @@ fn with_logic(_library: Library) -> Library ! ProofError {
     name: "Or",
     parameters: [("p", type_of_types()), ("q", type_of_types())],
     level: 0,
-    constructors: [
-      ("in_left", [("left", Name("p"))]),
-      ("in_right", [("right", Name("q"))]),
-    ],
+    constructors: [("in_left", [("left", Name("p"))]), ("in_right", [("right", Name("q"))])],
   )!
   with_inductive(
     library,
     name: "Exists",
     parameters: [
       ("carrier", type_of_types()),
-      (
-        "predicate",
-        implies(condition: Name("carrier"), conclusion: type_of_types()),
-      ),
+      ("predicate", implies(condition: Name("carrier"), conclusion: type_of_types())),
     ],
     level: 0,
     constructors: [
@@ -102,16 +96,8 @@ fn with_equality(_library: Library) -> Library ! ProofError {
     statement: for_all(
       binders: [carrier, ("a", Name("carrier")), ("b", Name("carrier"))],
       body: implies(
-        condition: equals(
-          carrier: Name("carrier"),
-          left: Name("a"),
-          right: Name("b"),
-        ),
-        conclusion: equals(
-          carrier: Name("carrier"),
-          left: Name("b"),
-          right: Name("a"),
-        ),
+        condition: equals(carrier: Name("carrier"), left: Name("a"), right: Name("b")),
+        conclusion: equals(carrier: Name("carrier"), left: Name("b"), right: Name("a")),
       ),
     ),
     value: function_of(
@@ -119,10 +105,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         carrier,
         ("a", Name("carrier")),
         ("b", Name("carrier")),
-        (
-          "h",
-          equals(carrier: Name("carrier"), left: Name("a"), right: Name("b")),
-        ),
+        ("h", equals(carrier: Name("carrier"), left: Name("a"), right: Name("b"))),
       ],
       body: call(
         function: "Equal.recursor",
@@ -132,20 +115,9 @@ fn with_equality(_library: Library) -> Library ! ProofError {
           function_of(
             binders: [
               ("c", Name("carrier")),
-              (
-                "_",
-                equals(
-                  carrier: Name("carrier"),
-                  left: Name("a"),
-                  right: Name("c"),
-                ),
-              ),
+              ("_", equals(carrier: Name("carrier"), left: Name("a"), right: Name("c"))),
             ],
-            body: equals(
-              carrier: Name("carrier"),
-              left: Name("c"),
-              right: Name("a"),
-            ),
+            body: equals(carrier: Name("carrier"), left: Name("c"), right: Name("a")),
           ),
           call(function: "Reflexive", arguments: [Name("carrier"), Name("a")]),
           Name("b"),
@@ -158,29 +130,12 @@ fn with_equality(_library: Library) -> Library ! ProofError {
     library,
     name: "equal_transitive",
     statement: for_all(
-      binders: [
-        carrier,
-        ("a", Name("carrier")),
-        ("b", Name("carrier")),
-        ("c", Name("carrier")),
-      ],
+      binders: [carrier, ("a", Name("carrier")), ("b", Name("carrier")), ("c", Name("carrier"))],
       body: implies(
-        condition: equals(
-          carrier: Name("carrier"),
-          left: Name("a"),
-          right: Name("b"),
-        ),
+        condition: equals(carrier: Name("carrier"), left: Name("a"), right: Name("b")),
         conclusion: implies(
-          condition: equals(
-            carrier: Name("carrier"),
-            left: Name("b"),
-            right: Name("c"),
-          ),
-          conclusion: equals(
-            carrier: Name("carrier"),
-            left: Name("a"),
-            right: Name("c"),
-          ),
+          condition: equals(carrier: Name("carrier"), left: Name("b"), right: Name("c")),
+          conclusion: equals(carrier: Name("carrier"), left: Name("a"), right: Name("c")),
         ),
       ),
     ),
@@ -190,14 +145,8 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         ("a", Name("carrier")),
         ("b", Name("carrier")),
         ("c", Name("carrier")),
-        (
-          "first",
-          equals(carrier: Name("carrier"), left: Name("a"), right: Name("b")),
-        ),
-        (
-          "second",
-          equals(carrier: Name("carrier"), left: Name("b"), right: Name("c")),
-        ),
+        ("first", equals(carrier: Name("carrier"), left: Name("a"), right: Name("b"))),
+        ("second", equals(carrier: Name("carrier"), left: Name("b"), right: Name("c"))),
       ],
       body: call(
         function: "Equal.recursor",
@@ -207,20 +156,9 @@ fn with_equality(_library: Library) -> Library ! ProofError {
           function_of(
             binders: [
               ("d", Name("carrier")),
-              (
-                "_",
-                equals(
-                  carrier: Name("carrier"),
-                  left: Name("b"),
-                  right: Name("d"),
-                ),
-              ),
+              ("_", equals(carrier: Name("carrier"), left: Name("b"), right: Name("d"))),
             ],
-            body: equals(
-              carrier: Name("carrier"),
-              left: Name("a"),
-              right: Name("d"),
-            ),
+            body: equals(carrier: Name("carrier"), left: Name("a"), right: Name("d")),
           ),
           Name("first"),
           Name("c"),
@@ -241,11 +179,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         ("b", Name("domain")),
       ],
       body: implies(
-        condition: equals(
-          carrier: Name("domain"),
-          left: Name("a"),
-          right: Name("b"),
-        ),
+        condition: equals(carrier: Name("domain"), left: Name("a"), right: Name("b")),
         conclusion: equals(
           carrier: Name("codomain"),
           left: call(function: "f", arguments: [Name("a")]),
@@ -260,10 +194,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
         ("f", implies(condition: Name("domain"), conclusion: Name("codomain"))),
         ("a", Name("domain")),
         ("b", Name("domain")),
-        (
-          "h",
-          equals(carrier: Name("domain"), left: Name("a"), right: Name("b")),
-        ),
+        ("h", equals(carrier: Name("domain"), left: Name("a"), right: Name("b"))),
       ],
       body: call(
         function: "Equal.recursor",
@@ -273,14 +204,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
           function_of(
             binders: [
               ("c", Name("domain")),
-              (
-                "_",
-                equals(
-                  carrier: Name("domain"),
-                  left: Name("a"),
-                  right: Name("c"),
-                ),
-              ),
+              ("_", equals(carrier: Name("domain"), left: Name("a"), right: Name("c"))),
             ],
             body: equals(
               carrier: Name("codomain"),
@@ -290,10 +214,7 @@ fn with_equality(_library: Library) -> Library ! ProofError {
           ),
           call(
             function: "Reflexive",
-            arguments: [
-              Name("codomain"),
-              call(function: "f", arguments: [Name("a")]),
-            ],
+            arguments: [Name("codomain"), call(function: "f", arguments: [Name("a")])],
           ),
           Name("b"),
           Name("h"),
@@ -346,20 +267,14 @@ fn with_lists(_library: Library) -> Library ! ProofError {
     name: "List",
     parameters: [item],
     level: 0,
-    constructors: [
-      ("empty", []),
-      ("prepend", [("head", Name("item")), ("tail", items)]),
-    ],
+    constructors: [("empty", []), ("prepend", [("head", Name("item")), ("tail", items)])],
   )!
   library = with_definition(
     library,
     name: "List.append",
     statement: for_all(
       binders: [item],
-      body: implies(
-        condition: items,
-        conclusion: implies(condition: items, conclusion: items),
-      ),
+      body: implies(condition: items, conclusion: implies(condition: items, conclusion: items)),
     ),
     value: function_of(
       binders: [item, ("xs", items), ("ys", items)],
@@ -370,11 +285,7 @@ fn with_lists(_library: Library) -> Library ! ProofError {
           function_of(binders: [("_", items)], body: items),
           Name("ys"),
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("appended", items),
-            ],
+            binders: [("head", Name("item")), ("tail", items), ("appended", items)],
             body: call(
               function: "prepend",
               arguments: [Name("item"), Name("head"), Name("appended")],
@@ -388,10 +299,7 @@ fn with_lists(_library: Library) -> Library ! ProofError {
   with_definition(
     library,
     name: "List.length",
-    statement: for_all(
-      binders: [item],
-      body: implies(condition: items, conclusion: natural()),
-    ),
+    statement: for_all(binders: [item], body: implies(condition: items, conclusion: natural())),
     value: function_of(
       binders: [item, ("xs", items)],
       body: call(
@@ -401,11 +309,7 @@ fn with_lists(_library: Library) -> Library ! ProofError {
           function_of(binders: [("_", items)], body: natural()),
           Name("zero"),
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("counted", natural()),
-            ],
+            binders: [("head", Name("item")), ("tail", items), ("counted", natural())],
             body: call(function: "successor", arguments: [Name("counted")]),
           ),
           Name("xs"),
@@ -441,10 +345,7 @@ fn with_booleans(_library: Library) -> Library ! ProofError {
   library = with_definition(
     library,
     name: "Bool.and",
-    statement: implies(
-      condition: bool,
-      conclusion: implies(condition: bool, conclusion: bool),
-    ),
+    statement: implies(condition: bool, conclusion: implies(condition: bool, conclusion: bool)),
     value: function_of(
       binders: [("a", bool), ("b", bool)],
       body: call(
@@ -456,10 +357,7 @@ fn with_booleans(_library: Library) -> Library ! ProofError {
   with_definition(
     library,
     name: "Bool.or",
-    statement: implies(
-      condition: bool,
-      conclusion: implies(condition: bool, conclusion: bool),
-    ),
+    statement: implies(condition: bool, conclusion: implies(condition: bool, conclusion: bool)),
     value: function_of(
       binders: [("a", bool), ("b", bool)],
       body: call(
@@ -490,15 +388,8 @@ fn with_counts(_library: Library) -> Library ! ProofError {
           function_of(binders: [("_", items)], body: Name("Integer")),
           Number(0),
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("counted", Name("Integer")),
-            ],
-            body: call(
-              function: "Integer.add",
-              arguments: [Number(1), Name("counted")],
-            ),
+            binders: [("head", Name("item")), ("tail", items), ("counted", Name("Integer"))],
+            body: call(function: "Integer.add", arguments: [Number(1), Name("counted")]),
           ),
           Name("xs"),
         ],
@@ -510,14 +401,7 @@ fn with_counts(_library: Library) -> Library ! ProofError {
 fn folded(_list, _from: NamedTerm) -> NamedTerm {
   call(
     function: "fold_until",
-    arguments: [
-      Name("item"),
-      Name("state"),
-      Name("value"),
-      _list,
-      _from,
-      Name("step"),
-    ],
+    arguments: [Name("item"), Name("state"), Name("value"), _list, _from, Name("step")],
   )
 }
 
@@ -541,9 +425,7 @@ fn loop_step_of(state, value: NamedTerm) -> NamedTerm {
 }
 
 /// A function's value by cases on a loop's step: `on_continue` at the next state, `on_stop` at the value.
-fn after_step(
-  state, value, result, on_continue, on_stop, taken: NamedTerm,
-) -> NamedTerm {
+fn after_step(state, value, result, on_continue, on_stop, taken: NamedTerm) -> NamedTerm {
   call(
     function: "LoopStep.recursor",
     arguments: [
@@ -572,10 +454,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
   onward := implies(condition: Name("state"), conclusion: stepped)
   stop := function_of(
     binders: [("result", Name("value"))],
-    body: call(
-      function: "Stop",
-      arguments: [Name("state"), Name("value"), Name("result")],
-    ),
+    body: call(function: "Stop", arguments: [Name("state"), Name("value"), Name("result")]),
   )
   go_on := call(function: "Continue", arguments: [Name("state"), Name("value")])
   mut library := with_inductive(
@@ -583,10 +462,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
     name: "LoopStep",
     parameters: [state, value],
     level: 0,
-    constructors: [
-      ("Continue", [("next", Name("state"))]),
-      ("Stop", [("result", Name("value"))]),
-    ],
+    constructors: [("Continue", [("next", Name("state"))]), ("Stop", [("result", Name("value"))])],
   )!
   library = with_definition(
     library,
@@ -602,14 +478,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       ),
     ),
     value: function_of(
-      binders: [
-        item,
-        state,
-        value,
-        ("xs", items),
-        ("start", Name("state")),
-        ("step", list_step),
-      ],
+      binders: [item, state, value, ("xs", items), ("start", Name("state")), ("step", list_step)],
       body: call(
         function: "List.recursor",
         arguments: [
@@ -617,11 +486,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
           function_of(binders: [("_", items)], body: onward),
           go_on,
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("rest", onward),
-            ],
+            binders: [("head", Name("item")), ("tail", items), ("rest", onward)],
             body: function_of(
               binders: [("current", Name("state"))],
               body: after_step(
@@ -630,10 +495,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
                 result: stepped,
                 on_continue: Name("rest"),
                 on_stop: stop,
-                taken: call(
-                  function: "step",
-                  arguments: [Name("current"), Name("head")],
-                ),
+                taken: call(function: "step", arguments: [Name("current"), Name("head")]),
               ),
             ),
           ),
@@ -647,49 +509,25 @@ fn with_loops(_library: Library) -> Library ! ProofError {
     library,
     name: "fold_until_empty",
     statement: for_all(
-      binders: [
-        item,
-        state,
-        value,
-        ("start", Name("state")),
-        ("step", list_step),
-      ],
+      binders: [item, state, value, ("start", Name("state")), ("step", list_step)],
       body: equals(
         carrier: stepped,
-        left: folded(
-          call(function: "empty", arguments: [Name("item")]),
-          Name("start"),
-        ),
-        right: call(
-          function: "Continue",
-          arguments: [Name("state"), Name("value"), Name("start")],
-        ),
+        left: folded(call(function: "empty", arguments: [Name("item")]), Name("start")),
+        right: call(function: "Continue", arguments: [Name("state"), Name("value"), Name("start")]),
       ),
     ),
     value: function_of(
-      binders: [
-        item,
-        state,
-        value,
-        ("start", Name("state")),
-        ("step", list_step),
-      ],
+      binders: [item, state, value, ("start", Name("state")), ("step", list_step)],
       body: call(
         function: "Reflexive",
         arguments: [
           stepped,
-          call(
-            function: "Continue",
-            arguments: [Name("state"), Name("value"), Name("start")],
-          ),
+          call(function: "Continue", arguments: [Name("state"), Name("value"), Name("start")]),
         ],
       ),
     ),
   )!
-  prepended := call(
-    function: "prepend",
-    arguments: [Name("item"), Name("head"), Name("tail")],
-  )
+  prepended := call(function: "prepend", arguments: [Name("item"), Name("head"), Name("tail")])
   unfolded := after_step(
     state: Name("state"),
     value: Name("value"),
@@ -714,11 +552,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         ("start", Name("state")),
         ("step", list_step),
       ],
-      body: equals(
-        carrier: stepped,
-        left: folded(prepended, Name("start")),
-        right: unfolded,
-      ),
+      body: equals(carrier: stepped, left: folded(prepended, Name("start")), right: unfolded),
     ),
     value: function_of(
       binders: [
@@ -740,18 +574,12 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       conclusion: implies(condition: Name("state"), conclusion: type_of_types()),
     ),
   )
-  base := (
-    "base",
-    every_start(call(function: "empty", arguments: [Name("item")])),
-  )
+  base := ("base", every_start(call(function: "empty", arguments: [Name("item")])))
   onward_case := (
     "onward",
     for_all(
       binders: [("head", Name("item")), ("tail", items)],
-      body: implies(
-        condition: every_start(Name("tail")),
-        conclusion: every_start(prepended),
-      ),
+      body: implies(condition: every_start(Name("tail")), conclusion: every_start(prepended)),
     ),
   )
   library = with_definition(
@@ -767,10 +595,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         function: "List.recursor",
         arguments: [
           Name("item"),
-          function_of(
-            binders: [("list", items)],
-            body: every_start(Name("list")),
-          ),
+          function_of(binders: [("list", items)], body: every_start(Name("list"))),
           Name("base"),
           function_of(
             binders: [
@@ -778,10 +603,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
               ("tail", items),
               ("again", every_start(Name("tail"))),
             ],
-            body: call(
-              function: "onward",
-              arguments: [Name("head"), Name("tail"), Name("again")],
-            ),
+            body: call(function: "onward", arguments: [Name("head"), Name("tail"), Name("again")]),
           ),
           Name("xs"),
         ],
@@ -803,13 +625,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       ),
     ),
     value: function_of(
-      binders: [
-        state,
-        value,
-        rounds,
-        ("start", Name("state")),
-        ("step", round_step),
-      ],
+      binders: [state, value, rounds, ("start", Name("state")), ("step", round_step)],
       body: call(
         function: "Natural.recursor",
         arguments: [
@@ -843,10 +659,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       body: equals(
         carrier: stepped,
         left: repeated(Name("zero"), Name("start")),
-        right: call(
-          function: "Continue",
-          arguments: [Name("state"), Name("value"), Name("start")],
-        ),
+        right: call(function: "Continue", arguments: [Name("state"), Name("value"), Name("start")]),
       ),
     ),
     value: function_of(
@@ -855,10 +668,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
         function: "Reflexive",
         arguments: [
           stepped,
-          call(
-            function: "Continue",
-            arguments: [Name("state"), Name("value"), Name("start")],
-          ),
+          call(function: "Continue", arguments: [Name("state"), Name("value"), Name("start")]),
         ],
       ),
     ),
@@ -887,10 +697,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       ],
       body: equals(
         carrier: stepped,
-        left: repeated(
-          call(function: "successor", arguments: [Name("previous")]),
-          Name("start"),
-        ),
+        left: repeated(call(function: "successor", arguments: [Name("previous")]), Name("start")),
         right: again_unfolded,
       ),
     ),
@@ -926,9 +733,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
             binders: [("previous", natural())],
             body: implies(
               condition: every_start(Name("previous")),
-              conclusion: every_start(
-                call(function: "successor", arguments: [Name("previous")]),
-              ),
+              conclusion: every_start(call(function: "successor", arguments: [Name("previous")])),
             ),
           ),
         ),
@@ -947,9 +752,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
             binders: [("previous", natural())],
             body: implies(
               condition: every_start(Name("previous")),
-              conclusion: every_start(
-                call(function: "successor", arguments: [Name("previous")]),
-              ),
+              conclusion: every_start(call(function: "successor", arguments: [Name("previous")])),
             ),
           ),
         ),
@@ -958,10 +761,7 @@ fn with_loops(_library: Library) -> Library ! ProofError {
       body: call(
         function: "Natural.recursor",
         arguments: [
-          function_of(
-            binders: [("count", natural())],
-            body: every_start(Name("count")),
-          ),
+          function_of(binders: [("count", natural())], body: every_start(Name("count"))),
           Name("base"),
           Name("onward"),
           Name("rounds"),

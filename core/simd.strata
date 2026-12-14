@@ -10,9 +10,7 @@ pub type Vector[S: MachineScalar, lanes: usize?] = ?primitive
 pub type Mask[S: MachineScalar, lanes: usize?] = ?primitive
 
 /// The lane count of a vector's type: with `lanes` left out, the target's width for `S`, 128 bits over `S`'s width.
-pub fn width[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-) -> usize {
+pub fn width[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes]) -> usize {
   ?primitive
 }
 
@@ -22,10 +20,7 @@ pub fn splat[S: MachineScalar, lanes: usize?](_value: S) -> Vector[S, lanes] {
 }
 
 /// Whether `count` lanes are all of a vector's.
-pub fn fills[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-  count: usize,
-) -> Bool {
+pub fn fills[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes], count: usize) -> Bool {
   count == width(_vector)
 }
 
@@ -53,9 +48,7 @@ pub fn select_[S: MachineScalar, lanes: usize?](
 }
 
 /// The mask of the lanes below `count`: all on when `count` is the width or more.
-pub fn lanes_below[S: MachineScalar, lanes: usize?](
-  _count: usize,
-) -> Mask[S, lanes] {
+pub fn lanes_below[S: MachineScalar, lanes: usize?](_count: usize) -> Mask[S, lanes] {
   ?primitive
 }
 
@@ -97,34 +90,24 @@ fn vector_max[S: MachineScalar, lanes: usize?](
 }
 
 /// Whether a lane of `left + right` (`-`, `*`, `/`) breaks its type's obligation (SPEC.md 12.4): an integer lane out of range or divided by 0, a float lane not finite.
-fn vector_add_fails[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Bool {
+fn vector_add_fails[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Bool {
   ?primitive
 }
 
-fn vector_sub_fails[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Bool {
+fn vector_sub_fails[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Bool {
   ?primitive
 }
 
-fn vector_mul_fails[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Bool {
+fn vector_mul_fails[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Bool {
   ?primitive
 }
 
-fn vector_div_fails[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Bool {
+fn vector_div_fails[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Bool {
   ?primitive
 }
 
 /// Comparisons lane by lane.
-fn vector_less[S: MachineScalar, lanes: usize?](
-  _left, _right: Vector[S, lanes],
-) -> Mask[S, lanes] {
+fn vector_less[S: MachineScalar, lanes: usize?](_left, _right: Vector[S, lanes]) -> Mask[S, lanes] {
   ?primitive
 }
 
@@ -146,42 +129,29 @@ fn vector_not_equal[S: MachineScalar, lanes: usize?](
   ?primitive
 }
 
-fn vector_sqrt[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-) -> Vector[S, lanes] {
+fn vector_sqrt[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes]) -> Vector[S, lanes] {
   ?primitive
 }
 
-fn vector_abs[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-) -> Vector[S, lanes] {
+fn vector_abs[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes]) -> Vector[S, lanes] {
   ?primitive
 }
 
 /// The lane `index`, below the lane count.
-fn vector_lane[S: MachineScalar, lanes: usize?](
-  _vector: Vector[S, lanes],
-  _index: usize,
-) -> S {
+fn vector_lane[S: MachineScalar, lanes: usize?](_vector: Vector[S, lanes], _index: usize) -> S {
   ?primitive
 }
 
 /// Masks combined lane by lane.
-fn mask_and[S: MachineScalar, lanes: usize?](
-  _left, _right: Mask[S, lanes],
-) -> Mask[S, lanes] {
+fn mask_and[S: MachineScalar, lanes: usize?](_left, _right: Mask[S, lanes]) -> Mask[S, lanes] {
   ?primitive
 }
 
-fn mask_or[S: MachineScalar, lanes: usize?](
-  _left, _right: Mask[S, lanes],
-) -> Mask[S, lanes] {
+fn mask_or[S: MachineScalar, lanes: usize?](_left, _right: Mask[S, lanes]) -> Mask[S, lanes] {
   ?primitive
 }
 
-fn mask_inverted[S: MachineScalar, lanes: usize?](
-  _mask: Mask[S, lanes],
-) -> Mask[S, lanes] {
+fn mask_inverted[S: MachineScalar, lanes: usize?](_mask: Mask[S, lanes]) -> Mask[S, lanes] {
   ?primitive
 }
 
@@ -290,27 +260,18 @@ fn sqrt_on[S: MachineScalar, lanes: usize?](
 }
 
 /// `sum(vector)` over the lanes on.
-fn sum_on[S: MachineScalar, lanes: usize?](
-  vector: Vector[S, lanes],
-  on: Mask[S, lanes],
-) -> S {
+fn sum_on[S: MachineScalar, lanes: usize?](vector: Vector[S, lanes], on: Mask[S, lanes]) -> S {
   sum(zero_off(vector, on))
 }
 
 /// `min_of(vector)` over the lanes on: the lanes off read the greatest lane, which is never below the least on.
-fn min_of_on[S: MachineScalar, lanes: usize?](
-  vector: Vector[S, lanes],
-  on: Mask[S, lanes],
-) -> S {
+fn min_of_on[S: MachineScalar, lanes: usize?](vector: Vector[S, lanes], on: Mask[S, lanes]) -> S {
   greatest: Vector[S, lanes] = splat(max_of(vector))
   min_of(filled_off(vector, on, fill: greatest))
 }
 
 /// `max_of(vector)` over the lanes on: the lanes off read the least lane.
-fn max_of_on[S: MachineScalar, lanes: usize?](
-  vector: Vector[S, lanes],
-  on: Mask[S, lanes],
-) -> S {
+fn max_of_on[S: MachineScalar, lanes: usize?](vector: Vector[S, lanes], on: Mask[S, lanes]) -> S {
   least: Vector[S, lanes] = splat(min_of(vector))
   max_of(filled_off(vector, on, fill: least))
 }
@@ -379,40 +340,28 @@ impl[S: MachineScalar, lanes: usize?] Div[S] for Vector[S, lanes] {
   }
 }
 
-impl[S: MachineScalar, lanes: usize?] Add[
-  Vector[S, lanes],
-  Vector[S, lanes],
-] for S {
+impl[S: MachineScalar, lanes: usize?] Add[Vector[S, lanes], Vector[S, lanes]] for S {
   fn add(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
     filled: Vector[S, lanes] = splat(self)
     filled + other
   }
 }
 
-impl[S: MachineScalar, lanes: usize?] Sub[
-  Vector[S, lanes],
-  Vector[S, lanes],
-] for S {
+impl[S: MachineScalar, lanes: usize?] Sub[Vector[S, lanes], Vector[S, lanes]] for S {
   fn sub(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
     filled: Vector[S, lanes] = splat(self)
     filled - other
   }
 }
 
-impl[S: MachineScalar, lanes: usize?] Mul[
-  Vector[S, lanes],
-  Vector[S, lanes],
-] for S {
+impl[S: MachineScalar, lanes: usize?] Mul[Vector[S, lanes], Vector[S, lanes]] for S {
   fn mul(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
     filled: Vector[S, lanes] = splat(self)
     filled * other
   }
 }
 
-impl[S: MachineScalar, lanes: usize?] Div[
-  Vector[S, lanes],
-  Vector[S, lanes],
-] for S {
+impl[S: MachineScalar, lanes: usize?] Div[Vector[S, lanes], Vector[S, lanes]] for S {
   fn div(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
     filled: Vector[S, lanes] = splat(self)
     filled / other
@@ -529,10 +478,7 @@ impl Chunk {
 }
 
 /// The chunk of `count` indices from `start`.
-pub fn chunk(
-  start: usize where it < 72057594037927936,
-  count: usize where it < 256,
-) -> Chunk {
+pub fn chunk(start: usize where it < 72057594037927936, count: usize where it < 256) -> Chunk {
   value_of(word_of(start * 256 + count))
 }
 

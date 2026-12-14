@@ -120,11 +120,7 @@ pub fn goal_name() -> String {
 }
 
 /// The assertions of a query: each fact once under its name, then the goal negated.
-pub fn assertions_of(
-  mut terms: Terms,
-  facts: []Fact,
-  goal: TermId,
-) -> []Assertion ! TermError {
+pub fn assertions_of(mut terms: Terms, facts: []Fact, goal: TermId) -> []Assertion ! TermError {
   mut assertions: []Assertion = []
   mut names: []String = []
   for fact in facts {
@@ -158,10 +154,7 @@ pub fn origin_stamps(_facts: []Fact) -> []OriginStamp {
 }
 
 /// Two facts with one name are one fact: the same origin and the same term.
-law fact_names_tell_facts_apart(
-  terms: Terms where well_formed(it),
-  first, second: Fact,
-)
+law fact_names_tell_facts_apart(terms: Terms where well_formed(it), first, second: Fact)
   requires has_term(terms, id: first.term)
     && has_term(terms, id: second.term)
     && fact_name(terms, fact: first) == fact_name(terms, fact: second)
@@ -171,5 +164,4 @@ law fact_names_tell_facts_apart(
 /// A fact's name does not change with its stamp.
 law fact_names_ignore_stamps(terms: Terms, fact: Fact, stamp: String)
   requires has_term(terms, id: fact.term)
-  holds fact_name(terms, fact: Fact { ...fact, stamp })
-    == fact_name(terms, fact)
+  holds fact_name(terms, fact: Fact { ...fact, stamp }) == fact_name(terms, fact)

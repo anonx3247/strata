@@ -46,13 +46,7 @@ use verification.proof_cache.{
   record,
   entry_for,
 }
-use verification.static.rung.{
-  World,
-  StaticProven,
-  StaticRefuted,
-  PassedUp,
-  static_answer,
-}
+use verification.static.rung.{World, StaticProven, StaticRefuted, PassedUp, static_answer}
 use verification.static.terms.formula_of
 
 /// How `verify` is asked to prove: the solver's path, a query's budget, the prover's version, the one rung allowed to decide when `--rung` names one, and whether the cache's proofs are replayed, each by its own rung alone (`check-certificate`, SPEC.md 8.8).
@@ -106,10 +100,7 @@ pub fn kept_verdict(_entry: CachedVerdict) -> Verdict? {
       core: _entry.core,
       facts_contradict: false,
     },
-    CachedProvenIfItEnds => ProvenIfItEnds {
-      rung: rung_of(_entry.rung)?,
-      core: _entry.core,
-    },
+    CachedProvenIfItEnds => ProvenIfItEnds { rung: rung_of(_entry.rung)?, core: _entry.core },
     CachedUnknown => Unknown {
       reason: if _entry.core.get(0) == Some(kernel_timeout_mark()) {
         KernelTimedOut { seconds: Int(kernel_seconds()) }
@@ -173,16 +164,8 @@ law model_texts_read_back(model: []ModelValue)
 pub fn kept_form(_verdict: Verdict) -> (CachedKind, Int, []String) {
   match _verdict {
     Proven { rung, core, .. } => (CachedProven, rung_number(rung), core),
-    ProvenIfItEnds { rung, core } => (
-      CachedProvenIfItEnds,
-      rung_number(rung),
-      core,
-    ),
-    Refuted { rung, model } => (
-      CachedRefuted,
-      rung_number(rung),
-      model_texts(model),
-    ),
+    ProvenIfItEnds { rung, core } => (CachedProvenIfItEnds, rung_number(rung), core),
+    Refuted { rung, model } => (CachedRefuted, rung_number(rung), model_texts(model)),
     Fuzzed => (CachedFuzzed, 0, []),
     Unknown { reason } => (
       CachedUnknown,
@@ -192,11 +175,7 @@ pub fn kept_form(_verdict: Verdict) -> (CachedKind, Int, []String) {
         _ => [],
       },
     ),
-    FailedProof { step, goal, reason } => (
-      CachedFailedProof,
-      3,
-      [step, goal, reason],
-    ),
+    FailedProof { step, goal, reason } => (CachedFailedProof, 3, [step, goal, reason]),
   }
 }
 
@@ -225,14 +204,10 @@ fn keep(mut cache: ProofCache, obligation: Obligation, verdict: Verdict) {
 fn world_values(_world: World) -> []ModelValue {
   mut values: []ModelValue = []
   for name in _world.integers.keys().sorted() {
-    mut values.push(
-      ModelValue { name, value: f"{_world.integers.get(name) or 0}" },
-    )
+    mut values.push(ModelValue { name, value: f"{_world.integers.get(name) or 0}" })
   }
   for name in _world.flags.keys().sorted() {
-    mut values.push(
-      ModelValue { name, value: f"{_world.flags.get(name) or false}" },
-    )
+    mut values.push(ModelValue { name, value: f"{_world.flags.get(name) or false}" })
   }
   for name in _world.makers.keys().sorted() {
     mut values.push(ModelValue { name, value: _world.makers.get(name) or "" })
@@ -245,19 +220,9 @@ pub fn static_verdict(terms: Terms, obligation: Obligation) -> Verdict?
   requires has_term(terms, id: obligation.goal)
     && obligation.facts.all(fact -> has_term(terms, id: fact.term)) {
   formulas := [formula_of(terms, id: fact.term) for fact in obligation.facts]
-  match static_answer(
-    facts: formulas,
-    goal: formula_of(terms, id: obligation.goal),
-  ) {
-    StaticProven { facts_contradict } => Proven {
-      rung: Static,
-      core: [],
-      facts_contradict,
-    },
-    StaticRefuted { world } => Refuted {
-      rung: Static,
-      model: world_values(world),
-    },
+  match static_answer(facts: formulas, goal: formula_of(terms, id: obligation.goal)) {
+    StaticProven { facts_contradict } => Proven { rung: Static, core: [], facts_contradict },
+    StaticRefuted { world } => Refuted { rung: Static, model: world_values(world) },
     PassedUp => None,
   }
 }
@@ -340,18 +305,11 @@ pub fn decide(
   if !may_decide(settings, rung: Solver) {
     return Outcome { verdict: Unknown { reason: NoRungAsked }, how: NotAsked }
   }
-  assertions := assertions_of(
-    mut terms,
-    facts: obligation.facts,
-    goal: obligation.goal,
-  )!
+  assertions := assertions_of(mut terms, facts: obligation.facts, goal: obligation.goal)!
   mut fell_back: String? = None
   match found {
     Replay { entry, changed } => {
-      changed_names := [fact_name(
-        terms,
-        fact,
-      ) for fact in obligation.facts where changed.contains(
+      changed_names := [fact_name(terms, fact) for fact in obligation.facts where changed.contains(
         stamped_origin(fact.origin),
       )]
       part := assertions.filter(
@@ -382,13 +340,7 @@ pub fn decide(
     _ => (),
   }
   decided := verdict_of(
-    answer: ask(
-      solver: settings.solver,
-      terms,
-      assertions,
-      budget: settings.budget,
-      cap process,
-    ),
+    answer: ask(solver: settings.solver, terms, assertions, budget: settings.budget, cap process),
     goal: goal_name(),
     budget: settings.budget,
   )
@@ -406,10 +358,7 @@ fn replayed(
 ) -> Outcome ! TermError
   requires has_term(terms, id: obligation.goal)
     && obligation.facts.all(fact -> has_term(terms, id: fact.term)) {
-  not_asked := Outcome {
-    verdict: Unknown { reason: NoRungAsked },
-    how: NotAsked,
-  }
+  not_asked := Outcome { verdict: Unknown { reason: NoRungAsked }, how: NotAsked }
   entry := entry_for(
     cache,
     definition: obligation.definition,
@@ -428,14 +377,9 @@ fn replayed(
   if entry.rung != 2 {
     return not_asked
   }
-  assertions := assertions_of(
-    mut terms,
-    facts: obligation.facts,
-    goal: obligation.goal,
-  )!
+  assertions := assertions_of(mut terms, facts: obligation.facts, goal: obligation.goal)!
   part := assertions.filter(
-    assertion -> assertion.name == goal_name()
-      || entry.core.contains(assertion.name),
+    assertion -> assertion.name == goal_name() || entry.core.contains(assertion.name),
   )
   decided := verdict_of(
     answer: ask(
@@ -448,10 +392,7 @@ fn replayed(
     goal: goal_name(),
     budget: settings.budget,
   )
-  Outcome {
-    verdict: decided,
-    how: ByCore { sent: part.len() - 1, of: assertions.len() - 1 },
-  }
+  Outcome { verdict: decided, how: ByCore { sent: part.len() - 1, of: assertions.len() - 1 } }
 }
 
 /// How a verdict was reached, as `verify` prints it.
@@ -469,11 +410,7 @@ pub fn how_text(_how: How) -> String {
 }
 
 /// A rung that `--rung` leaves out never decides: with rung 1 alone allowed, a kept verdict that stands is rung 1's.
-law only_the_named_rung_stands(
-  settings: Settings,
-  cache: ProofCache,
-  obligation: Obligation,
-)
+law only_the_named_rung_stands(settings: Settings, cache: ProofCache, obligation: Obligation)
   requires settings.only == Some(Static)
   holds match kept_for(settings, cache, obligation).0 {
     Some(Proven { rung, .. }) => rung == Static,
@@ -483,11 +420,7 @@ law only_the_named_rung_stands(
   }
 
 /// A verdict from the cache is the one kept for this code hash and stamp (SPEC.md 8.11, `cache_exact`).
-law kept_verdicts_are_for_this_code(
-  settings: Settings,
-  cache: ProofCache,
-  obligation: Obligation,
-)
+law kept_verdicts_are_for_this_code(settings: Settings, cache: ProofCache, obligation: Obligation)
   holds match kept_for(settings, cache, obligation).0 {
     Some(_) => match entry_for(
       cache,

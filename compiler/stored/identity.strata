@@ -29,8 +29,7 @@ pub fn identity_of(_type: Expression) -> TypeIdentity {
 
 impl Eq for TypeIdentity {
   fn eq(self, other: TypeIdentity) -> Bool {
-    self.number == other.number
-      && same_type(first: self.type_, second: other.type_)
+    self.number == other.number && same_type(first: self.type_, second: other.type_)
   }
 }
 
@@ -94,8 +93,7 @@ pub fn same_type(first, second: Expression) -> Bool {
   match (first.form, second.form) {
     (Refinement { base, .. }, _) => same_type(first: base, second),
     (_, Refinement { base, .. }) => same_type(first, second: base),
-    (Global { key: first_key }, Global { key: second_key }) => first_key
-      == second_key,
+    (Global { key: first_key }, Global { key: second_key }) => first_key == second_key,
     (TypeApplication { generic: first_generic, arguments: first_arguments }, TypeApplication { generic: second_generic, arguments: second_arguments }) => same_type(
       first: first_generic,
       second: second_generic,

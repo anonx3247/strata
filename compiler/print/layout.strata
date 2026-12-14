@@ -87,15 +87,7 @@ fn render_part(
           Some(needed) => column_of(progress) + needed + trailing <= width,
           None => false,
         }
-      render_part(
-        document: inner,
-        depth,
-        flat: fits,
-        trailing,
-        width,
-        indentation,
-        progress,
-      )
+      render_part(document: inner, depth, flat: fits, trailing, width, indentation, progress)
     },
     Nested(inner) => render_part(
       document: inner,
@@ -111,26 +103,15 @@ fn render_part(
     } else {
       Progress { text: progress.text, column: 0, owed: depth * indentation }
     },
-    Forced => Progress {
-      text: progress.text,
-      column: 0,
-      owed: depth * indentation,
-    },
-    Blank => Progress {
-      text: progress.text + "\n",
-      column: 0,
-      owed: depth * indentation,
-    },
+    Forced => Progress { text: progress.text, column: 0, owed: depth * indentation },
+    Blank => Progress { text: progress.text + "\n", column: 0, owed: depth * indentation },
     WhenBroken(text) => if flat {
       progress
     } else {
       write_words(progress, text)
     },
     AtMargin(text) => {
-      line := write_words(
-        progress: Progress { text: progress.text, column: 0, owed: 0 },
-        text,
-      )
+      line := write_words(progress: Progress { text: progress.text, column: 0, owed: 0 }, text)
       Progress { text: line.text, column: 0, owed: depth * indentation }
     },
   }
@@ -286,12 +267,7 @@ pub fn listed(opening: String, items: []Document, closing: String) -> Document {
   }
   Group(
     Sequence(
-      [
-        Words(opening),
-        Nested(Sequence([Line("")] + separated(items))),
-        Line(""),
-        Words(closing),
-      ],
+      [Words(opening), Nested(Sequence([Line("")] + separated(items))), Line(""), Words(closing)],
     ),
   )
 }
@@ -316,22 +292,13 @@ fn separated(_items: []Document) -> []Document {
 
 /// Items between braces: `{ a, b }` on one line, else one item per line
 /// with a trailing comma.
-pub fn spaced_listed(
-  opening: String,
-  items: []Document,
-  closing: String,
-) -> Document {
+pub fn spaced_listed(opening: String, items: []Document, closing: String) -> Document {
   if items.len() == 0 {
     return Words(opening + closing)
   }
   Group(
     Sequence(
-      [
-        Words(opening),
-        Nested(Sequence([Line(" ")] + separated(items))),
-        Line(" "),
-        Words(closing),
-      ],
+      [Words(opening), Nested(Sequence([Line(" ")] + separated(items))), Line(" "), Words(closing)],
     ),
   )
 }
@@ -369,11 +336,7 @@ test a_group_that_fits_stays_on_one_line {
     Sequence(
       [
         Words("f("),
-        Nested(
-          Sequence(
-            [Line(""), Words("a,"), Line(" "), Words("b"), WhenBroken(",")],
-          ),
-        ),
+        Nested(Sequence([Line(""), Words("a,"), Line(" "), Words("b"), WhenBroken(",")])),
         Line(""),
         Words(")"),
       ],

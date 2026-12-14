@@ -39,16 +39,10 @@ pub fn command(
     )
   }
   ours_file := options.extras.get(0) or {
-    return mistaken(
-      messages: ["strata merge-file BASE OURS THEIRS [PATH]"],
-      cap console,
-    )
+    return mistaken(messages: ["strata merge-file BASE OURS THEIRS [PATH]"], cap console)
   }
   theirs_file := options.extras.get(1) or {
-    return mistaken(
-      messages: ["strata merge-file BASE OURS THEIRS [PATH]"],
-      cap console,
-    )
+    return mistaken(messages: ["strata merge-file BASE OURS THEIRS [PATH]"], cap console)
   }
   base := disk.read(options.folder) except problem {
     console.print_error(options.folder + ": " + problem.message)
@@ -126,11 +120,7 @@ pub fn merged_text(base, ours, theirs: String) -> String? {
   }
   for unit in right.units {
     if !taken.contains(unit.key) {
-      kept := joined(
-        base: text_of(units: from.units, key: unit.key),
-        ours: None,
-        theirs: unit.text,
-      )
+      kept := joined(base: text_of(units: from.units, key: unit.key), ours: None, theirs: unit.text)
       if !kept.joins {
         return None
       }
@@ -191,15 +181,11 @@ pub fn cut(_text: String) -> Cut? {
   for key in keys {
     start := starts.get(index) or 0
     end := starts.get(index + 1) or _text.byte_len()
-    mut units.push(
-      Unit { key, text: without_line_ends(_text.slice(from: start, to: end)) },
-    )
+    mut units.push(Unit { key, text: without_line_ends(_text.slice(from: start, to: end)) })
     index += 1
   }
   Cut {
-    head: without_line_ends(
-      _text.slice(from: 0, to: starts.get(0) or _text.byte_len()),
-    ),
+    head: without_line_ends(_text.slice(from: 0, to: starts.get(0) or _text.byte_len())),
     units,
   }
 }
@@ -236,31 +222,19 @@ fn setup_git(
   cap process: Process,
 ) -> Int {
   settings := [
-    [
-      "merge.strata-module.name",
-      "Strata module files, merged definition by definition",
-    ],
+    ["merge.strata-module.name", "Strata module files, merged definition by definition"],
     ["merge.strata-module.driver", next + " merge-file %O %A %B %P"],
   ]
   for setting in settings {
     match process.run(
       program: "git",
-      arguments: [
-        "-C",
-        folder,
-        "config",
-        setting.get(0) or "",
-        setting.get(1) or "",
-      ],
+      arguments: ["-C", folder, "config", setting.get(0) or "", setting.get(1) or ""],
       input: "",
     ) {
       Ok(finished) => if finished.code != 0 {
         return failed(messages: ["git config: " + finished.errors], cap console)
       },
-      Err(problem) => return failed(
-        messages: ["git: " + problem.message],
-        cap console,
-      ),
+      Err(problem) => return failed(messages: ["git: " + problem.message], cap console),
     }
   }
   line := "*.strata merge=strata-module"
@@ -274,15 +248,10 @@ fn setup_git(
     }
     match disk.write(path: file, text) {
       Ok(_) => (),
-      Err(problem) => return failed(
-        messages: [file + ": " + problem.message],
-        cap console,
-      ),
+      Err(problem) => return failed(messages: [file + ": " + problem.message], cap console),
     }
   }
-  console.print(
-    f"git merges the module files under {folder} through `{next}` ({file})",
-  )
+  console.print(f"git merges the module files under {folder} through `{next}` ({file})")
   add_hook(folder, next, cap console, cap disk, cap process)
 }
 
@@ -316,9 +285,7 @@ fn add_hook(
     program: "git",
     arguments: ["-C", folder, "rev-parse", "--git-path", "hooks/pre-commit"],
     input: "",
-  ) except problem {
-    return failed(messages: ["git: " + problem.message], cap console)
-  }
+  ) except problem { return failed(messages: ["git: " + problem.message], cap console) }
   if asked.code != 0 {
     return failed(messages: ["git rev-parse: " + asked.errors], cap console)
   }
@@ -337,17 +304,11 @@ fn add_hook(
   }
   match disk.write(path: hook, text: hook_text(next)) {
     Ok(_) => (),
-    Err(problem) => return failed(
-      messages: [hook + ": " + problem.message],
-      cap console,
-    ),
+    Err(problem) => return failed(messages: [hook + ": " + problem.message], cap console),
   }
   match process.run(program: "chmod", arguments: ["+x", hook], input: "") {
     Ok(_) => (),
-    Err(problem) => return failed(
-      messages: ["chmod: " + problem.message],
-      cap console,
-    ),
+    Err(problem) => return failed(messages: ["chmod: " + problem.message], cap console),
   }
   console.print(
     f"a commit runs `{next} check` on each package whose module files it changes ({hook})",
@@ -369,7 +330,5 @@ test definitions_merge_by_name {
   other := "use a.b\n\n/// One.\nfn one() -> Int {\n  7\n}\n\nfn two() -> Int {\n  2\n}\n"
   assert merged_text(base, ours, theirs: other) == None
   assert merged_text(base: both, ours, theirs: both)
-    == Some(
-      "use a.b\n\n/// One.\nfn one() -> Int {\n  10\n}\n\nfn two() -> Int {\n  2\n}\n",
-    )
+    == Some("use a.b\n\n/// One.\nfn one() -> Int {\n  10\n}\n\nfn two() -> Int {\n  2\n}\n")
 }

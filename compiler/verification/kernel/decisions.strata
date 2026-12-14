@@ -84,10 +84,7 @@ fn absurd(goal, value, holds_, fails: NamedTerm) -> NamedTerm {
               Name("true"),
               value,
               Name("false"),
-              call(
-                function: "equal_symmetric",
-                arguments: [bool(), value, Name("true"), holds_],
-              ),
+              call(function: "equal_symmetric", arguments: [bool(), value, Name("true"), holds_]),
               fails,
             ],
           ),
@@ -106,10 +103,7 @@ fn from_true_false(left, right: NamedTerm) -> []Step {
       proof: call(
         function: "False.recursor",
         arguments: [
-          function_of(
-            binders: [("_", Name("False"))],
-            body: equals(carrier: bool(), left, right),
-          ),
+          function_of(binders: [("_", Name("False"))], body: equals(carrier: bool(), left, right)),
           call(
             function: "Bool.distinct",
             arguments: [
@@ -129,28 +123,18 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
   bool_type := match _library.table.get("Bool") {
     Some(Inductive(id)) => id,
     _ => {
-      return ProofError {
-        step: "library",
-        goal: "",
-        reason: "the base library has no `Bool`",
-      }
+      return ProofError { step: "library", goal: "", reason: "the base library has no `Bool`" }
     },
   }
   mut library := with_definition(
     library: _library,
     name: "Bool.distinct",
     statement: implies(
-      condition: equals(
-        carrier: bool(),
-        left: Name("true"),
-        right: Name("false"),
-      ),
+      condition: equals(carrier: bool(), left: Name("true"), right: Name("false")),
       conclusion: Name("False"),
     ),
     value: function_of(
-      binders: [
-        ("h", equals(carrier: bool(), left: Name("true"), right: Name("false"))),
-      ],
+      binders: [("h", equals(carrier: bool(), left: Name("true"), right: Name("false")))],
       body: call(
         function: "Equal.recursor",
         arguments: [
@@ -159,10 +143,7 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
           function_of(
             binders: [
               ("c", bool()),
-              (
-                "_",
-                equals(carrier: bool(), left: Name("true"), right: Name("c")),
-              ),
+              ("_", equals(carrier: bool(), left: Name("true"), right: Name("c"))),
             ],
             body: Applied {
               function: Exactly(Recursor { inductive: bool_type, level: 1 }),
@@ -187,19 +168,13 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
   library = added(
     library,
     name: "Bool.and_left",
-    statement: for_all(
-      binders: [("x", bool()), ("y", bool()), both],
-      body: is_true(x),
-    ),
+    statement: for_all(binders: [("x", bool()), ("y", bool()), both], body: is_true(x)),
     steps: [
       Match {
         subject: "x",
         arms: [
           ProofArm { names: [], proof: [Decide(Compute)] },
-          ProofArm {
-            names: [],
-            proof: [Fact { name: "known", proof: Name("holds") }],
-          },
+          ProofArm { names: [], proof: [Fact { name: "known", proof: Name("holds") }] },
         ],
       },
     ],
@@ -265,10 +240,7 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
                   ProofArm { names: [], proof: [Decide(Compute)] },
                   ProofArm {
                     names: [],
-                    proof: from_true_false(
-                      left: Name("true"),
-                      right: Name("false"),
-                    ),
+                    proof: from_true_false(left: Name("true"), right: Name("false")),
                   },
                 ],
               },
@@ -282,10 +254,7 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
                 arms: [
                   ProofArm {
                     names: [],
-                    proof: from_true_false(
-                      left: Name("false"),
-                      right: Name("true"),
-                    ),
+                    proof: from_true_false(left: Name("false"), right: Name("true")),
                   },
                   ProofArm { names: [], proof: [Decide(Compute)] },
                 ],
@@ -335,10 +304,7 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
       binders: [("x", bool())],
       body: equals(
         carrier: bool(),
-        left: call(
-          function: "Bool.not",
-          arguments: [call(function: "Bool.not", arguments: [x])],
-        ),
+        left: call(function: "Bool.not", arguments: [call(function: "Bool.not", arguments: [x])]),
         right: x,
       ),
     ),
@@ -355,18 +321,12 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
   added(
     library,
     name: "Bool.and_right",
-    statement: for_all(
-      binders: [("x", bool()), ("y", bool()), both],
-      body: is_true(y),
-    ),
+    statement: for_all(binders: [("x", bool()), ("y", bool()), both], body: is_true(y)),
     steps: [
       Match {
         subject: "x",
         arms: [
-          ProofArm {
-            names: [],
-            proof: [Fact { name: "known", proof: Name("holds") }],
-          },
+          ProofArm { names: [], proof: [Fact { name: "known", proof: Name("holds") }] },
           ProofArm {
             names: [],
             proof: [
@@ -375,21 +335,13 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
                 proof: call(
                   function: "False.recursor",
                   arguments: [
-                    function_of(
-                      binders: [("_", Name("False"))],
-                      body: is_true(y),
-                    ),
+                    function_of(binders: [("_", Name("False"))], body: is_true(y)),
                     call(
                       function: "Bool.distinct",
                       arguments: [
                         call(
                           function: "equal_symmetric",
-                          arguments: [
-                            bool(),
-                            Name("false"),
-                            Name("true"),
-                            Name("holds"),
-                          ],
+                          arguments: [bool(), Name("false"), Name("true"), Name("holds")],
                         ),
                       ],
                     ),
@@ -423,10 +375,7 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
     ),
     value: function_of(
       binders: two,
-      body: call(
-        function: "Integer.choose",
-        arguments: [bool(), a, b, Name("true"), Name("false")],
-      ),
+      body: call(function: "Integer.choose", arguments: [bool(), a, b, Name("true"), Name("false")]),
     ),
   )!
   library = with_definition(
@@ -440,10 +389,7 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
       binders: two,
       body: call(
         function: "Bool.and",
-        arguments: [
-          at_most_value(left: a, right: b),
-          at_most_value(left: b, right: a),
-        ],
+        arguments: [at_most_value(left: a, right: b), at_most_value(left: b, right: a)],
       ),
     ),
   )!
@@ -451,10 +397,7 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
   library = with_definition(
     library,
     name: "Integer.at_most_value_gives",
-    statement: for_all(
-      binders: two,
-      body: implies(condition: is_true(decided), conclusion: below),
-    ),
+    statement: for_all(binders: two, body: implies(condition: is_true(decided), conclusion: below)),
     value: function_of(
       binders: two + [("holds", is_true(decided))],
       body: call(
@@ -472,14 +415,7 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
               holds_: Name("holds"),
               fails: call(
                 function: "Integer.choose_above",
-                arguments: [
-                  bool(),
-                  a,
-                  b,
-                  Name("true"),
-                  Name("false"),
-                  Name("k"),
-                ],
+                arguments: [bool(), a, b, Name("true"), Name("false"), Name("k")],
               ),
             ),
           ),
@@ -509,14 +445,7 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
               value: decided,
               holds_: call(
                 function: "Integer.choose_at_most",
-                arguments: [
-                  bool(),
-                  a,
-                  b,
-                  Name("true"),
-                  Name("false"),
-                  Name("k"),
-                ],
+                arguments: [bool(), a, b, Name("true"), Name("false"), Name("k")],
               ),
               fails: Name("fails"),
             ),
@@ -527,18 +456,8 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
     ),
   )!
   for decision in [
-    (
-      "Integer.at_most_value_holds",
-      below,
-      "Integer.choose_at_most",
-      is_true(decided),
-    ),
-    (
-      "Integer.at_most_value_fails",
-      above,
-      "Integer.choose_above",
-      is_false(decided),
-    ),
+    ("Integer.at_most_value_holds", below, "Integer.choose_at_most", is_true(decided)),
+    ("Integer.at_most_value_fails", above, "Integer.choose_above", is_false(decided)),
   ] {
     library = with_definition(
       library,
@@ -559,20 +478,13 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
   library = added(
     library,
     name: "Integer.same_value_reflexive",
-    statement: for_all(
-      binders: [("a", integer())],
-      body: is_true(same_value(left: a, right: a)),
-    ),
+    statement: for_all(binders: [("a", integer())], body: is_true(same_value(left: a, right: a))),
     steps: [
       Fact {
         name: "below",
         proof: call(
           function: "Integer.at_most_value_holds",
-          arguments: [
-            a,
-            a,
-            call(function: "Integer.less_equal_reflexive", arguments: [a]),
-          ],
+          arguments: [a, a, call(function: "Integer.less_equal_reflexive", arguments: [a])],
         ),
       },
       Simplify { laws: [], once_only: false },
@@ -601,10 +513,7 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
             arguments: [
               a,
               b,
-              call(
-                function: "Bool.and_left",
-                arguments: [decided, reversed, Name("holds")],
-              ),
+              call(function: "Bool.and_left", arguments: [decided, reversed, Name("holds")]),
             ],
           ),
           call(
@@ -612,10 +521,7 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
             arguments: [
               b,
               a,
-              call(
-                function: "Bool.and_right",
-                arguments: [decided, reversed, Name("holds")],
-              ),
+              call(function: "Bool.and_right", arguments: [decided, reversed, Name("holds")]),
             ],
           ),
         ],
@@ -637,10 +543,7 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
     name: "List.map",
     statement: for_all(
       binders: [item, other],
-      body: implies(
-        condition: items,
-        conclusion: implies(condition: change, conclusion: others),
-      ),
+      body: implies(condition: items, conclusion: implies(condition: change, conclusion: others)),
     ),
     value: function_of(
       binders: [item, other, ("xs", items), ("change", change)],
@@ -651,11 +554,7 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
           function_of(binders: [("_", items)], body: others),
           call(function: "empty", arguments: [Name("other")]),
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("mapped", others),
-            ],
+            binders: [("head", Name("item")), ("tail", items), ("mapped", others)],
             body: call(
               function: "prepend",
               arguments: [
@@ -675,10 +574,7 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
     name: "List.all",
     statement: for_all(
       binders: [item],
-      body: implies(
-        condition: items,
-        conclusion: implies(condition: predicate, conclusion: bool()),
-      ),
+      body: implies(condition: items, conclusion: implies(condition: predicate, conclusion: bool())),
     ),
     value: function_of(
       binders: [item, ("xs", items), ("holds_for", predicate)],
@@ -689,17 +585,10 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
           function_of(binders: [("_", items)], body: bool()),
           Name("true"),
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("rest", bool()),
-            ],
+            binders: [("head", Name("item")), ("tail", items), ("rest", bool())],
             body: call(
               function: "Bool.and",
-              arguments: [
-                call(function: "holds_for", arguments: [Name("head")]),
-                Name("rest"),
-              ],
+              arguments: [call(function: "holds_for", arguments: [Name("head")]), Name("rest")],
             ),
           ),
           Name("xs"),
@@ -712,10 +601,7 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
     name: "List.filter",
     statement: for_all(
       binders: [item],
-      body: implies(
-        condition: items,
-        conclusion: implies(condition: predicate, conclusion: items),
-      ),
+      body: implies(condition: items, conclusion: implies(condition: predicate, conclusion: items)),
     ),
     value: function_of(
       binders: [item, ("xs", items), ("holds_for", predicate)],
@@ -731,10 +617,7 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
               function: "Bool.recursor",
               arguments: [
                 function_of(binders: [("_", bool())], body: items),
-                call(
-                  function: "prepend",
-                  arguments: [Name("item"), Name("head"), Name("kept")],
-                ),
+                call(function: "prepend", arguments: [Name("item"), Name("head"), Name("kept")]),
                 Name("kept"),
                 call(function: "holds_for", arguments: [Name("head")]),
               ],
@@ -750,10 +633,7 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
     name: "List.any",
     statement: for_all(
       binders: [item],
-      body: implies(
-        condition: items,
-        conclusion: implies(condition: predicate, conclusion: bool()),
-      ),
+      body: implies(condition: items, conclusion: implies(condition: predicate, conclusion: bool())),
     ),
     value: function_of(
       binders: [item, ("xs", items), ("holds_for", predicate)],
@@ -764,17 +644,10 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
           function_of(binders: [("_", items)], body: bool()),
           Name("false"),
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("rest", bool()),
-            ],
+            binders: [("head", Name("item")), ("tail", items), ("rest", bool())],
             body: call(
               function: "Bool.or",
-              arguments: [
-                call(function: "holds_for", arguments: [Name("head")]),
-                Name("rest"),
-              ],
+              arguments: [call(function: "holds_for", arguments: [Name("head")]), Name("rest")],
             ),
           ),
           Name("xs"),
@@ -801,10 +674,7 @@ fn with_count_append(library: Library) -> Library ! ProofError {
   items := call(function: "List", arguments: [item])
   xs := Name("xs")
   ys := Name("ys")
-  counted := (list: NamedTerm) -> call(
-    function: "List.count",
-    arguments: [item, list],
-  )
+  counted := (list: NamedTerm) -> call(function: "List.count", arguments: [item, list])
   added(
     library,
     name: "List.count_append",
@@ -812,13 +682,8 @@ fn with_count_append(library: Library) -> Library ! ProofError {
       binders: [("item", Name("Type")), ("xs", items), ("ys", items)],
       body: equals(
         carrier: integer(),
-        left: counted(
-          list: call(function: "List.append", arguments: [item, xs, ys]),
-        ),
-        right: call(
-          function: "Integer.add",
-          arguments: [counted(list: xs), counted(list: ys)],
-        ),
+        left: counted(list: call(function: "List.append", arguments: [item, xs, ys])),
+        right: call(function: "Integer.add", arguments: [counted(list: xs), counted(list: ys)]),
       ),
     ),
     steps: [
@@ -829,10 +694,7 @@ fn with_count_append(library: Library) -> Library ! ProofError {
           ProofArm {
             names: ["head", "tail", "again"],
             proof: [
-              Fact {
-                name: "next",
-                proof: call(function: "again", arguments: [ys]),
-              },
+              Fact { name: "next", proof: call(function: "again", arguments: [ys]) },
               Decide(Arithmetic),
             ],
           },
@@ -848,10 +710,7 @@ fn from_integer_contradiction(goal: NamedTerm) -> []Step {
   [
     Lemma {
       name: "contradiction.bound",
-      statement: call(
-        function: "Integer.less_equal",
-        arguments: [Number(1), Number(0)],
-      ),
+      statement: call(function: "Integer.less_equal", arguments: [Number(1), Number(0)]),
       proof: [Decide(Arithmetic)],
     },
     Lemma {
@@ -881,17 +740,14 @@ fn from_integer_contradiction(goal: NamedTerm) -> []Step {
   ]
 }
 
-/// A list's items at their places after another list is appended: `List.count_natural` (a count is never below 0), `List.at_or_append_keeps` (each place below the first list's count keeps its item) and `List.at_or_append_first` (the second list's first item is at the first list's count).
+/// A list's items at their places after another list is appended: `List.count_natural` (a count is never below 0), `List.at_or_append_keeps` (each place below the first list's count keeps its item) `List.at_or_append_first` (the second list's first item is at the first list's count) and `List.at_or_append_at_count` (the same at a place equal to that count).
 fn with_append_places(library: Library) -> Library ! ProofError {
   item := Name("item")
   items := call(function: "List", arguments: [item])
   xs := Name("xs")
   ys := Name("ys")
   place := Name("place")
-  counted := (list: NamedTerm) -> call(
-    function: "List.count",
-    arguments: [item, list],
-  )
+  counted := (list: NamedTerm) -> call(function: "List.count", arguments: [item, list])
   read := (list: NamedTerm, at: NamedTerm) -> call(
     function: "List.at_or",
     arguments: [item, list, at, Name("fallback")],
@@ -913,10 +769,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
         subject: "xs",
         arms: [
           ProofArm { names: [], proof: [Decide(Arithmetic)] },
-          ProofArm {
-            names: ["head", "tail", "again"],
-            proof: [Decide(Arithmetic)],
-          },
+          ProofArm { names: ["head", "tail", "again"], proof: [Decide(Arithmetic)] },
         ],
       },
     ],
@@ -932,13 +785,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
         ("place", integer()),
         ("fallback", item),
         ("low", at_least_zero(value: place)),
-        (
-          "high",
-          call(
-            function: "Integer.less_equal",
-            arguments: [after(place), counted(list: xs)],
-          ),
-        ),
+        ("high", call(function: "Integer.less_equal", arguments: [after(place), counted(list: xs)])),
       ],
       body: equals(
         carrier: item,
@@ -958,18 +805,11 @@ fn with_append_places(library: Library) -> Library ! ProofError {
                 left: read(
                   list: call(
                     function: "List.append",
-                    arguments: [
-                      item,
-                      call(function: "empty", arguments: [item]),
-                      ys,
-                    ],
+                    arguments: [item, call(function: "empty", arguments: [item]), ys],
                   ),
                   at: place,
                 ),
-                right: read(
-                  list: call(function: "empty", arguments: [item]),
-                  at: place,
-                ),
+                right: read(list: call(function: "empty", arguments: [item]), at: place),
               ),
             ),
           },
@@ -989,11 +829,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
                   },
                   Lemma {
                     name: "zero",
-                    statement: equals(
-                      carrier: integer(),
-                      left: place,
-                      right: Number(0),
-                    ),
+                    statement: equals(carrier: integer(), left: place, right: Number(0)),
                     proof: [Decide(Arithmetic)],
                   },
                   Simplify { laws: [], once_only: false },
@@ -1009,10 +845,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
                   Lemma {
                     name: "lower",
                     statement: at_least_zero(
-                      value: call(
-                        function: "Integer.add",
-                        arguments: [place, Number(-1)],
-                      ),
+                      value: call(function: "Integer.add", arguments: [place, Number(-1)]),
                     ),
                     proof: [Decide(Arithmetic)],
                   },
@@ -1021,12 +854,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
                     statement: call(
                       function: "Integer.less_equal",
                       arguments: [
-                        after(
-                          call(
-                            function: "Integer.add",
-                            arguments: [place, Number(-1)],
-                          ),
-                        ),
+                        after(call(function: "Integer.add", arguments: [place, Number(-1)])),
                         counted(list: Name("tail")),
                       ],
                     ),
@@ -1038,10 +866,7 @@ fn with_append_places(library: Library) -> Library ! ProofError {
                       function: "again",
                       arguments: [
                         ys,
-                        call(
-                          function: "Integer.add",
-                          arguments: [place, Number(-1)],
-                        ),
+                        call(function: "Integer.add", arguments: [place, Number(-1)]),
                         Name("fallback"),
                         Name("lower"),
                         Name("higher"),
@@ -1057,16 +882,11 @@ fn with_append_places(library: Library) -> Library ! ProofError {
       },
     ],
   )!
-  added(
+  known = added(
     library: known,
     name: "List.at_or_append_first",
     statement: for_all(
-      binders: [
-        ("item", Name("Type")),
-        ("xs", items),
-        ("ys", items),
-        ("fallback", item),
-      ],
+      binders: [("item", Name("Type")), ("xs", items), ("ys", items), ("fallback", item)],
       body: equals(
         carrier: item,
         left: read(list: appended, at: counted(list: xs)),
@@ -1077,26 +897,17 @@ fn with_append_places(library: Library) -> Library ! ProofError {
       Match {
         subject: "xs",
         arms: [
-          ProofArm {
-            names: [],
-            proof: [Simplify { laws: [], once_only: false }],
-          },
+          ProofArm { names: [], proof: [Simplify { laws: [], once_only: false }] },
           ProofArm {
             names: ["head", "tail", "again"],
             proof: [
               Fact {
                 name: "natural",
-                proof: call(
-                  function: "List.count_natural",
-                  arguments: [item, Name("tail")],
-                ),
+                proof: call(function: "List.count_natural", arguments: [item, Name("tail")]),
               },
               Fact {
                 name: "kept",
-                proof: call(
-                  function: "again",
-                  arguments: [ys, Name("fallback")],
-                ),
+                proof: call(function: "again", arguments: [ys, Name("fallback")]),
               },
               Lemma {
                 name: "back",
@@ -1122,6 +933,26 @@ fn with_append_places(library: Library) -> Library ! ProofError {
         ],
       },
     ],
+  )!
+  added(
+    library: known,
+    name: "List.at_or_append_at_count",
+    statement: for_all(
+      binders: [
+        ("item", Name("Type")),
+        ("xs", items),
+        ("ys", items),
+        ("place", integer()),
+        ("fallback", item),
+        ("at", equals(carrier: integer(), left: place, right: counted(list: xs))),
+      ],
+      body: equals(
+        carrier: item,
+        left: read(list: appended, at: place),
+        right: read(list: ys, at: Number(0)),
+      ),
+    ),
+    steps: [Simplify { laws: [Name("at"), Name("List.at_or_append_first")], once_only: false }],
   )
 }
 
@@ -1130,10 +961,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
   natural := Name("Natural")
   n := Name("n")
   decided := at_most_value(left: Number(0), right: n)
-  not_negative := call(
-    function: "Integer.less_equal",
-    arguments: [Number(0), n],
-  )
+  not_negative := call(function: "Integer.less_equal", arguments: [Number(0), n])
   mut library := with_definition(
     library: _library,
     name: "Integer.to_natural",
@@ -1146,11 +974,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
           function_of(
             binders: [("decision", bool())],
             body: implies(
-              condition: equals(
-                carrier: bool(),
-                left: decided,
-                right: Name("decision"),
-              ),
+              condition: equals(carrier: bool(), left: decided, right: Name("decision")),
               conclusion: natural,
             ),
           ),
@@ -1164,19 +988,10 @@ fn with_counting(_library: Library) -> Library ! ProofError {
                 function_of(
                   binders: [
                     ("k", integer()),
-                    (
-                      "_",
-                      call(
-                        function: "Integer.less_equal",
-                        arguments: [Number(0), Name("k")],
-                      ),
-                    ),
+                    ("_", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
                     ("counted", natural),
                   ],
-                  body: call(
-                    function: "successor",
-                    arguments: [Name("counted")],
-                  ),
+                  body: call(function: "successor", arguments: [Name("counted")]),
                 ),
                 n,
                 call(
@@ -1224,10 +1039,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
                   call(
                     function: "rest",
                     arguments: [
-                      call(
-                        function: "Integer.add",
-                        arguments: [Name("first"), Number(1)],
-                      ),
+                      call(function: "Integer.add", arguments: [Name("first"), Number(1)]),
                     ],
                   ),
                 ],
@@ -1257,12 +1069,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
       ),
     ),
     value: function_of(
-      binders: [
-        item,
-        ("xs", items),
-        ("place", integer()),
-        ("fallback", Name("item")),
-      ],
+      binders: [item, ("xs", items), ("place", integer()), ("fallback", Name("item"))],
       body: call(
         function: "List.recursor",
         arguments: [
@@ -1270,11 +1077,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
           function_of(binders: [("_", items)], body: at_place),
           function_of(binders: [("_", integer())], body: Name("fallback")),
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("rest", at_place),
-            ],
+            binders: [("head", Name("item")), ("tail", items), ("rest", at_place)],
             body: function_of(
               binders: [("at", integer())],
               body: call(
@@ -1286,12 +1089,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
                   Name("head"),
                   call(
                     function: "rest",
-                    arguments: [
-                      call(
-                        function: "Integer.add",
-                        arguments: [Name("at"), Number(-1)],
-                      ),
-                    ],
+                    arguments: [call(function: "Integer.add", arguments: [Name("at"), Number(-1)])],
                   ),
                 ],
               ),
@@ -1318,12 +1116,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
       ),
     ),
     value: function_of(
-      binders: [
-        item,
-        ("xs", items),
-        ("place", integer()),
-        ("put", Name("item")),
-      ],
+      binders: [item, ("xs", items), ("place", integer()), ("put", Name("item"))],
       body: call(
         function: "List.recursor",
         arguments: [
@@ -1334,11 +1127,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
             body: call(function: "empty", arguments: [Name("item")]),
           ),
           function_of(
-            binders: [
-              ("head", Name("item")),
-              ("tail", items),
-              ("rest", put_at),
-            ],
+            binders: [("head", Name("item")), ("tail", items), ("rest", put_at)],
             body: function_of(
               binders: [("at", integer())],
               body: call(
@@ -1347,10 +1136,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
                   items,
                   Name("at"),
                   Number(0),
-                  call(
-                    function: "prepend",
-                    arguments: [Name("item"), Name("put"), Name("tail")],
-                  ),
+                  call(function: "prepend", arguments: [Name("item"), Name("put"), Name("tail")]),
                   call(
                     function: "prepend",
                     arguments: [
@@ -1359,10 +1145,7 @@ fn with_counting(_library: Library) -> Library ! ProofError {
                       call(
                         function: "rest",
                         arguments: [
-                          call(
-                            function: "Integer.add",
-                            arguments: [Name("at"), Number(-1)],
-                          ),
+                          call(function: "Integer.add", arguments: [Name("at"), Number(-1)]),
                         ],
                       ),
                     ],
@@ -1420,10 +1203,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
         subject: "x",
         arms: [
           ProofArm { names: [], proof: [Decide(Compute)] },
-          ProofArm {
-            names: [],
-            proof: [Fact { name: "known", proof: Name("held") }],
-          },
+          ProofArm { names: [], proof: [Fact { name: "known", proof: Name("held") }] },
         ],
       },
     ],
@@ -1459,11 +1239,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
   loop_step := match library.table.get("LoopStep") {
     Some(Inductive(id)) => id,
     _ => {
-      return ProofError {
-        step: "library",
-        goal: "",
-        reason: "the base library has no `LoopStep`",
-      }
+      return ProofError { step: "library", goal: "", reason: "the base library has no `LoopStep`" }
     },
   }
   first := Name("first")
@@ -1476,10 +1252,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
       body: equals(
         carrier: integer(),
         left: ended(first, Name("count")),
-        right: call(
-          function: "Integer.add",
-          arguments: [first, counted(first, Name("count"))],
-        ),
+        right: call(function: "Integer.add", arguments: [first, counted(first, Name("count"))]),
       ),
     ),
     steps: [
@@ -1494,10 +1267,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
                 name: "unfolded",
                 statement: equals(
                   carrier: integer(),
-                  left: ended(
-                    first,
-                    call(function: "successor", arguments: [previous]),
-                  ),
+                  left: ended(first, call(function: "successor", arguments: [previous])),
                   right: ended(after(first), previous),
                 ),
                 proof: [Decide(Compute)],
@@ -1506,10 +1276,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
                 name: "longer",
                 statement: equals(
                   carrier: integer(),
-                  left: counted(
-                    first,
-                    call(function: "successor", arguments: [previous]),
-                  ),
+                  left: counted(first, call(function: "successor", arguments: [previous])),
                   right: call(
                     function: "Integer.add",
                     arguments: [Number(1), counted(after(first), previous)],
@@ -1517,10 +1284,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
                 ),
                 proof: [Decide(Compute)],
               },
-              Fact {
-                name: "next",
-                proof: call(function: "again", arguments: [after(first)]),
-              },
+              Fact { name: "next", proof: call(function: "again", arguments: [after(first)]) },
               Decide(Arithmetic),
             ],
           },
@@ -1528,10 +1292,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
       },
     ],
   )!
-  stepped := call(
-    function: "LoopStep",
-    arguments: [Name("state"), Name("value")],
-  )
+  stepped := call(function: "LoopStep", arguments: [Name("state"), Name("value")])
   binders: [](String, NamedTerm) = [
     ("state", Name("Type")),
     ("value", Name("Type")),
@@ -1572,10 +1333,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
             Name("state"),
             Name("value"),
             function_of(binders: [("_", stepped)], body: stepped),
-            function_of(
-              binders: [("next", Name("state"))],
-              body: range_folded(tail, Name("next")),
-            ),
+            function_of(binders: [("next", Name("state"))], body: range_folded(tail, Name("next"))),
             function_of(
               binders: [("result", Name("value"))],
               body: call(
@@ -1594,10 +1352,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
       ("i", integer()),
       ("current", Name("state")),
       ("among", among(tail, Name("i"))),
-      (
-        "now",
-        call(function: "holds_at", arguments: [Name("i"), Name("current")]),
-      ),
+      ("now", call(function: "holds_at", arguments: [Name("i"), Name("current")])),
     ],
     body: call(
       function: "passes",
@@ -1617,10 +1372,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
     ),
   )
   successor_case := function_of(
-    binders: [
-      ("previous", natural),
-      ("again", from_every_start(loop_step, previous)),
-    ],
+    binders: [("previous", natural), ("again", from_every_start(loop_step, previous))],
     body: function_of(
       binders: start_binders(loop_step, succeeded),
       body: call(
@@ -1632,31 +1384,17 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
           function_of(
             binders: [
               ("next", Name("state")),
-              (
-                "next_holds",
-                call(
-                  function: "holds_at",
-                  arguments: [after(first), Name("next")],
-                ),
-              ),
+              ("next_holds", call(function: "holds_at", arguments: [after(first), Name("next")])),
             ],
             body: call(
               function: "again",
-              arguments: [
-                after(first),
-                later_passes,
-                Name("next"),
-                Name("next_holds"),
-              ],
+              arguments: [after(first), later_passes, Name("next"), Name("next_holds")],
             ),
           ),
           function_of(
             binders: [
               ("result", Name("value")),
-              (
-                "stop_holds",
-                call(function: "stopped", arguments: [Name("result")]),
-              ),
+              ("stop_holds", call(function: "stopped", arguments: [Name("result")])),
             ],
             body: Name("stop_holds"),
           ),
@@ -1671,10 +1409,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
                 arguments: [
                   same_value(left: first, right: first),
                   any_same(tail, first),
-                  call(
-                    function: "Integer.same_value_reflexive",
-                    arguments: [first],
-                  ),
+                  call(function: "Integer.same_value_reflexive", arguments: [first]),
                 ],
               ),
               Name("holds"),
@@ -1697,10 +1432,7 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
         function: "Natural.recursor",
         arguments: [
           each_pass,
-          function_of(
-            binders: start_binders(loop_step, Name("zero")),
-            body: Name("holds"),
-          ),
+          function_of(binders: start_binders(loop_step, Name("zero")), body: Name("holds")),
           successor_case,
           Name("count"),
         ],
@@ -1714,29 +1446,17 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
       binders: [
         ("state", Name("Type")),
         ("kept", implies(condition: Name("state"), conclusion: Name("Type"))),
-        (
-          "folded",
-          call(function: "LoopStep", arguments: [Name("state"), Name("state")]),
-        ),
+        ("folded", call(function: "LoopStep", arguments: [Name("state"), Name("state")])),
         ("held", either_end_holds(loop_step, Name("folded"))),
       ],
-      body: call(
-        function: "kept",
-        arguments: [ended_state(Name("state"), Name("folded"))],
-      ),
+      body: call(function: "kept", arguments: [ended_state(Name("state"), Name("folded"))]),
     ),
     steps: [
       Match {
         subject: "folded",
         arms: [
-          ProofArm {
-            names: ["end"],
-            proof: [Fact { name: "known", proof: Name("held") }],
-          },
-          ProofArm {
-            names: ["end"],
-            proof: [Fact { name: "known", proof: Name("held") }],
-          },
+          ProofArm { names: ["end"], proof: [Fact { name: "known", proof: Name("held") }] },
+          ProofArm { names: ["end"], proof: [Fact { name: "known", proof: Name("held") }] },
         ],
       },
     ],
@@ -1746,14 +1466,8 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
 }
 
 /// The library with `LoopStep.never_stopped`: a loop step of which no stop can hold (`False` at a stop, `kept` when it goes on) gives `none` to a match whose arm for going on is `none`.
-fn with_never_stopped(
-  library: Library,
-  loop_step: usize,
-) -> Library ! ProofError {
-  step_type := call(
-    function: "LoopStep",
-    arguments: [Name("state"), Name("value")],
-  )
+fn with_never_stopped(library: Library, loop_step: usize) -> Library ! ProofError {
+  step_type := call(function: "LoopStep", arguments: [Name("state"), Name("value")])
   binders: [](String, NamedTerm) = [
     ("state", Name("Type")),
     ("value", Name("Type")),
@@ -1790,16 +1504,10 @@ fn with_never_stopped(
                 ("loop.end", Name("state")),
                 ("_", call(function: "kept", arguments: [Name("loop.end")])),
               ],
-              body: call(
-                function: "Reflexive",
-                arguments: [Name("result"), Name("none")],
-              ),
+              body: call(function: "Reflexive", arguments: [Name("result"), Name("none")]),
             ),
             function_of(
-              binders: [
-                ("loop.value", Name("value")),
-                ("loop.absurd", Name("False")),
-              ],
+              binders: [("loop.value", Name("value")), ("loop.absurd", Name("False"))],
               body: call(
                 function: "False.recursor",
                 arguments: [
@@ -1807,10 +1515,7 @@ fn with_never_stopped(
                     binders: [("_", Name("False"))],
                     body: equals(
                       carrier: Name("result"),
-                      left: call(
-                        function: "some",
-                        arguments: [Name("loop.value")],
-                      ),
+                      left: call(function: "some", arguments: [Name("loop.value")]),
                       right: Name("none"),
                     ),
                   ),
@@ -1835,15 +1540,7 @@ fn never_stops(_loop_step: usize, _folded: NamedTerm) -> NamedTerm {
       Name("state"),
       Name("value"),
       function_of(
-        binders: [
-          (
-            "_",
-            call(
-              function: "LoopStep",
-              arguments: [Name("state"), Name("value")],
-            ),
-          ),
-        ],
+        binders: [("_", call(function: "LoopStep", arguments: [Name("state"), Name("value")]))],
         body: Name("Type"),
       ),
       Name("kept"),
@@ -1863,15 +1560,7 @@ fn none_matched(_folded: NamedTerm) -> NamedTerm {
         Name("state"),
         Name("value"),
         function_of(
-          binders: [
-            (
-              "_",
-              call(
-                function: "LoopStep",
-                arguments: [Name("state"), Name("value")],
-              ),
-            ),
-          ],
+          binders: [("_", call(function: "LoopStep", arguments: [Name("state"), Name("value")]))],
           body: Name("result"),
         ),
         function_of(binders: [("_", Name("state"))], body: Name("none")),
@@ -1891,15 +1580,7 @@ fn either_end_holds(_loop_step: usize, _folded: NamedTerm) -> NamedTerm {
       Name("state"),
       Name("state"),
       function_of(
-        binders: [
-          (
-            "_",
-            call(
-              function: "LoopStep",
-              arguments: [Name("state"), Name("state")],
-            ),
-          ),
-        ],
+        binders: [("_", call(function: "LoopStep", arguments: [Name("state"), Name("state")]))],
         body: Name("Type"),
       ),
       function_of(
@@ -1923,9 +1604,7 @@ pub fn ended_state(_state, _folded: NamedTerm) -> NamedTerm {
       _state,
       _state,
       function_of(
-        binders: [
-          ("_", call(function: "LoopStep", arguments: [_state, _state])),
-        ],
+        binders: [("_", call(function: "LoopStep", arguments: [_state, _state]))],
         body: _state,
       ),
       function_of(binders: [("loop.final", _state)], body: Name("loop.final")),
@@ -1949,10 +1628,7 @@ fn any_same(_range, _wanted: NamedTerm) -> NamedTerm {
     arguments: [
       integer(),
       _range,
-      function_of(
-        binders: [("x", integer())],
-        body: same_value(left: Name("x"), right: _wanted),
-      ),
+      function_of(binders: [("x", integer())], body: same_value(left: Name("x"), right: _wanted)),
     ],
   )
 }
@@ -1988,11 +1664,7 @@ fn next_holds(_loop_step: usize, _at, _taken: NamedTerm) -> NamedTerm {
 }
 
 /// `next_holds` over `parts`.
-fn next_holds_of(
-  _loop_step: usize,
-  _at, _taken: NamedTerm,
-  parts: LoopParts,
-) -> NamedTerm {
+fn next_holds_of(_loop_step: usize, _at, _taken: NamedTerm, parts: LoopParts) -> NamedTerm {
   step_type := call(function: "LoopStep", arguments: [parts.state, parts.value])
   Applied {
     function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
@@ -2002,17 +1674,11 @@ fn next_holds_of(
       function_of(binders: [("_", step_type)], body: Name("Type")),
       function_of(
         binders: [("loop.next", parts.state)],
-        body: Applied {
-          function: parts.holds_at,
-          arguments: [after(_at), Name("loop.next")],
-        },
+        body: Applied { function: parts.holds_at, arguments: [after(_at), Name("loop.next")] },
       ),
       function_of(
         binders: [("loop.stop", parts.value)],
-        body: Applied {
-          function: parts.stopped,
-          arguments: [Name("loop.stop")],
-        },
+        body: Applied { function: parts.stopped, arguments: [Name("loop.stop")] },
       ),
       _taken,
     ],
@@ -2020,10 +1686,7 @@ fn next_holds_of(
 }
 
 /// `holds_at` at the range's end when `folded` goes on to the end; `True` when it stops.
-fn range_finished(
-  _loop_step: usize,
-  _start, _count, _folded: NamedTerm,
-) -> NamedTerm {
+fn range_finished(_loop_step: usize, _start, _count, _folded: NamedTerm) -> NamedTerm {
   finished_at(
     _loop_step,
     call(function: "Integer.range_end", arguments: [_start, _count]),
@@ -2033,11 +1696,7 @@ fn range_finished(
 }
 
 /// `holds_at(end, e)` over `parts` when `folded` goes on to `e`; `True` when it stops.
-fn finished_at(
-  _loop_step: usize,
-  _end, _folded: NamedTerm,
-  parts: LoopParts,
-) -> NamedTerm {
+fn finished_at(_loop_step: usize, _end, _folded: NamedTerm, parts: LoopParts) -> NamedTerm {
   step_type := call(function: "LoopStep", arguments: [parts.state, parts.value])
   Applied {
     function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
@@ -2047,17 +1706,11 @@ fn finished_at(
       function_of(binders: [("_", step_type)], body: Name("Type")),
       function_of(
         binders: [("loop.end", parts.state)],
-        body: Applied {
-          function: parts.holds_at,
-          arguments: [_end, Name("loop.end")],
-        },
+        body: Applied { function: parts.holds_at, arguments: [_end, Name("loop.end")] },
       ),
       function_of(
         binders: [("loop.stop", parts.value)],
-        body: Applied {
-          function: parts.stopped,
-          arguments: [Name("loop.stop")],
-        },
+        body: Applied { function: parts.stopped, arguments: [Name("loop.stop")] },
       ),
       _folded,
     ],
@@ -2077,11 +1730,7 @@ pub fn range_loop_lemma(
   loop_step := match library.table.get("LoopStep") {
     Some(Inductive(id)) => id,
     _ => {
-      return ProofError {
-        step: "library",
-        goal: "",
-        reason: "the base library has no `LoopStep`",
-      }
+      return ProofError { step: "library", goal: "", reason: "the base library has no `LoopStep`" }
     },
   }
   count := call(
@@ -2089,10 +1738,7 @@ pub fn range_loop_lemma(
     arguments: [
       call(
         function: "Integer.add",
-        arguments: [
-          last,
-          call(function: "Integer.multiply", arguments: [Number(-1), first]),
-        ],
+        arguments: [last, call(function: "Integer.multiply", arguments: [Number(-1), first])],
       ),
     ],
   )
@@ -2137,10 +1783,7 @@ pub fn range_loop_lemma(
     },
     Fact {
       name: "loop.ends",
-      proof: call(
-        function: "Integer.range_end_counted",
-        arguments: [count, first],
-      ),
+      proof: call(function: "Integer.range_end_counted", arguments: [count, first]),
     },
   ]
   mut bounds: []Step = []
@@ -2155,21 +1798,14 @@ pub fn range_loop_lemma(
   ]
   attempts: [][]Step = [
     bounds + [Simplify { laws: known_laws, once_only: false }],
-    bounds
-      + [Simplify { laws: known_laws, once_only: false }, Decide(Arithmetic)],
+    bounds + [Simplify { laws: known_laws, once_only: false }, Decide(Arithmetic)],
     bounds + [Decide(Arithmetic)],
-    range_bounds
-      + [Simplify { laws: inner, once_only: false }, Decide(Arithmetic)],
+    range_bounds + [Simplify { laws: inner, once_only: false }, Decide(Arithmetic)],
   ]
   mut known: Library? = None
   mut refusal := ProofError { step: "a loop's pass", goal: name, reason: "" }
   for attempt in attempts {
-    match proven(
-      library,
-      name: name + ".passes",
-      statement: pass_statement,
-      steps: attempt,
-    ) {
+    match proven(library, name: name + ".passes", statement: pass_statement, steps: attempt) {
       Ok(result) => {
         known = Some(result.0)
         break
@@ -2194,17 +1830,8 @@ pub fn range_loop_lemma(
   binders: [](String, NamedTerm) = free
     + [
       ("loop.start", parts.state),
-      (
-        "loop.ordered",
-        call(function: "Integer.less_equal", arguments: [first, last]),
-      ),
-      (
-        "loop.holds",
-        Applied {
-          function: parts.holds_at,
-          arguments: [first, Name("loop.start")],
-        },
-      ),
+      ("loop.ordered", call(function: "Integer.less_equal", arguments: [first, last])),
+      ("loop.holds", Applied { function: parts.holds_at, arguments: [first, Name("loop.start")] }),
     ]
   reached := call(function: "Integer.range_end", arguments: [first, count])
   reaching := call(
@@ -2215,14 +1842,7 @@ pub fn range_loop_lemma(
       function_of(
         binders: [
           ("loop.reached", integer()),
-          (
-            "_",
-            equals(
-              carrier: integer(),
-              left: reached,
-              right: Name("loop.reached"),
-            ),
-          ),
+          ("_", equals(carrier: integer(), left: reached, right: Name("loop.reached"))),
         ],
         body: finished_at(loop_step, Name("loop.reached"), folded, parts),
       ),
@@ -2236,28 +1856,19 @@ pub fn range_loop_lemma(
           parts.stopped,
           count,
           first,
-          call(
-            function: name + ".passes",
-            arguments: [Name(binder.0) for binder in free],
-          ),
+          call(function: name + ".passes", arguments: [Name(binder.0) for binder in free]),
           Name("loop.start"),
           Name("loop.holds"),
         ],
       ),
       last,
-      call(
-        function: "Integer.range_end_reaches",
-        arguments: [first, last, Name("loop.ordered")],
-      ),
+      call(function: "Integer.range_end_reaches", arguments: [first, last, Name("loop.ordered")]),
     ],
   )
   if kept {
     holds_last := function_of(
       binders: [("loop.end", parts.state)],
-      body: Applied {
-        function: parts.holds_at,
-        arguments: [last, Name("loop.end")],
-      },
+      body: Applied { function: parts.holds_at, arguments: [last, Name("loop.end")] },
     )
     return with_definition(
       library: passed,
@@ -2281,10 +1892,7 @@ pub fn range_loop_lemma(
   with_definition(
     library: passed,
     name,
-    statement: for_all(
-      binders,
-      body: finished_at(loop_step, last, folded, parts),
-    ),
+    statement: for_all(binders, body: finished_at(loop_step, last, folded, parts)),
     value: function_of(binders, body: reaching),
   )
 }
@@ -2301,11 +1909,7 @@ pub fn returning_loop_lemma(
   loop_step := match library.table.get("LoopStep") {
     Some(Inductive(id)) => id,
     _ => {
-      return ProofError {
-        step: "library",
-        goal: "",
-        reason: "the base library has no `LoopStep`",
-      }
+      return ProofError { step: "library", goal: "", reason: "the base library has no `LoopStep`" }
     },
   }
   count := call(
@@ -2313,10 +1917,7 @@ pub fn returning_loop_lemma(
     arguments: [
       call(
         function: "Integer.add",
-        arguments: [
-          last,
-          call(function: "Integer.multiply", arguments: [Number(-1), first]),
-        ],
+        arguments: [last, call(function: "Integer.multiply", arguments: [Number(-1), first])],
       ),
     ],
   )
@@ -2337,14 +1938,8 @@ pub fn returning_loop_lemma(
     binders: [
       ("loop.i", integer()),
       ("loop.current", parts.state),
-      (
-        "loop.above",
-        call(function: "Integer.less_equal", arguments: [first, i]),
-      ),
-      (
-        "loop.below",
-        call(function: "Integer.less_equal", arguments: [after(i), last]),
-      ),
+      ("loop.above", call(function: "Integer.less_equal", arguments: [first, i])),
+      ("loop.below", call(function: "Integer.less_equal", arguments: [after(i), last])),
       ("loop.held", held),
     ],
     body: pass_after,
@@ -2388,22 +1983,13 @@ pub fn returning_loop_lemma(
   mut binders := free + [("loop.passes", passes), ("loop.start", parts.state)]
   if has_invariant {
     mut binders.push(
-      (
-        "loop.holds",
-        Applied {
-          function: parts.holds_at,
-          arguments: [first, Name("loop.start")],
-        },
-      ),
+      ("loop.holds", Applied { function: parts.holds_at, arguments: [first, Name("loop.start")] }),
     )
   }
   binders += [
     ("loop.result", Name("Type")),
     ("loop.none", Name("loop.result")),
-    (
-      "loop.some",
-      implies(condition: parts.value, conclusion: Name("loop.result")),
-    ),
+    ("loop.some", implies(condition: parts.value, conclusion: Name("loop.result"))),
   ]
   reached := call(function: "Integer.range_end", arguments: [first, count])
   with_definition(
@@ -2419,15 +2005,7 @@ pub fn returning_loop_lemma(
             parts.state,
             parts.value,
             function_of(
-              binders: [
-                (
-                  "_",
-                  call(
-                    function: "LoopStep",
-                    arguments: [parts.state, parts.value],
-                  ),
-                ),
-              ],
+              binders: [("_", call(function: "LoopStep", arguments: [parts.state, parts.value]))],
               body: Name("loop.result"),
             ),
             function_of(binders: [("_", parts.state)], body: Name("loop.none")),
@@ -2450,10 +2028,7 @@ pub fn returning_loop_lemma(
           Name("loop.some"),
           function_of(
             binders: [("loop.end", parts.state)],
-            body: Applied {
-              function: parts.holds_at,
-              arguments: [reached, Name("loop.end")],
-            },
+            body: Applied { function: parts.holds_at, arguments: [reached, Name("loop.end")] },
           ),
           folded,
           call(
@@ -2484,22 +2059,12 @@ pub fn returning_loop_lemma(
 fn range_folded(_range, _from: NamedTerm) -> NamedTerm {
   call(
     function: "fold_until",
-    arguments: [
-      integer(),
-      Name("state"),
-      Name("value"),
-      _range,
-      _from,
-      Name("step"),
-    ],
+    arguments: [integer(), Name("state"), Name("value"), _range, _from, Name("step")],
   )
 }
 
 /// The parameters after a range's count: its first integer, every pass keeping the invariant, a start state and the invariant there.
-fn start_binders(
-  _loop_step: usize,
-  _count: NamedTerm,
-) -> [](String, NamedTerm) {
+fn start_binders(_loop_step: usize, _count: NamedTerm) -> [](String, NamedTerm) {
   first := Name("first")
   [
     ("first", integer()),
@@ -2510,10 +2075,7 @@ fn start_binders(
         body: implies(
           condition: among(ranged(first, _count), Name("i")),
           conclusion: implies(
-            condition: call(
-              function: "holds_at",
-              arguments: [Name("i"), Name("current")],
-            ),
+            condition: call(function: "holds_at", arguments: [Name("i"), Name("current")]),
             conclusion: next_holds(
               _loop_step,
               Name("i"),
@@ -2558,13 +2120,7 @@ fn with_natural_counts(_library: Library) -> Library ! ProofError {
     name: "Integer.counted_from_zero",
     statement: for_all(
       binders: [
-        (
-          "held",
-          call(
-            function: "Integer.less_equal",
-            arguments: [Number(0), Number(0)],
-          ),
-        ),
+        ("held", call(function: "Integer.less_equal", arguments: [Number(0), Number(0)])),
         ("start", integer()),
       ],
       body: equals(
@@ -2581,15 +2137,9 @@ fn with_natural_counts(_library: Library) -> Library ! ProofError {
     statement: for_all(
       binders: [
         ("k", integer()),
-        (
-          "before",
-          call(function: "Integer.less_equal", arguments: [Number(0), k]),
-        ),
+        ("before", call(function: "Integer.less_equal", arguments: [Number(0), k])),
         ("again", counted_everywhere(k, Name("before"))),
-        (
-          "held",
-          call(function: "Integer.less_equal", arguments: [Number(0), after(k)]),
-        ),
+        ("held", call(function: "Integer.less_equal", arguments: [Number(0), after(k)])),
         ("start", integer()),
       ],
       body: equals(
@@ -2620,25 +2170,16 @@ fn with_natural_counts(_library: Library) -> Library ! ProofError {
           carrier: integer(),
           left: counted(
             start,
-            call(
-              function: "successor",
-              arguments: [counting(k, Name("before"))],
-            ),
+            call(function: "successor", arguments: [counting(k, Name("before"))]),
           ),
           right: call(
             function: "Integer.add",
-            arguments: [
-              Number(1),
-              counted(after(start), counting(k, Name("before"))),
-            ],
+            arguments: [Number(1), counted(after(start), counting(k, Name("before")))],
           ),
         ),
         proof: [Decide(Compute)],
       },
-      Fact {
-        name: "next",
-        proof: call(function: "again", arguments: [after(start)]),
-      },
+      Fact { name: "next", proof: call(function: "again", arguments: [after(start)]) },
       Decide(Arithmetic),
     ],
   )!
@@ -2653,10 +2194,7 @@ fn counting_step() -> NamedTerm {
   function_of(
     binders: [
       ("k", integer()),
-      (
-        "_",
-        call(function: "Integer.less_equal", arguments: [Number(0), Name("k")]),
-      ),
+      ("_", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
       ("counted", Name("Natural")),
     ],
     body: call(function: "successor", arguments: [Name("counted")]),
@@ -2675,11 +2213,7 @@ fn counting(_k, _held: NamedTerm) -> NamedTerm {
 fn counted_everywhere(_k, _held: NamedTerm) -> NamedTerm {
   for_all(
     binders: [("start", integer())],
-    body: equals(
-      carrier: integer(),
-      left: counted(Name("start"), counting(_k, _held)),
-      right: _k,
-    ),
+    body: equals(carrier: integer(), left: counted(Name("start"), counting(_k, _held)), right: _k),
   )
 }
 
@@ -2707,10 +2241,7 @@ fn natural_counted(_library: Library) -> Library ! ProofError {
         arguments: [
           every_proof,
           function_of(
-            binders: [
-              ("proof", at_least_zero(Number(0))),
-              ("start", integer()),
-            ],
+            binders: [("proof", at_least_zero(Number(0))), ("start", integer())],
             body: call(
               function: "Integer.counted_from_zero",
               arguments: [Name("proof"), Name("start")],
@@ -2729,10 +2260,7 @@ fn natural_counted(_library: Library) -> Library ! ProofError {
               ),
             ],
             body: function_of(
-              binders: [
-                ("proof", at_least_zero(after(Name("n")))),
-                ("start", integer()),
-              ],
+              binders: [("proof", at_least_zero(after(Name("n")))), ("start", integer())],
               body: call(
                 function: "Integer.counted_step",
                 arguments: [
@@ -2757,50 +2285,30 @@ fn natural_counted(_library: Library) -> Library ! ProofError {
     binders: [("decision", bool())],
     body: for_all(
       binders: [
-        (
-          "known",
-          equals(carrier: bool(), left: decided, right: Name("decision")),
-        ),
+        ("known", equals(carrier: bool(), left: decided, right: Name("decision"))),
         ("start", integer()),
       ],
       body: equals(
         carrier: integer(),
-        left: counted(
-          Name("start"),
-          by_decision(Name("decision"), Name("known")),
-        ),
+        left: counted(Name("start"), by_decision(Name("decision"), Name("known"))),
         right: k,
       ),
     ),
   )
-  holds_ := call(
-    function: "Integer.at_most_value_holds",
-    arguments: [Number(0), k, Name("held")],
-  )
+  holds_ := call(function: "Integer.at_most_value_holds", arguments: [Number(0), k, Name("held")])
   library_ := with_definition(
     library,
     name: "Integer.to_natural_counted",
     statement: for_all(
-      binders: [
-        ("k", integer()),
-        ("held", at_least_zero(k)),
-        ("start", integer()),
-      ],
+      binders: [("k", integer()), ("held", at_least_zero(k)), ("start", integer())],
       body: equals(
         carrier: integer(),
-        left: counted(
-          Name("start"),
-          call(function: "Integer.to_natural", arguments: [k]),
-        ),
+        left: counted(Name("start"), call(function: "Integer.to_natural", arguments: [k])),
         right: k,
       ),
     ),
     value: function_of(
-      binders: [
-        ("k", integer()),
-        ("held", at_least_zero(k)),
-        ("start", integer()),
-      ],
+      binders: [("k", integer()), ("held", at_least_zero(k)), ("start", integer())],
       body: call(
         function: "Bool.recursor",
         arguments: [
@@ -2856,11 +2364,7 @@ fn by_decision(_decision, _known: NamedTerm) -> NamedTerm {
       function_of(
         binders: [("decision", bool())],
         body: implies(
-          condition: equals(
-            carrier: bool(),
-            left: decided,
-            right: Name("decision"),
-          ),
+          condition: equals(carrier: bool(), left: decided, right: Name("decision")),
           conclusion: Name("Natural"),
         ),
       ),
@@ -2868,10 +2372,7 @@ fn by_decision(_decision, _known: NamedTerm) -> NamedTerm {
         binders: [("holds", is_true(decided))],
         body: counting(
           k,
-          call(
-            function: "Integer.at_most_value_gives",
-            arguments: [Number(0), k, Name("holds")],
-          ),
+          call(function: "Integer.at_most_value_gives", arguments: [Number(0), k, Name("holds")]),
         ),
       ),
       function_of(binders: [("_", is_false(decided))], body: Name("zero")),
@@ -2887,10 +2388,7 @@ fn range_reaches(library: Library) -> Library ! ProofError {
   b := Name("b")
   apart := call(
     function: "Integer.add",
-    arguments: [
-      b,
-      call(function: "Integer.multiply", arguments: [Number(-1), a]),
-    ],
+    arguments: [b, call(function: "Integer.multiply", arguments: [Number(-1), a])],
   )
   counts := call(function: "Integer.to_natural", arguments: [apart])
   reached := added(
@@ -2905,24 +2403,14 @@ fn range_reaches(library: Library) -> Library ! ProofError {
       body: equals(carrier: integer(), left: ended(a, counts), right: b),
     ),
     steps: [
-      Lemma {
-        name: "apart",
-        statement: at_least_zero(apart),
-        proof: [Decide(Arithmetic)],
-      },
+      Lemma { name: "apart", statement: at_least_zero(apart), proof: [Decide(Arithmetic)] },
       Fact {
         name: "ends",
-        proof: call(
-          function: "Integer.range_end_counted",
-          arguments: [counts, a],
-        ),
+        proof: call(function: "Integer.range_end_counted", arguments: [counts, a]),
       },
       Fact {
         name: "length",
-        proof: call(
-          function: "Integer.to_natural_counted",
-          arguments: [apart, Name("apart"), a],
-        ),
+        proof: call(function: "Integer.to_natural_counted", arguments: [apart, Name("apart"), a]),
       },
       Decide(Arithmetic),
     ],
@@ -2962,19 +2450,13 @@ fn range_members(library: Library) -> Library ! ProofError {
                 proof: absurd(
                   goal: is_true(y),
                   value: Name("true"),
-                  holds_: call(
-                    function: "Reflexive",
-                    arguments: [bool(), Name("true")],
-                  ),
+                  holds_: call(function: "Reflexive", arguments: [bool(), Name("true")]),
                   fails: Name("fails"),
                 ),
               },
             ],
           },
-          ProofArm {
-            names: [],
-            proof: [Fact { name: "known", proof: Name("held") }],
-          },
+          ProofArm { names: [], proof: [Fact { name: "known", proof: Name("held") }] },
         ],
       },
     ],
@@ -2989,10 +2471,7 @@ fn range_members(library: Library) -> Library ! ProofError {
         (
           "held",
           is_true(
-            call(
-              function: "Bool.or",
-              arguments: [call(function: "Bool.not", arguments: [x]), y],
-            ),
+            call(function: "Bool.or", arguments: [call(function: "Bool.not", arguments: [x]), y]),
           ),
         ),
         ("sure", is_true(x)),
@@ -3003,10 +2482,7 @@ fn range_members(library: Library) -> Library ! ProofError {
       Match {
         subject: "x",
         arms: [
-          ProofArm {
-            names: [],
-            proof: [Fact { name: "known", proof: Name("held") }],
-          },
+          ProofArm { names: [], proof: [Fact { name: "known", proof: Name("held") }] },
           ProofArm {
             names: [],
             proof: [
@@ -3016,10 +2492,7 @@ fn range_members(library: Library) -> Library ! ProofError {
                   goal: is_true(y),
                   value: Name("false"),
                   holds_: Name("sure"),
-                  fails: call(
-                    function: "Reflexive",
-                    arguments: [bool(), Name("false")],
-                  ),
+                  fails: call(function: "Reflexive", arguments: [bool(), Name("false")]),
                 ),
               },
             ],
@@ -3033,10 +2506,7 @@ fn range_members(library: Library) -> Library ! ProofError {
     name: "Integer.range_end_at_least",
     statement: for_all(
       binders: [("count", Name("Natural")), ("first", integer())],
-      body: call(
-        function: "Integer.less_equal",
-        arguments: [first, ended(first, Name("count"))],
-      ),
+      body: call(function: "Integer.less_equal", arguments: [first, ended(first, Name("count"))]),
     ),
     steps: [
       Match {
@@ -3055,10 +2525,7 @@ fn range_members(library: Library) -> Library ! ProofError {
                 ),
                 proof: [Decide(Compute)],
               },
-              Fact {
-                name: "next",
-                proof: call(function: "again", arguments: [after(first)]),
-              },
+              Fact { name: "next", proof: call(function: "again", arguments: [after(first)]) },
               Decide(Arithmetic),
             ],
           },
@@ -3181,16 +2648,7 @@ fn range_member_below_end(library: Library) -> Library ! ProofError {
           function_of(
             binders: [("decision", bool())],
             body: for_all(
-              binders: [
-                (
-                  "known",
-                  equals(
-                    carrier: bool(),
-                    left: decided,
-                    right: Name("decision"),
-                  ),
-                ),
-              ],
+              binders: [("known", equals(carrier: bool(), left: decided, right: Name("decision")))],
               body: equals(
                 carrier: natural,
                 left: by_decision(Name("decision"), Name("known")),
@@ -3226,10 +2684,7 @@ fn range_member_below_end(library: Library) -> Library ! ProofError {
   i := Name("i")
   apart := call(
     function: "Integer.add",
-    arguments: [
-      b,
-      call(function: "Integer.multiply", arguments: [Number(-1), a]),
-    ],
+    arguments: [b, call(function: "Integer.multiply", arguments: [Number(-1), a])],
   )
   counts := call(function: "Integer.to_natural", arguments: [apart])
   held := among(ranged(a, counts), i)
@@ -3252,12 +2707,7 @@ fn range_member_below_end(library: Library) -> Library ! ProofError {
           ),
         ),
       ],
-      body: is_false(
-        any_same(
-          ranged(a, call(function: "Integer.to_natural", arguments: [k])),
-          i,
-        ),
-      ),
+      body: is_false(any_same(ranged(a, call(function: "Integer.to_natural", arguments: [k])), i)),
     ),
     steps: [Simplify { laws: [], once_only: false }],
   )!
@@ -3265,12 +2715,7 @@ fn range_member_below_end(library: Library) -> Library ! ProofError {
     library: known,
     name: "Integer.range_member_below_end",
     statement: for_all(
-      binders: [
-        ("a", integer()),
-        ("b", integer()),
-        ("i", integer()),
-        ("held", held),
-      ],
+      binders: [("a", integer()), ("b", integer()), ("i", integer()), ("held", held)],
       body: below,
     ),
     steps: [
@@ -3280,10 +2725,7 @@ fn range_member_below_end(library: Library) -> Library ! ProofError {
         holds_proof: [
           Fact {
             name: "ordered.below",
-            proof: call(
-              function: "Integer.at_most_value_gives",
-              arguments: [a, b, Name("ordered")],
-            ),
+            proof: call(function: "Integer.at_most_value_gives", arguments: [a, b, Name("ordered")]),
           },
           Fact {
             name: "reaches",
@@ -3311,10 +2753,7 @@ fn range_member_below_end(library: Library) -> Library ! ProofError {
           },
           Lemma {
             name: "negative",
-            statement: call(
-              function: "Integer.less_equal",
-              arguments: [after(apart), Number(0)],
-            ),
+            statement: call(function: "Integer.less_equal", arguments: [after(apart), Number(0)]),
             proof: [Decide(Arithmetic)],
           },
           Fact {
@@ -3363,11 +2802,7 @@ fn decided_natural(_value, _decision, _known: NamedTerm) -> NamedTerm {
       function_of(
         binders: [("decision", bool())],
         body: implies(
-          condition: equals(
-            carrier: bool(),
-            left: decided,
-            right: Name("decision"),
-          ),
+          condition: equals(carrier: bool(), left: decided, right: Name("decision")),
           conclusion: Name("Natural"),
         ),
       ),
@@ -3396,14 +2831,8 @@ fn natural_steps(library: Library) -> Library ! ProofError {
   next := after(k)
   decided_next := at_most_value(left: Number(0), right: next)
   decided_here := at_most_value(left: Number(0), right: k)
-  successor_of := (_inner: NamedTerm) -> call(
-    function: "successor",
-    arguments: [_inner],
-  )
-  to_natural := (_inner: NamedTerm) -> call(
-    function: "Integer.to_natural",
-    arguments: [_inner],
-  )
+  successor_of := (_inner: NamedTerm) -> call(function: "successor", arguments: [_inner])
+  to_natural := (_inner: NamedTerm) -> call(function: "Integer.to_natural", arguments: [_inner])
   next_held := call(
     function: "Integer.at_most_value_gives",
     arguments: [Number(0), next, Name("known.next")],
@@ -3418,21 +2847,13 @@ fn natural_steps(library: Library) -> Library ! ProofError {
     left: decided_natural(next, _decision, _known),
     right: successor_of(to_natural(k)),
   )
-  binders := [
-    ("k", integer()),
-    ("above", at_least_zero(k)),
-    ("above.next", at_least_zero(next)),
-  ]
+  binders := [("k", integer()), ("above", at_least_zero(k)), ("above.next", at_least_zero(next))]
   mut known := with_definition(
     library,
     name: "Integer.to_natural_next",
     statement: for_all(
       binders,
-      body: equals(
-        carrier: natural,
-        left: to_natural(next),
-        right: successor_of(to_natural(k)),
-      ),
+      body: equals(carrier: natural, left: to_natural(next), right: successor_of(to_natural(k))),
     ),
     value: function_of(
       binders,
@@ -3443,14 +2864,7 @@ fn natural_steps(library: Library) -> Library ! ProofError {
             binders: [("decision", bool())],
             body: for_all(
               binders: [
-                (
-                  "known.next",
-                  equals(
-                    carrier: bool(),
-                    left: decided_next,
-                    right: Name("decision"),
-                  ),
-                ),
+                ("known.next", equals(carrier: bool(), left: decided_next, right: Name("decision"))),
               ],
               body: outer_goal(Name("decision"), Name("known.next")),
             ),
@@ -3466,11 +2880,7 @@ fn natural_steps(library: Library) -> Library ! ProofError {
                     binders: [
                       (
                         "known",
-                        equals(
-                          carrier: bool(),
-                          left: decided_here,
-                          right: Name("decision"),
-                        ),
+                        equals(carrier: bool(), left: decided_here, right: Name("decision")),
                       ),
                     ],
                     body: inner_goal(Name("decision"), Name("known")),
@@ -3538,19 +2948,11 @@ fn natural_steps(library: Library) -> Library ! ProofError {
         ("same", equals(carrier: integer(), left: n, right: next)),
         ("above", at_least_zero(k)),
       ],
-      body: equals(
-        carrier: natural,
-        left: to_natural(n),
-        right: successor_of(to_natural(k)),
-      ),
+      body: equals(carrier: natural, left: to_natural(n), right: successor_of(to_natural(k))),
     ),
     steps: [
       Simplify { laws: [Name("same")], once_only: false },
-      Lemma {
-        name: "above.next",
-        statement: at_least_zero(next),
-        proof: [Decide(Arithmetic)],
-      },
+      Lemma { name: "above.next", statement: at_least_zero(next), proof: [Decide(Arithmetic)] },
       Fact {
         name: "done",
         proof: call(
@@ -3567,16 +2969,9 @@ fn natural_steps(library: Library) -> Library ! ProofError {
     statement: for_all(
       binders: [
         ("n", integer()),
-        (
-          "held",
-          call(function: "Integer.less_equal", arguments: [Number(1), n]),
-        ),
+        ("held", call(function: "Integer.less_equal", arguments: [Number(1), n])),
       ],
-      body: equals(
-        carrier: natural,
-        left: to_natural(n),
-        right: successor_of(to_natural(less)),
-      ),
+      body: equals(carrier: natural, left: to_natural(n), right: successor_of(to_natural(less))),
     ),
     steps: [
       Lemma {
@@ -3584,11 +2979,7 @@ fn natural_steps(library: Library) -> Library ! ProofError {
         statement: equals(carrier: integer(), left: n, right: after(less)),
         proof: [Decide(Arithmetic)],
       },
-      Lemma {
-        name: "above",
-        statement: at_least_zero(less),
-        proof: [Decide(Arithmetic)],
-      },
+      Lemma { name: "above", statement: at_least_zero(less), proof: [Decide(Arithmetic)] },
       Fact {
         name: "done",
         proof: call(
@@ -3604,10 +2995,7 @@ fn natural_steps(library: Library) -> Library ! ProofError {
     statement: for_all(
       binders: [
         ("n", integer()),
-        (
-          "held",
-          call(function: "Integer.less_equal", arguments: [n, Number(0)]),
-        ),
+        ("held", call(function: "Integer.less_equal", arguments: [n, Number(0)])),
       ],
       body: equals(carrier: natural, left: to_natural(n), right: Name("zero")),
     ),
@@ -3634,10 +3022,7 @@ fn natural_steps(library: Library) -> Library ! ProofError {
         fails_proof: [
           Fact {
             name: "done",
-            proof: call(
-              function: "Integer.to_natural_negative",
-              arguments: [n, Name("ordered")],
-            ),
+            proof: call(function: "Integer.to_natural_negative", arguments: [n, Name("ordered")]),
           },
         ],
       },
@@ -3653,10 +3038,7 @@ pub fn integer_recursion_lemmas(
   counted: String,
   result, base, step: NamedTerm,
 ) -> (Library, []String) ! ProofError {
-  applied := Applied {
-    function: Name(name),
-    arguments: [Name(binder.0) for binder in binders],
-  }
+  applied := Applied { function: Name(name), arguments: [Name(binder.0) for binder in binders] }
   n := Name(counted)
   mut known := library
   mut made: []String = []
@@ -3685,10 +3067,7 @@ pub fn integer_recursion_lemmas(
       steps: [
         Fact {
           name: "recursion.counted",
-          proof: call(
-            function: equation.2,
-            arguments: [n, Name("recursion.held")],
-          ),
+          proof: call(function: equation.2, arguments: [n, Name("recursion.held")]),
         },
         Unfold { functions: [name] },
         Simplify { laws: [Name("recursion.counted")], once_only: false },
@@ -3703,10 +3082,7 @@ pub fn integer_recursion_lemmas(
 pub fn plus_minus_one(_value: NamedTerm) -> NamedTerm {
   call(
     function: "Integer.add",
-    arguments: [
-      _value,
-      call(function: "Integer.multiply", arguments: [Number(-1), Number(1)]),
-    ],
+    arguments: [_value, call(function: "Integer.multiply", arguments: [Number(-1), Number(1)])],
   )
 }
 

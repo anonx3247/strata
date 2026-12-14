@@ -59,10 +59,7 @@ pub type Command =
 pub type Paint = { pub on: Bool }
 
 /// Whether to color a stream: on when `FORCE_COLOR` is set, else for a terminal with `NO_COLOR` unset and `TERM` not `dumb`.
-pub fn colors_for(
-  terminal: Bool,
-  no_color, force_color, term: String?,
-) -> Bool {
+pub fn colors_for(terminal: Bool, no_color, force_color, term: String?) -> Bool {
   if (force_color or "") != "" {
     return true
   }

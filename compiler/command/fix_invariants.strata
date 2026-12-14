@@ -55,41 +55,22 @@ use verification.smt.solver.{find_solver, default_budget}
 use verification.proof_cache.{prover_version, empty_cache}
 use verification.ladder.Settings
 use verification.smt.verdict.Proven
-use verification.obligation.{
-  InvariantOnEntry,
-  InvariantAfterPass,
-  is_vacuity_check,
-}
+use verification.obligation.{InvariantOnEntry, InvariantAfterPass, is_vacuity_check}
 use verification.run.{Line, verify_stated}
-use verification.obligation.walk.{
-  Walk,
-  Placed,
-  start_walk,
-  walk_function,
-  provable,
-  body_start,
-}
+use verification.obligation.walk.{Walk, Placed, start_walk, walk_function, provable, body_start}
 use stored.index.name_of
 
 /// A `while` loop of a definition: the index its nodes start at in the definition, the statement, and the candidates to try. A `loop` has none.
 type Loop = { start: usize, statement: Statement, candidates: []Expression }
 
 /// What a search found for one definition: the clauses to write, by loop.
-type Search = {
-  kept: [][]Expression,
-  proven_before: Int,
-  proven_after: Int,
-  note: String?,
-}
+type Search = { kept: [][]Expression, proven_before: Int, proven_after: Int, note: String? }
 
 /// A method of an impl: the function, its parameters' keys in order, and the contract's method it is written as.
 type Method = { function: Id, parameters: []Id, written_as: Id? }
 
 /// The methods candidates are built from: each impl method by its target type and name, and every name.
-type Operators = {
-  methods: Dict[Id, Dict[String, Method]],
-  names: Dict[Id, String],
-}
+type Operators = { methods: Dict[Id, Dict[String, Method]], names: Dict[Id, String] }
 
 /// The methods of every impl of a program, by target type and name.
 fn operators_of(program: []Package) -> Operators {
@@ -102,10 +83,7 @@ fn operators_of(program: []Package) -> Operators {
           Contract { methods, .. } => {
             mut named: Dict[String, Id] = Dict {}
             for method in methods {
-              mut named.insert(
-                key: member.module.names.get(method.id) or "",
-                value: method.id,
-              )
+              mut named.insert(key: member.module.names.get(method.id) or "", value: method.id)
             }
             mut contracts.insert(key: definition.id, value: named)
           },
@@ -131,9 +109,7 @@ fn operators_of(program: []Package) -> Operators {
               },
               None => Dict {},
             }
-            mut found: Dict[String, Method] = methods.get(target_key) or {
-              Dict {}
-            }
+            mut found: Dict[String, Method] = methods.get(target_key) or { Dict {} }
             for method in own {
               name := member.module.names.get(method.id) or ""
               match method.form {
@@ -185,10 +161,7 @@ fn operation(
   Expression {
     type_: result,
     form: Call {
-      target: Static {
-        definition: method.function,
-        written_as: method.written_as,
-      },
+      target: Static { definition: method.function, written_as: method.written_as },
       arguments: [
         Argument { parameter: first, value: left },
         Argument { parameter: second, value: right },
@@ -206,9 +179,7 @@ fn number_like(operand: Expression, number: Int) -> Expression {
 fn method_name(operators: Operators, call: Expression) -> String {
   match call.form {
     Call { target, .. } => match target {
-      Static { definition, written_as } => operators.names.get(
-        written_as or definition,
-      ) or "",
+      Static { definition, written_as } => operators.names.get(written_as or definition) or "",
       _ => "",
     },
     _ => "",
@@ -237,11 +208,7 @@ fn add_candidate(mut found: []Expression, candidate: Expression?) {
 }
 
 /// The candidates a condition gives: for each part joined by `&&` that is one comparison, the comparison made non-strict, which still holds when the loop ends.
-fn condition_candidates(
-  operators: Operators,
-  condition: Expression,
-  mut found: []Expression,
-) {
+fn condition_candidates(operators: Operators, condition: Expression, mut found: []Expression) {
   truth := condition.type_
   match condition.form {
     And { left, right } => {
@@ -253,23 +220,11 @@ fn condition_candidates(
         Some((left, right)) => {
           add_candidate(
             mut found,
-            candidate: operation(
-              operators,
-              name: "le",
-              left,
-              right,
-              result: truth,
-            ),
+            candidate: operation(operators, name: "le", left, right, result: truth),
           )
           add_candidate(
             mut found,
-            candidate: operation(
-              operators,
-              name: "ge",
-              left,
-              right,
-              result: truth,
-            ),
+            candidate: operation(operators, name: "ge", left, right, result: truth),
           )
         },
         None => (),
@@ -281,13 +236,7 @@ fn condition_candidates(
       if operator == "lt" {
         add_candidate(
           mut found,
-          candidate: operation(
-            operators,
-            name: "le",
-            left,
-            right,
-            result: truth,
-          ),
+          candidate: operation(operators, name: "le", left, right, result: truth),
         )
       } else if operator == "le" {
         add_candidate(
@@ -309,13 +258,7 @@ fn condition_candidates(
       } else if operator == "gt" {
         add_candidate(
           mut found,
-          candidate: operation(
-            operators,
-            name: "ge",
-            left,
-            right,
-            result: truth,
-          ),
+          candidate: operation(operators, name: "ge", left, right, result: truth),
         )
       } else if operator == "ge" {
         add_candidate(
@@ -378,11 +321,7 @@ fn bound_value(ordered: []Node, binder: usize) -> Expression? {
 }
 
 /// The candidates of a loop: from its condition, then for each variable its body assigns.
-fn loop_candidates(
-  operators: Operators,
-  ordered: []Node,
-  statement: Statement,
-) -> []Expression {
+fn loop_candidates(operators: Operators, ordered: []Node, statement: Statement) -> []Expression {
   mut found: []Expression = []
   (condition, body) := match statement {
     While { condition, body, .. } => (condition, body),
@@ -414,23 +353,11 @@ fn loop_candidates(
       Some(bound) => if bound.form != (Integer { value: Small(0) }) {
         add_candidate(
           mut found,
-          candidate: operation(
-            operators,
-            name: "ge",
-            left: variable,
-            right: bound,
-            result: truth,
-          ),
+          candidate: operation(operators, name: "ge", left: variable, right: bound, result: truth),
         )
         add_candidate(
           mut found,
-          candidate: operation(
-            operators,
-            name: "le",
-            left: variable,
-            right: bound,
-            result: truth,
-          ),
+          candidate: operation(operators, name: "le", left: variable, right: bound, result: truth),
         )
       },
       None => (),
@@ -441,13 +368,7 @@ fn loop_candidates(
       if name.form != other.form && name.type_ == other.type_ {
         add_candidate(
           mut found,
-          candidate: operation(
-            operators,
-            name: "le",
-            left: name,
-            right: other,
-            result: truth,
-          ),
+          candidate: operation(operators, name: "le", left: name, right: other, result: truth),
         )
       }
     }
@@ -472,11 +393,7 @@ fn loops_under(node: Node, start: usize, mut found: []Loop) {
 }
 
 /// The loops of a top-level definition's functions, each with its candidates.
-fn loops_of(
-  operators: Operators,
-  functions: []Placed,
-  top: Definition,
-) -> []Loop {
+fn loops_of(operators: Operators, functions: []Placed, top: Definition) -> []Loop {
   ordered := nodes(top)
   mut found: []Loop = []
   for placed in functions {
@@ -500,10 +417,7 @@ fn loops_of(
 
 /// A node with each binder index at or past `from` moved by `shift`.
 fn shifted(node: Node, from, shift: usize) -> Node {
-  moved := map_children(
-    node,
-    change: child -> shifted(node: child, from, shift),
-  )
+  moved := map_children(node, change: child -> shifted(node: child, from, shift))
   match moved {
     ExpressionNode(expression) => match expression.form {
       Local { binder } => if binder >= from {
@@ -552,10 +466,7 @@ fn shifted_keys[T](
     value := table.get(key) or continue
     if key.definition == definition && key.node >= from {
       mut kept.insert(
-        key: NodeKey {
-          definition: key.definition,
-          node: node_index((key.node + shift).to_int()),
-        },
+        key: NodeKey { definition: key.definition, node: node_index((key.node + shift).to_int()) },
         value,
       )
     } else {
@@ -573,10 +484,7 @@ fn replaced(node: Node, before_change, after_change: Statement) -> Node {
     },
     _ => (),
   }
-  map_children(
-    node,
-    change: child -> replaced(node: child, before_change, after_change),
-  )
+  map_children(node, change: child -> replaced(node: child, before_change, after_change))
 }
 
 /// A module whose definition `top` has each loop's chosen clauses added after its own, the loops taken from the last; None when a loop is not found once.
@@ -626,11 +534,7 @@ fn with_clauses(
     }
     shift := sizes(clauses)
     definition = match shifted(
-      node: replaced(
-        node: DefinitionNode(definition),
-        before_change,
-        after_change,
-      ),
+      node: replaced(node: DefinitionNode(definition), before_change, after_change),
       from,
       shift,
     ) {
@@ -639,19 +543,9 @@ fn with_clauses(
     }
     current = Module {
       ...current,
-      local_names: shifted_keys(
-        table: current.local_names,
-        definition: top.id,
-        from,
-        shift,
-      ),
+      local_names: shifted_keys(table: current.local_names, definition: top.id, from, shift),
       docs: shifted_keys(table: current.docs, definition: top.id, from, shift),
-      comments: shifted_keys(
-        table: current.comments,
-        definition: top.id,
-        from,
-        shift,
-      ),
+      comments: shifted_keys(table: current.comments, definition: top.id, from, shift),
     }
   }
   definitions := [if each.id == top.id {
@@ -719,12 +613,7 @@ fn is_invariant(_line: Line) -> Bool {
 }
 
 /// Each obligation of a function up the ladder, with no cache.
-fn decided(
-  settings: Settings,
-  mut walk: Walk,
-  placed: Placed,
-  cap process: Process,
-) -> []Line {
+fn decided(settings: Settings, mut walk: Walk, placed: Placed, cap process: Process) -> []Line {
   walk_function(mut walk, placed)
   mut cache := empty_cache(prover_version())
   stated := walk.stated
@@ -799,12 +688,9 @@ fn search(
 ) -> Search {
   chosen := [found.candidates for found in loops]
   nothing := Search { kept: [], proven_before: 0, proven_after: 0, note: None }
-  (changed, with_candidates) := with_clauses(
-    module: module.module,
-    top,
-    loops,
-    chosen,
-  ) or { return Search { ...nothing, note: "its loops were not found again" } }
+  (changed, with_candidates) := with_clauses(module: module.module, top, loops, chosen) or {
+    return Search { ...nothing, note: "its loops were not found again" }
+  }
   mut modules: []PackageModule = []
   for member in package.modules {
     if member.path == module.path {
@@ -814,10 +700,7 @@ fn search(
     }
   }
   tried_package := Package { name: package.name, modules }
-  mut walk := start_walk(
-    packages: dependencies + [tried_package],
-    hashing: false,
-  )
+  mut walk := start_walk(packages: dependencies + [tried_package], hashing: false)
   changed_module := PackageModule { ...module, module: changed }
   mut nodes_found: [][]Int = []
   for placed in functions_of(
@@ -872,26 +755,12 @@ fn search(
   for node in candidates {
     mut every.insert(node)
   }
-  (before, _) := tried(
-    settings,
-    mut walk,
-    functions,
-    skipped: every,
-    candidates,
-    cap process,
-  )
+  (before, _) := tried(settings, mut walk, functions, skipped: every, candidates, cap process)
   mut skipped: Set[Int] = Set {}
   mut settled := false
   mut after := before
   while !settled {
-    (proven, failing) := tried(
-      settings,
-      mut walk,
-      functions,
-      skipped,
-      candidates,
-      cap process,
-    )
+    (proven, failing) := tried(settings, mut walk, functions, skipped, candidates, cap process)
     after = proven
     settled = failing.len() == 0
     for node in failing {
@@ -979,25 +848,13 @@ pub fn command(
   mut exit := 0
   for module in loaded.package.modules {
     for top in module.module.definitions {
-      functions := functions_of(
-        walk,
-        package: loaded.package,
-        module,
-        top,
-        selector,
-      )
+      functions := functions_of(walk, package: loaded.package, module, top, selector)
       if functions.len() == 0 {
         continue
       }
       loops := loops_of(
         operators,
-        functions: functions_of(
-          walk,
-          package: loaded.package,
-          module,
-          top,
-          selector: "",
-        ),
+        functions: functions_of(walk, package: loaded.package, module, top, selector: ""),
         top,
       )
       if !loops.any(each -> each.candidates.len() > 0) {
@@ -1036,10 +893,7 @@ pub fn command(
       if trace {
         for each in loops {
           condition := loop_condition(site, statement: each.statement)
-          candidates := [shown(
-            site,
-            value: candidate,
-          ) for candidate in each.candidates]
+          candidates := [shown(site, value: candidate) for candidate in each.candidates]
           console.print(
             f"tried: {place}: `while {condition}`: {join(parts: candidates, separator: "; ")}",
           )
@@ -1056,12 +910,7 @@ pub fn command(
         continue
       }
       mut refused: String? = None
-      match with_clauses(
-        module: module.module,
-        top,
-        loops,
-        chosen: found.kept,
-      ) {
+      match with_clauses(module: module.module, top, loops, chosen: found.kept) {
         Some((changed, definition)) => if !dry {
           given := print_definition(
             module: PackageModule { ...module, module: changed },
@@ -1072,9 +921,7 @@ pub fn command(
           match edit_under_lock(
             folder: options.folder,
             name: around.name,
-            changes: [
-              Change { module: module.path, text: given, removals: [] },
-            ],
+            changes: [Change { module: module.path, text: given, removals: [] }],
             dependencies: around.packages,
             seed,
             cap disk,
@@ -1083,9 +930,7 @@ pub fn command(
             Ok(_) => (),
             Err(messages) => {
               refused = Some(
-                (messages.get(0) or Unplaced {
-                  message: "the edit was refused",
-                }).text(),
+                (messages.get(0) or Unplaced { message: "the edit was refused" }).text(),
               )
             },
           }
@@ -1119,9 +964,7 @@ pub fn command(
     }
   }
   if dry {
-    console.print(
-      f"{clauses_written} invariants found, none written (--dry-run)",
-    )
+    console.print(f"{clauses_written} invariants found, none written (--dry-run)")
   } else {
     console.print(f"{clauses_written} invariants written")
   }
