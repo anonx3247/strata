@@ -32,11 +32,7 @@ use backend.mir.{
 }
 
 /// What calling a routine of the library takes: its signature, whether its result is lent, and the parameters it keeps.
-pub type LibraryRoutine = {
-  pub signature: Signature,
-  pub lends: Bool,
-  pub kept: Set[ValueIndex],
-}
+pub type LibraryRoutine = { pub signature: Signature, pub lends: Bool, pub kept: Set[ValueIndex] }
 
 /// What a program lowered against a library takes from it: its routines by name, and the layouts it was lowered with (the `layouts` file).
 pub type LibraryFacts = {
@@ -163,14 +159,7 @@ pub fn symbols_text(program: Program) -> String {
     )
     mut lines.push(
       join(
-        parts: [
-          function.name,
-          parameters,
-          type_text(function.result),
-          kind,
-          lends,
-          kept,
-        ],
+        parts: [function.name, parameters, type_text(function.result), kind, lends, kept],
         separator: "\t",
       ),
     )
@@ -223,9 +212,7 @@ pub fn library_facts(symbols, layouts: String) -> LibraryFacts ! String {
     mut parameters: []ValueType = []
     for written in (fields.get(1) or "").split(",") {
       if written != "" {
-        mut parameters.push(
-          type_of_text(written) or { return "symbols: " + line },
-        )
+        mut parameters.push(type_of_text(written) or { return "symbols: " + line })
       }
     }
     result := type_of_text(fields.get(2) or "") or { return "symbols: " + line }
@@ -238,9 +225,7 @@ pub fn library_facts(symbols, layouts: String) -> LibraryFacts ! String {
     mut kept: Set[ValueIndex] = Set {}
     for written in (fields.get(5) or "").split(",") {
       if written != "" {
-        mut kept.insert(
-          ValueIndex(usize_of_text(written) or { return "symbols: " + line }),
-        )
+        mut kept.insert(ValueIndex(usize_of_text(written) or { return "symbols: " + line }))
       }
     }
     mut routines.insert(
@@ -281,9 +266,7 @@ pub fn library_facts(symbols, layouts: String) -> LibraryFacts ! String {
       mut words: []CountedWord = []
       mut at: usize = 2
       while at + 1 < fields.len() {
-        word := usize_of_text(fields.get(at) or "") or {
-          return "layouts: " + line
-        }
+        word := usize_of_text(fields.get(at) or "") or { return "layouts: " + line }
         mut words.push(CountedWord { word, release: fields.get(at + 1) or "" })
         at += 2
       }
@@ -296,10 +279,7 @@ pub fn library_facts(symbols, layouts: String) -> LibraryFacts ! String {
 }
 
 /// The library's routines a program calls, as the foreign functions it declares: `called` names them.
-pub fn library_externs(
-  library: LibraryFacts,
-  called: Set[String],
-) -> []ForeignFunction {
+pub fn library_externs(library: LibraryFacts, called: Set[String]) -> []ForeignFunction {
   mut externs: []ForeignFunction = []
   for name in called.to_list().sorted() {
     match library.routines.get(name) {
@@ -318,10 +298,7 @@ pub fn library_externs(
 }
 
 /// `program` with each routine of `library` it names (a call, an address, a copy, a release) and does not yet declare declared as a foreign function (`library_externs`).
-pub fn with_library_declared(
-  program: Program,
-  library: LibraryFacts,
-) -> Program {
+pub fn with_library_declared(program: Program, library: LibraryFacts) -> Program {
   mut named: Set[String] = Set {}
   for function in program.functions {
     for block in function.blocks {
@@ -343,17 +320,11 @@ pub fn with_library_declared(
   for declared in program.externs {
     mut named.remove(declared.name)
   }
-  Program {
-    ...program,
-    externs: program.externs + library_externs(library, called: named),
-  }
+  Program { ...program, externs: program.externs + library_externs(library, called: named) }
 }
 
 /// `program` with the aggregate parts and owned releases of `library` it lacks.
-pub fn with_library_layouts(
-  program: Program,
-  library: LibraryFacts,
-) -> Program {
+pub fn with_library_layouts(program: Program, library: LibraryFacts) -> Program {
   mut parts := program.aggregate_parts
   for (release, words) in library.aggregate_parts.items() {
     if !parts.contains(release) {

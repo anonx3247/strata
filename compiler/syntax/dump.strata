@@ -52,21 +52,12 @@ use syntax.number.nodes
 
 /// The lines of the definition named `name` in a stored package's module, or
 /// none when it has no such definition.
-pub fn lines_of(
-  packages: []Package,
-  stored: Package,
-  name: String,
-) -> []String {
+pub fn lines_of(packages: []Package, stored: Package, name: String) -> []String {
   names := names_of(packages + [stored])
   for module in stored.modules {
     for definition in module.module.definitions {
       if module.module.names.get(definition.id) == Some(name) {
-        return definition_lines(
-          names,
-          path: module.path,
-          module: module.module,
-          definition,
-        )
+        return definition_lines(names, path: module.path, module: module.module, definition)
       }
     }
   }
@@ -99,11 +90,7 @@ pub fn definition_lines(
   mut index: usize = 0
   for node in nodes(definition) {
     what := match node {
-      DefinitionNode(inner) => definition_text(
-        names,
-        module: path,
-        definition: inner,
-      ),
+      DefinitionNode(inner) => definition_text(names, module: path, definition: inner),
       ExpressionNode(expression) => f"{expression_text(names, expression)} : {typed_text(names, typed: expression.type_)}",
       PatternNode(pattern) => f"{pattern_text(names, pattern)} : {typed_text(names, typed: pattern.type_)}",
       StatementNode(statement) => statement_text(statement),
@@ -123,9 +110,7 @@ pub fn definition_lines(
       ClauseNode(_) => "Contract",
     }
     named := if index >= 0 && index < 4294967296 {
-      match module.local_names.get(
-        NodeKey { definition: definition.id, node: index },
-      ) {
+      match module.local_names.get(NodeKey { definition: definition.id, node: index }) {
         Some(name) => " " + name.debug(),
         None => "",
       }
@@ -138,11 +123,7 @@ pub fn definition_lines(
   lines
 }
 
-fn definition_text(
-  names: Dict[Id, String],
-  module: ModulePath,
-  definition: Definition,
-) -> String {
+fn definition_text(names: Dict[Id, String], module: ModulePath, definition: Definition) -> String {
   name := key_text(names, key: definition.id)
   match definition.form {
     Function { .. } => f"Function {name}",

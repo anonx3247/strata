@@ -2,14 +2,7 @@
 
 use std.fs.Files
 use std.process.Process
-use verification.smt.terms.{
-  Terms,
-  Assertion,
-  Unknown,
-  script,
-  reached,
-  standing_name,
-}
+use verification.smt.terms.{Terms, Assertion, Unknown, script, reached, standing_name}
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
 pub fn default_budget() -> u64 where it > 0 {
@@ -43,11 +36,7 @@ pub type Listed =
   | Group { pub items: []Listed }
 
 /// The solver's path: after `--z3` in the arguments, else `$STRATA_Z3`, else the one installed beside `strata` (`~/.strata/lib/strata/z3`, `~/.strata/bin/z3`), else one on the PATH.
-pub fn find_solver(
-  _arguments: []String,
-  cap disk: Files,
-  cap process: Process,
-) -> String ! String {
+pub fn find_solver(_arguments: []String, cap disk: Files, cap process: Process) -> String ! String {
   mut expecting := false
   for argument in _arguments {
     if expecting {
@@ -84,12 +73,7 @@ pub fn query_text(terms: Terms, assertions: []Assertion) -> String {
 
 /// Whether a byte ends a word.
 fn ends_word(_byte: u8) -> Bool {
-  _byte == 40
-    || _byte == 41
-    || _byte == 32
-    || _byte == 10
-    || _byte == 9
-    || _byte == 13
+  _byte == 40 || _byte == 41 || _byte == 32 || _byte == 10 || _byte == 9 || _byte == 13
 }
 
 /// The offset after the word that starts at `start`: a quoted symbol up to its closing bar, a string up to its closing quote, any other word up to a space or a parenthesis.
@@ -230,16 +214,13 @@ fn model_of(_pieces: []Listed) -> ([]ModelValue)? {
           mut values: []ModelValue = []
           for item in items {
             match item {
-              Group { items: parts } => if parts.len() == 5
-                && head(item) == "define-fun" {
+              Group { items: parts } => if parts.len() == 5 && head(item) == "define-fun" {
                 value := if listed_text(parts[2]) == "()" {
                   listed_text(parts[4])
                 } else {
                   f"{listed_text(parts[2])} {listed_text(parts[4])}"
                 }
-                mut values.push(
-                  ModelValue { name: bare(listed_text(parts[1])), value },
-                )
+                mut values.push(ModelValue { name: bare(listed_text(parts[1])), value })
               },
               Word { .. } => (),
             }
@@ -290,9 +271,7 @@ pub fn read_answer(_output: String) -> SolverAnswer {
   pieces := read_listed(_output) or {
     return Failed { message: "the solver's output is cut: " + _output }
   }
-  first := pieces.first() or {
-    return Failed { message: "the solver gave no answer" }
-  }
+  first := pieces.first() or { return Failed { message: "the solver gave no answer" } }
   spent := (info(pieces, keyword: ":rlimit") or "").parse_int() or 0
   units := if spent < 0 {
     0
@@ -325,9 +304,7 @@ pub fn read_answer(_output: String) -> SolverAnswer {
       Failed { message: "the solver answered `" + text + "`" }
     },
     Group { .. } => Failed {
-      message: first_error(
-        pieces,
-      ) or "the solver's answer starts with no verdict",
+      message: first_error(pieces) or "the solver's answer starts with no verdict",
     },
   }
 }
@@ -376,10 +353,7 @@ pub fn ask(
       match read_answer(output) {
         Satisfiable { model, units } => {
           names := unknown_names(terms, assertions)
-          Satisfiable {
-            model: model.filter(value -> names.contains(value.name)),
-            units,
-          }
+          Satisfiable { model: model.filter(value -> names.contains(value.name)), units }
         },
         other => other,
       }

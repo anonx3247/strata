@@ -11,9 +11,7 @@ pub let NARROW_HIGH: Int = 4611686018427387903
 
 /// Whether a range's integers all fit a narrow word.
 pub fn narrow(range: IntRange) -> Bool {
-  NARROW_LOW <= range.low
-    && range.low <= range.high
-    && range.high <= NARROW_HIGH
+  NARROW_LOW <= range.low && range.low <= range.high && range.high <= NARROW_HIGH
 }
 
 /// Whether a range holds an integer.
@@ -102,9 +100,7 @@ pub fn narrow_word(value: Int where NARROW_LOW <= it <= NARROW_HIGH) -> s64 {
 }
 
 /// The small `Int` word of a narrow word, `2w + 1`: what lowering gives where the value is used as an `Int`.
-pub fn tagged_word(
-  word: s64 where NARROW_LOW <= Int(it) && Int(it) <= NARROW_HIGH,
-) -> s64 {
+pub fn tagged_word(word: s64 where NARROW_LOW <= Int(it) && Int(it) <= NARROW_HIGH) -> s64 {
   word * 2 + 1
 }
 

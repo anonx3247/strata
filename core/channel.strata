@@ -65,12 +65,7 @@ pub fn channel[T](capacity: Natural = 0) -> (Sender[T], Receiver[T]) {
 pub fn reply_channel[T]() -> (Reply[T], Receiver[T]) {
   receiver_end := end_record_made()
   reply: Reply[T] = owned_of(
-    runtime_channel_new(
-      capacity: 1,
-      reply: 1,
-      sender: end_record_made(),
-      receiver: receiver_end,
-    ),
+    runtime_channel_new(capacity: 1, reply: 1, sender: end_record_made(), receiver: receiver_end),
   )
   receiver: Receiver[T] = owned_of(receiver_end)
   (reply, receiver)
@@ -153,13 +148,11 @@ pub fn select_sent(_outcome: s64) -> () ! NoReceiver {
 /// `recv` gives `None` exactly when every copy of the sender is closed and nothing is left.
 law recv_none(run: Run, waited: ChannelId, at: Time)
   holds received_none(run, channel: waited, at)
-    == (open_senders(run, channel: waited, at) == 0
-      && buffered(run, channel: waited, at) == 0)
+    == (open_senders(run, channel: waited, at) == 0 && buffered(run, channel: waited, at) == 0)
 
 /// `send` gives an error exactly when no copy of the receiver is left.
 law send_no_receiver(run: Run, waited: ChannelId, at: Time)
-  holds send_failed(run, channel: waited, at)
-    == (receivers(run, channel: waited, at) == 0)
+  holds send_failed(run, channel: waited, at) == (receivers(run, channel: waited, at) == 0)
 
 /// The values one sender sends are received in the order it sent them.
 law per_sender_order(run: Run, first, second: Message)

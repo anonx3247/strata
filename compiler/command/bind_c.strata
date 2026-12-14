@@ -15,27 +15,18 @@ pub fn command(
 ) -> Int {
   header := options.folder
   first := header.split(",").get(0) or header
-  library := options.values.get("--library") or file_name(first).replace(
-    old_: ".h",
-    new: "",
-  )
+  library := options.values.get("--library") or file_name(first).replace(old_: ".h", new: "")
   local := disk.exists(first)
   c_bindings := match options.values.get("--c-bindings") {
     Some(path) => disk.read(path) except problem {
-      return mistaken(
-        messages: [f"strata: {path} can't be read: {problem.message}"],
-        cap console,
-      )
+      return mistaken(messages: [f"strata: {path} can't be read: {problem.message}"], cap console)
     },
     None => "",
   }
   only: Set[String] = match options.values.get("--only") {
     Some(path) => set(
       [line.trimmed() for line in (disk.read(path) except problem {
-        return mistaken(
-          messages: [f"strata: {path} can't be read: {problem.message}"],
-          cap console,
-        )
+        return mistaken(messages: [f"strata: {path} can't be read: {problem.message}"], cap console)
       }).split("\n")].filter(line -> line != ""),
     ),
     None => Set {},
@@ -47,11 +38,7 @@ pub fn command(
       header
     },
     folder: if local {
-      header.slice(
-        from: 0,
-        to: header.byte_len() - file_name(header).byte_len(),
-      )
-        + "."
+      header.slice(from: 0, to: header.byte_len() - file_name(header).byte_len()) + "."
     } else {
       "."
     },
@@ -60,9 +47,7 @@ pub fn command(
     only,
     cap disk,
     cap process,
-  ) except problem {
-    return mistaken(messages: [f"strata: {problem}"], cap console)
-  }
+  ) except problem { return mistaken(messages: [f"strata: {problem}"], cap console) }
   match options.values.get("--package") {
     Some(folder) => {
       write_binding_package(folder, library, text, cap disk) except problem {

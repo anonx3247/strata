@@ -66,19 +66,10 @@ pub type Msghdr = {
 }
 
 /// The C struct `struct cmsghdr` of posix.
-pub type Cmsghdr = {
-  pub cmsg_len: u32,
-  pub cmsg_level: s32,
-  pub cmsg_type: s32,
-}
+pub type Cmsghdr = { pub cmsg_len: u32, pub cmsg_level: s32, pub cmsg_type: s32 }
 
 /// The C struct `struct sf_hdtr` of posix.
-pub type SfHdtr = {
-  pub headers: Ptr,
-  pub hdr_cnt: s32,
-  pub trailers: Ptr,
-  pub trl_cnt: s32,
-}
+pub type SfHdtr = { pub headers: Ptr, pub hdr_cnt: s32, pub trailers: Ptr, pub trl_cnt: s32 }
 
 /// The C struct `struct hostent` of posix.
 pub type Hostent = {
@@ -90,20 +81,10 @@ pub type Hostent = {
 }
 
 /// The C struct `struct netent` of posix.
-pub type Netent = {
-  pub n_name: Ptr,
-  pub n_aliases: Ptr,
-  pub n_addrtype: s32,
-  pub n_net: u32,
-}
+pub type Netent = { pub n_name: Ptr, pub n_aliases: Ptr, pub n_addrtype: s32, pub n_net: u32 }
 
 /// The C struct `struct servent` of posix.
-pub type Servent = {
-  pub s_name: Ptr,
-  pub s_aliases: Ptr,
-  pub s_port: s32,
-  pub s_proto: Ptr,
-}
+pub type Servent = { pub s_name: Ptr, pub s_aliases: Ptr, pub s_port: s32, pub s_proto: Ptr }
 
 /// The C struct `struct protoent` of posix.
 pub type Protoent = { pub p_name: Ptr, pub p_aliases: Ptr, pub p_proto: s32 }
@@ -131,43 +112,19 @@ pub type AccessxDescriptor = {
   pub ad_pad_1: s32,
 }
 
-extern c fn accept(
-  argument_0: s32,
-  mut argument_1: Sockaddr,
-  argument_2: Ptr,
-) -> s32
+extern c fn accept(argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32
 
-extern c fn bind(
-  argument_0: s32,
-  mut argument_1: Sockaddr,
-  argument_2: u32,
-) -> s32
+extern c fn bind(argument_0: s32, mut argument_1: Sockaddr, argument_2: u32) -> s32
 
-extern c fn getpeername(
-  argument_0: s32,
-  mut argument_1: Sockaddr,
-  argument_2: Ptr,
-) -> s32
+extern c fn getpeername(argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32
 
-extern c fn getsockname(
-  argument_0: s32,
-  mut argument_1: Sockaddr,
-  argument_2: Ptr,
-) -> s32
+extern c fn getsockname(argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32
 
-extern c fn getsockopt(
-  argument_0, argument_1, argument_2: s32,
-  argument_3, argument_4: Ptr,
-) -> s32
+extern c fn getsockopt(argument_0, argument_1, argument_2: s32, argument_3, argument_4: Ptr) -> s32
 
 extern c fn listen(argument_0, argument_1: s32) -> s32
 
-extern c fn recv(
-  argument_0: s32,
-  argument_1: Ptr,
-  argument_2: u64,
-  argument_3: s32,
-) -> s64
+extern c fn recv(argument_0: s32, argument_1: Ptr, argument_2: u64, argument_3: s32) -> s64
 
 extern c fn recvfrom(
   argument_0: s32,
@@ -178,24 +135,11 @@ extern c fn recvfrom(
   argument_5: Ptr,
 ) -> s64
 
-extern c fn recvmsg(
-  argument_0: s32,
-  mut argument_1: Msghdr,
-  argument_2: s32,
-) -> s64
+extern c fn recvmsg(argument_0: s32, mut argument_1: Msghdr, argument_2: s32) -> s64
 
-extern c fn send(
-  argument_0: s32,
-  argument_1: Ptr,
-  argument_2: u64,
-  argument_3: s32,
-) -> s64
+extern c fn send(argument_0: s32, argument_1: Ptr, argument_2: u64, argument_3: s32) -> s64
 
-extern c fn sendmsg(
-  argument_0: s32,
-  mut argument_1: Msghdr,
-  argument_2: s32,
-) -> s64
+extern c fn sendmsg(argument_0: s32, mut argument_1: Msghdr, argument_2: s32) -> s64
 
 extern c fn sendto(
   argument_0: s32,
@@ -218,10 +162,7 @@ extern c fn sockatmark(_argument_0: s32) -> s32
 
 extern c fn socket(argument_0, argument_1, argument_2: s32) -> s32
 
-extern c fn socketpair(
-  argument_0, argument_1, argument_2: s32,
-  argument_3: Ptr,
-) -> s32
+extern c fn socketpair(argument_0, argument_1, argument_2: s32, argument_3: Ptr) -> s32
 
 extern c fn sendfile(
   argument_0, argument_1: s32,
@@ -284,9 +225,7 @@ extern c fn herror(_argument_0: CString)
 
 extern c fn hstrerror(_argument_0: s32) -> CString?
 
-extern c fn innetgr(
-  argument_0, argument_1, argument_2, argument_3: CString,
-) -> s32
+extern c fn innetgr(argument_0, argument_1, argument_2, argument_3: CString) -> s32
 
 extern c fn getnetgrent(mut argument_0, argument_1, argument_2: Ptr) -> s32
 
@@ -319,11 +258,7 @@ extern c fn setattrlistat(
 extern c fn freadlink(argument_0: s32, argument_1: Ptr, argument_2: u64) -> s64
 
 /// This is explicitly outside the header guard
-extern c fn faccessat(
-  argument_0: s32,
-  argument_1: CString,
-  argument_2, argument_3: s32,
-) -> s32
+extern c fn faccessat(argument_0: s32, argument_1: CString, argument_2, argument_3: s32) -> s32
 
 extern c fn fchownat(
   argument_0: s32,
@@ -347,17 +282,9 @@ extern c fn readlinkat(
   argument_3: u64,
 ) -> s64
 
-extern c fn symlinkat(
-  argument_0: CString,
-  argument_1: s32,
-  argument_2: CString,
-) -> s32
+extern c fn symlinkat(argument_0: CString, argument_1: s32, argument_2: CString) -> s32
 
-extern c fn unlinkat(
-  argument_0: s32,
-  argument_1: CString,
-  argument_2: s32,
-) -> s32
+extern c fn unlinkat(argument_0: s32, argument_1: CString, argument_2: s32) -> s32
 
 extern c fn access(argument_0: CString, argument_1: s32) -> s32
 
@@ -530,11 +457,7 @@ extern c fn accessx_np(
 
 extern c fn acct(_argument_0: CString) -> s32
 
-extern c fn add_profil(
-  argument_0: Ptr,
-  bufsiz, argument_2: u64,
-  argument_3: u32,
-) -> s32
+extern c fn add_profil(argument_0: Ptr, bufsiz, argument_2: u64, argument_3: u32) -> s32
 
 extern c fn endusershell()
 
@@ -544,11 +467,7 @@ extern c fn fflagstostr(_argument_0: u64) -> CString?
 
 extern c fn getdomainname(argument_0: Ptr, namelen: s32) -> s32
 
-extern c fn getgrouplist(
-  argument_0: CString,
-  argument_1: s32,
-  argument_2, ngroups: Ptr,
-) -> s32
+extern c fn getgrouplist(argument_0: CString, argument_1: s32, argument_2, ngroups: Ptr) -> s32
 
 extern c fn getmode(argument_0: Ptr, argument_1: u16) -> u16
 
@@ -590,11 +509,7 @@ extern c fn mkostempsat_np(dfd: s32, path: Ptr, slen, oflags: s32) -> s32
 
 extern c fn nfssvc(argument_0: s32, argument_1: Ptr) -> s32
 
-extern c fn profil(
-  argument_0: Ptr,
-  bufsiz, argument_2: u64,
-  argument_3: u32,
-) -> s32
+extern c fn profil(argument_0: Ptr, bufsiz, argument_2: u64, argument_3: u32) -> s32
 
 extern c fn pthread_setugid_np(argument_0, argument_1: u32) -> s32
 
@@ -623,11 +538,7 @@ extern c fn rresvport(_argument_0: Ptr) -> s32
 
 extern c fn rresvport_af(argument_0: Ptr, argument_1: s32) -> s32
 
-extern c fn iruserok(
-  argument_0: u64,
-  argument_1: s32,
-  argument_2, argument_3: CString,
-) -> s32
+extern c fn iruserok(argument_0: u64, argument_1: s32, argument_2, argument_3: CString) -> s32
 
 extern c fn iruserok_sa(
   argument_0: Ptr,
@@ -635,11 +546,7 @@ extern c fn iruserok_sa(
   argument_3, argument_4: CString,
 ) -> s32
 
-extern c fn ruserok(
-  argument_0: CString,
-  argument_1: s32,
-  argument_2, argument_3: CString,
-) -> s32
+extern c fn ruserok(argument_0: CString, argument_1: s32, argument_2, argument_3: CString) -> s32
 
 extern c fn setdomainname(argument_0: CString, namelen: s32) -> s32
 
@@ -705,10 +612,7 @@ extern c fn setattrlist(
   argument_4: u32,
 ) -> s32
 
-extern c fn exchangedata(
-  argument_0, argument_1: CString,
-  argument_2: u32,
-) -> s32
+extern c fn exchangedata(argument_0, argument_1: CString, argument_2: u32) -> s32
 
 extern c fn getdirentriesattr(
   argument_0: s32,
@@ -726,19 +630,9 @@ extern c fn searchfs(
   cap argument_5: Searchstate,
 ) -> s32
 
-extern c fn fsctl(
-  argument_0: CString,
-  argument_1: u64,
-  argument_2: Ptr,
-  argument_3: u32,
-) -> s32
+extern c fn fsctl(argument_0: CString, argument_1: u64, argument_2: Ptr, argument_3: u32) -> s32
 
-extern c fn ffsctl(
-  argument_0: s32,
-  argument_1: u64,
-  argument_2: Ptr,
-  argument_3: u32,
-) -> s32
+extern c fn ffsctl(argument_0: s32, argument_1: u64, argument_2: Ptr, argument_3: u32) -> s32
 
 extern c fn fsync_volume_np(argument_0, argument_1: s32) -> s32
 
@@ -1036,11 +930,7 @@ pub let PSEUDO_AF_XTP: Int = 19
 extern c fn freeaddrinfo(_list: Ptr)
 
 /// Copies `count` bytes C points to into an `Addrinfo`: how an entry of `getaddrinfo`'s list is read.
-extern c "memcpy" fn copy_address_info(
-  mut destination: Addrinfo,
-  source: Ptr,
-  count: u64,
-) -> Ptr
+extern c "memcpy" fn copy_address_info(mut destination: Addrinfo, source: Ptr, count: u64) -> Ptr
 
 /// Where this thread's `errno` is.
 extern c "__error" fn error_number_place() -> Ptr
@@ -1053,51 +943,17 @@ extern c blocking fn getaddrinfo(
 ) -> s32
 
 /// Connects a socket, on a helper thread: the handshake can take long.
-extern c blocking fn connect(
-  descriptor: s32,
-  mut address: Sockaddr,
-  length: u32,
-) -> s32
+extern c blocking fn connect(descriptor: s32, mut address: Sockaddr, length: u32) -> s32
 
 /// The library posix, a capability (SPEC.md 11.2): its functions are its methods.
 pub contract Posix: Capability {
-  fn accept(
-    self,
-    argument_0: s32,
-    mut argument_1: Sockaddr,
-    argument_2: Ptr,
-  ) -> s32
-  fn bind(
-    self,
-    argument_0: s32,
-    mut argument_1: Sockaddr,
-    argument_2: u32,
-  ) -> s32
-  fn getpeername(
-    self,
-    argument_0: s32,
-    mut argument_1: Sockaddr,
-    argument_2: Ptr,
-  ) -> s32
-  fn getsockname(
-    self,
-    argument_0: s32,
-    mut argument_1: Sockaddr,
-    argument_2: Ptr,
-  ) -> s32
-  fn getsockopt(
-    self,
-    argument_0, argument_1, argument_2: s32,
-    argument_3, argument_4: Ptr,
-  ) -> s32
+  fn accept(self, argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32
+  fn bind(self, argument_0: s32, mut argument_1: Sockaddr, argument_2: u32) -> s32
+  fn getpeername(self, argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32
+  fn getsockname(self, argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32
+  fn getsockopt(self, argument_0, argument_1, argument_2: s32, argument_3, argument_4: Ptr) -> s32
   fn listen(self, argument_0, argument_1: s32) -> s32
-  fn recv(
-    self,
-    argument_0: s32,
-    argument_1: Ptr,
-    argument_2: u64,
-    argument_3: s32,
-  ) -> s64
+  fn recv(self, argument_0: s32, argument_1: Ptr, argument_2: u64, argument_3: s32) -> s64
   fn recvfrom(
     self,
     argument_0: s32,
@@ -1107,25 +963,9 @@ pub contract Posix: Capability {
     mut argument_4: Sockaddr,
     argument_5: Ptr,
   ) -> s64
-  fn recvmsg(
-    self,
-    argument_0: s32,
-    mut argument_1: Msghdr,
-    argument_2: s32,
-  ) -> s64
-  fn send(
-    self,
-    argument_0: s32,
-    argument_1: Ptr,
-    argument_2: u64,
-    argument_3: s32,
-  ) -> s64
-  fn sendmsg(
-    self,
-    argument_0: s32,
-    mut argument_1: Msghdr,
-    argument_2: s32,
-  ) -> s64
+  fn recvmsg(self, argument_0: s32, mut argument_1: Msghdr, argument_2: s32) -> s64
+  fn send(self, argument_0: s32, argument_1: Ptr, argument_2: u64, argument_3: s32) -> s64
+  fn sendmsg(self, argument_0: s32, mut argument_1: Msghdr, argument_2: s32) -> s64
   fn sendto(
     self,
     argument_0: s32,
@@ -1144,11 +984,7 @@ pub contract Posix: Capability {
   fn shutdown(self, argument_0, argument_1: s32) -> s32
   fn sockatmark(self, _argument_0: s32) -> s32
   fn socket(self, argument_0, argument_1, argument_2: s32) -> s32
-  fn socketpair(
-    self,
-    argument_0, argument_1, argument_2: s32,
-    argument_3: Ptr,
-  ) -> s32
+  fn socketpair(self, argument_0, argument_1, argument_2: s32, argument_3: Ptr) -> s32
   fn sendfile(
     self,
     argument_0, argument_1: s32,
@@ -1194,10 +1030,7 @@ pub contract Posix: Capability {
   fn endrpcent(self)
   fn herror(self, _argument_0: CString)
   fn hstrerror(self, _argument_0: s32) -> CString?
-  fn innetgr(
-    self,
-    argument_0, argument_1, argument_2, argument_3: CString,
-  ) -> s32
+  fn innetgr(self, argument_0, argument_1, argument_2, argument_3: CString) -> s32
   fn getnetgrent(self, mut argument_0, argument_1, argument_2: Ptr) -> s32
   fn endnetgrent(self)
   fn setnetgrent(self, _argument_0: CString)
@@ -1225,12 +1058,7 @@ pub contract Posix: Capability {
   ) -> s32
   fn freadlink(self, argument_0: s32, argument_1: Ptr, argument_2: u64) -> s64
   /// This is explicitly outside the header guard
-  fn faccessat(
-    self,
-    argument_0: s32,
-    argument_1: CString,
-    argument_2, argument_3: s32,
-  ) -> s32
+  fn faccessat(self, argument_0: s32, argument_1: CString, argument_2, argument_3: s32) -> s32
   fn fchownat(
     self,
     argument_0: s32,
@@ -1246,25 +1074,9 @@ pub contract Posix: Capability {
     argument_3: CString,
     argument_4: s32,
   ) -> s32
-  fn readlinkat(
-    self,
-    argument_0: s32,
-    argument_1: CString,
-    argument_2: Ptr,
-    argument_3: u64,
-  ) -> s64
-  fn symlinkat(
-    self,
-    argument_0: CString,
-    argument_1: s32,
-    argument_2: CString,
-  ) -> s32
-  fn unlinkat(
-    self,
-    argument_0: s32,
-    argument_1: CString,
-    argument_2: s32,
-  ) -> s32
+  fn readlinkat(self, argument_0: s32, argument_1: CString, argument_2: Ptr, argument_3: u64) -> s64
+  fn symlinkat(self, argument_0: CString, argument_1: s32, argument_2: CString) -> s32
+  fn unlinkat(self, argument_0: s32, argument_1: CString, argument_2: s32) -> s32
   fn access(self, argument_0: CString, argument_1: s32) -> s32
   fn alarm(self, _argument_0: u32) -> u32
   fn chdir(self, _argument_0: CString) -> s32
@@ -1358,22 +1170,12 @@ pub contract Posix: Capability {
     argument_3: u32,
   ) -> s32
   fn acct(self, _argument_0: CString) -> s32
-  fn add_profil(
-    self,
-    argument_0: Ptr,
-    bufsiz, argument_2: u64,
-    argument_3: u32,
-  ) -> s32
+  fn add_profil(self, argument_0: Ptr, bufsiz, argument_2: u64, argument_3: u32) -> s32
   fn endusershell(self)
   fn execv_p(self, file, searchpath: CString, mut argv: Ptr) -> s32
   fn fflagstostr(self, _argument_0: u64) -> CString?
   fn getdomainname(self, argument_0: Ptr, namelen: s32) -> s32
-  fn getgrouplist(
-    self,
-    argument_0: CString,
-    argument_1: s32,
-    argument_2, ngroups: Ptr,
-  ) -> s32
+  fn getgrouplist(self, argument_0: CString, argument_1: s32, argument_2, ngroups: Ptr) -> s32
   fn getmode(self, argument_0: Ptr, argument_1: u16) -> u16
   fn getpeereid(self, argument_0: s32, argument_1, argument_2: Ptr) -> s32
   fn getusershell(self) -> CString?
@@ -1395,12 +1197,7 @@ pub contract Posix: Capability {
   fn mkstempsat_np(self, dfd: s32, path: Ptr, slen: s32) -> s32
   fn mkostempsat_np(self, dfd: s32, path: Ptr, slen, oflags: s32) -> s32
   fn nfssvc(self, argument_0: s32, argument_1: Ptr) -> s32
-  fn profil(
-    self,
-    argument_0: Ptr,
-    bufsiz, argument_2: u64,
-    argument_3: u32,
-  ) -> s32
+  fn profil(self, argument_0: Ptr, bufsiz, argument_2: u64, argument_3: u32) -> s32
   fn pthread_setugid_np(self, argument_0, argument_1: u32) -> s32
   fn pthread_getugid_np(self, argument_0, argument_1: Ptr) -> s32
   fn reboot(self, _argument_0: s32) -> s32
@@ -1422,24 +1219,14 @@ pub contract Posix: Capability {
   ) -> s32
   fn rresvport(self, _argument_0: Ptr) -> s32
   fn rresvport_af(self, argument_0: Ptr, argument_1: s32) -> s32
-  fn iruserok(
-    self,
-    argument_0: u64,
-    argument_1: s32,
-    argument_2, argument_3: CString,
-  ) -> s32
+  fn iruserok(self, argument_0: u64, argument_1: s32, argument_2, argument_3: CString) -> s32
   fn iruserok_sa(
     self,
     argument_0: Ptr,
     argument_1, argument_2: s32,
     argument_3, argument_4: CString,
   ) -> s32
-  fn ruserok(
-    self,
-    argument_0: CString,
-    argument_1: s32,
-    argument_2, argument_3: CString,
-  ) -> s32
+  fn ruserok(self, argument_0: CString, argument_1: s32, argument_2, argument_3: CString) -> s32
   fn setdomainname(self, argument_0: CString, namelen: s32) -> s32
   fn setgroups(self, argument_0: s32, argument_1: Ptr) -> s32
   fn sethostid(self, _argument_0: s64)
@@ -1504,36 +1291,14 @@ pub contract Posix: Capability {
     argument_3, argument_4: u32,
     cap argument_5: Searchstate,
   ) -> s32
-  fn fsctl(
-    self,
-    argument_0: CString,
-    argument_1: u64,
-    argument_2: Ptr,
-    argument_3: u32,
-  ) -> s32
-  fn ffsctl(
-    self,
-    argument_0: s32,
-    argument_1: u64,
-    argument_2: Ptr,
-    argument_3: u32,
-  ) -> s32
+  fn fsctl(self, argument_0: CString, argument_1: u64, argument_2: Ptr, argument_3: u32) -> s32
+  fn ffsctl(self, argument_0: s32, argument_1: u64, argument_2: Ptr, argument_3: u32) -> s32
   fn fsync_volume_np(self, argument_0, argument_1: s32) -> s32
   fn sync_volume_np(self, argument_0: CString, argument_1: s32) -> s32
   fn freeaddrinfo(self, _list: Ptr)
-  fn copy_address_info(
-    self,
-    mut destination: Addrinfo,
-    source: Ptr,
-    count: u64,
-  ) -> Ptr
+  fn copy_address_info(self, mut destination: Addrinfo, source: Ptr, count: u64) -> Ptr
   fn error_number_place(self) -> Ptr
-  fn getaddrinfo(
-    self,
-    node, service: CString,
-    mut hints: Addrinfo,
-    mut result: Ptr,
-  ) -> s32
+  fn getaddrinfo(self, node, service: CString, mut hints: Addrinfo, mut result: Ptr) -> s32
   fn connect(self, descriptor: s32, mut address: Sockaddr, length: u32) -> s32
 }
 
@@ -1542,55 +1307,25 @@ pub type LinkedPosix =
   | TheLinkedPosix
 
 impl Posix for LinkedPosix {
-  fn accept(
-    self,
-    argument_0: s32,
-    mut argument_1: Sockaddr,
-    argument_2: Ptr,
-  ) -> s32 {
+  fn accept(self, argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32 {
     accept(argument_0, mut argument_1, argument_2)
   }
-  fn bind(
-    self,
-    argument_0: s32,
-    mut argument_1: Sockaddr,
-    argument_2: u32,
-  ) -> s32 {
+  fn bind(self, argument_0: s32, mut argument_1: Sockaddr, argument_2: u32) -> s32 {
     bind(argument_0, mut argument_1, argument_2)
   }
-  fn getpeername(
-    self,
-    argument_0: s32,
-    mut argument_1: Sockaddr,
-    argument_2: Ptr,
-  ) -> s32 {
+  fn getpeername(self, argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32 {
     getpeername(argument_0, mut argument_1, argument_2)
   }
-  fn getsockname(
-    self,
-    argument_0: s32,
-    mut argument_1: Sockaddr,
-    argument_2: Ptr,
-  ) -> s32 {
+  fn getsockname(self, argument_0: s32, mut argument_1: Sockaddr, argument_2: Ptr) -> s32 {
     getsockname(argument_0, mut argument_1, argument_2)
   }
-  fn getsockopt(
-    self,
-    argument_0, argument_1, argument_2: s32,
-    argument_3, argument_4: Ptr,
-  ) -> s32 {
+  fn getsockopt(self, argument_0, argument_1, argument_2: s32, argument_3, argument_4: Ptr) -> s32 {
     getsockopt(argument_0, argument_1, argument_2, argument_3, argument_4)
   }
   fn listen(self, argument_0, argument_1: s32) -> s32 {
     listen(argument_0, argument_1)
   }
-  fn recv(
-    self,
-    argument_0: s32,
-    argument_1: Ptr,
-    argument_2: u64,
-    argument_3: s32,
-  ) -> s64 {
+  fn recv(self, argument_0: s32, argument_1: Ptr, argument_2: u64, argument_3: s32) -> s64 {
     recv(argument_0, argument_1, argument_2, argument_3)
   }
   fn recvfrom(
@@ -1602,38 +1337,15 @@ impl Posix for LinkedPosix {
     mut argument_4: Sockaddr,
     argument_5: Ptr,
   ) -> s64 {
-    recvfrom(
-      argument_0,
-      argument_1,
-      argument_2,
-      argument_3,
-      mut argument_4,
-      argument_5,
-    )
+    recvfrom(argument_0, argument_1, argument_2, argument_3, mut argument_4, argument_5)
   }
-  fn recvmsg(
-    self,
-    argument_0: s32,
-    mut argument_1: Msghdr,
-    argument_2: s32,
-  ) -> s64 {
+  fn recvmsg(self, argument_0: s32, mut argument_1: Msghdr, argument_2: s32) -> s64 {
     recvmsg(argument_0, mut argument_1, argument_2)
   }
-  fn send(
-    self,
-    argument_0: s32,
-    argument_1: Ptr,
-    argument_2: u64,
-    argument_3: s32,
-  ) -> s64 {
+  fn send(self, argument_0: s32, argument_1: Ptr, argument_2: u64, argument_3: s32) -> s64 {
     send(argument_0, argument_1, argument_2, argument_3)
   }
-  fn sendmsg(
-    self,
-    argument_0: s32,
-    mut argument_1: Msghdr,
-    argument_2: s32,
-  ) -> s64 {
+  fn sendmsg(self, argument_0: s32, mut argument_1: Msghdr, argument_2: s32) -> s64 {
     sendmsg(argument_0, mut argument_1, argument_2)
   }
   fn sendto(
@@ -1645,14 +1357,7 @@ impl Posix for LinkedPosix {
     mut argument_4: Sockaddr,
     argument_5: u32,
   ) -> s64 {
-    sendto(
-      argument_0,
-      argument_1,
-      argument_2,
-      argument_3,
-      mut argument_4,
-      argument_5,
-    )
+    sendto(argument_0, argument_1, argument_2, argument_3, mut argument_4, argument_5)
   }
   fn setsockopt(
     self,
@@ -1671,11 +1376,7 @@ impl Posix for LinkedPosix {
   fn socket(self, argument_0, argument_1, argument_2: s32) -> s32 {
     socket(argument_0, argument_1, argument_2)
   }
-  fn socketpair(
-    self,
-    argument_0, argument_1, argument_2: s32,
-    argument_3: Ptr,
-  ) -> s32 {
+  fn socketpair(self, argument_0, argument_1, argument_2: s32, argument_3: Ptr) -> s32 {
     socketpair(argument_0, argument_1, argument_2, argument_3)
   }
   fn sendfile(
@@ -1686,14 +1387,7 @@ impl Posix for LinkedPosix {
     mut argument_4: SfHdtr,
     argument_5: s32,
   ) -> s32 {
-    sendfile(
-      argument_0,
-      argument_1,
-      argument_2,
-      argument_3,
-      mut argument_4,
-      argument_5,
-    )
+    sendfile(argument_0, argument_1, argument_2, argument_3, mut argument_4, argument_5)
   }
   fn pfctlinput(self, argument_0: s32, mut argument_1: Sockaddr) {
     pfctlinput(argument_0, mut argument_1)
@@ -1783,10 +1477,7 @@ impl Posix for LinkedPosix {
   fn hstrerror(self, _argument_0: s32) -> CString? {
     hstrerror(_argument_0)
   }
-  fn innetgr(
-    self,
-    argument_0, argument_1, argument_2, argument_3: CString,
-  ) -> s32 {
+  fn innetgr(self, argument_0, argument_1, argument_2, argument_3: CString) -> s32 {
     innetgr(argument_0, argument_1, argument_2, argument_3)
   }
   fn getnetgrent(self, mut argument_0, argument_1, argument_2: Ptr) -> s32 {
@@ -1813,14 +1504,7 @@ impl Posix for LinkedPosix {
     argument_2, argument_3: Ptr,
     argument_4, argument_5: u64,
   ) -> s32 {
-    getattrlistat(
-      argument_0,
-      argument_1,
-      argument_2,
-      argument_3,
-      argument_4,
-      argument_5,
-    )
+    getattrlistat(argument_0, argument_1, argument_2, argument_3, argument_4, argument_5)
   }
   fn setattrlistat(
     self,
@@ -1830,24 +1514,12 @@ impl Posix for LinkedPosix {
     argument_4: u64,
     argument_5: u32,
   ) -> s32 {
-    setattrlistat(
-      argument_0,
-      argument_1,
-      argument_2,
-      argument_3,
-      argument_4,
-      argument_5,
-    )
+    setattrlistat(argument_0, argument_1, argument_2, argument_3, argument_4, argument_5)
   }
   fn freadlink(self, argument_0: s32, argument_1: Ptr, argument_2: u64) -> s64 {
     freadlink(argument_0, argument_1, argument_2)
   }
-  fn faccessat(
-    self,
-    argument_0: s32,
-    argument_1: CString,
-    argument_2, argument_3: s32,
-  ) -> s32 {
+  fn faccessat(self, argument_0: s32, argument_1: CString, argument_2, argument_3: s32) -> s32 {
     faccessat(argument_0, argument_1, argument_2, argument_3)
   }
   fn fchownat(
@@ -1878,20 +1550,10 @@ impl Posix for LinkedPosix {
   ) -> s64 {
     readlinkat(argument_0, argument_1, argument_2, argument_3)
   }
-  fn symlinkat(
-    self,
-    argument_0: CString,
-    argument_1: s32,
-    argument_2: CString,
-  ) -> s32 {
+  fn symlinkat(self, argument_0: CString, argument_1: s32, argument_2: CString) -> s32 {
     symlinkat(argument_0, argument_1, argument_2)
   }
-  fn unlinkat(
-    self,
-    argument_0: s32,
-    argument_1: CString,
-    argument_2: s32,
-  ) -> s32 {
+  fn unlinkat(self, argument_0: s32, argument_1: CString, argument_2: s32) -> s32 {
     unlinkat(argument_0, argument_1, argument_2)
   }
   fn access(self, argument_0: CString, argument_1: s32) -> s32 {
@@ -2137,12 +1799,7 @@ impl Posix for LinkedPosix {
   fn acct(self, _argument_0: CString) -> s32 {
     acct(_argument_0)
   }
-  fn add_profil(
-    self,
-    argument_0: Ptr,
-    bufsiz, argument_2: u64,
-    argument_3: u32,
-  ) -> s32 {
+  fn add_profil(self, argument_0: Ptr, bufsiz, argument_2: u64, argument_3: u32) -> s32 {
     add_profil(argument_0, bufsiz, argument_2, argument_3)
   }
   fn endusershell(self) {
@@ -2157,12 +1814,7 @@ impl Posix for LinkedPosix {
   fn getdomainname(self, argument_0: Ptr, namelen: s32) -> s32 {
     getdomainname(argument_0, namelen)
   }
-  fn getgrouplist(
-    self,
-    argument_0: CString,
-    argument_1: s32,
-    argument_2, ngroups: Ptr,
-  ) -> s32 {
+  fn getgrouplist(self, argument_0: CString, argument_1: s32, argument_2, ngroups: Ptr) -> s32 {
     getgrouplist(argument_0, argument_1, argument_2, ngroups)
   }
   fn getmode(self, argument_0: Ptr, argument_1: u16) -> u16 {
@@ -2222,12 +1874,7 @@ impl Posix for LinkedPosix {
   fn nfssvc(self, argument_0: s32, argument_1: Ptr) -> s32 {
     nfssvc(argument_0, argument_1)
   }
-  fn profil(
-    self,
-    argument_0: Ptr,
-    bufsiz, argument_2: u64,
-    argument_3: u32,
-  ) -> s32 {
+  fn profil(self, argument_0: Ptr, bufsiz, argument_2: u64, argument_3: u32) -> s32 {
     profil(argument_0, bufsiz, argument_2, argument_3)
   }
   fn pthread_setugid_np(self, argument_0, argument_1: u32) -> s32 {
@@ -2249,14 +1896,7 @@ impl Posix for LinkedPosix {
     argument_2, argument_3, argument_4: CString,
     argument_5: Ptr,
   ) -> s32 {
-    rcmd(
-      mut argument_0,
-      argument_1,
-      argument_2,
-      argument_3,
-      argument_4,
-      argument_5,
-    )
+    rcmd(mut argument_0, argument_1, argument_2, argument_3, argument_4, argument_5)
   }
   fn rcmd_af(
     self,
@@ -2266,15 +1906,7 @@ impl Posix for LinkedPosix {
     argument_5: Ptr,
     argument_6: s32,
   ) -> s32 {
-    rcmd_af(
-      mut argument_0,
-      argument_1,
-      argument_2,
-      argument_3,
-      argument_4,
-      argument_5,
-      argument_6,
-    )
+    rcmd_af(mut argument_0, argument_1, argument_2, argument_3, argument_4, argument_5, argument_6)
   }
   fn rresvport(self, _argument_0: Ptr) -> s32 {
     rresvport(_argument_0)
@@ -2282,12 +1914,7 @@ impl Posix for LinkedPosix {
   fn rresvport_af(self, argument_0: Ptr, argument_1: s32) -> s32 {
     rresvport_af(argument_0, argument_1)
   }
-  fn iruserok(
-    self,
-    argument_0: u64,
-    argument_1: s32,
-    argument_2, argument_3: CString,
-  ) -> s32 {
+  fn iruserok(self, argument_0: u64, argument_1: s32, argument_2, argument_3: CString) -> s32 {
     iruserok(argument_0, argument_1, argument_2, argument_3)
   }
   fn iruserok_sa(
@@ -2298,12 +1925,7 @@ impl Posix for LinkedPosix {
   ) -> s32 {
     iruserok_sa(argument_0, argument_1, argument_2, argument_3, argument_4)
   }
-  fn ruserok(
-    self,
-    argument_0: CString,
-    argument_1: s32,
-    argument_2, argument_3: CString,
-  ) -> s32 {
+  fn ruserok(self, argument_0: CString, argument_1: s32, argument_2, argument_3: CString) -> s32 {
     ruserok(argument_0, argument_1, argument_2, argument_3)
   }
   fn setdomainname(self, argument_0: CString, namelen: s32) -> s32 {
@@ -2336,11 +1958,7 @@ impl Posix for LinkedPosix {
   fn setusershell(self) {
     setusershell()
   }
-  fn strtofflags(
-    self,
-    mut argument_0: Ptr,
-    argument_1, argument_2: Ptr,
-  ) -> s32 {
+  fn strtofflags(self, mut argument_0: Ptr, argument_1, argument_2: Ptr) -> s32 {
     strtofflags(mut argument_0, argument_1, argument_2)
   }
   fn swapon(self, _argument_0: CString) -> s32 {
@@ -2397,11 +2015,7 @@ impl Posix for LinkedPosix {
   ) -> s32 {
     setattrlist(argument_0, argument_1, argument_2, attr_buf_size, argument_4)
   }
-  fn exchangedata(
-    self,
-    argument_0, argument_1: CString,
-    argument_2: u32,
-  ) -> s32 {
+  fn exchangedata(self, argument_0, argument_1: CString, argument_2: u32) -> s32 {
     exchangedata(argument_0, argument_1, argument_2)
   }
   fn getdirentriesattr(
@@ -2431,31 +2045,12 @@ impl Posix for LinkedPosix {
     argument_3, argument_4: u32,
     cap argument_5: Searchstate,
   ) -> s32 {
-    searchfs(
-      argument_0,
-      cap argument_1,
-      argument_2,
-      argument_3,
-      argument_4,
-      cap argument_5,
-    )
+    searchfs(argument_0, cap argument_1, argument_2, argument_3, argument_4, cap argument_5)
   }
-  fn fsctl(
-    self,
-    argument_0: CString,
-    argument_1: u64,
-    argument_2: Ptr,
-    argument_3: u32,
-  ) -> s32 {
+  fn fsctl(self, argument_0: CString, argument_1: u64, argument_2: Ptr, argument_3: u32) -> s32 {
     fsctl(argument_0, argument_1, argument_2, argument_3)
   }
-  fn ffsctl(
-    self,
-    argument_0: s32,
-    argument_1: u64,
-    argument_2: Ptr,
-    argument_3: u32,
-  ) -> s32 {
+  fn ffsctl(self, argument_0: s32, argument_1: u64, argument_2: Ptr, argument_3: u32) -> s32 {
     ffsctl(argument_0, argument_1, argument_2, argument_3)
   }
   fn fsync_volume_np(self, argument_0, argument_1: s32) -> s32 {
@@ -2467,23 +2062,13 @@ impl Posix for LinkedPosix {
   fn freeaddrinfo(self, _list: Ptr) {
     freeaddrinfo(_list)
   }
-  fn copy_address_info(
-    self,
-    mut destination: Addrinfo,
-    source: Ptr,
-    count: u64,
-  ) -> Ptr {
+  fn copy_address_info(self, mut destination: Addrinfo, source: Ptr, count: u64) -> Ptr {
     copy_address_info(mut destination, source, count)
   }
   fn error_number_place(self) -> Ptr {
     error_number_place()
   }
-  fn getaddrinfo(
-    self,
-    node, service: CString,
-    mut hints: Addrinfo,
-    mut result: Ptr,
-  ) -> s32 {
+  fn getaddrinfo(self, node, service: CString, mut hints: Addrinfo, mut result: Ptr) -> s32 {
     getaddrinfo(node, service, mut hints, mut result)
   }
   fn connect(self, descriptor: s32, mut address: Sockaddr, length: u32) -> s32 {

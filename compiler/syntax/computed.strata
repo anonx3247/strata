@@ -31,56 +31,23 @@ pub fn computed_by(
     Local { binder } => value_of(binder),
     Global { key } => atom_value(key),
     And { left, right } => truth(
-      computed_by(expression: left, it_value, value_of, atom_value, method_of)?
-        != 0
-        && computed_by(
-          expression: right,
-          it_value,
-          value_of,
-          atom_value,
-          method_of,
-        )?
-          != 0,
+      computed_by(expression: left, it_value, value_of, atom_value, method_of)? != 0
+        && computed_by(expression: right, it_value, value_of, atom_value, method_of)? != 0,
     ),
     Or { left, right } => truth(
-      computed_by(expression: left, it_value, value_of, atom_value, method_of)?
-        != 0
-        || computed_by(
-          expression: right,
-          it_value,
-          value_of,
-          atom_value,
-          method_of,
-        )?
-          != 0,
+      computed_by(expression: left, it_value, value_of, atom_value, method_of)? != 0
+        || computed_by(expression: right, it_value, value_of, atom_value, method_of)? != 0,
     ),
     Implies { left, right } => truth(
-      computed_by(expression: left, it_value, value_of, atom_value, method_of)?
-        == 0
-        || computed_by(
-          expression: right,
-          it_value,
-          value_of,
-          atom_value,
-          method_of,
-        )?
-          != 0,
+      computed_by(expression: left, it_value, value_of, atom_value, method_of)? == 0
+        || computed_by(expression: right, it_value, value_of, atom_value, method_of)? != 0,
     ),
     Iff { left, right } => truth(
-      (computed_by(expression: left, it_value, value_of, atom_value, method_of)?
-        != 0)
-        == (computed_by(
-          expression: right,
-          it_value,
-          value_of,
-          atom_value,
-          method_of,
-        )?
-          != 0),
+      (computed_by(expression: left, it_value, value_of, atom_value, method_of)? != 0)
+        == (computed_by(expression: right, it_value, value_of, atom_value, method_of)? != 0),
     ),
     Not { value } => truth(
-      computed_by(expression: value, it_value, value_of, atom_value, method_of)?
-        == 0,
+      computed_by(expression: value, it_value, value_of, atom_value, method_of)? == 0,
     ),
     Call { target, arguments } => {
       name := method_of(target)?

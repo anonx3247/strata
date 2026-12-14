@@ -39,11 +39,7 @@ pub type IntegerCall =
   /// The `Int` of a wide integer, signed or not.
   | IntOfWide { pub signed: Bool }
   /// A conversion that gives `Ok` of the operand when it fits the type, and `Err(OutOfRange)` otherwise.
-  | CheckedConversion {
-    pub from_signed: usize,
-    pub width: usize,
-    pub signed: usize,
-  }
+  | CheckedConversion { pub from_signed: usize, pub width: usize, pub signed: usize }
   /// A conversion from `Int` that gives `Ok` of the operand's word when it fits the type, and `Err(OutOfRange)` otherwise.
   | CheckedFromInt { pub width: usize, pub signed: usize }
 
@@ -80,11 +76,7 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
     from := integer_kind(parts.get(1) or "")?
     to := integer_kind(parts.get(2) or "")?
     return if (parts.get(3) or "") == "Result" {
-      CheckedConversion {
-        from_signed: from.signed,
-        width: to.width,
-        signed: to.signed,
-      }
+      CheckedConversion { from_signed: from.signed, width: to.width, signed: to.signed }
     } else if to.width > 64 && from.width <= 64 {
       Widened { signed: from.signed == 1 }
     } else {

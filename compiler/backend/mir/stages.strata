@@ -29,35 +29,20 @@ pub fn at_stage(program: Program, stage: Stage) -> Bool {
 }
 
 /// A program as translating gives it.
-pub type TranslatedProgram = Program where at_stage(
-  program: it,
-  stage: TranslatedStage,
-)
+pub type TranslatedProgram = Program where at_stage(program: it, stage: TranslatedStage)
 
 /// A program with its counts.
-pub type CountedProgram = Program where at_stage(
-  program: it,
-  stage: CountedStage,
-)
+pub type CountedProgram = Program where at_stage(program: it, stage: CountedStage)
 
 /// A program with each instruction replaced by what `rewrite` gives for it, in place and in order: the shape of a pass that works one instruction at a time.
-pub fn rewritten(
-  program: Program,
-  rewrite: (Instruction) -> []Instruction,
-) -> Program {
+pub fn rewritten(program: Program, rewrite: (Instruction) -> []Instruction) -> Program {
   ?rewritten
 }
 
 /// A pass that replaces each instruction of a program by instructions allowed at a stage gives a program at that stage: the lemma a pass's result type is proven with, from one fact about one instruction.
-law rewriting_reaches_stage(
-  program: Program,
-  stage: Stage,
-  rewrite: (Instruction) -> []Instruction,
-)
+law rewriting_reaches_stage(program: Program, stage: Stage, rewrite: (Instruction) -> []Instruction)
   requires program.all_instructions(
-    instruction -> rewrite(instruction).all(
-      made -> allowed(instruction: made, stage),
-    ),
+    instruction -> rewrite(instruction).all(made -> allowed(instruction: made, stage)),
   )
   holds at_stage(program: rewritten(program, rewrite), stage)
   by ?proof_of_rewriting_reaches_stage

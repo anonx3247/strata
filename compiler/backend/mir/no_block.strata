@@ -98,23 +98,13 @@ fn instruction_reach(
     } else if foreign_without_block(function) {
       (None, None)
     } else {
-      (
-        Some(
-          f"calls the foreign function `{function}`, which may make a block",
-        ),
-        None,
-      )
+      (Some(f"calls the foreign function `{function}`, which may make a block"), None)
     },
     CallAddress { .. } => (
-      Some(
-        "calls through an address (a closure or a contract value), which may make a block",
-      ),
+      Some("calls through an address (a closure or a contract value), which may make a block"),
       None,
     ),
-    Unique { .. } => (
-      Some("copies a block held more than once (to change it in place)"),
-      None,
-    ),
+    Unique { .. } => (Some("copies a block held more than once (to change it in place)"), None),
     _ => (None, None),
   }
 }

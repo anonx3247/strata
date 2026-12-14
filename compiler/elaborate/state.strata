@@ -88,11 +88,7 @@ pub type State = {
 }
 
 /// An arena open around the code (SPEC.md 10.3): the binders its inputs name, the `scope` blocks open where it starts, and whether it is the block of an allocator with no heap of its own, sealed as an arena is.
-pub type OpenArena = {
-  pub inputs: []usize,
-  pub scopes: Int,
-  pub allocator: Bool = false,
-}
+pub type OpenArena = { pub inputs: []usize, pub scopes: Int, pub allocator: Bool = false }
 
 /// A name a `frozen` block binds: it can't leave the block.
 pub type FrozenName = { pub binder: usize, pub scopes: Int }
@@ -103,12 +99,7 @@ pub type Lent = { pub binder: usize, pub task: Int, pub scopes: Int }
 /// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
 /// A call given an `Owned` variable, with no `move`, for a parameter of a function known by its key: refused when that function keeps the parameter (SPEC.md 10.7).
 /// A body that must not wait on another task: a `Mutex`'s `lock` body (SPEC.md 10.8) or an allocator's block (SPEC.md 10.3); where it is, the functions it calls or names, what it is called in a message and the section that says why.
-pub type LockBody = {
-  pub position: usize,
-  pub calls: []Id,
-  pub form: String,
-  pub section: String,
-}
+pub type LockBody = { pub position: usize, pub calls: []Id, pub form: String, pub section: String }
 
 pub type OwnedLend = {
   pub callee: Id,
@@ -350,11 +341,7 @@ pub fn report(mut state: State, position: usize, message: String) {
 
 /// Puts a structural field's or a function type's parameter's name in the
 /// module's names under its derived id, and gives that id (SPEC.md 3.4).
-pub fn remember_structural(
-  mut state: State,
-  position: usize,
-  name: String,
-) -> Id {
+pub fn remember_structural(mut state: State, position: usize, name: String) -> Id {
   id := structural_id(name)
   remember_derived(mut state, position, id, name)
   id
@@ -362,12 +349,7 @@ pub fn remember_structural(
 
 /// Puts a name in the module's names under the id derived from it. A second
 /// name of the same id is a problem naming both (SPEC.md 3.4).
-pub fn remember_derived(
-  mut state: State,
-  position: usize,
-  id: Id,
-  name: String,
-) {
+pub fn remember_derived(mut state: State, position: usize, id: Id, name: String) {
   match with_derived_name(state.names, id, name) {
     Ok(table) => {
       state.names = table
@@ -399,10 +381,7 @@ pub fn make_pattern(
   form: PatternForm,
 ) -> MadePattern {
   index := count_node(mut state)
-  MadePattern {
-    pattern: Pattern { type_: slot(mut state, position, declared), form },
-    index,
-  }
+  MadePattern { pattern: Pattern { type_: slot(mut state, position, declared), form }, index }
 }
 
 /// The index of a node that holds no type, as it is made.
@@ -419,10 +398,7 @@ fn slot(mut state: State, position: usize, declared: Type) -> Expression? {
   number := state.slots.len() + 1
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
-  Expression {
-    type_: None,
-    form: Atom { id: Id { module_id: NO_MODULE, id: wrap_u32(number) } },
-  }
+  Expression { type_: None, form: Atom { id: Id { module_id: NO_MODULE, id: wrap_u32(number) } } }
 }
 
 /// Records the name of the node at `index`: a binder with no id, or a hole.
@@ -473,8 +449,7 @@ pub fn bind_local(
         position,
         message: f"`{name}` is already a variable here; a new variable can't take its name",
       )
-    } else if state.module_scope.imported.contains(name)
-      || is_import_alias(state, name) {
+    } else if state.module_scope.imported.contains(name) || is_import_alias(state, name) {
       report(
         mut state,
         position,
@@ -620,9 +595,7 @@ pub fn narrow(mut state: State, fact: Fact) {
     index -= 1
     match state.locals.get(index) {
       Some(binding) => if binding.binder == fact.binder {
-        mut state.locals.push(
-          LocalBinding { ...binding, type_: fact.narrowed, narrowing: true },
-        )
+        mut state.locals.push(LocalBinding { ...binding, type_: fact.narrowed, narrowing: true })
         return
       },
       None => (),
@@ -651,29 +624,16 @@ pub fn leave_scope(mut state: State, count: usize) {
 
 /// Reports a type, contract, member or type parameter whose name isn't in
 /// `UpperCamel`. Core alone may declare a lowercase type: its machine types.
-pub fn require_upper_camel(
-  mut state: State,
-  position: usize,
-  what, name: String,
-) {
+pub fn require_upper_camel(mut state: State, position: usize, what, name: String) {
   require_not_built_in(mut state, position, what, name)
-  if !is_upper_camel(name)
-    && !(state.module_scope.path.package == "core" && is_snake_case(name)) {
-    report(
-      mut state,
-      position,
-      message: f"{what} is named in UpperCamel: `{to_upper_camel(name)}`",
-    )
+  if !is_upper_camel(name) && !(state.module_scope.path.package == "core" && is_snake_case(name)) {
+    report(mut state, position, message: f"{what} is named in UpperCamel: `{to_upper_camel(name)}`")
   }
 }
 
 /// Reports a binder or definition outside core that takes the name of a
 /// built-in type or of one of core's collections (SPEC.md 1.3).
-pub fn require_not_built_in(
-  mut state: State,
-  position: usize,
-  what, name: String,
-) {
+pub fn require_not_built_in(mut state: State, position: usize, what, name: String) {
   if state.module_scope.path.package != "core" && is_built_in_type_name(name) {
     report(
       mut state,
@@ -740,9 +700,7 @@ pub fn to_upper_camel(_name: String) -> String {
     } else if is_lower(byte) && raise {
       text += String.from_code_point(byte - 32) or ""
       raise = false
-    } else if is_lower(byte)
-      || is_upper(byte)
-      || is_digit_byte(byte) && text != "" {
+    } else if is_lower(byte) || is_upper(byte) || is_digit_byte(byte) && text != "" {
       text += String.from_code_point(byte) or ""
       raise = false
     }
@@ -757,18 +715,10 @@ pub fn to_upper_camel(_name: String) -> String {
 
 /// Reports a function, method, parameter, field or test whose name isn't in
 /// `snake_case`.
-pub fn require_snake_case(
-  mut state: State,
-  position: usize,
-  what, name: String,
-) {
+pub fn require_snake_case(mut state: State, position: usize, what, name: String) {
   require_not_built_in(mut state, position, what, name)
   if !is_snake_case(name) {
-    report(
-      mut state,
-      position,
-      message: f"{what} is named in snake_case: `{to_snake_case(name)}`",
-    )
+    report(mut state, position, message: f"{what} is named in snake_case: `{to_snake_case(name)}`")
   }
 }
 
@@ -860,11 +810,7 @@ pub fn generic_names(_state: State) -> []String {
 /// `Global` whose key is in the deferred module and names the slot that holds
 /// the type. A machine integer type is always one `Global`, so the node count
 /// is right, and `settle` puts the type's key in.
-pub fn deferred_type(
-  mut state: State,
-  position: usize,
-  kind, declared: Type,
-) -> Expression {
+pub fn deferred_type(mut state: State, position: usize, kind, declared: Type) -> Expression {
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
   number := state.slots.len()
@@ -872,29 +818,18 @@ pub fn deferred_type(
     mut state,
     position,
     declared: kind,
-    form: Global {
-      key: Id { module_id: DEFERRED_MODULE, id: wrap_u32(number) },
-    },
+    form: Global { key: Id { module_id: DEFERRED_MODULE, id: wrap_u32(number) } },
   )
 }
 
 /// Makes an expression node of a type.
-pub fn make(
-  mut state: State,
-  position: usize,
-  declared: Type,
-  form: ExpressionForm,
-) -> Expression {
+pub fn make(mut state: State, position: usize, declared: Type, form: ExpressionForm) -> Expression {
   state.next_node += 1
   Expression { type_: slot(mut state, position, declared), form }
 }
 
 /// Reports a field or a local variable named with a leading `_`. A trailing `_` escapes a keyword and means nothing else.
-pub fn require_no_leading_underscore(
-  mut state: State,
-  position: usize,
-  what, name: String,
-) {
+pub fn require_no_leading_underscore(mut state: State, position: usize, what, name: String) {
   if name.byte_len() > 1 && Int(name.byte_at(0)) == 95 {
     report(
       mut state,

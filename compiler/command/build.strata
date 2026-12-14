@@ -26,12 +26,7 @@ use command.line.{
 }
 use command.edit.{say_problems, json_text}
 use elaborate.unused_members
-use storage.files.{
-  task_stack,
-  linked_libraries,
-  optimizes_code,
-  hot_functions_file,
-}
+use storage.files.{task_stack, linked_libraries, optimizes_code, hot_functions_file}
 use backend.mir.{Program, Routine}
 use backend.lower.lower_program
 use backend.mir.passes.{pass_names, program_after}
@@ -66,10 +61,7 @@ fn build_through_llvm(
   cap clock: Clock,
 ) -> Int {
   if options.command != "build" && options.command != "run" {
-    return mistaken(
-      messages: ["strata: no command `" + options.command + "`"],
-      cap console,
-    )
+    return mistaken(messages: ["strata: no command `" + options.command + "`"], cap console)
   }
   output := options.output or {
     match disk.make_folder(options.folder + "/.strata") {
@@ -137,9 +129,7 @@ fn build_through_llvm(
   }
   hot_functions := match hot_functions_file(settings) {
     Some(name) => match disk.read(options.folder + "/" + name) {
-      Ok(text) => [line.trimmed() for line in text.split("\n")].filter(
-        line -> line != "",
-      ),
+      Ok(text) => [line.trimmed() for line in text.split("\n")].filter(line -> line != ""),
       Err(problem) => return failed(
         messages: [options.folder + "/" + name + ": " + problem.message],
         cap console,
@@ -191,11 +181,7 @@ fn build_through_llvm(
     return built(options, output, cap console)
   }
   ran := if options.reports.len() == 0 {
-    process.run(
-      program: program_path(output),
-      arguments: options.rest,
-      input: "",
-    )
+    process.run(program: program_path(output), arguments: options.rest, input: "")
   } else {
     process.run(
       program: "/usr/bin/env",
@@ -209,10 +195,7 @@ fn build_through_llvm(
       print_error_lines(output: finished.errors, cap console)
       exit_code(finished.code)
     },
-    Err(problem) => failed(
-      messages: [program_path(output) + ": " + problem.message],
-      cap console,
-    ),
+    Err(problem) => failed(messages: [program_path(output) + ": " + problem.message], cap console),
   }
 }
 
@@ -235,16 +218,11 @@ fn certify(
   for entry in standing_verdicts_in(mut walk, packages, files, cap disk) {
     match evidence_of(entry) {
       Some(evidence) => {
-        mut proofs.push(
-          CertifiedProof { obligation: obligation_of(entry), evidence },
-        )
+        mut proofs.push(CertifiedProof { obligation: obligation_of(entry), evidence })
       },
       None => {
         mut unproven.push(
-          Unproven {
-            obligation: obligation_of(entry),
-            kind: kind_number(entry.kind),
-          },
+          Unproven { obligation: obligation_of(entry), kind: kind_number(entry.kind) },
         )
       },
     }
@@ -259,10 +237,7 @@ fn certify(
     proofs,
     unproven,
   }
-  match disk.write_bytes(
-    path: output + ".certificate",
-    contents: encode_certificate(certificate),
-  ) {
+  match disk.write_bytes(path: output + ".certificate", contents: encode_certificate(certificate)) {
     Ok(_) => (),
     Err(problem) => output + ".certificate: " + problem.message,
   }
@@ -272,21 +247,13 @@ fn certify(
 /// IR as text, after the pass named (after the last one when none is): the
 /// routines whose names hold `WORDS`, to the file `-o` names or printed. With
 /// `--noalloc`, the names of those routines that make no block (SPEC.md 10.10).
-fn dump_mir(
-  options: Options,
-  loaded: LoadedProgram,
-  cap console: Console,
-  cap disk: Files,
-) -> Int {
+fn dump_mir(options: Options, loaded: LoadedProgram, cap console: Console, cap disk: Files) -> Int {
   names := pass_names()
   pass := options.values.get("--after") or { names.last() or "translate" }
   if !names.contains(pass) {
     return mistaken(
       messages: [
-        "strata: no pass `"
-          + pass
-          + "`: the passes are "
-          + join(parts: names, separator: ", "),
+        "strata: no pass `" + pass + "`: the passes are " + join(parts: names, separator: ", "),
       ],
       cap console,
     )
@@ -387,8 +354,7 @@ fn warmed_runtime(options: Options, cap disk: Files, cap process: Process) {
     }
     _ := runtime_object(
       runtime_path: runtime_path(options, cap process),
-      output: options.output or { options.folder + "/.strata/program" }
-        + ".warming",
+      output: options.output or { options.folder + "/.strata/program" } + ".warming",
       task_stack: task_stack(settings),
       bitcode_with: None,
       cap disk,
@@ -400,10 +366,7 @@ fn warmed_runtime(options: Options, cap disk: Files, cap process: Process) {
 /// The runtime's source: `--runtime`, else `$STRATA_RUNTIME`, else the installed one.
 fn runtime_path(options: Options, cap process: Process) -> String {
   options.runtime or {
-    process.variable("STRATA_RUNTIME") or home_path(
-      name: "runtime/runtime.c",
-      cap process,
-    )
+    process.variable("STRATA_RUNTIME") or home_path(name: "runtime/runtime.c", cap process)
   }
 }
 
@@ -425,12 +388,7 @@ fn built_with_runtime(
       checks_invariants: false,
       cap disk,
     )
-    return match precompiled_library(
-      packages: loaded.packages,
-      left_out,
-      cap disk,
-      cap process,
-    ) {
+    return match precompiled_library(packages: loaded.packages, left_out, cap disk, cap process) {
       Ok(library) => {
         print_lines(output: library.object, cap console)
         0
@@ -442,10 +400,7 @@ fn built_with_runtime(
     if options.flags.contains("--mir") {
       return dump_mir(options, loaded, cap console, cap disk)
     }
-    return match disk.write(
-      path: options.output or "stored.txt",
-      text: loaded.packages.debug(),
-    ) {
+    return match disk.write(path: options.output or "stored.txt", text: loaded.packages.debug()) {
       Ok(_) => 0,
       Err(problem) => failed(messages: [problem.message], cap console),
     }
@@ -462,10 +417,7 @@ fn built_with_runtime(
       Some(own) => {
         unused := unused_members(stored: own)
         if options.flags.contains("--release") && unused.len() > 0 {
-          return failed(
-            messages: [f"error: {line}" for line in unused],
-            cap console,
-          )
+          return failed(messages: [f"error: {line}" for line in unused], cap console)
         }
         for line in unused {
           console.print_error(f"warning: {line}")
@@ -496,8 +448,7 @@ fn built_with_runtime(
 
 /// Ends the process with `code` at once, `kept` never released, unless `$STRATA_MEMORY` or `$STRATA_LEAKS` asks for the release to be checked; then gives `code` and `kept`, for the caller to let go of.
 fn exited[T](code: Int, kept: T, cap process: Process) -> (Int, T) {
-  if process.variable("STRATA_MEMORY") is None
-    && process.variable("STRATA_LEAKS") is None {
+  if process.variable("STRATA_MEMORY") is None && process.variable("STRATA_LEAKS") is None {
     process.exit(code)
   }
   (code, kept)
@@ -513,11 +464,7 @@ fn kept(store: Store?, packages: []Package, cap disk: Files) {
 
 /// Says why the program was not built; the exit code: 4 for `run`, whose
 /// own codes are its program's (SPEC.md 14.5), else 1.
-fn not_built(
-  options: Options,
-  messages: []Report,
-  cap console: Console,
-) -> Int {
+fn not_built(options: Options, messages: []Report, cap console: Console) -> Int {
   say_problems(messages, json: options.flags.contains("--json"), cap console)
   if options.command == "run" {
     4

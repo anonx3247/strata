@@ -10,11 +10,7 @@ pub type Sort =
   | UninterpretedSort { pub name: String }
 
 /// What an unknown stands for: a node of a definition and the part it plays there (`parameter`, `result`, `old`), never a count of what was made before it.
-pub type Standing = {
-  pub definition: String,
-  pub node: usize,
-  pub role: String,
-}
+pub type Standing = { pub definition: String, pub node: usize, pub role: String }
 
 /// What a term applies to its arguments.
 pub type Operator =
@@ -77,23 +73,13 @@ pub type Term = { pub form: TermForm, pub sort: Sort, pub hash: u64 }
 pub type FieldDeclaration = { pub name: String, pub sort: Sort }
 
 /// A constructor of a datatype.
-pub type ConstructorDeclaration = {
-  pub name: String,
-  pub fields: []FieldDeclaration,
-}
+pub type ConstructorDeclaration = { pub name: String, pub fields: []FieldDeclaration }
 
 /// A datatype of the logic, named by the key of the type it is made from.
-pub type DatatypeDeclaration = {
-  pub name: String,
-  pub constructors: []ConstructorDeclaration,
-}
+pub type DatatypeDeclaration = { pub name: String, pub constructors: []ConstructorDeclaration }
 
 /// A function of the logic with no body, named by its definition's key.
-pub type FunctionDeclaration = {
-  pub name: String,
-  pub parameters: []Sort,
-  pub result: Sort,
-}
+pub type FunctionDeclaration = { pub name: String, pub parameters: []Sort, pub result: Sort }
 
 /// A store of terms: each distinct term once, at its id; the datatypes and functions the terms may name.
 pub type Terms = {
@@ -325,12 +311,10 @@ fn constructor_named(
   terms: Terms,
   datatype, constructor: String,
 ) -> ConstructorDeclaration ! TermError {
-  declaration := datatype_named(terms, name: datatype) or {
-    return NotDeclared { name: datatype }
+  declaration := datatype_named(terms, name: datatype) or { return NotDeclared { name: datatype } }
+  found := declaration.constructors.find(constructor_ -> constructor_.name == constructor) or {
+    return NotDeclared { name: f"{datatype}.{constructor}" }
   }
-  found := declaration.constructors.find(
-    constructor_ -> constructor_.name == constructor,
-  ) or { return NotDeclared { name: f"{datatype}.{constructor}" } }
   found
 }
 
@@ -347,10 +331,7 @@ fn sort_is_printable(_sort: Sort) -> Bool {
 }
 
 /// Adds a datatype to those the terms may name. Its sorts may name datatypes declared later.
-pub fn declare_datatype(
-  mut terms: Terms,
-  declaration: DatatypeDeclaration,
-) -> () ! TermError {
+pub fn declare_datatype(mut terms: Terms, declaration: DatatypeDeclaration) -> () ! TermError {
   if !is_symbol_text(declaration.name) {
     return NotASymbol { name: declaration.name }
   }
@@ -375,9 +356,7 @@ pub fn declare_datatype(
         return NotASymbol { name: field.name }
       }
       if fields.contains(field.name) {
-        return DeclaredTwice {
-          name: f"{declaration.name}.{constructor.name}.{field.name}",
-        }
+        return DeclaredTwice { name: f"{declaration.name}.{constructor.name}.{field.name}" }
       }
       mut fields.push(field.name)
     }
@@ -387,10 +366,7 @@ pub fn declare_datatype(
 }
 
 /// Adds a function with no body to those the terms may call.
-pub fn declare_function(
-  mut terms: Terms,
-  declaration: FunctionDeclaration,
-) -> () ! TermError {
+pub fn declare_function(mut terms: Terms, declaration: FunctionDeclaration) -> () ! TermError {
   if !is_symbol_text(declaration.name) {
     return NotASymbol { name: declaration.name }
   }
@@ -427,11 +403,7 @@ fn intern(mut terms: Terms, form: TermForm, sort: Sort) -> TermId
 }
 
 /// The unknown that stands for a node's part. One standing has one sort.
-pub fn unknown(
-  mut terms: Terms,
-  standing: Standing,
-  sort: Sort,
-) -> TermId ! TermError {
+pub fn unknown(mut terms: Terms, standing: Standing, sort: Sort) -> TermId ! TermError {
   if !is_symbol_text(standing_name(standing)) || !sort_is_printable(sort) {
     return NotASymbol { name: standing_name(standing) }
   }
@@ -468,19 +440,11 @@ pub fn power_of_two(_exponent: Int where it >= 0) -> Int where it > 0 {
 }
 
 /// The bit vector of `width` bits whose unsigned value is `value`.
-pub fn bit_vector(
-  mut terms: Terms,
-  value: Int,
-  width: u32,
-) -> TermId ! TermError {
+pub fn bit_vector(mut terms: Terms, value: Int, width: u32) -> TermId ! TermError {
   if width == 0 || value < 0 || value >= power_of_two(width.to_int()) {
     return WrongArgumentCount { operator: "bits", given: 0 }
   }
-  intern(
-    mut terms,
-    form: BitVectorLiteral { value, width },
-    sort: BitVectorSort { width },
-  )
+  intern(mut terms, form: BitVectorLiteral { value, width }, sort: BitVectorSort { width })
 }
 
 /// The sequence with no element.
@@ -488,20 +452,11 @@ pub fn empty_sequence(mut terms: Terms, element: Sort) -> TermId ! TermError {
   if !sort_is_printable(element) {
     return NotASymbol { name: sort_text(element) }
   }
-  intern(
-    mut terms,
-    form: EmptySequence { element },
-    sort: SequenceSort { element },
-  )
+  intern(mut terms, form: EmptySequence { element }, sort: SequenceSort { element })
 }
 
 /// Checks that between `least` and `most` sorts are given (any number when `most` is negative) and that each is `expected`.
-fn each_is(
-  operator: Operator,
-  sorts: []Sort,
-  expected: Sort,
-  least, most: Int,
-) -> () ! TermError {
+fn each_is(operator: Operator, sorts: []Sort, expected: Sort, least, most: Int) -> () ! TermError {
   count := sorts.len()
   if count.to_int() < least || most >= 0 && count.to_int() > most {
     return WrongArgumentCount { operator: operator_key(operator), given: count }
@@ -509,11 +464,7 @@ fn each_is(
   mut position: usize = 0
   for sort in sorts {
     if sort != expected {
-      return WrongSort {
-        operator: operator_key(operator),
-        position,
-        found: sort,
-      }
+      return WrongSort { operator: operator_key(operator), position, found: sort }
     }
     position += 1
   }
@@ -521,16 +472,9 @@ fn each_is(
 }
 
 /// The first sort given, when at least `least` are.
-fn first_sort(
-  operator: Operator,
-  sorts: []Sort,
-  least: Int,
-) -> Sort ! TermError {
+fn first_sort(operator: Operator, sorts: []Sort, least: Int) -> Sort ! TermError {
   if sorts.len().to_int() < least {
-    return WrongArgumentCount {
-      operator: operator_key(operator),
-      given: sorts.len(),
-    }
+    return WrongArgumentCount { operator: operator_key(operator), given: sorts.len() }
   }
   first := sorts.first() or {
     return WrongArgumentCount { operator: operator_key(operator), given: 0 }
@@ -539,11 +483,7 @@ fn first_sort(
 }
 
 /// The sort of an operator applied to terms of these sorts, or why it can't be applied to them.
-pub fn result_sort(
-  terms: Terms,
-  operator: Operator,
-  sorts: []Sort,
-) -> Sort ! TermError {
+pub fn result_sort(terms: Terms, operator: Operator, sorts: []Sort) -> Sort ! TermError {
   match operator {
     Not => {
       each_is(operator, sorts, expected: BooleanSort, least: 1, most: 1)!
@@ -569,24 +509,13 @@ pub fn result_sort(
     },
     IfThenElse => {
       if sorts.len() != 3 {
-        return WrongArgumentCount {
-          operator: operator_key(operator),
-          given: sorts.len(),
-        }
+        return WrongArgumentCount { operator: operator_key(operator), given: sorts.len() }
       }
       if sorts[0] != BooleanSort {
-        return WrongSort {
-          operator: operator_key(operator),
-          position: 0,
-          found: sorts[0],
-        }
+        return WrongSort { operator: operator_key(operator), position: 0, found: sorts[0] }
       }
       if sorts[2] != sorts[1] {
-        return WrongSort {
-          operator: operator_key(operator),
-          position: 2,
-          found: sorts[2],
-        }
+        return WrongSort { operator: operator_key(operator), position: 2, found: sorts[2] }
       }
       sorts[1]
     },
@@ -609,11 +538,7 @@ pub fn result_sort(
     BitAdd | BitSubtract | BitMultiply | BitAnd | BitOr | BitXor | BitShiftLeft | BitShiftRight => {
       first := first_sort(operator, sorts, least: 2)!
       if !(first is BitVectorSort { .. }) {
-        return WrongSort {
-          operator: operator_key(operator),
-          position: 0,
-          found: first,
-        }
+        return WrongSort { operator: operator_key(operator), position: 0, found: first }
       }
       each_is(operator, sorts, expected: first, least: 2, most: 2)!
       first
@@ -621,11 +546,7 @@ pub fn result_sort(
     BitNot => {
       first := first_sort(operator, sorts, least: 1)!
       if !(first is BitVectorSort { .. }) {
-        return WrongSort {
-          operator: operator_key(operator),
-          position: 0,
-          found: first,
-        }
+        return WrongSort { operator: operator_key(operator), position: 0, found: first }
       }
       each_is(operator, sorts, expected: first, least: 1, most: 1)!
       first
@@ -633,11 +554,7 @@ pub fn result_sort(
     BitUnsignedLess | BitUnsignedLessEqual | BitSignedLess | BitSignedLessEqual => {
       first := first_sort(operator, sorts, least: 2)!
       if !(first is BitVectorSort { .. }) {
-        return WrongSort {
-          operator: operator_key(operator),
-          position: 0,
-          found: first,
-        }
+        return WrongSort { operator: operator_key(operator), position: 0, found: first }
       }
       each_is(operator, sorts, expected: first, least: 2, most: 2)!
       BooleanSort
@@ -650,11 +567,7 @@ pub fn result_sort(
     SequenceConcat => {
       first := first_sort(operator, sorts, least: 2)!
       if !(first is SequenceSort { .. }) {
-        return WrongSort {
-          operator: operator_key(operator),
-          position: 0,
-          found: first,
-        }
+        return WrongSort { operator: operator_key(operator), position: 0, found: first }
       }
       each_is(operator, sorts, expected: first, least: 2, most: -1)!
       first
@@ -662,66 +575,38 @@ pub fn result_sort(
     SequenceLength => {
       first := first_sort(operator, sorts, least: 1)!
       if !(first is SequenceSort { .. }) {
-        return WrongSort {
-          operator: operator_key(operator),
-          position: 0,
-          found: first,
-        }
+        return WrongSort { operator: operator_key(operator), position: 0, found: first }
       }
       each_is(operator, sorts, expected: first, least: 1, most: 1)!
       IntegerSort
     },
     SequenceAt => {
       if sorts.len() != 2 {
-        return WrongArgumentCount {
-          operator: operator_key(operator),
-          given: sorts.len(),
-        }
+        return WrongArgumentCount { operator: operator_key(operator), given: sorts.len() }
       }
       if sorts[1] != IntegerSort {
-        return WrongSort {
-          operator: operator_key(operator),
-          position: 1,
-          found: sorts[1],
-        }
+        return WrongSort { operator: operator_key(operator), position: 1, found: sorts[1] }
       }
       match sorts[0] {
         SequenceSort { element } => element,
-        _ => WrongSort {
-          operator: operator_key(operator),
-          position: 0,
-          found: sorts[0],
-        },
+        _ => WrongSort { operator: operator_key(operator), position: 0, found: sorts[0] },
       }
     },
     Construct { datatype, constructor } => {
       declared := constructor_named(terms, datatype, constructor)!
       if sorts.len() != declared.fields.len() {
-        return WrongArgumentCount {
-          operator: operator_key(operator),
-          given: sorts.len(),
-        }
+        return WrongArgumentCount { operator: operator_key(operator), given: sorts.len() }
       }
       for position in 0..sorts.len() {
         if sorts[position] != declared.fields[position].sort {
-          return WrongSort {
-            operator: operator_key(operator),
-            position,
-            found: sorts[position],
-          }
+          return WrongSort { operator: operator_key(operator), position, found: sorts[position] }
         }
       }
       DatatypeSort { name: datatype }
     },
     FieldOf { datatype, constructor, field } => {
       declared := constructor_named(terms, datatype, constructor)!
-      each_is(
-        operator,
-        sorts,
-        expected: DatatypeSort { name: datatype },
-        least: 1,
-        most: 1,
-      )!
+      each_is(operator, sorts, expected: DatatypeSort { name: datatype }, least: 1, most: 1)!
       found := declared.fields.find(candidate -> candidate.name == field) or {
         return NotDeclared { name: f"{datatype}.{constructor}.{field}" }
       }
@@ -729,32 +614,17 @@ pub fn result_sort(
     },
     IsConstructor { datatype, constructor } => {
       _ := constructor_named(terms, datatype, constructor)!
-      each_is(
-        operator,
-        sorts,
-        expected: DatatypeSort { name: datatype },
-        least: 1,
-        most: 1,
-      )!
+      each_is(operator, sorts, expected: DatatypeSort { name: datatype }, least: 1, most: 1)!
       BooleanSort
     },
     Call { function } => {
-      declared := function_named(terms, name: function) or {
-        return NotDeclared { name: function }
-      }
+      declared := function_named(terms, name: function) or { return NotDeclared { name: function } }
       if sorts.len() != declared.parameters.len() {
-        return WrongArgumentCount {
-          operator: operator_key(operator),
-          given: sorts.len(),
-        }
+        return WrongArgumentCount { operator: operator_key(operator), given: sorts.len() }
       }
       for position in 0..sorts.len() {
         if sorts[position] != declared.parameters[position] {
-          return WrongSort {
-            operator: operator_key(operator),
-            position,
-            found: sorts[position],
-          }
+          return WrongSort { operator: operator_key(operator), position, found: sorts[position] }
         }
       }
       declared.result
@@ -763,11 +633,7 @@ pub fn result_sort(
 }
 
 /// An operator applied to terms of the store, once its sorts are checked.
-pub fn apply(
-  mut terms: Terms,
-  operator: Operator,
-  arguments: []TermId,
-) -> TermId ! TermError {
+pub fn apply(mut terms: Terms, operator: Operator, arguments: []TermId) -> TermId ! TermError {
   mut sorts: []Sort = []
   for argument in arguments {
     if !has_term(terms, id: argument) {
@@ -796,9 +662,7 @@ pub fn well_formed(_terms: Terms) -> Bool {
         return false
       }
     }
-    stored := _terms.ids.get(form_key(_terms.nodes[id].form)) or {
-      return false
-    }
+    stored := _terms.ids.get(form_key(_terms.nodes[id].form)) or { return false }
     if stored != id {
       return false
     }
@@ -925,11 +789,7 @@ pub fn print_term(terms: Terms, id: TermId) -> String
 /// Adds to `names` each datatype and uninterpreted sort a sort holds.
 fn sort_names(sort: Sort, mut datatypes, uninterpreted: []String) {
   match sort {
-    SequenceSort { element } => sort_names(
-      sort: element,
-      mut datatypes,
-      mut uninterpreted,
-    ),
+    SequenceSort { element } => sort_names(sort: element, mut datatypes, mut uninterpreted),
     DatatypeSort { name } => if !datatypes.contains(name) {
       mut datatypes.push(name)
     },
@@ -941,10 +801,7 @@ fn sort_names(sort: Sort, mut datatypes, uninterpreted: []String) {
 }
 
 /// The declaration of the datatypes named, with every datatype their fields reach, as one group.
-fn datatypes_text(
-  terms: Terms,
-  mut datatypes, uninterpreted: []String,
-) -> String {
+fn datatypes_text(terms: Terms, mut datatypes, uninterpreted: []String) -> String {
   mut at: usize = 0
   while at < datatypes.len()
     decreases terms.datatypes.len() - at {
@@ -1061,10 +918,7 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
 }
 
 /// Equal terms get equal ids: a store holds no form twice.
-law equal_terms_equal_ids(
-  terms: Terms where well_formed(it),
-  first, second: TermId,
-)
+law equal_terms_equal_ids(terms: Terms where well_formed(it), first, second: TermId)
   requires has_term(terms, id: first)
     && has_term(terms, id: second)
     && terms.nodes[first].form == terms.nodes[second].form
@@ -1111,22 +965,15 @@ law apply_keeps_well_formed(
   }
 
 /// Printing is injective on ids: two terms of a store with one text are one term.
-law printing_is_injective(
-  terms: Terms where well_formed(it),
-  first, second: TermId,
-)
+law printing_is_injective(terms: Terms where well_formed(it), first, second: TermId)
   requires has_term(terms, id: first)
     && has_term(terms, id: second)
     && print_term(terms, id: first) == print_term(terms, id: second)
   holds first == second
 
 /// A term's hash is of its structure alone: the same term made in two stores, in any order, has one hash.
-law hash_is_structural(
-  left, right: Terms where well_formed(it),
-  first, second: TermId,
-)
+law hash_is_structural(left, right: Terms where well_formed(it), first, second: TermId)
   requires has_term(terms: left, id: first)
     && has_term(terms: right, id: second)
-    && print_term(terms: left, id: first)
-      == print_term(terms: right, id: second)
+    && print_term(terms: left, id: first) == print_term(terms: right, id: second)
   holds left.nodes[first].hash == right.nodes[second].hash

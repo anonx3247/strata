@@ -31,9 +31,7 @@ pub fn held_once[T](_value: T) -> Bool {
 
 /// Whether `_value` is a block whose count is 1: `held_once`'s common case, read inline.
 pub fn runtime_counted_once(_value: s64) -> Bool {
-  _value & 1 == 0
-    && _value >= 1048576
-    && strata_load(address: _value, offset: -1) >> 32 == 1
+  _value & 1 == 0 && _value >= 1048576 && strata_load(address: _value, offset: -1) >> 32 == 1
 }
 
 /// `held_once`'s code: 1 when one place holds the block at `_value`, read from its count when that is 1, else `arena_held_once`'s (an arena's block, a placed one); 0 for a word that is no block.
@@ -134,10 +132,7 @@ pub fn runtime_allocate(_words: s64 where it >= 0) -> s64 {
   strata_allocate(_words)
 }
 
-extern c fn strata_allocate_grown(
-  _heap: s64,
-  _words: s64 where it >= 0,
-) -> s64 where it != 0
+extern c fn strata_allocate_grown(_heap: s64, _words: s64 where it >= 0) -> s64 where it != 0
   assumed ensures 0 < it < MEMORY_BOUND
 
 /// The address of a block of `words` words, not written, held once, in `heap`.
@@ -173,37 +168,20 @@ pub fn runtime_load(address: s64, offset: s64 where it >= 0) -> s64 {
   strata_load(address, offset)
 }
 
-extern c fn strata_store(
-  address: s64,
-  offset: s64 where it >= 0,
-  value: s64,
-) -> s64
+extern c fn strata_store(address: s64, offset: s64 where it >= 0, value: s64) -> s64
 
-pub fn runtime_store(
-  address: s64,
-  offset: s64 where it >= 0,
-  value: s64,
-) -> s64 {
+pub fn runtime_store(address: s64, offset: s64 where it >= 0, value: s64) -> s64 {
   strata_store(address, offset, value)
 }
 
-extern c fn strata_store_zeros(
-  address: s64,
-  offset, count: s64 where it >= 0,
-) -> s64
+extern c fn strata_store_zeros(address: s64, offset, count: s64 where it >= 0) -> s64
 
 /// Writes `count` zero words from `address` plus `offset` words.
-pub fn runtime_store_zeros(
-  address: s64,
-  offset, count: s64 where it >= 0,
-) -> s64 {
+pub fn runtime_store_zeros(address: s64, offset, count: s64 where it >= 0) -> s64 {
   strata_store_zeros(address, offset, count)
 }
 
-extern c fn strata_load_byte(
-  address: s64,
-  offset: s64 where it >= 0,
-) -> s64 where 0 <= it <= 255
+extern c fn strata_load_byte(address: s64, offset: s64 where it >= 0) -> s64 where 0 <= it <= 255
 
 /// The byte at `address` plus `offset` bytes.
 pub fn runtime_load_byte(address: s64, offset: s64 where it >= 0) -> s64 {
@@ -250,26 +228,14 @@ extern c fn strata_atomic_store(
 ) -> s64 where it == 0
 
 /// Writes `value` at `address` plus `offset` words at once (one sequentially consistent atomic store).
-pub fn runtime_atomic_store(
-  address: s64,
-  offset: s64 where it >= 0,
-  value: s64,
-) -> s64 {
+pub fn runtime_atomic_store(address: s64, offset: s64 where it >= 0, value: s64) -> s64 {
   strata_atomic_store(address, offset, value)
 }
 
-extern c fn strata_atomic_exchange(
-  address: s64,
-  offset: s64 where it >= 0,
-  value: s64,
-) -> s64
+extern c fn strata_atomic_exchange(address: s64, offset: s64 where it >= 0, value: s64) -> s64
 
 /// Writes `value` at `address` plus `offset` words and gives the word it replaced, both at once (LLVM's `atomicrmw xchg`, sequentially consistent).
-pub fn runtime_atomic_exchange(
-  address: s64,
-  offset: s64 where it >= 0,
-  value: s64,
-) -> s64 {
+pub fn runtime_atomic_exchange(address: s64, offset: s64 where it >= 0, value: s64) -> s64 {
   strata_atomic_exchange(address, offset, value)
 }
 
@@ -288,18 +254,10 @@ pub fn runtime_atomic_compare_exchange(
   strata_atomic_compare_exchange(address, offset, expected, replacement)
 }
 
-extern c fn strata_atomic_add(
-  address: s64,
-  offset: s64 where it >= 0,
-  amount: s64,
-) -> s64
+extern c fn strata_atomic_add(address: s64, offset: s64 where it >= 0, amount: s64) -> s64
 
 /// Adds `amount` to the word at `address` plus `offset` words, wrapping, and gives the word before the addition, both at once (LLVM's `atomicrmw add`, sequentially consistent).
-pub fn runtime_atomic_add(
-  address: s64,
-  offset: s64 where it >= 0,
-  amount: s64,
-) -> s64 {
+pub fn runtime_atomic_add(address: s64, offset: s64 where it >= 0, amount: s64) -> s64 {
   strata_atomic_add(address, offset, amount)
 }
 
@@ -308,9 +266,7 @@ pub fn runtime_atomic_add(
 pub let SYSTEM_PAGE_BYTES: s64 = 16384
 
 /// The C library's `mmap`, called with every argument as a word: its `int` parameters read the low 32 bits.
-extern c fn mmap(
-  address, length, protection, flags, descriptor, offset: s64,
-) -> s64
+extern c fn mmap(address, length, protection, flags, descriptor, offset: s64) -> s64
 
 /// The C library's `munmap`: its `int` result is the low 32 bits of the word.
 extern c fn munmap(address, length: s64) -> s64
@@ -356,17 +312,11 @@ pub fn runtime_give_back_pages(
   madvise(address, length: bytes, advice: advice_free) & 4294967295 == 0
 }
 
-extern c fn strata_write(
-  descriptor, address: s64,
-  length: s64 where it >= 0,
-) -> s64
+extern c fn strata_write(descriptor, address: s64, length: s64 where it >= 0) -> s64
   ensures it <= length
 
 /// Writes `length` bytes at `address` to a descriptor: the count written, or -1.
-pub fn runtime_write(
-  descriptor, address: s64,
-  length: s64 where it >= 0,
-) -> s64 {
+pub fn runtime_write(descriptor, address: s64, length: s64 where it >= 0) -> s64 {
   strata_write(descriptor, address, length)
 }
 
@@ -397,10 +347,7 @@ pub fn text_of_kept(_kept: s64) -> s64 {
   if _kept == 0 {
     0
   } else {
-    runtime_text_of_bytes(
-      address: _kept + 16,
-      length: strata_load(address: _kept, offset: 1),
-    )
+    runtime_text_of_bytes(address: _kept + 16, length: strata_load(address: _kept, offset: 1))
   }
 }
 
@@ -424,10 +371,7 @@ pub fn runtime_text_compare(left, right: s64) -> s64 {
   strata_text_compare(left, right)
 }
 
-extern c fn strata_text_find(
-  text, part: s64,
-  from: s64 where it >= 0,
-) -> s64 where it >= -1
+extern c fn strata_text_find(text, part: s64, from: s64 where it >= 0) -> s64 where it >= -1
 
 /// The offset of the first `part` in `text` at or after `from`, or -1.
 pub fn runtime_text_find(text, part: s64, from: s64 where it >= 0) -> s64 {
@@ -675,10 +619,7 @@ pub fn runtime_race_begin() -> s64 {
   strata_race_begin()
 }
 
-extern c fn strata_race_deadline(
-  scope_: s64 where it != 0,
-  at: s64,
-) -> s64 where it == 0
+extern c fn strata_race_deadline(scope_: s64 where it != 0, at: s64) -> s64 where it == 0
 
 /// Adds an arm that wins at a time of the run's clock.
 pub fn runtime_race_deadline(scope_: s64 where it != 0, at: s64) -> s64 {
@@ -713,16 +654,11 @@ extern c fn strata_channel_send(
 ) -> s64 where it == 0 || it == 1
 
 /// Waits until a value is taken or there is room: 0 when it was sent, 1 when no receiver is left (9.16 `send_no_receiver`). The value is copied by its type's routine `copy` (0 for a plain type).
-pub fn runtime_channel_send(
-  sender: s64 where it != 0,
-  value, copy: s64,
-) -> s64 {
+pub fn runtime_channel_send(sender: s64 where it != 0, value, copy: s64) -> s64 {
   strata_channel_send(sender, value, copy)
 }
 
-extern c fn strata_channel_receive(
-  _receiver: s64 where it != 0,
-) -> s64 where it == 0 || it == 1
+extern c fn strata_channel_receive(_receiver: s64 where it != 0) -> s64 where it == 0 || it == 1
 
 /// Waits for a value: 1 when one was taken, which `runtime_channel_received` gives; 0 when every sender is closed and nothing is left (9.16 `recv_none`).
 pub fn runtime_channel_receive(_receiver: s64 where it != 0) -> s64 {

@@ -215,9 +215,7 @@ pub fn routine_lines(_routine: Routine, mut lines: []String) {
   mut wide_slots: []String = []
   for slot in 0.._routine.slots {
     if slot_type(routine: _routine, slot: slot) != Word {
-      mut wide_slots.push(
-        f"s{slot}: {type_text(slot_type(routine: _routine, slot: slot))}",
-      )
+      mut wide_slots.push(f"s{slot}: {type_text(slot_type(routine: _routine, slot: slot))}")
     }
   }
   wide := if wide_slots.len() > 0 {

@@ -82,11 +82,7 @@ law counted_balances(program: Program, routine: Routine)
   holds counts_balance(
     owning: owning_routines(counted_program(program)),
     keeping: kept_parameters(program),
-    routine: counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
-    ),
+    routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
 /// Counting keeps a program well formed: names defined once, each value fitting where it is used, the entry's signature (`build --check-mir` checks it on each build).
@@ -98,22 +94,14 @@ law counting_keeps_well_formed(program: Program)
 law drops_come_last(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds drops_last(
-    counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
-    ),
+    counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
 /// The pass drops a parameter only where the routine keeps it: a callee only borrows the others.
 law parameters_stay_borrowed(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds drops_no_parameter(
-    counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
-    ),
+    counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
 /// The pass adds count operations and nothing else: without them, with each taking of a slot's word read as the plain read or write it was, and with each slot that only copied a word within a block read as that word, a counted routine is the routine it was made from. So counting changes no result (SPEC.md 10.8, `memory_invisible`, for this pass).
@@ -128,22 +116,14 @@ law counting_keeps_the_work(program: Program, routine: Routine)
       ),
       routine,
     ),
-    after: counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
-    ),
+    after: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
 /// A word inside a block is replaced, and its address given out, only for a block held once: the result of a `Unique` of the same basic block; a parameter's place and a slot give out the addresses of the fields held inline in them, and of the fields of the records held inline in those, any number of records down. The pass keeps each `Unique` where lowering put it.
 law in_place_only_when_held_once(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds changes_only_unique(
-    counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
-    ),
+    counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
 /// A `Dup` gives a holder kept past the statement: none is balanced by a `Drop` with the value only passed along between (`passed_along`), so a block only passed along or checked against a refinement stays held once, and an arena's block is not marked held twice by it.
@@ -152,11 +132,7 @@ law dups_only_kept_holders(program: Program, routine: Routine)
   holds passes_nothing_along(
     finished_routine(
       parts: program.aggregate_parts,
-      routine: counted(
-        results: result_kinds(program),
-        keeping: kept_parameters(program),
-        routine,
-      ),
+      routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
     ),
   )
 
@@ -164,11 +140,7 @@ law dups_only_kept_holders(program: Program, routine: Routine)
 law counts_only_blocks(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds counts_no_plain_word(
-    counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
-    ),
+    counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
 /// An `Owned` value is never counted (SPEC.md 10.7): the pass gives it no second holder, no `Dup` and no `TakeOut`; a `move` takes it out of its slot, which holds nothing after it, so the source is not let go of again.
@@ -176,11 +148,7 @@ law owned_never_counted(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds holds_no_owned_twice(
     owned: program.owned_releases,
-    routine: counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
-    ),
+    routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
 
 /// An `Owned` value is freed exactly once, at its owner's last use on every path: it has one holder (`holds_no_owned_twice`), which on every path to a return is given to one place (a `move`) or dropped once (`counts_balance`), and that `Drop` frees it.
@@ -188,20 +156,12 @@ law owned_freed_once(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds holds_no_owned_twice(
     owned: program.owned_releases,
-    routine: counted(
-      results: result_kinds(program),
-      keeping: kept_parameters(program),
-      routine,
-    ),
+    routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
     && counts_balance(
       owning: owning_routines(counted_program(program)),
       keeping: kept_parameters(program),
-      routine: counted(
-        results: result_kinds(program),
-        keeping: kept_parameters(program),
-        routine,
-      ),
+      routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
     )
 
 /// Whether no `Dup` or `TakeOut` of a routine is of a value whose kind is released by one of `owned`.
@@ -324,8 +284,7 @@ pub fn drops_no_parameter(_routine: Routine) -> Bool {
     for instruction in block.instructions {
       match instruction.operation {
         Drop { value, .. } => {
-          if value.value < _routine.parameters.len()
-            && !_routine.kept.contains(value) {
+          if value.value < _routine.parameters.len() && !_routine.kept.contains(value) {
             return false
           }
         },
@@ -371,11 +330,7 @@ pub fn changes_only_unique(_routine: Routine) -> Bool {
 }
 
 /// An instruction's work without counts: nothing for a count operation and for the constant a taking writes, and a taking of a slot's word as the read or the write it stands for.
-fn work_of(
-  routine: Routine,
-  instruction: Instruction,
-  zeros: IndexSet[ValueIndex],
-) -> Operation? {
+fn work_of(routine: Routine, instruction: Instruction, zeros: IndexSet[ValueIndex]) -> Operation? {
   match instruction.operation {
     Dup(_) => None,
     Drop { .. } => None,
@@ -499,15 +454,9 @@ type CountingContext = {
 }
 
 /// A counted routine without the `Dup`s that only pass a value along (`without_passed_along`), with its aggregates' counts spread over their words (`routine_counts_spread`) and its control simplified (`simplified_routine`). The pairs go after counting: the balance `counts_balance` checks is of each value's own holders, which a pair's removal leaves to the block's first holder.
-pub fn finished_routine(
-  parts: Dict[String, []CountedWord],
-  routine: Routine,
-) -> Routine {
+pub fn finished_routine(parts: Dict[String, []CountedWord], routine: Routine) -> Routine {
   mut passed := routine
-  passed.blocks = without_passed_along(
-    blocks: routine.blocks,
-    uncounted: routine.uncounted,
-  )
+  passed.blocks = without_passed_along(blocks: routine.blocks, uncounted: routine.uncounted)
   simplified_routine(routine: routine_counts_spread(parts, routine: passed))
 }
 
@@ -519,11 +468,7 @@ law counted_program_finishes_each(program: Program, routine: Routine)
       parts: program.aggregate_parts,
       routine: routine_typed_after_counting(
         parts: program.aggregate_parts,
-        routine: counted(
-          results: result_kinds(program),
-          keeping: kept_parameters(program),
-          routine,
-        ),
+        routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
       ),
     ),
   )
@@ -554,11 +499,7 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     finishes: context.finishes,
   }
   Program {
-    functions: spread(
-      context: counting,
-      items: _program.functions,
-      work: counted_at,
-    ),
+    functions: spread(context: counting, items: _program.functions, work: counted_at),
     externs: _program.externs,
     texts: _program.texts,
     integers: _program.integers,
@@ -578,18 +519,10 @@ type Counting = {
 }
 
 /// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
-fn counted_at(
-  counting: Counting,
-  position: usize,
-  function: Routine,
-) -> Routine {
+fn counted_at(counting: Counting, position: usize, function: Routine) -> Routine {
   typed := routine_typed_after_counting(
     parts: counting.parts,
-    routine: counted(
-      results: counting.results,
-      keeping: counting.keeping,
-      routine: function,
-    ),
+    routine: counted(results: counting.results, keeping: counting.keeping, routine: function),
   )
   if counting.finishes {
     finished_routine(parts: counting.parts, routine: typed)
@@ -604,11 +537,7 @@ law counted_program_counts_each(program: Program, routine: Routine)
   holds counted_program(program).functions.contains(
     routine_typed_after_counting(
       parts: program.aggregate_parts,
-      routine: counted(
-        results: result_kinds(program),
-        keeping: kept_parameters(program),
-        routine,
-      ),
+      routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
     ),
   )
 
@@ -649,12 +578,7 @@ type HandOffs = {
 }
 
 /// A call argument that is the parameters `parameters`, in block `block`: given if the callee keeps the argument at `position`.
-type Handing = {
-  block: usize,
-  function: String,
-  position: usize,
-  parameters: IndexSet[ValueIndex],
-}
+type Handing = { block: usize, function: String, position: usize, parameters: IndexSet[ValueIndex] }
 
 fn parameters_in[I: Indexed](
   of: IndexDict[I, IndexSet[ValueIndex]],
@@ -698,10 +622,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
             mut own_slots.insert(key: slot, value: owners)
           }
           if giving {
-            for parameter in parameters_in(
-              of: parameters_of,
-              key: value,
-            ).to_list() {
+            for parameter in parameters_in(of: parameters_of, key: value).to_list() {
               if parameter != value {
                 mut given.insert(parameter)
               }
@@ -711,20 +632,14 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
         ReadSlot(slot) => {
           owners: IndexSet[ValueIndex] = own_slots.get(slot) or index_set()
           if owners.len() > 0 {
-            joined := parameters_in(
-              of: parameters_of,
-              key: instruction.defines,
-            ).union(owners)
+            joined := parameters_in(of: parameters_of, key: instruction.defines).union(owners)
             mut parameters_of.insert(key: instruction.defines, value: joined)
           }
         },
         Same(value) => {
           from := parameters_in(of: parameters_of, key: value)
           if from.len() > 0 {
-            joined := parameters_in(
-              of: parameters_of,
-              key: instruction.defines,
-            ).union(from)
+            joined := parameters_in(of: parameters_of, key: instruction.defines).union(from)
             mut parameters_of.insert(key: instruction.defines, value: joined)
           }
         },
@@ -747,9 +662,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
           for argument in arguments {
             parameters := parameters_in(of: parameters_of, key: argument)
             if parameters.len() > 0 {
-              mut calls.push(
-                Handing { block: at, function, position, parameters },
-              )
+              mut calls.push(Handing { block: at, function, position, parameters })
             }
             position += 1
           }
@@ -839,9 +752,7 @@ fn gives_on_every_path(
       if !now {
         now = match hand_offs.ends.item(index) {
           Settled(settled) => settled,
-          Follows(nexts) => nexts.all(
-            next -> next.value < count && every.item(next.value),
-          ),
+          Follows(nexts) => nexts.all(next -> next.value < count && every.item(next.value)),
         }
       }
       if now != every.item(index) {
@@ -854,11 +765,7 @@ fn gives_on_every_path(
 }
 
 /// Adds to `unknown` the parameters of each routine `routine` calls that are given a value the pass can't say is counted or never a block's address: a caller of one could give it no holder, so the callee can't keep it.
-fn unknown_arguments(
-  facts: Facts,
-  routine: Routine,
-  mut unknown: Dict[String, Set[ValueIndex]],
-) {
+fn unknown_arguments(facts: Facts, routine: Routine, mut unknown: Dict[String, Set[ValueIndex]]) {
   mut plain: IndexSet[ValueIndex] = index_set()
   for block in routine.blocks {
     for instruction in block.instructions {
@@ -870,9 +777,7 @@ fn unknown_arguments(
           mut position: usize = 0
           for argument in arguments {
             if !facts.values.contains(argument) && !plain.contains(argument) {
-              mut positions: Set[ValueIndex] = unknown.get(function) or {
-                Set {}
-              }
+              mut positions: Set[ValueIndex] = unknown.get(function) or { Set {} }
               mut positions.insert(ValueIndex(position))
               mut unknown.insert(key: function, value: positions)
             }
@@ -886,10 +791,7 @@ fn unknown_arguments(
 }
 
 /// Why a program can't call the routines of `library` as it was counted, or None: the library's counting gave a routine a parameter it keeps, and the program gives that parameter a value of no known kind (`unknown_arguments`), takes the routine's address, or calls it from a routine counted by hand: such a caller hands over no holder.
-pub fn library_misuse(
-  _program: Program,
-  library: Dict[String, LibraryRoutine],
-) -> String? {
+pub fn library_misuse(_program: Program, library: Dict[String, LibraryRoutine]) -> String? {
   results := with_library_results(results: result_kinds(_program), library)
   for name in always_borrowing(_program).to_list() {
     match library.get(name) {
@@ -927,11 +829,7 @@ fn keeping_of(
   library: Dict[String, LibraryRoutine] = Dict {},
 ) -> Dict[String, Set[ValueIndex]] {
   preparing := Preparing { results, borrowing: always_borrowing(_program) }
-  prepared_all: []Prepared = spread(
-    context: preparing,
-    items: _program.functions,
-    work: prepared,
-  )
+  prepared_all: []Prepared = spread(context: preparing, items: _program.functions, work: prepared)
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
   for each in prepared_all {
     for name in each.unknown.keys() {
@@ -988,22 +886,13 @@ fn keeping_of(
     match _program.functions.get(at) {
       Some(function) => match direct_of.get(at) {
         Some(direct) => {
-          found := hand_offs_of.get(at) or HandOffs {
-            refused: index_set(),
-            given: [],
-            calls: [],
-          }
+          found := hand_offs_of.get(at) or HandOffs { refused: index_set(), given: [], calls: [] }
           mut kept: Set[ValueIndex] = keeping.get(function.name) or { Set {} }
           mut grew := false
           candidates := candidates_of.get(at) or []
           for parameter in candidates {
             if !kept.contains(parameter)
-              && gives_on_every_path(
-                direct,
-                hand_offs: found,
-                keeping,
-                parameter,
-              ) {
+              && gives_on_every_path(direct, hand_offs: found, keeping, parameter) {
               mut kept.insert(parameter)
               grew = true
             }
@@ -1039,11 +928,7 @@ type Prepared = {
 }
 
 /// `Prepared` for `routine`, at `position` in the program.
-fn prepared(
-  preparing: Preparing,
-  position: usize,
-  routine: Routine,
-) -> Prepared {
+fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared {
   facts := complete_kinds(results: preparing.results, kept: Set {}, routine)
   direct := without_copies(facts, routine)
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
@@ -1082,10 +967,7 @@ type KindTable[I] = { kinds: []Kind, counted: []Bool }
 
 /// A table of `count` indexes, each of no counted kind.
 fn kind_table[I](count: usize) -> KindTable[I] {
-  KindTable {
-    kinds: filled_list(count, item: Plain),
-    counted: filled_list(count, item: false),
-  }
+  KindTable { kinds: filled_list(count, item: Plain), counted: filled_list(count, item: false) }
 }
 
 impl[I: Indexed] KindTable[I] {
@@ -1175,11 +1057,7 @@ noalloc fn is_aggregate_part(_operation: Operation) -> Bool {
 }
 
 /// The kinds of a routine's values and slots, completed: lowering gave the kind of each value it knew the type of; a call's result has the kind its callee gives; a slot has the kind of a value written to it or read from it, and so do the other values written to it and read from it.
-fn complete_kinds(
-  results: Dict[String, Kind],
-  kept: Set[ValueIndex],
-  routine: Routine,
-) -> Facts {
+fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: Routine) -> Facts {
   mut values: KindTable[ValueIndex] = kind_table(count: routine.values)
   never := plain_words(routine)
   mut index: usize = 0
@@ -1232,9 +1110,7 @@ fn complete_kinds(
               mut slots.insert(key: slot, value: kind)
               changed = true
             }
-            if slots.contains(slot)
-              && !values.contains(value)
-              && !flagged(never, value) {
+            if slots.contains(slot) && !values.contains(value) && !flagged(never, value) {
               kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -1251,9 +1127,7 @@ fn complete_kinds(
               mut slots.insert(key: slot, value: kind)
               changed = true
             }
-            if slots.contains(slot)
-              && !values.contains(value)
-              && !flagged(never, value) {
+            if slots.contains(slot) && !values.contains(value) && !flagged(never, value) {
               kind := slots.kind(slot)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -1270,9 +1144,7 @@ fn complete_kinds(
               mut values.insert(key: own, value: kind)
               changed = true
             }
-            if values.contains(own)
-              && !values.contains(value)
-              && !flagged(never, value) {
+            if values.contains(own) && !values.contains(value) && !flagged(never, value) {
               kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -1284,9 +1156,7 @@ fn complete_kinds(
               mut values.insert(key: own, value: kind)
               changed = true
             }
-            if values.contains(own)
-              && !values.contains(value)
-              && !flagged(never, value) {
+            if values.contains(own) && !values.contains(value) && !flagged(never, value) {
               kind := values.kind(own)
               mut values.insert(key: value, value: kind)
               changed = true
@@ -1383,9 +1253,7 @@ fn lent_slots(
           Same(value) => flagged(lasting, value),
           Load { address, .. } => flagged(lasting, address),
           ExtractWord { aggregate, .. } => flagged(lasting, aggregate),
-          CallNamed { function, arguments } => (results.get(
-            function,
-          ) is Some(Plain)
+          CallNamed { function, arguments } => (results.get(function) is Some(Plain)
             || !values.contains(own))
             && all_lasting(arguments, lasting, never),
           WriteSlot { slot, value } => {
@@ -1413,10 +1281,7 @@ fn lent_slots(
 }
 
 /// Whether each argument is lasting or a plain word.
-noalloc fn all_lasting(
-  _arguments: []ValueIndex,
-  lasting, never: []Bool,
-) -> Bool {
+noalloc fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool {
   for argument in _arguments {
     if !flagged(lasting, argument) && !flagged(never, argument) {
       return false
@@ -1436,12 +1301,8 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut held_by_caller: IndexDict[SlotIndex, Operation] = index_dict()
   mut at := 0
   mut borrowed: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
-  mut lent_results: BlockNumbers[ValueIndex] = block_numbers(
-    count: routine.values,
-  )
-  mut plain_words: BlockNumbers[ValueIndex] = block_numbers(
-    count: routine.values,
-  )
+  mut lent_results: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
+  mut plain_words: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
   for block in routine.blocks {
     if at > 0 {
       mut borrowed.next_block()
@@ -1468,8 +1329,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
           calls += 1
         },
         Same(value) => {
-          if facts.values.contains(instruction.defines)
-            && !facts.values.contains(value) {
+          if facts.values.contains(instruction.defines) && !facts.values.contains(value) {
             mut lent_results.set(key: instruction.defines, number: 1)
           }
         },
@@ -1488,8 +1348,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         },
         WriteSlot { slot, value } => {
           if written.contains(slot)
-            || !(value.value < routine.parameters.len()
-              && !facts.kept.contains(value)
+            || !(value.value < routine.parameters.len() && !facts.kept.contains(value)
               || borrowed.contains(value)
               || lent_results.contains(value)) {
             mut refused.insert(slot)
@@ -1497,8 +1356,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
           if lent_results.contains(value) {
             mut calls_before.insert(key: slot, value: calls)
           }
-          if value.value < routine.parameters.len()
-            && !facts.kept.contains(value) {
+          if value.value < routine.parameters.len() && !facts.kept.contains(value) {
             mut held_by_caller.insert(key: slot, value: Same(value))
           } else {
             match lent_reads.get(value) {
@@ -1546,12 +1404,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
       mut direct.blocks.put(
         index,
         item: BasicBlock {
-          instructions: instructions_without_copies(
-            block,
-            copies,
-            source,
-            held_by_caller,
-          ),
+          instructions: instructions_without_copies(block, copies, source, held_by_caller),
           end: block.end,
         },
       )
@@ -1581,9 +1434,7 @@ fn instructions_without_copies(
   source: IndexDict[SlotIndex, ValueIndex],
   held_by_caller: IndexDict[SlotIndex, Operation],
 ) -> []Instruction {
-  mut instructions: []Instruction = list_with_room(
-    room: block.instructions.len(),
-  )
+  mut instructions: []Instruction = list_with_room(room: block.instructions.len())
   for instruction in block.instructions {
     match instruction.operation {
       ReadSlot(slot) => {
@@ -1592,9 +1443,7 @@ fn instructions_without_copies(
             Instruction {
               defines: instruction.defines,
               gives: Word,
-              operation: held_by_caller.get(slot) or Same(
-                source.get(slot) or ValueIndex(0),
-              ),
+              operation: held_by_caller.get(slot) or Same(source.get(slot) or ValueIndex(0)),
             },
           )
         } else {
@@ -1621,8 +1470,7 @@ noalloc fn may_give_a_place(
   plain_words: BlockNumbers[ValueIndex],
 ) -> Bool {
   for argument in arguments {
-    if !plain_words.contains(argument)
-      && !is_counted(facts.values.kind(argument)) {
+    if !plain_words.contains(argument) && !is_counted(facts.values.kind(argument)) {
       return true
     }
   }
@@ -1639,9 +1487,7 @@ noalloc fn is_plain_word(_operation: Operation) -> Bool {
 
 /// Whether the pass follows a slot's value from block to block: a counted slot that is not lent and whose address is not taken.
 fn followed(facts: Facts, slot: SlotIndex) -> Bool {
-  facts.slots.contains(slot)
-    && !facts.lent.contains(slot)
-    && !facts.pinned.contains(slot)
+  facts.slots.contains(slot) && !facts.lent.contains(slot) && !facts.pinned.contains(slot)
 }
 
 /// The followed slots a block reads before it writes them, and those it writes.
@@ -1654,9 +1500,7 @@ fn block_slots(facts: Facts, block: BasicBlock) -> BlockSlots {
   for instruction in block.instructions {
     match instruction.operation {
       ReadSlot(slot) => {
-        if followed(facts, slot)
-          && !writes.contains(slot)
-          && !read.contains(slot) {
+        if followed(facts, slot) && !writes.contains(slot) && !read.contains(slot) {
           mut read.insert(slot)
           mut reads.push(slot)
         }
@@ -1781,12 +1625,7 @@ fn held_at_starts(
     changed = false
     mut index: usize = 0
     for block in routine.blocks {
-      held := held_through(
-        facts,
-        block,
-        start: starts.item(index),
-        after: afters.item(index),
-      )
+      held := held_through(facts, block, start: starts.item(index), after: afters.item(index))
       for target in successors(block.end) {
         if target.value >= count {
           continue
@@ -1917,11 +1756,7 @@ impl Rewrite {
   }
   /// The owed holder a value goes on, if it goes on one.
   fn carried_on(self, _value: ValueIndex) -> usize? {
-    if stamped(
-      stamps: self.carried_stamps,
-      at: _value.value,
-      block: self.block,
-    ) {
+    if stamped(stamps: self.carried_stamps, at: _value.value, block: self.block) {
       self.carried.item(_value.value)
     } else {
       None
@@ -1934,11 +1769,7 @@ impl Rewrite {
   }
   /// The owed holder a slot's value goes on, if it goes on one.
   fn slot_carried_on(self, slot: SlotIndex) -> usize? {
-    if stamped(
-      stamps: self.slot_carried_stamps,
-      at: slot.value,
-      block: self.block,
-    ) {
+    if stamped(stamps: self.slot_carried_stamps, at: slot.value, block: self.block) {
       self.slot_carried.item(slot.value)
     } else {
       None
@@ -2133,11 +1964,7 @@ fn counted_block(
           && reads.number(slot, otherwise: 0) == 1 {
           zero := add(mut r, gives: Word, operation: IntegerConstant(0))
           mut r.instructions.push(
-            Instruction {
-              defines: own,
-              gives: Word,
-              operation: SwapSlot { slot, value: zero },
-            },
+            Instruction { defines: own, gives: Word, operation: SwapSlot { slot, value: zero } },
           )
           mut held.insert(key: slot, value: false)
           hold(facts, mut r, value: own)
@@ -2154,10 +1981,7 @@ fn counted_block(
       },
       Load { address, offset, width } => {
         mut r.instructions.push(instruction)
-        if width == Whole
-          && facts.values.contains(own)
-          && r.is_held(address)
-          && !r.gave(address) {
+        if width == Whole && facts.values.contains(own) && r.is_held(address) && !r.gave(address) {
           mut r.set_part(value: own, block: address, offset)
         }
       },
@@ -2186,11 +2010,7 @@ fn counted_block(
             None => mut r.drop_slot_carried(slot),
           }
           if facts.pinned.contains(slot) || holds_now(held, slot) {
-            former := add(
-              mut r,
-              gives: Word,
-              operation: SwapSlot { slot, value },
-            )
+            former := add(mut r, gives: Word, operation: SwapSlot { slot, value })
             kind := facts.slots.kind(slot)
             mut r.made.insert(key: former, value: kind)
             mut r.drops.push(Drop { value: former, release: release_of(kind) })
@@ -2251,9 +2071,7 @@ fn counted_block(
             index += 1
           }
           mut r.mark_given(value)
-          mut r.instructions.push(
-            Instruction { defines: own, gives: Word, operation: Move(value) },
-          )
+          mut r.instructions.push(Instruction { defines: own, gives: Word, operation: Move(value) })
           hold(facts, mut r, value: own)
           match on {
             Some(carried) => mut r.carry(value: own, on: carried),
@@ -2301,10 +2119,7 @@ fn counted_block(
             Instruction {
               defines: own,
               gives: Nothing,
-              operation: Release {
-                value,
-                release: release_of(facts.values.kind(value)),
-              },
+              operation: Release { value, release: release_of(facts.values.kind(value)) },
             },
           )
         }
@@ -2350,13 +2165,8 @@ fn counted_block(
       mut index: usize = 0
       for owed in r.waiting {
         if !r.is_settled(index) {
-          operation: Operation = if r.is_held(owed.block)
-            && !r.gave(owed.block) {
-            TakeOut {
-              value: owed.value,
-              block: owed.block,
-              offset: owed.offset,
-            }
+          operation: Operation = if r.is_held(owed.block) && !r.gave(owed.block) {
+            TakeOut { value: owed.value, block: owed.block, offset: owed.offset }
           } else {
             Dup(owed.value)
           }
@@ -2519,10 +2329,7 @@ fn sample_routine(
   }
 }
 
-fn sample_instruction(
-  defines: ValueIndex,
-  operation: Operation,
-) -> Instruction {
+fn sample_instruction(defines: ValueIndex, operation: Operation) -> Instruction {
   gives := match operation {
     WriteSlot { .. } => Nothing,
     Store { .. } => Nothing,
@@ -2540,9 +2347,7 @@ fn sample_program() -> Program {
     slots: 0,
     blocks: [
       BasicBlock {
-        instructions: [
-          sample_instruction(defines: 0, operation: IntegerConstant(0)),
-        ],
+        instructions: [sample_instruction(defines: 0, operation: IntegerConstant(0))],
         end: ReturnValue(ValueIndex(0)),
       },
     ],
@@ -2557,14 +2362,8 @@ fn sample_program() -> Program {
     blocks: [
       BasicBlock {
         instructions: [
-          sample_instruction(
-            defines: 0,
-            operation: CallNamed { function: "make", arguments: [] },
-          ),
-          sample_instruction(
-            defines: 1,
-            operation: WriteSlot { slot: 0, value: 0 },
-          ),
+          sample_instruction(defines: 0, operation: CallNamed { function: "make", arguments: [] }),
+          sample_instruction(defines: 1, operation: WriteSlot { slot: 0, value: 0 }),
         ],
         end: Jump(BlockIndex(1)),
       },
@@ -2581,19 +2380,10 @@ fn sample_program() -> Program {
     blocks: [
       BasicBlock {
         instructions: [
-          sample_instruction(
-            defines: 2,
-            operation: WriteSlot { slot: 0, value: 0 },
-          ),
+          sample_instruction(defines: 2, operation: WriteSlot { slot: 0, value: 0 }),
           sample_instruction(defines: 3, operation: ReadSlot(SlotIndex(0))),
-          sample_instruction(
-            defines: 4,
-            operation: Store { address: 1, offset: 1, value: 3 },
-          ),
-          sample_instruction(
-            defines: 5,
-            operation: CallNamed { function: "make", arguments: [] },
-          ),
+          sample_instruction(defines: 4, operation: Store { address: 1, offset: 1, value: 3 }),
+          sample_instruction(defines: 5, operation: CallNamed { function: "make", arguments: [] }),
           sample_instruction(defines: 6, operation: ReadSlot(SlotIndex(0))),
         ],
         end: ReturnValue(ValueIndex(6)),
@@ -2619,14 +2409,8 @@ fn sample_program() -> Program {
   mut branch_blocks.push(
     BasicBlock {
       instructions: [
-        sample_instruction(
-          defines: 3,
-          operation: CallNamed { function: "make", arguments: [] },
-        ),
-        sample_instruction(
-          defines: 4,
-          operation: WriteSlot { slot: 0, value: 3 },
-        ),
+        sample_instruction(defines: 3, operation: CallNamed { function: "make", arguments: [] }),
+        sample_instruction(defines: 4, operation: WriteSlot { slot: 0, value: 3 }),
       ],
       end: Jump(BlockIndex(2)),
     },
@@ -2635,14 +2419,8 @@ fn sample_program() -> Program {
     BasicBlock {
       instructions: [
         sample_instruction(defines: 5, operation: ReadSlot(SlotIndex(0))),
-        sample_instruction(
-          defines: 6,
-          operation: CallNamed { function: "kept", arguments: [] },
-        ),
-        sample_instruction(
-          defines: 7,
-          operation: WriteSlot { slot: 0, value: 6 },
-        ),
+        sample_instruction(defines: 6, operation: CallNamed { function: "kept", arguments: [] }),
+        sample_instruction(defines: 7, operation: WriteSlot { slot: 0, value: 6 }),
       ],
       end: Jump(BlockIndex(1)),
     },
@@ -2680,11 +2458,7 @@ test the_laws_hold_of_the_samples {
     assert changes_only_unique(made)
     assert same_work(
       before: without_copies(
-        facts: complete_kinds(
-          results,
-          kept: keeping.get(routine.name) or { Set {} },
-          routine,
-        ),
+        facts: complete_kinds(results, kept: keeping.get(routine.name) or { Set {} }, routine),
         routine,
       ),
       after: made,
@@ -2704,10 +2478,7 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
     blocks: [
       BasicBlock {
         instructions: [
-          sample_instruction(
-            defines: 0,
-            operation: CallNamed { function: "make", arguments: [] },
-          ),
+          sample_instruction(defines: 0, operation: CallNamed { function: "make", arguments: [] }),
           sample_instruction(defines: 1, operation: IntegerConstant(0)),
         ],
         end: ReturnValue(ValueIndex(1)),
@@ -2782,10 +2553,7 @@ fn uses_from(keys: []usize, places: []Place) -> Uses {
     ()
   }
   mut next := starts
-  mut placed := filled_list(
-    count: places.len(),
-    item: Place { block: 0, index: 0 },
-  )
+  mut placed := filled_list(count: places.len(), item: Place { block: 0, index: 0 })
   mut position: usize = 0
   for key in keys {
     at := next.item(key)
@@ -2801,10 +2569,7 @@ fn uses_of(_uses: Uses, key: usize) -> []Place {
   if key + 1 >= _uses.starts.len() {
     return []
   }
-  _uses.places.slice(
-    from: _uses.starts.item(key),
-    to: _uses.starts.item(key + 1),
-  )
+  _uses.places.slice(from: _uses.starts.item(key), to: _uses.starts.item(key + 1))
 }
 
 /// A place as one number, for a set of places.
@@ -2826,11 +2591,7 @@ fn pair_index(blocks: []BasicBlock) -> PairIndex {
 }
 
 /// The `UseIndex` of `blocks`.
-fn use_index(
-  blocks: []BasicBlock,
-  slots: Set[SlotIndex],
-  values: Set[ValueIndex],
-) -> UseIndex {
+fn use_index(blocks: []BasicBlock, slots: Set[SlotIndex], values: Set[ValueIndex]) -> UseIndex {
   mut wanted := values
   mut slot_keys: []usize = []
   mut slot_places: []Place = []
@@ -2839,9 +2600,7 @@ fn use_index(
     mut index: usize = 0
     for instruction in basic.instructions {
       match instruction.operation {
-        ReadSlot(slot) | SlotAddress(slot) | WriteSlot { slot, .. } => if slots.contains(
-          slot,
-        ) {
+        ReadSlot(slot) | SlotAddress(slot) | WriteSlot { slot, .. } => if slots.contains(slot) {
           mut slot_keys.push(slot.value)
           mut slot_places.push(Place { block, index })
         },
@@ -2889,10 +2648,7 @@ fn use_index(
 }
 
 /// The values of `wanted` an operation reads, each once; a list is made only when there is one.
-fn wanted_reads(
-  _operation: Operation,
-  wanted: Set[ValueIndex],
-) -> []ValueIndex {
+fn wanted_reads(_operation: Operation, wanted: Set[ValueIndex]) -> []ValueIndex {
   match _operation {
     IntegerConstant(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | ReadSlot(_) | SlotAddress(_) => [],
     CallNamed { arguments, .. } => {
@@ -2951,13 +2707,8 @@ fn slot_writes(blocks: []BasicBlock) -> []usize {
 }
 
 /// Blocks without the `Dup`s that only pass a value along (`passed_along`), each with the `Drop`s that balance it.
-fn without_passed_along(
-  blocks: []BasicBlock,
-  uncounted: Set[usize],
-) -> []BasicBlock {
-  if !blocks.any(
-    basic -> basic.instructions.any(instruction -> instruction.operation is Dup),
-  ) {
+fn without_passed_along(blocks: []BasicBlock, uncounted: Set[usize]) -> []BasicBlock {
+  if !blocks.any(basic -> basic.instructions.any(instruction -> instruction.operation is Dup)) {
     return blocks
   }
   mut found := pair_index(blocks)
@@ -3006,9 +2757,7 @@ fn without_passed_along(
   mut result: []BasicBlock = list_with_room(room: blocks.len())
   block = 0
   for basic in blocks {
-    mut instructions: []Instruction = list_with_room(
-      room: basic.instructions.len(),
-    )
+    mut instructions: []Instruction = list_with_room(room: basic.instructions.len())
     mut index: usize = 0
     for instruction in basic.instructions {
       if !found.removed.contains(place_key(Place { block, index })) {
@@ -3024,10 +2773,7 @@ fn without_passed_along(
 
 /// The pairs `without_passed_along` leaves none of: a routine whose `Dup`s each give a holder kept past the statement.
 pub fn passes_nothing_along(_routine: Routine) -> Bool {
-  kept := without_passed_along(
-    blocks: _routine.blocks,
-    uncounted: _routine.uncounted,
-  )
+  kept := without_passed_along(blocks: _routine.blocks, uncounted: _routine.uncounted)
   [basic.instructions.len() for basic in kept]
     == [basic.instructions.len() for basic in _routine.blocks]
 }
@@ -3044,11 +2790,7 @@ fn passed_along(
 ) -> Walk {
   mut holders := Holders {
     values: Set { value },
-    slots: source_slots(
-      instructions: blocks.item(block).instructions,
-      at,
-      value,
-    ),
+    slots: source_slots(instructions: blocks.item(block).instructions, at, value),
   }
   mut current := block
   mut index := at + 1
@@ -3059,9 +2801,7 @@ fn passed_along(
       instruction := instructions.item(index)
       balanced := match instruction.operation {
         Drop { value: dropped, .. } => holders.values.contains(dropped)
-          && !found.removed.contains(
-            place_key(Place { block: current, index }),
-          ),
+          && !found.removed.contains(place_key(Place { block: current, index })),
         _ => false,
       }
       if balanced {
@@ -3084,8 +2824,7 @@ fn passed_along(
     }
     match blocks.item(current).end {
       Jump(next) => {
-        if visited.contains(next.value)
-          || found.predecessors.item(next.value) != 1 {
+        if visited.contains(next.value) || found.predecessors.item(next.value) != 1 {
           break
         }
         mut visited.insert(next.value)
@@ -3098,20 +2837,13 @@ fn passed_along(
   Walk {
     dup: Place { block, index: at },
     pair: [],
-    stop: Place {
-      block: current,
-      index: blocks.item(current).instructions.len(),
-    },
+    stop: Place { block: current, index: blocks.item(current).instructions.len() },
     holders,
   }
 }
 
 /// The slots read into `value` before `at` and not written since. A walk back from `at` to the read defining `value`.
-fn source_slots(
-  instructions: []Instruction,
-  at: usize,
-  value: ValueIndex,
-) -> Set[SlotIndex] {
+fn source_slots(instructions: []Instruction, at: usize, value: ValueIndex) -> Set[SlotIndex] {
   mut written: Set[SlotIndex] = Set {}
   mut index := at
   while index > 0 {
@@ -3173,11 +2905,7 @@ fn passes_along(mut holders: Holders, instruction: Instruction) -> Bool {
 }
 
 /// The blocks reached from the end of `block`, by one jump or more, with `avoiding` never entered: whether each block is.
-fn reached_after(
-  blocks: []BasicBlock,
-  block: usize,
-  avoiding: usize = blocks.len(),
-) -> []Bool {
+fn reached_after(blocks: []BasicBlock, block: usize, avoiding: usize = blocks.len()) -> []Bool {
   mut reached := filled_list(count: blocks.len(), item: false)
   mut pending: []usize = []
   push_successors(end: blocks.item(block).end, mut pending)
@@ -3206,11 +2934,7 @@ fn push_successors(end: Terminator, mut pending: []usize) {
 }
 
 /// The blocks reached from the end of `block` (`reached_after`), kept in `found` for the next ask.
-fn reached_from(
-  blocks: []BasicBlock,
-  mut found: PairIndex,
-  block: usize,
-) -> []Bool {
+fn reached_from(blocks: []BasicBlock, mut found: PairIndex, block: usize) -> []Bool {
   match found.reached.get(block) {
     Some(reached) => reached,
     None => {
@@ -3223,8 +2947,7 @@ fn reached_from(
 
 /// Whether `place` is at or after `stop`: later in its block, or in a block of `reached`.
 fn is_after(place, stop: Place, reached: []Bool) -> Bool {
-  reached.item(place.block)
-    || place.block == stop.block && place.index >= stop.index
+  reached.item(place.block) || place.block == stop.block && place.index >= stop.index
 }
 
 /// The `Dup` a walk stopped from and the `Drop`s of one of the slots holding the value where it stopped (`walked.holders`), from there on, when at most one of the other holders is read from `stop` on (`holders_read_after`), that slot is written once in the routine, the `Dup`'s block is in no loop, and from `stop` on the slot is only taken out to be dropped (`dropped_only`). In an arena's body, which drops nothing, the `Dup` alone. Empty when no slot is.
@@ -3255,14 +2978,7 @@ fn slot_drops(
     if holders_read_after(uses, stop, reached, holders: others) > 1 {
       continue
     }
-    match dropped_only(
-      blocks,
-      uses,
-      removed: found.removed,
-      slot,
-      stop,
-      reached,
-    ) {
+    match dropped_only(blocks, uses, removed: found.removed, slot, stop, reached) {
       Some(places) => if places.len() > 0 || uncounted.contains(block) {
         return [walked.dup] + places
       },
@@ -3273,11 +2989,7 @@ fn slot_drops(
 }
 
 /// Whether a walk that found no pair may still end in one by `slot_drops`: a holder is a slot written once in the routine (`slot_writes`), and the `Dup`'s block is in no loop.
-fn slot_candidate(
-  blocks: []BasicBlock,
-  mut found: PairIndex,
-  walked: Walk,
-) -> Bool {
+fn slot_candidate(blocks: []BasicBlock, mut found: PairIndex, walked: Walk) -> Bool {
   if walked.holders.slots.len() == 0 {
     return false
   }
@@ -3288,9 +3000,7 @@ fn slot_candidate(
   walked.holders.slots.to_list().any(
     slot -> slot.value < writes.len() && writes.item(slot.value) == 1,
   )
-    && !reached_from(blocks, mut found, block: walked.dup.block).item(
-      walked.dup.block,
-    )
+    && !reached_from(blocks, mut found, block: walked.dup.block).item(walked.dup.block)
 }
 
 /// The `Drop`s of `slot`'s value from `stop` on, when the slot is only taken out there, in blocks no path reaches without passing `stop`, and what is taken out only dropped; `None` otherwise.
@@ -3330,9 +3040,7 @@ fn dropped_only(
       if place.index >= blocks.item(place.block).instructions.len() {
         return None
       }
-      operation := blocks.item(place.block).instructions.item(
-        place.index,
-      ).operation
+      operation := blocks.item(place.block).instructions.item(place.index).operation
       if !(operation is Drop) || removed.contains(place_key(place)) {
         return None
       }
@@ -3343,24 +3051,15 @@ fn dropped_only(
 }
 
 /// How many of `holders` are read from `stop` on (the rest of its block, and the blocks in `reached`): each value read, and each slot read or given out by address.
-fn holders_read_after(
-  uses: UseIndex,
-  stop: Place,
-  reached: []Bool,
-  holders: Holders,
-) -> usize {
+fn holders_read_after(uses: UseIndex, stop: Place, reached: []Bool, holders: Holders) -> usize {
   mut count: usize = 0
   for value in holders.values {
-    if uses_of(uses.value_uses, key: value.value).any(
-      place -> is_after(place, stop, reached),
-    ) {
+    if uses_of(uses.value_uses, key: value.value).any(place -> is_after(place, stop, reached)) {
       count += 1
     }
   }
   for slot in holders.slots {
-    if uses_of(uses.slot_uses, key: slot.value).any(
-      place -> is_after(place, stop, reached),
-    ) {
+    if uses_of(uses.slot_uses, key: slot.value).any(place -> is_after(place, stop, reached)) {
       count += 1
     }
   }

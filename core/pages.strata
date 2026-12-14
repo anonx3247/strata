@@ -273,8 +273,7 @@ fn slot_total(slot: s64) -> s64 {
 
 /// The address of `block`'s slot.
 fn slot_of_block(block: s64) -> s64 {
-  if get(address: block.wrapping_sub(8), offset: 0) & SIZE_FIELD
-    == SIZE_ESCAPE {
+  if get(address: block.wrapping_sub(8), offset: 0) & SIZE_FIELD == SIZE_ESCAPE {
     block.wrapping_sub(16)
   } else {
     block.wrapping_sub(8)
@@ -316,9 +315,7 @@ pub fn page_of(block: s64 where it > 0) -> s64 where it % PAGE_BYTES == 0
 }
 
 /// The class of a slot of `total` words (header included).
-fn class_of(
-  total: s64 where 3 <= it <= SMALL_LIMIT_WORDS,
-) -> s64 where 3 <= it < CLASS_COUNT {
+fn class_of(total: s64 where 3 <= it <= SMALL_LIMIT_WORDS) -> s64 where 3 <= it < CLASS_COUNT {
   if total <= 16 {
     return total
   }
@@ -334,9 +331,7 @@ fn class_of(
 }
 
 /// The words of each slot of a class.
-fn class_stride(
-  class: s64 where 3 <= it < CLASS_COUNT,
-) -> s64 where 3 <= it <= SMALL_LIMIT_WORDS {
+fn class_stride(class: s64 where 3 <= it < CLASS_COUNT) -> s64 where 3 <= it <= SMALL_LIMIT_WORDS {
   if class <= 16 {
     return class
   }
@@ -346,9 +341,7 @@ fn class_stride(
 }
 
 /// The words a block asked for with `words` words is given room for, as Go's `roundupsize`: the rest of its size class's slot after the header for a small block, the rest of its whole pages for a run.
-pub fn slot_words(
-  words: s64 where 0 <= it < MEMORY_BOUND,
-) -> s64 where it >= words {
+pub fn slot_words(words: s64 where 0 <= it < MEMORY_BOUND) -> s64 where it >= words {
   size: s64 = if words < 1 {
     1
   } else {
@@ -375,8 +368,7 @@ pub fn slot_words(
 /// Asking for the words `slot_words` gives makes a block of the same class.
 law slot_words_keep_the_class(words: s64)
   requires 2 <= words && words + HEADER_WORDS <= SMALL_LIMIT_WORDS
-  holds class_of(total: slot_words(words) + HEADER_WORDS)
-    == class_of(total: words + HEADER_WORDS)
+  holds class_of(total: slot_words(words) + HEADER_WORDS) == class_of(total: words + HEADER_WORDS)
 
 /// A slot of a class holds a block of its total words.
 law class_holds(total: s64)
@@ -399,18 +391,10 @@ fn pool_push(
   page: s64,
   pages: s64 where 1 <= it <= RUN_LIMIT_PAGES,
 ) {
-  pooled := runtime_atomic_add(
-    address: region,
-    offset: REGION_POOLED,
-    amount: pages,
-  )
+  pooled := runtime_atomic_add(address: region, offset: REGION_POOLED, amount: pages)
   if pooled > POOL_KEPT_PAGES {
     _ := runtime_give_back_pages(address: page, bytes: pages * PAGE_BYTES)
-    _ := runtime_atomic_add(
-      address: region,
-      offset: REGION_POOLED,
-      amount: -pages,
-    )
+    _ := runtime_atomic_add(address: region, offset: REGION_POOLED, amount: -pages)
   }
   mut done := false
   while !done {
@@ -445,11 +429,7 @@ fn pool_pop(region: s64, pages: s64 where 1 <= it <= RUN_LIMIT_PAGES) -> s64 {
     )
       == before {
       if runtime_atomic_load(address: region, offset: REGION_POOLED) > 0 {
-        _ := runtime_atomic_add(
-          address: region,
-          offset: REGION_POOLED,
-          amount: -pages,
-        )
+        _ := runtime_atomic_add(address: region, offset: REGION_POOLED, amount: -pages)
       }
       return page
     }
@@ -458,18 +438,9 @@ fn pool_pop(region: s64, pages: s64 where 1 <= it <= RUN_LIMIT_PAGES) -> s64 {
 }
 
 /// `pages` pages never used, from the region's end: zero.
-fn region_take(
-  region: s64,
-  pages: s64 where 1 <= it <= RUN_LIMIT_PAGES,
-) -> s64 {
-  page := runtime_atomic_add(
-    address: region,
-    offset: REGION_BUMP,
-    amount: pages * PAGE_BYTES,
-  )
-  if page.wrapping_add(pages * PAGE_BYTES)
-    > get(address: region, offset: REGION_END)
-    || page == 0 {
+fn region_take(region: s64, pages: s64 where 1 <= it <= RUN_LIMIT_PAGES) -> s64 {
+  page := runtime_atomic_add(address: region, offset: REGION_BUMP, amount: pages * PAGE_BYTES)
+  if page.wrapping_add(pages * PAGE_BYTES) > get(address: region, offset: REGION_END) || page == 0 {
     _ := runtime_panic(word_of("out of memory: the region is used up"))
   }
   page
@@ -494,11 +465,7 @@ pub fn pages_start(
   }
   region := mapped + PAGE_BYTES - 1 & -PAGE_BYTES
   put(address: region, offset: REGION_BUMP, value: region + PAGE_BYTES)
-  put(
-    address: region,
-    offset: REGION_END,
-    value: mapped + REGION_BYTES + PAGE_BYTES,
-  )
+  put(address: region, offset: REGION_END, value: mapped + REGION_BYTES + PAGE_BYTES)
   put(address: region, offset: REGION_FLAGS, value: flags)
   put(address: region, offset: REGION_CLASSES + 2, value: class_of(total: 3))
   mut total: s64 = 3
@@ -519,26 +486,14 @@ fn heap_made(region, outer: s64) -> s64 {
   heap := run_take(region, pages: 1)
   zero_words(address: heap, count: HEAP_WORDS)
   put(address: heap, offset: HEAP_REGION, value: region)
-  put(
-    address: heap,
-    offset: HEAP_FLAGS,
-    value: get(address: region, offset: REGION_FLAGS),
-  )
+  put(address: heap, offset: HEAP_FLAGS, value: get(address: region, offset: REGION_FLAGS))
   if outer == 0 {
     put(address: heap, offset: HEAP_FAMILY, value: heap)
     put(address: heap, offset: HEAP_TASK, value: heap)
   } else {
-    put(
-      address: heap,
-      offset: HEAP_TASK,
-      value: get(address: outer, offset: HEAP_TASK),
-    )
+    put(address: heap, offset: HEAP_TASK, value: get(address: outer, offset: HEAP_TASK))
     put(address: heap, offset: HEAP_COUNTING, value: COUNTED_NEVER)
-    put(
-      address: heap,
-      offset: HEAP_FAMILY,
-      value: get(address: outer, offset: HEAP_FAMILY),
-    )
+    put(address: heap, offset: HEAP_FAMILY, value: get(address: outer, offset: HEAP_FAMILY))
     put(
       address: heap,
       offset: HEAP_DEPTH,
@@ -564,8 +519,7 @@ pub fn heap_reserved(heap, pages: s64) {
     offset: REGION_BUMP,
     amount: pages.wrapping_mul(PAGE_BYTES),
   )
-  if first.wrapping_add(pages.wrapping_mul(PAGE_BYTES))
-    > get(address: region, offset: REGION_END)
+  if first.wrapping_add(pages.wrapping_mul(PAGE_BYTES)) > get(address: region, offset: REGION_END)
     || first == 0 {
     _ := runtime_panic(word_of("out of memory: the region is used up"))
   }
@@ -578,9 +532,7 @@ pub fn heap_reserved(heap, pages: s64) {
   put(
     address: heap,
     offset: HEAP_PAGE_WORDS,
-    value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(
-      pages.wrapping_mul(PAGE_WORDS),
-    ),
+    value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(pages.wrapping_mul(PAGE_WORDS)),
   )
 }
 
@@ -600,10 +552,7 @@ pub fn heap_reset(heap: s64) {
   while used >> class != 0 && class < CLASS_COUNT
     invariant class >= 3 {
     if used >> class & 1 != 0 {
-      pages_kept(
-        heap,
-        first: get(address: heap, offset: HEAP_AVAILABLE + class),
-      )
+      pages_kept(heap, first: get(address: heap, offset: HEAP_AVAILABLE + class))
       put(address: heap, offset: HEAP_AVAILABLE + class, value: 0)
     }
     class += 1
@@ -654,11 +603,7 @@ fn pages_kept(heap, first: s64) {
 
 /// Puts `page` among the heap's empty pages.
 fn page_kept(heap, page: s64) {
-  put(
-    address: page,
-    offset: PAGE_NEXT,
-    value: get(address: heap, offset: HEAP_EMPTY),
-  )
+  put(address: page, offset: PAGE_NEXT, value: get(address: heap, offset: HEAP_EMPTY))
   put(address: heap, offset: HEAP_EMPTY, value: page)
   put(
     address: heap,
@@ -669,11 +614,7 @@ fn page_kept(heap, page: s64) {
 
 /// Puts the pool heap `pool` in the list of its task's heap `task_heap`, so that it ends with it if it is not closed first.
 pub fn pool_linked(task_heap, pool: s64) {
-  put(
-    address: pool,
-    offset: HEAP_POOL_NEXT,
-    value: get(address: task_heap, offset: HEAP_POOLS),
-  )
+  put(address: pool, offset: HEAP_POOL_NEXT, value: get(address: task_heap, offset: HEAP_POOLS))
   put(address: pool, offset: HEAP_POOL_OUTER, value: task_heap)
   put(address: task_heap, offset: HEAP_POOLS, value: pool)
 }
@@ -717,10 +658,7 @@ pub fn heap_end(heap: s64) {
   mut class: s64 = 3
   while class < CLASS_COUNT
     invariant class >= 3 {
-    pages_dropped(
-      region,
-      first: get(address: heap, offset: HEAP_AVAILABLE + class),
-    )
+    pages_dropped(region, first: get(address: heap, offset: HEAP_AVAILABLE + class))
     class += 1
   }
   pages_dropped(region, first: get(address: heap, offset: HEAP_FULL))
@@ -747,10 +685,7 @@ fn pages_dropped(region, first: s64) {
 /// Gives a run back: to its pool, or to the system when it was mapped on its own.
 fn run_given_back(region, run: s64) {
   if get(address: run, offset: PAGE_CLASS) == -2 {
-    _ := runtime_unmap_pages(
-      address: run,
-      bytes: get(address: run, offset: PAGE_PAGES),
-    )
+    _ := runtime_unmap_pages(address: run, bytes: get(address: run, offset: PAGE_PAGES))
   } else {
     pool_push(region, page: run, pages: get(address: run, offset: PAGE_PAGES))
   }
@@ -902,11 +837,7 @@ pub fn allocate_in(
   }
   if escaped {
     put(address: slot, offset: 0, value: size_word(size))
-    put(
-      address: slot,
-      offset: 1,
-      value: SIZE_ESCAPE | depth << DEPTH_SHIFT | count,
-    )
+    put(address: slot, offset: 1, value: SIZE_ESCAPE | depth << DEPTH_SHIFT | count)
   } else {
     put(address: slot, offset: 0, value: size | depth << DEPTH_SHIFT | count)
   }
@@ -949,20 +880,13 @@ fn poison_filled(slot, total: s64) {
 
 /// A slot of the class of `total` words: from the first page of the class, its free list then its never used slots; else `slot_refilled`.
 fn small_slot(heap: s64, total: s64 where 2 <= it <= SMALL_LIMIT_WORDS) -> s64 {
-  class := get(
-    address: get(address: heap, offset: HEAP_REGION),
-    offset: REGION_CLASSES + total,
-  )
+  class := get(address: get(address: heap, offset: HEAP_REGION), offset: REGION_CLASSES + total)
   page := get(address: heap, offset: HEAP_AVAILABLE + class)
   if page != 0 {
     stride := get(address: page, offset: PAGE_STRIDE)
     free := get(address: page, offset: PAGE_FREE)
     if free != 0 {
-      put(
-        address: page,
-        offset: PAGE_FREE,
-        value: get(address: free, offset: LINK_WORD),
-      )
+      put(address: page, offset: PAGE_FREE, value: get(address: free, offset: LINK_WORD))
       put(
         address: page,
         offset: PAGE_LIVE,
@@ -971,13 +895,8 @@ fn small_slot(heap: s64, total: s64 where 2 <= it <= SMALL_LIMIT_WORDS) -> s64 {
       return free
     }
     bump := get(address: page, offset: PAGE_BUMP)
-    if bump.wrapping_add(stride.wrapping_mul(8))
-      <= page.wrapping_add(PAGE_BYTES) {
-      put(
-        address: page,
-        offset: PAGE_BUMP,
-        value: bump.wrapping_add(stride.wrapping_mul(8)),
-      )
+    if bump.wrapping_add(stride.wrapping_mul(8)) <= page.wrapping_add(PAGE_BYTES) {
+      put(address: page, offset: PAGE_BUMP, value: bump.wrapping_add(stride.wrapping_mul(8)))
       put(
         address: page,
         offset: PAGE_LIVE,
@@ -1005,11 +924,7 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
     stride := get(address: page, offset: PAGE_STRIDE)
     free := get(address: page, offset: PAGE_FREE)
     if free != 0 {
-      put(
-        address: page,
-        offset: PAGE_FREE,
-        value: get(address: free, offset: LINK_WORD),
-      )
+      put(address: page, offset: PAGE_FREE, value: get(address: free, offset: LINK_WORD))
       put(
         address: page,
         offset: PAGE_LIVE,
@@ -1018,13 +933,8 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
       return free
     }
     bump := get(address: page, offset: PAGE_BUMP)
-    if bump.wrapping_add(stride.wrapping_mul(8))
-      <= page.wrapping_add(PAGE_BYTES) {
-      put(
-        address: page,
-        offset: PAGE_BUMP,
-        value: bump.wrapping_add(stride.wrapping_mul(8)),
-      )
+    if bump.wrapping_add(stride.wrapping_mul(8)) <= page.wrapping_add(PAGE_BYTES) {
+      put(address: page, offset: PAGE_BUMP, value: bump.wrapping_add(stride.wrapping_mul(8)))
       put(
         address: page,
         offset: PAGE_LIVE,
@@ -1032,11 +942,7 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
       )
       return bump
     }
-    remote := runtime_atomic_exchange(
-      address: page,
-      offset: PAGE_REMOTE,
-      value: 0,
-    )
+    remote := runtime_atomic_exchange(address: page, offset: PAGE_REMOTE, value: 0)
     if remote != 0 {
       remote_taken(heap, page, first: remote)
     } else {
@@ -1049,10 +955,7 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
 }
 
 /// A slot of `total` words bumped in the heap's packed page; when it has no room, a new one, the old one given back if none of its blocks is live.
-fn packed_slot(
-  heap: s64,
-  total: s64 where 2 <= it <= SMALL_LIMIT_WORDS,
-) -> s64 {
+fn packed_slot(heap: s64, total: s64 where 2 <= it <= SMALL_LIMIT_WORDS) -> s64 {
   mut page := get(address: heap, offset: HEAP_PACKED)
   if page == 0
     || get(address: page, offset: PAGE_BUMP).wrapping_add(total.wrapping_mul(8))
@@ -1066,11 +969,7 @@ fn packed_slot(
     put(address: heap, offset: HEAP_PACKED, value: page)
   }
   bump := get(address: page, offset: PAGE_BUMP)
-  put(
-    address: page,
-    offset: PAGE_BUMP,
-    value: bump.wrapping_add(total.wrapping_mul(8)),
-  )
+  put(address: page, offset: PAGE_BUMP, value: bump.wrapping_add(total.wrapping_mul(8)))
   put(
     address: page,
     offset: PAGE_LIVE,
@@ -1093,11 +992,7 @@ fn packed_freed(heap, page: s64) {
 fn page_for_class(heap, class: s64) -> s64 {
   mut page := get(address: heap, offset: HEAP_EMPTY)
   if page != 0 {
-    put(
-      address: heap,
-      offset: HEAP_EMPTY,
-      value: get(address: page, offset: PAGE_NEXT),
-    )
+    put(address: heap, offset: HEAP_EMPTY, value: get(address: page, offset: PAGE_NEXT))
     put(
       address: heap,
       offset: HEAP_EMPTY_COUNT,
@@ -1108,9 +1003,7 @@ fn page_for_class(heap, class: s64) -> s64 {
     put(
       address: heap,
       offset: HEAP_PAGE_WORDS,
-      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(
-        PAGE_WORDS,
-      ),
+      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(PAGE_WORDS),
     )
   }
   put(address: page, offset: PAGE_CLASS, value: class)
@@ -1126,11 +1019,7 @@ fn page_for_class(heap, class: s64) -> s64 {
   put(address: page, offset: PAGE_OWNER, value: heap)
   put(address: page, offset: PAGE_LIVE, value: 0)
   put(address: page, offset: PAGE_FREE, value: 0)
-  put(
-    address: page,
-    offset: PAGE_BUMP,
-    value: page.wrapping_add(PAGE_DESCRIPTOR_WORDS * 8),
-  )
+  put(address: page, offset: PAGE_BUMP, value: page.wrapping_add(PAGE_DESCRIPTOR_WORDS * 8))
   put(address: page, offset: PAGE_REMOTE, value: 0)
   put(address: page, offset: PAGE_PAGES, value: 1)
   put(address: page, offset: PAGE_FULL, value: 0)
@@ -1153,10 +1042,7 @@ fn run_slot(heap: s64, total: s64 where it > SMALL_LIMIT_WORDS) -> s64 {
       _ := runtime_unmap_pages(address: mapped, bytes: run - mapped)
     }
     if mapped + PAGE_BYTES > run {
-      _ := runtime_unmap_pages(
-        address: run + bytes,
-        bytes: mapped + PAGE_BYTES - run,
-      )
+      _ := runtime_unmap_pages(address: run + bytes, bytes: mapped + PAGE_BYTES - run)
     }
     put(address: run, offset: PAGE_CLASS, value: -2)
     put(address: run, offset: PAGE_PAGES, value: bytes)
@@ -1172,9 +1058,7 @@ fn run_slot(heap: s64, total: s64 where it > SMALL_LIMIT_WORDS) -> s64 {
   put(
     address: heap,
     offset: HEAP_PAGE_WORDS,
-    value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(
-      pages.wrapping_mul(PAGE_WORDS),
-    ),
+    value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(pages.wrapping_mul(PAGE_WORDS)),
   )
   run.wrapping_add(PAGE_DESCRIPTOR_WORDS * 8)
 }
@@ -1193,8 +1077,7 @@ pub fn free_from(
   }
   page := page_of(block)
   owner := get(address: page, offset: PAGE_OWNER)
-  if get(address: owner, offset: HEAP_FAMILY)
-    != get(address: running, offset: HEAP_FAMILY) {
+  if get(address: owner, offset: HEAP_FAMILY) != get(address: running, offset: HEAP_FAMILY) {
     remote_push(page, slot)
     return
   }
@@ -1265,20 +1148,13 @@ fn run_pages(run: s64) -> s64 {
 
 /// A slot of a small page of `heap` back on its page's free list; a full page goes back to the available ones, and a page left empty to the heap's empty pages or the shared pool.
 fn slot_freed(heap, page, slot: s64) {
-  put(
-    address: slot,
-    offset: LINK_WORD,
-    value: get(address: page, offset: PAGE_FREE),
-  )
+  put(address: slot, offset: LINK_WORD, value: get(address: page, offset: PAGE_FREE))
   put(address: page, offset: PAGE_FREE, value: slot)
   live := get(address: page, offset: PAGE_LIVE).wrapping_sub(1)
   put(address: page, offset: PAGE_LIVE, value: live)
   if get(address: page, offset: PAGE_FULL) != 0
     || live == 0
-      && get(
-        address: heap,
-        offset: HEAP_AVAILABLE + get(address: page, offset: PAGE_CLASS),
-      )
+      && get(address: heap, offset: HEAP_AVAILABLE + get(address: page, offset: PAGE_CLASS))
         != page {
     page_moved(heap, page, live)
   }
@@ -1316,20 +1192,14 @@ fn head_left_emptied(heap, head: s64) {
 fn page_emptied(heap, page: s64) {
   kept := get(address: heap, offset: HEAP_EMPTY_COUNT)
   if kept < HEAP_KEPT_PAGES {
-    put(
-      address: page,
-      offset: PAGE_NEXT,
-      value: get(address: heap, offset: HEAP_EMPTY),
-    )
+    put(address: page, offset: PAGE_NEXT, value: get(address: heap, offset: HEAP_EMPTY))
     put(address: heap, offset: HEAP_EMPTY, value: page)
     put(address: heap, offset: HEAP_EMPTY_COUNT, value: kept.wrapping_add(1))
   } else {
     put(
       address: heap,
       offset: HEAP_PAGE_WORDS,
-      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_sub(
-        PAGE_WORDS,
-      ),
+      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_sub(PAGE_WORDS),
     )
     pool_push(region: get(address: heap, offset: HEAP_REGION), page, pages: 1)
   }
@@ -1367,11 +1237,7 @@ fn remote_taken(heap, page, first: s64) {
       offset: HEAP_LIVE_WORDS,
       value: get(address: heap, offset: HEAP_LIVE_WORDS).wrapping_sub(total),
     )
-    put(
-      address: slot,
-      offset: LINK_WORD,
-      value: get(address: page, offset: PAGE_FREE),
-    )
+    put(address: slot, offset: LINK_WORD, value: get(address: page, offset: PAGE_FREE))
     put(address: page, offset: PAGE_FREE, value: slot)
     put(
       address: page,
@@ -1421,23 +1287,11 @@ pub fn strata_record_taken(words: s64) -> s64 {
     if table == 0 {
       table = run_take(region, pages: 1)
       zero_words(address: table, count: SITE_THREADS * 2)
-      _ := runtime_atomic_exchange(
-        address: region,
-        offset: REGION_RECORD_HEAPS,
-        value: table,
-      )
+      _ := runtime_atomic_exchange(address: region, offset: REGION_RECORD_HEAPS, value: table)
     }
-    _ := runtime_atomic_exchange(
-      address: region,
-      offset: REGION_CELLS_LOCK,
-      value: 0,
-    )
+    _ := runtime_atomic_exchange(address: region, offset: REGION_CELLS_LOCK, value: 0)
   }
-  record := allocate_in(
-    heap: thread_heap(table, counting: COUNTED_NEVER),
-    words,
-    packed: true,
-  )
+  record := allocate_in(heap: thread_heap(table, counting: COUNTED_NEVER), words, packed: true)
   zero_words(address: record, count: words)
   record
 }
@@ -1445,10 +1299,7 @@ pub fn strata_record_taken(words: s64) -> s64 {
 /// Gives back a record `strata_record_taken(words)` gave, from any thread: a block goes on its page's list of blocks freed by others, which its thread's heap takes back when it next allocates; pages are unmapped. Neither needs a running heap.
 pub fn strata_record_given_back(record, words: s64) -> s64 {
   if words > RECORD_BLOCK_LIMIT_WORDS {
-    _ := runtime_unmap_pages(
-      address: record,
-      bytes: record_pages(words) * PAGE_BYTES,
-    )
+    _ := runtime_unmap_pages(address: record, bytes: record_pages(words) * PAGE_BYTES)
     return 0
   }
   remote_push(page: page_of(block: record), slot: record.wrapping_sub(8))
@@ -1495,11 +1346,7 @@ pub fn site_heaps(site: s64 where it >= 1) -> s64 {
     zero_words(address: table, count: SITE_THREADS * 2)
     put(address: region, offset: slot, value: table)
   }
-  _ := runtime_atomic_exchange(
-    address: region,
-    offset: REGION_CELLS_LOCK,
-    value: 0,
-  )
+  _ := runtime_atomic_exchange(address: region, offset: REGION_CELLS_LOCK, value: 0)
   table
 }
 
@@ -1620,19 +1467,12 @@ pub fn record_heap_slots_held() -> s64 {
 
 /// Called on a thread that ends (a task on a thread of its own, from `task_end`), after its last allocation: its slots in the region's tables of heaps (the records', the `arc` heaps', each site's) go to the threads that come after, so no number of threads over a run fills a table.
 pub fn strata_thread_heaps_given_back(region: s64) -> s64 {
-  thread_slots_given_back(
-    table: runtime_atomic_load(address: region, offset: REGION_RECORD_HEAPS),
-  )
-  thread_slots_given_back(
-    table: runtime_atomic_load(address: region, offset: REGION_ARC_HEAPS),
-  )
+  thread_slots_given_back(table: runtime_atomic_load(address: region, offset: REGION_RECORD_HEAPS))
+  thread_slots_given_back(table: runtime_atomic_load(address: region, offset: REGION_ARC_HEAPS))
   mut slot: s64 = 0
   while slot < MUTEX_HEAP_SLOTS {
     thread_slots_given_back(
-      table: runtime_atomic_load(
-        address: region,
-        offset: REGION_MUTEX_HEAPS + slot,
-      ),
+      table: runtime_atomic_load(address: region, offset: REGION_MUTEX_HEAPS + slot),
     )
     slot += 1
   }
@@ -1659,17 +1499,9 @@ pub fn arc_heap() -> s64 {
     if table == 0 {
       table = run_take(region, pages: 1)
       zero_words(address: table, count: SITE_THREADS * 2)
-      _ := runtime_atomic_exchange(
-        address: region,
-        offset: REGION_ARC_HEAPS,
-        value: table,
-      )
+      _ := runtime_atomic_exchange(address: region, offset: REGION_ARC_HEAPS, value: table)
     }
-    _ := runtime_atomic_exchange(
-      address: region,
-      offset: REGION_CELLS_LOCK,
-      value: 0,
-    )
+    _ := runtime_atomic_exchange(address: region, offset: REGION_CELLS_LOCK, value: 0)
   }
   thread_heap(table, counting: COUNTED_ATOMIC)
 }
@@ -1681,10 +1513,7 @@ pub fn allocation_heap() -> s64 {
 
 /// The key of the threads' slot that holds the running heap.
 pub fn heap_key() -> s64 {
-  get(
-    address: get(address: running_heap(), offset: HEAP_REGION),
-    offset: REGION_HEAP_KEY,
-  )
+  get(address: get(address: running_heap(), offset: HEAP_REGION), offset: REGION_HEAP_KEY)
 }
 
 /// `words` words, not written,, held once, in the running task's heap.
@@ -1737,16 +1566,13 @@ pub fn foreign_block(raw: s64 where it != 0, words: s64 where it >= 0) -> s64 {
 
 /// The heap what grows `block` in place is made in (SPEC.md 10.1, sticky growth): the heap that owns `block` when it is a block held once, counted plainly, of one of the running task's heaps other than the running one (a pool's); else 0, for the running heap.
 pub fn growth_heap(block: s64) -> s64 {
-  if block > 16
-    && get(address: block.wrapping_sub(8), offset: 0) >> 32 == 1
-    && !is_foreign(block) {
+  if block > 16 && get(address: block.wrapping_sub(8), offset: 0) >> 32 == 1 && !is_foreign(block) {
     owner := get(address: page_of(block), offset: PAGE_OWNER)
     running := running_heap()
     if owner != running
       && running != 0
       && get(address: owner, offset: HEAP_COUNTING) == COUNTED_PLAIN
-      && get(address: owner, offset: HEAP_FAMILY)
-        == get(address: running, offset: HEAP_FAMILY) {
+      && get(address: owner, offset: HEAP_FAMILY) == get(address: running, offset: HEAP_FAMILY) {
       return owner
     }
   }
@@ -1823,11 +1649,7 @@ pub fn cell_allocate(words: s64 where it >= 0) -> s64 {
   }
   block := allocate_in(heap: cells, words, packed: false)
   _ := runtime_atomic_add(address: region, offset: REGION_CELLS_LIVE, amount: 1)
-  _ := runtime_atomic_exchange(
-    address: region,
-    offset: REGION_CELLS_LOCK,
-    value: 0,
-  )
+  _ := runtime_atomic_exchange(address: region, offset: REGION_CELLS_LOCK, value: 0)
   block
 }
 
@@ -1866,10 +1688,7 @@ pub fn strata_allocate_result(words: s64) -> s64 {
   if running == 0 || words < 0 {
     _ := runtime_panic(word_of("allocating with no heap"))
   }
-  heap := get(
-    address: get(address: running, offset: HEAP_TASK),
-    offset: HEAP_ARENA,
-  )
+  heap := get(address: get(address: running, offset: HEAP_TASK), offset: HEAP_ARENA)
   if heap == 0 {
     return allocate_in(heap: running, words, packed: false)
   }
@@ -1890,9 +1709,7 @@ pub fn strata_allocate_result(words: s64) -> s64 {
   put(
     address: block - 8,
     offset: 0,
-    value: get(address: block - 8, offset: 0) & LOW_HALF
-      | NEVER_COUNTED
-      | PLACED_BIT,
+    value: get(address: block - 8, offset: 0) & LOW_HALF | NEVER_COUNTED | PLACED_BIT,
   )
   mut count := get(address: placed, offset: PLACED_COUNT)
   if count == get(address: placed, offset: PLACED_CAPACITY) {
@@ -1913,9 +1730,7 @@ let PLACED_CAPACITY: s64 = 2
 let PLACED_ENTRIES: s64 = 3
 
 /// The largest block placed: a larger one is a run mapped on its own, outside the region, which the arena's end does not tell from a static block.
-let PLACED_LIMIT_WORDS: s64 = RUN_LIMIT_PAGES * PAGE_WORDS -
-  PAGE_DESCRIPTOR_WORDS -
-  2
+let PLACED_LIMIT_WORDS: s64 = RUN_LIMIT_PAGES * PAGE_WORDS - PAGE_DESCRIPTOR_WORDS - 2
 
 /// The header bit of a placed block: never counted, at depth 0, yet the arena's own to change until its end counts it (beside `HELD_TWICE`, bit 24).
 pub let PLACED_BIT: s64 = 33554432
@@ -1926,20 +1741,13 @@ let PLACED_FIRST_CAPACITY: s64 = 16
 /// Notes that the arena heap `arena_heap` inside `outer` places its value's blocks in `outer`: `outer` negated until its first placed block makes the list.
 pub fn strata_staging_start(arena_heap, outer: s64) -> s64 {
   if arena_heap != 0 && outer > 0 {
-    put(
-      address: arena_heap,
-      offset: HEAP_DESTINATION,
-      value: (0: s64).wrapping_sub(outer),
-    )
+    put(address: arena_heap, offset: HEAP_DESTINATION, value: (0: s64).wrapping_sub(outer))
   }
   0
 }
 
 /// A new, empty placed list with room for `capacity` blocks, in the task's heap (so the arena's heap stays empty when its value is all placed), which the arena heap records.
-fn placed_list_made(
-  arena_heap, outer: s64,
-  capacity: s64 where it >= 0,
-) -> s64 {
+fn placed_list_made(arena_heap, outer: s64, capacity: s64 where it >= 0) -> s64 {
   placed := allocate_in(
     heap: get(address: arena_heap, offset: HEAP_TASK),
     words: PLACED_ENTRIES + capacity,
@@ -2265,10 +2073,7 @@ pub fn arena_held_once(value: s64) -> s64 {
   if header >> DEPTH_SHIFT & 255 == 0 {
     return 0
   }
-  get(
-    address: get(address: value & -PAGE_BYTES, offset: PAGE_OWNER),
-    offset: HEAP_ARENA_RUNNING,
-  )
+  get(address: get(address: value & -PAGE_BYTES, offset: PAGE_OWNER), offset: HEAP_ARENA_RUNNING)
 }
 
 /// The walk under way on the running thread.
@@ -2300,11 +2105,7 @@ pub fn strata_walk_begin(mode: s64) -> s64 {
     put(address: record, offset: WALK_ARC_BLOCKS, value: 0)
     put(address: record, offset: WALK_ARC_BYTES, value: 0)
   }
-  put(
-    address: record,
-    offset: WALK_OUTER,
-    value: get(address: heap, offset: HEAP_WALK),
-  )
+  put(address: record, offset: WALK_OUTER, value: get(address: heap, offset: HEAP_WALK))
   put(address: record, offset: WALK_MODE, value: mode)
   put(address: heap, offset: HEAP_WALK, value: record)
   record
@@ -2313,11 +2114,7 @@ pub fn strata_walk_begin(mode: s64) -> s64 {
 /// Ends the walk `record`, the last begun on the running heap's thread: the one it ran inside of is under way again, and the record waits for the next walk with its lists emptied and its memo cleared, their memory kept.
 pub fn strata_walk_end(record: s64) -> s64 {
   heap := running_heap()
-  put(
-    address: heap,
-    offset: HEAP_WALK,
-    value: get(address: record, offset: WALK_OUTER),
-  )
+  put(address: heap, offset: HEAP_WALK, value: get(address: record, offset: WALK_OUTER))
   room := get(address: record, offset: WALK_MEMO_ROOM)
   if room > MEMO_KEPT_ROOM {
     // a large memo goes back: clearing it for each later walk would cost more than taking another
@@ -2330,10 +2127,7 @@ pub fn strata_walk_end(record: s64) -> s64 {
     put(address: record, offset: WALK_MEMO_ROOM, value: 0)
     put(address: record, offset: WALK_MEMO_COUNT, value: 0)
   } else if get(address: record, offset: WALK_MEMO_COUNT) != 0 {
-    zero_words(
-      address: get(address: record, offset: WALK_MEMO),
-      count: room.wrapping_mul(2),
-    )
+    zero_words(address: get(address: record, offset: WALK_MEMO), count: room.wrapping_mul(2))
     put(address: record, offset: WALK_MEMO_COUNT, value: 0)
   }
   mut list := WALK_REACHED
@@ -2355,10 +2149,7 @@ fn spare_walk_given_back(heap: s64) {
   spare := get(address: heap, offset: HEAP_SPARE_WALK)
   if spare != 0 {
     put(address: heap, offset: HEAP_SPARE_WALK, value: 0)
-    walk_record_pushed(
-      region: get(address: heap, offset: HEAP_REGION),
-      record: spare,
-    )
+    walk_record_pushed(region: get(address: heap, offset: HEAP_REGION), record: spare)
   }
 }
 
@@ -2458,10 +2249,7 @@ fn scratch_given_back(region, memory, words: s64) {
       },
     )
   } else {
-    _ := runtime_unmap_pages(
-      address: memory,
-      bytes: pages.wrapping_mul(PAGE_BYTES),
-    )
+    _ := runtime_unmap_pages(address: memory, bytes: pages.wrapping_mul(PAGE_BYTES))
   }
 }
 
@@ -2537,19 +2325,14 @@ fn memo_place(record, from: s64) -> s64 {
         word_set(
           address: grown,
           index: slot.wrapping_mul(2).wrapping_add(1),
-          value: word_at(
-            address: before,
-            index: at.wrapping_mul(2).wrapping_add(1),
-          ),
+          value: word_at(address: before, index: at.wrapping_mul(2).wrapping_add(1)),
         )
       }
       at += 1
     }
     scratch_given_back(region, memory: before, words: room.wrapping_mul(2))
   }
-  get(address: record, offset: WALK_MEMO).wrapping_add(
-    memo_slot(record, from).wrapping_mul(16),
-  )
+  get(address: record, offset: WALK_MEMO).wrapping_add(memo_slot(record, from).wrapping_mul(16))
 }
 
 /// Writes the memo's entry mapping `from` to `to` at `place`, the empty place `memo_place` gave.
@@ -2580,11 +2363,7 @@ fn block_copied(pages, block: s64) -> s64 {
     mut at: s64 = 0
     while at < size
       invariant at >= 0 {
-      word_set(
-        address: copy,
-        index: at,
-        value: word_at(address: block, index: at),
-      )
+      word_set(address: copy, index: at, value: word_at(address: block, index: at))
       at += 1
     }
   } else {
@@ -2661,25 +2440,17 @@ pub fn strata_leaf_copied(value: s64) -> s64 {
     return value
   }
   if is_arc_count(count) {
-    _ := runtime_atomic_add(
-      address: value.wrapping_sub(8),
-      offset: 0,
-      amount: ONE_COUNT,
-    )
+    _ := runtime_atomic_add(address: value.wrapping_sub(8), offset: 0, amount: ONE_COUNT)
     return value
   }
   if count == COUNT_IMMORTAL
-    && (in_program_image(value)
-      || depth_of(header) == 0 && header & PLACED_BIT == 0) {
+    && (in_program_image(value) || depth_of(header) == 0 && header & PLACED_BIT == 0) {
     return value
   }
   if count <= 0 && !is_shared_count(count) && count != COUNT_IMMORTAL {
     freed_block_used()
   }
-  copy := block_copied(
-    pages: heap_start(near: running_heap(), outer: 0),
-    block: value,
-  )
+  copy := block_copied(pages: heap_start(near: running_heap(), outer: 0), block: value)
   header_word_set(block: copy, word: ONE_COUNT | header_word(copy) & LOW_HALF)
   copy
 }
@@ -2699,11 +2470,7 @@ fn copy_step(record, value: s64) -> s64 {
   // nor is an atomically counted block: any task holds it as it is; a frozen copy copies it, so the region holds none
   if is_arc_count(count) && get(address: record, offset: WALK_FROZEN) == 0 {
     if !sharing {
-      _ := runtime_atomic_add(
-        address: value.wrapping_sub(8),
-        offset: 0,
-        amount: ONE_COUNT,
-      )
+      _ := runtime_atomic_add(address: value.wrapping_sub(8), offset: 0, amount: ONE_COUNT)
     }
     return 0
   }
@@ -2715,8 +2482,7 @@ fn copy_step(record, value: s64) -> s64 {
     && strata_block_heap(block: value) == placed_heap {
     header_word_set(
       block: value,
-      word: ONE_COUNT
-        | header & LOW_HALF & LOW_HALF - PLACED_BIT - HELD_TWICE_BIT,
+      word: ONE_COUNT | header & LOW_HALF & LOW_HALF - PLACED_BIT - HELD_TWICE_BIT,
     )
     if get(address: record, offset: WALK_MEMO_ON) != 0 {
       memo_added(record, from: value, to: value)
@@ -2725,21 +2491,13 @@ fn copy_step(record, value: s64) -> s64 {
   }
   outer_heap := get(address: record, offset: WALK_OUTER_HEAP)
   // a counted block of the heap the value goes to is already there: held once more
-  if outer_heap != 0
-    && count > 0
-    && strata_block_heap(block: value) == outer_heap {
+  if outer_heap != 0 && count > 0 && strata_block_heap(block: value) == outer_heap {
     header_word_set(block: value, word: header.wrapping_add(ONE_COUNT))
     return 0
   }
   // a block a scope shares with the task outlives the arena: held once more, as a dup does
   if outer_heap != 0 && is_shared_count(count) {
-    list_added(
-      record,
-      list: WALK_SHARED_HELD,
-      first: value,
-      second: 0,
-      two: false,
-    )
+    list_added(record, list: WALK_SHARED_HELD, first: value, second: 0, two: false)
     return 0
   }
   // a never-counted block is static or frozen, and not copied, or an arena's or one an arena placed, and copied
@@ -2747,17 +2505,13 @@ fn copy_step(record, value: s64) -> s64 {
     && (in_program_image(value)
       || depth_of(header) == 0
         && header & PLACED_BIT == 0
-        && !(get(address: record, offset: WALK_THAW) != 0
-          && header & FROZEN_BIT != 0)) {
+        && !(get(address: record, offset: WALK_THAW) != 0 && header & FROZEN_BIT != 0)) {
     return 0
   }
   if sharing {
     return share_step(record, value, header)
   }
-  if count <= 0
-    && !is_shared_count(count)
-    && !is_arc_count(count)
-    && count != COUNT_IMMORTAL {
+  if count <= 0 && !is_shared_count(count) && !is_arc_count(count) && count != COUNT_IMMORTAL {
     freed_block_used()
   }
   memo_on := get(address: record, offset: WALK_MEMO_ON) != 0
@@ -2769,10 +2523,7 @@ fn copy_step(record, value: s64) -> s64 {
       // a block reached again is held once more by its copy
       found_count := count_of(found)
       if found_count > 0 || is_arc_count(found_count) {
-        header_word_set(
-          block: found,
-          word: header_word(found).wrapping_add(ONE_COUNT),
-        )
+        header_word_set(block: found, word: header_word(found).wrapping_add(ONE_COUNT))
       }
       put(address: record, offset: WALK_ANSWER, value: found)
       return 0
@@ -2786,10 +2537,7 @@ fn copy_step(record, value: s64) -> s64 {
   copy := block_copied(pages, block: value)
   copy_header := header_word(copy)
   if get(address: record, offset: WALK_FROZEN) != 0 {
-    header_word_set(
-      block: copy,
-      word: NEVER_COUNTED | copy_header & LOW_HALF | FROZEN_BIT,
-    )
+    header_word_set(block: copy, word: NEVER_COUNTED | copy_header & LOW_HALF | FROZEN_BIT)
   } else {
     header_word_set(block: copy, word: ONE_COUNT | copy_header & LOW_HALF)
   }
@@ -2801,9 +2549,7 @@ fn copy_step(record, value: s64) -> s64 {
   put(
     address: record,
     offset: WALK_WORDS,
-    value: get(address: record, offset: WALK_WORDS).wrapping_add(
-      words_with_header(value, header),
-    ),
+    value: get(address: record, offset: WALK_WORDS).wrapping_add(words_with_header(value, header)),
   )
   if memo_on {
     memo_put(record, place, from: value, to: copy)
@@ -2818,8 +2564,7 @@ fn share_step(record, value, header: s64) -> s64 {
     return 0
   }
   // a block of an arena the scope began in outlives the scope's tasks: shared where it is, never changed in place again, and walked once
-  if count == COUNT_IMMORTAL
-    && (depth_of(header) != 0 || header & PLACED_BIT != 0) {
+  if count == COUNT_IMMORTAL && (depth_of(header) != 0 || header & PLACED_BIT != 0) {
     if depth_of(header) > get(address: record, offset: WALK_SHARE_DEPTH) {
       _ := runtime_panic(
         word_of(
@@ -2856,16 +2601,10 @@ fn arc_seal_step(record, value: s64) -> s64 {
   }
   if count > 0 {
     count_set(block: value, count: COUNT_ARC_ZERO.wrapping_add(count))
-    put(
-      address: strata_block_heap(block: value),
-      offset: HEAP_HOLDS_ARC,
-      value: 1,
-    )
+    put(address: strata_block_heap(block: value), offset: HEAP_HOLDS_ARC, value: 1)
     return value
   }
-  if count != COUNT_IMMORTAL
-    || in_program_image(value)
-    || header & FROZEN_BIT == 0 {
+  if count != COUNT_IMMORTAL || in_program_image(value) || header & FROZEN_BIT == 0 {
     if is_shared_count(count) {
       _ := runtime_panic(
         word_of(
@@ -2881,21 +2620,14 @@ fn arc_seal_step(record, value: s64) -> s64 {
   place := memo_place(record, from: value)
   found := get(address: place, offset: 1)
   if get(address: place, offset: 0) != 0 {
-    header_word_set(
-      block: found,
-      word: header_word(found).wrapping_add(ONE_COUNT),
-    )
+    header_word_set(block: found, word: header_word(found).wrapping_add(ONE_COUNT))
     put(address: record, offset: WALK_ANSWER, value: found)
     return 0
   }
-  copy := block_copied(
-    pages: get(address: record, offset: WALK_PAGES),
-    block: value,
-  )
+  copy := block_copied(pages: get(address: record, offset: WALK_PAGES), block: value)
   header_word_set(
     block: copy,
-    word: COUNT_ARC_ZERO.wrapping_add(1) << 32
-      | header_word(copy) & LOW_HALF - FROZEN_BIT,
+    word: COUNT_ARC_ZERO.wrapping_add(1) << 32 | header_word(copy) & LOW_HALF - FROZEN_BIT,
   )
   memo_put(record, place, from: value, to: copy)
   put(
@@ -2906,9 +2638,7 @@ fn arc_seal_step(record, value: s64) -> s64 {
   put(
     address: record,
     offset: WALK_ARC_BYTES,
-    value: get(address: record, offset: WALK_ARC_BYTES).wrapping_add(
-      size_of(copy).wrapping_mul(8),
-    ),
+    value: get(address: record, offset: WALK_ARC_BYTES).wrapping_add(size_of(copy).wrapping_mul(8)),
   )
   copy
 }
@@ -2921,8 +2651,7 @@ fn survey_step(record, value: s64) -> s64 {
   if count == COUNT_CELL || is_arc_count(count) {
     return 0
   }
-  if count == COUNT_IMMORTAL
-    && (in_program_image(value) || depth_of(header) == 0) {
+  if count == COUNT_IMMORTAL && (in_program_image(value) || depth_of(header) == 0) {
     return 0
   }
   if is_shared_count(count) {
@@ -2955,11 +2684,7 @@ fn words_with_header(value, header: s64) -> s64 {
 fn list_pushed(record, list, item: s64) {
   used := get(address: record, offset: list + 2)
   if used < get(address: record, offset: list + 1) {
-    word_set(
-      address: word_at(address: record, index: list),
-      index: used,
-      value: item,
-    )
+    word_set(address: word_at(address: record, index: list), index: used, value: item)
     put(address: record, offset: list + 2, value: used.wrapping_add(1))
     return
   }
@@ -2976,9 +2701,7 @@ fn walked(record, value, header: s64) {
   put(
     address: record,
     offset: WALK_WORDS,
-    value: get(address: record, offset: WALK_WORDS).wrapping_add(
-      words_with_header(value, header),
-    ),
+    value: get(address: record, offset: WALK_WORDS).wrapping_add(words_with_header(value, header)),
   )
   put(address: record, offset: WALK_LAST, value)
 }
@@ -2990,8 +2713,7 @@ fn compact_step(record, value: s64) -> s64 {
   if count == COUNT_CELL || is_arc_count(count) {
     return 0
   }
-  if count == COUNT_IMMORTAL
-    && (in_program_image(value) || depth_of(header) == 0) {
+  if count == COUNT_IMMORTAL && (in_program_image(value) || depth_of(header) == 0) {
     return 0
   }
   if is_shared_count(count) {
@@ -3000,10 +2722,7 @@ fn compact_step(record, value: s64) -> s64 {
   }
   if header & SIZE_FIELD == FORWARDED_SIZE {
     found := (header >> 16 & 281474976710655) << 3
-    header_word_set(
-      block: found,
-      word: header_word(found).wrapping_add(ONE_COUNT),
-    )
+    header_word_set(block: found, word: header_word(found).wrapping_add(ONE_COUNT))
     put(address: record, offset: WALK_ANSWER, value: found)
     return 0
   }
@@ -3011,17 +2730,8 @@ fn compact_step(record, value: s64) -> s64 {
     put(address: record, offset: WALK_FAILED, value: 1)
     return 0
   }
-  copy := block_copied(
-    pages: get(address: record, offset: WALK_PAGES),
-    block: value,
-  )
-  list_added(
-    record,
-    list: WALK_REACHED,
-    first: value,
-    second: header,
-    two: true,
-  )
+  copy := block_copied(pages: get(address: record, offset: WALK_PAGES), block: value)
+  list_added(record, list: WALK_REACHED, first: value, second: header, two: true)
   put(
     address: record,
     offset: WALK_BLOCKS,
@@ -3030,9 +2740,9 @@ fn compact_step(record, value: s64) -> s64 {
   put(
     address: record,
     offset: WALK_WORDS,
-    value: get(address: record, offset: WALK_WORDS).wrapping_add(
-      size_of(value),
-    ).wrapping_add(header_words_of(value)),
+    value: get(address: record, offset: WALK_WORDS).wrapping_add(size_of(value)).wrapping_add(
+      header_words_of(value),
+    ),
   )
   header_word_set(block: copy, word: ONE_COUNT | header_word(copy) & LOW_HALF)
   header_word_set(block: value, word: copy >> 3 << 16 | FORWARDED_SIZE)
@@ -3091,9 +2801,7 @@ fn freeze_step(record, value: s64) -> s64 {
     if count == COUNT_CELL {
       return 0
     }
-    if count == COUNT_IMMORTAL
-      && depth_of(header) == 0
-      && header & PLACED_BIT == 0 {
+    if count == COUNT_IMMORTAL && depth_of(header) == 0 && header & PLACED_BIT == 0 {
       if header & FROZEN_BIT == 0 || in_program_image(value) {
         return 0
       }
@@ -3118,8 +2826,7 @@ fn freeze_step(record, value: s64) -> s64 {
     return value
   }
   if count == COUNT_IMMORTAL
-    && (in_program_image(value)
-      || depth_of(header) == 0 && header & PLACED_BIT == 0) {
+    && (in_program_image(value) || depth_of(header) == 0 && header & PLACED_BIT == 0) {
     return 0
   }
   if count <= 0 || depth_of(header) != 0 {
@@ -3138,12 +2845,7 @@ fn freeze_step(record, value: s64) -> s64 {
     )
     return 0
   }
-  memo_put(
-    record,
-    place,
-    from: value,
-    to: get(address: record, offset: WALK_BLOCKS),
-  )
+  memo_put(record, place, from: value, to: get(address: record, offset: WALK_BLOCKS))
   list_added(record, list: WALK_REACHED, first: value, second: count, two: true)
   list_pushed(record, list: WALK_REACHED, item: 1)
   put(
