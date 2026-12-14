@@ -113,7 +113,16 @@ use syntax.program.{Package, Problem}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
 use syntax.computed.computed_by
-use syntax.walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode, ParameterNode}
+use syntax.walk.{
+  Node,
+  size,
+  children,
+  ClauseNode,
+  ExpressionNode,
+  PatternNode,
+  StatementNode,
+  ParameterNode,
+}
 use backend.mir.{
   called_names,
   ValueIndex,
@@ -462,7 +471,7 @@ type Frame = {
   lane_masks: Dict[ValueIndex, ValueIndex] = Dict {},
   /// The lanes on of the variables bound once to such a value, by their binders.
   binder_masks: Dict[usize, ValueIndex] = Dict {},
-  /// The `mut` array parameters made unshared on entry that the routine shares with nothing (`parameter_use`), by their binders: `xs[i] = v` through one takes `put_in_place`.
+  /// The `mut` array parameters made unshared on entry and the variables moved from them, which the routine shares with nothing (`unshared_group`), by their binders: `xs[i] = v` through one takes `put_in_place` or `chunk_stored`.
   unshared: Set[usize] = Set {},
 }
 
@@ -12387,66 +12396,396 @@ fn know_optional_values(mut l: Lowering, layout: FunctionLayout, interface: Inte
   }
 }
 
-/// How a routine uses one of its `mut` array parameters: whether only as core's array reads and writes take it (`stays_unshared`), and whether it writes an element through it.
-type ParameterUse = { stays_unshared: Bool, writes: Bool }
+/// What a routine does with a group of its `mut` array parameters and the variables it moves them into (SPEC.md 10.1): the binders it shares, and whether it writes an element through one of the group.
+type GroupUse = { shared: Set[usize], writes: Bool }
+
+/// The members of a group of `mut` array parameters and variables moved from them that a routine shares with nothing (`unshared_group`), and whether it writes an element through one of them.
+type UnsharedGroup = { members: Set[usize], writes: Bool }
 
 /// The core functions of `[..]T` that read or write an element, or the length, of an array they are given, and keep no holder of it.
 fn array_access_names() -> []String {
   ["at", "set", "len", "element", "put"]
 }
 
-/// How the nodes under `node` use the parameter bound at `binder`: it stays unshared when each use is the receiver of one of `array_access_names`; `set` and `put` write through it.
-fn parameter_use(l: Lowering, node: Node, binder: usize) -> ParameterUse {
-  mut writes := false
+/// The binder of a variable read bare: `x` in `f(x)`.
+fn local_binder(_expression: Expression) -> usize? {
+  match _expression.form {
+    Local { binder } => binder,
+    _ => None,
+  }
+}
+
+/// Whether `binder` is read or written anywhere under `node`.
+fn mentions(node: Node, binder: usize) -> Bool {
+  match node {
+    ExpressionNode(expression) => if local_binder(expression) == Some(binder) {
+      return true
+    },
+    _ => {},
+  }
+  children(node).any(child -> mentions(node: child, binder))
+}
+
+/// The binders of the variables bound by `name := other` (a bare variable moved into a new one) under `node`, whose nodes are numbered from `at`: lowering numbers a node after its children, a binding's variable first.
+fn moved_bindings(node: Node, at: usize, mut into: Set[usize]) {
+  match node {
+    StatementNode(Bind { pattern, value }) => if pattern.form is Binding
+      && local_binder(value) is Some(_) {
+      mut into.insert(at)
+    },
+    _ => {},
+  }
+  mut next := at
+  for child in children(node) {
+    moved_bindings(node: child, at: next, mut into)
+    next += size(child)
+  }
+}
+
+/// The parameters of the function `key` that it passes on as `mut` arguments sharing them with nothing (`unshared_group` of its own `mut` array parameters), by position; empty for a function whose body lowering can't read or that `visiting` holds already.
+fn kept_unshared(l: Lowering, key: Id, visiting: []Id) -> Set[usize] {
+  if visiting.contains(key) {
+    return Set {}
+  }
+  home := match entry_of(index: l.index, key) {
+    Some(FunctionEntry { home }) => home,
+    _ => return Set {},
+  }
+  interface := interface_at(home) or { return Set {} }
+  layout := (l.layouts.get(home.top.id) or function_layouts(home.top)).get(
+    home.method,
+  ) or { return Set {} }
+  candidates := array_parameters(l, layout, interface, concrete_types: false)
+  group := unshared_group(
+    l,
+    layout,
+    interface,
+    candidates: set(candidates),
+    visiting: visiting + [key],
+  )
+  mut kept: Set[usize] = Set {}
+  mut position: usize = 0
+  for node in layout.parameters {
+    if group.members.contains(node) {
+      mut kept.insert(position)
+    }
+    position += 1
+  }
+  kept
+}
+
+/// The binders of the `mut` parameters of type `[..]T`, or `[n]T` held in a block, of a function; with `concrete_types` the types read for the instance being lowered.
+fn array_parameters(
+  l: Lowering,
+  layout: FunctionLayout,
+  interface: Interface,
+  concrete_types: Bool,
+) -> []usize {
+  mut found: []usize = []
+  mut position: usize = 0
+  for parameter in interface.parameters {
+    node := layout.parameters.get(position) or 0
+    position += 1
+    if !(parameter.mode is Mutable) {
+      continue
+    }
+    type_ := without_names(
+      index: l.index,
+      type_: if concrete_types {
+        concrete(l, type_: parameter.type_)
+      } else {
+        parameter.type_
+      },
+    )
+    if is_core(l, type_, name: "core:collections.Array")
+      && (type_arguments(type_).len() == 1
+        || concrete_types && inline_array_length(l, type_) == 0) {
+      mut found.push(node)
+    }
+  }
+  found
+}
+
+/// The largest group, among `candidates` and the variables moved from them, whose members the function shares with nothing (`group_use`).
+fn unshared_group(
+  l: Lowering,
+  layout: FunctionLayout,
+  interface: Interface,
+  candidates: Set[usize],
+  visiting: []Id,
+) -> UnsharedGroup {
+  body := interface.body or {
+    return UnsharedGroup { members: Set {}, writes: false }
+  }
+  if candidates.len() == 0 {
+    return UnsharedGroup { members: Set {}, writes: false }
+  }
+  mut group := candidates
+  moved_bindings(node: ExpressionNode(body), at: layout.body, into: mut group)
+  mut found := group_found(l, layout, interface, body, group, visiting)
+  while found.shared.len() > 0 {
+    group = group.difference(found.shared)
+    found = group_found(l, layout, interface, body, group, visiting)
+  }
+  UnsharedGroup { members: group, writes: found.writes }
+}
+
+/// `group_use` of a function's body and contracts.
+fn group_found(
+  l: Lowering,
+  layout: FunctionLayout,
+  interface: Interface,
+  body: Expression,
+  group: Set[usize],
+  visiting: []Id,
+) -> GroupUse {
+  mut found := GroupUse { shared: Set {}, writes: false }
+  group_use(
+    l,
+    node: ExpressionNode(body),
+    at: layout.body,
+    group,
+    visiting,
+    mut found,
+  )
+  mut position: usize = 0
+  for clause in interface.contracts {
+    group_use(
+      l,
+      node: ClauseNode(clause),
+      at: layout.contracts.get(position) or 0,
+      group,
+      visiting,
+      mut found,
+    )
+    position += 1
+  }
+  found
+}
+
+/// Adds to `found.shared` each member of `group` that `node` (its nodes numbered from `at`, as `moved_bindings`) shares: a use that is neither the receiver of one of `array_access_names`, a `mut` argument a callee keeps unshared (`kept_unshared`), nor a move (`block_group_use`); notes a write through one in `found.writes`.
+fn group_use(
+  l: Lowering,
+  node: Node,
+  at: usize,
+  group: Set[usize],
+  visiting: []Id,
+  mut found: GroupUse,
+) {
   match node {
     ExpressionNode(expression) => match expression.form {
-      Local { binder: used } => return ParameterUse {
-        stays_unshared: used != binder,
-        writes: false,
+      Local { binder } => {
+        if group.contains(binder) {
+          mut found.shared.insert(binder)
+        }
+        return
+      },
+      Block { statements, result } => {
+        block_group_use(l, statements, result, at, group, visiting, mut found)
+        return
       },
       Call { target: Static { definition, .. }, arguments } => {
-        name := name_of(index: l.index, key: definition)
-        if in_core_module(
-          index: l.index,
-          key: definition,
-          module: "collections",
+        allowed := passed_unshared(
+          l,
+          definition,
+          arguments,
+          group,
+          visiting,
+          mut found,
         )
-          && array_access_names().contains(name) {
-          receiver := receiver_parameter(l, key: definition)
-          for argument in arguments {
-            given := argument.value
-            names_parameter := match given.form {
-              Local { binder: used } => used == binder
-                && Some(argument.parameter) == receiver,
-              _ => false,
-            }
-            if names_parameter {
-              if name == "set" || name == "put" {
-                writes = true
-              }
-            } else {
-              inner := parameter_use(l, node: ExpressionNode(given), binder)
-              if !inner.stays_unshared {
-                return inner
-              }
-              writes = writes || inner.writes
-            }
+        mut next := at
+        for child in children(node) {
+          passes := match child {
+            ExpressionNode(given) => match local_binder(given) {
+              Some(binder) => allowed.contains(binder),
+              None => false,
+            },
+            _ => false,
           }
-          return ParameterUse { stays_unshared: true, writes }
+          if !passes {
+            group_use(l, node: child, at: next, group, visiting, mut found)
+          }
+          next += size(child)
         }
+        return
       },
       _ => {},
     },
     _ => {},
   }
+  mut next := at
   for child in children(node) {
-    inner := parameter_use(l, node: child, binder)
-    if !inner.stays_unshared {
-      return inner
-    }
-    writes = writes || inner.writes
+    group_use(l, node: child, at: next, group, visiting, mut found)
+    next += size(child)
   }
-  ParameterUse { stays_unshared: true, writes }
+}
+
+/// The members of `group` that a call of `definition` takes bare in places that share them with nothing: the receiver of one of core's `array_access_names` (`set` and `put` noted in `found.writes`), or a `mut` argument its callee keeps unshared. A member also given in another place is left out.
+fn passed_unshared(
+  l: Lowering,
+  definition: Id,
+  arguments: []Argument,
+  group: Set[usize],
+  visiting: []Id,
+  mut found: GroupUse,
+) -> Set[usize] {
+  if !arguments.any(argument -> match local_binder(argument.value) {
+    Some(binder) => group.contains(binder),
+    None => false,
+  }) {
+    return Set {}
+  }
+  name := name_of(index: l.index, key: definition)
+  access := in_core_module(
+    index: l.index,
+    key: definition,
+    module: "collections",
+  )
+    && array_access_names().contains(name)
+  receiver := receiver_parameter(l, key: definition)
+  callee := interface_at(match entry_of(index: l.index, key: definition) {
+    Some(FunctionEntry { home }) => home,
+    _ => return Set {},
+  }) or { return Set {} }
+  kept: Set[usize] = if access {
+    Set {}
+  } else {
+    kept_unshared(l, key: definition, visiting)
+  }
+  mut allowed: Set[usize] = Set {}
+  mut refused: Set[usize] = Set {}
+  for argument in arguments {
+    binder := local_binder(argument.value) or continue
+    if !group.contains(binder) {
+      continue
+    }
+    mut position: usize = 0
+    mut place: usize? = None
+    for parameter in callee.parameters {
+      if parameter.id == Some(argument.parameter) {
+        place = Some(position)
+      }
+      position += 1
+    }
+    passes := if access {
+      Some(argument.parameter) == receiver
+    } else {
+      match place {
+        Some(at) => kept.contains(at),
+        None => false,
+      }
+    }
+    if passes {
+      mut allowed.insert(binder)
+      if access && (name == "set" || name == "put") {
+        found.writes = true
+      }
+    } else {
+      mut refused.insert(binder)
+    }
+  }
+  allowed.difference(refused)
+}
+
+/// `group_use` of a block's statements and result, numbered from `at`. A move `x = y` or `x := y` between two members of `group` shares neither when `y` is not read again before it is written: the next statement is `y = …` not reading `y`, or `y` is bound in the block and read nowhere after. Any other assignment to a member, or binding of one from something else, shares it.
+fn block_group_use(
+  l: Lowering,
+  statements: []Statement,
+  result: Expression,
+  at: usize,
+  group: Set[usize],
+  visiting: []Id,
+  mut found: GroupUse,
+) {
+  mut next := at
+  mut bound_here: Set[usize] = Set {}
+  mut position: usize = 0
+  for statement in statements {
+    node := StatementNode(statement)
+    later := statements.slice(from: position + 1, to: statements.len())
+    match statement {
+      Bind { pattern, value } => {
+        binder := next
+        if pattern.form is Binding {
+          mut bound_here.insert(binder)
+        }
+        source := local_binder(value)
+        moved := match source {
+          Some(from) => group.contains(from),
+          None => false,
+        }
+        if pattern.form is Binding && group.contains(binder) {
+          if !moved {
+            mut found.shared.insert(binder)
+            group_use(l, node, at: next, group, visiting, mut found)
+          } else if !dead_after_move(
+            source: source or 0,
+            later,
+            result,
+            bound_here,
+          ) {
+            mut found.shared.insert(binder)
+            mut found.shared.insert(source or 0)
+          }
+        } else {
+          group_use(l, node, at: next, group, visiting, mut found)
+        }
+      },
+      Assign { place, value } => match local_binder(place) {
+        Some(target) => if group.contains(target) {
+          match local_binder(value) {
+            Some(source) => if !group.contains(source)
+              || source == target
+              || !dead_after_move(source, later, result, bound_here) {
+              mut found.shared.insert(target)
+              if group.contains(source) {
+                mut found.shared.insert(source)
+              }
+            },
+            None => {
+              mut found.shared.insert(target)
+              group_use(l, node, at: next, group, visiting, mut found)
+            },
+          }
+        } else {
+          group_use(l, node, at: next, group, visiting, mut found)
+        },
+        None => group_use(l, node, at: next, group, visiting, mut found),
+      },
+      _ => group_use(l, node, at: next, group, visiting, mut found),
+    }
+    next += size(node)
+    position += 1
+  }
+  group_use(
+    l,
+    node: ExpressionNode(result),
+    at: next,
+    group,
+    visiting,
+    mut found,
+  )
+}
+
+/// Whether, after a move out of `source`, the variable is written before it is read again: `later` starts with `source = …` not reading it, or `source` is bound in the block (`bound_here`) and neither `later` nor `result` reads it.
+fn dead_after_move(
+  source: usize,
+  later: []Statement,
+  result: Expression,
+  bound_here: Set[usize],
+) -> Bool {
+  match later.get(0) {
+    Some(Assign { place, value }) => if local_binder(place) == Some(source)
+      && !mentions(node: ExpressionNode(value), binder: source) {
+      return true
+    },
+    _ => {},
+  }
+  bound_here.contains(source)
+    && !later.any(
+      statement -> mentions(node: StatementNode(statement), binder: source),
+    )
+    && !mentions(node: ExpressionNode(result), binder: source)
 }
 
 /// The first parameter of a function, its receiver when it is a method.
@@ -12458,51 +12797,35 @@ fn receiver_parameter(l: Lowering, key: Id) -> Id? {
   interface_at(home)?.parameters.get(0)?.id
 }
 
-/// Makes each `mut` `[..]T` parameter that the routine writes through and shares with nothing unshared, once, on entry (SPEC.md 10.1, a `mut` array parameter), and notes it in `f.unshared`.
+/// Makes each `mut` array parameter (`array_parameters`) that the routine shares with nothing (`unshared_group`) unshared, once, on entry, when the routine writes through one of the group (SPEC.md 10.1, a `mut` array parameter); notes the group in `f.unshared`.
 fn unshare_parameters(
   mut l: Lowering,
   mut f: Frame,
   layout: FunctionLayout,
   interface: Interface,
 ) {
-  body := interface.body or return
+  candidates := array_parameters(l, layout, interface, concrete_types: true)
+  group := unshared_group(
+    l,
+    layout,
+    interface,
+    candidates: set(candidates),
+    visiting: [],
+  )
+  if !group.writes {
+    return
+  }
   mut position: usize = 0
   for parameter in interface.parameters {
     node := layout.parameters.get(position) or 0
     position += 1
-    if !(parameter.mode is Mutable) {
+    if !candidates.contains(node) || !group.members.contains(node) {
       continue
     }
     type_ := without_names(
       index: l.index,
       type_: concrete(l, type_: parameter.type_),
     )
-    if !is_core(l, type_, name: "core:collections.Array")
-      || type_arguments(type_).len() != 1 {
-      continue
-    }
-    mut use_ := parameter_use(l, node: ExpressionNode(body), binder: node)
-    for clause in interface.contracts {
-      conditions := match clause.form {
-        Requires { condition } => [condition],
-        Ensures { condition } => [condition],
-        _ => [],
-      }
-      for condition in conditions {
-        clause_use := parameter_use(
-          l,
-          node: ExpressionNode(condition),
-          binder: node,
-        )
-        use_ = ParameterUse {
-          stays_unshared: use_.stays_unshared && clause_use.stays_unshared,
-          writes: use_.writes,
-        }
-      }
-    }
-    if !(use_.stays_unshared && use_.writes) {
-      continue
-    }
     routine := core_routine(
       mut l,
       name: "core:collections.unshare_parameter",
@@ -12512,14 +12835,14 @@ fn unshare_parameters(
       b: mut f.builder,
       operation: CallNamed { function: routine, arguments: [position - 1] },
     )
-    mut f.unshared.insert(node)
   }
+  f.unshared = group.members
 }
 
-/// A call of core's `put_in_place` in place of one of `set` or `put` on an array.
+/// A call of core's `put_in_place` or `chunk_stored` in place of one of `set` or `put` on an array.
 type InPlaceWrite = { key: Id, home: Home, arguments: []Argument }
 
-/// For `xs[i] = v` (or `xs.put(i, v)`) where `xs` is a parameter in `f.unshared` and `i` a `usize` or an `Int` in a narrow range of no negative integers (`narrow_index`): the same call of core's `put_in_place`, its arguments in the same order.
+/// For `xs[i] = v` (or `xs.put(i, v)`, or `xs[c] = v` of a chunk) where `xs` is in `f.unshared`: the same call of core's `put_in_place` (`chunk_stored` for a chunk), its arguments in the same order. A range key keeps the call.
 fn in_place_write(
   l: Lowering,
   f: Frame,
@@ -12538,47 +12861,48 @@ fn in_place_write(
     FunctionEntry { home } => home,
     _ => return None,
   })?
-  target := core_key(index: l.index, name: "core:collections.put_in_place")?
+  if written.parameters.len() != 3 || arguments.len() != 3 {
+    return None
+  }
+  mut given: []Expression = []
+  for parameter in written.parameters {
+    id := parameter.id?
+    mut found: Expression? = None
+    for argument in arguments {
+      if argument.parameter == id {
+        found = Some(argument.value)
+      }
+    }
+    mut given.push(found?)
+  }
+  receiver := local_binder(given.get(0)?)?
+  if !f.unshared.contains(receiver) {
+    return None
+  }
+  index_type := concrete(l, type_: given.get(1)?.type_)
+  if is_core(l, type_: index_type, name: "core:collections.Range") {
+    return None
+  }
+  target := core_key(
+    index: l.index,
+    name: if is_core(l, type_: index_type, name: "core:simd.Chunk") {
+      "core:collections.chunk_stored"
+    } else {
+      "core:collections.put_in_place"
+    },
+  )?
   home := match entry_of(index: l.index, key: target)? {
     FunctionEntry { home } => home,
     _ => return None,
   }
   replacing := interface_at(home)?
-  if written.parameters.len() != 3 || arguments.len() != 3 {
-    return None
-  }
   mut placed: []Argument = []
-  for position in 0..3 {
-    from := written.parameters.get(position)?.id?
-    to := replacing.parameters.get(position)?.id?
-    mut found: Argument? = None
-    for argument in arguments {
-      if argument.parameter == from {
-        found = Some(argument)
-      }
-    }
-    given := found?.value
-    if position == 0 {
-      match given.form {
-        Local { binder } => if !f.unshared.contains(binder) {
-          return None
-        },
-        _ => return None,
-      }
-    }
-    if position == 1
-      && !is_core(
-        l,
-        type_: concrete(l, type_: given.type_),
-        name: "core:numbers.usize",
-      )
-      && match narrow_range(l, f, expression: given) {
-        Some(range) => range.low < 0,
-        None => true,
-      } {
-      return None
-    }
-    mut placed.push(Argument { parameter: to, value: given })
+  mut position: usize = 0
+  for parameter in replacing.parameters {
+    mut placed.push(
+      Argument { parameter: parameter.id?, value: given.get(position)? },
+    )
+    position += 1
   }
   InPlaceWrite { key: target, home, arguments: placed }
 }
