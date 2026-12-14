@@ -20,6 +20,7 @@ use verification.kernel.core.{
   LessEqualAntisymmetric,
   LessEqualAdd,
   LessEqualMultiply,
+  MultiplyZero,
   LessEqualCancel,
   spine,
   apply,
@@ -1315,6 +1316,100 @@ fn counts_in(term, count: Term, mut counted: []Term) {
   }
 }
 
+/// `0 <= x * y` for each product of two terms in `terms` outside a binder whose factors both have a bound `0 <= factor` in `bounds` or among the products before it, by `Integer.less_equal_multiply` at `(0, y, x)` and `x * 0 == 0`; inner products come first.
+fn natural_products(tools: Tools, terms: []Term, bounds: []Bound) -> []Bound {
+  mut products: []Term = []
+  for term in terms {
+    products_in(term, mut products)
+  }
+  mut found: []Bound = []
+  for product in products {
+    (_, factors) := spine(product)
+    left_proof := natural_proof(term: factors[0], bounds, found) or continue
+    right_proof := natural_proof(term: factors[1], bounds, found) or continue
+    zero_product := multiply(left: factors[0], right: IntegerLiteral(0))
+    multiple := apply(
+      function: Axiom(LessEqualMultiply),
+      arguments: [
+        IntegerLiteral(0),
+        factors[1],
+        factors[0],
+        left_proof,
+        right_proof,
+      ],
+    )
+    mut found.push(
+      Bound {
+        proof: apply(
+          function: tools.rewritten,
+          arguments: [
+            zero_product,
+            IntegerLiteral(0),
+            product,
+            product,
+            flipped(
+              tools,
+              a: zero_product,
+              b: IntegerLiteral(0),
+              first: apply(
+                function: Axiom(MultiplyZero),
+                arguments: [factors[0]],
+              ),
+            ),
+            same(product),
+            multiple,
+          ],
+        ),
+        left: IntegerLiteral(0),
+        right: product,
+      },
+    )
+  }
+  found
+}
+
+/// The proof of `0 <= term` among `bounds` and `found`, if there is one.
+fn natural_proof(term: Term, bounds, found: []Bound) -> Term? {
+  for bound in bounds + found {
+    if bound.right == term {
+      match bound.left {
+        IntegerLiteral(value) => if value == 0 {
+          return bound.proof
+        },
+        _ => {},
+      }
+    }
+  }
+  None
+}
+
+/// Each product of two terms, neither a literal, in `term` outside a binder, inner ones first, added to `products` once.
+fn products_in(term: Term, mut products: []Term) {
+  match term {
+    Apply { function, argument } => {
+      products_in(term: function, mut products)
+      products_in(term: argument, mut products)
+    },
+    _ => {},
+  }
+  (head, arguments) := spine(term)
+  if head == IntegerMultiply
+    && arguments.len() == 2
+    && !is_literal(arguments[0])
+    && !is_literal(arguments[1])
+    && !products.contains(term) {
+    mut products.push(term)
+  }
+}
+
+/// Whether `_term` is an integer literal.
+fn is_literal(_term: Term) -> Bool {
+  match _term {
+    IntegerLiteral(_) => true,
+    _ => false,
+  }
+}
+
 /// The proof of `goal`, a linear equality or inequality over the integers that follows from the goal's linear hypotheses.
 pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
   environment := library.environment
@@ -1379,6 +1474,7 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
     }
   }
   bounds += natural_counts(library, terms: seen_terms)
+  bounds += natural_products(tools, terms: seen_terms, bounds)
   mut atoms: []Term = []
   (head, arguments) := spine(statement)
   if head == LessEqual && arguments.len() == 2 {
