@@ -1005,6 +1005,10 @@ impl[T, n: usize] Finite for [n]T {
   }
 }
 
+/// An array of `n` elements holds `n` in its block's length (SPEC.md 12.6).
+law fixed_length[T, n: usize](array: [n]T)
+  holds length_of(array) == word_of(n)
+
 /// The element at an index inside an array.
 fn element_at[T, size: usize?](array: [size]T, index: s64) -> T {
   lent(packed_load(buffer: elements_of(array), index))
