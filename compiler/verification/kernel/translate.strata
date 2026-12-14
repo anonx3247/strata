@@ -109,6 +109,7 @@ use stored.index.{
   key_module,
   Index,
   FunctionEntry,
+  PrimitiveEntry,
   ImplEntry,
   Home,
   build_index,
@@ -4791,7 +4792,7 @@ fn repeat_of(
   changed_by(mut t, f, e: body, before: start, found: mut changed)!
   changed = changed.filter(one -> one.name != "loop.broken" && one.name != "loop.skipped")
   state := together(mut t, changed)!
-  f.next = start + 1
+  f.next = start
   tested := value(mut t, mut f, e: condition)!
   for hint in invariants {
     f.next += size(ExpressionNode(hint)).to_int()
@@ -7469,6 +7470,17 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
   steps
 }
 
+/// The kernel's function for a primitive of core's `Int` that has one, by the name core declares it with.
+fn integer_primitive(_primitive: String) -> String? {
+  if _primitive == "Div.Int.div" {
+    "Integer.divide"
+  } else if _primitive == "Rem.Int.rem" {
+    "Integer.remainder"
+  } else {
+    None
+  }
+}
+
 /// Whether a term names `name`.
 fn mentions(_term: NamedTerm, name: String) -> Bool {
   match _term {
@@ -7506,6 +7518,16 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
   }
   home := match entry_of(index: t.index, key) {
     Some(FunctionEntry { home: found }) => found,
+    Some(PrimitiveEntry { name: primitive }) => {
+      match integer_primitive(primitive) {
+        Some(function) => {
+          return function
+        },
+        None => {
+          return unsupported(f"`{name}` ({primitive}), which is no function with a body,")
+        },
+      }
+    },
     _ => {
       return unsupported(f"`{name}`, which is no function with a body,")
     },
