@@ -402,3 +402,18 @@ law named_shades_only(shade: Shade)
       _ => simplify,
     }
   }
+
+/// A false law over a function that changes a `mut` parameter: the call's change is not lost.
+fn bump_once(mut _count: Int) {
+  _count += 1
+}
+
+fn bumped_once(_start: Int) -> Int {
+  mut n := _start
+  bump_once(mut n)
+  n
+}
+
+law bumped_once_unchanged()
+  holds bumped_once(3) == 3
+  by simplify
