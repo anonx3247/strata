@@ -1424,7 +1424,7 @@ Results are kept between runs in a cache derived from the text, so a command red
 | entry | key | holds |
 |---|---|---|
 | checked clean | the hash of its text, its module's imports, the `interface_hash` of each name it refers to, and the compiler's hash (section 8.8) | that its body checked with no problem, and its `interface_hash` and `code_hash` |
-| verdicts | `code_hash`, stamp, prover version | kept in the package's `strata.proofs` (section 8.7), not in the store |
+| verdicts | `code_hash`, stamp, prover hash | kept in the package's `strata.proofs` (section 8.7), not in the store |
 | test result | `code_hash`, stamp, the seed | passed or the failure |
 | compiled code | `code_hash`, stamp, the compiler's hash, the build profile | the definition's LLVM text |
 
