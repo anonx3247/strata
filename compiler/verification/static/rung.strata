@@ -2100,6 +2100,126 @@ law row_cells_at(names: []String, row, column, place: usize)
     }
   }
 
+/// The cells of `nothing_known(names)`'s first `rows` rows, row by row.
+fn grid_cells(names: []String, rows: usize) -> []Bool
+  requires rows <= names.len()
+  decreases rows {
+  if rows <= 0 {
+    []
+  } else {
+    grid_cells(names, rows: rows - 1)
+      + row_cells(names, row: rows - 1, column: names.len())
+  }
+}
+
+law grid_cells_count(names: []String, rows: usize)
+  requires rows <= names.len() && names.len() <= 18446744073709551615
+  holds Int(grid_cells(names, rows).len()) == Int(rows) * Int(names.len())
+  by {
+    if rows <= 0 {
+      product_natural(left: Int(rows), right: Int(names.len()))
+      scaled_at_most(low: Int(rows), high: 0, times: Int(names.len()))
+      simplify
+      arithmetic
+    } else {
+      grid_cells_count(names, rows: rows - 1)
+      lemma below: rows - 1 < names.len() by arithmetic
+      row_cells_count(names, row: rows - 1, column: names.len())
+      simplify
+      arithmetic
+    }
+  }
+
+law product_natural(left, right: Int)
+  requires 0 <= left && 0 <= right
+  holds 0 <= left * right
+  by arithmetic
+
+law scaled_at_most(low, high, times: Int)
+  requires 0 <= times && low <= high
+  holds times * low <= times * high
+  by {
+    product_natural(left: times, right: high - low)
+    arithmetic
+  }
+
+/// An element of two lists joined, past the first list, is the second list's element at the rest of the place.
+law appended_at(first, second: []Bool, offset: usize)
+  requires offset < second.len()
+  holds (first + second)[Int(first.len()) + Int(offset)] == second[offset]
+  by {
+    match first {
+      [] => {
+        simplify
+        arithmetic
+      },
+      [_, ..rest] => {
+        appended_at(first: rest, second, offset)
+        lemma back: 1 + rest.len() + offset - 1
+          == rest.len() + offset by arithmetic
+        simplify
+      },
+    }
+  }
+
+/// The grid's cells keep those of the rows before its last.
+law grid_cells_keep(names: []String, rows, place: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && 0 < rows
+    && Int(place) < (Int(rows) - 1) * Int(names.len())
+  holds grid_cells(names, rows)[place]
+    == grid_cells(names, rows: rows - 1)[place]
+  by {
+    grid_cells_count(names, rows: rows - 1)
+    simplify
+  }
+
+/// The grid's cells in its last row are that row's cells.
+law grid_cells_last(names: []String, rows, row, column: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && 0 < rows
+    && rows - 1 == row
+    && column < names.len()
+  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
+    == cell(names, row, column)
+  by {
+    grid_cells_count(names, rows: rows - 1)
+    row_cells_count(names, row: rows - 1, column: names.len())
+    appended_at(
+      first: grid_cells(names, rows: rows - 1),
+      second: row_cells(names, row: rows - 1, column: names.len()),
+      offset: column,
+    )
+    row_cells_at(names, row: rows - 1, column: names.len(), place: column)
+    simplify
+  }
+
+/// Each of the grid's cells is the cell at its row and column.
+law grid_cells_at(names: []String, rows, row, column: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && row < rows
+    && column < names.len()
+  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
+    == cell(names, row, column)
+  by {
+    if row + 1 < rows {
+      scaled_at_most(
+        low: Int(row) + 1,
+        high: Int(rows) - 1,
+        times: Int(names.len()),
+      )
+      grid_cells_keep(names, rows, place: row * names.len() + column)
+      grid_cells_at(names, rows: rows - 1, row, column)
+      simplify
+    } else {
+      grid_cells_last(names, rows, row, column)
+      simplify
+    }
+  }
+
 /// Whether the first of `known`'s names is `""`, the one that stands for zero, and each name has its own position in `places`.
 fn names_placed(known: Known) -> Bool {
   count := known.names.len()
