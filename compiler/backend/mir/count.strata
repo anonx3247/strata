@@ -648,17 +648,17 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
           }
         },
         Store { value, .. } => {
-          given = given.union(parameters_in(of: parameters_of, key: value))
+          mut given.insert_all(parameters_in(of: parameters_of, key: value))
         },
         Replace { value, .. } => {
-          given = given.union(parameters_in(of: parameters_of, key: value))
+          mut given.insert_all(parameters_in(of: parameters_of, key: value))
         },
         Unique { value, .. } => {
-          given = given.union(parameters_in(of: parameters_of, key: value))
+          mut given.insert_all(parameters_in(of: parameters_of, key: value))
         },
         SwapSlot { slot, value } => {
           if facts.slots.contains(slot) {
-            given = given.union(parameters_in(of: parameters_of, key: value))
+            mut given.insert_all(parameters_in(of: parameters_of, key: value))
           }
         },
         CallNamed { function, arguments } => {
@@ -680,7 +680,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
           mut refused.insert(value)
         }
         if is_counted(direct.result_kind) && !direct.lends {
-          given = given.union(parameters_in(of: parameters_of, key: value))
+          mut given.insert_all(parameters_in(of: parameters_of, key: value))
         }
       },
       Branch { condition, .. } => {

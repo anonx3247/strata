@@ -487,7 +487,7 @@ fn slot_writes(_routine: Routine) -> Dict[SlotIndex, []ValueIndex] {
     for instruction in block.instructions {
       match instruction.operation {
         WriteSlot { slot, value } | SwapSlot { slot, value } => {
-          mut values := writes.get(slot) or []
+          mut values := mut writes.swap(key: slot, value: []) or []
           mut values.push(value)
           mut writes.insert(key: slot, value: values)
         },
@@ -683,7 +683,7 @@ pub fn loop_depths(routine: Routine) -> []usize {
     for next in successors(block.end) {
       header := next.position()
       if dominates(dominator: dominators, above: header, below: index) {
-        mut body := bodies.get(header) or { Set { header } }
+        mut body := mut bodies.swap(key: header, value: Set {}) or { Set { header } }
         mut waiting := [index]
         while waiting.len() > 0 {
           current := mut waiting.pop() or break

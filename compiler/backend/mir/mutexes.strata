@@ -99,7 +99,7 @@ fn unbounded_routines(program: Program, makers: Dict[String, String]) -> Set[Str
     mut runs.insert(key: routine.name, value: running)
     match routine.bounded_in {
       Some(writer) => {
-        mut written := runs.get(writer) or []
+        mut written := mut runs.swap(key: writer, value: []) or []
         mut written.push(Runs { callee: routine.name, looped: false })
         mut runs.insert(key: writer, value: written)
       },

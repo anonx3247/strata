@@ -83,7 +83,7 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
           made
         },
       }
-      mut found := by_class.get(class) or []
+      mut found := mut by_class.swap(key: class, value: []) or []
       mut found.push(position)
       mut by_class.insert(key: class, value: found)
     }

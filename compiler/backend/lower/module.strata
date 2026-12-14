@@ -13885,8 +13885,8 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
       mut l.earlier.released.insert(key: release, value: type_)
     }
   }
-  l.confused = l.confused.union(lowered.confused)
-  l.needs_tag = l.needs_tag.union(lowered.needs_tag)
+  mut l.confused.insert_all(lowered.confused)
+  mut l.needs_tag.insert_all(lowered.needs_tag)
 }
 
 /// The name of the generic function an instance is made of: its name without its type arguments, so that a message of its code is the same in every instance.

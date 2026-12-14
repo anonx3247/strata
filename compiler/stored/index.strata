@@ -369,7 +369,7 @@ fn add_impl(
   match contract_ {
     Some(implemented) => match head_key(implemented) {
       Some(contract_key) => {
-        mut known := index.impls.get(contract_key) or []
+        mut known := mut index.impls.swap(key: contract_key, value: []) or []
         mut known.push(
           ImplEntry {
             home: Home { module: path, top: definition, method: 0 },
