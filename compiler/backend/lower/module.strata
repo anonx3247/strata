@@ -12768,12 +12768,7 @@ fn hold_resource(
     Plain => {},
   }
   close := word(b: mut f.builder, operation: FunctionAddress(routine))
-  hold := core_routine(
-    mut l,
-    module: "memory",
-    name: "resource_held",
-    arguments: [],
-  )
+  hold := core_routine(mut l, name: "core:memory.resource_held", arguments: [])
   added := word(
     b: mut f.builder,
     operation: CallNamed { function: hold, arguments: [value, close] },
@@ -12790,8 +12785,7 @@ fn let_go_resource(
 ) {
   let_go := core_routine(
     mut l,
-    module: "runtime",
-    name: "runtime_resource_let_go",
+    name: "core:runtime.runtime_resource_let_go",
     arguments: [],
   )
   removed := word(
