@@ -221,7 +221,7 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
 }
 
 /// The hash of the code hashes of the definitions in `package`'s modules under `folder`, but the module `leaving`: their formatting and comments don't enter it.
-pub fn folder_hash(packages: []Package, package: String, folder: String, leaving: []String) -> Hash {
+pub fn folder_hash(packages: []Package, package, folder: String, leaving: []String) -> Hash {
   table := modules_of(packages)
   names := key_names(packages)
   mut hash := word_hash()

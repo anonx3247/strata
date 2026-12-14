@@ -874,10 +874,10 @@ pub fn verify_packages(
             mut walk,
             line,
             entry: entry_for(
-              cache: item.cache,
+              cache:      item.cache,
               definition: own_key,
-              node: asked.obligation.node,
-              part: asked.obligation.part,
+              node:       asked.obligation.node,
+              part:       asked.obligation.part,
             ),
           ),
           None => None,
@@ -1005,7 +1005,7 @@ pub fn verify_packages(
         mut kept_definitions.remove(own_key)
       } else {
         mut kept_definitions.insert(
-          key: own_key,
+          key:   own_key,
           value: CachedDefinition {
             definition: own_key,
             code_hash: walk.code,
@@ -1380,9 +1380,9 @@ pub fn command(
   if options.flags.contains("--prover-hash") {
     hash := folder_hash(
       packages: loaded.packages,
-      package: "compiler",
-      folder: "verification",
-      leaving: ["verification", "prover_hash"],
+      package:  "compiler",
+      folder:   "verification",
+      leaving:  ["verification", "prover_hash"],
     )
     console.print(hexadecimal(hash).slice(from: 0, to: 16))
     return 0

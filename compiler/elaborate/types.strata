@@ -485,7 +485,7 @@ pub fn acyclic(solver: Solver) -> Bool {
     if resolution_depth(
       solver,
       declared: TypeVariable { index },
-      fuel: solver.bindings.len(),
+      fuel:     solver.bindings.len(),
     ) is None {
       return false
     }
