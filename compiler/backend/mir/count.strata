@@ -2746,15 +2746,17 @@ type Place = { block: usize, index: usize }
 /// The values and slots that hold one block along a straight path: what a `Dup` of it reaches.
 type Holders = { values: Set[ValueIndex], slots: Set[SlotIndex] }
 
-/// What `passed_along` looks up in a routine, gathered once: the values defined as the constant 0, how many instructions write each slot other than with 0 (an address given out counts as two), how many block ends jump to each block, the places reading each value and those naming each slot, and the pairs already taken out (by `place_key`).
+/// What `passed_along` looks up in a routine: how many block ends jump to each block, the pairs already taken out (by `place_key`), and, filled as asked, the blocks reached from each block (`reached_from`), the writes of each slot (`slot_writes`) and the uses `slot_drops` reads (`use_index`).
 type PairIndex = {
-  zeros: Set[ValueIndex],
-  writes: Dict[SlotIndex, usize],
   predecessors: []usize,
-  value_uses: Uses,
-  slot_uses: Uses,
   removed: Set[usize],
+  reached: Dict[usize, Set[usize]],
+  writes: ([]usize)?,
+  uses: UseIndex?,
 }
+
+/// What `slot_drops` looks up, gathered when a slot may be dropped in a pair: the places reading each value that may hold a block passed along (read from a slot, taken out, moved, seen as another type, or given a `Dup`), and those naming each slot.
+type UseIndex = { value_uses: Uses, slot_uses: Uses }
 
 /// The places of each key, by key: those of `key` are `places` from `starts[key]` to `starts[key + 1]`.
 type Uses = { starts: []usize, places: []Place }
@@ -2809,23 +2811,51 @@ fn place_key(_place: Place) -> usize {
   _place.block * 4294967296 + _place.index
 }
 
-/// The index `passed_along` reads, of `blocks`, with nothing taken out.
+/// The index `passed_along` reads, of `blocks`, with nothing taken out and nothing filled yet.
 fn pair_index(blocks: []BasicBlock) -> PairIndex {
-  mut zeros: Set[ValueIndex] = Set {}
   mut predecessors: []usize = [0 for _ in blocks]
   for basic in blocks {
-    for instruction in basic.instructions {
-      if instruction.operation is IntegerConstant(0) {
-        mut zeros.insert(instruction.defines)
-      }
-    }
     for next in successors(basic.end) {
       count := predecessors.item(next.value) + 1
       predecessors[next.value] = count
       ()
     }
   }
-  mut writes: Dict[SlotIndex, usize] = Dict {}
+  PairIndex {
+    predecessors,
+    removed: Set {},
+    reached: Dict {},
+    writes: None,
+    uses: None,
+  }
+}
+
+/// The `UseIndex` of `blocks`.
+fn use_index(blocks: []BasicBlock) -> UseIndex {
+  mut largest_value: usize = 0
+  for basic in blocks {
+    for instruction in basic.instructions {
+      if instruction.defines.value > largest_value {
+        largest_value = instruction.defines.value
+      }
+    }
+  }
+  mut aliasable := filled_list(count: largest_value + 1, item: false)
+  for basic in blocks {
+    for instruction in basic.instructions {
+      match instruction.operation {
+        ReadSlot(_) | SwapSlot { .. } | Move(_) | Same(_) => {
+          aliasable[instruction.defines.value] = true
+          ()
+        },
+        Dup(value) => if value.value <= largest_value {
+          aliasable[value.value] = true
+          ()
+        },
+        _ => {},
+      }
+    }
+  }
   mut value_keys: []usize = []
   mut value_places: []Place = []
   mut slot_keys: []usize = []
@@ -2835,40 +2865,29 @@ fn pair_index(blocks: []BasicBlock) -> PairIndex {
     mut index: usize = 0
     for instruction in basic.instructions {
       place := Place { block, index }
-      for read in values_read(instruction.operation) {
-        mut value_keys.push(read.value)
-        mut value_places.push(place)
-      }
-      named := match instruction.operation {
-        ReadSlot(slot) => Some(slot),
-        SlotAddress(slot) => Some(slot),
-        WriteSlot { slot, .. } => Some(slot),
-        SwapSlot { slot, .. } => Some(slot),
-        _ => None,
-      }
-      match named {
-        Some(slot) => {
+      match instruction.operation {
+        ReadSlot(slot) | SlotAddress(slot) | WriteSlot { slot, .. } | SwapSlot { slot, .. } => {
           mut slot_keys.push(slot.value)
           mut slot_places.push(place)
         },
-        None => {},
-      }
-      added: usize = match instruction.operation {
-        WriteSlot { .. } => 1,
-        SwapSlot { value, .. } => if zeros.contains(value) {
-          0
-        } else {
-          1
+        IntegerConstant(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) => {},
+        _ => {
+          for read in values_read(instruction.operation) {
+            if read.value <= largest_value && aliasable.item(read.value) {
+              mut value_keys.push(read.value)
+              mut value_places.push(place)
+            }
+          }
         },
-        SlotAddress(_) => 2,
-        _ => 0,
       }
-      match named {
-        Some(slot) => if added > 0 {
-          total := (writes.get(slot) or 0) + added
-          mut writes.insert(key: slot, value: total)
+      match instruction.operation {
+        WriteSlot { value, .. } | SwapSlot { value, .. } => if value.value
+          <= largest_value
+          && aliasable.item(value.value) {
+          mut value_keys.push(value.value)
+          mut value_places.push(place)
         },
-        None => {},
+        _ => {},
       }
       index += 1
     }
@@ -2878,7 +2897,8 @@ fn pair_index(blocks: []BasicBlock) -> PairIndex {
       _ => None,
     }
     match end_read {
-      Some(read) => {
+      Some(read) => if read.value <= largest_value
+        && aliasable.item(read.value) {
         mut value_keys.push(read.value)
         mut value_places.push(Place { block, index })
       },
@@ -2886,14 +2906,48 @@ fn pair_index(blocks: []BasicBlock) -> PairIndex {
     }
     block += 1
   }
-  PairIndex {
-    zeros,
-    writes,
-    predecessors,
+  UseIndex {
     value_uses: uses_from(keys: value_keys, places: value_places),
     slot_uses: uses_from(keys: slot_keys, places: slot_places),
-    removed: Set {},
   }
+}
+
+/// How many instructions write each slot of `blocks`, by slot, other than with the constant 0; an address given out counts as two.
+fn slot_writes(blocks: []BasicBlock) -> []usize {
+  mut zeros: Set[ValueIndex] = Set {}
+  mut writes: []usize = []
+  for basic in blocks {
+    for instruction in basic.instructions {
+      match instruction.operation {
+        IntegerConstant(0) => {
+          mut zeros.insert(instruction.defines)
+        },
+        _ => {},
+      }
+      written: (SlotIndex, usize)? = match instruction.operation {
+        WriteSlot { slot, .. } => Some((slot, 1)),
+        SwapSlot { slot, value } => if zeros.contains(value) {
+          None
+        } else {
+          Some((slot, 1))
+        },
+        SlotAddress(slot) => Some((slot, 2)),
+        _ => None,
+      }
+      match written {
+        Some((slot, added)) => {
+          while writes.len() <= slot.value {
+            mut writes.push(0)
+          }
+          total := writes.item(slot.value) + added
+          writes[slot.value] = total
+          ()
+        },
+        None => {},
+      }
+    }
+  }
+  writes
 }
 
 /// Blocks without the `Dup`s that only pass a value along (`passed_along`), each with the `Drop`s that balance it.
@@ -2913,7 +2967,14 @@ fn without_passed_along(
     for instruction in basic.instructions {
       if instruction.operation is Dup(value)
         && !found.removed.contains(place_key(Place { block, index })) {
-        pair := passed_along(blocks, uncounted, found, block, at: index, value)
+        pair := passed_along(
+          blocks,
+          uncounted,
+          mut found,
+          block,
+          at: index,
+          value,
+        )
         for place in pair {
           mut found.removed.insert(place_key(place))
         }
@@ -2946,7 +3007,7 @@ fn without_passed_along(
 
 /// The pairs `without_passed_along` leaves none of: a routine whose `Dup`s each give a holder kept past the statement.
 pub fn passes_nothing_along(_routine: Routine) -> Bool {
-  found := pair_index(blocks: _routine.blocks)
+  mut found := pair_index(blocks: _routine.blocks)
   mut block: usize = 0
   for basic in _routine.blocks {
     mut index: usize = 0
@@ -2955,7 +3016,7 @@ pub fn passes_nothing_along(_routine: Routine) -> Bool {
         && passed_along(
           blocks: _routine.blocks,
           uncounted: _routine.uncounted,
-          found,
+          mut found,
           block,
           at: index,
           value,
@@ -2974,7 +3035,7 @@ pub fn passes_nothing_along(_routine: Routine) -> Bool {
 fn passed_along(
   blocks: []BasicBlock,
   uncounted: Set[usize],
-  found: PairIndex,
+  mut found: PairIndex,
   block, at: usize,
   value: ValueIndex,
 ) -> []Place {
@@ -3007,12 +3068,11 @@ fn passed_along(
         return slot_drops(
           blocks,
           uncounted,
-          found,
+          mut found,
           block,
           at,
           stop: Place { block: current, index },
           holders,
-          path: visited,
         )
       }
       index += 1
@@ -3033,7 +3093,7 @@ fn passed_along(
   slot_drops(
     blocks,
     uncounted,
-    found,
+    mut found,
     block,
     at,
     stop: Place {
@@ -3041,7 +3101,6 @@ fn passed_along(
       index: blocks.item(current).instructions.len(),
     },
     holders,
-    path: visited,
   )
 }
 
@@ -3133,27 +3192,20 @@ fn reached_after(
   reached
 }
 
-/// Whether `slot` is named only on the straight path `path` up to `stop`, or written or taken out: what `dropped_only` asks of it, checked before walking the blocks after `stop`.
-fn named_only_on_path(
+/// The blocks reached from the end of `block` (`reached_after`), kept in `found` for the next ask.
+fn reached_from(
   blocks: []BasicBlock,
-  found: PairIndex,
-  slot: SlotIndex,
-  stop: Place,
-  path: Set[usize],
-) -> Bool {
-  for place in uses_of(found.slot_uses, key: slot.value) {
-    operation := blocks.item(place.block).instructions.item(
-      place.index,
-    ).operation
-    if operation is SwapSlot || operation is WriteSlot {
-      continue
-    }
-    if !path.contains(place.block)
-      || place.block == stop.block && place.index >= stop.index {
-      return false
-    }
+  mut found: PairIndex,
+  block: usize,
+) -> Set[usize] {
+  match found.reached.get(block) {
+    Some(reached) => reached,
+    None => {
+      reached := reached_after(blocks, block)
+      mut found.reached.insert(key: block, value: reached)
+      reached
+    },
   }
-  true
 }
 
 /// Whether `place` is at or after `stop`: later in its block, or in a block of `reached`.
@@ -3162,34 +3214,54 @@ fn is_after(place, stop: Place, reached: Set[usize]) -> Bool {
     || place.block == stop.block && place.index >= stop.index
 }
 
-/// The `Dup` at `at` of `block` and the `Drop`s of one of the slots of `holders` from `stop` on, when the slot is named before `stop` only on the straight path to it (`named_only_on_path`), at most one of the other holders is read from `stop` on (`holders_read_after`), that slot is written once in the routine, the `Dup`'s block is in no loop, and from `stop` on the slot is only taken out to be dropped (`dropped_only`). In an arena's body, which drops nothing, the `Dup` alone. Empty when no slot is.
+/// The `Dup` at `at` of `block` and the `Drop`s of one of the slots of `holders` from `stop` on, when at most one of the other holders is read from `stop` on (`holders_read_after`), that slot is written once in the routine, the `Dup`'s block is in no loop, and from `stop` on the slot is only taken out to be dropped (`dropped_only`). In an arena's body, which drops nothing, the `Dup` alone. Empty when no slot is.
 fn slot_drops(
   blocks: []BasicBlock,
   uncounted: Set[usize],
-  found: PairIndex,
+  mut found: PairIndex,
   block, at: usize,
   stop: Place,
   holders: Holders,
-  path: Set[usize],
 ) -> []Place {
+  if holders.slots.len() == 0 {
+    return []
+  }
+  if found.writes is None {
+    found.writes = Some(slot_writes(blocks))
+  }
+  writes := found.writes or []
   mut written_once: []SlotIndex = []
   for slot in holders.slots {
-    if (found.writes.get(slot) or 0) == 1
-      && named_only_on_path(blocks, found, slot, stop, path) {
+    if slot.value < writes.len() && writes.item(slot.value) == 1 {
       mut written_once.push(slot)
     }
   }
-  if written_once.len() == 0 || reached_after(blocks, block).contains(block) {
+  if written_once.len() == 0
+    || reached_from(blocks, mut found, block).contains(block) {
     return []
   }
-  reached := reached_after(blocks, block: stop.block)
+  if found.uses is None {
+    found.uses = Some(use_index(blocks))
+  }
+  uses := match found.uses {
+    Some(filled) => filled,
+    None => return [],
+  }
+  reached := reached_from(blocks, mut found, block: stop.block)
   for slot in written_once {
     mut others := holders
     mut others.slots.remove(slot)
-    if holders_read_after(found, stop, reached, holders: others) > 1 {
+    if holders_read_after(uses, stop, reached, holders: others) > 1 {
       continue
     }
-    match dropped_only(blocks, found, slot, stop, reached) {
+    match dropped_only(
+      blocks,
+      uses,
+      removed: found.removed,
+      slot,
+      stop,
+      reached,
+    ) {
       Some(places) => if places.len() > 0 || uncounted.contains(block) {
         return [Place { block, index: at }] + places
       },
@@ -3202,14 +3274,15 @@ fn slot_drops(
 /// The `Drop`s of `slot`'s value from `stop` on, when the slot is only taken out there, in blocks no path reaches without passing `stop`, and what is taken out only dropped; `None` otherwise.
 fn dropped_only(
   blocks: []BasicBlock,
-  found: PairIndex,
+  uses: UseIndex,
+  removed: Set[usize],
   slot: SlotIndex,
   stop: Place,
   reached: Set[usize],
 ) -> ([]Place)? {
   mut taken: []ValueIndex = []
   mut around: Set[usize]? = None
-  slot_places := uses_of(found.slot_uses, key: slot.value)
+  slot_places := uses_of(uses.slot_uses, key: slot.value)
   for place in slot_places {
     if !is_after(place, stop, reached) {
       continue
@@ -3230,7 +3303,7 @@ fn dropped_only(
   }
   mut drops: []Place = []
   for value in taken {
-    value_places := uses_of(found.value_uses, key: value.value)
+    value_places := uses_of(uses.value_uses, key: value.value)
     for place in value_places {
       if place.index >= blocks.item(place.block).instructions.len() {
         return None
@@ -3238,7 +3311,7 @@ fn dropped_only(
       operation := blocks.item(place.block).instructions.item(
         place.index,
       ).operation
-      if !(operation is Drop) || found.removed.contains(place_key(place)) {
+      if !(operation is Drop) || removed.contains(place_key(place)) {
         return None
       }
       mut drops.push(place)
@@ -3249,21 +3322,21 @@ fn dropped_only(
 
 /// How many of `holders` are read from `stop` on (the rest of its block, and the blocks in `reached`): each value read, and each slot read or given out by address.
 fn holders_read_after(
-  found: PairIndex,
+  uses: UseIndex,
   stop: Place,
   reached: Set[usize],
   holders: Holders,
 ) -> usize {
   mut count: usize = 0
   for value in holders.values {
-    if uses_of(found.value_uses, key: value.value).any(
+    if uses_of(uses.value_uses, key: value.value).any(
       place -> is_after(place, stop, reached),
     ) {
       count += 1
     }
   }
   for slot in holders.slots {
-    if uses_of(found.slot_uses, key: slot.value).any(
+    if uses_of(uses.slot_uses, key: slot.value).any(
       place -> is_after(place, stop, reached),
     ) {
       count += 1
