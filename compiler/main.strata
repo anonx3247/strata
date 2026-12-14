@@ -27,7 +27,6 @@ use command.{
   test_,
   verify,
   rename,
-  rename_parameters,
   merge,
   doc,
   fix,
@@ -154,12 +153,6 @@ fn main(
       cap process,
     ),
     "rename" => rename.command(options, cap console, cap disk, cap process),
-    "rename-parameters" => rename_parameters.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-    ),
     _ => mistaken(
       messages: ["strata: no command `" + options.command + "`"],
       cap console,

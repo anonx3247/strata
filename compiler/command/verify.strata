@@ -1,4 +1,4 @@
-//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each kernel proof and at the end. A kernel proof runs against `kernel_seconds()` and is kept as unknown when stopped; `--retry-unknown` asks every kept unknown again.
+//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]` (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each kernel proof and at the end. A kernel proof runs against `kernel_seconds()` and is kept as unknown when stopped; `--retry-unknown` asks every kept unknown again.
 
 use std.fs.Files
 use std.process.Process
@@ -92,7 +92,6 @@ use verification.obligation.{
   is_vacuity_check,
   Asserted,
 }
-use verification.samples.run_samples
 use verification.run.{
   Line,
   read_options,
@@ -578,9 +577,6 @@ pub fn verify_packages(
 ) -> Int {
   given := with_rung_names(arguments)
   replaying := certificate is Some
-  if given.contains("--samples") {
-    return run_samples(given, cap console, cap disk, cap process)
-  }
   options := read_options(given) except problem {
     console.print_error("strata verify: " + problem)
     return 1
