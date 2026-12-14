@@ -70,6 +70,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a record that holds a list of itself has no datatype z3 accepts.** For `type Tree = { label: String, kids: []Tree }`, z3 refuses the declared datatype as "not well-founded": the list's sort is a sequence of `Tree`, and z3 takes no datatype through a sequence. Laws over such a record are unknown.
   Where: compiler verification.smt.logic_sorts (the datatype declarations; a list of the type itself needs a datatype list of its own in the logic). Source: encoder-gaps-2. Confidence: sure (z3's message, 2026-12-14).
 
+- [ ] **`strata verify` can't select a method by name.** `strata verify core collections.Dict.remove`, `collections.remove`, `collections.swap_remove` and `collections.List.swap_remove` all match nothing (0 of each verdict, exit 0). Only top-level functions and laws are selected, so a changed method can be verified only by verifying its whole module.
+  Where: verify's selector matching (compiler/command/verify). Source: dict-in-place. Confidence: sure.
+
 - [ ] **a parked task holds 40 to 53 KB.** `runtime/tests/run.sh`'s `many` parks 100000 tasks on a channel under a 3000 MB cap, and is killed at 3555 MB. `MEASURE=1 STRATA_CARRIERS=4 TASKS=N test-plain many` (the test linked against each commit's own core, runtime and compiler seed) gives the same sizes before the tasks.c port and after it, so this is not a regression of #1414-#1430 or #1439:
   - d6c152b96 (before #1414): 52.8 KB each at N=10000, 40.1 KB each at N=20000.
   - f1680d6d3 (main, after #1439): 51.2 KB at 10000, 45.3 KB at 20000.
