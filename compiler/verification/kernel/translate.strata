@@ -484,6 +484,58 @@ pub fn read_for_law(t: Translator, key: Id) -> []Id {
   t.read_for.get("law:" + key_text(key, table: t.index.table)) or []
 }
 
+/// The other laws the proof of the law `key` names, each once, in the order the proof names them.
+pub fn laws_called(t: Translator, key: Id) -> []Id {
+  mut found: []Id = []
+  match top_definition(t, key) {
+    Some(definition) => match definition.1.form {
+      Law { proof, .. } => match proof {
+        Some(written) => {
+          mut waiting: []Node = [ExpressionNode(written)]
+          while waiting.len() > 0 {
+            node := mut waiting.pop() or ExpressionNode(written)
+            named := match node {
+              ExpressionNode(e) => match e.form {
+                Global { key: named } => Some(named),
+                Call { target, .. } => match target {
+                  Static { definition: named, .. } => Some(named),
+                  _ => None,
+                },
+                _ => None,
+              },
+              _ => None,
+            }
+            match named {
+              Some(other) => if other != key && !found.contains(other) && is_law(t, key: other) {
+                mut found.push(other)
+              },
+              None => (),
+            }
+            waiting += children(node).reversed()
+          }
+        },
+        None => (),
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  found
+}
+
+/// Whether `key` names a law of a module.
+fn is_law(t: Translator, key: Id) -> Bool {
+  match top_definition(t, key) {
+    Some(found) => found.1.form is Law { .. },
+    None => false,
+  }
+}
+
+/// Whether the law `key` was proven earlier in this run, so a proof that names it uses its theorem as made then.
+pub fn law_known(t: Translator, key: Id) -> Bool {
+  t.laws.contains(key_text(key, table: t.index.table))
+}
+
 fn top_definition(t: Translator, key: Id) -> (Module, Definition)? {
   module := t.index.modules.get(module_text(key_module(index: t.index, key)))?
   for definition in module.definitions {
@@ -7272,9 +7324,14 @@ fn option_name(mut t: Translator) -> String ! ProofError {
   info.name
 }
 
+/// The theorem of the law `text` that a proof may use without proving it again: one proven earlier in this run (SPEC 8.7).
+fn cached_law_theorem(t: Translator, text: String) -> Theorem? {
+  t.laws.get(text)
+}
+
 fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
   text := key_text(key, table: t.index.table)
-  match t.laws.get(text) {
+  match cached_law_theorem(t, text) {
     Some(theorem) => {
       return theorem
     },
