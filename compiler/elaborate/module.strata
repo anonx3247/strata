@@ -460,8 +460,15 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
     core = find_builtin_keys(first_world)
   }
   record_capability_types(mut first_world, capability: core.capability)
-  mut second := declare_all(works: first, writtens, seen: first_world, core, expressions: true)
-  if defines_type_function(world: first_world, package: package_name) {
+  mut second := declare_all(
+    works: first,
+    writtens,
+    seen: first_world,
+    core,
+    expressions: true,
+  )
+  if defines_type_function(world: first_world, package: package_name)
+    || applies_type_functions(world: first_world) {
     mut unread_early: []Problem = []
     early_world := read_works(base, works: second, problems: mut unread_early)
     mut early: []PackageModule = []
@@ -478,8 +485,6 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
       build_index(dependencies + [Package { name: package_name, modules: early }]),
     )
     second = declare_all(works: first, writtens, seen: first_world, core, expressions: true)
-  } else if applies_type_functions(world: first_world) {
-    first_world.index = Some(build_index(dependencies))
   }
   mut unread_second: []Problem = []
   mut second_world := read_works(base, works: second, problems: mut unread_second)

@@ -1,0 +1,44 @@
+//! SIMD over columns (SPEC.md 12.13): a record of arrays (`ROA`), one column per field, worked on a chunk at a time, and `Lanes`, one chunk of rows.
+
+use std.io.Console
+use core.simd.{Vector, ROA, Lanes, splat, sum}
+
+type Vec3 = { x: f32, y: f32, z: f32 }
+
+/// Adds `offsets` to `points`, row by row.
+fn translate_each(mut points: ROA[[..]Vec3], offsets: ROA[[..]Vec3])
+  requires points.x.len() == offsets.x.len()
+  requires points.y.len() == offsets.x.len()
+  requires points.z.len() == offsets.x.len()
+  requires offsets.y.len() == offsets.x.len()
+  requires offsets.z.len() == offsets.x.len() {
+  for c in points.x.chunks() {
+    points.x[c] += offsets.x[c]
+    points.y[c] += offsets.y[c]
+    points.z[c] += offsets.z[c]
+  }
+}
+
+/// The squared length of each point of a chunk.
+fn length_squared(p: Lanes[Vec3]) -> Vector[f32] {
+  p.x * p.x + p.y * p.y + p.z * p.z
+}
+
+fn main(cap console: Console) {
+  xs: []f32 = [1.0, 2.0, 3.0, 4.0, 5.0]
+  ones: []f32 = [1.0, 1.0, 1.0, 1.0, 1.0]
+  mut points: ROA[[..]Vec3] = ROA {
+    x: xs.to_array(),
+    y: xs.to_array(),
+    z: xs.to_array(),
+  }
+  offsets: ROA[[..]Vec3] = ROA {
+    x: ones.to_array(),
+    y: ones.to_array(),
+    z: ones.to_array(),
+  }
+  translate_each(mut points, offsets)
+  console.print(f"translated {points.x[0]} {points.y[4]} {points.z[2]}")
+  p: Lanes[Vec3] = Lanes { x: splat(1.0), y: splat(2.0), z: splat(3.0) }
+  console.print(f"length squared {sum(length_squared(p))}")
+}

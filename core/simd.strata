@@ -2,6 +2,7 @@
 
 use errors.panic
 use runtime.{value_of, word_of}
+use collections.Array
 
 /// SIMD lanes of a machine number, LLVM's `<lanes x S>`. With `lanes` left out, the target's width for `S` (`width`): 128 bits on arm64. Lanes are integers of 8, 16, 32 or 64 bits, `f32` or `f64`.
 pub type Vector[S: MachineScalar, lanes: usize?] = ?primitive
@@ -531,4 +532,24 @@ pub fn chunks[S: MachineScalar](length: usize) -> Chunks[S] {
 /// The chunks that cover an array's indices (`chunks`, `S` the array's).
 pub fn chunks_of[S: MachineScalar](array: [..]S) -> Chunks[S] {
   chunks(length: array.len())
+}
+
+/// One chunk of rows of a record `T` of machine numbers (SPEC.md 12.13): the same record with each field a `Vector` of its type, `Lanes[Vec3]` being `{ x, y, z: Vector[f32] }`.
+pub type Lanes[T: Record] = Record {
+  fields: [Field {
+    name: f.name,
+    type_: Vector[f.type_],
+    public: true,
+  } for f in T.fields],
+}
+
+/// A record of arrays (SPEC.md 12.13): for `A` an array of records, one column per field of its rows, each an array of that field's type. `ROA[[..]Vec3]` is `{ x, y, z: [..]f32 }`.
+pub type ROA[A] = Record {
+  fields: A.parameters.flat_map(
+    row -> [Field {
+      name: f.name,
+      type_: Array[f.type_],
+      public: true,
+    } for f in row.fields],
+  ),
 }
