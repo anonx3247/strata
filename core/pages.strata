@@ -192,13 +192,10 @@ pub let HEAP_ARENA: s64 = 72
 pub let HEAP_OUTER: s64 = 73
 
 /// The words of a heap.
-/// In an arena's heap, 1 while its block is the one running in its task (not while an arena's block inside it runs), else 0: what `arena_held_once` reads through a block's page.
-pub let HEAP_ARENA_RUNNING: s64 = 74
-
 /// The classes a heap has had pages of since it started or was last reset (`heap_reset`), bit `class` for each: what a reset walks.
-let HEAP_CLASSES_USED: s64 = 75
+let HEAP_CLASSES_USED: s64 = 74
 
-let HEAP_WORDS: s64 = 76
+let HEAP_WORDS: s64 = 75
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0
@@ -2052,14 +2049,18 @@ fn freed_block_used() {
   _ := runtime_panic(word_of("a block is used after it was freed"))
 }
 
-/// 1 when one place holds the block at `value`, whose count is not 1: a block of the running arena (`HEAP_ARENA`, SPEC.md 10.3) or one it placed, that no second place took (`HELD_TWICE_BIT`); else 0.
-pub fn arena_held_once(value: s64) -> s64 {
+/// `held_once`'s code (SPEC.md 10.3), from the block's header alone: 1 for a counted block held once, or a block never counted that is not held twice, an arena's (its depth not 0) or one an arena placed; else 0, and 0 for a word that is no block. A block of an outer arena that an inner one reads is held twice for the inner block's time (`arena_input_block`).
+pub fn held_once_word(value: s64) -> s64 {
   if value & 1 != 0 || value < BLOCK_LIMIT {
     return 0
   }
   header := get(address: value.wrapping_sub(8), offset: 0)
-  if header >> 32 != -1 {
-    if header >> 32 == FREED_COUNT >> 32 {
+  count := header >> 32
+  if count == 1 {
+    return 1
+  }
+  if count != -1 {
+    if count == FREED_COUNT >> 32 {
       freed_block_used()
     }
     return 0
@@ -2067,13 +2068,11 @@ pub fn arena_held_once(value: s64) -> s64 {
   if header & HELD_TWICE_BIT != 0 {
     return 0
   }
-  if header & PLACED_BIT != 0 {
-    return 1
+  if header & PLACED_BIT != 0 || header >> DEPTH_SHIFT & 255 != 0 {
+    1
+  } else {
+    0
   }
-  if header >> DEPTH_SHIFT & 255 == 0 {
-    return 0
-  }
-  get(address: get(address: value & -PAGE_BYTES, offset: PAGE_OWNER), offset: HEAP_ARENA_RUNNING)
 }
 
 /// The walk under way on the running thread.
