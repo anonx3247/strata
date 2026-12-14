@@ -1071,7 +1071,8 @@ fn element_at[T, size: usize?](array: [size]T, index: s64) -> T
 
 /// Sets the element at an index inside an array: where it is when nothing else holds the array, and nothing else its buffer or the array is a view lent to a `mut` parameter; else in a copy.
 fn put_at[T, size: usize?](mut array: [size]T, index: s64, element: T)
-  requires 0 <= index < array.length {
+  requires 0 <= index < array.length
+  ensures array.length == old array.length {
   if runtime_counted_once(word_of(array))
     && runtime_counted_once(word_of(array.buffer)) {
     stored(array, index, element)
@@ -1082,7 +1083,8 @@ fn put_at[T, size: usize?](mut array: [size]T, index: s64, element: T)
 
 /// `put_at`'s rare path, a function of its own so that `put_at` stays small enough to inline: the array is first made changeable where it is, by a copy in a buffer of its own unless one place holds it and its buffer (or the buffer is lent to a `mut` parameter).
 fn put_unshared[T, size: usize?](mut array: [size]T, index: s64, element: T)
-  requires 0 <= index < array.length {
+  requires 0 <= index < array.length
+  ensures array.length == old array.length {
   if !(held_once(array)
     && (held_once(array.buffer) || lent_out(buffer: array.buffer))) {
     copy: [..]T = copied_array(
@@ -1167,7 +1169,8 @@ impl[T] [..]T {
   }
   /// Sets the element at an index inside the array: where it is when nothing else holds the array, and nothing else its buffer or the array is a view lent to a `mut` parameter; else in a copy.
   pub fn put(mut self, index: usize, element: T)
-    requires index < self.len() {
+    requires index < self.len()
+    ensures self.len() == old self.len() {
     put_at(array: mut self, index: word_of(index), element)
   }
   /// The elements, in order, as a list.

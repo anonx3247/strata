@@ -42,6 +42,7 @@ use verification.proof_cache.{
   CachedVerdict,
   CachedDefinition,
   CachedProven,
+  CachedProvenIfItEnds,
   CachedRefuted,
   CachedFuzzed,
   CachedUnknown,
@@ -828,6 +829,17 @@ pub fn verify_packages(
     match item.kept {
       Some(as_kept) => {
         kept := with_the_end(lines: as_kept, callees_end: item.callees_end)
+        if item.callees_end && ends_by_its_lines(as_kept) {
+          ended_entries := [CachedVerdict {
+            ...entry,
+            kind: if entry.kind == CachedProvenIfItEnds {
+              CachedProven
+            } else {
+              entry.kind
+            },
+          } for entry in kept_entries.get(own_key) or []]
+          mut kept_entries.insert(key: own_key, value: ended_entries)
+        }
         for line in kept {
           mut lines.push(line)
         }
