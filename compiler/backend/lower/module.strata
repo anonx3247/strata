@@ -8696,6 +8696,7 @@ fn lower_call(
       Some(entry) => match entry {
         FunctionEntry { home } => if l.left_out.contains(every_check())
           && Some(definition) == core_key(index: l.index, name: "core:errors.panic") {
+          _ := lower_arguments(mut l, mut f, arguments)
           unreachable_here(mut f)
         } else {
           match l.count_operations.get(definition) {
