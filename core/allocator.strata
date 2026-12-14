@@ -38,7 +38,6 @@ use pages.{
   heap_reserved,
   heap_reset,
   HEAP_TAKEN_WORDS,
-  HEAP_ARENA_RUNNING,
   strata_staging_start,
   strata_placed_freed,
   task_heap,
@@ -81,14 +80,11 @@ pub fn pool() -> Pool {
   heap := heap_start(near: running, outer: running)
   _ := runtime_store(
     address: heap,
-    offset: HEAP_DEPTH,
-    value: runtime_load(address: running, offset: HEAP_DEPTH),
+    offset:  HEAP_DEPTH,
+    value:   runtime_load(address: running, offset: HEAP_DEPTH),
   )
   _ := runtime_store(address: heap, offset: HEAP_COUNTING, value: COUNTED_PLAIN)
-  pool_linked(
-    task_heap: runtime_load(address: running, offset: HEAP_FAMILY),
-    pool: heap,
-  )
+  pool_linked(task_heap: runtime_load(address: running, offset: HEAP_FAMILY), pool: heap)
   Pool { heap }
 }
 
@@ -188,10 +184,6 @@ pub fn arena_entered(scratch: Arena) -> s64 {
   task := task_heap()
   before := runtime_load(address: task, offset: HEAP_ARENA)
   _ := runtime_store(address: task, offset: HEAP_ARENA, value: arena_heap)
-  if before != 0 {
-    _ := runtime_store(address: before, offset: HEAP_ARENA_RUNNING, value: 0)
-  }
-  _ := runtime_store(address: arena_heap, offset: HEAP_ARENA_RUNNING, value: 1)
   _ := strata_staging_start(
     arena_heap,
     outer: runtime_load(address: arena_heap, offset: HEAP_OUTER),
@@ -224,8 +216,8 @@ pub fn arena_taken(value, copy, release: s64) -> s64 {
   if count > 1 || release == 0 {
     _ := runtime_store(
       address: value - 8,
-      offset: 0,
-      value: runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
+      offset:  0,
+      value:   runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
     )
   } else {
     _ := jit_called_address(address: release, first: value, second: 0)
@@ -238,9 +230,7 @@ let ARENA_LEAVE: s64 = -3
 
 /// 1 when `value` is a counted block, as the body of an arena's block holds it before its inputs get their counts back (an input's blocks count nothing until then), else 0.
 pub fn arena_counted(value: s64) -> s64 {
-  if value & 1 == 0
-    && value >= 1048576
-    && runtime_load(address: value - 8, offset: 0) >> 32 > 0 {
+  if value & 1 == 0 && value >= 1048576 && runtime_load(address: value - 8, offset: 0) >> 32 > 0 {
     1
   } else {
     0
@@ -256,8 +246,8 @@ pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
     place := runtime_allocate(3)
     _ := runtime_store(
       address: place,
-      offset: 0,
-      value: runtime_load(address: arena_heap, offset: HEAP_OUTER),
+      offset:  0,
+      value:   runtime_load(address: arena_heap, offset: HEAP_OUTER),
     )
     _ := runtime_store(address: place, offset: 1, value: arena_heap)
     _ := runtime_store(address: place, offset: 2, value: ARENA_LEAVE)
@@ -266,8 +256,8 @@ pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
     if held != 0 && left == value {
       _ := runtime_store(
         address: value - 8,
-        offset: 0,
-        value: runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
+        offset:  0,
+        value:   runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
       )
     }
   }
@@ -275,10 +265,6 @@ pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
   heap_reset(heap: arena_heap)
   task := task_heap()
   _ := runtime_store(address: task, offset: HEAP_ARENA, value: before)
-  _ := runtime_store(address: arena_heap, offset: HEAP_ARENA_RUNNING, value: 0)
-  if before != 0 {
-    _ := runtime_store(address: before, offset: HEAP_ARENA_RUNNING, value: 1)
-  }
   left
 }
 
@@ -316,22 +302,11 @@ impl OwnHeap for Arc
 impl AtomicHeap for Arc
 
 /// Makes `allocator` the one the running code allocates with (`allocator { body }`, SPEC.md 10.3), with `closure_dropper` the address of its `drop_closure_under` (0 for an allocator with a heap of its own), and gives the word of the one it was, 0 for none.
-pub fn allocator_entered[A: Allocator](
-  allocator: A,
-  closure_dropper: s64,
-) -> s64 {
+pub fn allocator_entered[A: Allocator](allocator: A, closure_dropper: s64) -> s64 {
   heap := running_heap()
   before := runtime_load(address: heap, offset: HEAP_UNDER)
-  _ := runtime_store(
-    address: heap,
-    offset: HEAP_UNDER,
-    value: word_of(allocator),
-  )
-  _ := runtime_store(
-    address: heap,
-    offset: HEAP_UNDER_DROP,
-    value: closure_dropper,
-  )
+  _ := runtime_store(address: heap, offset: HEAP_UNDER, value: word_of(allocator))
+  _ := runtime_store(address: heap, offset: HEAP_UNDER_DROP, value: closure_dropper)
   before
 }
 
@@ -346,22 +321,17 @@ pub fn free_under[A: Allocator](block: s64 where it > 16) -> s64 {
   if !is_foreign(block) {
     return strata_free(block)
   }
-  mut allocator: A = value_of(
-    runtime_load(address: running_heap(), offset: HEAP_UNDER),
-  )
+  mut allocator: A = value_of(runtime_load(address: running_heap(), offset: HEAP_UNDER))
   mut allocator.free(block: foreign_raw(block))
   0
 }
 
 /// One place fewer holds `value`, a block holding no counted word, under an allocator of type `A` with no heap of its own: `free_under` when none is left.
 pub fn drop_under[A: Allocator](value: s64 where it > 16) -> s64 {
-  if runtime_load(address: value - 8, offset: 0) >> 32 != 1
-    || !is_foreign(block: value) {
+  if runtime_load(address: value - 8, offset: 0) >> 32 != 1 || !is_foreign(block: value) {
     return runtime_drop(value)
   }
-  mut allocator: A = value_of(
-    runtime_load(address: running_heap(), offset: HEAP_UNDER),
-  )
+  mut allocator: A = value_of(runtime_load(address: running_heap(), offset: HEAP_UNDER))
   mut allocator.free(block: foreign_raw(block: value))
   0
 }
@@ -384,9 +354,7 @@ pub fn drop_closure_under[A: Allocator](value: s64 where it > 16) -> s64 {
   if !is_foreign(block: value) {
     return runtime_free_last(value)
   }
-  mut allocator: A = value_of(
-    runtime_load(address: running_heap(), offset: HEAP_UNDER),
-  )
+  mut allocator: A = value_of(runtime_load(address: running_heap(), offset: HEAP_UNDER))
   mut allocator.free(block: foreign_raw(block: value))
   runtime_free_last(0)
 }
@@ -396,18 +364,13 @@ pub fn free_last_under[A: Allocator](block: s64 where it > 16) -> s64 {
   if !is_foreign(block) {
     return runtime_free_last(block)
   }
-  mut allocator: A = value_of(
-    runtime_load(address: running_heap(), offset: HEAP_UNDER),
-  )
+  mut allocator: A = value_of(runtime_load(address: running_heap(), offset: HEAP_UNDER))
   mut allocator.free(block: foreign_raw(block))
   runtime_free_last(0)
 }
 
 /// A block of `words` words from `allocator`, of a type `A` with no heap of its own: what an allocation under `allocator { body }` calls, with `A` known where it is compiled, so the call of `A`'s `allocate` is direct.
-pub fn allocate_under[A: Allocator](
-  mut allocator: A,
-  words: s64 where it >= 0,
-) -> s64 {
+pub fn allocate_under[A: Allocator](mut allocator: A, words: s64 where it >= 0) -> s64 {
   raw := mut allocator.allocate(words: foreign_words(words))
   foreign_block(raw, words)
 }
@@ -433,11 +396,7 @@ fn words_copied(from, to, words: s64) {
   mut at: s64 = 0
   while at < words
     invariant at >= 0 {
-    _ := runtime_store(
-      address: to,
-      offset: at,
-      value: runtime_load(address: from, offset: at),
-    )
+    _ := runtime_store(address: to, offset: at, value: runtime_load(address: from, offset: at))
     at += 1
   }
 }

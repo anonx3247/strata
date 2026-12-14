@@ -40,7 +40,7 @@ pub fn mutexes_placed(program: Program) -> Program {
         routine_placed(
           routine,
           makers: taking_site,
-          whole: unbounded.contains(routine.name),
+          whole:  unbounded.contains(routine.name),
           mut site,
         ),
       )
@@ -80,10 +80,7 @@ fn makes_mutex(routine: Routine, makers: Dict[String, String]) -> Bool {
 type Runs = { callee: String, looped: Bool }
 
 /// The routines that may run without bound, among those that reach a `mutex` call through what they run (`Runs`): each called through its address (unless it is a bounded lambda), in a cycle, or run by one of them or from a loop that may run without bound. The others run a bounded number of times from the entry.
-fn unbounded_routines(
-  program: Program,
-  makers: Dict[String, String],
-) -> Set[String] {
+fn unbounded_routines(program: Program, makers: Dict[String, String]) -> Set[String] {
   mut runs: Dict[String, []Runs] = Dict {}
   mut addressed: Set[String] = Set {}
   for routine in program.functions {
@@ -92,10 +89,7 @@ fn unbounded_routines(
       for instruction in block.instructions {
         match instruction.operation {
           CallNamed { function, .. } => mut running.push(
-            Runs {
-              callee: function,
-              looped: routine.looped_callees.contains(function),
-            },
+            Runs { callee: function, looped: routine.looped_callees.contains(function) },
           ),
           FunctionAddress(name) => mut addressed.insert(name),
           _ => {},
@@ -167,11 +161,7 @@ fn reaching_makers(
 }
 
 /// Whether what `name` runs, through routines of `among`, leads back to `name`.
-fn in_cycle(
-  name: String,
-  runs: Dict[String, []Runs],
-  among: Set[String],
-) -> Bool {
+fn in_cycle(name: String, runs: Dict[String, []Runs], among: Set[String]) -> Bool {
   mut seen: Set[String] = Set {}
   mut waiting := [name]
   while waiting.len() > 0 {
@@ -215,10 +205,7 @@ fn routine_placed(
               },
             )
             mut changed := instruction
-            changed.operation = CallNamed {
-              function: taker,
-              arguments: arguments + [number],
-            }
+            changed.operation = CallNamed { function: taker, arguments: arguments + [number] }
             mut instructions.push(changed)
             continue
           },

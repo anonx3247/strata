@@ -17,13 +17,7 @@ use backend.mir.{
   well_formed,
   first_misfit,
 }
-use backend.lower.{
-  lower_program,
-  lower_tests,
-  LoweredTest,
-  lower_library,
-  library_mismatch,
-}
+use backend.lower.{lower_program, lower_tests, LoweredTest, lower_library, library_mismatch}
 use backend.mir.count.{counted_program, library_misuse, finished_routine}
 use backend.mir.library.{
   LibraryFacts,
@@ -48,21 +42,9 @@ use backend.mir.under.allocations_under
 use backend.mir.mutexes.mutexes_placed
 use parallel.spread.spread
 use backend.llvm.builder.{build_plan, module_plan}
-use backend.llvm.link.{
-  link,
-  runtime_object,
-  clang_runtime_archive,
-  library_object,
-  runtime_sources,
-}
+use backend.llvm.link.{link, runtime_object, clang_runtime_archive, library_object, runtime_sources}
 use bytes.word_hash.bytes_hash
-use backend.llvm.jit.{
-  run_jit,
-  JitInput,
-  LiveJit,
-  started_live_jit,
-  entry_called,
-}
+use backend.llvm.jit.{run_jit, JitInput, LiveJit, started_live_jit, entry_called}
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
 pub fn build_llvm(
@@ -108,13 +90,7 @@ pub fn build_llvm(
     },
     None => {},
   }
-  lowered := match lower_program(
-    packages,
-    left_out,
-    checks_invariants,
-    release,
-    debug,
-  ) {
+  lowered := match lower_program(packages, left_out, checks_invariants, release, debug) {
     Ok(found) => found,
     Err(problems) => {
       mut messages: []Report = []
@@ -162,10 +138,7 @@ fn build_key(
     process.variable("STRATA_SYSROOT") or "",
     process.variable("STRATA_CLANG") or "",
   ]
-  written := [
-    precompiled_key(packages, left_out),
-    hexadecimal(bytes_hash(runtime)),
-  ]
+  written := [precompiled_key(packages, left_out), hexadecimal(bytes_hash(runtime))]
     + linker
     + libraries
     + [
@@ -189,11 +162,7 @@ fn built_stamp(key, output: String, cap process: Process) -> BuildStamp? {
     (process.variable("PWD") or "") + "/" + output
   }
   folder := home + "/.cache/strata/built"
-  BuildStamp {
-    folder,
-    path: folder + "/" + hexadecimal(sha256(place.bytes())),
-    key,
-  }
+  BuildStamp { folder, path: folder + "/" + hexadecimal(sha256(place.bytes())), key }
 }
 
 /// The text `stamp` records for an output of bytes `written`.
@@ -273,20 +242,14 @@ pub fn run_llvm_jit(
   }
   (lowered, library_routines, library_path) := match against {
     Some(found) => found,
-    None => match lower_program(
-      packages,
-      left_out,
-      checks_invariants,
-      release: false,
-      debug,
-    ) {
+    None => match lower_program(packages, left_out, checks_invariants, release: false, debug) {
       Ok(found) => (found, Dict {}, ""),
       Err(problems) => return reports_of(problems),
     },
   }
   counted := finished_program(
     lowered,
-    library: library_routines,
+    library:    library_routines,
     checks_mir: checks_mir && library_path == "",
   ) except problems { return problems }
   parts := match usize(carrier_count()) {
@@ -294,10 +257,7 @@ pub fn run_llvm_jit(
     Err(_) => 1,
   }
   finished := panics_merged(
-    program: bodies_shared(
-      program: alike_merged(program: counted),
-      hot: name -> false,
-    ),
+    program: bodies_shared(program: alike_merged(program: counted), hot: name -> false),
   )
   plan := build_plan(
     match library {
@@ -315,7 +275,7 @@ pub fn run_llvm_jit(
     runtime_path,
     output,
     task_stack,
-    bitcode_with: None,
+    bitcode_with:           None,
     emulated_thread_locals: true,
     cap disk,
     cap process,
@@ -369,8 +329,7 @@ pub fn precompiled_library(
   cap disk: Files,
   cap process: Process,
 ) -> PrecompiledLibrary ! String {
-  library_packages := [package for package in packages where package.name
-    == "core"
+  library_packages := [package for package in packages where package.name == "core"
     || package.name == "std"]
   library_left_out := set(
     [check for check in left_out.to_list() where check.starts_with("core:")
@@ -408,9 +367,7 @@ pub fn precompiled_key(packages: []Package, left_out: Set[String]) -> String {
   for package in packages {
     mut sources.push(match package.stored {
       Some(mark) => package.name + " " + hexadecimal(mark.key),
-      None => package.name
-        + " "
-        + hexadecimal(definitions_hash(packages: [package])),
+      None => package.name + " " + hexadecimal(definitions_hash(packages: [package])),
     })
   }
   written := sources
@@ -442,26 +399,16 @@ fn made_library(
   plan := build_plan(counted, parts, weak_externs: true)
   partial := folder + ".partial"
   _ := disk.make_folder(partial)
-  problem := library_object(
-    plan,
-    output: partial + "/library.o",
-    cap disk,
-    cap process,
-  )
+  problem := library_object(plan, output: partial + "/library.o", cap disk, cap process)
   if problem != "" {
     return "precompiled: " + problem
   }
-  disk.write(
-    path: partial + "/symbols",
-    text: symbols_text(program: counted),
-  ) except written { return "precompiled: " + written.message }
+  disk.write(path: partial + "/symbols", text: symbols_text(program: counted)) except written {
+    return "precompiled: " + written.message
+  }
   disk.write(
     path: partial + "/layouts",
-    text: layouts_text(
-      boxed: lowered.boxed,
-      tagged: lowered.tagged,
-      program: counted,
-    ),
+    text: layouts_text(boxed: lowered.boxed, tagged: lowered.tagged, program: counted),
   ) except written { return "precompiled: " + written.message }
   disk.rename(from: partial, to: folder) except renamed {
     if !disk.exists(folder + "/library.o") {
@@ -523,9 +470,7 @@ fn write_and_link(
   cap disk: Files,
   cap process: Process,
 ) -> Program ! []Report {
-  counted := finished_program(lowered, checks_mir) except problems {
-    return problems
-  }
+  counted := finished_program(lowered, checks_mir) except problems { return problems }
   parts := match usize(carrier_count()) {
     Ok(count) => count,
     Err(_) => 1,
@@ -535,12 +480,10 @@ fn write_and_link(
     program: bodies_shared(
       program: alike_merged(
         program: mutexes_placed(
-          program: allocations_under(
-            program: destinations_placed(program: counted),
-          ),
+          program: allocations_under(program: destinations_placed(program: counted)),
         ),
       ),
-      hot: name -> is_hot(name, hot: hot_set),
+      hot:     name -> is_hot(name, hot: hot_set),
     ),
   )
   plan := build_plan(
@@ -550,7 +493,7 @@ fn write_and_link(
     } else {
       parts
     },
-    hot: hot_set,
+    hot:   hot_set,
   )
   mut llvm_paths: []String = []
   for position in 0..plan.parts {
@@ -635,18 +578,14 @@ fn finished_routines(program: Program) -> Program {
   mut finished := program
   finished.functions = spread(
     context: program.aggregate_parts,
-    items: program.functions,
-    work: finished_at,
+    items:   program.functions,
+    work:    finished_at,
   )
   finished
 }
 
 /// One routine of `finished_routines`.
-fn finished_at(
-  parts: Dict[String, []CountedWord],
-  position: usize,
-  routine: Routine,
-) -> Routine {
+fn finished_at(parts: Dict[String, []CountedWord], position: usize, routine: Routine) -> Routine {
   finished_routine(parts, routine)
 }
 
@@ -704,11 +643,7 @@ fn allocator_foreign(_name: String) -> Bool {
 }
 
 /// A session of programs run one after another in one JIT (`repl`): the JIT, with the precompiled core and std and the runtime started in it, and the checks left out of what it lowers.
-pub type LiveProgram = {
-  live: LiveJit,
-  library: PrecompiledLibrary,
-  left_out: Set[String],
-}
+pub type LiveProgram = { live: LiveJit, library: PrecompiledLibrary, left_out: Set[String] }
 
 /// A session for the programs of `packages` (core, then std when there is one): core and std precompiled (`precompiled_library`) with `left_out`, and the runtime of `runtime_path` (its object cached by `output`) started; or why it could not start.
 pub fn live_program(
@@ -722,18 +657,18 @@ pub fn live_program(
   runtime := runtime_object(
     runtime_path,
     output,
-    task_stack: 0,
-    bitcode_with: None,
+    task_stack:             0,
+    bitcode_with:           None,
     emulated_thread_locals: true,
     cap disk,
     cap process,
   )!
   archive := clang_runtime_archive(cap disk, cap process)!
   live := started_live_jit(
-    objects: [library.object, runtime],
+    objects:         [library.object, runtime],
     support_archive: archive,
-    libraries: [],
-    name: program_path_of(output),
+    libraries:       [],
+    name:            program_path_of(output),
   )!
   LiveProgram { live, library, left_out }
 }
@@ -744,19 +679,15 @@ fn program_path_of(output: String) -> String {
 }
 
 /// The program of `packages` (the session's core and std, then the program's own package, whose routines are named apart from every earlier program's) lowered against `session`'s library, added to its JIT with its entry named `entry`, and run (`entry_called`): its exit code; else the problems, as messages.
-pub fn live_run(
-  session: LiveProgram,
-  packages: []Package,
-  entry: String,
-) -> Int ! []Report {
+pub fn live_run(session: LiveProgram, packages: []Package, entry: String) -> Int ! []Report {
   facts := session.library.facts
   own := match lower_program(
     packages,
-    left_out: session.left_out,
+    left_out:          session.left_out,
     checks_invariants: false,
-    release: false,
-    debug: false,
-    library: facts,
+    release:           false,
+    debug:             false,
+    library:           facts,
   ) {
     Ok(found) => found,
     Err(problems) => return reports_of(problems),
@@ -766,39 +697,23 @@ pub fn live_run(
     Some(reason) => return Err([Unplaced { message: reason }]),
     None => {},
   }
-  counted := finished_program(
-    lowered,
-    library: facts.routines,
-  ) except problems { return problems }
+  counted := finished_program(lowered, library: facts.routines) except problems { return problems }
   finished := panics_merged(
-    program: bodies_shared(
-      program: alike_merged(program: counted),
-      hot: name -> false,
-    ),
+    program: bodies_shared(program: alike_merged(program: counted), hot: name -> false),
   )
   plan := build_plan(
-    with_library_declared(
-      program: entry_renamed(program: finished, entry),
-      library: facts,
-    ),
-    parts: 0,
+    with_library_declared(program: entry_renamed(program: finished, entry), library: facts),
+    parts:            0,
     shares_instances: true,
   )
-  match entry_called(
-    live: session.live,
-    parts: [module_plan(plan, position: 0)],
-    entry,
-  ) {
+  match entry_called(live: session.live, parts: [module_plan(plan, position: 0)], entry) {
     Ok(word) => word,
     Err(problem) => Err([Unplaced { message: problem }]),
   }
 }
 
 /// `program` with its entry routine named `entry` and no entry: built with no `main`.
-fn entry_renamed(
-  program: Program,
-  entry: String,
-) -> Program where it.entry == "" {
+fn entry_renamed(program: Program, entry: String) -> Program where it.entry == "" {
   Program {
     ...program,
     functions: [if function.name == program.entry {

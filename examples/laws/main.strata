@@ -247,6 +247,14 @@ law products_natural(a, b, c: Int)
   holds a * b + a * b * c >= 0
   by arithmetic
 
+/// A record with a field that has a default.
+type Counter = { count: Int, step: Int = 1 }
+
+/// The kernel reads a left-out field as its default.
+law counter_step_default(count: Int)
+  holds Counter { count }.step == 1
+  by simplify
+
 /// A function that calls itself at its integer minus 1, read by the kernel as a recursion over that integer: `sum_to.zero` and `sum_to.step` are its equations.
 fn sum_to(n: Int) -> Int
   decreases n {

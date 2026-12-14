@@ -89,9 +89,7 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
     }
     position += 1
   }
-  members: [][]usize = [by_class.get(
-    class,
-  ) or [] for class in 0..class_of_shape.len()]
+  members: [][]usize = [by_class.get(class) or [] for class in 0..class_of_shape.len()]
   mut replaced: Dict[usize, Routine] = Dict {}
   mut bodies: []Routine = []
   for class in members {
@@ -111,8 +109,8 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
     names := [references(routine, routines) for routine in chosen]
     columns := varying_columns(names, first)
     if !worth_sharing(
-      size: instruction_count(routine: chosen[first]),
-      count: chosen.len(),
+      size:       instruction_count(routine: chosen[first]),
+      count:      chosen.len(),
       parameters: columns.parameters,
     ) {
       continue
@@ -127,10 +125,10 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
     mut index: usize = 0
     for member in class {
       mut replaced.insert(
-        key: member,
+        key:   member,
         value: instance_of(
-          routine: chosen[index],
-          body: body.name,
+          routine:   chosen[index],
+          body:      body.name,
           addresses: addresses_of(names: names[index], columns),
         ),
       )
@@ -218,7 +216,7 @@ fn addresses_of(names: []String, columns: Columns) -> []String {
 
 /// Whether `count` routines of `size` instructions each are fewer instructions as one body and `count` instances that pass `parameters` addresses.
 fn worth_sharing(size, count, parameters: usize) -> Bool {
-  size + count * (parameters + 2) < size * count
+  Int(size) + Int(count) * (Int(parameters) + 2) < Int(size) * Int(count)
 }
 
 /// How many instructions a routine has.
@@ -232,19 +230,19 @@ fn instruction_count(routine: Routine) -> usize {
 
 /// A routine's code with no name of its own, each name a body may take as a parameter (`references`) written `@`, and kinds without their release names, with its blocks left uncounted, the parameters it keeps and the types of its slots, each in order: two routines of one shape are alike but for those names.
 type Shape = {
-  parameters: []ValueType,
-  result: ValueType,
-  values: usize,
-  slots: usize,
-  blocks: []BasicBlock,
+  parameters:  []ValueType,
+  result:      ValueType,
+  values:      usize,
+  slots:       usize,
+  blocks:      []BasicBlock,
   value_kinds: []Kind,
-  slot_kinds: []Kind,
-  slot_types: []ValueType,
+  slot_kinds:  []Kind,
+  slot_types:  []ValueType,
   result_kind: Kind,
-  by_hand: Bool,
-  lends: Bool,
-  kept: []usize,
-  uncounted: []usize,
+  by_hand:     Bool,
+  lends:       Bool,
+  kept:        []usize,
+  uncounted:   []usize,
 }
 
 /// The shape of a routine (`Shape`).
@@ -256,10 +254,7 @@ fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
       mut instructions.push(
         Instruction {
           ...instruction,
-          operation: hidden_operation(
-            operation: instruction.operation,
-            routines,
-          ),
+          operation: hidden_operation(operation: instruction.operation, routines),
         },
       )
     }
@@ -273,9 +268,7 @@ fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
     blocks,
     value_kinds: unnamed_kinds(kinds: routine.value_kinds),
     slot_kinds: unnamed_kinds(kinds: routine.slot_kinds),
-    slot_types: [routine.slot_types.get(
-      SlotIndex(at),
-    ) or Word for at in 0..routine.slots],
+    slot_types: [routine.slot_types.get(SlotIndex(at)) or Word for at in 0..routine.slots],
     result_kind: unnamed_kind(kind: routine.result_kind),
     by_hand: routine.by_hand,
     lends: routine.lends,
@@ -346,12 +339,7 @@ fn references(routine: Routine, routines: Set[String]) -> []String {
 }
 
 /// The body of a class: `routine` with one word parameter more per parameter of `columns`, after its own, each the address of a routine; a name of a varying column is used through the address its parameter holds (a call by address, a drop by address, the address itself).
-fn shared_body(
-  routine: Routine,
-  routines: Set[String],
-  columns: Columns,
-  name: String,
-) -> Routine {
+fn shared_body(routine: Routine, routines: Set[String], columns: Columns, name: String) -> Routine {
   own := routine.parameters.len()
   added := columns.parameters
   shift := (value: ValueIndex) -> if value.value < own {
@@ -373,10 +361,7 @@ fn shared_body(
         parameter := columns.parameter_of[column]
         column += 1
         match parameter {
-          Some(index) => by_address(
-            operation: moved.operation,
-            address: own + index,
-          ),
+          Some(index) => by_address(operation: moved.operation, address: own + index),
           None => moved.operation,
         }
       } else {
@@ -384,9 +369,7 @@ fn shared_body(
       }
       mut instructions.push(Instruction { ...moved, operation })
     }
-    mut blocks.push(
-      BasicBlock { instructions, end: shifted_end(end: block.end, shift) },
-    )
+    mut blocks.push(BasicBlock { instructions, end: shifted_end(end: block.end, shift) })
   }
   mut kinds: []Kind = []
   mut at: usize = 0
@@ -438,11 +421,7 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
   mut next := own
   for address in addresses {
     mut instructions.push(
-      Instruction {
-        defines: next,
-        gives: Word,
-        operation: FunctionAddress(address),
-      },
+      Instruction { defines: next, gives: Word, operation: FunctionAddress(address) },
     )
     mut arguments.push(ValueIndex(next))
     next += 1
@@ -474,10 +453,7 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
 }
 
 /// A terminator with each value it reads changed by `shift`.
-fn shifted_end(
-  end: Terminator,
-  shift: (ValueIndex) -> ValueIndex,
-) -> Terminator {
+fn shifted_end(end: Terminator, shift: (ValueIndex) -> ValueIndex) -> Terminator {
   match end {
     Branch { condition, then, otherwise } => Branch {
       condition: shift(condition),
@@ -490,18 +466,12 @@ fn shifted_end(
 }
 
 /// An operation with each value it reads changed by `shift`.
-fn shifted_operation(
-  operation: Operation,
-  shift: (ValueIndex) -> ValueIndex,
-) -> Operation {
+fn shifted_operation(operation: Operation, shift: (ValueIndex) -> ValueIndex) -> Operation {
   match operation {
     Extend { value, signed } => Extend { value: shift(value), signed },
     Truncate(value) => Truncate(shift(value)),
     Assemble(values) => Assemble([shift(value) for value in values]),
-    ExtractWord { aggregate, word } => ExtractWord {
-      aggregate: shift(aggregate),
-      word,
-    },
+    ExtractWord { aggregate, word } => ExtractWord { aggregate: shift(aggregate), word },
     InsertWord { aggregate, word, value } => InsertWord {
       aggregate: shift(aggregate),
       word,
@@ -523,24 +493,14 @@ fn shifted_operation(
       left: shift(left),
       right: shift(right),
     },
-    FloatRounded { value, format } => FloatRounded {
-      value: shift(value),
-      format,
-    },
-    FloatFunction { value, function } => FloatFunction {
-      value: shift(value),
-      function,
-    },
+    FloatRounded { value, format } => FloatRounded { value: shift(value), format },
+    FloatFunction { value, function } => FloatFunction { value: shift(value), function },
     BitWord(value) => BitWord(shift(value)),
     OnVectors { operator, operands } => OnVectors {
       operator,
       operands: [shift(operand) for operand in operands],
     },
-    Load { address, offset, width } => Load {
-      address: shift(address),
-      offset,
-      width,
-    },
+    Load { address, offset, width } => Load { address: shift(address), offset, width },
     Store { address, offset, value, width } => Store {
       address: shift(address),
       offset,
@@ -552,10 +512,7 @@ fn shifted_operation(
       offset,
       value: shift(value),
     },
-    PartAddress { block, offset } => PartAddress {
-      block: shift(block),
-      offset,
-    },
+    PartAddress { block, offset } => PartAddress { block: shift(block), offset },
     WriteSlot { slot, value } => WriteSlot { slot, value: shift(value) },
     SwapSlot { slot, value } => SwapSlot { slot, value: shift(value) },
     Same(value) => Same(shift(value)),
@@ -577,10 +534,7 @@ fn shifted_operation(
       offset,
     },
     Drop { value, release } => Drop { value: shift(value), release },
-    DropBy { value, release } => DropBy {
-      value: shift(value),
-      release: shift(release),
-    },
+    DropBy { value, release } => DropBy { value: shift(value), release: shift(release) },
     Retain(value) => Retain(shift(value)),
     Release { value, release } => Release { value: shift(value), release },
     _ => operation,
@@ -595,12 +549,7 @@ law sharing_keeps_results(
   steps: Int where it >= 0,
 )
   holds agree(
-    first: run(
-      program: bodies_shared(program, hot),
-      world,
-      counts: Ignored,
-      steps,
-    ),
+    first:  run(program: bodies_shared(program, hot), world, counts: Ignored, steps),
     second: run(program, world, counts: Ignored, steps),
   )
   by ?proof_of_sharing_keeps_results

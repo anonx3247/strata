@@ -136,17 +136,17 @@ use parallel.spread.{spread, shared_across}
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.
 type Work = {
-  path: ModulePath,
-  module_id: u32,
-  written: WrittenModule,
-  state: State,
-  definition_ids: []Id,
-  first_free_id: Int,
-  opened_names: Dict[Id, String],
+  path:            ModulePath,
+  module_id:       u32,
+  written:         WrittenModule,
+  state:           State,
+  definition_ids:  []Id,
+  first_free_id:   Int,
+  opened_names:    Dict[Id, String],
   opened_problems: []Problem,
-  imports: []Import,
-  type_: []Declared?,
-  module: Module,
+  imports:         []Import,
+  type_:           []Declared?,
+  module:          Module,
   /// Once finished: the modules it refers to by key (`referenced_modules`).
   referenced: []ModulePath,
   /// Once finished: its functions that only build a value (`builders_of`).
@@ -155,9 +155,7 @@ type Work = {
 
 /// Elaborates core, then a package against it: core's stored modules and the
 /// package's.
-pub fn elaborate_with_core(
-  core, package: WrittenPackage,
-) -> []Package ! []Problem {
+pub fn elaborate_with_core(core, package: WrittenPackage) -> []Package ! []Problem {
   stored_core := elaborate_package(written: core, dependencies: [])!
   stored := elaborate_package(written: package, dependencies: [stored_core])!
   Ok([stored_core, stored])
@@ -184,17 +182,9 @@ pub fn elaborate_package(
   }
   for dependency in dependencies {
     for module in dependency.modules {
-      for message in read_module(
-        world: mut base,
-        path: module.path,
-        module: module.module,
-      ) {
+      for message in read_module(world: mut base, path: module.path, module: module.module) {
         mut problems.push(
-          Problem {
-            module: module.path,
-            position: 0,
-            message: f"internal: {message}",
-          },
+          Problem { module: module.path, position: 0, message: f"internal: {message}" },
         )
       }
     }
@@ -239,7 +229,7 @@ pub fn elaborate_package(
   mut opening := base
   for source in ordered {
     _ := open_module(
-      world: mut opening,
+      world:   mut opening,
       package: written.name,
       known,
       source,
@@ -250,7 +240,7 @@ pub fn elaborate_package(
   for source in ordered {
     mut works.push(
       open_module(
-        world: mut opening,
+        world:   mut opening,
         package: written.name,
         known,
         source,
@@ -282,7 +272,7 @@ pub fn elaborate_package(
     mut bare.push(Work { ...work, written: no_module() })
   }
   passed: Passed = shared_across(
-    shared: writtens,
+    shared:  writtens,
     context: Passes {
       works: bare,
       opening,
@@ -292,7 +282,7 @@ pub fn elaborate_package(
       dependencies,
       package_name: written.name,
     },
-    body: passes,
+    body:    passes,
   )
   for found in passed.problems {
     mut problems.push(found)
@@ -314,7 +304,7 @@ pub fn elaborate_package(
     world: varied_world,
     dependencies,
     package_name: written.name,
-    works: finished,
+    works:        finished,
   ) {
     mut problems.push(found)
   }
@@ -322,16 +312,11 @@ pub fn elaborate_package(
     world: varied_world,
     dependencies,
     package_name: written.name,
-    works: finished,
+    works:        finished,
   ) {
     mut problems.push(found)
   }
-  for found in package_problems(
-    world: varied_world,
-    core,
-    works: finished,
-    refuse_builders,
-  ) {
+  for found in package_problems(world: varied_world, core, works: finished, refuse_builders) {
     mut problems.push(found)
   }
   for found in folder_cycles(written, known, works: finished) {
@@ -350,11 +335,7 @@ pub fn elaborate_package(
     for work in finished {
       if work.path == source.path {
         mut modules.push(
-          PackageModule {
-            path: work.path,
-            module_id: work.module_id,
-            module: work.module,
-          },
+          PackageModule { path: work.path, module_id: work.module_id, module: work.module },
         )
       }
     }
@@ -378,13 +359,7 @@ fn kept_lends(
   }
   mut own: []PackageModule = []
   for work in works {
-    mut own.push(
-      PackageModule {
-        path: work.path,
-        module_id: work.module_id,
-        module: work.module,
-      },
-    )
+    mut own.push(PackageModule { path: work.path, module_id: work.module_id, module: work.module })
   }
   mut keeping := keeping_of(
     world,
@@ -419,17 +394,9 @@ fn lock_waits(
   }
   mut own: []PackageModule = []
   for work in works {
-    mut own.push(
-      PackageModule {
-        path: work.path,
-        module_id: work.module_id,
-        module: work.module,
-      },
-    )
+    mut own.push(PackageModule { path: work.path, module_id: work.module_id, module: work.module })
   }
-  waiting := waiting_functions(
-    dependencies + [Package { name: package_name, modules: own }],
-  )
+  waiting := waiting_functions(dependencies + [Package { name: package_name, modules: own }])
   mut problems: []Problem = []
   for work in works {
     for body in work.state.lock_bodies {
@@ -452,11 +419,11 @@ fn lock_waits(
 
 /// What the passes over a package's modules start from (`passes`).
 type Passes = {
-  works: []Work,
-  opening: World,
-  base: World,
-  core: CoreKeys,
-  is_core: Bool,
+  works:        []Work,
+  opening:      World,
+  base:         World,
+  core:         CoreKeys,
+  is_core:      Bool,
   dependencies: []Package,
   package_name: String,
 }
@@ -465,12 +432,12 @@ type Passes = {
 /// against, core's keys, the problems found reading the works at each pass,
 /// and those found on the way.
 type Passed = {
-  finished: []Work,
-  world: World,
-  core: CoreKeys,
-  unread: []Problem,
+  finished:      []Work,
+  world:         World,
+  core:          CoreKeys,
+  unread:        []Problem,
   unread_second: []Problem,
-  problems: []Problem,
+  problems:      []Problem,
 }
 
 /// The passes over a package's modules, each spread over them: interfaces
@@ -484,13 +451,7 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
   package_name := given.package_name
   mut core := given.core
   mut found_problems: []Problem = []
-  first := declare_all(
-    works: given.works,
-    writtens,
-    seen: given.opening,
-    core,
-    expressions: false,
-  )
+  first := declare_all(works: given.works, writtens, seen: given.opening, core, expressions: false)
   mut unread: []Problem = []
   mut first_world := read_works(base, works: first, problems: mut unread)
   first_keys := first_world.types.keys()
@@ -499,23 +460,12 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
     core = find_builtin_keys(first_world)
   }
   record_capability_types(mut first_world, capability: core.capability)
-  mut second := declare_all(
-    works: first,
-    writtens,
-    seen: first_world,
-    core,
-    expressions: true,
-  )
+  mut second := declare_all(works: first, writtens, seen: first_world, core, expressions: true)
   if defines_type_function(world: first_world, package: package_name) {
     mut unread_early: []Problem = []
     early_world := read_works(base, works: second, problems: mut unread_early)
     mut early: []PackageModule = []
-    for finished_early in finish_all(
-      works: second,
-      writtens,
-      seen: early_world,
-      core,
-    ) {
+    for finished_early in finish_all(works: second, writtens, seen: early_world, core) {
       mut early.push(
         PackageModule {
           path: finished_early.path,
@@ -525,26 +475,14 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
       )
     }
     first_world.index = Some(
-      build_index(
-        dependencies + [Package { name: package_name, modules: early }],
-      ),
+      build_index(dependencies + [Package { name: package_name, modules: early }]),
     )
-    second = declare_all(
-      works: first,
-      writtens,
-      seen: first_world,
-      core,
-      expressions: true,
-    )
+    second = declare_all(works: first, writtens, seen: first_world, core, expressions: true)
   } else if applies_type_functions(world: first_world) {
     first_world.index = Some(build_index(dependencies))
   }
   mut unread_second: []Problem = []
-  mut second_world := read_works(
-    base,
-    works: second,
-    problems: mut unread_second,
-  )
+  mut second_world := read_works(base, works: second, problems: mut unread_second)
   if is_core {
     core = find_builtin_keys(second_world)
     for missing in core.missing {
@@ -561,20 +499,8 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
   second_world.index = first_world.index
   mut varied_world := second_world
   with_variance := with_variances(world: mut varied_world, core, works: second)
-  finished := finish_all(
-    works: with_variance,
-    writtens,
-    seen: varied_world,
-    core,
-  )
-  Passed {
-    finished,
-    world: varied_world,
-    core,
-    unread,
-    unread_second,
-    problems: found_problems,
-  }
+  finished := finish_all(works: with_variance, writtens, seen: varied_world, core)
+  Passed { finished, world: varied_world, core, unread, unread_second, problems: found_problems }
 }
 
 /// Each module's interfaces declared against `seen`, their expressions
@@ -587,46 +513,32 @@ fn declare_all(
   core: CoreKeys,
   expressions: Bool,
 ) -> []Work {
-  spread(
-    context: Against { writtens, seen, core, expressions },
-    items: works,
-    work: declared_apart,
-  )
+  spread(context: Against { writtens, seen, core, expressions }, items: works, work: declared_apart)
 }
 
 /// Each module's bodies elaborated against `seen`: the modules apart,
 /// spread over the carriers, in their order, each with its written tree from
 /// `writtens`.
-fn finish_all(
-  works: []Work,
-  writtens: []WrittenModule,
-  seen: World,
-  core: CoreKeys,
-) -> []Work {
+fn finish_all(works: []Work, writtens: []WrittenModule, seen: World, core: CoreKeys) -> []Work {
   spread(
     context: Against { writtens, seen, core, expressions: true },
-    items: works,
-    work: finished_apart,
+    items:   works,
+    work:    finished_apart,
   )
 }
 
 /// What a module elaborated apart reads besides its own work: each module's
 /// written tree by position, the world, core's keys, and whether interfaces'
 /// expressions are elaborated.
-type Against = {
-  writtens: []WrittenModule,
-  seen: World,
-  core: CoreKeys,
-  expressions: Bool,
-}
+type Against = { writtens: []WrittenModule, seen: World, core: CoreKeys, expressions: Bool }
 
 /// `declare_module` as a task of `declare_all` runs it.
 fn declared_apart(against: Against, at: usize, work: Work) -> Work {
   carried(
     declare_module(
-      work: Work { ...work, written: written_at(against, at) },
-      seen: against.seen,
-      core: against.core,
+      work:        Work { ...work, written: written_at(against, at) },
+      seen:        against.seen,
+      core:        against.core,
       expressions: against.expressions,
     ),
   )
@@ -645,10 +557,7 @@ fn finished_apart(against: Against, at: usize, work: Work) -> Work {
   carried(
     Work {
       ...finished,
-      referenced: referenced_modules(
-        finished.module,
-        table: against.seen.table,
-      ),
+      referenced: referenced_modules(finished.module, table: against.seen.table),
       builders: builders_of(world: against.seen, work: finished),
     },
   )
@@ -715,8 +624,7 @@ fn rejoined(carried: []Work, writtens: []WrittenModule) -> []Work
 /// Whether the package defines a type function (SPEC.md 6.7): its uses are applied once its definition, and the functions it calls, are elaborated.
 fn defines_type_function(world: World, package: String) -> Bool {
   world.types.values().any(
-    info -> module_of(world, key: info.key).package == package
-      && info.shape is FunctionShape { .. },
+    info -> module_of(world, key: info.key).package == package && info.shape is FunctionShape { .. },
   )
 }
 
@@ -749,7 +657,7 @@ fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
       for definition in module.module.definitions {
         below := numbered_path(
           package: module.path.package,
-          path: module.path.path + [definition.name],
+          path:    module.path.path + [definition.name],
         )
         if module_or_prefix(known, path: below) {
           mut problems.push(
@@ -768,12 +676,7 @@ fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
 
 /// A dependency of one folder on another: the module whose import or
 /// reference makes it, and where that is written.
-type FolderEdge = {
-  from: []String,
-  to: []String,
-  module: ModulePath,
-  position: usize,
-}
+type FolderEdge = { from: []String, to: []String, module: ModulePath, position: usize }
 
 /// The folder of a module or prefix of the package: a module's file's folder,
 /// or the prefix itself.
@@ -789,11 +692,7 @@ fn folder_of(written: WrittenPackage, path: ModulePath) -> []String {
 /// The folders on a cycle (SPEC.md 5.1): folders form no cycles. Each cycle
 /// is refused once, at an import or reference that closes it, naming the
 /// folders on it.
-fn folder_cycles(
-  written: WrittenPackage,
-  known: []ModulePath,
-  works: []Work,
-) -> []Problem {
+fn folder_cycles(written: WrittenPackage, known: []ModulePath, works: []Work) -> []Problem {
   mut edges: []FolderEdge = []
   for work in works {
     from := folder_of(written, path: work.path)
@@ -803,10 +702,7 @@ fn folder_cycles(
         Some(target) => {
           mut targets.push((target, written_.position))
           for item in written_.names or [] {
-            below := numbered_path(
-              package: target.package,
-              path: target.path + [item.name],
-            )
+            below := numbered_path(package: target.package, path: target.path + [item.name])
             if module_or_prefix(known, path: below) {
               mut targets.push((below, item.position))
             }
@@ -822,8 +718,7 @@ fn folder_cycles(
       mut targets.push((referenced, 0))
     }
     for (target, position) in targets {
-      if target.package == written.name
-        && written.modules.any(module -> module.path == target) {
+      if target.package == written.name && written.modules.any(module -> module.path == target) {
         to := folder_of(written, path: target)
         if to != from {
           mut edges.push(FolderEdge { from, to, module: work.path, position })
@@ -860,9 +755,7 @@ fn folder_cycles(
           mut reported.push(sorted_members)
           mut shown: []String = []
           for folder in cycle {
-            mut shown.push(
-              f"`{folder_name(folder)}` ({module_in(written, folder)})",
-            )
+            mut shown.push(f"`{folder_name(folder)}` ({module_in(written, folder)})")
           }
           mut problems.push(
             Problem {
@@ -900,10 +793,7 @@ fn folder_name(_folder: []String) -> String {
 }
 
 /// The folders from `start` to `goal` along the edges (`onward` gives the folders each folder has an edge to, in the edges' order), both included, by a shortest way: None when `goal` can't be reached.
-fn folder_path(
-  onward: Dict[[]String, [][]String],
-  start, goal: []String,
-) -> ([][]String)? {
+fn folder_path(onward: Dict[[]String, [][]String], start, goal: []String) -> ([][]String)? {
   mut ways := [[start]]
   mut seen: Set[[]String] = Set {}
   mut seen.insert(start)
@@ -966,7 +856,7 @@ fn visit(
                 known,
                 package,
                 module: candidate,
-                path: path + [module.path],
+                path:   path + [module.path],
                 mut done,
                 mut ordered,
                 mut problems,
@@ -986,22 +876,14 @@ fn visit(
 
 /// The module an import reads from: its whole path, or its path without the
 /// last part when that part is a name of the module.
-fn import_module(
-  known: []ModulePath,
-  package: String,
-  written: WrittenImport,
-) -> ModulePath? {
+fn import_module(known: []ModulePath, package: String, written: WrittenImport) -> ModulePath? {
   match module_for(known, package, parts: written.path) {
     Some(found) => found,
     None => {
       if written.names is Some(_) || written.path.len() < 2 {
         return None
       }
-      module_for(
-        known,
-        package,
-        parts: written.path.take(written.path.len().to_int() - 1),
-      )
+      module_for(known, package, parts: written.path.take(written.path.len().to_int() - 1))
     },
   }
 }
@@ -1010,11 +892,7 @@ fn import_module(
 /// alone or after the package's name, or a dependency's; or a folder without
 /// its own module, which is only a prefix of the modules under it (SPEC.md
 /// 5.1).
-fn module_for(
-  known: []ModulePath,
-  package: String,
-  parts: []String,
-) -> ModulePath? {
+fn module_for(known: []ModulePath, package: String, parts: []String) -> ModulePath? {
   own := numbered_path(package, path: parts)
   if parts.len() > 0 && module_or_prefix(known, path: own) {
     return own
@@ -1022,8 +900,7 @@ fn module_for(
   match parts.get(0) {
     Some(first) => {
       other := numbered_path(package: first, path: parts.drop(1))
-      if known.contains(other)
-        || parts.len() > 1 && module_or_prefix(known, path: other) {
+      if known.contains(other) || parts.len() > 1 && module_or_prefix(known, path: other) {
         other
       } else {
         None
@@ -1161,7 +1038,7 @@ fn open_module(
         )
       } else {
         mut own.insert(
-          key: definition.name,
+          key:   definition.name,
           value: Entry { key: id, public: definition.public, kind },
         )
         mut names.insert(key: id, value: definition.name)
@@ -1206,9 +1083,7 @@ fn open_module(
           },
           None => if !whole_path {
             match written.path.last() {
-              Some(last) => mut wanted.push(
-                (last, written.alias, written.position),
-              ),
+              Some(last) => mut wanted.push((last, written.alias, written.position)),
               None => (),
             }
           },
@@ -1224,21 +1099,13 @@ fn open_module(
               },
             )
           }
-          mut aliases.insert(
-            key: name,
-            value: ModuleAlias { module, source: place },
-          )
+          mut aliases.insert(key: name, value: ModuleAlias { module, source: place })
           mut imports.push(WholeModule { module, alias: written.alias })
         } else {
           mut stored: []ImportedName = []
           for (name, alias, position) in wanted {
-            below := numbered_path(
-              package: module.package,
-              path: module.path + [name],
-            )
-            found_name: Entry? = (world.module_names.get(module) or {
-              Dict {}
-            }).get(name)
+            below := numbered_path(package: module.package, path: module.path + [name])
+            found_name: Entry? = (world.module_names.get(module) or { Dict {} }).get(name)
             if found_name is None
               && written.names is Some(_)
               && module_or_prefix(known, path: below) {
@@ -1253,17 +1120,10 @@ fn open_module(
                 )
               } else if aliases.contains(given) || imported.contains(given) {
                 mut problems.push(
-                  Problem {
-                    module: path,
-                    position,
-                    message: f"two imports bring in `{given}`",
-                  },
+                  Problem { module: path, position, message: f"two imports bring in `{given}`" },
                 )
               } else {
-                mut aliases.insert(
-                  key: given,
-                  value: ModuleAlias { module: below, source: place },
-                )
+                mut aliases.insert(key: given, value: ModuleAlias { module: below, source: place })
                 mut stored.push(ImportedModule { name, alias })
               }
               continue
@@ -1289,17 +1149,10 @@ fn open_module(
                   )
                 } else if imported.contains(given) {
                   mut problems.push(
-                    Problem {
-                      module: path,
-                      position,
-                      message: f"two imports bring in `{given}`",
-                    },
+                    Problem { module: path, position, message: f"two imports bring in `{given}`" },
                   )
                 } else {
-                  mut imported.insert(
-                    key: given,
-                    value: ImportedEntry { entry, source: place },
-                  )
+                  mut imported.insert(key: given, value: ImportedEntry { entry, source: place })
                   mut stored.push(ImportedDefinition { key: entry.key, alias })
                 }
               },
@@ -1340,8 +1193,7 @@ fn open_module(
               } else {
                 id := Id { module_id, id: wrap_u32(next_id) }
                 next_id += 1
-                if !is_upper_camel(name)
-                  && !(package == "core" && is_snake_case(name)) {
+                if !is_upper_camel(name) && !(package == "core" && is_snake_case(name)) {
                   mut problems.push(
                     Problem {
                       module: path,
@@ -1351,16 +1203,12 @@ fn open_module(
                   )
                 }
                 mut own.insert(
-                  key: name,
-                  value: Entry {
-                    key: id,
-                    public: definition.public,
-                    kind: MemberEntry,
-                  },
+                  key:   name,
+                  value: Entry { key: id, public: definition.public, kind: MemberEntry },
                 )
                 mut names.insert(key: id, value: name)
                 mut member_owner.insert(
-                  key: id,
+                  key:   id,
                   value: definition_ids.get(ordinal) or Id { module_id, id: 1 },
                 )
               },
@@ -1392,7 +1240,7 @@ fn open_module(
   }
   mut state := new_state(
     world_: empty_world(),
-    core: find_builtin_keys(empty_world()),
+    core:   find_builtin_keys(empty_world()),
     module_scope,
     module_id,
   )
@@ -1447,12 +1295,7 @@ fn pages_module() -> ModulePath {
 /// Elaborates every interface of a module against the world. With
 /// `expressions` false, only the types are read and the problems found are
 /// dropped: the second reading finds them again.
-fn declare_module(
-  work: Work,
-  seen: World,
-  core: CoreKeys,
-  expressions: Bool,
-) -> Work {
+fn declare_module(work: Work, seen: World, core: CoreKeys, expressions: Bool) -> Work {
   mut state := work.state
   state.world = seen
   state.core = core
@@ -1485,10 +1328,7 @@ fn declare_module(
     found := interface(
       mut state,
       written: definition,
-      id: work.definition_ids.get(ordinal) or Id {
-        module_id: work.module_id,
-        id: 1,
-      },
+      id:      work.definition_ids.get(ordinal) or Id { module_id: work.module_id, id: 1 },
     )
     match found {
       Some(known) => mut definitions.push(known.definition),
@@ -1518,10 +1358,7 @@ fn declare_module(
 /// Core's names as a module sees them bare: every `pub` name of core's
 /// modules but `runtime` and the module itself (SPEC.md 5.3), and each of
 /// those modules under its own name.
-fn prelude_of(
-  world: World,
-  path: ModulePath,
-) -> (Dict[String, Entry], Dict[String, ModuleAlias]) {
+fn prelude_of(world: World, path: ModulePath) -> (Dict[String, Entry], Dict[String, ModuleAlias]) {
   mut names: Dict[String, Entry] = Dict {}
   mut aliases: Dict[String, ModuleAlias] = Dict {}
   for module in world.modules {
@@ -1529,18 +1366,13 @@ fn prelude_of(
       && module != path
       && module.path != ["runtime"]
       && module.path != ["pages"] {
-      for (name, entry) in (world.module_names.get(module) or {
-        Dict {}
-      }).items() {
+      for (name, entry) in (world.module_names.get(module) or { Dict {} }).items() {
         if entry.public {
           mut names.insert(key: name, value: entry)
         }
       }
       match module.path.last() {
-        Some(last) => mut aliases.insert(
-          key: last,
-          value: ModuleAlias { module, source: None },
-        ),
+        Some(last) => mut aliases.insert(key: last, value: ModuleAlias { module, source: None }),
         None => (),
       }
     }
@@ -1555,18 +1387,8 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
     read_names(mut world, path: work.path, module: work.module)
   }
   for work in works {
-    for message in read_module(
-      mut world,
-      path: work.path,
-      module: work.module,
-    ) {
-      mut problems.push(
-        Problem {
-          module: work.path,
-          position: 0,
-          message: f"internal: {message}",
-        },
-      )
+    for message in read_module(mut world, path: work.path, module: work.module) {
+      mut problems.push(Problem { module: work.path, position: 0, message: f"internal: {message}" })
     }
   }
   for work in works {
@@ -1691,11 +1513,7 @@ fn with_variances(mut world: World, core: CoreKeys, works: []Work) -> []Work {
           Some(
             Declared {
               ...known,
-              definition: varied(
-                world,
-                path: work.path,
-                definition: known.definition,
-              ),
+              definition: varied(world, path: work.path, definition: known.definition),
             },
           ),
         ),
@@ -1706,13 +1524,7 @@ fn with_variances(mut world: World, core: CoreKeys, works: []Work) -> []Work {
     for definition in work.module.definitions {
       mut definitions.push(varied(world, path: work.path, definition))
     }
-    mut next.push(
-      Work {
-        ...work,
-        type_: declared,
-        module: Module { ...work.module, definitions },
-      },
-    )
+    mut next.push(Work { ...work, type_: declared, module: Module { ...work.module, definitions } })
   }
   next
 }
@@ -1771,13 +1583,7 @@ fn held_types(world: World, info: TypeInfo) -> []Type {
 /// Marks how a type's parameters are used inside `declared`, met at a
 /// position: 1 for covariant, 2 for contravariant, 3 for both (SPEC.md 6.3).
 /// `uses` holds what is known so far of each type of the package.
-fn mark_uses(
-  world: World,
-  uses: Dict[Id, []Int],
-  declared: Type,
-  position: Int,
-  mut marks: []Int,
-) {
+fn mark_uses(world: World, uses: Dict[Id, []Int], declared: Type, position: Int, mut marks: []Int) {
   match declared {
     TypeValue { .. } => (),
     TypeAnyValue => (),
@@ -1812,13 +1618,7 @@ fn mark_uses(
           mark_uses(world, uses, declared: argument, position, mut marks)
         }
         if inner == 2 {
-          mark_uses(
-            world,
-            uses,
-            declared: argument,
-            position: flipped(position),
-            mut marks,
-          )
+          mark_uses(world, uses, declared: argument, position: flipped(position), mut marks)
         }
         if inner == 3 {
           mark_uses(world, uses, declared: argument, position: 3, mut marks)
@@ -1857,13 +1657,7 @@ fn mark_uses(
       }
       mark_uses(world, uses, declared: result, position, mut marks)
     },
-    TypeRefined { base, .. } => mark_uses(
-      world,
-      uses,
-      declared: base,
-      position,
-      mut marks,
-    ),
+    TypeRefined { base, .. } => mark_uses(world, uses, declared: base, position, mut marks),
     TypeVariable { .. } => (),
   }
 }
@@ -1879,11 +1673,7 @@ fn flipped(_position: Int) -> Int {
 }
 
 /// A type definition with the variance found for each of its type parameters.
-fn varied(
-  world: World,
-  path: ModulePath,
-  definition: Definition,
-) -> Definition {
+fn varied(world: World, path: ModulePath, definition: Definition) -> Definition {
   match definition.form {
     TypeDefinition { distinct_: is_distinct, type_parameters, value } => match world.types.get(
       definition.id,
@@ -1903,11 +1693,7 @@ fn varied(
         Definition {
           id: definition.id,
           public: definition.public,
-          form: TypeDefinition {
-            distinct_: is_distinct,
-            type_parameters: changed,
-            value,
-          },
+          form: TypeDefinition { distinct_: is_distinct, type_parameters: changed, value },
         }
       },
       None => definition,
@@ -1925,18 +1711,14 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
   mut definitions: []Definition = []
   mut ordinal: usize = 0
   for written in work.written.definitions {
-    id := work.definition_ids.get(ordinal) or Id {
-      module_id: work.module_id,
-      id: 1,
-    }
+    id := work.definition_ids.get(ordinal) or Id { module_id: work.module_id, id: 1 }
     finished := match work.type_.get(ordinal) {
       Some(Some(declared)) => Some(bodies(mut state, declared)),
       _ => whole(mut state, written, id),
     }
     match finished {
       Some(definition) => {
-        if node_count(definition) != state.next_node
-          && state.problems.len() == 0 {
+        if node_count(definition) != state.next_node && state.problems.len() == 0 {
           value := Problem {
             module: work.path,
             position: written.position,
@@ -2058,9 +1840,11 @@ fn package_problems(
   }
   for work in works {
     for name in (world.module_names.get(work.path) or { Dict {} }).keys() {
-      entry := (world.module_names.get(work.path) or { Dict {} }).get(
-        name,
-      ) or Entry { key: no_key(), public: false, kind: TestEntry }
+      entry := (world.module_names.get(work.path) or { Dict {} }).get(name) or Entry {
+        key: no_key(),
+        public: false,
+        kind: TestEntry,
+      }
       if entry.public {
         mut shown: []Type = []
         match world.functions.get(entry.key) {
@@ -2144,24 +1928,19 @@ fn package_problems(
     }
   }
   for implementation in world.impls {
-    if implementation.contract_ is None
-      && works_hold(works, path: implementation.module) {
+    if implementation.contract_ is None && works_hold(works, path: implementation.module) {
       for method in implementation.methods {
         match world.functions.get(method.key) {
           Some(info) => if info.public {
             for hidden in private_types(
               world,
-              path: implementation.module,
+              path:  implementation.module,
               shown: signature_types(info),
             ) {
               mut problems.push(
                 Problem {
                   module: implementation.module,
-                  position: position_of(
-                    works,
-                    path: implementation.module,
-                    id: implementation.key,
-                  ),
+                  position: position_of(works, path: implementation.module, id: implementation.key),
                   message: f"`{hidden}` is used by pub `{method.name}`; make `{hidden}` pub",
                 },
               )
@@ -2185,9 +1964,7 @@ fn package_problems(
               declared: TypeNamed { key, arguments: [] },
             ) or [] {
               match member {
-                TypeNamed { key: member_key, .. } => if !member_keys.contains(
-                  member_key,
-                ) {
+                TypeNamed { key: member_key, .. } => if !member_keys.contains(member_key) {
                   mut member_keys.push(member_key)
                 },
                 _ => (),
@@ -2195,17 +1972,11 @@ fn package_problems(
             }
             for (other, other_keys) in sums {
               if other_keys.len() == member_keys.len()
-                && member_keys.all(
-                  member_key -> other_keys.contains(member_key),
-                ) {
+                && member_keys.all(member_key -> other_keys.contains(member_key)) {
                 mut problems.push(
                   Problem {
                     module: work.path,
-                    position: position_of(
-                      works,
-                      path: work.path,
-                      id: definition.id,
-                    ),
+                    position: position_of(works, path: work.path, id: definition.id),
                     message: f"`{info.name}` has the same members as `{world.names.get(other) or "?"}`: two sums of one package are never the same set",
                   },
                 )
@@ -2287,8 +2058,7 @@ fn reaches(
     if next == to {
       return true
     }
-    if !seen.contains(next)
-      && reaches(references, from: next, to, seen: seen + [next]) {
+    if !seen.contains(next) && reaches(references, from: next, to, seen: seen + [next]) {
       return true
     }
   }
@@ -2296,11 +2066,7 @@ fn reaches(
 }
 
 /// A type's own method and a contract's method of one name (SPEC.md 6.7): an error where the second of the two impls is declared.
-fn method_name_clashes(
-  world: World,
-  core: CoreKeys,
-  works: []Work,
-) -> []Problem {
+fn method_name_clashes(world: World, core: CoreKeys, works: []Work) -> []Problem {
   mut problems: []Problem = []
   mut by_head: Dict[Id, []usize] = Dict {}
   mut headless: []usize = []
@@ -2340,27 +2106,18 @@ fn method_name_clashes(
             if works_hold(works, path: later.module) {
               match right.contract_ {
                 Some(contract_key) => {
-                  given: []MethodName = match world.contracts.get(
-                    contract_key,
-                  ) {
+                  given: []MethodName = match world.contracts.get(contract_key) {
                     Some(info) => info.methods,
                     None => right.methods,
                   }
                   for own in left.methods {
                     if given.any(method -> method.name == own.name)
                       && targets_unify(world, core, left, right) {
-                      contract_name := implemented_name(
-                        world,
-                        implementation: right,
-                      )
+                      contract_name := implemented_name(world, implementation: right)
                       mut problems.push(
                         Problem {
                           module: later.module,
-                          position: position_of(
-                            works,
-                            path: later.module,
-                            id: later.key,
-                          ),
+                          position: position_of(works, path: later.module, id: later.key),
                           message: f"`{own.name}` is both a method of the type's own and a method of `{contract_name}`: rename the type's own",
                         },
                       )
@@ -2381,10 +2138,7 @@ fn method_name_clashes(
 }
 
 /// The type arguments an impl stands for, expanded before coherence is checked (SPEC.md 6.7): a type parameter bound by a sum takes each of its members, every combination of them, and any other a fresh variable.
-fn member_instances(
-  mut solver: types.Solver,
-  implementation: ImplInfo,
-) -> [][]Type {
+fn member_instances(mut solver: types.Solver, implementation: ImplInfo) -> [][]Type {
   mut instances: [][]Type = [[]]
   mut index: usize = 0
   while index < implementation.generics {
@@ -2425,15 +2179,7 @@ fn instances_meet(
   left_arguments, right_arguments: []Type,
 ) -> Bool {
   at := types.mark(mut solver)
-  meeting := heads_meet(
-    mut solver,
-    world,
-    core,
-    left,
-    right,
-    left_arguments,
-    right_arguments,
-  )
+  meeting := heads_meet(mut solver, world, core, left, right, left_arguments, right_arguments)
   types.undo(mut solver, to: at)
   meeting
 }
@@ -2453,7 +2199,7 @@ fn heads_meet(
     mut solver,
     world,
     core,
-    left: substitute(declared: left.target, arguments: left_arguments),
+    left:  substitute(declared: left.target, arguments: left_arguments),
     right: substitute(declared: right.target, arguments: right_arguments),
   ) {
     return false
@@ -2465,22 +2211,14 @@ fn heads_meet(
       mut solver,
       world,
       core,
-      left: substitute(declared: argument, arguments: left_arguments),
+      left:  substitute(declared: argument, arguments: left_arguments),
       right: substitute(declared: other, arguments: right_arguments),
     ) {
       return false
     }
     place += 1
   }
-  conditions_meet(
-    solver,
-    world,
-    core,
-    left,
-    right,
-    left_arguments,
-    right_arguments,
-  )
+  conditions_meet(solver, world, core, left, right, left_arguments, right_arguments)
 }
 
 /// Whether the `where`s of two impls whose heads unify can hold together (SPEC.md 6.7): tried for every value from 0 to 255 of each value parameter still free; with more than two free, taken to hold together.
@@ -2491,18 +2229,12 @@ fn conditions_meet(
   left, right: ImplInfo,
   left_arguments, right_arguments: []Type,
 ) -> Bool {
-  if !types.instance_allowed(
-    solver,
-    world,
-    core,
-    bounds: left.bounds,
-    arguments: left_arguments,
-  )
+  if !types.instance_allowed(solver, world, core, bounds: left.bounds, arguments: left_arguments)
     || !types.instance_allowed(
       solver,
       world,
       core,
-      bounds: right.bounds,
+      bounds:    right.bounds,
       arguments: right_arguments,
     ) {
     return false
@@ -2533,23 +2265,13 @@ fn conditions_meet(
         world,
         core,
         conditions: left_conditions,
-        bindings: chosen_bindings(
-          solver,
-          arguments: left_arguments,
-          free,
-          chosen,
-        ),
+        bindings:   chosen_bindings(solver, arguments: left_arguments, free, chosen),
       )
         && all_hold(
           world,
           core,
           conditions: right_conditions,
-          bindings: chosen_bindings(
-            solver,
-            arguments: right_arguments,
-            free,
-            chosen,
-          ),
+          bindings:   chosen_bindings(solver, arguments: right_arguments, free, chosen),
         ) {
         return true
       }
@@ -2601,9 +2323,7 @@ fn chosen_bindings(
         mut slot: usize = 0
         for candidate in free {
           if candidate == index {
-            mut values.push(
-              ArgumentValue { place, value: chosen.get(slot) or 0 },
-            )
+            mut values.push(ArgumentValue { place, value: chosen.get(slot) or 0 })
           }
           slot += 1
         }
@@ -2629,19 +2349,11 @@ fn all_hold(
     mut values: []ValueBinding = []
     for given in bindings {
       match where_.binders.get(given.place) {
-        Some(binder) => mut values.push(
-          ValueBinding { binder, value: given.value },
-        ),
+        Some(binder) => mut values.push(ValueBinding { binder, value: given.value }),
         None => (),
       }
     }
-    if computed(
-      world,
-      core,
-      expression: where_.condition,
-      it_value: 0,
-      bindings: values,
-    )
+    if computed(world, core, expression: where_.condition, it_value: 0, bindings: values)
       == Some(0) {
       return false
     }
@@ -2661,7 +2373,7 @@ fn targets_unify(world: World, core: CoreKeys, left, right: ImplInfo) -> Bool {
         mut solver,
         world,
         core,
-        left: substitute(declared: left.target, arguments: left_arguments),
+        left:  substitute(declared: left.target, arguments: left_arguments),
         right: substitute(declared: right.target, arguments: right_arguments),
       )
       types.undo(mut solver, to: at)
@@ -2854,11 +2566,7 @@ law finish_all_is_per_module(
   holds finish_all(works, writtens, seen, core).get(at)
     == match works.get(at) {
       Some(work) => Some(
-        finished_apart(
-          against: Against { writtens, seen, core, expressions: true },
-          at,
-          work,
-        ),
+        finished_apart(against: Against { writtens, seen, core, expressions: true }, at, work),
       ),
       None => None,
     }
@@ -2876,11 +2584,7 @@ law declare_all_is_per_module(
   holds declare_all(works, writtens, seen, core, expressions).get(at)
     == match works.get(at) {
       Some(work) => Some(
-        declared_apart(
-          against: Against { writtens, seen, core, expressions },
-          at,
-          work,
-        ),
+        declared_apart(against: Against { writtens, seen, core, expressions }, at, work),
       ),
       None => None,
     }

@@ -5,13 +5,7 @@ use std.process.Process
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{bytes_hash, text_hash}
 use backend.llvm.in_process.{prepare_in_process, CodeGeneration, llvm_version}
-use backend.llvm.builder.{
-  BuildPlan,
-  module_plan,
-  module_object,
-  part_key,
-  part_optimized,
-}
+use backend.llvm.builder.{BuildPlan, module_plan, module_object, part_key, part_optimized}
 use std.process.program_identity
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), inlining of functions under a size limit, then the inlined bodies cleaned (SROA, early CSE, `instcombine`, `simplifycfg`). Everything else LLVM could do is left to suggestions.
@@ -23,22 +17,14 @@ fn always_on_passes() -> String {
 pub fn toolchain(cap process: Process) -> String {
   llvm := "LLVM version " + llvm_version()
   release_clang := first_line_holding(
-    output: answer(
-      program: llvm_clang(cap process),
-      arguments: ["--version"],
-      cap process,
-    ),
-    word: "version",
+    output: answer(program: llvm_clang(cap process), arguments: ["--version"], cap process),
+    word:   "version",
   )
   system_clang := first_line_holding(
     output: answer(program: "clang", arguments: ["--version"], cap process),
-    word: "version",
+    word:   "version",
   )
-  sdk := answer(
-    program: "xcrun",
-    arguments: ["--show-sdk-version"],
-    cap process,
-  ).trimmed()
+  sdk := answer(program: "xcrun", arguments: ["--show-sdk-version"], cap process).trimmed()
   f"{llvm}; {release_clang}; {system_clang}; SDK {sdk}"
 }
 
@@ -48,11 +34,7 @@ fn llvm_clang(cap process: Process) -> String {
 }
 
 /// What a program prints on standard output, or "?" when it fails.
-fn answer(
-  program: String,
-  arguments: []String,
-  cap process: Process,
-) -> String {
+fn answer(program: String, arguments: []String, cap process: Process) -> String {
   match process.run(program, arguments, input: "") {
     Ok(finished) => if finished.code == 0 {
       finished.output
@@ -120,12 +102,12 @@ pub fn link(
   })
   if release {
     problem := module_object(
-      part: module_plan(plan, position: 0),
+      part:         module_plan(plan, position: 0),
       bitcode_path: runtime,
-      object_path: output + ".whole.o",
-      passes: whole_program_passes(),
-      generation: CodeGeneration { level: 1, fast_selection: true },
-      dump_path: if emits_llvm {
+      object_path:  output + ".whole.o",
+      passes:       whole_program_passes(),
+      generation:   CodeGeneration { level: 1, fast_selection: true },
+      dump_path:    if emits_llvm {
         output + ".ll"
       } else {
         ""
@@ -172,7 +154,7 @@ pub fn link(
             },
             fast_selection: !optimized,
           },
-          dump_path: if emits_llvm {
+          dump_path:  if emits_llvm {
             path
           } else {
             ""
@@ -197,12 +179,7 @@ pub fn link(
     Err(_) => (),
   }
   linked := linking + "/" + linked_name()
-  linker := linker_command(
-    objects: objects + ["-o", linked],
-    libraries,
-    release,
-    cap process,
-  )
+  linker := linker_command(objects: objects + ["-o", linked], libraries, release, cap process)
   program := linker.first() or ""
   match process.run(program, arguments: linker.drop(1), input: "") {
     Ok(finished) => if finished.code != 0 {
@@ -231,14 +208,7 @@ fn part_object(
 ) -> String {
   part := module_plan(plan, position)
   if cache == "" || dump_path != "" {
-    return module_object(
-      part,
-      bitcode_path: "",
-      object_path,
-      passes,
-      generation,
-      dump_path,
-    )
+    return module_object(part, bitcode_path: "", object_path, passes, generation, dump_path)
   }
   key := part_key(
     part,
@@ -252,14 +222,7 @@ fn part_object(
     },
     Err(_) => {},
   }
-  problem := module_object(
-    part,
-    bitcode_path: "",
-    object_path,
-    passes,
-    generation,
-    dump_path,
-  )
+  problem := module_object(part, bitcode_path: "", object_path, passes, generation, dump_path)
   if problem != "" {
     return problem
   }
@@ -275,11 +238,7 @@ fn part_object(
 }
 
 /// The command that links `objects` (its output named among them) with `libraries` into an executable: LLVM's `ld64.lld` at `$STRATA_LD` against the stubs of the system root `$STRATA_SYSROOT` (a release's own, so no SDK is needed), else `clang`.
-fn linker_command(
-  objects, libraries: []String,
-  release: Bool,
-  cap process: Process,
-) -> []String {
+fn linker_command(objects, libraries: []String, release: Bool, cap process: Process) -> []String {
   dead_strip := if release {
     ["-dead_strip"]
   } else {
@@ -347,19 +306,14 @@ fn beside(program, name: String) -> String {
 }
 
 /// The archive of clang's own run-time functions that defines `___emutls_get_address`: `$STRATA_CLANG_RUNTIME`, else `libclang_rt.osx.a` of the clang beside LLVM's `opt` (`$STRATA_OPT`, else Homebrew's), in its one versioned resource folder.
-pub fn clang_runtime_archive(
-  cap disk: Files,
-  cap process: Process,
-) -> String ! String {
+pub fn clang_runtime_archive(cap disk: Files, cap process: Process) -> String ! String {
   match process.variable("STRATA_CLANG_RUNTIME") {
     Some(given) => return Ok(given),
     None => (),
   }
   opt := process.variable("STRATA_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
   folder := beside(program: opt, name: "../lib/clang")
-  versions := disk.list(folder) except problem {
-    return Err(folder + ": " + problem.message)
-  }
+  versions := disk.list(folder) except problem { return Err(folder + ": " + problem.message) }
   for version in versions.sorted() {
     path := f"{folder}/{version}/lib/darwin/libclang_rt.osx.a"
     if disk.exists(path) {
@@ -380,9 +334,7 @@ pub fn program_path(_output: String) -> String {
 
 /// The bytes the runtime is compiled from: the file `runtime_path`, then every other `.c` and `.h` file of its folder (those it includes), in the order of their names.
 pub fn runtime_sources(runtime_path: String, cap disk: Files) -> []u8 ! String {
-  mut source := disk.read_bytes(runtime_path) except problem {
-    return "clang: " + problem.message
-  }
+  mut source := disk.read_bytes(runtime_path) except problem { return "clang: " + problem.message }
   parts := runtime_path.split("/")
   mut folder_parts: []String = []
   for at in 0..parts.len() {
@@ -398,9 +350,7 @@ pub fn runtime_sources(runtime_path: String, cap disk: Files) -> []u8 ! String {
   for name in (disk.list(folder) except []).sorted() {
     path := folder + "/" + name
     if (name.ends_with(".c") || name.ends_with(".h")) && path != runtime_path {
-      source += disk.read_bytes(path) except problem {
-        return "clang: " + problem.message
-      }
+      source += disk.read_bytes(path) except problem { return "clang: " + problem.message }
     }
   }
   source
@@ -438,11 +388,7 @@ pub fn runtime_object(
     mut arguments.push("-femulated-tls")
   }
   if bitcode_with is Some(_) {
-    sdk := match process.run(
-      program: "xcrun",
-      arguments: ["--show-sdk-path"],
-      input: "",
-    ) {
+    sdk := match process.run(program: "xcrun", arguments: ["--show-sdk-path"], input: "") {
       Ok(finished) => finished.output.trimmed(),
       Err(problem) => return Err("xcrun: " + problem.message),
     }
@@ -458,9 +404,7 @@ pub fn runtime_object(
   cached := if folder == "" {
     output + ".runtime" + extension
   } else {
-    key := bytes_hash(
-      source + join(parts: [compiler] + arguments, separator: " ").bytes(),
-    )
+    key := bytes_hash(source + join(parts: [compiler] + arguments, separator: " ").bytes())
     folder + "/" + hexadecimal(key) + extension
   }
   if folder != "" && disk.exists(cached) {
@@ -474,9 +418,9 @@ pub fn runtime_object(
   }
   partial := cached + "." + hexadecimal(text_hash(output).take(8))
   match process.run(
-    program: compiler,
+    program:   compiler,
     arguments: arguments + ["-o", partial, runtime_path],
-    input: "",
+    input:     "",
   ) {
     Ok(finished) => if finished.code != 0 {
       return Err("clang: " + finished.errors)
@@ -508,15 +452,15 @@ pub fn library_object(
     for at in 0..count {
       optimized := plan.allocator_last && at + 1 == count
       mut handles.push(spawn module_object(
-        part: module_plan(plan, position: at),
+        part:         module_plan(plan, position: at),
         bitcode_path: "",
-        object_path: paths.get(at) or "",
-        passes: if optimized {
+        object_path:  paths.get(at) or "",
+        passes:       if optimized {
           "default<O2>"
         } else {
           always_on_passes()
         },
-        generation: CodeGeneration {
+        generation:   CodeGeneration {
           level: if optimized {
             2
           } else {
@@ -533,11 +477,7 @@ pub fn library_object(
       return problem
     }
   }
-  joined := match process.run(
-    program: "ld",
-    arguments: ["-r", "-o", output] + paths,
-    input: "",
-  ) {
+  joined := match process.run(program: "ld", arguments: ["-r", "-o", output] + paths, input: "") {
     Ok(finished) => if finished.code == 0 {
       ""
     } else {

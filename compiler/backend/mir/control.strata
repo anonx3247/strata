@@ -29,9 +29,7 @@ use backend.mir.model.{World, Counts, run, agree}
 /// A program with the control flow of each routine made simpler (`simplified_routine`).
 pub fn simplified_control(program: Program) -> Program {
   mut simplified := program
-  simplified.functions = [simplified_routine(
-    routine,
-  ) for routine in program.functions]
+  simplified.functions = [simplified_routine(routine) for routine in program.functions]
   simplified
 }
 
@@ -42,10 +40,7 @@ pub fn simplified_routine(routine: Routine) -> Routine {
   for block in routine.blocks {
     end := end_past_empty(routine, end: folded_end(block))
     if end != block.end {
-      mut simplified.blocks.put(
-        index,
-        item: BasicBlock { instructions: block.instructions, end },
-      )
+      mut simplified.blocks.put(index, item: BasicBlock { instructions: block.instructions, end })
     }
     index += 1
   }
@@ -85,11 +80,9 @@ fn joined_in_place(mut simplified: Routine, reached: Set[usize]) {
               && next < count
               && !joined.contains(next)
               && (arriving.get(next) or 0) == 1
-              && simplified.uncounted.contains(index)
-                == simplified.uncounted.contains(next) {
+              && simplified.uncounted.contains(index) == simplified.uncounted.contains(next) {
               second := simplified.blocks.item(next)
-              if !holds_drop(block: simplified.blocks.item(index))
-                || only_drops(block: second) {
+              if !holds_drop(block: simplified.blocks.item(index)) || only_drops(block: second) {
                 mut first := simplified.blocks.item(index)
                 mut simplified.blocks.put(
                   index,
@@ -168,23 +161,16 @@ pub fn single_jumps_joined(routine: Routine) -> Routine {
       mut going := true
       while going {
         going = false
-        first := blocks.get(index) or BasicBlock {
-          instructions: [],
-          end: Unreachable,
-        }
+        first := blocks.get(index) or BasicBlock { instructions: [], end: Unreachable }
         match first.end {
           Jump(target) => {
             next := target.value
-            second := blocks.get(next) or BasicBlock {
-              instructions: [],
-              end: Unreachable,
-            }
+            second := blocks.get(next) or BasicBlock { instructions: [], end: Unreachable }
             if next != 0
               && next != index
               && !joined.contains(next)
               && (arriving.get(next) or 0) == 1
-              && routine.uncounted.contains(index)
-                == routine.uncounted.contains(next)
+              && routine.uncounted.contains(index) == routine.uncounted.contains(next)
               && (!holds_drop(block: first) || only_drops(block: second)) {
               blocks[index] = BasicBlock {
                 instructions: first.instructions + second.instructions,
@@ -274,12 +260,11 @@ fn constant_condition(block: BasicBlock, condition: ValueIndex) -> Bool? {
       IntegerConstant(number) => {
         mut constants.insert(key: instruction.defines, value: number)
       },
-      Compare { comparison, left, right } => if instruction.defines
-        == condition {
+      Compare { comparison, left, right } => if instruction.defines == condition {
         match (constants.get(left), constants.get(right)) {
           (Some(first), Some(second)) => return compared_constants(
             comparison,
-            left: first,
+            left:  first,
             right: second,
           ),
           _ => return None,
@@ -414,10 +399,7 @@ fn reached_blocks(routine: Routine) -> Set[usize] {
 }
 
 /// A block's end with the blocks it goes to renumbered.
-fn renumbered_end(
-  renumbered: Dict[usize, usize],
-  end: Terminator,
-) -> Terminator {
+fn renumbered_end(renumbered: Dict[usize, usize], end: Terminator) -> Terminator {
   match end {
     Jump(target) => Jump(BlockIndex(renumbered.get(target.value) or 0)),
     Branch { condition, then, otherwise } => Branch {
@@ -437,7 +419,7 @@ law simplifying_keeps_results(
   steps: Int where it >= 0,
 )
   holds agree(
-    first: run(program: simplified_control(program), world, counts, steps),
+    first:  run(program: simplified_control(program), world, counts, steps),
     second: run(program, world, counts, steps),
   )
   by ?proof_of_simplifying_keeps_results

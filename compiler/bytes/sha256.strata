@@ -6,16 +6,16 @@ use bytes.low_byte
 
 /// Sixteen words: a block of the message, a sixteenth of its schedule, or sixteen round constants.
 type Window = {
-  word_0: u32,
-  word_1: u32,
-  word_2: u32,
-  word_3: u32,
-  word_4: u32,
-  word_5: u32,
-  word_6: u32,
-  word_7: u32,
-  word_8: u32,
-  word_9: u32,
+  word_0:  u32,
+  word_1:  u32,
+  word_2:  u32,
+  word_3:  u32,
+  word_4:  u32,
+  word_5:  u32,
+  word_6:  u32,
+  word_7:  u32,
+  word_8:  u32,
+  word_9:  u32,
   word_10: u32,
   word_11: u32,
   word_12: u32,
@@ -51,11 +51,7 @@ pub fn sha256(_message: []u8) -> []u8 {
   mut offset: usize = 0
   while offset < whole
     invariant offset % 64 == 0 && offset <= whole && whole <= length {
-    state = compressed(
-      state,
-      keys,
-      block: block_words(message: _message, offset),
-    )
+    state = compressed(state, keys, block: block_words(message: _message, offset))
     offset += 64
   }
   tail := padded_tail(message: _message, from: whole)
@@ -66,16 +62,7 @@ pub fn sha256(_message: []u8) -> []u8 {
     offset += 64
   }
   mut digest: []u8 = []
-  for part in [
-    state.a,
-    state.b,
-    state.c,
-    state.d,
-    state.e,
-    state.f,
-    state.g,
-    state.h,
-  ] {
+  for part in [state.a, state.b, state.c, state.d, state.e, state.f, state.g, state.h] {
     value := u64(part)
     mut digest.push(low_byte(value >> 24))
     mut digest.push(low_byte(value >> 16))
@@ -109,10 +96,7 @@ fn window_of(words: []u32, from: usize) -> Window
 }
 
 /// The bytes of `message` from `from` on, then the byte 128, zeros, and the message's length in bits as eight big-endian bytes: one or two whole blocks.
-fn padded_tail(
-  message: []u8,
-  from: usize,
-) -> ([]u8) where it.len() % 64 == 0 && it.len() > 0
+fn padded_tail(message: []u8, from: usize) -> ([]u8) where it.len() % 64 == 0 && it.len() > 0
   requires from <= message.len() && message.len() - from < 64 {
   mut tail := message.slice(from, to: message.len())
   mut tail.push(128)
@@ -237,101 +221,86 @@ fn round_constants() -> ([]u32) where it.len() == 64 {
 /// The next sixteen words of the schedule after `window`.
 fn expanded(window: Window) -> Window {
   word_0 := next_word(
-    early: window.word_1,
-    seventh: window.word_9,
-    late: window.word_14,
+    early:     window.word_1,
+    seventh:   window.word_9,
+    late:      window.word_14,
     sixteenth: window.word_0,
   )
   word_1 := next_word(
-    early: window.word_2,
-    seventh: window.word_10,
-    late: window.word_15,
+    early:     window.word_2,
+    seventh:   window.word_10,
+    late:      window.word_15,
     sixteenth: window.word_1,
   )
   word_2 := next_word(
-    early: window.word_3,
-    seventh: window.word_11,
-    late: word_0,
+    early:     window.word_3,
+    seventh:   window.word_11,
+    late:      word_0,
     sixteenth: window.word_2,
   )
   word_3 := next_word(
-    early: window.word_4,
-    seventh: window.word_12,
-    late: word_1,
+    early:     window.word_4,
+    seventh:   window.word_12,
+    late:      word_1,
     sixteenth: window.word_3,
   )
   word_4 := next_word(
-    early: window.word_5,
-    seventh: window.word_13,
-    late: word_2,
+    early:     window.word_5,
+    seventh:   window.word_13,
+    late:      word_2,
     sixteenth: window.word_4,
   )
   word_5 := next_word(
-    early: window.word_6,
-    seventh: window.word_14,
-    late: word_3,
+    early:     window.word_6,
+    seventh:   window.word_14,
+    late:      word_3,
     sixteenth: window.word_5,
   )
   word_6 := next_word(
-    early: window.word_7,
-    seventh: window.word_15,
-    late: word_4,
+    early:     window.word_7,
+    seventh:   window.word_15,
+    late:      word_4,
     sixteenth: window.word_6,
   )
-  word_7 := next_word(
-    early: window.word_8,
-    seventh: word_0,
-    late: word_5,
-    sixteenth: window.word_7,
-  )
-  word_8 := next_word(
-    early: window.word_9,
-    seventh: word_1,
-    late: word_6,
-    sixteenth: window.word_8,
-  )
+  word_7 := next_word(early: window.word_8, seventh: word_0, late: word_5, sixteenth: window.word_7)
+  word_8 := next_word(early: window.word_9, seventh: word_1, late: word_6, sixteenth: window.word_8)
   word_9 := next_word(
-    early: window.word_10,
-    seventh: word_2,
-    late: word_7,
+    early:     window.word_10,
+    seventh:   word_2,
+    late:      word_7,
     sixteenth: window.word_9,
   )
   word_10 := next_word(
-    early: window.word_11,
-    seventh: word_3,
-    late: word_8,
+    early:     window.word_11,
+    seventh:   word_3,
+    late:      word_8,
     sixteenth: window.word_10,
   )
   word_11 := next_word(
-    early: window.word_12,
-    seventh: word_4,
-    late: word_9,
+    early:     window.word_12,
+    seventh:   word_4,
+    late:      word_9,
     sixteenth: window.word_11,
   )
   word_12 := next_word(
-    early: window.word_13,
-    seventh: word_5,
-    late: word_10,
+    early:     window.word_13,
+    seventh:   word_5,
+    late:      word_10,
     sixteenth: window.word_12,
   )
   word_13 := next_word(
-    early: window.word_14,
-    seventh: word_6,
-    late: word_11,
+    early:     window.word_14,
+    seventh:   word_6,
+    late:      word_11,
     sixteenth: window.word_13,
   )
   word_14 := next_word(
-    early: window.word_15,
-    seventh: word_7,
-    late: word_12,
+    early:     window.word_15,
+    seventh:   word_7,
+    late:      word_12,
     sixteenth: window.word_14,
   )
-  word_15 := next_word(
-    early: word_0,
-    seventh: word_8,
-    late: word_13,
-    sixteenth: window.word_15,
-  )
+  word_15 := next_word(early: word_0, seventh: word_8, late: word_13, sixteenth: window.word_15)
   Window {
     word_0,
     word_1,
@@ -371,9 +340,7 @@ noalloc fn round(state: State, key, word: u32) -> State {
     ^ turned(word: e, right: 11, left: 21)
     ^ turned(word: e, right: 25, left: 7)
   choice := e & state.f ^ (4294967295 ^ e) & state.g
-  first := state.h.wrapping_add(mixed).wrapping_add(choice).wrapping_add(
-    key,
-  ).wrapping_add(word)
+  first := state.h.wrapping_add(mixed).wrapping_add(choice).wrapping_add(key).wrapping_add(word)
   second := (turned(word: a, right: 2, left: 30)
     ^ turned(word: a, right: 13, left: 19)
     ^ turned(word: a, right: 22, left: 10)).wrapping_add(
@@ -414,11 +381,7 @@ noalloc fn sixteen_rounds(state: State, keys, window: Window) -> State {
 }
 
 /// The state after one block, given as its sixteen words: the sum of the state and its 64 rounds.
-fn compressed(
-  state: State,
-  keys: ([]Window) where it.len() == 4,
-  block: Window,
-) -> State {
+fn compressed(state: State, keys: ([]Window) where it.len() == 4, block: Window) -> State {
   mut window := block
   mut working := sixteen_rounds(state, keys: keys.item(0), window)
   window = expanded(window)
@@ -448,8 +411,7 @@ noalloc fn turned(word, right, left: u32) -> u32 {
 pub fn hexadecimal(_bytes: []u8) -> String {
   mut text := ""
   for byte in _bytes {
-    text += hexadecimal_digit(Int(byte / 16))
-      + hexadecimal_digit(Int(byte % 16))
+    text += hexadecimal_digit(Int(byte / 16)) + hexadecimal_digit(Int(byte % 16))
   }
   text
 }
@@ -481,18 +443,13 @@ test the_standard_test_vectors {
   assert hexadecimal(sha256(repeated(text: "abc", count: 1)))
     == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
   assert hexadecimal(
-    sha256(
-      repeated(
-        text: "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
-        count: 1,
-      ),
-    ),
+    sha256(repeated(text: "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", count: 1)),
   )
     == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
   assert hexadecimal(
     sha256(
       repeated(
-        text: "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+        text:  "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
         count: 1,
       ),
     ),

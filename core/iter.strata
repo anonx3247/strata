@@ -126,11 +126,7 @@ impl[T, U] Iterator[(T, U)] for Zipped[T, U] {
 }
 
 /// The values of the iterators a function gives for each value of an iterator, one iterator after another.
-pub type Flattened[T, U] = {
-  source: Iterator[T],
-  change: (T) -> Iterator[U],
-  inner: Iterator[U]?,
-}
+pub type Flattened[T, U] = { source: Iterator[T], change: (T) -> Iterator[U], inner: Iterator[U]? }
 
 impl[T, U] Iterator[U] for Flattened[T, U] {
   fn next(mut self) -> U? {

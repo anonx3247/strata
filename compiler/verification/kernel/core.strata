@@ -61,16 +61,8 @@ pub type KernelError =
   | NotAFunction { pub found: Term }
   | Mismatch { pub term: Term, pub expected: Term, pub found: Term }
   | FalseLiteralFact { pub left: Int, pub right: Int }
-  | NotStrictlyPositive {
-    pub member: usize,
-    pub constructor: usize,
-    pub field: usize,
-  }
-  | FieldTooLarge {
-    pub member: usize,
-    pub constructor: usize,
-    pub field: usize,
-  }
+  | NotStrictlyPositive { pub member: usize, pub constructor: usize, pub field: usize }
+  | FieldTooLarge { pub member: usize, pub constructor: usize, pub field: usize }
   | NotAType { pub statement: Term }
   | OutOfFuel
   | TooManyCases { pub first: usize }
@@ -84,33 +76,25 @@ pub type InductiveDeclaration = { pub constructors: []ConstructorDeclaration }
 /// Inductive types declared together. They share their parameters (each in the context of those before it) and their level; member `t` is `Inductive(first + t)`, `first` being `inductive_count` before the group is added.
 pub type InductiveGroup = {
   pub parameters: []Term,
-  pub level: usize,
-  pub types: []InductiveDeclaration,
+  pub level:      usize,
+  pub types:      []InductiveDeclaration,
 }
 
 /// A constant: its type, its value when defined, the oracle that claimed it when admitted, and the oracle constants its value rests on.
-type ConstantEntry = {
-  statement: Term,
-  value: Term?,
-  oracle: String?,
-  basis: []usize,
-}
+type ConstantEntry = { statement: Term, value: Term?, oracle: String?, basis: []usize }
 
 type ConstructorEntry = { statement: Term, fields: []Term, recursive: []usize? }
 
 type InductiveEntry = {
-  statement: Term,
-  parameters: []Term,
-  first: usize,
-  group_size: usize,
+  statement:    Term,
+  parameters:   []Term,
+  first:        usize,
+  group_size:   usize,
   constructors: []ConstructorEntry,
 }
 
 /// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one.
-pub type Environment = {
-  constants: []ConstantEntry,
-  inductives: []InductiveEntry,
-}
+pub type Environment = { constants: []ConstantEntry, inductives: []InductiveEntry }
 
 /// A statement with a proof the kernel checked, and the names of the oracles the proof rests on. Only `prove` makes one.
 pub type Theorem = { statement: Term, proof: Term, basis: []String }
@@ -134,10 +118,7 @@ pub fn inductive_count(_environment: Environment) -> usize {
 }
 
 /// The type of the constant `id`.
-pub fn constant_statement(
-  environment: Environment,
-  id: usize,
-) -> Term ! KernelError {
+pub fn constant_statement(environment: Environment, id: usize) -> Term ! KernelError {
   if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
@@ -145,10 +126,7 @@ pub fn constant_statement(
 }
 
 /// The value of the constant `id`, when it was defined and not declared.
-pub fn constant_value(
-  environment: Environment,
-  id: usize,
-) -> Term? ! KernelError {
+pub fn constant_value(environment: Environment, id: usize) -> Term? ! KernelError {
   if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
@@ -156,10 +134,7 @@ pub fn constant_value(
 }
 
 /// The oracle that claimed the constant `id`, when it was admitted.
-pub fn constant_oracle(
-  environment: Environment,
-  id: usize,
-) -> String? ! KernelError {
+pub fn constant_oracle(environment: Environment, id: usize) -> String? ! KernelError {
   if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
@@ -178,37 +153,25 @@ pub fn oracle_count(_environment: Environment) -> usize {
 }
 
 /// How many parameters the inductive type `id` takes.
-pub fn parameter_count(
-  environment: Environment,
-  id: usize,
-) -> usize ! KernelError {
+pub fn parameter_count(environment: Environment, id: usize) -> usize ! KernelError {
   entry := inductive_entry(environment, id)!
   entry.parameters.len()
 }
 
 /// The group the inductive type `id` was added in: its first member's id and how many members it has.
-pub fn group_of(
-  environment: Environment,
-  id: usize,
-) -> (usize, usize) ! KernelError {
+pub fn group_of(environment: Environment, id: usize) -> (usize, usize) ! KernelError {
   entry := inductive_entry(environment, id)!
   (entry.first, entry.group_size)
 }
 
 /// How many constructors the inductive type `id` has.
-pub fn constructor_count(
-  environment: Environment,
-  id: usize,
-) -> usize ! KernelError {
+pub fn constructor_count(environment: Environment, id: usize) -> usize ! KernelError {
   entry := inductive_entry(environment, id)!
   entry.constructors.len()
 }
 
 /// How many fields the constructor `index` of the inductive type `id` takes.
-pub fn field_count(
-  environment: Environment,
-  id, index: usize,
-) -> usize ! KernelError {
+pub fn field_count(environment: Environment, id, index: usize) -> usize ! KernelError {
   entry := constructor_entry(environment, id, index)!
   entry.fields.len()
 }
@@ -228,20 +191,14 @@ pub fn proof_of(_theorem: Theorem) -> Term {
   _theorem.proof
 }
 
-fn inductive_entry(
-  environment: Environment,
-  id: usize,
-) -> InductiveEntry ! KernelError {
+fn inductive_entry(environment: Environment, id: usize) -> InductiveEntry ! KernelError {
   if id >= environment.inductives.len() {
     return UnknownInductive { id }
   }
   environment.inductives[id]
 }
 
-fn constructor_entry(
-  environment: Environment,
-  id, index: usize,
-) -> ConstructorEntry ! KernelError {
+fn constructor_entry(environment: Environment, id, index: usize) -> ConstructorEntry ! KernelError {
   entry := inductive_entry(environment, id)!
   if index < 0 || index >= entry.constructors.len() {
     return UnknownConstructor { inductive: id, index }
@@ -301,17 +258,26 @@ fn applied_to_variables(head: Term, count, offset: usize) -> Term
   requires offset.to_int() + count.to_int() <= 18446744073709551616 {
   mut result := head
   for position in 0..count {
-    result = Apply {
-      function: result,
-      argument: Variable(offset + (count - 1 - position)),
-    }
+    result = Apply { function: result, argument: Variable(offset + (count - 1 - position)) }
   }
   result
 }
 
-/// `term` with every variable at or above `cutoff` raised by `amount`.
-pub fn lift(term: Term, amount, cutoff: usize) -> Term
-  ensures amount == 0 ==> it == term {
+/// Whether `term` has a variable at or above `cutoff` that no binder of `term` binds.
+pub fn reaches(term: Term, cutoff: usize) -> Bool {
+  match term {
+    Variable(index) => index >= cutoff,
+    Pi { domain, body } => reaches(term: domain, cutoff) || reaches(term: body, cutoff: cutoff + 1),
+    Lambda { domain, body } => reaches(term: domain, cutoff)
+      || reaches(term: body, cutoff: cutoff + 1),
+    Apply { function, argument } => reaches(term: function, cutoff)
+      || reaches(term: argument, cutoff),
+    _ => false,
+  }
+}
+
+/// `term` with every variable at or above `cutoff` raised by `amount`: the meaning of `lift`.
+pub fn shifted(term: Term, amount, cutoff: usize) -> Term {
   match term {
     Variable(index) => if index >= cutoff {
       Variable(index + amount)
@@ -319,45 +285,140 @@ pub fn lift(term: Term, amount, cutoff: usize) -> Term
       term
     },
     Pi { domain, body } => Pi {
-      domain: lift(term: domain, amount, cutoff),
-      body: lift(term: body, amount, cutoff: cutoff + 1),
+      domain: shifted(term: domain, amount, cutoff),
+      body: shifted(term: body, amount, cutoff: cutoff + 1),
     },
     Lambda { domain, body } => Lambda {
-      domain: lift(term: domain, amount, cutoff),
-      body: lift(term: body, amount, cutoff: cutoff + 1),
+      domain: shifted(term: domain, amount, cutoff),
+      body: shifted(term: body, amount, cutoff: cutoff + 1),
     },
     Apply { function, argument } => Apply {
-      function: lift(term: function, amount, cutoff),
-      argument: lift(term: argument, amount, cutoff),
+      function: shifted(term: function, amount, cutoff),
+      argument: shifted(term: argument, amount, cutoff),
     },
     _ => term,
   }
 }
 
-/// `body` with the variable `depth` replaced by `value` and every variable above it lowered by one. `value` is in the context outside that binder.
-pub fn instantiate(body, value: Term, depth: usize) -> Term {
+/// `shifted(term, amount, cutoff)`, or `None` when that is `term` itself, so that unchanged parts are shared, not copied.
+fn lift_changed(term: Term, amount, cutoff: usize) -> Term? {
+  match term {
+    Variable(index) => if index >= cutoff && amount != 0 {
+      Variable(index + amount)
+    } else {
+      None
+    },
+    Pi { domain, body } => {
+      domain_ := lift_changed(term: domain, amount, cutoff)
+      body_ := lift_changed(term: body, amount, cutoff: cutoff + 1)
+      if domain_ is None && body_ is None {
+        None
+      } else {
+        Pi { domain: domain_ or domain, body: body_ or body }
+      }
+    },
+    Lambda { domain, body } => {
+      domain_ := lift_changed(term: domain, amount, cutoff)
+      body_ := lift_changed(term: body, amount, cutoff: cutoff + 1)
+      if domain_ is None && body_ is None {
+        None
+      } else {
+        Lambda { domain: domain_ or domain, body: body_ or body }
+      }
+    },
+    Apply { function, argument } => {
+      function_ := lift_changed(term: function, amount, cutoff)
+      argument_ := lift_changed(term: argument, amount, cutoff)
+      if function_ is None && argument_ is None {
+        None
+      } else {
+        Apply { function: function_ or function, argument: argument_ or argument }
+      }
+    },
+    _ => None,
+  }
+}
+
+/// `term` with every variable at or above `cutoff` raised by `amount`.
+pub fn lift(term: Term, amount, cutoff: usize) -> Term
+  ensures amount == 0 ==> it == term {
+  if amount == 0 {
+    term
+  } else {
+    lift_changed(term, amount, cutoff) or term
+  }
+}
+
+/// `body` with the variable `depth` replaced by `value` and every variable above it lowered by one: the meaning of `instantiate`.
+pub fn substituted(body, value: Term, depth: usize) -> Term {
   match body {
     Variable(index) => if index == depth {
-      lift(term: value, amount: depth, cutoff: 0)
+      shifted(term: value, amount: depth, cutoff: 0)
     } else if index > depth {
       Variable(index - 1)
     } else {
       body
     },
     Pi { domain, body: body_ } => Pi {
-      domain: instantiate(body: domain, value, depth),
-      body: instantiate(body: body_, value, depth: depth + 1),
+      domain: substituted(body: domain, value, depth),
+      body: substituted(body: body_, value, depth: depth + 1),
     },
     Lambda { domain, body: body_ } => Lambda {
-      domain: instantiate(body: domain, value, depth),
-      body: instantiate(body: body_, value, depth: depth + 1),
+      domain: substituted(body: domain, value, depth),
+      body: substituted(body: body_, value, depth: depth + 1),
     },
     Apply { function, argument } => Apply {
-      function: instantiate(body: function, value, depth),
-      argument: instantiate(body: argument, value, depth),
+      function: substituted(body: function, value, depth),
+      argument: substituted(body: argument, value, depth),
     },
     _ => body,
   }
+}
+
+/// `substituted(body, value, depth)`, or `None` when that is `body` itself.
+fn instantiate_changed(body, value: Term, depth: usize) -> Term? {
+  match body {
+    Variable(index) => if index == depth {
+      lift(term: value, amount: depth, cutoff: 0)
+    } else if index > depth {
+      Variable(index - 1)
+    } else {
+      None
+    },
+    Pi { domain, body: body_ } => {
+      domain_ := instantiate_changed(body: domain, value, depth)
+      inner := instantiate_changed(body: body_, value, depth: depth + 1)
+      if domain_ is None && inner is None {
+        None
+      } else {
+        Pi { domain: domain_ or domain, body: inner or body_ }
+      }
+    },
+    Lambda { domain, body: body_ } => {
+      domain_ := instantiate_changed(body: domain, value, depth)
+      inner := instantiate_changed(body: body_, value, depth: depth + 1)
+      if domain_ is None && inner is None {
+        None
+      } else {
+        Lambda { domain: domain_ or domain, body: inner or body_ }
+      }
+    },
+    Apply { function, argument } => {
+      function_ := instantiate_changed(body: function, value, depth)
+      argument_ := instantiate_changed(body: argument, value, depth)
+      if function_ is None && argument_ is None {
+        None
+      } else {
+        Apply { function: function_ or function, argument: argument_ or argument }
+      }
+    },
+    _ => None,
+  }
+}
+
+/// `body` with the variable `depth` replaced by `value` and every variable above it lowered by one. `value` is in the context outside that binder.
+pub fn instantiate(body, value: Term, depth: usize) -> Term {
+  instantiate_changed(body, value, depth) or body
 }
 
 /// `left == right` at `carrier`, a type of `Sort(level)`.
@@ -404,93 +465,75 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // (a + b) + c == a + (b + c)
     AddAssociative => pis(
       domains: three,
-      body: integer_equal(
-        left: add(left: add(left: a3, right: b3), right: c3),
+      body:    integer_equal(
+        left:  add(left: add(left: a3, right: b3), right: c3),
         right: add(left: a3, right: add(left: b3, right: c3)),
       ),
     ),
     // a + b == b + a
     AddCommutative => pis(
       domains: two,
-      body: integer_equal(
-        left: add(left: a2, right: b2),
-        right: add(left: b2, right: a2),
-      ),
+      body:    integer_equal(left: add(left: a2, right: b2), right: add(left: b2, right: a2)),
     ),
     // a + 0 == a
     AddZero => pis(
       domains: one,
-      body: integer_equal(
-        left: add(left: a1, right: IntegerLiteral(0)),
-        right: a1,
-      ),
+      body:    integer_equal(left: add(left: a1, right: IntegerLiteral(0)), right: a1),
     ),
     // (a * b) * c == a * (b * c)
     MultiplyAssociative => pis(
       domains: three,
-      body: integer_equal(
-        left: multiply(left: multiply(left: a3, right: b3), right: c3),
+      body:    integer_equal(
+        left:  multiply(left: multiply(left: a3, right: b3), right: c3),
         right: multiply(left: a3, right: multiply(left: b3, right: c3)),
       ),
     ),
     // a * b == b * a
     MultiplyCommutative => pis(
       domains: two,
-      body: integer_equal(
-        left: multiply(left: a2, right: b2),
+      body:    integer_equal(
+        left:  multiply(left: a2, right: b2),
         right: multiply(left: b2, right: a2),
       ),
     ),
     // a * 1 == a
     MultiplyOne => pis(
       domains: one,
-      body: integer_equal(
-        left: multiply(left: a1, right: IntegerLiteral(1)),
-        right: a1,
-      ),
+      body:    integer_equal(left: multiply(left: a1, right: IntegerLiteral(1)), right: a1),
     ),
     // a * 0 == 0
     MultiplyZero => pis(
       domains: one,
-      body: integer_equal(
-        left: multiply(left: a1, right: IntegerLiteral(0)),
+      body:    integer_equal(
+        left:  multiply(left: a1, right: IntegerLiteral(0)),
         right: IntegerLiteral(0),
       ),
     ),
     // a * (b + c) == a * b + a * c
     Distributive => pis(
       domains: three,
-      body: integer_equal(
-        left: multiply(left: a3, right: add(left: b3, right: c3)),
-        right: add(
-          left: multiply(left: a3, right: b3),
-          right: multiply(left: a3, right: c3),
-        ),
+      body:    integer_equal(
+        left:  multiply(left: a3, right: add(left: b3, right: c3)),
+        right: add(left: multiply(left: a3, right: b3), right: multiply(left: a3, right: c3)),
       ),
     ),
     // a + (-1) * a == 0
     AddNegation => pis(
       domains: one,
-      body: integer_equal(
-        left: add(
-          left: a1,
-          right: multiply(left: IntegerLiteral(-1), right: a1),
-        ),
+      body:    integer_equal(
+        left:  add(left: a1, right: multiply(left: IntegerLiteral(-1), right: a1)),
         right: IntegerLiteral(0),
       ),
     ),
     // a <= a
-    LessEqualReflexive => pis(
-      domains: one,
-      body: less_equal(left: a1, right: a1),
-    ),
+    LessEqualReflexive => pis(domains: one, body: less_equal(left: a1, right: a1)),
     // a <= b ==> b <= c ==> a <= c
     LessEqualTransitive => pis(
       domains: three,
-      body: arrow(
-        domain: less_equal(left: a3, right: b3),
+      body:    arrow(
+        domain:   less_equal(left: a3, right: b3),
         codomain: arrow(
-          domain: less_equal(left: b3, right: c3),
+          domain:   less_equal(left: b3, right: c3),
           codomain: less_equal(left: a3, right: c3),
         ),
       ),
@@ -498,10 +541,10 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // a <= b ==> b <= a ==> a == b
     LessEqualAntisymmetric => pis(
       domains: two,
-      body: arrow(
-        domain: less_equal(left: a2, right: b2),
+      body:    arrow(
+        domain:   less_equal(left: a2, right: b2),
         codomain: arrow(
-          domain: less_equal(left: b2, right: a2),
+          domain:   less_equal(left: b2, right: a2),
           codomain: integer_equal(left: a2, right: b2),
         ),
       ),
@@ -509,14 +552,11 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // for every proposition p: (a <= b ==> p) ==> (b + 1 <= a ==> p) ==> p
     LessEqualTotal => pis(
       domains: [Integer, Integer, Sort(0)],
-      body: arrow(
-        domain: arrow(domain: less_equal(left: a3, right: b3), codomain: c3),
+      body:    arrow(
+        domain:   arrow(domain: less_equal(left: a3, right: b3), codomain: c3),
         codomain: arrow(
-          domain: arrow(
-            domain: less_equal(
-              left: add(left: b3, right: IntegerLiteral(1)),
-              right: a3,
-            ),
+          domain:   arrow(
+            domain:   less_equal(left: add(left: b3, right: IntegerLiteral(1)), right: a3),
             codomain: c3,
           ),
           codomain: c3,
@@ -526,23 +566,20 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // a <= b ==> a + c <= b + c
     LessEqualAdd => pis(
       domains: three,
-      body: arrow(
-        domain: less_equal(left: a3, right: b3),
-        codomain: less_equal(
-          left: add(left: a3, right: c3),
-          right: add(left: b3, right: c3),
-        ),
+      body:    arrow(
+        domain:   less_equal(left: a3, right: b3),
+        codomain: less_equal(left: add(left: a3, right: c3), right: add(left: b3, right: c3)),
       ),
     ),
     // 0 <= c ==> a <= b ==> c * a <= c * b
     LessEqualMultiply => pis(
       domains: three,
-      body: arrow(
-        domain: less_equal(left: IntegerLiteral(0), right: c3),
+      body:    arrow(
+        domain:   less_equal(left: IntegerLiteral(0), right: c3),
         codomain: arrow(
-          domain: less_equal(left: a3, right: b3),
+          domain:   less_equal(left: a3, right: b3),
           codomain: less_equal(
-            left: multiply(left: c3, right: a3),
+            left:  multiply(left: c3, right: a3),
             right: multiply(left: c3, right: b3),
           ),
         ),
@@ -551,11 +588,11 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // 1 <= c ==> c * a <= c * b ==> a <= b
     LessEqualCancel => pis(
       domains: three,
-      body: arrow(
-        domain: less_equal(left: IntegerLiteral(1), right: c3),
+      body:    arrow(
+        domain:   less_equal(left: IntegerLiteral(1), right: c3),
         codomain: arrow(
-          domain: less_equal(
-            left: multiply(left: c3, right: a3),
+          domain:   less_equal(
+            left:  multiply(left: c3, right: a3),
             right: multiply(left: c3, right: b3),
           ),
           codomain: less_equal(left: a3, right: b3),
@@ -565,30 +602,20 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
     // for every type t of Sort(0), x and y of t: a <= b ==> choose(t, a, b, x, y) == x
     ChooseAtMost => pis(
       domains: choose_binders(),
-      body: arrow(
-        domain: less_equal(left: Variable(3), right: Variable(2)),
-        codomain: equal(
-          level: 0,
-          carrier: Variable(4),
-          left: chosen(),
-          right: Variable(1),
-        ),
+      body:    arrow(
+        domain:   less_equal(left: Variable(3), right: Variable(2)),
+        codomain: equal(level: 0, carrier: Variable(4), left: chosen(), right: Variable(1)),
       ),
     ),
     // b + 1 <= a ==> choose(t, a, b, x, y) == y
     ChooseAbove => pis(
       domains: choose_binders(),
-      body: arrow(
-        domain: less_equal(
-          left: add(left: Variable(2), right: IntegerLiteral(1)),
+      body:    arrow(
+        domain:   less_equal(
+          left:  add(left: Variable(2), right: IntegerLiteral(1)),
           right: Variable(3),
         ),
-        codomain: equal(
-          level: 0,
-          carrier: Variable(4),
-          left: chosen(),
-          right: Variable(0),
-        ),
+        codomain: equal(level: 0, carrier: Variable(4), left: chosen(), right: Variable(0)),
       ),
     ),
   }
@@ -602,7 +629,7 @@ fn choose_binders() -> []Term {
 /// `IntegerChoose` applied to its five binders.
 fn chosen() -> Term {
   apply(
-    function: IntegerChoose,
+    function:  IntegerChoose,
     arguments: [Variable(4), Variable(3), Variable(2), Variable(1), Variable(0)],
   )
 }
@@ -621,8 +648,8 @@ fn recursor_statement(
     mut binders.push(
       Pi {
         domain: applied_to_variables(
-          head: Inductive(first + member),
-          count: parameters,
+          head:   Inductive(first + member),
+          count:  parameters,
           offset: member,
         ),
         body: Sort(motive_level),
@@ -638,11 +665,7 @@ fn recursor_statement(
       mut case_binders: []Term = []
       for field in 0..fields {
         mut case_binders.push(
-          lift(
-            term: constructor.fields[field],
-            amount: size + cases,
-            cutoff: field,
-          ),
+          lift(term: constructor.fields[field], amount: size + cases, cutoff: field),
         )
       }
       mut hypotheses: usize = 0
@@ -650,9 +673,7 @@ fn recursor_statement(
         if constructor.recursive[field] is Some(target) {
           mut case_binders.push(
             Apply {
-              function: Variable(
-                hypotheses + fields + cases + (size - 1 - target),
-              ),
+              function: Variable(hypotheses + fields + cases + (size - 1 - target)),
               argument: Variable(hypotheses + (fields - 1 - field)),
             },
           )
@@ -660,21 +681,19 @@ fn recursor_statement(
         }
       }
       built := applied_to_variables(
-        head: applied_to_variables(
-          head: Constructor { inductive: first + member, index },
-          count: parameters,
+        head:   applied_to_variables(
+          head:   Constructor { inductive: first + member, index },
+          count:  parameters,
           offset: hypotheses + fields + cases + size,
         ),
-        count: fields,
+        count:  fields,
         offset: hypotheses,
       )
       mut binders.push(
         pis(
           domains: case_binders,
-          body: Apply {
-            function: Variable(
-              hypotheses + fields + cases + (size - 1 - member),
-            ),
+          body:    Apply {
+            function: Variable(hypotheses + fields + cases + (size - 1 - member)),
             argument: built,
           },
         ),
@@ -683,15 +702,11 @@ fn recursor_statement(
     }
   }
   mut binders.push(
-    applied_to_variables(
-      head: Inductive(inductive),
-      count: parameters,
-      offset: cases + size,
-    ),
+    applied_to_variables(head: Inductive(inductive), count: parameters, offset: cases + size),
   )
   pis(
     domains: binders,
-    body: Apply {
+    body:    Apply {
       function: Variable(1 + cases + (size - 1 - (inductive - first))),
       argument: Variable(0),
     },
@@ -699,10 +714,7 @@ fn recursor_statement(
 }
 
 /// How many cases come before the case of constructor `index` of the group's member `member` in a recursor's arguments.
-fn case_position(
-  environment: Environment,
-  first, member, index: usize,
-) -> usize ! KernelError
+fn case_position(environment: Environment, first, member, index: usize) -> usize ! KernelError
   requires first.to_int() + member.to_int() <= 18446744073709551616 {
   mut position := index
   for earlier in 0..member {
@@ -716,10 +728,7 @@ fn case_position(
 }
 
 /// How many cases the recursors of the group starting at `first` take.
-fn case_count(
-  environment: Environment,
-  first, size: usize,
-) -> usize ! KernelError
+fn case_count(environment: Environment, first, size: usize) -> usize ! KernelError
   requires first.to_int() + size.to_int() <= 18446744073709551616 {
   case_position(environment, first, member: size, index: 0)
 }
@@ -740,7 +749,7 @@ fn head_step(
       Ok(
         Some(
           apply(
-            function: instantiate(body, value: arguments[0], depth: 0),
+            function:  instantiate(body, value: arguments[0], depth: 0),
             arguments: arguments.drop(1),
           ),
         ),
@@ -756,11 +765,7 @@ fn head_step(
     Recursor { inductive, level } => {
       entry := inductive_entry(environment, id: inductive)!
       parameters := entry.parameters.len()
-      cases := case_count(
-        environment,
-        first: entry.first,
-        size: entry.group_size,
-      )!
+      cases := case_count(environment, first: entry.first, size: entry.group_size)!
       before := parameters + entry.group_size + cases
       if count <= before {
         return Ok(None)
@@ -778,18 +783,10 @@ fn head_step(
           if major_arguments.len() != parameters + fields {
             return Ok(None)
           }
-          position := case_position(
-            environment,
-            first: entry.first,
-            member,
-            index,
-          )!
+          position := case_position(environment, first: entry.first, member, index)!
           mut result := arguments[parameters + entry.group_size + position]
           for field in 0..fields {
-            result = Apply {
-              function: result,
-              argument: major_arguments[parameters + field],
-            }
+            result = Apply { function: result, argument: major_arguments[parameters + field] }
           }
           shared: []Term = arguments.take(before)
           for field in 0..fields {
@@ -804,9 +801,7 @@ fn head_step(
               }
             }
           }
-          Ok(
-            Some(apply(function: result, arguments: arguments.drop(before + 1))),
-          )
+          Ok(Some(apply(function: result, arguments: arguments.drop(before + 1))))
         },
         _ => Ok(None),
       }
@@ -818,19 +813,12 @@ fn head_step(
       proof := weak_head(environment, term: arguments[5], fuel)!
       (proof_head, _) := spine(proof)
       match proof_head {
-        Reflexive(_) => Ok(
-          Some(apply(function: arguments[3], arguments: arguments.drop(6))),
-        ),
+        Reflexive(_) => Ok(Some(apply(function: arguments[3], arguments: arguments.drop(6)))),
         _ => Ok(None),
       }
     },
     IntegerAdd => integer_step(environment, arguments, fuel, is_add: true),
-    IntegerMultiply => integer_step(
-      environment,
-      arguments,
-      fuel,
-      is_add: false,
-    ),
+    IntegerMultiply => integer_step(environment, arguments, fuel, is_add: false),
     IntegerRecursor(level) => {
       if count < 5 {
         return Ok(None)
@@ -844,12 +832,12 @@ fn head_step(
           Ok(
             Some(
               apply(
-                function: arguments[2],
+                function:  arguments[2],
                 arguments: [
                   before,
                   holds_,
                   apply(
-                    function: IntegerRecursor(level),
+                    function:  IntegerRecursor(level),
                     arguments: arguments.take(3) + [before, holds_],
                   ),
                 ]
@@ -872,13 +860,9 @@ fn head_step(
       match left {
         IntegerLiteral(a) => match right {
           IntegerLiteral(b) => if a <= b {
-            Ok(
-              Some(apply(function: arguments[3], arguments: arguments.drop(5))),
-            )
+            Ok(Some(apply(function: arguments[3], arguments: arguments.drop(5))))
           } else {
-            Ok(
-              Some(apply(function: arguments[4], arguments: arguments.drop(5))),
-            )
+            Ok(Some(apply(function: arguments[4], arguments: arguments.drop(5))))
           },
           _ => Ok(None),
         },
@@ -914,11 +898,7 @@ fn integer_step(
 }
 
 /// `term` reduced until its head can't take a step (its weak head normal form), in at most `fuel` steps.
-pub fn weak_head(
-  environment: Environment,
-  term: Term,
-  fuel: Int,
-) -> Term ! KernelError {
+pub fn weak_head(environment: Environment, term: Term, fuel: Int) -> Term ! KernelError {
   mut current := term
   mut steps := 0
   while steps < fuel {
@@ -938,11 +918,7 @@ pub fn weak_head(
 }
 
 /// Whether `left` and `right` are equal by definition: equal after reduction, with a function equal to its eta expansion.
-pub fn convertible(
-  environment: Environment,
-  left, right: Term,
-  fuel: Int,
-) -> Bool ! KernelError {
+pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bool ! KernelError {
   if left == right {
     return true
   }
@@ -958,12 +934,7 @@ pub fn convertible(
   match left_ {
     Pi { domain, body } => match right_ {
       Pi { domain: other_domain, body: other_body } => {
-        same := convertible(
-          environment,
-          left: domain,
-          right: other_domain,
-          fuel: fuel_,
-        )!
+        same := convertible(environment, left: domain, right: other_domain, fuel: fuel_)!
         if !same {
           return false
         }
@@ -973,12 +944,7 @@ pub fn convertible(
     },
     Lambda { domain, body } => match right_ {
       Lambda { domain: other_domain, body: other_body } => {
-        same := convertible(
-          environment,
-          left: domain,
-          right: other_domain,
-          fuel: fuel_,
-        )!
+        same := convertible(environment, left: domain, right: other_domain, fuel: fuel_)!
         if !same {
           return false
         }
@@ -986,37 +952,30 @@ pub fn convertible(
       },
       _ => convertible(
         environment,
-        left: body,
-        right: Apply {
-          function: lift(term: right_, amount: 1, cutoff: 0),
-          argument: Variable(0),
-        },
-        fuel: fuel_,
+        left:  body,
+        right: Apply { function: lift(term: right_, amount: 1, cutoff: 0), argument: Variable(0) },
+        fuel:  fuel_,
       ),
     },
     _ => match right_ {
       Lambda { body, .. } => convertible(
         environment,
-        left: Apply {
-          function: lift(term: left_, amount: 1, cutoff: 0),
-          argument: Variable(0),
-        },
+        left:  Apply { function: lift(term: left_, amount: 1, cutoff: 0), argument: Variable(0) },
         right: body,
-        fuel: fuel_,
+        fuel:  fuel_,
       ),
       _ => {
         (left_head, left_arguments) := spine(left_)
         (right_head, right_arguments) := spine(right_)
-        if left_head != right_head
-          || left_arguments.len() != right_arguments.len() {
+        if left_head != right_head || left_arguments.len() != right_arguments.len() {
           return false
         }
         for position in 0..left_arguments.len() {
           same := convertible(
             environment,
-            left: left_arguments[position],
+            left:  left_arguments[position],
             right: right_arguments[position],
-            fuel: fuel_,
+            fuel:  fuel_,
           )!
           if !same {
             return false
@@ -1029,11 +988,7 @@ pub fn convertible(
 }
 
 /// The level of the sort `term` reduces to.
-fn as_sort(
-  environment: Environment,
-  term: Term,
-  fuel: Int,
-) -> usize ! KernelError {
+fn as_sort(environment: Environment, term: Term, fuel: Int) -> usize ! KernelError {
   reduced := weak_head(environment, term, fuel)!
   match reduced {
     Sort(level) => level,
@@ -1076,20 +1031,11 @@ pub fn infer(
       if index < 0 || index >= context.len() {
         return UnboundVariable { index }
       }
-      lift(
-        term: context[context.len() - 1 - index],
-        amount: index + 1,
-        cutoff: 0,
-      )
+      lift(term: context[context.len() - 1 - index], amount: index + 1, cutoff: 0)
     },
     Pi { domain, body } => {
       domain_level := sort_of(environment, context, term: domain, fuel: fuel_)!
-      body_level := sort_of(
-        environment,
-        context: context + [domain],
-        term: body,
-        fuel: fuel_,
-      )!
+      body_level := sort_of(environment, context: context + [domain], term: body, fuel: fuel_)!
       if domain_level >= body_level {
         Sort(domain_level)
       } else {
@@ -1098,12 +1044,7 @@ pub fn infer(
     },
     Lambda { domain, body } => {
       _ := sort_of(environment, context, term: domain, fuel: fuel_)!
-      body_type := infer(
-        environment,
-        context: context + [domain],
-        term: body,
-        fuel: fuel_,
-      )!
+      body_type := infer(environment, context: context + [domain], term: body, fuel: fuel_)!
       Pi { domain, body: body_type }
     },
     Apply { function, argument } => {
@@ -1111,13 +1052,7 @@ pub fn infer(
       reduced := weak_head(environment, term: function_type, fuel: fuel_)!
       match reduced {
         Pi { domain, body } => {
-          check(
-            environment,
-            context,
-            term: argument,
-            expected: domain,
-            fuel: fuel_,
-          )!
+          check(environment, context, term: argument, expected: domain, fuel: fuel_)!
           instantiate(body, value: argument, depth: 0)
         },
         _ => NotAFunction { found: reduced },
@@ -1141,22 +1076,14 @@ pub fn infer(
     // for every type A of Sort(level): A -> A -> Sort(level)
     Equal(level) => level_checked(
       level,
-      statement: pis(
-        domains: [Sort(level), Variable(0), Variable(1)],
-        body: Sort(level),
-      ),
+      statement: pis(domains: [Sort(level), Variable(0), Variable(1)], body: Sort(level)),
     ),
     // for every type A and a: A, a == a
     Reflexive(level) => level_checked(
       level,
       statement: pis(
         domains: [Sort(level), Variable(0)],
-        body: equal(
-          level,
-          carrier: Variable(1),
-          left: Variable(0),
-          right: Variable(0),
-        ),
+        body:    equal(level, carrier: Variable(1), left: Variable(0), right: Variable(0)),
       ),
     ),
     // for every type A, a: A, motive P over b: A and a proof of a == b, and a value of P(a, Reflexive): P(b, h) for every b and h: a == b
@@ -1173,37 +1100,21 @@ pub fn infer(
             pis(
               domains: [
                 Variable(1),
-                equal(
-                  level,
-                  carrier: Variable(2),
-                  left: Variable(1),
-                  right: Variable(0),
-                ),
+                equal(level, carrier: Variable(2), left: Variable(1), right: Variable(0)),
               ],
-              body: Sort(motive_level),
+              body:    Sort(motive_level),
             ),
             apply(
-              function: Variable(0),
+              function:  Variable(0),
               arguments: [
                 Variable(1),
-                apply(
-                  function: Reflexive(level),
-                  arguments: [Variable(2), Variable(1)],
-                ),
+                apply(function: Reflexive(level), arguments: [Variable(2), Variable(1)]),
               ],
             ),
             Variable(3),
-            equal(
-              level,
-              carrier: Variable(4),
-              left: Variable(3),
-              right: Variable(0),
-            ),
+            equal(level, carrier: Variable(4), left: Variable(3), right: Variable(0)),
           ],
-          body: apply(
-            function: Variable(3),
-            arguments: [Variable(1), Variable(0)],
-          ),
+          body:    apply(function: Variable(3), arguments: [Variable(1), Variable(0)]),
         ),
       )
     },
@@ -1218,7 +1129,7 @@ pub fn infer(
       statement: pis(
         domains: recursor_binders(level)
           + [Integer, less_equal(left: IntegerLiteral(0), right: Variable(0))],
-        body: Apply { function: Variable(4), argument: Variable(1) },
+        body:    Apply { function: Variable(4), argument: Variable(1) },
       ),
     ),
     IntegerRecursorStep(level) => level_checked(
@@ -1229,18 +1140,18 @@ pub fn infer(
             Integer,
             less_equal(left: IntegerLiteral(0), right: Variable(0)),
             less_equal(
-              left: IntegerLiteral(0),
+              left:  IntegerLiteral(0),
               right: add(left: Variable(1), right: IntegerLiteral(1)),
             ),
           ],
-        body: equal(
+        body:    equal(
           level,
           carrier: Apply {
             function: Variable(5),
             argument: add(left: Variable(2), right: IntegerLiteral(1)),
           },
-          left: apply(
-            function: IntegerRecursor(level),
+          left:    apply(
+            function:  IntegerRecursor(level),
             arguments: [
               Variable(5),
               Variable(4),
@@ -1249,20 +1160,14 @@ pub fn infer(
               Variable(0),
             ],
           ),
-          right: apply(
-            function: Variable(3),
+          right:   apply(
+            function:  Variable(3),
             arguments: [
               Variable(2),
               Variable(1),
               apply(
-                function: IntegerRecursor(level),
-                arguments: [
-                  Variable(5),
-                  Variable(4),
-                  Variable(3),
-                  Variable(2),
-                  Variable(1),
-                ],
+                function:  IntegerRecursor(level),
+                arguments: [Variable(5), Variable(4), Variable(3), Variable(2), Variable(1)],
               ),
             ],
           ),
@@ -1284,13 +1189,10 @@ pub fn infer(
         level,
         statement: pis(
           domains: [
-            less_equal(
-              left: IntegerLiteral(left),
-              right: IntegerLiteral(right),
-            ),
+            less_equal(left: IntegerLiteral(left), right: IntegerLiteral(right)),
             Sort(level),
           ],
-          body: Variable(0),
+          body:    Variable(0),
         ),
       )
     },
@@ -1314,18 +1216,9 @@ pub fn check(
 }
 
 /// A theorem for `statement`, when `statement` is a closed type and `proof` a closed term of that type.
-pub fn prove(
-  environment: Environment,
-  statement, proof: Term,
-) -> Theorem ! KernelError {
+pub fn prove(environment: Environment, statement, proof: Term) -> Theorem ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
-  check(
-    environment,
-    context: [],
-    term: proof,
-    expected: statement,
-    fuel: DEFAULT_FUEL,
-  )!
+  check(environment, context: [], term: proof, expected: statement, fuel: DEFAULT_FUEL)!
   mut basis: []String = []
   for id in term_basis(environment, term: proof) {
     match environment.constants[id].oracle {
@@ -1346,13 +1239,7 @@ pub fn define(
   statement, value: Term,
 ) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
-  check(
-    environment,
-    context: [],
-    term: value,
-    expected: statement,
-    fuel: DEFAULT_FUEL,
-  )!
+  check(environment, context: [], term: value, expected: statement, fuel: DEFAULT_FUEL)!
   id := environment.constants.len()
   (
     Environment {
@@ -1381,10 +1268,7 @@ fn ends_in_sort(_term: Term) -> Bool {
 }
 
 /// Adds a constant with no value: a type, or a family of types, about which nothing is known. `statement` is closed and ends in a sort, so the constant is never a proof.
-pub fn declare(
-  environment: Environment,
-  statement: Term,
-) -> (Environment, usize) ! KernelError {
+pub fn declare(environment: Environment, statement: Term) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   if !ends_in_sort(statement) {
     return NotAType { statement }
@@ -1412,9 +1296,7 @@ pub fn admit(
     Environment {
       ...environment,
       constants: environment.constants
-        + [
-          ConstantEntry { statement, value: None, oracle: oracle, basis: [id] },
-        ],
+        + [ConstantEntry { statement, value: None, oracle: oracle, basis: [id] }],
     },
     id,
   )
@@ -1459,8 +1341,7 @@ fn mentions_from(term: Term, first: usize) -> Bool {
     Inductive(id) => id >= first,
     Constructor { inductive, .. } => inductive >= first,
     Recursor { inductive, .. } => inductive >= first,
-    Pi { domain, body } => mentions_from(term: domain, first)
-      || mentions_from(term: body, first),
+    Pi { domain, body } => mentions_from(term: domain, first) || mentions_from(term: body, first),
     Lambda { domain, body } => mentions_from(term: domain, first)
       || mentions_from(term: body, first),
     Apply { function, argument } => mentions_from(term: function, first)
@@ -1470,10 +1351,7 @@ fn mentions_from(term: Term, first: usize) -> Bool {
 }
 
 /// The group member a field's type is, applied to the group's own parameters, or None. `depth` is how many fields come before it.
-fn recursive_target(
-  field: Term,
-  first, size, parameters, depth: usize,
-) -> usize? {
+fn recursive_target(field: Term, first, size, parameters, depth: usize) -> usize? {
   (head, arguments) := spine(field)
   match head {
     Inductive(id) => {
@@ -1520,10 +1398,7 @@ pub fn add_inductives(
       },
     )
   }
-  provisional := Environment {
-    ...environment,
-    inductives: environment.inductives + bare,
-  }
+  provisional := Environment { ...environment, inductives: environment.inductives + bare }
   mut entries: []InductiveEntry = []
   for member in 0..size {
     declaration := group.types[member]
@@ -1533,22 +1408,16 @@ pub fn add_inductives(
       mut field_context := group.parameters
       mut recursive: []usize? = []
       for field in 0..fields.len() {
-        target := recursive_target(
-          field: fields[field],
-          first,
-          size,
-          parameters,
-          depth: field,
-        )
+        target := recursive_target(field: fields[field], first, size, parameters, depth: field)
         if target == None {
           if mentions_from(term: fields[field], first) {
             return NotStrictlyPositive { member, constructor: index, field }
           }
           level := sort_of(
             environment: provisional,
-            context: field_context,
-            term: fields[field],
-            fuel: DEFAULT_FUEL,
+            context:     field_context,
+            term:        fields[field],
+            fuel:        DEFAULT_FUEL,
           )!
           if level > group.level {
             return FieldTooLarge { member, constructor: index, field }
@@ -1561,9 +1430,9 @@ pub fn add_inductives(
         ConstructorEntry {
           statement: pis(
             domains: field_context,
-            body: applied_to_variables(
-              head: Inductive(first + member),
-              count: parameters,
+            body:    applied_to_variables(
+              head:   Inductive(first + member),
+              count:  parameters,
               offset: fields.len(),
             ),
           ),
@@ -1582,44 +1451,24 @@ pub fn add_inductives(
       },
     )
   }
-  (
-    Environment {
-      ...environment,
-      inductives: environment.inductives + entries,
-    },
-    first,
-  )
+  (Environment { ...environment, inductives: environment.inductives + entries }, first)
 }
 
 /// A theorem's statement is a type in the environment that proved it, and its proof has that type.
-law theorem_is_well_typed(
-  environment: Environment,
-  statement, proof: Term,
-  theorem: Theorem,
-)
+law theorem_is_well_typed(environment: Environment, statement, proof: Term, theorem: Theorem)
   requires prove(environment, statement, proof) == Ok(theorem)
   holds statement_of(theorem) == statement
-    && sort_of(
-      environment,
-      context: [],
-      term: statement,
-      fuel: DEFAULT_FUEL,
-    ) is Ok
+    && sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL) is Ok
     && check(
       environment,
-      context: [],
-      term: proof_of(theorem),
+      context:  [],
+      term:     proof_of(theorem),
       expected: statement,
-      fuel: DEFAULT_FUEL,
+      fuel:     DEFAULT_FUEL,
     ) is Ok
 
 /// The type `infer` gives is one `check` accepts.
-law inferred_type_checks(
-  environment: Environment,
-  context: []Term,
-  term, found: Term,
-  fuel: Int,
-)
+law inferred_type_checks(environment: Environment, context: []Term, term, found: Term, fuel: Int)
   requires infer(environment, context, term, fuel) == Ok(found)
   holds check(environment, context, term, expected: found, fuel) is Ok
 
@@ -1635,11 +1484,7 @@ law reduction_preserves_types(
   holds check(environment, context, term: reduced, expected: found, fuel) is Ok
 
 /// A term and its weak head normal form are equal by definition.
-law reduction_is_conversion(
-  environment: Environment,
-  term, reduced: Term,
-  fuel: Int,
-)
+law reduction_is_conversion(environment: Environment, term, reduced: Term, fuel: Int)
   requires weak_head(environment, term, fuel) == Ok(reduced)
   holds convertible(environment, left: term, right: reduced, fuel) == Ok(true)
 
@@ -1648,11 +1493,7 @@ law conversion_is_reflexive(environment: Environment, term: Term, fuel: Int)
   holds convertible(environment, left: term, right: term, fuel) == Ok(true)
 
 /// Conversion is symmetric.
-law conversion_is_symmetric(
-  environment: Environment,
-  left, right: Term,
-  fuel: Int,
-)
+law conversion_is_symmetric(environment: Environment, left, right: Term, fuel: Int)
   requires convertible(environment, left, right, fuel) is Ok
     && convertible(environment, left: right, right: left, fuel) is Ok
   holds convertible(environment, left, right, fuel)
@@ -1666,34 +1507,22 @@ law define_keeps_constants(
 )
   requires id < constant_count(environment)
     && define(environment, statement, value) == Ok((larger, added))
-  holds constant_statement(environment: larger, id)
-    == constant_statement(environment, id)
-    && constant_value(environment: larger, id)
-      == constant_value(environment, id)
+  holds constant_statement(environment: larger, id) == constant_statement(environment, id)
+    && constant_value(environment: larger, id) == constant_value(environment, id)
 
 /// The constant `define` adds is the one given, numbered next.
-law define_adds_its_constant(
-  environment, larger: Environment,
-  statement, value: Term,
-  added: usize,
-)
+law define_adds_its_constant(environment, larger: Environment, statement, value: Term, added: usize)
   requires define(environment, statement, value) == Ok((larger, added))
   holds added == constant_count(environment)
     && constant_statement(environment: larger, id: added) == Ok(statement)
     && constant_value(environment: larger, id: added) == Ok(Some(value))
 
 /// `declare` never changes an earlier constant.
-law declare_keeps_constants(
-  environment, larger: Environment,
-  statement: Term,
-  added, id: usize,
-)
+law declare_keeps_constants(environment, larger: Environment, statement: Term, added, id: usize)
   requires id < constant_count(environment)
     && declare(environment, statement) == Ok((larger, added))
-  holds constant_statement(environment: larger, id)
-    == constant_statement(environment, id)
-    && constant_value(environment: larger, id)
-      == constant_value(environment, id)
+  holds constant_statement(environment: larger, id) == constant_statement(environment, id)
+    && constant_value(environment: larger, id) == constant_value(environment, id)
 
 /// `add_inductives` never changes a constant.
 law add_inductives_keeps_constants(
@@ -1703,10 +1532,8 @@ law add_inductives_keeps_constants(
 )
   requires id < constant_count(environment)
     && add_inductives(environment, group) == Ok((larger, first))
-  holds constant_statement(environment: larger, id)
-    == constant_statement(environment, id)
-    && constant_value(environment: larger, id)
-      == constant_value(environment, id)
+  holds constant_statement(environment: larger, id) == constant_statement(environment, id)
+    && constant_value(environment: larger, id) == constant_value(environment, id)
 
 /// A term typed in an environment keeps its type in the environment `define` grows it into.
 law define_keeps_types(
@@ -1725,25 +1552,19 @@ law define_keeps_types(
 law axioms_are_statements(axiom: IntegerAxiom)
   holds sort_of(
     environment: empty_environment(),
-    context: [],
-    term: axiom_statement(axiom),
-    fuel: DEFAULT_FUEL,
+    context:     [],
+    term:        axiom_statement(axiom),
+    fuel:        DEFAULT_FUEL,
   ) is Ok
 
 /// Instantiating a term lifted over the binder gives the term back.
 law instantiate_undoes_lift(term, value: Term)
-  holds instantiate(body: lift(term, amount: 1, cutoff: 0), value, depth: 0)
-    == term
+  holds substituted(body: shifted(term, amount: 1, cutoff: 0), value, depth: 0) == term
   by instantiate_undoes_lift_at(term, value, depth: 0)
 
 /// A theorem proven where no oracle was admitted rests on no oracle.
-law no_oracle_no_basis(
-  environment: Environment,
-  statement, proof: Term,
-  theorem: Theorem,
-)
-  requires prove(environment, statement, proof) == Ok(theorem)
-    && oracle_count(environment) == 0
+law no_oracle_no_basis(environment: Environment, statement, proof: Term, theorem: Theorem)
+  requires prove(environment, statement, proof) == Ok(theorem) && oracle_count(environment) == 0
   holds basis_of(theorem) == []
 
 /// `admit` never changes an earlier constant, and the constant it adds has no value.
@@ -1755,27 +1576,17 @@ law admit_keeps_constants(
 )
   requires id < constant_count(environment)
     && admit(environment, oracle, statement) == Ok((larger, added))
-  holds constant_statement(environment: larger, id)
-    == constant_statement(environment, id)
-    && constant_value(environment: larger, id)
-      == constant_value(environment, id)
+  holds constant_statement(environment: larger, id) == constant_statement(environment, id)
+    && constant_value(environment: larger, id) == constant_value(environment, id)
     && constant_value(environment: larger, id: added) == Ok(None)
     && constant_oracle(environment: larger, id: added) == Ok(Some(oracle))
 
 /// Instantiating a term lifted over the binder at `depth` gives the term back.
 law instantiate_undoes_lift_at(term, value: Term, depth: usize)
-  holds instantiate(body: lift(term, amount: 1, cutoff: depth), value, depth)
-    == term
+  holds substituted(body: shifted(term, amount: 1, cutoff: depth), value, depth) == term
   by {
     match term {
-      Variable(index) => {
-        if index >= depth {
-          simplify
-          arithmetic
-        } else {
-          simplify
-        }
-      },
+      Variable(index) => simplify,
       Pi { domain, body } => {
         instantiate_undoes_lift_at(term: domain, value, depth)
         instantiate_undoes_lift_at(term: body, value, depth: depth + 1)
@@ -1795,6 +1606,78 @@ law instantiate_undoes_lift_at(term, value: Term, depth: usize)
     }
   }
 
+/// Applying a term's head to its arguments gives the term back.
+law spine_rebuilds(term: Term)
+  holds apply(function: spine(term).0, arguments: spine(term).1) == term
+
+/// Lifting by 0 gives the term back.
+law lift_by_zero(term: Term, cutoff: usize)
+  holds lift(term, amount: 0, cutoff) == term
+  by {
+    unfold lift
+    simplify
+  }
+
+/// `lift` is `shifted`: it only shares the parts that do not change.
+law lift_is_shifted(term: Term, amount, cutoff: usize)
+  holds lift(term, amount, cutoff) == shifted(term, amount, cutoff)
+
+/// `instantiate` is `substituted`: it only shares the parts that do not change.
+law instantiate_is_substituted(body, value: Term, depth: usize)
+  holds instantiate(body, value, depth) == substituted(body, value, depth)
+
+/// Lifting a term with no variable at or above the cutoff gives the term back.
+law lift_keeps_unreached(term: Term, amount, cutoff: usize)
+  requires !reaches(term, cutoff)
+  holds shifted(term, amount, cutoff) == term
+  by {
+    match term {
+      Variable(index) => simplify,
+      Pi { domain, body } => {
+        lift_keeps_unreached(term: domain, amount, cutoff)
+        lift_keeps_unreached(term: body, amount, cutoff: cutoff + 1)
+        simplify
+      },
+      Lambda { domain, body } => {
+        lift_keeps_unreached(term: domain, amount, cutoff)
+        lift_keeps_unreached(term: body, amount, cutoff: cutoff + 1)
+        simplify
+      },
+      Apply { function, argument } => {
+        lift_keeps_unreached(term: function, amount, cutoff)
+        lift_keeps_unreached(term: argument, amount, cutoff)
+        simplify
+      },
+      _ => compute,
+    }
+  }
+
+/// Instantiating a term with no variable at or above the depth gives the term back.
+law instantiate_keeps_unreached(body, value: Term, depth: usize)
+  requires !reaches(term: body, cutoff: depth)
+  holds substituted(body, value, depth) == body
+  by {
+    match body {
+      Variable(index) => simplify,
+      Pi { domain, body: body_ } => {
+        instantiate_keeps_unreached(body: domain, value, depth)
+        instantiate_keeps_unreached(body: body_, value, depth: depth + 1)
+        simplify
+      },
+      Lambda { domain, body: body_ } => {
+        instantiate_keeps_unreached(body: domain, value, depth)
+        instantiate_keeps_unreached(body: body_, value, depth: depth + 1)
+        simplify
+      },
+      Apply { function, argument } => {
+        instantiate_keeps_unreached(body: function, value, depth)
+        instantiate_keeps_unreached(body: argument, value, depth)
+        simplify
+      },
+      _ => compute,
+    }
+  }
+
 /// The first three binders of `IntegerRecursor` at `level`: the motive, its value at 0, and the step from `n >= 0` and the value at `n` to the value at `n + 1`.
 fn recursor_binders(level: usize) -> []Term {
   [
@@ -1806,7 +1689,7 @@ fn recursor_binders(level: usize) -> []Term {
         less_equal(left: IntegerLiteral(0), right: Variable(0)),
         Apply { function: Variable(3), argument: Variable(1) },
       ],
-      body: Apply {
+      body:    Apply {
         function: Variable(4),
         argument: add(left: Variable(2), right: IntegerLiteral(1)),
       },

@@ -15,6 +15,7 @@ use verification.smt.verdict.{
   Kernel,
   SolverFailed,
   NotEncoded,
+  RestsOnCheck,
   Verdict,
   verdict_text,
   is_proven,
@@ -29,6 +30,8 @@ use verification.obligation.{
   NotTied,
   may_be_of,
   Terminates,
+  LawHolds,
+  Asserted,
   kind_text,
   final_verdict,
   is_vacuity_check,
@@ -38,39 +41,34 @@ use verification.obligation.{
 
 /// What `verify` was asked: the one rung allowed to decide, whether every verdict must be proven, whether to list what is assumed, the solver's path.
 pub type Options = {
-  pub rung: Rung?,
+  pub rung:           Rung?,
   pub require_proven: Bool,
-  pub list_assumed: Bool,
-  pub z3: String?,
+  pub list_assumed:   Bool,
+  pub z3:             String?,
 }
 
 /// One obligation's line: where, what, its verdict and how it was reached, and a vacuity finding when there is one.
 pub type Line = {
   pub definition: String,
-  pub node: usize,
-  pub kind: ObligationKind,
-  pub outcome: Outcome,
-  pub finding: String?,
+  pub node:       usize,
+  pub kind:       ObligationKind,
+  pub outcome:    Outcome,
+  pub finding:    String?,
 }
 
 /// How many obligations got each verdict.
 pub type Counts = {
-  pub proven: usize,
+  pub proven:            usize,
   pub proven_if_it_ends: usize,
-  pub refuted: usize,
-  pub fuzzed: usize,
-  pub unknown: usize,
-  pub failed_proofs: usize,
+  pub refuted:           usize,
+  pub fuzzed:            usize,
+  pub unknown:           usize,
+  pub failed_proofs:     usize,
 }
 
 /// The options among a command's arguments: `--rung static|z3|kernel`, `--require proven`, `--assumed`, `--z3 PATH`.
 pub fn read_options(_arguments: []String) -> Options ! String {
-  mut options := Options {
-    rung: None,
-    require_proven: false,
-    list_assumed: false,
-    z3: None,
-  }
+  mut options := Options { rung: None, require_proven: false, list_assumed: false, z3: None }
   mut expecting := ""
   for argument in _arguments {
     if expecting == "--rung" {
@@ -94,9 +92,7 @@ pub fn read_options(_arguments: []String) -> Options ! String {
     } else if expecting == "--z3" {
       options = Options { ...options, z3: argument }
       expecting = ""
-    } else if argument == "--rung"
-      || argument == "--require"
-      || argument == "--z3" {
+    } else if argument == "--rung" || argument == "--require" || argument == "--z3" {
       expecting = argument
     } else if argument == "--assumed" {
       options = Options { ...options, list_assumed: true }
@@ -121,26 +117,15 @@ pub fn verify_stated(
   for stated_ in stated {
     outcome := match stated_.blocked {
       Some(reason) => Ok(
-        Outcome {
-          verdict: Unknown { reason: NotEncoded { reason } },
-          how: NotAsked,
-        },
+        Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked },
       ),
-      None => decide(
-        settings,
-        mut terms,
-        mut cache,
-        obligation: stated_.obligation,
-        cap process,
-      ),
+      None => decide(settings, mut terms, mut cache, obligation: stated_.obligation, cap process),
     }
     settled := match outcome {
       Ok(reached) => reached,
       Err(_) => Outcome {
         verdict: Unknown {
-          reason: SolverFailed {
-            message: "the obligation names a term its store lacks",
-          },
+          reason: SolverFailed { message: "the obligation names a term its store lacks" },
         },
         how: NotAsked,
       },
@@ -165,19 +150,15 @@ pub fn ends_by_its_lines(_lines: []Line) -> Bool {
 /// A definition's lines once its end is known: it ends when each of its termination lines is proven and every function it calls ends. An `ensures` or a law proven in one not known to end is proven if it ends, and one kept so is proven once it is known to end. A law the kernel proved stays proven: the kernel reads functions only as definitions through recursors, which end (SPEC.md 8.5).
 pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
   ends := callees_end && ends_by_its_lines(lines)
-  [Line {
+  with_its_walk(lines: [Line {
     ...line,
     outcome: Outcome {
       verdict: match line.outcome.verdict {
         Proven { rung: Kernel, .. } => line.outcome.verdict,
         _ => final_verdict(
-          kind: line.kind,
+          kind:    line.kind,
           verdict: match line.outcome.verdict {
-            ProvenIfItEnds { rung, core } => Proven {
-              rung,
-              core,
-              facts_contradict: false,
-            },
+            ProvenIfItEnds { rung, core } => Proven { rung, core, facts_contradict: false },
             other => other,
           },
           ends,
@@ -185,23 +166,60 @@ pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
       },
       how: line.outcome.how,
     },
+  } for line in lines])
+}
+
+/// Whether a line is one a law or an `assert` rests on: any obligation of the definition's own walk but a vacuity check, a termination one (`with_the_end` reads those) and the line itself.
+fn rested_on(line, other: Line) -> Bool {
+  !is_vacuity_check(other.kind) && other.kind != Terminates && other != line
+}
+
+/// A definition's lines with each law and `assert` proven only when every obligation of its walk is (SPEC.md 8.1): the walk takes each of those as a fact on its way, so a law over a value whose building is refuted or unknown would be proven from a fact that may be false. Such a law takes the first such obligation's verdict: refuted when it is refuted, else unknown, naming it. A law the kernel proved stays proven: the kernel reads the definitions, not the walk's facts (SPEC.md 8.5).
+pub fn with_its_walk(lines: []Line) -> []Line {
+  [match line.outcome.verdict {
+    Proven { rung: Kernel, .. } => line,
+    Proven { .. } => rest_on_walk(line, lines),
+    ProvenIfItEnds { .. } => rest_on_walk(line, lines),
+    _ => line,
   } for line in lines]
 }
+
+/// A proven law or `assert` with the verdict of the first obligation of its walk not proven, as `with_its_walk`.
+fn rest_on_walk(line: Line, lines: []Line) -> Line {
+  if line.kind != LawHolds && line.kind != Asserted {
+    return line
+  }
+  doubted := lines.find(
+    other -> rested_on(line, other) && !holds_in_a_run(other.outcome.verdict),
+  ) or { return line }
+  verdict := match doubted.outcome.verdict {
+    Refuted { .. } => doubted.outcome.verdict,
+    _ => Unknown { reason: RestsOnCheck { node: doubted.node, check: kind_text(doubted.kind) } },
+  }
+  Line { ...line, outcome: Outcome { verdict, how: line.outcome.how }, finding: None }
+}
+
+/// A law is proven only when each obligation of its walk holds.
+law a_law_rests_on_its_walk(lines: []Line, at: usize)
+  requires at < lines.len()
+    && lines[at].kind == LawHolds
+    && !(lines[at].outcome.verdict is Proven { rung: Kernel, .. })
+    && lines.any(
+      other -> rested_on(line: lines[at], other) && !holds_in_a_run(other.outcome.verdict),
+    )
+  holds !(with_its_walk(lines)[at].outcome.verdict is Proven { .. })
 
 /// A verdict of the kernel is kept as it was found, whatever is known of the end.
 law kernel_verdicts_need_no_end(lines: []Line, callees_end: Bool, at: usize)
   requires at < lines.len()
   holds !(lines[at].outcome.verdict is Proven { rung: Kernel, .. })
-    || with_the_end(lines, callees_end)[at].outcome.verdict
-      == lines[at].outcome.verdict
+    || with_the_end(lines, callees_end)[at].outcome.verdict == lines[at].outcome.verdict
 
 /// Nothing that needs the end is proven in a definition that calls a function not known to end.
 law callees_must_end(lines: []Line, at: usize)
   requires 0 <= at < lines.len()
   holds !needs_the_end(lines[at].kind)
-    || !(with_the_end(lines, callees_end: false)[
-      at,
-    ].outcome.verdict is Proven { .. })
+    || !(with_the_end(lines, callees_end: false)[at].outcome.verdict is Proven { .. })
 
 /// Whether a verdict says its obligation holds wherever a run reaches it.
 fn holds_in_a_run(_verdict: Verdict) -> Bool {
@@ -214,21 +232,12 @@ fn holds_in_a_run(_verdict: Verdict) -> Bool {
 
 /// Whether a line is one the failed check may be of, and not proven.
 fn doubted(line: Line, failed: FailedCheck) -> Bool {
-  may_be_of(
-    failed,
-    definition: line.definition,
-    node: line.node,
-    kind: line.kind,
-  )
+  may_be_of(failed, definition: line.definition, node: line.node, kind: line.kind)
     && !holds_in_a_run(line.outcome.verdict)
 }
 
 /// The lines after a run on generated values stopped at a failed check: when one line alone can be the check that failed (every other obligation the check may be of is proven), and no rung decided it, it is refuted by the run. Else nothing changes.
-pub fn after_failed_run(
-  lines: []Line,
-  failed: FailedCheck,
-  case: String,
-) -> []Line {
+pub fn after_failed_run(lines: []Line, failed: FailedCheck, case: String) -> []Line {
   if lines.filter(line -> doubted(line, failed)).len() != 1 {
     return lines
   }
@@ -255,12 +264,7 @@ pub fn after_failed_run(
 }
 
 /// A failed run changes nothing but the verdict of lines no rung decided: a proven line stays proven.
-law a_failed_run_leaves_the_proven(
-  lines: []Line,
-  failed: FailedCheck,
-  case: String,
-  at: usize,
-)
+law a_failed_run_leaves_the_proven(lines: []Line, failed: FailedCheck, case: String, at: usize)
   requires 0 <= at < lines.len() && is_proven(lines[at].outcome.verdict)
   holds {
     after := after_failed_run(lines, failed, case)
@@ -296,10 +300,7 @@ pub fn counts_of(_lines: []Line) -> Counts {
         Refuted { .. } => Counts { ...counts, refuted: counts.refuted + 1 },
         Fuzzed => Counts { ...counts, fuzzed: counts.fuzzed + 1 },
         Unknown { .. } => Counts { ...counts, unknown: counts.unknown + 1 },
-        FailedProof { .. } => Counts {
-          ...counts,
-          failed_proofs: counts.failed_proofs + 1,
-        },
+        FailedProof { .. } => Counts { ...counts, failed_proofs: counts.failed_proofs + 1 },
       }
     }
   }
@@ -312,9 +313,7 @@ pub fn accepted(counts: Counts, options: Options) -> Bool {
     return false
   }
   !options.require_proven
-    || counts.proven_if_it_ends == 0
-      && counts.fuzzed == 0
-      && counts.unknown == 0
+    || counts.proven_if_it_ends == 0 && counts.fuzzed == 0 && counts.unknown == 0
 }
 
 /// The lines `verify` prints: one for each obligation, then the count for each verdict.
@@ -359,7 +358,5 @@ law every_verdict_is_counted(lines: []Line)
       + counts.fuzzed
       + counts.unknown
       + counts.failed_proofs
-      == lines.filter(
-        line -> !is_vacuity_check(line.kind) || line.finding is Some(_),
-      ).len()
+      == lines.filter(line -> !is_vacuity_check(line.kind) || line.finding is Some(_)).len()
   }

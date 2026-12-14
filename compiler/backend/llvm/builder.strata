@@ -256,13 +256,13 @@ use backend.llvm.in_process.{
 
 /// What the modules of a program are built from: its functions in `allocator_ahead`'s order, their signatures, the declarations every module begins with, what each function uses, where each goes (`placement_of`, when the program is cut into parts), and the program's identity.
 pub type BuildPlan = {
-  program: Program,
+  program:    Program,
   signatures: Dict[String, Signature],
-  declared: String,
-  exported: []String,
-  uses: []FunctionUses,
+  declared:   String,
+  exported:   []String,
+  uses:       []FunctionUses,
   /// The hash of each function's mid-level IR (`hash`), in decimal, as `program.functions` orders them.
-  digests: []String,
+  digests:   []String,
   placement: Placement,
   /// How many modules the parts are: 0 for the whole module alone.
   pub parts: usize,
@@ -270,7 +270,7 @@ pub type BuildPlan = {
   hot: Bool = false,
   /// The last part holds the routines of core's page allocator alone, compiled with LLVM's code generation optimizing.
   pub allocator_last: Bool,
-  identity: Int,
+  identity:           Int,
   /// Whether the routines another program built against the same library may define too (`shared_between_programs`) are `linkonce_odr`.
   shares_instances: Bool = false,
 }
@@ -279,11 +279,7 @@ pub type BuildPlan = {
 type RoutinePiece = { uses: FunctionUses, hash: HashedText, digest: String }
 
 /// The piece of `function`, the `position`th.
-fn routine_piece(
-  nothing: (),
-  position: usize,
-  function: Routine,
-) -> RoutinePiece {
+fn routine_piece(nothing: (), position: usize, function: Routine) -> RoutinePiece {
   digest := f"{function.hash()}"
   text := hashed(digest)
   RoutinePiece {
@@ -298,9 +294,7 @@ fn weakly_declared(text: String) -> String {
   mut lines: []String = []
   for line in text.split("\n") {
     if line.starts_with("declare ") && !line.contains("@llvm.") {
-      mut lines.push(
-        "declare extern_weak " + line.slice(from: 8, to: line.byte_len()),
-      )
+      mut lines.push("declare extern_weak " + line.slice(from: 8, to: line.byte_len()))
     } else {
       mut lines.push(line)
     }
@@ -316,10 +310,7 @@ pub fn build_plan(
   shares_instances: Bool = false,
   weak_externs: Bool = false,
 ) -> BuildPlan {
-  program := Program {
-    ..._program,
-    functions: allocator_ahead(functions: _program.functions, hot),
-  }
+  program := Program { ..._program, functions: allocator_ahead(functions: _program.functions, hot) }
   declarations := declarations_text(program)
   declared := if weak_externs {
     weakly_declared(text: declarations.text)
@@ -327,11 +318,7 @@ pub fn build_plan(
     declarations.text
   }
     + running_heap_lines()
-  pieces: []RoutinePiece = spread(
-    context: (),
-    items: program.functions,
-    work: routine_piece,
-  )
+  pieces: []RoutinePiece = spread(context: (), items: program.functions, work: routine_piece)
   mut identity := TextHash { hash: 0 }
   for text in program.texts {
     identity = followed_by(before: identity, piece: hashed(text))
@@ -347,7 +334,7 @@ pub fn build_plan(
   cut := parts >= 2 && program.functions.len() >= 2
   placement := placement_of(
     functions: program.functions,
-    parts: if cut {
+    parts:     if cut {
       parts
     } else {
       0
@@ -376,24 +363,24 @@ pub fn build_plan(
 
 /// What one module is built from, all its task needs and no more: the declarations it begins with, its text and integer constants by index (of `text_count` and `integer_count`), the functions of other parts it declares, the functions it defines then those it copies (`available_externally`, the last `functions.len() - defined_count`), and the entry and the program's identity when it holds `main`.
 pub type ModulePlan = {
-  declarations: String,
-  texts: [](usize, String),
-  text_count: usize,
-  integers: [](usize, Int),
+  declarations:  String,
+  texts:         [](usize, String),
+  text_count:    usize,
+  integers:      [](usize, Int),
   integer_count: usize,
-  declared: [](String, Signature),
-  functions: []Routine,
+  declared:      [](String, Signature),
+  functions:     []Routine,
   /// The hash of each function's mid-level IR (`hash`) in decimal, as `functions` orders them.
   digests: []String,
   /// The program's index of each of `texts` and of each of `integers`, in their order: with `digests` they give the functions as numbered.
-  text_sources: []usize,
+  text_sources:    []usize,
   integer_sources: []usize,
   /// The part's number of each text and integer constant its functions name, by the program's index (`numbered`): its functions name the program's.
-  text_numbers: Dict[usize, usize] = Dict {},
-  integer_numbers: Dict[usize, usize] = Dict {},
-  defined_count: usize,
-  entry: String?,
-  identity: Int,
+  text_numbers:     Dict[usize, usize] = Dict {},
+  integer_numbers:  Dict[usize, usize] = Dict {},
+  defined_count:    usize,
+  entry:            String?,
+  identity:         Int,
   shares_instances: Bool = false,
 }
 
@@ -435,9 +422,9 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
   }
   run := plan.placement.runs.get(position) or PartRun { from: 0, to: 0 }
   contents := part_contents(
-    uses: plan.uses,
-    placement: plan.placement,
-    exported: plan.exported,
+    uses:       plan.uses,
+    placement:  plan.placement,
+    exported:   plan.exported,
     entry_name: program.entry,
     position,
     run,
@@ -555,8 +542,8 @@ pub fn module_object(
   context := new_context()
   problem := match parsed_module(
     context: context.pointer,
-    text: part.declarations,
-    name: "strata",
+    text:    part.declarations,
+    name:    "strata",
   ) {
     Ok(pointer) => {
       module := LlvmModule { pointer }
@@ -569,13 +556,7 @@ pub fn module_object(
       made := if dumped != "" {
         dumped
       } else if bitcode_path == "" {
-        object_of_module(
-          context: context.pointer,
-          module,
-          object_path,
-          passes,
-          generation,
-        )
+        object_of_module(context: context.pointer, module, object_path, passes, generation)
       } else {
         whole_object_of_module(
           context: context.pointer,
@@ -596,15 +577,8 @@ pub fn module_object(
 }
 
 /// The module of `part` built in `context`, as `module_object` builds it, for the caller to own; or what LLVM says is wrong with its declarations.
-pub fn built_module(
-  part: ModulePlan,
-  context: LlvmContext,
-) -> LlvmModule ! String {
-  pointer := parsed_module(
-    context: context.pointer,
-    text: part.declarations,
-    name: "strata",
-  )!
+pub fn built_module(part: ModulePlan, context: LlvmContext) -> LlvmModule ! String {
+  pointer := parsed_module(context: context.pointer, text: part.declarations, name: "strata")!
   module := LlvmModule { pointer }
   built(part, context, module)
   module
@@ -613,13 +587,13 @@ pub fn built_module(
 /// The types a module's code is made of, made once per module.
 type Types = {
   context: LlvmContext,
-  word: LlvmType,
-  wide: LlvmType,
-  bit: LlvmType,
-  byte: LlvmType,
-  double: LlvmType,
-  float: LlvmType,
-  void: LlvmType,
+  word:    LlvmType,
+  wide:    LlvmType,
+  bit:     LlvmType,
+  byte:    LlvmType,
+  double:  LlvmType,
+  float:   LlvmType,
+  void:    LlvmType,
   pointer: LlvmType,
   /// `"frame-pointer"="non-leaf"`, which every function the program defines has.
   frame_pointer: LlvmAttribute,
@@ -637,11 +611,7 @@ fn types_in(context: LlvmContext) -> Types {
     float: float_type(context, width: 32),
     void: void_type(context),
     pointer: pointer_type(context),
-    frame_pointer: string_attribute(
-      context,
-      key: "frame-pointer",
-      value: "non-leaf",
-    ),
+    frame_pointer: string_attribute(context, key: "frame-pointer", value: "non-leaf"),
     always_inline: enum_attribute(context, name: "alwaysinline"),
   }
 }
@@ -653,10 +623,7 @@ fn value_type(types: Types, held: ValueType) -> LlvmType {
     Wide => types.wide,
     Aggregate { words } => array_type(element: types.word, count: Int(words)),
     Bit => types.bit,
-    Vector { lane, lanes } => vector_type(
-      element: lane_type(types, lane),
-      count: Int(lanes),
-    ),
+    Vector { lane, lanes } => vector_type(element: lane_type(types, lane), count: Int(lanes)),
     Nothing => types.void,
   }
 }
@@ -664,10 +631,7 @@ fn value_type(types: Types, held: ValueType) -> LlvmType {
 /// The LLVM type of one lane.
 fn lane_type(types: Types, lane: Lane) -> LlvmType {
   match lane {
-    IntegerLane { width, .. } => integer_type(
-      context: types.context,
-      width: Int(width),
-    ),
+    IntegerLane { width, .. } => integer_type(context: types.context, width: Int(width)),
     FloatLane { width } => if width == 32 {
       types.float
     } else {
@@ -690,13 +654,9 @@ fn vector_suffix(_type: ValueType) -> String {
 }
 
 /// The LLVM type of a function of `signature`'s parameters and result.
-fn signature_type(
-  types: Types,
-  parameters: []ValueType,
-  result: ValueType,
-) -> LlvmType {
+fn signature_type(types: Types, parameters: []ValueType, result: ValueType) -> LlvmType {
   function_type(
-    result: value_type(types, held: result),
+    result:     value_type(types, held: result),
     parameters: [value_type(types, held: taken) for taken in parameters],
   )
 }
@@ -720,16 +680,14 @@ fn integer_limbs(value: Int) -> []Int {
 /// Adds the constants, declarations, functions and `main` of `part` to `module`, which holds its declarations (`declarations_text`).
 fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
   types := types_in(context)
-  mut texts: []LlvmValue = [LlvmValue {
-    pointer: null_pointer(),
-  } for _ in 0..part.text_count]
+  mut texts: []LlvmValue = [LlvmValue { pointer: null_pointer() } for _ in 0..part.text_count]
   for (at, text_) in part.texts {
     {
       length := text_.byte_len()
       global := constant_global(
         module,
-        name: f"text.{at}",
-        initial: constant_struct(
+        name:      f"text.{at}",
+        initial:   constant_struct(
           context,
           values: [
             constant_integer(integer: types.word, value: -4294967296),
@@ -738,9 +696,9 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
             constant_bytes(context, text: text_),
           ],
         ),
-        linkage: PrivateLinkage,
+        linkage:   PrivateLinkage,
         alignment: 8,
-        unnamed: true,
+        unnamed:   true,
       )
       if at < texts.len() {
         texts[at] = global
@@ -748,9 +706,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       }
     }
   }
-  mut integers: []LlvmValue = [LlvmValue {
-    pointer: null_pointer(),
-  } for _ in 0..part.integer_count]
+  mut integers: []LlvmValue = [LlvmValue { pointer: null_pointer() } for _ in 0..part.integer_count]
   limb := integer_type(context, width: 32)
   for (at, value) in part.integers {
     {
@@ -762,8 +718,8 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       }
       global := constant_global(
         module,
-        name: f"integer.{at}",
-        initial: constant_struct(
+        name:      f"integer.{at}",
+        initial:   constant_struct(
           context,
           values: [
             constant_integer(integer: types.word, value: -4294967296),
@@ -772,16 +728,13 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
             constant_integer(integer: types.word, value: Int(limbs.len())),
             constant_array(
               element: limb,
-              values: [constant_integer(
-                integer: limb,
-                value: limb_value,
-              ) for limb_value in room],
+              values:  [constant_integer(integer: limb, value: limb_value) for limb_value in room],
             ),
           ],
         ),
-        linkage: PrivateLinkage,
+        linkage:   PrivateLinkage,
         alignment: 8,
-        unnamed: true,
+        unnamed:   true,
       )
       if at < integers.len() {
         integers[at] = global
@@ -793,12 +746,8 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
     {
       _ := function_named(
         module,
-        name: llvm_name(name),
-        type_: signature_type(
-          types,
-          parameters: signature.parameters,
-          result: signature.result,
-        ),
+        name:  llvm_name(name),
+        type_: signature_type(types, parameters: signature.parameters, result: signature.result),
       )
     }
   }
@@ -807,12 +756,8 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
     {
       made := function_named(
         module,
-        name: llvm_name(function.name),
-        type_: signature_type(
-          types,
-          parameters: function.parameters,
-          result: function.result,
-        ),
+        name:  llvm_name(function.name),
+        type_: signature_type(types, parameters: function.parameters, result: function.result),
       )
       add_function_attribute(function: made, attribute: types.frame_pointer)
       if always_inlined(function.name) || function.shared {
@@ -828,8 +773,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       Some(made) => {
         if index >= part.defined_count {
           set_linkage(global: made, linkage: AvailableExternallyLinkage)
-        } else if part.shares_instances
-          && shared_between_programs(name: function.name) {
+        } else if part.shares_instances && shared_between_programs(name: function.name) {
           set_linkage(global: made, linkage: LinkOnceOdrLinkage)
         }
         body(
@@ -838,7 +782,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
           builder,
           texts,
           integers,
-          text_numbers: part.text_numbers,
+          text_numbers:    part.text_numbers,
           integer_numbers: part.integer_numbers,
           function,
           made,
@@ -853,11 +797,11 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       main_function(types, module, builder, entry)
       _ := constant_global(
         module,
-        name: "strata_program_identity_value",
-        initial: constant_integer(integer: types.word, value: part.identity),
-        linkage: ExternalLinkage,
+        name:      "strata_program_identity_value",
+        initial:   constant_integer(integer: types.word, value: part.identity),
+        linkage:   ExternalLinkage,
         alignment: 0,
-        unnamed: false,
+        unnamed:   false,
       )
     },
     None => {},
@@ -875,51 +819,32 @@ fn shared_between_programs(name: String) -> Bool {
 }
 
 /// `main`, which starts the runtime and gives the entry's word as its status.
-fn main_function(
-  types: Types,
-  module: LlvmModule,
-  builder: LlvmBuilder,
-  entry: String,
-) {
+fn main_function(types: Types, module: LlvmModule, builder: LlvmBuilder, entry: String) {
   int32 := integer_type(context: types.context, width: 32)
   made := function_named(
     module,
-    name: "main",
+    name:  "main",
     type_: function_type(result: int32, parameters: [int32, types.pointer]),
   )
-  position_at_end(
-    builder,
-    block: append_block(context: types.context, function: made),
-  )
+  position_at_end(builder, block: append_block(context: types.context, function: made))
   start := function_named(
     module,
-    name: "strata_start",
+    name:  "strata_start",
     type_: function_type(result: types.void, parameters: [int32, types.pointer]),
   )
   _ := call(
     builder,
-    type_: global_type(start),
-    function: start,
-    arguments: [
-      parameter(function: made, index: 0),
-      parameter(function: made, index: 1),
-    ],
+    type_:     global_type(start),
+    function:  start,
+    arguments: [parameter(function: made, index: 0), parameter(function: made, index: 1)],
   )
   entered := function_named(
     module,
-    name: llvm_name(entry),
+    name:  llvm_name(entry),
     type_: function_type(result: types.word, parameters: []),
   )
-  code := call(
-    builder,
-    type_: global_type(entered),
-    function: entered,
-    arguments: [],
-  )
-  return_value(
-    builder,
-    value: cast(builder, opcode: number(LLVMTRUNC), value: code, target: int32),
-  )
+  code := call(builder, type_: global_type(entered), function: entered, arguments: [])
+  return_value(builder, value: cast(builder, opcode: number(LLVMTRUNC), value: code, target: int32))
 }
 
 /// The blocks of `function` in reverse postorder from the first, so that each value is built before its uses, then the blocks no path reaches, in their order.
@@ -987,10 +912,7 @@ fn body(
   made: LlvmValue,
 ) {
   entry := append_block(context: types.context, function: made)
-  blocks := [append_block(
-    context: types.context,
-    function: made,
-  ) for _ in function.blocks]
+  blocks := [append_block(context: types.context, function: made) for _ in function.blocks]
   position_at_end(builder, block: entry)
   memory := slots_in_memory(function)
   mut slots: []LlvmValue = []
@@ -1002,7 +924,7 @@ fn body(
     held := value_type(types, held: slot_type(routine: function, slot: slot))
     place := stack_slot(
       builder,
-      type_: held,
+      type_:     held,
       alignment: if slot_type(routine: function, slot: slot) == Wide
         || is_vector(slot_type(routine: function, slot: slot)) {
         16
@@ -1019,9 +941,7 @@ fn body(
     Some(first) => jump(builder, target: first),
     None => unreachable(builder),
   }
-  mut values: []LlvmValue = [LlvmValue {
-    pointer: null_pointer(),
-  } for _ in 0..function.values]
+  mut values: []LlvmValue = [LlvmValue { pointer: null_pointer() } for _ in 0..function.values]
   for at in 0..function.parameters.len() {
     if at < values.len() {
       values[at] = parameter(function: made, index: Int(at))
@@ -1045,10 +965,7 @@ fn body(
         mut wide.insert(instruction.defines.value)
       }
       if is_vector(instruction.gives) {
-        mut vectors.insert(
-          key: instruction.defines.value,
-          value: instruction.gives,
-        )
+        mut vectors.insert(key: instruction.defines.value, value: instruction.gives)
       }
     }
   }
@@ -1086,10 +1003,7 @@ fn body(
                 },
               },
               WriteSlot { slot, value } => {
-                mut latest.insert(
-                  key: slot.value,
-                  value: operand(place, values, index: value),
-                )
+                mut latest.insert(key: slot.value, value: operand(place, values, index: value))
                 if memory.kept.contains(slot.value) {
                   instruction_value(place, values, instruction)
                 } else {
@@ -1106,10 +1020,7 @@ fn body(
                   },
                   None => instruction_value(place, values, instruction),
                 }
-                mut latest.insert(
-                  key: slot.value,
-                  value: operand(place, values, index: value),
-                )
+                mut latest.insert(key: slot.value, value: operand(place, values, index: value))
                 before
               },
               _ => instruction_value(place, values, instruction),
@@ -1123,13 +1034,7 @@ fn body(
             None => {},
           }
         }
-        block_end(
-          place,
-          values,
-          blocks,
-          terminator: block.end,
-          result: function.result,
-        )
+        block_end(place, values, blocks, terminator: block.end, result: function.result)
       },
       _ => {},
     }
@@ -1180,15 +1085,15 @@ fn slots_in_memory(function: Routine) -> SlotsInMemory {
 
 /// Where a function's instructions are built: the module's types, the module, the builder, the module's constants, the function's slots and which of its values are wide.
 type Place = {
-  types: Types,
-  module: LlvmModule,
-  builder: LlvmBuilder,
-  texts: []LlvmValue,
+  types:    Types,
+  module:   LlvmModule,
+  builder:  LlvmBuilder,
+  texts:    []LlvmValue,
   integers: []LlvmValue,
   /// The module's number of each constant by the program's (`numbered`).
-  text_numbers: Dict[usize, usize],
+  text_numbers:    Dict[usize, usize],
   integer_numbers: Dict[usize, usize],
-  slots: []LlvmValue,
+  slots:           []LlvmValue,
   /// The values of the function that are `i128`s.
   wide: Set[usize],
   /// The type of each value of the function that is a vector.
@@ -1257,46 +1162,31 @@ fn predicate(_comparison: Comparison) -> s32 {
 
 /// The word `value` as the double it holds.
 fn as_double(place: Place, value: LlvmValue) -> LlvmValue {
-  cast(
-    builder: place.builder,
-    opcode: number(LLVMBITCAST),
-    value,
-    target: place.types.double,
-  )
+  cast(builder: place.builder, opcode: number(LLVMBITCAST), value, target: place.types.double)
 }
 
 /// The double `value` as a word.
 fn as_word(place: Place, value: LlvmValue) -> LlvmValue {
-  cast(
-    builder: place.builder,
-    opcode: number(LLVMBITCAST),
-    value,
-    target: place.types.word,
-  )
+  cast(builder: place.builder, opcode: number(LLVMBITCAST), value, target: place.types.word)
 }
 
 /// The word `value` as a pointer.
 fn as_pointer(place: Place, value: LlvmValue) -> LlvmValue {
-  cast(
-    builder: place.builder,
-    opcode: number(LLVMINTTOPTR),
-    value,
-    target: place.types.pointer,
-  )
+  cast(builder: place.builder, opcode: number(LLVMINTTOPTR), value, target: place.types.pointer)
 }
 
 /// The address of a constant's block: 8 bytes after its global, past its header word (count -1, never counted).
 fn block_address(place: Place, global: LlvmValue) -> LlvmValue {
   cast(
     builder: place.builder,
-    opcode: number(LLVMPTRTOINT),
-    value: element_address(
+    opcode:  number(LLVMPTRTOINT),
+    value:   element_address(
       builder: place.builder,
-      unit: place.types.byte,
+      unit:    place.types.byte,
       pointer: global,
-      index: constant_integer(integer: place.types.word, value: 8),
+      index:   constant_integer(integer: place.types.word, value: 8),
     ),
-    target: place.types.word,
+    target:  place.types.word,
   )
 }
 
@@ -1306,34 +1196,24 @@ fn word_constant(place: Place, value: Int) -> LlvmValue {
 }
 
 /// The function `name` of the module, declared of the type of `given` and `arguments` when the module has none.
-fn callee(
-  place: Place,
-  name: String,
-  given: LlvmType,
-  arguments: []LlvmValue,
-) -> LlvmValue {
+fn callee(place: Place, name: String, given: LlvmType, arguments: []LlvmValue) -> LlvmValue {
   function_named(
     module: place.module,
-    name: llvm_name(name),
-    type_: function_type(
-      result: given,
+    name:   llvm_name(name),
+    type_:  function_type(
+      result:     given,
       parameters: [type_of(value: argument) for argument in arguments],
     ),
   )
 }
 
 /// A call of the module's function `name` with `arguments`, giving `given`: of the type of `given` and `arguments`, as the text writes it, whatever the type the function is declared with (an extern of a C symbol another extern declared with other C types).
-fn call_named(
-  place: Place,
-  name: String,
-  given: LlvmType,
-  arguments: []LlvmValue,
-) -> LlvmValue {
+fn call_named(place: Place, name: String, given: LlvmType, arguments: []LlvmValue) -> LlvmValue {
   function := callee(place, name, given, arguments)
   call(
     builder: place.builder,
-    type_: function_type(
-      result: given,
+    type_:   function_type(
+      result:     given,
       parameters: [type_of(value: argument) for argument in arguments],
     ),
     function,
@@ -1345,59 +1225,38 @@ fn call_named(
 fn memory_type(place: Place, width: MemoryWidth) -> LlvmType {
   match width {
     Whole => place.types.word,
-    Narrow { size, .. } => integer_type(
-      context: place.types.context,
-      width: Int(size),
-    ),
+    Narrow { size, .. } => integer_type(context: place.types.context, width: Int(size)),
     Float32 => place.types.float,
     Unaligned => place.types.word,
   }
 }
 
 /// The address `offset` units of `width` after the word `address`.
-fn memory_place(
-  place: Place,
-  address: LlvmValue,
-  offset: Int,
-  width: MemoryWidth,
-) -> LlvmValue {
+fn memory_place(place: Place, address: LlvmValue, offset: Int, width: MemoryWidth) -> LlvmValue {
   element_address(
     builder: place.builder,
-    unit: memory_type(place, width),
+    unit:    memory_type(place, width),
     pointer: as_pointer(place, value: address),
-    index: word_constant(place, value: offset),
+    index:   word_constant(place, value: offset),
   )
 }
 
 /// A call of LLVM's intrinsic `name` of `arguments`, giving `result`.
-fn intrinsic(
-  place: Place,
-  name: String,
-  result: LlvmType,
-  arguments: []LlvmValue,
-) -> LlvmValue {
-  type_ := function_type(
-    result,
-    parameters: [type_of(value: argument) for argument in arguments],
-  )
+fn intrinsic(place: Place, name: String, result: LlvmType, arguments: []LlvmValue) -> LlvmValue {
+  type_ := function_type(result, parameters: [type_of(value: argument) for argument in arguments])
   function := function_named(module: place.module, name, type_)
   call(builder: place.builder, type_, function, arguments)
 }
 
 /// The vector of `lanes` lanes, each `value`.
-fn splat_of(
-  place: Place,
-  given: LlvmType,
-  value: LlvmValue,
-  lanes: usize,
-) -> LlvmValue {
+fn splat_of(place: Place, given: LlvmType, value: LlvmValue, lanes: usize) -> LlvmValue {
   mut made := poison(given)
   for at in 0..lanes {
     made = insert_element(
       builder: place.builder,
-      vector: made,
+      vector:  made,
       element: value,
-      index: word_constant(place, value: Int(at)),
+      index:   word_constant(place, value: Int(at)),
     )
   }
   made
@@ -1411,9 +1270,9 @@ fn lane_of_word(place: Place, lane: Lane, word: LlvmValue) -> LlvmValue {
     } else {
       cast(
         builder: place.builder,
-        opcode: number(LLVMTRUNC),
-        value: word,
-        target: lane_type(types: place.types, lane),
+        opcode:  number(LLVMTRUNC),
+        value:   word,
+        target:  lane_type(types: place.types, lane),
       )
     },
     FloatLane { width } => if width == 64 {
@@ -1421,16 +1280,16 @@ fn lane_of_word(place: Place, lane: Lane, word: LlvmValue) -> LlvmValue {
     } else {
       cast(
         builder: place.builder,
-        opcode: number(LLVMFPTRUNC),
-        value: as_double(place, value: word),
-        target: place.types.float,
+        opcode:  number(LLVMFPTRUNC),
+        value:   as_double(place, value: word),
+        target:  place.types.float,
       )
     },
     MaskLane => cast(
       builder: place.builder,
-      opcode: number(LLVMTRUNC),
-      value: word,
-      target: place.types.bit,
+      opcode:  number(LLVMTRUNC),
+      value:   word,
+      target:  place.types.bit,
     ),
   }
 }
@@ -1443,7 +1302,7 @@ fn word_of_lane(place: Place, lane: Lane, value: LlvmValue) -> LlvmValue {
     } else {
       cast(
         builder: place.builder,
-        opcode: number(if signed {
+        opcode:  number(if signed {
           LLVMSEXT
         } else {
           LLVMZEXT
@@ -1457,17 +1316,12 @@ fn word_of_lane(place: Place, lane: Lane, value: LlvmValue) -> LlvmValue {
       value: if width == 64 {
         value
       } else {
-        cast(
-          builder: place.builder,
-          opcode: number(LLVMFPEXT),
-          value,
-          target: place.types.double,
-        )
+        cast(builder: place.builder, opcode: number(LLVMFPEXT), value, target: place.types.double)
       },
     ),
     MaskLane => cast(
       builder: place.builder,
-      opcode: number(LLVMZEXT),
+      opcode:  number(LLVMZEXT),
       value,
       target: place.types.word,
     ),
@@ -1491,21 +1345,14 @@ fn lanes_in(_type: ValueType) -> usize {
 }
 
 /// The vector of a float type's lanes each holding `bits` as their bits: infinity's, or `-0.0`'s.
-fn float_bits_vector(
-  place: Place,
-  vector: ValueType,
-  bits32, bits64: Int,
-) -> LlvmValue {
+fn float_bits_vector(place: Place, vector: ValueType, bits32, bits64: Int) -> LlvmValue {
   lane := lane_in(vector)
   width := lane_bits_of(lane)
-  integers := Vector {
-    lane: IntegerLane { width, signed: false },
-    lanes: lanes_in(vector),
-  }
+  integers := Vector { lane: IntegerLane { width, signed: false }, lanes: lanes_in(vector) }
   integer_lane := integer_type(context: place.types.context, width: Int(width))
   one := constant_integer(
     integer: integer_lane,
-    value: if width == 32 {
+    value:   if width == 32 {
       bits32
     } else {
       bits64
@@ -1513,14 +1360,14 @@ fn float_bits_vector(
   )
   cast(
     builder: place.builder,
-    opcode: number(LLVMBITCAST),
-    value: splat_of(
+    opcode:  number(LLVMBITCAST),
+    value:   splat_of(
       place,
       given: value_type(types: place.types, held: integers),
       value: one,
       lanes: lanes_in(vector),
     ),
-    target: value_type(types: place.types, held: vector),
+    target:  value_type(types: place.types, held: vector),
   )
 }
 
@@ -1580,12 +1427,12 @@ fn vector_value(
       for at in 0..lanes_in(gives) {
         made = insert_element(
           builder,
-          vector: made,
+          vector:  made,
           element: constant_integer(
             integer: lane_type(types, lane: lane_in(gives)),
-            value: Int(at),
+            value:   Int(at),
           ),
-          index: word_constant(place, value: Int(at)),
+          index:   word_constant(place, value: Int(at)),
         )
       }
       made
@@ -1597,8 +1444,8 @@ fn vector_value(
       } else {
         LLVMADD
       }),
-      left: first,
-      right: second,
+      left:   first,
+      right:  second,
     ),
     VectorSubtract => binary(
       builder,
@@ -1607,8 +1454,8 @@ fn vector_value(
       } else {
         LLVMSUB
       }),
-      left: first,
-      right: second,
+      left:   first,
+      right:  second,
     ),
     VectorMultiply => binary(
       builder,
@@ -1617,8 +1464,8 @@ fn vector_value(
       } else {
         LLVMMUL
       }),
-      left: first,
-      right: second,
+      left:   first,
+      right:  second,
     ),
     VectorDivide => binary(
       builder,
@@ -1629,66 +1476,48 @@ fn vector_value(
       } else {
         LLVMUDIV
       }),
-      left: first,
-      right: second,
+      left:   first,
+      right:  second,
     ),
     VectorMinimum => intrinsic(
       place,
-      name: if floats {
+      name:      if floats {
         f"llvm.minnum.{vector_suffix(gives)}"
       } else {
         f"llvm.{sign}min.{vector_suffix(gives)}"
       },
-      result: given,
+      result:    given,
       arguments: [first, second],
     ),
     VectorMaximum => intrinsic(
       place,
-      name: if floats {
+      name:      if floats {
         f"llvm.maxnum.{vector_suffix(gives)}"
       } else {
         f"llvm.{sign}max.{vector_suffix(gives)}"
       },
-      result: given,
+      result:    given,
       arguments: [first, second],
     ),
-    VectorAndBits => binary(
-      builder,
-      opcode: number(LLVMAND),
-      left: first,
-      right: second,
-    ),
-    VectorOrBits => binary(
-      builder,
-      opcode: number(LLVMOR),
-      left: first,
-      right: second,
-    ),
-    VectorXorBits => binary(
-      builder,
-      opcode: number(LLVMXOR),
-      left: first,
-      right: second,
-    ),
+    VectorAndBits => binary(builder, opcode: number(LLVMAND), left: first, right: second),
+    VectorOrBits => binary(builder, opcode: number(LLVMOR), left: first, right: second),
+    VectorXorBits => binary(builder, opcode: number(LLVMXOR), left: first, right: second),
     VectorOverflows(overflow) => {
       name := match overflow {
         AddOverflows => "add",
         SubtractOverflows => "sub",
         MultiplyOverflows => "mul",
       }
-      pair := struct_type(
-        context: types.context,
-        elements: [type_of(value: first), given],
-      )
+      pair := struct_type(context: types.context, elements: [type_of(value: first), given])
       extract_value(
         builder,
         aggregate: intrinsic(
           place,
-          name: f"llvm.{operand_sign}{name}.with.overflow.{vector_suffix(first_type)}",
-          result: pair,
+          name:      f"llvm.{operand_sign}{name}.with.overflow.{vector_suffix(first_type)}",
+          result:    pair,
           arguments: [first, second],
         ),
-        index: 1,
+        index:     1,
       )
     },
     VectorEqual | VectorNotEqual | VectorLess | VectorAtMost => if operand_floats {
@@ -1700,8 +1529,8 @@ fn vector_value(
           VectorLess => LLVMREALOLT,
           _ => LLVMREALOLE,
         }),
-        left: first,
-        right: second,
+        left:      first,
+        right:     second,
       )
     } else {
       integer_compare(
@@ -1720,28 +1549,23 @@ fn vector_value(
             LLVMINTULE
           },
         }),
-        left: first,
-        right: second,
+        left:      first,
+        right:     second,
       )
     },
     SquareRoot => intrinsic(
       place,
-      name: f"llvm.sqrt.{vector_suffix(gives)}",
-      result: given,
+      name:      f"llvm.sqrt.{vector_suffix(gives)}",
+      result:    given,
       arguments: [first],
     ),
     Absolute => if floats {
-      intrinsic(
-        place,
-        name: f"llvm.fabs.{vector_suffix(gives)}",
-        result: given,
-        arguments: [first],
-      )
+      intrinsic(place, name: f"llvm.fabs.{vector_suffix(gives)}", result: given, arguments: [first])
     } else if signed {
       intrinsic(
         place,
-        name: f"llvm.abs.{vector_suffix(gives)}",
-        result: given,
+        name:      f"llvm.abs.{vector_suffix(gives)}",
+        result:    given,
         arguments: [first, constant_integer(integer: types.bit, value: 0)],
       )
     } else {
@@ -1750,13 +1574,13 @@ fn vector_value(
     Finite => float_compare(
       builder,
       predicate: number(LLVMREALOLT),
-      left: intrinsic(
+      left:      intrinsic(
         place,
-        name: f"llvm.fabs.{vector_suffix(first_type)}",
-        result: type_of(value: first),
+        name:      f"llvm.fabs.{vector_suffix(first_type)}",
+        result:    type_of(value: first),
         arguments: [first],
       ),
-      right: float_bits_vector(
+      right:     float_bits_vector(
         place,
         vector: first_type,
         bits32: 2139095040,
@@ -1772,26 +1596,26 @@ fn vector_value(
           bits32: 2147483648,
           bits64: 9223372036854775808,
         ),
-        index: word_constant(place, value: 0),
+        index:  word_constant(place, value: 0),
       )
       word_of_lane(
         place,
-        lane: lane_in(first_type),
+        lane:  lane_in(first_type),
         value: intrinsic(
           place,
-          name: f"llvm.vector.reduce.fadd.{vector_suffix(first_type)}",
-          result: lane_type(types, lane: lane_in(first_type)),
+          name:      f"llvm.vector.reduce.fadd.{vector_suffix(first_type)}",
+          result:    lane_type(types, lane: lane_in(first_type)),
           arguments: [negative_zero, first],
         ),
       )
     } else {
       word_of_lane(
         place,
-        lane: lane_in(first_type),
+        lane:  lane_in(first_type),
         value: intrinsic(
           place,
-          name: f"llvm.vector.reduce.add.{vector_suffix(first_type)}",
-          result: lane_type(types, lane: lane_in(first_type)),
+          name:      f"llvm.vector.reduce.add.{vector_suffix(first_type)}",
+          result:    lane_type(types, lane: lane_in(first_type)),
           arguments: [first],
         ),
       )
@@ -1809,51 +1633,46 @@ fn vector_value(
       }
       word_of_lane(
         place,
-        lane: lane_in(first_type),
+        lane:  lane_in(first_type),
         value: intrinsic(
           place,
           name,
-          result: lane_type(types, lane: lane_in(first_type)),
+          result:    lane_type(types, lane: lane_in(first_type)),
           arguments: [first],
         ),
       )
     },
     AllOf | AnyOf => word_of_lane(
       place,
-      lane: MaskLane,
+      lane:  MaskLane,
       value: intrinsic(
         place,
-        name: if operator == AllOf {
+        name:      if operator == AllOf {
           f"llvm.vector.reduce.and.{vector_suffix(first_type)}"
         } else {
           f"llvm.vector.reduce.or.{vector_suffix(first_type)}"
         },
-        result: types.bit,
+        result:    types.bit,
         arguments: [first],
       ),
     ),
-    LaneSelect => select_value(
-      builder,
-      condition: first,
-      then: second,
-      otherwise: third,
-    ),
+    LaneSelect => select_value(builder, condition: first, then: second, otherwise: third),
     LaneOf => word_of_lane(
       place,
-      lane: lane_in(first_type),
+      lane:  lane_in(first_type),
       value: extract_element(builder, vector: first, index: second),
     ),
     MaskedLoad => intrinsic(
       place,
-      name: f"llvm.masked.load.{vector_suffix(gives)}.p0",
-      result: given,
+      name:      f"llvm.masked.load.{vector_suffix(gives)}.p0",
+      result:    given,
       arguments: [as_pointer(place, value: first), second, zeros(given)],
     ),
     MaskedStore => {
       _ := intrinsic(
         place,
-        name: f"llvm.masked.store.{vector_suffix(types_of.get(2) or Nothing)}.p0",
-        result: types.void,
+        name:      f"llvm.masked.store.{vector_suffix(types_of.get(2) or Nothing)}.p0",
+        result:    types.void,
         arguments: [third, as_pointer(place, value: first), second],
       )
       return None
@@ -1862,11 +1681,7 @@ fn vector_value(
 }
 
 /// Builds one instruction; the value it defines, if any.
-fn instruction_value(
-  place: Place,
-  values: []LlvmValue,
-  instruction: Instruction,
-) -> LlvmValue? {
+fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction) -> LlvmValue? {
   builder := place.builder
   types := place.types
   given := value_type(types, held: instruction.gives)
@@ -1874,10 +1689,7 @@ fn instruction_value(
     IntegerConstant(value) => if instruction.gives == Wide {
       constant_wide(integer: given, value: in_signed_range(value, wide: true))
     } else {
-      constant_integer(
-        integer: given,
-        value: in_signed_range(value, wide: false),
-      )
+      constant_integer(integer: given, value: in_signed_range(value, wide: false))
     },
     Extend { value, signed } => cast(
       builder,
@@ -1886,13 +1698,13 @@ fn instruction_value(
       } else {
         LLVMZEXT
       }),
-      value: operand(place, values, index: value),
+      value:  operand(place, values, index: value),
       target: types.wide,
     ),
     Truncate(value) => cast(
       builder,
       opcode: number(LLVMTRUNC),
-      value: operand(place, values, index: value),
+      value:  operand(place, values, index: value),
       target: types.word,
     ),
     Assemble(parts) => {
@@ -1902,8 +1714,8 @@ fn instruction_value(
         assembled = insert_value(
           builder,
           aggregate: assembled,
-          value: operand(place, values, index: part),
-          index: position,
+          value:     operand(place, values, index: part),
+          index:     position,
         )
         position += 1
       }
@@ -1912,32 +1724,32 @@ fn instruction_value(
     ExtractWord { aggregate, word } => extract_value(
       builder,
       aggregate: operand(place, values, index: aggregate),
-      index: Int(word),
+      index:     Int(word),
     ),
     InsertWord { aggregate, word, value } => insert_value(
       builder,
       aggregate: operand(place, values, index: aggregate),
-      value: operand(place, values, index: value),
-      index: Int(word),
+      value:     operand(place, values, index: value),
+      index:     Int(word),
     ),
     TextAddress(text) => block_address(
       place,
-      global: place.texts.get(
-        numbered(numbers: place.text_numbers, at: text),
-      ) or poison(types.pointer),
+      global: place.texts.get(numbered(numbers: place.text_numbers, at: text)) or poison(
+        types.pointer,
+      ),
     ),
     IntegerAddress(integer) => block_address(
       place,
-      global: place.integers.get(
-        numbered(numbers: place.integer_numbers, at: integer),
-      ) or poison(types.pointer),
+      global: place.integers.get(numbered(numbers: place.integer_numbers, at: integer)) or poison(
+        types.pointer,
+      ),
     ),
     FunctionAddress(function) => {
       found := function_in(module: place.module, name: llvm_name(function))
       cast(
         builder,
         opcode: number(LLVMPTRTOINT),
-        value: found or poison(types.pointer),
+        value:  found or poison(types.pointer),
         target: types.word,
       )
     },
@@ -1947,16 +1759,16 @@ fn instruction_value(
         value: binary(
           builder,
           opcode: operator_code(operator),
-          left: as_double(place, value: operand(place, values, index: left)),
-          right: as_double(place, value: operand(place, values, index: right)),
+          left:   as_double(place, value: operand(place, values, index: left)),
+          right:  as_double(place, value: operand(place, values, index: right)),
         ),
       )
     } else {
       binary(
         builder,
         opcode: operator_code(operator),
-        left: operand(place, values, index: left),
-        right: operand(place, values, index: right),
+        left:   operand(place, values, index: left),
+        right:  operand(place, values, index: right),
       )
     },
     Compare { comparison, left, right } => if comparison == FloatLess
@@ -1964,15 +1776,15 @@ fn instruction_value(
       float_compare(
         builder,
         predicate: predicate(comparison),
-        left: as_double(place, value: operand(place, values, index: left)),
-        right: as_double(place, value: operand(place, values, index: right)),
+        left:      as_double(place, value: operand(place, values, index: left)),
+        right:     as_double(place, value: operand(place, values, index: right)),
       )
     } else {
       integer_compare(
         builder,
         predicate: predicate(comparison),
-        left: operand(place, values, index: left),
-        right: operand(place, values, index: right),
+        left:      operand(place, values, index: left),
+        right:     operand(place, values, index: right),
       )
     },
     Overflows { operator, signed, left, right } => {
@@ -1994,17 +1806,17 @@ fn instruction_value(
       }
       intrinsic := function_in(
         module: place.module,
-        name: f"llvm.{sign}{name}.with.overflow.{width}",
+        name:   f"llvm.{sign}{name}.with.overflow.{width}",
       ) or LlvmValue { pointer: null_pointer() }
       extract_value(
         builder,
         aggregate: call(
           builder,
-          type_: global_type(intrinsic),
-          function: intrinsic,
+          type_:     global_type(intrinsic),
+          function:  intrinsic,
           arguments: [first, operand(place, values, index: right)],
         ),
-        index: 1,
+        index:     1,
       )
     },
     FloatRounded { value, format } => {
@@ -2014,13 +1826,10 @@ fn instruction_value(
         value: cast(
           builder,
           opcode: number(LLVMFPEXT),
-          value: cast(
+          value:  cast(
             builder,
             opcode: number(LLVMFPTRUNC),
-            value: as_double(
-              place,
-              value: operand(place, values, index: value),
-            ),
+            value:  as_double(place, value: operand(place, values, index: value)),
             target: narrow,
           ),
           target: types.double,
@@ -2028,26 +1837,23 @@ fn instruction_value(
       )
     },
     FloatFunction { value, function } => {
-      intrinsic := function_in(
-        module: place.module,
-        name: f"llvm.{function}.f64",
-      ) or LlvmValue { pointer: null_pointer() }
+      intrinsic := function_in(module: place.module, name: f"llvm.{function}.f64") or LlvmValue {
+        pointer: null_pointer(),
+      }
       as_word(
         place,
         value: call(
           builder,
-          type_: global_type(intrinsic),
-          function: intrinsic,
-          arguments: [
-            as_double(place, value: operand(place, values, index: value)),
-          ],
+          type_:     global_type(intrinsic),
+          function:  intrinsic,
+          arguments: [as_double(place, value: operand(place, values, index: value))],
         ),
       )
     },
     BitWord(bit) => cast(
       builder,
       opcode: number(LLVMZEXT),
-      value: operand(place, values, index: bit),
+      value:  operand(place, values, index: bit),
       target: types.word,
     ),
     OnVectors { operator, operands } => vector_value(
@@ -2055,13 +1861,13 @@ fn instruction_value(
       operator,
       operands: [operand(place, values, index: taken) for taken in operands],
       types_of: [place.vectors.get(taken.value) or Word for taken in operands],
-      gives: instruction.gives,
+      gives:    instruction.gives,
     ),
     Load { address, offset, width } => {
       at := memory_place(
         place,
         address: operand(place, values, index: address),
-        offset: Int(offset),
+        offset:  Int(offset),
         width,
       )
       match width {
@@ -2074,7 +1880,7 @@ fn instruction_value(
           } else {
             LLVMZEXT
           }),
-          value: load(builder, type_: memory_type(place, width), address: at),
+          value:  load(builder, type_: memory_type(place, width), address: at),
           target: types.word,
         ),
         Float32 => as_word(
@@ -2082,7 +1888,7 @@ fn instruction_value(
           value: cast(
             builder,
             opcode: number(LLVMFPEXT),
-            value: load(builder, type_: types.float, address: at),
+            value:  load(builder, type_: types.float, address: at),
             target: types.double,
           ),
         ),
@@ -2092,7 +1898,7 @@ fn instruction_value(
       at := memory_place(
         place,
         address: operand(place, values, index: address),
-        offset: Int(offset),
+        offset:  Int(offset),
         width,
       )
       stored := operand(place, values, index: value)
@@ -2101,20 +1907,20 @@ fn instruction_value(
         Unaligned => store(builder, value: stored, address: at, alignment: 1),
         Narrow { .. } => store(
           builder,
-          value: cast(
+          value:   cast(
             builder,
             opcode: number(LLVMTRUNC),
-            value: stored,
+            value:  stored,
             target: memory_type(place, width),
           ),
           address: at,
         ),
         Float32 => store(
           builder,
-          value: cast(
+          value:   cast(
             builder,
             opcode: number(LLVMFPTRUNC),
-            value: as_double(place, value: stored),
+            value:  as_double(place, value: stored),
             target: types.float,
           ),
           address: at,
@@ -2126,29 +1932,20 @@ fn instruction_value(
       at := memory_place(
         place,
         address: operand(place, values, index: address),
-        offset: Int(offset),
-        width: Whole,
+        offset:  Int(offset),
+        width:   Whole,
       )
       before := load(builder, type_: given, address: at, alignment: 8)
-      store(
-        builder,
-        value: operand(place, values, index: value),
-        address: at,
-        alignment: 8,
-      )
+      store(builder, value: operand(place, values, index: value), address: at, alignment: 8)
       before
     },
     PartAddress { block, offset } => binary(
       builder,
       opcode: number(LLVMADD),
-      left: operand(place, values, index: block),
-      right: word_constant(place, value: Int(offset) * 8),
+      left:   operand(place, values, index: block),
+      right:  word_constant(place, value: Int(offset) * 8),
     ),
-    ReadSlot(slot) => load(
-      builder,
-      type_: given,
-      address: slot_place(place, index: slot.value),
-    ),
+    ReadSlot(slot) => load(builder, type_: given, address: slot_place(place, index: slot.value)),
     SwapSlot { slot, value } => {
       at := slot_place(place, index: slot.value)
       before := load(builder, type_: given, address: at)
@@ -2160,14 +1957,14 @@ fn instruction_value(
     Move(value) => operand(place, values, index: value),
     Unique { value, copy } => call_named(
       place,
-      name: copy,
-      given: types.word,
+      name:      copy,
+      given:     types.word,
       arguments: [operand(place, values, index: value)],
     ),
     WriteSlot { slot, value } => {
       store(
         builder,
-        value: operand(place, values, index: value),
+        value:   operand(place, values, index: value),
         address: slot_place(place, index: slot.value),
       )
       None
@@ -2175,7 +1972,7 @@ fn instruction_value(
     SlotAddress(slot) => cast(
       builder,
       opcode: number(LLVMPTRTOINT),
-      value: slot_place(place, index: slot.value),
+      value:  slot_place(place, index: slot.value),
       target: types.word,
     ),
     CallNamed { function, arguments } => {
@@ -2183,11 +1980,7 @@ fn instruction_value(
         place,
         name: function,
         given,
-        arguments: [operand(
-          place,
-          values,
-          index: argument,
-        ) for argument in arguments],
+        arguments: [operand(place, values, index: argument) for argument in arguments],
       )
       if instruction.gives == Nothing {
         None
@@ -2196,21 +1989,14 @@ fn instruction_value(
       }
     },
     CallAddress { address, arguments } => {
-      passed := [operand(
-        place,
-        values,
-        index: argument,
-      ) for argument in arguments]
+      passed := [operand(place, values, index: argument) for argument in arguments]
       made := call(
         builder,
-        type_: function_type(
-          result: given,
+        type_:     function_type(
+          result:     given,
           parameters: [type_of(value: argument) for argument in passed],
         ),
-        function: as_pointer(
-          place,
-          value: operand(place, values, index: address),
-        ),
+        function:  as_pointer(place, value: operand(place, values, index: address)),
         arguments: passed,
       )
       if instruction.gives == Nothing {
@@ -2222,8 +2008,8 @@ fn instruction_value(
     Dup(value) => {
       _ := call_named(
         place,
-        name: "strata.dup",
-        given: types.void,
+        name:      "strata.dup",
+        given:     types.void,
         arguments: [operand(place, values, index: value)],
       )
       None
@@ -2231,8 +2017,8 @@ fn instruction_value(
     Retain(value) => {
       _ := call_named(
         place,
-        name: "strata.dup",
-        given: types.void,
+        name:      "strata.dup",
+        given:     types.void,
         arguments: [operand(place, values, index: value)],
       )
       None
@@ -2240,8 +2026,8 @@ fn instruction_value(
     TakeOut { value, block, offset } => {
       _ := call_named(
         place,
-        name: "strata.take",
-        given: types.void,
+        name:      "strata.take",
+        given:     types.void,
         arguments: [
           operand(place, values, index: value),
           operand(place, values, index: block),
@@ -2261,8 +2047,8 @@ fn instruction_value(
     DropBy { value, release } => {
       _ := call_named(
         place,
-        name: "strata.drop",
-        given: types.void,
+        name:      "strata.drop",
+        given:     types.void,
         arguments: [
           operand(place, values, index: value),
           as_pointer(place, value: operand(place, values, index: release)),
@@ -2275,16 +2061,10 @@ fn instruction_value(
 
 /// A call of `strata.drop` with `value` and the release routine `release`.
 fn dropped(place: Place, value: LlvmValue, release: String) {
-  routine := function_in(
-    module: place.module,
-    name: llvm_name(release),
-  ) or poison(place.types.pointer)
-  _ := call_named(
-    place,
-    name: "strata.drop",
-    given: place.types.void,
-    arguments: [value, routine],
+  routine := function_in(module: place.module, name: llvm_name(release)) or poison(
+    place.types.pointer,
   )
+  _ := call_named(place, name: "strata.drop", given: place.types.void, arguments: [value, routine])
 }
 
 /// Builds the end of a block.
@@ -2302,13 +2082,10 @@ fn block_end(
     Branch { condition, then, otherwise } => branch(
       builder,
       condition: operand(place, values, index: condition),
-      then: blocks.get(then.value) or missing,
+      then:      blocks.get(then.value) or missing,
       otherwise: blocks.get(otherwise.value) or missing,
     ),
-    ReturnValue(value) => return_value(
-      builder,
-      value: operand(place, values, index: value),
-    ),
+    ReturnValue(value) => return_value(builder, value: operand(place, values, index: value)),
     ReturnNothing => return_nothing(builder),
     Unreachable => unreachable(builder),
   }

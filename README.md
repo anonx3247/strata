@@ -75,7 +75,7 @@ hello, world
 
 # Working on Strata
 
-Everything here is written in Strata, as canonical text in `NAME.strata` module files (SPEC.md 2.10); the compiler builds itself. The folders: `compiler/` (the `strata` command), `core/`, `std/`, `runtime/` (the C runtime), `examples/`, `elaborate_samples/`, `kernel-check/`, `tools/`. `old/std/` holds the previous implementation's std as text, for porting; `docs/` describes what is built, `site/` is strata-lang.dev; `editors/` holds the tree-sitter grammar, its Helix setup and the VS Code extension.
+Everything here is written in Strata, as canonical text in `NAME.strata` module files (SPEC.md 2.10); the compiler builds itself. The folders: `compiler/` (the `strata` command), `core/`, `std/`, `runtime/` (the C runtime), `examples/`, `elaborate_samples/`, `kernel-check/`, `tools/`.  `docs/` describes what is built, `site/` is strata-lang.dev; `editors/` holds the tree-sitter grammar, its Helix setup and the VS Code extension.
 
 ### Build and check
 
@@ -142,7 +142,7 @@ A module file may hold git's conflict markers (SPEC.md 4.3): the sides of one wh
   - `print/`: the printer of section 2.10: `module`, `expressions`, `settings`, `sugar_readers`, `layout`, `tokens`, `highlight`, and its tests.
   - `package/`: a package read from its folder: `loading`, `planning` (what a change to the text gives), `current` (`load_current`), `ranges`, `format` (`fmt`), `tree_store` (the store).
   - `backend/`: `module` (`build_llvm`, `run_llvm_jit`, the precompiled core and std); `lower/` (the stored tree to the mid-level IR); `mir/` (the IR and its passes in `passes`: counting (`count`, SPEC.md 10.1), `parts`, `control`, `destinations`, `under` (allocators), `mutexes`, `alike`, `shared`, `panics`; `stages`, `model`, `no_block` (`noalloc`), `advice` (`advise`), `library`, `text` (`dump --mir`)); `llvm/` (`builder`: LLVM modules through LLVM's C API, `llvm_c` its binding; `in_process`: optimised and compiled to objects inside the compiler; `jit`: ORC for `run --jit` and `repl`; `link`: the executable, with the C runtime).
-  - `verification/`: the ladder of section 8: `ladder`, `proof_cache`, `proven_checks`, `certificate`, `run` (the `verify` command's options, lines and counts), `samples` (`verify --samples`); `obligation/` (the kinds of 8.1, and `walk`: a stored definition run on terms); `static/` (rung 1); `smt/` (rung 2, z3); `kernel/` (rung 3: `core` is the trusted part; `translate` the stored tree to kernel terms; `goals` its tests); `fuzz/`.
+  - `verification/`: the ladder of section 8: `ladder`, `proof_cache`, `proven_checks`, `certificate`, `run` (the `verify` command's options, lines and counts), `samples` (an integration test of the prover's parts); `obligation/` (the kinds of 8.1, and `walk`: a stored definition run on terms); `static/` (rung 1); `smt/` (rung 2, z3); `kernel/` (rung 3: `core` is the trusted part; `translate` the stored tree to kernel terms; `goals` its tests); `fuzz/`.
   - `foreign/`: the C header importer (`bind-c`, section 11.2) and binding packages.
   - `laws/`: laws over the whole pipeline: `module` (section 3's laws over a stored package), `elaborate` (elaborate's tests), `round_trip` and `print_round_trip` (2.11), `foreign`, `run`.
   - `command/`: one module per command, and `line` (options, loading for a command).

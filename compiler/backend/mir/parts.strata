@@ -45,10 +45,7 @@ pub fn spread_aggregate_counts(program: Program) -> Program {
 }
 
 /// One counted routine as `spread_aggregate_counts` gives it.
-pub fn routine_counts_spread(
-  parts: Dict[String, []CountedWord],
-  routine: Routine,
-) -> Routine {
+pub fn routine_counts_spread(parts: Dict[String, []CountedWord], routine: Routine) -> Routine {
   if parts.len() == 0 {
     return routine
   }
@@ -81,10 +78,7 @@ pub fn typed_after_counting(program: Program) -> Program {
 }
 
 /// The words of the aggregates of a routine's values whose kind or release names them.
-fn words_of_kind(
-  _kind: Kind,
-  parts: Dict[String, []CountedWord],
-) -> []CountedWord {
+fn words_of_kind(_kind: Kind, parts: Dict[String, []CountedWord]) -> []CountedWord {
   match _kind {
     Counted { release } => parts.get(release) or [],
     Plain => [],
@@ -116,19 +110,12 @@ noalloc fn is_count_operation(_operation: Operation) -> Bool {
 }
 
 /// The type of a value by `types`; a word when absent.
-fn type_in(
-  types: IndexDict[ValueIndex, ValueType],
-  value: ValueIndex,
-) -> ValueType {
+fn type_in(types: IndexDict[ValueIndex, ValueType], value: ValueIndex) -> ValueType {
   types.get(value) or Word
 }
 
 /// One routine with its values typed (`typed_after_counting`) and, when `spreads`, its aggregates' counts spread over their words: changed in place, block by block. A block's instructions are made again only from its first instruction that spreading turns into others (`expands`); before that, and in every other block, a retyped instruction (`retyped`) is put where it was.
-fn spread_routine(
-  parts: Dict[String, []CountedWord],
-  routine: Routine,
-  spreads: Bool,
-) -> Routine {
+fn spread_routine(parts: Dict[String, []CountedWord], routine: Routine, spreads: Bool) -> Routine {
   mut types := value_types(routine)
   kinds := routine.value_kinds
   slot_types := routine.slot_types
@@ -140,10 +127,7 @@ fn spread_routine(
   count := spread.blocks.len()
   while index < count {
     mut block := spread.blocks.item(index)
-    mut spread.blocks.put(
-      index,
-      item: BasicBlock { instructions: [], end: block.end },
-    )
+    mut spread.blocks.put(index, item: BasicBlock { instructions: [], end: block.end })
     spread_block(
       parts,
       kinds,
@@ -161,8 +145,7 @@ fn spread_routine(
   if kinds.len() == first_added {
     mut spread.value_kinds.append(added_kinds)
   } else {
-    spread.value_kinds = [kinds.get(value) or Plain for value in 0..first_added]
-      + added_kinds
+    spread.value_kinds = [kinds.get(value) or Plain for value in 0..first_added] + added_kinds
   }
   spread
 }
@@ -233,10 +216,8 @@ fn expands(
   types: IndexDict[ValueIndex, ValueType],
 ) -> Bool {
   match instruction.operation {
-    Dup(value) | Retain(value) => spreads
-      && is_aggregate(type_in(types, value)),
-    Drop { value, .. } | Release { value, .. } => spreads
-      && is_aggregate(type_in(types, value)),
+    Dup(value) | Retain(value) => spreads && is_aggregate(type_in(types, value)),
+    Drop { value, .. } | Release { value, .. } => spreads && is_aggregate(type_in(types, value)),
     TakeOut { value, .. } => spreads && is_aggregate(type_in(types, value)),
     SwapSlot { slot, value } => is_aggregate(slot_types.get(slot) or Word)
       && type_in(types, value) == Word,
@@ -339,7 +320,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -348,7 +329,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: Dup(word),
         )
       }
@@ -361,7 +342,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -370,7 +351,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: Retain(word),
         )
       }
@@ -383,7 +364,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -392,7 +373,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: Drop { value: word, release: part.release },
         )
       }
@@ -405,7 +386,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -414,7 +395,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: Release { value: word, release: part.release },
         )
       }
@@ -427,7 +408,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Word,
+          gives:     Word,
           operation: ExtractWord { aggregate: value, word: part.word },
         )
         _ := added(
@@ -436,7 +417,7 @@ fn spread_instruction(
           mut values,
           mut added_kinds,
           mut instructions,
-          gives: Nothing,
+          gives:     Nothing,
           operation: TakeOut { value: word, block, offset: offset + part.word },
         )
       }
@@ -449,7 +430,7 @@ fn spread_instruction(
         mut values,
         mut added_kinds,
         mut instructions,
-        gives: held,
+        gives:     held,
         operation: Assemble([value for _ in 0..words_held(held)]),
       )
       mut instructions.push(

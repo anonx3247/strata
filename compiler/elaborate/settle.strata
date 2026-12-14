@@ -12,13 +12,7 @@ use syntax.tree.{
   Pattern,
   Definition,
 }
-use syntax.walk.{
-  Node,
-  DefinitionNode,
-  ExpressionNode,
-  PatternNode,
-  map_children,
-}
+use syntax.walk.{Node, DefinitionNode, ExpressionNode, PatternNode, map_children}
 use elaborate.world.{
   Type,
   TypeNamed,
@@ -42,17 +36,14 @@ use elaborate.state.SettledTarget
 /// type parameter in scope, and the target found for each operator left for
 /// later.
 pub type SettleContext = {
-  pub core: CoreKeys,
-  pub slots: []Type,
-  pub binders: []usize,
+  pub core:         CoreKeys,
+  pub slots:        []Type,
+  pub binders:      []usize,
   pub self_generic: Bool,
-  pub targets: []SettledTarget?,
+  pub targets:      []SettledTarget?,
 }
 
-pub fn settle_definition(
-  context: SettleContext,
-  definition: Definition,
-) -> Definition {
+pub fn settle_definition(context: SettleContext, definition: Definition) -> Definition {
   match settle_node(context, node: DefinitionNode(definition)) {
     DefinitionNode(settled) => settled,
     _ => definition,
@@ -76,10 +67,7 @@ pub fn settle_node(context: SettleContext, node: Node) -> Node {
       ExpressionNode(Expression { type_: typed, form })
     },
     PatternNode(pattern) => PatternNode(
-      Pattern {
-        type_: settle_typed(context, typed: pattern.type_),
-        form: pattern.form,
-      },
+      Pattern { type_: settle_typed(context, typed: pattern.type_), form: pattern.form },
     ),
     other => other,
   }
@@ -96,8 +84,8 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
         None => None,
       } {
         Some(declared) => type_expression(
-          core: context.core,
-          binders: context.binders,
+          core:         context.core,
+          binders:      context.binders,
           self_generic: context.self_generic,
           declared,
         ).form,
@@ -154,8 +142,8 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
           Some(declared) => settle_expression(
             context,
             expression: type_expression(
-              core: context.core,
-              binders: context.binders,
+              core:         context.core,
+              binders:      context.binders,
               self_generic: context.self_generic,
               declared,
             ),
@@ -169,10 +157,7 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
   }
 }
 
-pub fn settle_expression(
-  context: SettleContext,
-  expression: Expression,
-) -> Expression {
+pub fn settle_expression(context: SettleContext, expression: Expression) -> Expression {
   match settle_node(context, node: ExpressionNode(expression)) {
     ExpressionNode(settled) => settled,
     _ => expression,
@@ -199,12 +184,8 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
       }
       TypeRecord { fields: changed, open }
     },
-    TypeTuple { elements } => TypeTuple {
-      elements: settle_types(context, items: elements),
-    },
-    TypeSum { members } => TypeSum {
-      members: settle_types(context, items: members),
-    },
+    TypeTuple { elements } => TypeTuple { elements: settle_types(context, items: elements) },
+    TypeSum { members } => TypeSum { members: settle_types(context, items: members) },
     TypeFunction { parameters, result } => {
       mut changed: []FunctionParameter = []
       for parameter in parameters {
@@ -217,10 +198,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
           },
         )
       }
-      TypeFunction {
-        parameters: changed,
-        result: settle_type(context, declared: result),
-      }
+      TypeFunction { parameters: changed, result: settle_type(context, declared: result) }
     },
     TypeRefined { base, source } => TypeRefined {
       base: settle_type(context, declared: base),

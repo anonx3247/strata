@@ -57,7 +57,7 @@ pub fn format_package(
   if write {
     write_texts(
       folder,
-      texts: [FileText { file: one.file, text: one.text } for one in reprinted],
+      texts:   [FileText { file: one.file, text: one.text } for one in reprinted],
       removed: [],
       cap disk,
     ) except problem { return Err([Unplaced { message: problem }]) }

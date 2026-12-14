@@ -43,13 +43,7 @@ use verification.smt.terms.{
   print_term,
   well_formed,
 }
-use verification.smt.solver.{
-  find_solver,
-  default_budget,
-  read_answer,
-  Unsatisfiable,
-  Failed,
-}
+use verification.smt.solver.{find_solver, default_budget, read_answer, Unsatisfiable, Failed}
 use verification.smt.verdict.{
   Proven,
   Refuted,
@@ -97,14 +91,7 @@ use verification.obligation.{
   Terminates,
   RequiresCanBeMet,
 }
-use verification.run.{
-  Options,
-  read_options,
-  verify_stated,
-  counts_of,
-  accepted,
-  report,
-}
+use verification.run.{Options, read_options, verify_stated, counts_of, accepted, report}
 
 /// A stamp for a sample: 31 zeros and a digit.
 fn stamp(_digit: String) -> String {
@@ -116,17 +103,12 @@ fn whole(mut terms: Terms, name: String) -> TermId ! TermError {
   unknown(
     mut terms,
     standing: Standing { definition: "sample.f", node: 0, role: name },
-    sort: IntegerSort,
+    sort:     IntegerSort,
   )
 }
 
 /// A term compared with a whole number.
-fn against(
-  mut terms: Terms,
-  operator: Operator,
-  left: TermId,
-  right: Int,
-) -> TermId ! TermError {
+fn against(mut terms: Terms, operator: Operator, left: TermId, right: Int) -> TermId ! TermError {
   right_ := integer(mut terms, value: right)
   apply(mut terms, operator, arguments: [left, right_])
 }
@@ -183,13 +165,8 @@ fn terms_are_shared() -> Bool {
   a := shared_sample(terms: mut first, reversed: false) except { return false }
   b := shared_sample(terms: mut second, reversed: true) except { return false }
   count := first.nodes.len()
-  repeated := shared_sample(terms: mut first, reversed: false) except {
-    return false
-  }
-  text := script(
-    terms: first,
-    assertions: [Assertion { name: "fact", term: a }],
-  )
+  repeated := shared_sample(terms: mut first, reversed: false) except { return false }
+  text := script(terms: first, assertions: [Assertion { name: "fact", term: a }])
   repeated == a
     && first.nodes.len() == count
     && a != b
@@ -209,9 +186,9 @@ fn wrong_sorts_are_refused() -> Bool {
     && apply(terms: mut store, operator: Not, arguments: [x]) is Err(_)
     && apply(terms: mut store, operator: Add, arguments: [x, 99]) is Err(_)
     && unknown(
-      terms: mut store,
+      terms:    mut store,
       standing: Standing { definition: "sample.f", node: 0, role: "x" },
-      sort: BooleanSort,
+      sort:     BooleanSort,
     ) is Err(_)
 }
 
@@ -290,51 +267,38 @@ fn solver_verdicts(
         },
         Err(_) => check(
           mut failed,
-          label: "the query's terms are made",
+          label:  "the query's terms are made",
           passed: false,
           cap console,
         ),
       },
-      Err(_) => check(
-        mut failed,
-        label: "the sample's terms are made",
-        passed: false,
-        cap console,
-      ),
+      Err(_) => check(mut failed, label: "the sample's terms are made", passed: false, cap console),
     }
   }
   check(
     mut failed,
-    label: "an answer that is cut is no verdict",
+    label:  "an answer that is cut is no verdict",
     passed: read_answer("unsat\n(a b") is Failed { .. },
     cap console,
   )
   check(
     mut failed,
-    label: "`unsat` with no core is no proof",
+    label:  "`unsat` with no core is no proof",
     passed: read_answer("unsat\n") is Failed { .. },
     cap console,
   )
   check(
     mut failed,
-    label: "an error is never a yes",
+    label:  "an error is never a yes",
     passed: !is_proven(
-      verdict_of(
-        answer: read_answer("(error \"no\")"),
-        goal: goal_name(),
-        budget: 10,
-      ),
+      verdict_of(answer: read_answer("(error \"no\")"), goal: goal_name(), budget: 10),
     ),
     cap console,
   )
 }
 
 /// An obligation with facts of five origins: `r > 4` from a callee's contract `r == x * x` and a refinement `x > 2`, beside three facts it does not need. `contract` picks the callee's contract, `other` the stamp of another callee.
-fn cache_sample(
-  mut terms: Terms,
-  clause: Int,
-  other: String,
-) -> Obligation ! TermError {
+fn cache_sample(mut terms: Terms, clause: Int, other: String) -> Obligation ! TermError {
   x := whole(mut terms, name: "x")!
   r := whole(mut terms, name: "r")!
   y := whole(mut terms, name: "y")!
@@ -352,8 +316,8 @@ fn cache_sample(
   natural := against(
     mut terms,
     operator: GreaterEqual,
-    left: w,
-    right: if other == stamp("5") {
+    left:     w,
+    right:    if other == stamp("5") {
       0
     } else {
       1
@@ -365,8 +329,7 @@ fn cache_sample(
   Obligation {
     definition: "sample.g",
     code_hash: stamp("1"),
-    stamp: f"000000000000000000000000000000{clause}"
-      + other.slice(from: 31, to: 32),
+    stamp: f"000000000000000000000000000000{clause}" + other.slice(from: 31, to: 32),
     node: 9,
     part: 0,
     facts: [
@@ -375,16 +338,8 @@ fn cache_sample(
         stamp: stamp(f"{3 + clause}"),
         term: promised,
       },
-      Fact {
-        origin: TypeRefinement { refined: "sample.Large" },
-        stamp: stamp("4"),
-        term: refined,
-      },
-      Fact {
-        origin: CalleeContract { callee: "sample.other" },
-        stamp: other,
-        term: natural,
-      },
+      Fact { origin: TypeRefinement { refined: "sample.Large" }, stamp: stamp("4"), term: refined },
+      Fact { origin: CalleeContract { callee: "sample.other" }, stamp: other, term: natural },
       own(term: small, node: 4),
       Fact { origin: PathNode { node: 5 }, stamp: stamp("1"), term: path },
     ],
@@ -406,17 +361,9 @@ fn cache_step(
 ) {
   mut store := empty_terms()
   match cache_sample(terms: mut store, clause, other) {
-    Ok(obligation) => match decide(
-      settings,
-      terms: mut store,
-      mut cache,
-      obligation,
-      cap process,
-    ) {
+    Ok(obligation) => match decide(settings, terms: mut store, mut cache, obligation, cap process) {
       Ok(outcome) => {
-        console.print(
-          f"        {verdict_text(outcome.verdict)} ({how_text(outcome.how)})",
-        )
+        console.print(f"        {verdict_text(outcome.verdict)} ({how_text(outcome.how)})")
         check(mut failed, label, passed: expected(outcome), cap console)
       },
       Err(_) => check(mut failed, label, passed: false, cap console),
@@ -444,35 +391,32 @@ fn cache_story(
   cap disk: Files,
   cap process: Process,
 ) {
-  console.print(
-    "proof cache: verdicts by code hash, stamp and prover version; cores replayed",
-  )
+  console.print("proof cache: verdicts by code hash, stamp and prover version; cores replayed")
   mut cache := empty_cache(settings.prover)
   cache_step(
     mut failed,
     settings,
     mut cache,
-    label: "first asked in full, proven by two of five facts",
+    label:    "first asked in full, proven by two of five facts",
     expected: outcome -> match outcome.verdict {
-      Proven { core, .. } => core.len() == 2
-        && outcome.how == ByFullQuery { fell_back: None },
+      Proven { core, .. } => core.len() == 2 && outcome.how == ByFullQuery { fell_back: None },
       _ => false,
     },
-    clause: 0,
-    other: stamp("5"),
+    clause:   0,
+    other:    stamp("5"),
     cap console,
     cap process,
   )
   written := encode(cache)
   check(
     mut failed,
-    label: "the cache's bytes read back as the cache",
+    label:  "the cache's bytes read back as the cache",
     passed: decode(written) == Ok(cache),
     cap console,
   )
   check(
     mut failed,
-    label: "a cut cache is refused",
+    label:  "a cut cache is refused",
     passed: decode(written.take(written.len().to_int() - 1)) is Err(_),
     cap console,
   )
@@ -482,34 +426,27 @@ fn cache_story(
       cache = read_cache(folder, prover: settings.prover, cap disk)
       check(
         mut failed,
-        label: f"kept in {folder}/strata.proofs and read back",
+        label:  f"kept in {folder}/strata.proofs and read back",
         passed: saved is Ok(_) && cache.verdicts.len() == 1,
         cap console,
       )
       check(
         mut failed,
-        label: "another prover's cache is not read",
-        passed: read_cache(
-          folder,
-          prover: "another prover",
-          cap disk,
-        ).verdicts.len()
-          == 0,
+        label:  "another prover's cache is not read",
+        passed: read_cache(folder, prover: "another prover", cap disk).verdicts.len() == 0,
         cap console,
       )
     },
-    None => console.print(
-      "        (no package folder found: the file is not written)",
-    ),
+    None => console.print("        (no package folder found: the file is not written)"),
   }
   cache_step(
     mut failed,
     settings,
     mut cache,
-    label: "the same code hash and stamp: the kept verdict, no solver",
+    label:    "the same code hash and stamp: the kept verdict, no solver",
     expected: outcome -> is_proven(outcome.verdict) && outcome.how == FromCache,
-    clause: 0,
-    other: stamp("5"),
+    clause:   0,
+    other:    stamp("5"),
     cap console,
     cap process,
   )
@@ -517,11 +454,10 @@ fn cache_story(
     mut failed,
     settings,
     mut cache,
-    label: "a callee it did not use changed: its core and that callee's fact",
-    expected: outcome -> is_proven(outcome.verdict)
-      && outcome.how == ByCore { sent: 3, of: 5 },
-    clause: 0,
-    other: stamp("6"),
+    label:    "a callee it did not use changed: its core and that callee's fact",
+    expected: outcome -> is_proven(outcome.verdict) && outcome.how == ByCore { sent: 3, of: 5 },
+    clause:   0,
+    other:    stamp("6"),
     cap console,
     cap process,
   )
@@ -529,11 +465,10 @@ fn cache_story(
     mut failed,
     settings,
     mut cache,
-    label: "the callee it used changed: its core and the new contract",
-    expected: outcome -> is_proven(outcome.verdict)
-      && outcome.how == ByCore { sent: 2, of: 5 },
-    clause: 1,
-    other: stamp("6"),
+    label:    "the callee it used changed: its core and the new contract",
+    expected: outcome -> is_proven(outcome.verdict) && outcome.how == ByCore { sent: 2, of: 5 },
+    clause:   1,
+    other:    stamp("6"),
     cap console,
     cap process,
   )
@@ -541,24 +476,21 @@ fn cache_story(
     mut failed,
     settings,
     mut cache,
-    label: "the core no longer proves it: the full query, refuted",
+    label:    "the core no longer proves it: the full query, refuted",
     expected: outcome -> outcome.verdict is Refuted { .. }
       && match outcome.how {
         ByFullQuery { fell_back } => fell_back is Some(_),
         _ => false,
       },
-    clause: 2,
-    other: stamp("6"),
+    clause:   2,
+    other:    stamp("6"),
     cap console,
     cap process,
   )
 }
 
 /// A sample for rung 1: its name, and its obligation.
-fn static_sample(
-  mut terms: Terms,
-  which: Int,
-) -> (String, Obligation) ! TermError {
+fn static_sample(mut terms: Terms, which: Int) -> (String, Obligation) ! TermError {
   x := whole(mut terms, name: "x")!
   y := whole(mut terms, name: "y")!
   z := whole(mut terms, name: "z")!
@@ -597,12 +529,7 @@ fn static_sample(
     right := apply(mut terms, operator: Subtract, arguments: [y, z])!
     second := against(mut terms, operator: LessEqual, left: right, right: 4)!
     whole_difference := apply(mut terms, operator: Subtract, arguments: [x, z])!
-    goal := against(
-      mut terms,
-      operator: LessEqual,
-      left: whole_difference,
-      right: 7,
-    )!
+    goal := against(mut terms, operator: LessEqual, left: whole_difference, right: 7)!
     return (
       "differences: x - y <= 3 and y - z <= 4 give x - z <= 7",
       sample_obligation(
@@ -630,20 +557,12 @@ fn static_sample(
     items := unknown(
       mut terms,
       standing: Standing { definition: "sample.f", node: 0, role: "items" },
-      sort: SequenceSort { element: IntegerSort },
+      sort:     SequenceSort { element: IntegerSort },
     )!
     length := apply(mut terms, operator: SequenceLength, arguments: [items])!
     if which == 6 {
-      goal := against(
-        mut terms,
-        operator: GreaterEqual,
-        left: length,
-        right: 0,
-      )!
-      return (
-        "lengths: len(items) >= 0 with no fact",
-        sample_obligation(facts: [], goal, node: 3),
-      )
+      goal := against(mut terms, operator: GreaterEqual, left: length, right: 0)!
+      return ("lengths: len(items) >= 0 with no fact", sample_obligation(facts: [], goal, node: 3))
     }
     first := against(mut terms, operator: GreaterEqual, left: x, right: 0)!
     last := against(mut terms, operator: Subtract, left: length, right: 1)!
@@ -677,19 +596,16 @@ fn static_sample(
     shape := unknown(
       mut terms,
       standing: Standing { definition: "sample.f", node: 0, role: "shape" },
-      sort: DatatypeSort { name: "sample.Shape" },
+      sort:     DatatypeSort { name: "sample.Shape" },
     )!
     round := apply(
       mut terms,
-      operator: IsConstructor {
-        datatype: "sample.Shape",
-        constructor: "Circle",
-      },
+      operator:  IsConstructor { datatype: "sample.Shape", constructor: "Circle" },
       arguments: [shape],
     )!
     dot := apply(
       mut terms,
-      operator: IsConstructor { datatype: "sample.Shape", constructor: "Dot" },
+      operator:  IsConstructor { datatype: "sample.Shape", constructor: "Dot" },
       arguments: [shape],
     )!
     goal := apply(mut terms, operator: Not, arguments: [dot])!
@@ -702,18 +618,14 @@ fn static_sample(
     flag := unknown(
       mut terms,
       standing: Standing { definition: "sample.f", node: 0, role: "ready" },
-      sort: BooleanSort,
+      sort:     BooleanSort,
     )!
     large := against(mut terms, operator: Greater, left: x, right: 5)!
     rule := apply(mut terms, operator: Implies, arguments: [flag, large])!
     goal := against(mut terms, operator: Greater, left: x, right: 0)!
     return (
       "Booleans: ready, and ready ==> x > 5, give x > 0",
-      sample_obligation(
-        facts: [own(term: flag, node: 1), own(term: rule, node: 2)],
-        goal,
-        node: 3,
-      ),
+      sample_obligation(facts: [own(term: flag, node: 1), own(term: rule, node: 2)], goal, node: 3),
     )
   }
   if which == 9 {
@@ -772,11 +684,7 @@ fn static_sample(
   goal := against(mut terms, operator: LessEqual, left: y, right: 4)!
   (
     "passed up: 2x + 3y <= 12 and x >= 0 give y <= 4",
-    sample_obligation(
-      facts: [own(term: first, node: 1), own(term: second, node: 2)],
-      goal,
-      node: 3,
-    ),
+    sample_obligation(facts: [own(term: first, node: 1), own(term: second, node: 2)], goal, node: 3),
   )
 }
 
@@ -803,7 +711,7 @@ fn static_beside_solver(
         mut cache := empty_cache(settings.prover)
         second := decide(
           settings: Settings { ...settings, only: Solver },
-          terms: mut store,
+          terms:    mut store,
           mut cache,
           obligation,
           cap process,
@@ -825,7 +733,7 @@ fn static_beside_solver(
             }
             check(
               mut failed,
-              label: f"{name}: {mine}; z3: {verdict_text(outcome.verdict)}",
+              label:  f"{name}: {mine}; z3: {verdict_text(outcome.verdict)}",
               passed: agree,
               cap console,
             )
@@ -833,58 +741,38 @@ fn static_beside_solver(
           Err(_) => check(mut failed, label: name, passed: false, cap console),
         }
       },
-      Err(_) => check(
-        mut failed,
-        label: f"sample {which} is made",
-        passed: false,
-        cap console,
-      ),
+      Err(_) => check(mut failed, label: f"sample {which} is made", passed: false, cap console),
     }
   }
   check(
     mut failed,
-    label: f"rung 1 decided {decided} of {static_sample_count()}",
+    label:  f"rung 1 decided {decided} of {static_sample_count()}",
     passed: decided == 12,
     cap console,
   )
 }
 
 /// `--rung static` lets rung 1 alone decide: what it passes up stays unknown.
-fn one_rung_alone(
-  mut failed: Int,
-  settings: Settings,
-  cap console: Console,
-  cap process: Process,
-) {
+fn one_rung_alone(mut failed: Int, settings: Settings, cap console: Console, cap process: Process) {
   mut store := empty_terms()
   mut cache := empty_cache(settings.prover)
   match static_sample(terms: mut store, which: 12) {
     Ok(sample) => match decide(
       settings: Settings { ...settings, only: Static },
-      terms: mut store,
+      terms:    mut store,
       mut cache,
       obligation: sample.1,
       cap process,
     ) {
       Ok(outcome) => check(
         mut failed,
-        label: "with rung 1 alone, what it passes up is unknown",
+        label:  "with rung 1 alone, what it passes up is unknown",
         passed: outcome.verdict is Unknown { .. } && cache.verdicts.len() == 0,
         cap console,
       ),
-      Err(_) => check(
-        mut failed,
-        label: "with rung 1 alone",
-        passed: false,
-        cap console,
-      ),
+      Err(_) => check(mut failed, label: "with rung 1 alone", passed: false, cap console),
     },
-    Err(_) => check(
-      mut failed,
-      label: "with rung 1 alone",
-      passed: false,
-      cap console,
-    ),
+    Err(_) => check(mut failed, label: "with rung 1 alone", passed: false, cap console),
   }
 }
 
@@ -916,26 +804,13 @@ fn stated_sample(mut _terms: Terms) -> []Stated ! TermError {
   positive := against(terms: mut _terms, operator: Greater, left: x, right: 0)!
   smaller := against(terms: mut _terms, operator: Subtract, left: x, right: 1)!
   below := apply(terms: mut _terms, operator: Less, arguments: [smaller, x])!
-  natural := against(
-    terms: mut _terms,
-    operator: GreaterEqual,
-    left: smaller,
-    right: 0,
-  )!
-  shrinks := apply(
-    terms: mut _terms,
-    operator: And,
-    arguments: [below, natural],
-  )!
+  natural := against(terms: mut _terms, operator: GreaterEqual, left: smaller, right: 0)!
+  shrinks := apply(terms: mut _terms, operator: And, arguments: [below, natural])!
   mut stated.push(
     Stated {
       kind: Terminates,
       obligation: Obligation {
-        ...sample_obligation(
-          facts: [own(term: positive, node: 1)],
-          goal: shrinks,
-          node: 30,
-        ),
+        ...sample_obligation(facts: [own(term: positive, node: 1)], goal: shrinks, node: 30),
         definition: "sample.half",
       },
       blocked: None,
@@ -945,11 +820,7 @@ fn stated_sample(mut _terms: Terms) -> []Stated ! TermError {
   mut stated.push(
     Stated {
       kind: EnsuresAtReturn,
-      obligation: Obligation {
-        ...ensured,
-        definition: "sample.search",
-        node: 7,
-      },
+      obligation: Obligation { ...ensured, definition: "sample.search", node: 7 },
       blocked: None,
     },
   )
@@ -965,11 +836,7 @@ fn stated_sample(mut _terms: Terms) -> []Stated ! TermError {
   mut stated.push(
     Stated {
       kind: RequiresCanBeMet,
-      obligation: Obligation {
-        ...contradicting,
-        definition: "sample.search",
-        node: 2,
-      },
+      obligation: Obligation { ...contradicting, definition: "sample.search", node: 2 },
       blocked: None,
     },
   )
@@ -984,23 +851,16 @@ fn verify_story(
   cap console: Console,
   cap process: Process,
 ) {
-  console.print(
-    "verify: each obligation up the ladder, its verdict with its rung, the counts",
-  )
+  console.print("verify: each obligation up the ladder, its verdict with its rung, the counts")
   mut store := empty_terms()
   mut cache := empty_cache(settings.prover)
   stated := stated_sample(mut store) except {
-    check(
-      mut failed,
-      label: "the sample obligations are made",
-      passed: false,
-      cap console,
-    )
+    check(mut failed, label: "the sample obligations are made", passed: false, cap console)
     return
   }
   lines := verify_stated(
     settings: Settings { ...settings, only: options.rung },
-    terms: mut store,
+    terms:    mut store,
     mut cache,
     stated,
     callees_end: true,
@@ -1013,26 +873,21 @@ fn verify_story(
   if options.rung is None {
     check(
       mut failed,
-      label: "an `ensures` is proven outright only where termination is",
-      passed: counts.proven == 4
-        && counts.proven_if_it_ends == 1
-        && counts.unknown == 1,
+      label:  "an `ensures` is proven outright only where termination is",
+      passed: counts.proven == 4 && counts.proven_if_it_ends == 1 && counts.unknown == 1,
       cap console,
     )
     check(
       mut failed,
-      label: "a `requires` no value meets is found",
+      label:  "a `requires` no value meets is found",
       passed: counts.refuted == 1,
       cap console,
     )
   }
   check(
     mut failed,
-    label: "`--require proven` accepts nothing but proven",
-    passed: !accepted(
-      counts,
-      options: Options { ...options, require_proven: true },
-    ),
+    label:  "`--require proven` accepts nothing but proven",
+    passed: !accepted(counts, options: Options { ...options, require_proven: true }),
     cap console,
   )
 }
@@ -1052,13 +907,13 @@ integration test the_provers_parts_pass_on_sample_terms(
   console.print("terms: hash-consed, printed once")
   check(
     mut failed,
-    label: "equal terms get one id, one hash in any order, and are printed once",
+    label:  "equal terms get one id, one hash in any order, and are printed once",
     passed: terms_are_shared(),
     cap console,
   )
   check(
     mut failed,
-    label: "a term of the wrong sorts is refused",
+    label:  "a term of the wrong sorts is refused",
     passed: wrong_sorts_are_refused(),
     cap console,
   )
@@ -1106,10 +961,7 @@ test rung_one_proves_ranges_and_refutes_in_a_checked_world {
   mut store := empty_terms()
   match static_sample(terms: mut store, which: 0) {
     Ok(sample) => {
-      assert static_verdict(
-        terms: store,
-        obligation: sample.1,
-      ) is Some(Proven { .. })
+      assert static_verdict(terms: store, obligation: sample.1) is Some(Proven { .. })
     },
     Err(_) => {
       assert false
@@ -1118,10 +970,7 @@ test rung_one_proves_ranges_and_refutes_in_a_checked_world {
   mut other := empty_terms()
   match static_sample(terms: mut other, which: 10) {
     Ok(sample) => {
-      assert static_verdict(
-        terms: other,
-        obligation: sample.1,
-      ) is Some(Refuted { .. })
+      assert static_verdict(terms: other, obligation: sample.1) is Some(Refuted { .. })
     },
     Err(_) => {
       assert false

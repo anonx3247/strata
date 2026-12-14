@@ -130,9 +130,7 @@ fn law_added(
       result.0
     },
     Err(error) => {
-      mut failures.push(
-        f"{name}: {error.step}: {error.reason}; goal: {error.goal}",
-      )
+      mut failures.push(f"{name}: {error.step}: {error.reason}; goal: {error.goal}")
       library
     },
   }
@@ -173,44 +171,36 @@ fn natural_laws(library: Library, mut failures: []String) -> Library {
   ]
   mut library_ := law_added(
     library,
-    name: "Natural.add_zero",
+    name:      "Natural.add_zero",
     statement: for_all(
       binders: [("a", natural())],
-      body: equals(
-        carrier: natural(),
-        left: sum(left: a, right: Name("zero")),
-        right: a,
-      ),
+      body:    equals(carrier: natural(), left: sum(left: a, right: Name("zero")), right: a),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Natural.add_successor",
+    library:   library_,
+    name:      "Natural.add_successor",
     statement: for_all(
       binders: [("a", natural()), ("b", natural())],
-      body: equals(
+      body:    equals(
         carrier: natural(),
-        left: sum(left: a, right: next(b)),
-        right: next(sum(left: a, right: b)),
+        left:    sum(left: a, right: next(b)),
+        right:   next(sum(left: a, right: b)),
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Natural.add_commutative",
+    library:   library_,
+    name:      "Natural.add_commutative",
     statement: for_all(
       binders: [("a", natural()), ("b", natural())],
-      body: equals(
-        carrier: natural(),
-        left: sum(left: a, right: b),
-        right: sum(left: b, right: a),
-      ),
+      body:    equals(carrier: natural(), left: sum(left: a, right: b), right: sum(left: b, right: a)),
     ),
-    steps: [
+    steps:     [
       Match {
         subject: "a",
         arms: [
@@ -225,17 +215,17 @@ fn natural_laws(library: Library, mut failures: []String) -> Library {
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Natural.add_associative",
+    library:   library_,
+    name:      "Natural.add_associative",
     statement: for_all(
       binders: [("a", natural()), ("b", natural()), ("c", natural())],
-      body: equals(
+      body:    equals(
         carrier: natural(),
-        left: sum(left: sum(left: a, right: b), right: Name("c")),
-        right: sum(left: a, right: sum(left: b, right: Name("c"))),
+        left:    sum(left: sum(left: a, right: b), right: Name("c")),
+        right:   sum(left: a, right: sum(left: b, right: Name("c"))),
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_
@@ -259,75 +249,59 @@ fn list_laws(library: Library, mut failures: []String) -> Library {
   ]
   mut library_ := law_added(
     library,
-    name: "List.append_associative",
+    name:      "List.append_associative",
     statement: for_all(
-      binders: [
-        ("item", Name("Type")),
-        ("xs", items),
-        ("ys", items),
-        ("zs", items),
-      ],
-      body: equals(
+      binders: [("item", Name("Type")), ("xs", items), ("ys", items), ("zs", items)],
+      body:    equals(
         carrier: items,
-        left: call(
-          function: "List.append",
-          arguments: [
-            item,
-            call(function: "List.append", arguments: [item, xs, ys]),
-            zs,
-          ],
+        left:    call(
+          function:  "List.append",
+          arguments: [item, call(function: "List.append", arguments: [item, xs, ys]), zs],
         ),
-        right: call(
-          function: "List.append",
-          arguments: [
-            item,
-            xs,
-            call(function: "List.append", arguments: [item, ys, zs]),
-          ],
+        right:   call(
+          function:  "List.append",
+          arguments: [item, xs, call(function: "List.append", arguments: [item, ys, zs])],
         ),
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "List.length_append",
+    library:   library_,
+    name:      "List.length_append",
     statement: for_all(
       binders: [("item", Name("Type")), ("xs", items), ("ys", items)],
-      body: equals(
+      body:    equals(
         carrier: natural(),
-        left: call(
-          function: "List.length",
-          arguments: [
-            item,
-            call(function: "List.append", arguments: [item, xs, ys]),
-          ],
+        left:    call(
+          function:  "List.length",
+          arguments: [item, call(function: "List.append", arguments: [item, xs, ys])],
         ),
-        right: sum(
-          left: call(function: "List.length", arguments: [item, xs]),
+        right:   sum(
+          left:  call(function: "List.length", arguments: [item, xs]),
           right: call(function: "List.length", arguments: [item, ys]),
         ),
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "List.append_empty",
+    library:   library_,
+    name:      "List.append_empty",
     statement: for_all(
       binders: [("item", Name("Type")), ("xs", items)],
-      body: equals(
+      body:    equals(
         carrier: items,
-        left: call(
-          function: "List.append",
+        left:    call(
+          function:  "List.append",
           arguments: [item, xs, call(function: "empty", arguments: [item])],
         ),
-        right: xs,
+        right:   xs,
       ),
     ),
-    steps: by_cases,
+    steps:     by_cases,
     mut failures,
   )
   library_
@@ -340,49 +314,42 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
   two := next(next(Name("zero")))
   mut library_ := law_added(
     library,
-    name: "fact_closes_the_goal",
+    name:      "fact_closes_the_goal",
     statement: for_all(
       binders: [("a", natural()), ("b", natural())],
-      body: equals(
-        carrier: natural(),
-        left: sum(left: b, right: a),
-        right: sum(left: a, right: b),
-      ),
+      body:    equals(carrier: natural(), left: sum(left: b, right: a), right: sum(left: a, right: b)),
     ),
-    steps: [
-      Fact {
-        name: "swapped",
-        proof: call(function: "Natural.add_commutative", arguments: [b, a]),
-      },
+    steps:     [
+      Fact { name: "swapped", proof: call(function: "Natural.add_commutative", arguments: [b, a]) },
     ],
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "hypothesis_rewrites",
+    library:   library_,
+    name:      "hypothesis_rewrites",
     statement: for_all(
       binders: [
         ("a", natural()),
         ("b", natural()),
         ("same", equals(carrier: natural(), left: a, right: b)),
       ],
-      body: equals(carrier: natural(), left: next(a), right: next(b)),
+      body:    equals(carrier: natural(), left: next(a), right: next(b)),
     ),
-    steps: [rewriting()],
+    steps:     [rewriting()],
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "chain_of_equalities",
+    library:   library_,
+    name:      "chain_of_equalities",
     statement: for_all(
       binders: [("a", natural()), ("b", natural())],
-      body: equals(
+      body:    equals(
         carrier: natural(),
-        left: sum(left: sum(left: a, right: Name("zero")), right: b),
-        right: sum(left: b, right: a),
+        left:    sum(left: sum(left: a, right: Name("zero")), right: b),
+        right:   sum(left: b, right: a),
       ),
     ),
-    steps: [
+    steps:     [
       Calc {
         first: sum(left: sum(left: a, right: Name("zero")), right: b),
         links: [
@@ -397,10 +364,7 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
             proof: [
               Fact {
                 name: "swapped",
-                proof: call(
-                  function: "Natural.add_commutative",
-                  arguments: [a, b],
-                ),
+                proof: call(function: "Natural.add_commutative", arguments: [a, b]),
               },
             ],
           },
@@ -410,34 +374,27 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "lemma_then_fact",
+    library:   library_,
+    name:      "lemma_then_fact",
     statement: for_all(
       binders: [("a", natural())],
-      body: equals(
-        carrier: natural(),
-        left: sum(left: a, right: two),
-        right: next(next(a)),
-      ),
+      body:    equals(carrier: natural(), left: sum(left: a, right: two), right: next(next(a))),
     ),
-    steps: [
+    steps:     [
       Lemma {
         name: "moved",
         statement: for_all(
           binders: [("n", natural()), ("m", natural())],
-          body: equals(
+          body:    equals(
             carrier: natural(),
-            left: sum(left: n_of(), right: next(Name("m"))),
-            right: next(sum(left: n_of(), right: Name("m"))),
+            left:    sum(left: n_of(), right: next(Name("m"))),
+            right:   next(sum(left: n_of(), right: Name("m"))),
           ),
         ),
         proof: [
           Fact {
             name: "known",
-            proof: call(
-              function: "Natural.add_successor",
-              arguments: [n_of(), Name("m")],
-            ),
+            proof: call(function: "Natural.add_successor", arguments: [n_of(), Name("m")]),
           },
         ],
       },
@@ -446,40 +403,32 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "witness_for_exists",
+    library:   library_,
+    name:      "witness_for_exists",
     statement: call(
-      function: "Exists",
+      function:  "Exists",
       arguments: [
         natural(),
         function_of(
           binders: [("n", natural())],
-          body: equals(
-            carrier: natural(),
-            left: sum(left: n_of(), right: n_of()),
-            right: two,
-          ),
+          body:    equals(carrier: natural(), left: sum(left: n_of(), right: n_of()), right: two),
         ),
       ],
     ),
-    steps: [Witness { value: next(Name("zero")) }, Decide(Compute)],
+    steps:     [Witness { value: next(Name("zero")) }, Decide(Compute)],
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "assumed_condition",
+    library:   library_,
+    name:      "assumed_condition",
     statement: for_all(
       binders: [("a", natural())],
-      body: implies(
-        condition: equals(carrier: natural(), left: a, right: Name("zero")),
-        conclusion: equals(
-          carrier: natural(),
-          left: sum(left: a, right: a),
-          right: Name("zero"),
-        ),
+      body:    implies(
+        condition:  equals(carrier: natural(), left: a, right: Name("zero")),
+        conclusion: equals(carrier: natural(), left: sum(left: a, right: a), right: Name("zero")),
       ),
     ),
-    steps: [
+    steps:     [
       Assume {
         name: "is_zero",
         condition: equals(carrier: natural(), left: a, right: Name("zero")),
@@ -489,13 +438,13 @@ fn step_laws(library: Library, mut failures: []String) -> Library {
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "unfolded_not",
+    library:   library_,
+    name:      "unfolded_not",
     statement: for_all(
       binders: [("p", Name("Type")), ("absurd", Name("False"))],
-      body: call(function: "Not", arguments: [Name("p")]),
+      body:    call(function: "Not", arguments: [Name("p")]),
     ),
-    steps: [
+    steps:     [
       Unfold { functions: ["Not"] },
       Assume { name: "given", condition: Name("p") },
       Fact { name: "done", proof: Name("absurd") },
@@ -527,117 +476,97 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
   by_arithmetic := [Decide(Arithmetic)]
   mut library_ := law_added(
     library,
-    name: "Integer.add_zero_by_arithmetic",
+    name:      "Integer.add_zero_by_arithmetic",
     statement: for_all(
       binders: [("a", integer)],
-      body: equals(
-        carrier: integer,
-        left: plus(left: a, right: Number(0)),
-        right: a,
-      ),
+      body:    equals(carrier: integer, left: plus(left: a, right: Number(0)), right: a),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.add_commutative_by_arithmetic",
+    library:   library_,
+    name:      "Integer.add_commutative_by_arithmetic",
     statement: for_all(
       binders: [("a", integer), ("b", integer)],
-      body: equals(
-        carrier: integer,
-        left: plus(left: a, right: b),
-        right: plus(left: b, right: a),
-      ),
+      body:    equals(carrier: integer, left: plus(left: a, right: b), right: plus(left: b, right: a)),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.rearranged",
+    library:   library_,
+    name:      "Integer.rearranged",
     statement: for_all(
       binders: three,
-      body: equals(
+      body:    equals(
         carrier: integer,
-        left: plus(
-          left: times(left: Number(2), right: plus(left: a, right: b)),
-          right: c,
-        ),
-        right: plus(
-          left: plus(left: c, right: times(left: b, right: Number(2))),
+        left:    plus(left: times(left: Number(2), right: plus(left: a, right: b)), right: c),
+        right:   plus(
+          left:  plus(left: c, right: times(left: b, right: Number(2))),
           right: plus(left: a, right: a),
         ),
       ),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.cancelled",
+    library:   library_,
+    name:      "Integer.cancelled",
     statement: for_all(
       binders: [("a", integer), ("b", integer)],
-      body: equals(
+      body:    equals(
         carrier: integer,
-        left: plus(
-          left: plus(left: a, right: b),
-          right: times(left: Number(-1), right: b),
-        ),
-        right: a,
+        left:    plus(left: plus(left: a, right: b), right: times(left: Number(-1), right: b)),
+        right:   a,
       ),
     ),
-    steps: [Decide(Auto)],
+    steps:     [Decide(Auto)],
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.bounds_chain",
+    library:   library_,
+    name:      "Integer.bounds_chain",
     statement: for_all(
       binders: three
-        + [
-          ("first", at_most(left: a, right: b)),
-          ("second", at_most(left: b, right: c)),
-        ],
-      body: at_most(left: a, right: plus(left: c, right: Number(1))),
+        + [("first", at_most(left: a, right: b)), ("second", at_most(left: b, right: c))],
+      body:    at_most(left: a, right: plus(left: c, right: Number(1))),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.doubled_bound",
+    library:   library_,
+    name:      "Integer.doubled_bound",
     statement: for_all(
       binders: three
         + [
           ("first", at_most(left: times(left: Number(2), right: a), right: b)),
           ("second", at_most(left: b, right: times(left: Number(2), right: c))),
         ],
-      body: at_most(left: a, right: c),
+      body:    at_most(left: a, right: c),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.equality_as_bound",
+    library:   library_,
+    name:      "Integer.equality_as_bound",
     statement: for_all(
       binders: [
         ("a", integer),
         ("b", integer),
         ("equal", equals(carrier: integer, left: a, right: b)),
       ],
-      body: at_most(
-        left: plus(left: a, right: Number(1)),
-        right: plus(left: b, right: Number(2)),
-      ),
+      body:    at_most(left: plus(left: a, right: Number(1)), right: plus(left: b, right: Number(2))),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.squeezed",
+    library:   library_,
+    name:      "Integer.squeezed",
     statement: for_all(
       binders: [
         ("a", integer),
@@ -645,75 +574,63 @@ fn integer_laws(library: Library, mut failures: []String) -> Library {
         ("first", at_most(left: a, right: b)),
         ("second", at_most(left: b, right: a)),
       ],
-      body: equals(
-        carrier: integer,
-        left: plus(left: a, right: a),
-        right: plus(left: b, right: b),
-      ),
+      body:    equals(carrier: integer, left: plus(left: a, right: a), right: plus(left: b, right: b)),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.from_contradiction",
+    library:   library_,
+    name:      "Integer.from_contradiction",
     statement: for_all(
       binders: [
         ("a", integer),
         ("b", integer),
         ("absurd", at_most(left: plus(left: a, right: Number(1)), right: a)),
       ],
-      body: at_most(left: b, right: Number(3)),
+      body:    at_most(left: b, right: Number(3)),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   law_refused(
-    library: library_,
-    name: "false: a <= a - 1",
+    library:   library_,
+    name:      "false: a <= a - 1",
     statement: for_all(
       binders: [("a", integer)],
-      body: at_most(left: a, right: plus(left: a, right: Number(-1))),
+      body:    at_most(left: a, right: plus(left: a, right: Number(-1))),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   law_refused(
-    library: library_,
-    name: "false: a + b == a",
+    library:   library_,
+    name:      "false: a + b == a",
     statement: for_all(
       binders: [("a", integer), ("b", integer)],
-      body: equals(carrier: integer, left: plus(left: a, right: b), right: a),
+      body:    equals(carrier: integer, left: plus(left: a, right: b), right: a),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   law_refused(
-    library: library_,
-    name: "false: a <= b gives b <= a",
+    library:   library_,
+    name:      "false: a <= b gives b <= a",
     statement: for_all(
-      binders: [
-        ("a", integer),
-        ("b", integer),
-        ("first", at_most(left: a, right: b)),
-      ],
-      body: at_most(left: b, right: a),
+      binders: [("a", integer), ("b", integer), ("first", at_most(left: a, right: b))],
+      body:    at_most(left: b, right: a),
     ),
-    steps: by_arithmetic,
+    steps:     by_arithmetic,
     mut failures,
   )
   law_refused(
-    library: library_,
-    name: "false: a <= b gives b <= a, by auto",
+    library:   library_,
+    name:      "false: a <= b gives b <= a, by auto",
     statement: for_all(
-      binders: [
-        ("a", integer),
-        ("b", integer),
-        ("first", at_most(left: a, right: b)),
-      ],
-      body: at_most(left: b, right: a),
+      binders: [("a", integer), ("b", integer), ("first", at_most(left: a, right: b))],
+      body:    at_most(left: b, right: a),
     ),
-    steps: [Decide(Auto)],
+    steps:     [Decide(Auto)],
     mut failures,
   )
   library_
@@ -728,26 +645,10 @@ fn false_statements(library: Library, mut failures: []String) {
   a := Name("a")
   statement := for_all(
     binders: [("a", natural())],
-    body: equals(
-      carrier: natural(),
-      left: sum(left: a, right: Name("zero")),
-      right: next(a),
-    ),
+    body:    equals(carrier: natural(), left: sum(left: a, right: Name("zero")), right: next(a)),
   )
-  law_refused(
-    library,
-    name: "false by compute",
-    statement,
-    steps: [Decide(Compute)],
-    mut failures,
-  )
-  law_refused(
-    library,
-    name: "false by simplify",
-    statement,
-    steps: [rewriting()],
-    mut failures,
-  )
+  law_refused(library, name: "false by compute", statement, steps: [Decide(Compute)], mut failures)
+  law_refused(library, name: "false by simplify", statement, steps: [rewriting()], mut failures)
   law_refused(
     library,
     name: "false by simplify by a law",
@@ -769,44 +670,15 @@ fn false_statements(library: Library, mut failures: []String) {
     steps: [Decide(Nonlinear)],
     mut failures,
   )
-  law_refused(
-    library,
-    name: "false by bits",
-    statement,
-    steps: [Decide(Bits)],
-    mut failures,
-  )
-  law_refused(
-    library,
-    name: "false by auto",
-    statement,
-    steps: [Decide(Auto)],
-    mut failures,
-  )
-  law_refused(
-    library,
-    name: "false by trust",
-    statement,
-    steps: [Trust],
-    mut failures,
-  )
-  law_refused(
-    library,
-    name: "false by no step",
-    statement,
-    steps: [],
-    mut failures,
-  )
+  law_refused(library, name: "false by bits", statement, steps: [Decide(Bits)], mut failures)
+  law_refused(library, name: "false by auto", statement, steps: [Decide(Auto)], mut failures)
+  law_refused(library, name: "false by trust", statement, steps: [Trust], mut failures)
+  law_refused(library, name: "false by no step", statement, steps: [], mut failures)
   law_refused(
     library,
     name: "false by a fact",
     statement,
-    steps: [
-      Fact {
-        name: "known",
-        proof: call(function: "Natural.add_zero", arguments: [a]),
-      },
-    ],
+    steps: [Fact { name: "known", proof: call(function: "Natural.add_zero", arguments: [a]) }],
     mut failures,
   )
   law_refused(
@@ -814,10 +686,7 @@ fn false_statements(library: Library, mut failures: []String) {
     name: "false by a forged fact",
     statement,
     steps: [
-      Fact {
-        name: "forged",
-        proof: call(function: "Reflexive", arguments: [natural(), a]),
-      },
+      Fact { name: "forged", proof: call(function: "Reflexive", arguments: [natural(), a]) },
     ],
     mut failures,
   )
@@ -844,11 +713,7 @@ fn false_statements(library: Library, mut failures: []String) {
       Calc {
         first: sum(left: a, right: Name("zero")),
         links: [
-          CalcLink {
-            relation: IsEqual,
-            value: a,
-            proof: [rewriting_by(["Natural.add_zero"])],
-          },
+          CalcLink { relation: IsEqual, value: a, proof: [rewriting_by(["Natural.add_zero"])] },
           CalcLink { relation: IsEqual, value: next(a), proof: [] },
         ],
       },
@@ -888,18 +753,15 @@ fn false_statements(library: Library, mut failures: []String) {
     name: "false by assume",
     statement,
     steps: [
-      Assume {
-        name: "wish",
-        condition: equals(carrier: natural(), left: a, right: next(a)),
-      },
+      Assume { name: "wish", condition: equals(carrier: natural(), left: a, right: next(a)) },
     ],
     mut failures,
   )
   forged := match resolve(library, scope_: [], named: statement) {
     Ok(resolved) => prove(
       environment: library.environment,
-      statement: resolved,
-      proof: Lambda {
+      statement:   resolved,
+      proof:       Lambda {
         domain: Inductive(4),
         body: Apply {
           function: Apply { function: Reflexive(0), argument: Inductive(4) },
@@ -909,48 +771,41 @@ fn false_statements(library: Library, mut failures: []String) {
     ) is Err,
     Err(_) => false,
   }
-  expected(
-    name: "the kernel refuses a forged proof term",
-    holds_: forged,
-    mut failures,
-  )
+  expected(name: "the kernel refuses a forged proof term", holds_: forged, mut failures)
 }
 
 /// What `kernel_core` must refuse whoever asks.
 fn kernel_refusals(library: Library, mut failures: []String) {
   environment := library.environment
   expected(
-    name: "Type is not of type Type",
+    name:   "Type is not of type Type",
     holds_: check(
       environment,
-      context: [],
-      term: Sort(0),
+      context:  [],
+      term:     Sort(0),
       expected: Sort(0),
-      fuel: DEFAULT_FUEL,
+      fuel:     DEFAULT_FUEL,
     ) is Err,
     mut failures,
   )
   expected(
-    name: "a free variable is refused",
+    name:   "a free variable is refused",
     holds_: define(environment, statement: Sort(1), value: Variable(0)) is Err,
     mut failures,
   )
   expected(
-    name: "a value of the wrong type is refused",
+    name:   "a value of the wrong type is refused",
     holds_: define(environment, statement: Integer, value: Sort(0)) is Err,
     mut failures,
   )
   expected(
-    name: "a declared proof of False is refused",
+    name:   "a declared proof of False is refused",
     holds_: declare(environment, statement: Inductive(0)) is Err,
     mut failures,
   )
   expected(
-    name: "a declared family of types is taken",
-    holds_: declare(
-      environment,
-      statement: Pi { domain: Integer, body: Sort(0) },
-    ) is Ok,
+    name:   "a declared family of types is taken",
+    holds_: declare(environment, statement: Pi { domain: Integer, body: Sort(0) }) is Ok,
     mut failures,
   )
   own := inductive_count(environment)
@@ -960,49 +815,43 @@ fn kernel_refusals(library: Library, mut failures: []String) {
     types: [
       InductiveDeclaration {
         constructors: [
-          ConstructorDeclaration {
-            fields: [Pi { domain: Inductive(own), body: Inductive(0) }],
-          },
+          ConstructorDeclaration { fields: [Pi { domain: Inductive(own), body: Inductive(0) }] },
         ],
       },
     ],
   }
   expected(
-    name: "a type used to the left of an arrow in its own field is refused",
+    name:   "a type used to the left of an arrow in its own field is refused",
     holds_: add_inductives(environment, group: negative) is Err,
     mut failures,
   )
   large := InductiveGroup {
     parameters: [],
     level: 0,
-    types: [
-      InductiveDeclaration {
-        constructors: [ConstructorDeclaration { fields: [Sort(0)] }],
-      },
-    ],
+    types: [InductiveDeclaration { constructors: [ConstructorDeclaration { fields: [Sort(0)] }] }],
   }
   expected(
-    name: "a field larger than its type is refused",
+    name:   "a field larger than its type is refused",
     holds_: add_inductives(environment, group: large) is Err,
     mut failures,
   )
   expected(
-    name: "3 <= 2 is no literal fact",
+    name:   "3 <= 2 is no literal fact",
     holds_: infer(
       environment,
       context: [],
-      term: LiteralLessEqual { left: 3, right: 2 },
-      fuel: DEFAULT_FUEL,
+      term:    LiteralLessEqual { left: 3, right: 2 },
+      fuel:    DEFAULT_FUEL,
     ) is Err,
     mut failures,
   )
   expected(
-    name: "2 <= 3 is refuted by no literal fact",
+    name:   "2 <= 3 is refuted by no literal fact",
     holds_: infer(
       environment,
       context: [],
-      term: LiteralNotLessEqual { left: 2, right: 3, level: 0 },
-      fuel: DEFAULT_FUEL,
+      term:    LiteralNotLessEqual { left: 2, right: 3, level: 0 },
+      fuel:    DEFAULT_FUEL,
     ) is Err,
     mut failures,
   )
@@ -1033,13 +882,13 @@ fn every_axiom() -> []IntegerAxiom {
 fn kernel_laws(library: Library, mut failures: []String) {
   environment := library.environment
   expected(
-    name: "axioms_are_statements, for each axiom",
+    name:   "axioms_are_statements, for each axiom",
     holds_: every_axiom().all(
       axiom -> sort_of(
         environment: empty_environment(),
-        context: [],
-        term: axiom_statement(axiom),
-        fuel: DEFAULT_FUEL,
+        context:     [],
+        term:        axiom_statement(axiom),
+        fuel:        DEFAULT_FUEL,
       ) is Ok,
     ),
     mut failures,
@@ -1048,20 +897,15 @@ fn kernel_laws(library: Library, mut failures: []String) {
   mut kept := true
   for id in 0..constant_count(environment) {
     match constant_value(environment, id) {
-      Ok(Some(value)) => match infer(
-        environment,
-        context: [],
-        term: value,
-        fuel: DEFAULT_FUEL,
-      ) {
+      Ok(Some(value)) => match infer(environment, context: [], term: value, fuel: DEFAULT_FUEL) {
         Ok(found) => {
           typed = typed
             && check(
               environment,
-              context: [],
-              term: value,
+              context:  [],
+              term:     value,
               expected: found,
-              fuel: DEFAULT_FUEL,
+              fuel:     DEFAULT_FUEL,
             ) is Ok
         },
         Err(_) => {
@@ -1073,10 +917,8 @@ fn kernel_laws(library: Library, mut failures: []String) {
     match define(environment, statement: Integer, value: IntegerLiteral(7)) {
       Ok(larger) => {
         kept = kept
-          && constant_statement(environment: larger.0, id)
-            == constant_statement(environment, id)
-          && constant_value(environment: larger.0, id)
-            == constant_value(environment, id)
+          && constant_statement(environment: larger.0, id) == constant_statement(environment, id)
+          && constant_value(environment: larger.0, id) == constant_value(environment, id)
           && larger.1 == constant_count(environment)
       },
       Err(_) => {
@@ -1084,74 +926,62 @@ fn kernel_laws(library: Library, mut failures: []String) {
       },
     }
   }
+  expected(name: "inferred_type_checks, for each constant's value", holds_: typed, mut failures)
   expected(
-    name: "inferred_type_checks, for each constant's value",
-    holds_: typed,
-    mut failures,
-  )
-  expected(
-    name: "define_keeps_constants and define_adds_its_constant, for each constant",
+    name:   "define_keeps_constants and define_adds_its_constant, for each constant",
     holds_: kept,
     mut failures,
   )
   restated := match proven(
     library,
-    name: "restated",
+    name:      "restated",
     statement: for_all(
       binders: [("a", natural())],
-      body: equals(
+      body:    equals(
         carrier: natural(),
-        left: sum(left: Name("zero"), right: Name("a")),
-        right: Name("a"),
+        left:    sum(left: Name("zero"), right: Name("a")),
+        right:   Name("a"),
       ),
     ),
-    steps: [Decide(Compute)],
+    steps:     [Decide(Compute)],
   ) {
     Ok(result) => prove(
       environment: library.environment,
-      statement: statement_of(result.1),
-      proof: proof_of(result.1),
+      statement:   statement_of(result.1),
+      proof:       proof_of(result.1),
     )
       == Ok(result.1)
-      && constant_statement(
-        environment: result.0.environment,
-        id: constant_count(environment),
-      )
+      && constant_statement(environment: result.0.environment, id: constant_count(environment))
         == Ok(statement_of(result.1)),
     Err(_) => false,
   }
   expected(
-    name: "steps_agree_with_kernel and theorem_is_well_typed, on a law",
+    name:   "steps_agree_with_kernel and theorem_is_well_typed, on a law",
     holds_: restated,
     mut failures,
   )
   claimed := Pi {
     domain: Integer,
     body: apply(
-      function: LessEqual,
+      function:  LessEqual,
       arguments: [
         IntegerLiteral(0),
         apply(function: IntegerMultiply, arguments: [Variable(0), Variable(0)]),
       ],
     ),
   }
-  rests := match admit(
-    environment,
-    oracle: "z3 nonlinear",
-    statement: claimed,
-  ) {
+  rests := match admit(environment, oracle: "z3 nonlinear", statement: claimed) {
     Ok(admitted) => match define(
       environment: admitted.0,
-      statement: claimed,
-      value: Constant(admitted.1),
+      statement:   claimed,
+      value:       Constant(admitted.1),
     ) {
       Ok(defined) => match prove(
         environment: defined.0,
-        statement: claimed,
-        proof: Constant(defined.1),
+        statement:   claimed,
+        proof:       Constant(defined.1),
       ) {
-        Ok(theorem) => basis_of(theorem) == ["z3 nonlinear"]
-          && oracle_count(defined.0) == 1,
+        Ok(theorem) => basis_of(theorem) == ["z3 nonlinear"] && oracle_count(defined.0) == 1,
         Err(_) => false,
       },
       Err(_) => false,
@@ -1159,34 +989,23 @@ fn kernel_laws(library: Library, mut failures: []String) {
     Err(_) => false,
   }
   expected(
-    name: "a theorem through an admitted constant names its oracle",
+    name:   "a theorem through an admitted constant names its oracle",
     holds_: rests,
     mut failures,
   )
-  alone := match prove(
-    environment,
-    statement: Integer,
-    proof: IntegerLiteral(1),
-  ) {
+  alone := match prove(environment, statement: Integer, proof: IntegerLiteral(1)) {
     Ok(theorem) => basis_of(theorem) == [] && oracle_count(environment) == 0,
     Err(_) => false,
   }
   expected(
-    name: "no_oracle_no_basis, on a theorem of the base library",
+    name:   "no_oracle_no_basis, on a theorem of the base library",
     holds_: alone,
     mut failures,
   )
-  sample := Pi {
-    domain: Sort(0),
-    body: Apply { function: Variable(3), argument: Variable(0) },
-  }
+  sample := Pi { domain: Sort(0), body: Apply { function: Variable(3), argument: Variable(0) } }
   expected(
-    name: "instantiate_undoes_lift, on a sample",
-    holds_: instantiate(
-      body: lift(term: sample, amount: 1, cutoff: 0),
-      value: Sort(2),
-      depth: 0,
-    )
+    name:   "instantiate_undoes_lift, on a sample",
+    holds_: instantiate(body: lift(term: sample, amount: 1, cutoff: 0), value: Sort(2), depth: 0)
       == sample,
     mut failures,
   )
@@ -1207,9 +1026,7 @@ pub fn failures_of_all() -> []String {
       kernel_laws(library, mut failures)
     },
     Err(error) => {
-      mut failures.push(
-        f"base library: {error.step}: {error.reason} ({error.goal})",
-      )
+      mut failures.push(f"base library: {error.step}: {error.reason} ({error.goal})")
     },
   }
   failures
@@ -1229,21 +1046,15 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
   constant := function_of(binders: [("_", integer)], body: integer)
   step := function_of(
     binders: [("k", integer), ("_", not_negative("k")), ("sum", integer)],
-    body: plus(left: Name("sum"), right: plus(left: k, right: Number(1))),
+    body:    plus(left: Name("sum"), right: plus(left: k, right: Number(1))),
   )
   mut library_ := match with_definition(
     library,
-    name: "Integer.triangle",
-    statement: for_all(
+    name:      "Integer.triangle",
+    statement: for_all(binders: [("n", integer), ("p", not_negative("n"))], body: integer),
+    value:     function_of(
       binders: [("n", integer), ("p", not_negative("n"))],
-      body: integer,
-    ),
-    value: function_of(
-      binders: [("n", integer), ("p", not_negative("n"))],
-      body: call(
-        function: "Integer.recursor",
-        arguments: [constant, zero, step, n, Name("p")],
-      ),
+      body:    call(function: "Integer.recursor", arguments: [constant, zero, step, n, Name("p")]),
     ),
   ) {
     Ok(defined) => defined,
@@ -1253,17 +1064,14 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
     },
   }
   library_ = law_added(
-    library: library_,
-    name: "Integer.triangle_of_four",
+    library:   library_,
+    name:      "Integer.triangle_of_four",
     statement: equals(
       carrier: integer,
-      left: triangle(
-        Number(4),
-        Exactly(LiteralLessEqual { left: 0, right: 4 }),
-      ),
-      right: Number(10),
+      left:    triangle(Number(4), Exactly(LiteralLessEqual { left: 0, right: 4 })),
+      right:   Number(10),
     ),
-    steps: [Decide(Compute)],
+    steps:     [Decide(Compute)],
     mut failures,
   )
   after := plus(left: k, right: Number(1))
@@ -1273,21 +1081,21 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
     ("q", at_most(left: Number(0), right: after)),
   ]
   library_ = law_added(
-    library: library_,
-    name: "Integer.triangle_step",
+    library:   library_,
+    name:      "Integer.triangle_step",
     statement: for_all(
       binders: stepped,
-      body: equals(
+      body:    equals(
         carrier: integer,
-        left: triangle(after, Name("q")),
-        right: plus(left: triangle(k, Name("hk")), right: after),
+        left:    triangle(after, Name("q")),
+        right:   plus(left: triangle(k, Name("hk")), right: after),
       ),
     ),
-    steps: [
+    steps:     [
       Fact {
         name: "known",
         proof: call(
-          function: "Integer.recursor_step",
+          function:  "Integer.recursor_step",
           arguments: [constant, zero, step, k, Name("hk"), Name("q")],
         ),
       },
@@ -1295,8 +1103,8 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
     mut failures,
   )
   library_ = law_added(
-    library: library_,
-    name: "Integer.triangle_grows",
+    library:   library_,
+    name:      "Integer.triangle_grows",
     statement: for_all(
       binders: [
         ("k", integer),
@@ -1304,52 +1112,39 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
         ("ih", held("k")),
         ("q", at_most(left: Number(0), right: after)),
       ],
-      body: at_most(left: Number(0), right: triangle(after, Name("q"))),
+      body:    at_most(left: Number(0), right: triangle(after, Name("q"))),
     ),
-    steps: [
+    steps:     [
       Fact {
         name: "unfolded",
-        proof: call(
-          function: "Integer.triangle_step",
-          arguments: [k, Name("hk"), Name("q")],
-        ),
+        proof: call(function: "Integer.triangle_step", arguments: [k, Name("hk"), Name("q")]),
       },
-      Fact {
-        name: "before",
-        proof: call(function: "ih", arguments: [Name("hk")]),
-      },
+      Fact { name: "before", proof: call(function: "ih", arguments: [Name("hk")]) },
       Simplify { laws: [], once_only: false },
       Decide(Arithmetic),
     ],
     mut failures,
   )
   match with_definition(
-    library: library_,
-    name: "Integer.triangle_not_negative",
+    library:   library_,
+    name:      "Integer.triangle_not_negative",
     statement: for_all(binders: [("n", integer)], body: held("n")),
-    value: function_of(
+    value:     function_of(
       binders: [("n", integer), ("p", not_negative("n"))],
-      body: call(
-        function: "Integer.recursor",
+      body:    call(
+        function:  "Integer.recursor",
         arguments: [
           function_of(binders: [("m", integer)], body: held("m")),
           function_of(
             binders: [("r", not_negative_zero())],
-            body: call(
-              function: "Integer.less_equal_reflexive",
-              arguments: [zero],
-            ),
+            body:    call(function: "Integer.less_equal_reflexive", arguments: [zero]),
           ),
           function_of(
-            binders: [
-              ("k", integer),
-              ("hk", not_negative("k")),
-              ("ih", held("k")),
-            ],
-            body: function_of(
+            binders: [("k", integer), ("hk", not_negative("k")), ("ih", held("k"))],
+            body:    function_of(
               binders: [("q", at_most(left: Number(0), right: after))],
-              body: call(
-                function: "Integer.triangle_grows",
+              body:    call(
+                function:  "Integer.triangle_grows",
                 arguments: [k, Name("hk"), Name("ih"), Name("q")],
               ),
             ),
@@ -1365,23 +1160,18 @@ fn recursor_laws(library: Library, mut failures: []String) -> Library {
       library_ = defined
     },
     Err(error) => {
-      mut failures.push(
-        f"Integer.triangle_not_negative: {error.step}: {error.reason}",
-      )
+      mut failures.push(f"Integer.triangle_not_negative: {error.step}: {error.reason}")
     },
   }
   law_refused(
-    library: library_,
-    name: "Integer.triangle_below_zero",
+    library:   library_,
+    name:      "Integer.triangle_below_zero",
     statement: equals(
       carrier: integer,
-      left: triangle(
-        Number(-1),
-        Exactly(LiteralLessEqual { left: 0, right: -1 }),
-      ),
-      right: Number(0),
+      left:    triangle(Number(-1), Exactly(LiteralLessEqual { left: 0, right: -1 })),
+      right:   Number(0),
     ),
-    steps: [Decide(Compute)],
+    steps:     [Decide(Compute)],
     mut failures,
   )
   library_
@@ -1398,7 +1188,7 @@ fn triangle(_number, _proof: NamedTerm) -> NamedTerm {
 fn held(_number: String) -> NamedTerm {
   for_all(
     binders: [("r", not_negative(_number))],
-    body: at_most(left: Number(0), right: triangle(Name(_number), Name("r"))),
+    body:    at_most(left: Number(0), right: triangle(Name(_number), Name("r"))),
   )
 }
 

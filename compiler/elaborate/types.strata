@@ -61,9 +61,9 @@ use elaborate.value_arguments.{left_out, is_left_out}
 /// through `logged` while a mark is open, so `undo` can take it back.
 pub type Solver = {
   pub bindings: []Type?,
-  pub integer: []Bool,
-  pub decimal: []Bool,
-  pub cyclic: Bool,
+  pub integer:  []Bool,
+  pub decimal:  []Bool,
+  pub cyclic:   Bool,
   /// The old value of each change made since the oldest open mark.
   log: []SolverChange,
   /// The marks not yet undone or committed.
@@ -80,14 +80,7 @@ pub type SolverChange =
   | VariableAdded { integer: Bool, decimal: Bool }
 
 pub fn empty_solver() -> Solver {
-  Solver {
-    bindings: [],
-    integer: [],
-    decimal: [],
-    cyclic: false,
-    log: [],
-    open: 0,
-  }
+  Solver { bindings: [], integer: [], decimal: [], cyclic: false, log: [], open: 0 }
 }
 
 /// Opens a trial: the changes from here on can be taken back with `undo` or
@@ -291,36 +284,18 @@ fn changed_after(
 }
 
 /// Undoing to a mark gives back the solver seen at the mark.
-law undo_restores(
-  solver: Solver,
-  core: CoreKeys,
-  index: usize,
-  bound: Type,
-  integer: Bool,
-)
+law undo_restores(solver: Solver, core: CoreKeys, index: usize, bound: Type, integer: Bool)
   holds undone_after(solver, core, index, bound, integer) == solver
 
 /// Committing keeps what the changes made, as making them with no mark does.
-law commit_keeps(
-  solver: Solver,
-  core: CoreKeys,
-  index: usize,
-  bound: Type,
-  integer: Bool,
-)
+law commit_keeps(solver: Solver, core: CoreKeys, index: usize, bound: Type, integer: Bool)
   requires solver.open == 0
   holds changed_after(solver, core, index, bound, integer, marked: true)
     == changed_after(solver, core, index, bound, integer, marked: false)
 
 /// Replaying the changes since a mark, after undoing them, gives the solver
 /// they made.
-law replay_remakes(
-  solver: Solver,
-  core: CoreKeys,
-  index: usize,
-  bound: Type,
-  integer: Bool,
-)
+law replay_remakes(solver: Solver, core: CoreKeys, index: usize, bound: Type, integer: Bool)
   holds replayed_after(solver, core, index, bound, integer).bindings
     == changed_after(solver, core, index, bound, integer, marked: true).bindings
 
@@ -350,12 +325,7 @@ pub fn fresh_decimal(mut _solver: Solver) -> Type {
 
 /// The type both types fit, when one fits the other or both are members of
 /// one sum: what the branches of an `if` or a `match` give together.
-pub fn joined(
-  mut solver: Solver,
-  world: World,
-  core: CoreKeys,
-  left, right: Type,
-) -> Type? {
+pub fn joined(mut solver: Solver, world: World, core: CoreKeys, left, right: Type) -> Type? {
   if is_never(solver, world, core, declared: left) {
     return right
   }
@@ -385,12 +355,7 @@ pub fn joined(
   None
 }
 
-fn is_never(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  declared: Type,
-) -> Bool {
+fn is_never(solver: Solver, world: World, core: CoreKeys, declared: Type) -> Bool {
   match head(solver, world, declared) {
     TypeNamed { key, .. } => key == core.never,
     _ => false,
@@ -417,7 +382,8 @@ pub fn head(solver: Solver, world: World, declared: Type) -> Type {
 
 /// `type` with a variable at its head replaced by what it was unified with,
 /// as far as that is known.
-pub fn resolve(solver: Solver, declared: Type) -> Type {
+pub fn resolve(solver: Solver, declared: Type) -> Type
+  decreases binding_chain(solver, declared) {
   match declared {
     TypeVariable { index } => match solver.bindings.get(index) {
       Some(Some(bound)) => resolve(solver, declared: bound),
@@ -427,25 +393,149 @@ pub fn resolve(solver: Solver, declared: Type) -> Type {
   }
 }
 
+/// The depth of `declared` with each bound variable replaced by its type:
+/// a binding adds no depth, a type's parts one. `fuel` is how many bindings
+/// one path may still follow; `None` when a path wants more.
+pub fn resolution_depth(solver: Solver, declared: Type, fuel: usize) -> usize?
+  decreases fuel, declared {
+  match declared {
+    TypeVariable { index } => match solver.bindings.get(index) {
+      Some(Some(bound)) => if fuel == 0 {
+        None
+      } else {
+        resolution_depth(solver, declared: bound, fuel: fuel - 1)
+      },
+      _ => 0,
+    },
+    TypeNamed { arguments, .. } => deepest_part(solver, parts: arguments, fuel),
+    TypeRecord { fields, .. } => deepest_part(
+      solver,
+      parts: [field.type_ for field in fields],
+      fuel,
+    ),
+    TypeTuple { elements } => deepest_part(solver, parts: elements, fuel),
+    TypeSum { members } => deepest_part(solver, parts: members, fuel),
+    TypeFunction { parameters, result } => {
+      mut parts := [parameter.type_ for parameter in parameters]
+      mut parts.push(result)
+      deepest_part(solver, parts, fuel)
+    },
+    TypeRefined { base, .. } => resolution_depth(solver, declared: base, fuel)? + 1,
+    TypeGeneric { .. } => 0,
+    TypeValue { .. } => 0,
+    TypeAnyValue => 0,
+  }
+}
+
+/// One more than the deepest of `parts` by `resolution_depth`; 0 for none.
+fn deepest_part(solver: Solver, parts: []Type, fuel: usize) -> usize?
+  decreases fuel, parts {
+  mut deepest: usize = 0
+  for part in parts {
+    depth := resolution_depth(solver, declared: part, fuel)?
+    if depth + 1 > deepest {
+      deepest = depth + 1
+    }
+  }
+  deepest
+}
+
+/// The depth of `declared` once resolved all through, in a solver whose
+/// substitution has no cycles (`acyclic`): the measure of every recursion
+/// through `resolve`.
+pub fn resolved_depth(solver: Solver, declared: Type) -> usize {
+  resolution_depth(solver, declared, fuel: solver.bindings.len()) or 0
+}
+
+/// How many bindings `resolve` follows from `declared`, in a solver whose
+/// substitution has no cycles (`acyclic`).
+pub fn binding_chain(solver: Solver, declared: Type) -> usize {
+  chain_within(solver, declared, fuel: solver.bindings.len())
+}
+
+/// `binding_chain`, following at most `fuel` bindings.
+fn chain_within(solver: Solver, declared: Type, fuel: usize) -> usize where it <= fuel
+  decreases fuel {
+  match declared {
+    TypeVariable { index } => match solver.bindings.get(index) {
+      Some(Some(bound)) => if fuel == 0 {
+        0
+      } else {
+        chain_within(solver, declared: bound, fuel: fuel - 1) + 1
+      },
+      _ => 0,
+    },
+    _ => 0,
+  }
+}
+
+/// A bound variable's type follows fewer bindings than the variable, in a
+/// solver with no cycles: what `resolve` ends by.
+law binding_shortens_chain(solver: Solver, index: usize, bound: Type)
+  requires acyclic(solver) && solver.bindings.get(index) == Some(Some(bound))
+  holds binding_chain(solver, declared: bound)
+    < binding_chain(solver, declared: TypeVariable { index })
+
+/// The solver's substitution has no cycles (user, 2026-12-14): following
+/// bindings from a variable, through types' parts, never comes back to it,
+/// so no path follows more bindings than there are variables. `bind`
+/// establishes it by the occurs check (`binding_keeps_acyclic`).
+pub fn acyclic(solver: Solver) -> Bool {
+  for index in 0..solver.bindings.len() {
+    if resolution_depth(
+      solver,
+      declared: TypeVariable { index },
+      fuel:     solver.bindings.len(),
+    ) is None {
+      return false
+    }
+  }
+  true
+}
+
+/// Binding keeps the substitution free of cycles: the occurs check refuses
+/// a variable inside the type it would be bound to.
+law binding_keeps_acyclic(solver: Solver, core: CoreKeys, index: usize, bound: Type)
+  requires acyclic(solver)
+  holds {
+    mut changed := solver
+    _ := bind(solver: mut changed, core, index, bound)
+    acyclic(solver: changed)
+  }
+
+/// A part of a resolved type is less deep than the type, in a solver with no
+/// cycles: what each recursion through `resolve` ends by.
+law resolved_parts_shallower(solver: Solver, declared, part: Type)
+  requires acyclic(solver) && type_parts(declared: resolve(solver, declared)).contains(part)
+  holds resolved_depth(solver, declared: part) < resolved_depth(solver, declared)
+
+/// The types directly inside a type: arguments, fields' types, elements,
+/// members, parameters' types and the result, a refinement's base.
+pub fn type_parts(declared: Type) -> []Type {
+  match declared {
+    TypeNamed { arguments, .. } => arguments,
+    TypeRecord { fields, .. } => [field.type_ for field in fields],
+    TypeTuple { elements } => elements,
+    TypeSum { members } => members,
+    TypeFunction { parameters, result } => {
+      mut parts := [parameter.type_ for parameter in parameters]
+      mut parts.push(result)
+      parts
+    },
+    TypeRefined { base, .. } => [base],
+    _ => [],
+  }
+}
+
 /// Subtyping (SPEC.md 6.2), giving variables their types on the way: whether
 /// a value of `actual` can stand where `expected` is asked. Refinements are
 /// left out on both sides: only the base types are compared. Type arguments
 /// must be equal (variance is not built).
-pub fn fits(
-  mut solver: Solver,
-  world: World,
-  core: CoreKeys,
-  actual, expected: Type,
-) -> Bool {
+pub fn fits(mut solver: Solver, world: World, core: CoreKeys, actual, expected: Type) -> Bool {
   given := head(solver, world, declared: actual)
   wanted := head(solver, world, declared: expected)
   match given {
-    TypeVariable { index } => return bind(
-      mut solver,
-      core,
-      index,
-      bound: wanted,
-    ),
+    TypeVariable { index } => return bind(mut solver, core, index, bound: wanted),
     _ => (),
   }
   match given {
@@ -467,14 +557,13 @@ pub fn fits(
     Some(wanted_members) => {
       match given {
         TypeNamed { key, arguments } => match wanted {
-          TypeNamed { key: wanted_key, arguments: wanted_arguments } => if key
-            == wanted_key {
+          TypeNamed { key: wanted_key, arguments: wanted_arguments } => if key == wanted_key {
             return fits_arguments(
               mut solver,
               world,
               core,
               key,
-              given: arguments,
+              given:  arguments,
               wanted: wanted_arguments,
             )
           },
@@ -485,25 +574,13 @@ pub fn fits(
       match flattened_members(world, declared: given) {
         Some(given_members) => {
           for member in given_members {
-            if !fits_a_member(
-              mut solver,
-              world,
-              core,
-              given: member,
-              members: wanted_members,
-            ) {
+            if !fits_a_member(mut solver, world, core, given: member, members: wanted_members) {
               return false
             }
           }
           true
         },
-        None => fits_a_member(
-          mut solver,
-          world,
-          core,
-          given,
-          members: wanted_members,
-        ),
+        None => fits_a_member(mut solver, world, core, given, members: wanted_members),
       }
     },
     None => fits_plain(mut solver, world, core, given, wanted),
@@ -522,9 +599,7 @@ fn bind(mut solver: Solver, core: CoreKeys, index: usize, bound: Type) -> Bool {
       if other == index {
         return true
       }
-      if other >= 0
-        && other < solver.integer.len()
-        && other < solver.decimal.len() {
+      if other >= 0 && other < solver.integer.len() && other < solver.decimal.len() {
         other_integer := solver.integer.get(other) or false
         other_decimal := solver.decimal.get(other) or false
         if is_integer && other_decimal || is_decimal && other_integer {
@@ -571,20 +646,15 @@ fn bind(mut solver: Solver, core: CoreKeys, index: usize, bound: Type) -> Bool {
 }
 
 /// The occurs check: whether the variable `index` is inside `type`.
-pub fn occurs(solver: Solver, index: usize, declared: Type) -> Bool {
+pub fn occurs(solver: Solver, index: usize, declared: Type) -> Bool
+  decreases resolved_depth(solver, declared) {
   match resolve(solver, declared) {
     TypeNamed { arguments, .. } => arguments.any(
       argument -> occurs(solver, index, declared: argument),
     ),
-    TypeRecord { fields, .. } => fields.any(
-      field -> occurs(solver, index, declared: field.type_),
-    ),
-    TypeTuple { elements } => elements.any(
-      element -> occurs(solver, index, declared: element),
-    ),
-    TypeSum { members } => members.any(
-      member -> occurs(solver, index, declared: member),
-    ),
+    TypeRecord { fields, .. } => fields.any(field -> occurs(solver, index, declared: field.type_)),
+    TypeTuple { elements } => elements.any(element -> occurs(solver, index, declared: element)),
+    TypeSum { members } => members.any(member -> occurs(solver, index, declared: member)),
     TypeFunction { parameters, result } => parameters.any(
       parameter -> occurs(solver, index, declared: parameter.type_),
     )
@@ -633,27 +703,9 @@ fn fits_arguments(
   for item in given_all {
     other := wanted_all.get(index) or item
     held := match variances.get(index) or tree.Invariant {
-      tree.Covariant => fits(
-        mut solver,
-        world,
-        core,
-        actual: item,
-        expected: other,
-      ),
-      tree.Contravariant => fits(
-        mut solver,
-        world,
-        core,
-        actual: other,
-        expected: item,
-      ),
-      tree.Invariant => unify(
-        mut solver,
-        world,
-        core,
-        left: item,
-        right: other,
-      ),
+      tree.Covariant => fits(mut solver, world, core, actual: item, expected: other),
+      tree.Contravariant => fits(mut solver, world, core, actual: other, expected: item),
+      tree.Invariant => unify(mut solver, world, core, left: item, right: other),
     }
     if !held {
       return false
@@ -681,30 +733,15 @@ fn variances_of(world: World, key: Id) -> []tree.Variance {
 /// Makes two types equal by giving variables their types; false, with nothing
 /// to rely on in `solver`, when they can't be. Two sums are equal when each
 /// holds the other's members.
-pub fn unify(
-  mut solver: Solver,
-  world: World,
-  core: CoreKeys,
-  left, right: Type,
-) -> Bool {
+pub fn unify(mut solver: Solver, world: World, core: CoreKeys, left, right: Type) -> Bool {
   first := head(solver, world, declared: left)
   second := head(solver, world, declared: right)
   match first {
-    TypeVariable { index } => return bind(
-      mut solver,
-      core,
-      index,
-      bound: second,
-    ),
+    TypeVariable { index } => return bind(mut solver, core, index, bound: second),
     _ => (),
   }
   match second {
-    TypeVariable { index } => return bind(
-      mut solver,
-      core,
-      index,
-      bound: first,
-    ),
+    TypeVariable { index } => return bind(mut solver, core, index, bound: first),
     _ => (),
   }
   match first {
@@ -715,7 +752,7 @@ pub fn unify(
             mut solver,
             world,
             core,
-            left: padded(core, items: arguments, length: other_arguments.len()),
+            left:  padded(core, items: arguments, length: other_arguments.len()),
             right: padded(core, items: other_arguments, length: arguments.len()),
           )
         }
@@ -738,7 +775,7 @@ pub fn unify(
         mut solver,
         world,
         core,
-        left: elements,
+        left:  elements,
         right: other_elements,
       ),
       _ => false,
@@ -752,13 +789,7 @@ pub fn unify(
         for field in fields {
           other := other_fields.get(index) or field
           if field.name != other.name
-            || !unify(
-              mut solver,
-              world,
-              core,
-              left: field.type_,
-              right: other.type_,
-            ) {
+            || !unify(mut solver, world, core, left: field.type_, right: other.type_) {
             return false
           }
           index += 1
@@ -776,13 +807,7 @@ pub fn unify(
         for parameter in parameters {
           other := other_parameters.get(index) or parameter
           if parameter.mode != other.mode
-            || !unify(
-              mut solver,
-              world,
-              core,
-              left: parameter.type_,
-              right: other.type_,
-            ) {
+            || !unify(mut solver, world, core, left: parameter.type_, right: other.type_) {
             return false
           }
           index += 1
@@ -830,16 +855,12 @@ pub fn instance_allowed(
             },
             DeriveBound { contract_: derived_contract } => if !derives(
               world,
-              declared: argument_head,
+              declared:     argument_head,
               contract_key: derived_contract,
             ) {
               return false
             },
-            RecordBound { .. } => if !of_kind(
-              world,
-              declared: argument_head,
-              sum: false,
-            ) {
+            RecordBound { .. } => if !of_kind(world, declared: argument_head, sum: false) {
               return false
             },
             SumBound => if !of_kind(world, declared: argument_head, sum: true) {
@@ -871,9 +892,7 @@ fn of_kind(world: World, declared: Type, sum: Bool) -> Bool {
 /// Whether a type derives a contract (`derive C for`, SPEC.md 6.6): a named type that does, or a type not known yet.
 pub fn derives(world: World, declared: Type, contract_key: Id) -> Bool {
   match declared {
-    TypeNamed { key, .. } => (world.derives.get(key) or []).contains(
-      contract_key,
-    ),
+    TypeNamed { key, .. } => (world.derives.get(key) or []).contains(contract_key),
     TypeVariable { .. } => true,
     _ => false,
   }
@@ -889,12 +908,7 @@ fn padded(core: CoreKeys, items: []Type, length: usize) -> []Type
   whole
 }
 
-fn unify_all(
-  mut solver: Solver,
-  world: World,
-  core: CoreKeys,
-  left, right: []Type,
-) -> Bool {
+fn unify_all(mut solver: Solver, world: World, core: CoreKeys, left, right: []Type) -> Bool {
   if left.len() != right.len() {
     return false
   }
@@ -932,12 +946,7 @@ fn fits_a_member(
   false
 }
 
-fn fits_plain(
-  mut solver: Solver,
-  world: World,
-  core: CoreKeys,
-  given, wanted: Type,
-) -> Bool {
+fn fits_plain(mut solver: Solver, world: World, core: CoreKeys, given, wanted: Type) -> Bool {
   match wanted {
     TypeVariable { index } => return bind(
       mut solver,
@@ -957,22 +966,14 @@ fn fits_plain(
             world,
             core,
             key,
-            given: arguments,
+            given:  arguments,
             wanted: wanted_arguments,
           )
         }
         world.contracts.contains(wanted_key)
-          && implements(
-            mut solver,
-            world,
-            core,
-            given,
-            wanted: wanted_key,
-            wanted_arguments,
-          )
+          && implements(mut solver, world, core, given, wanted: wanted_key, wanted_arguments)
       },
-      TypeRecord { fields, open } => open
-        && has_fields(mut solver, world, core, given, fields),
+      TypeRecord { fields, open } => open && has_fields(mut solver, world, core, given, fields),
       _ => false,
     },
     TypeTuple { elements } => match wanted {
@@ -1012,22 +1013,10 @@ fn fits_plain(
             return false
           }
           if parameter.mode == Mutable {
-            if !unify(
-              mut solver,
-              world,
-              core,
-              left: parameter.type_,
-              right: other.type_,
-            ) {
+            if !unify(mut solver, world, core, left: parameter.type_, right: other.type_) {
               return false
             }
-          } else if !fits(
-            mut solver,
-            world,
-            core,
-            actual: other.type_,
-            expected: parameter.type_,
-          ) {
+          } else if !fits(mut solver, world, core, actual: other.type_, expected: parameter.type_) {
             return false
           }
           index += 1
@@ -1098,11 +1087,8 @@ pub fn implements(
           mut solver,
           world,
           core,
-          left: given,
-          right: substitute(
-            declared: implementation.target,
-            arguments: instantiation,
-          ),
+          left:  given,
+          right: substitute(declared: implementation.target, arguments: instantiation),
         )
           && same_arguments(
             mut solver,
@@ -1116,7 +1102,7 @@ pub fn implements(
             solver,
             world,
             core,
-            bounds: implementation.bounds,
+            bounds:    implementation.bounds,
             arguments: instantiation,
           ) {
           commit(mut solver, at)
@@ -1134,25 +1120,22 @@ pub fn implements(
           mut solver,
           world,
           core,
-          left: as_sum(world, declared: given),
-          right: substitute(
-            declared: implementation.target,
-            arguments: wide_instantiation,
-          ),
+          left:  as_sum(world, declared: given),
+          right: substitute(declared: implementation.target, arguments: wide_instantiation),
         )
           && same_arguments(
             mut solver,
             world,
             core,
-            given: implementation.arguments,
+            given:         implementation.arguments,
             instantiation: wide_instantiation,
-            wanted: wanted_arguments,
+            wanted:        wanted_arguments,
           )
           && instance_allowed(
             solver,
             world,
             core,
-            bounds: implementation.bounds,
+            bounds:    implementation.bounds,
             arguments: wide_instantiation,
           ) {
           commit(mut solver, at)
@@ -1187,7 +1170,7 @@ fn same_arguments(
         mut solver,
         world,
         core,
-        left: substitute(declared: argument, arguments: instantiation),
+        left:  substitute(declared: argument, arguments: instantiation),
         right: other,
       ) {
         return false
@@ -1218,13 +1201,7 @@ fn has_fields(
         mut found := false
         for candidate in present {
           if candidate.name == field.name {
-            if !fits(
-              mut solver,
-              world,
-              core,
-              actual: candidate.type_,
-              expected: field.type_,
-            ) {
+            if !fits(mut solver, world, core, actual: candidate.type_, expected: field.type_) {
               return false
             }
             found = true
@@ -1241,27 +1218,14 @@ fn has_fields(
 }
 
 /// SPEC.md 6.12 `subtype_reflexive`.
-law subtype_reflexive(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  declared: Type,
-)
+law subtype_reflexive(solver: Solver, world: World, core: CoreKeys, declared: Type)
   requires !has_variable(declared)
-  holds fits_without_change(
-    solver,
-    world,
-    core,
-    actual: declared,
-    expected: declared,
-  )
+  holds fits_without_change(solver, world, core, actual: declared, expected: declared)
 
 /// Whether a settled type still holds a variable.
 pub fn has_variable(_declared: Type) -> Bool {
   match _declared {
-    TypeNamed { arguments, .. } => arguments.any(
-      argument -> has_variable(argument),
-    ),
+    TypeNamed { arguments, .. } => arguments.any(argument -> has_variable(argument)),
     TypeRecord { fields, .. } => fields.any(field -> has_variable(field.type_)),
     TypeTuple { elements } => elements.any(element -> has_variable(element)),
     TypeSum { members } => members.any(member -> has_variable(member)),
@@ -1289,12 +1253,7 @@ pub fn fits_without_change(
 }
 
 /// SPEC.md 6.12 `subtype_transitive`.
-law subtype_transitive(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  low, middle, high: Type,
-)
+law subtype_transitive(solver: Solver, world: World, core: CoreKeys, low, middle, high: Type)
   requires !has_variable(low)
     && !has_variable(middle)
     && !has_variable(high)
@@ -1303,13 +1262,7 @@ law subtype_transitive(
   holds fits_without_change(solver, world, core, actual: low, expected: high)
 
 /// SPEC.md 6.12 `variance_safe`: a generic type with a covariant first parameter keeps the order of its arguments.
-law variance_safe(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  generic: Id,
-  low, high: Type,
-)
+law variance_safe(solver: Solver, world: World, core: CoreKeys, generic: Id, low, high: Type)
   requires variances_of(world, key: generic) == [tree.Covariant]
     && !has_variable(low)
     && !has_variable(high)
@@ -1318,30 +1271,20 @@ law variance_safe(
     solver,
     world,
     core,
-    actual: TypeNamed { key: generic, arguments: [low] },
+    actual:   TypeNamed { key: generic, arguments: [low] },
     expected: TypeNamed { key: generic, arguments: [high] },
   )
 
 /// A unifier unifies: after `unify` says yes, the two types settle to the
 /// same type (sums apart, which are equal as sets of members).
-law unifier_unifies(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  left, right: Type,
-)
+law unifier_unifies(solver: Solver, world: World, core: CoreKeys, left, right: Type)
   requires unified(solver, world, core, left, right) is Some(_)
     && !(flattened_members(world, declared: left) is Some(_))
   holds settled_after(solver, world, core, left, right, shown: left)
     == settled_after(solver, world, core, left, right, shown: right)
 
 /// The solver after unifying two types, when they unify.
-pub fn unified(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  left, right: Type,
-) -> Solver? {
+pub fn unified(solver: Solver, world: World, core: CoreKeys, left, right: Type) -> Solver? {
   mut trial := solver
   if unify(solver: mut trial, world, core, left, right) {
     trial
@@ -1350,12 +1293,7 @@ pub fn unified(
   }
 }
 
-fn settled_after(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  left, right, shown: Type,
-) -> Type {
+fn settled_after(solver: Solver, world: World, core: CoreKeys, left, right, shown: Type) -> Type {
   match unified(solver, world, core, left, right) {
     Some(after) => settled(solver: after, declared: shown),
     None => shown,
@@ -1363,7 +1301,8 @@ fn settled_after(
 }
 
 /// `type` with every variable replaced by what it was unified with.
-pub fn settled(solver: Solver, declared: Type) -> Type {
+pub fn settled(solver: Solver, declared: Type) -> Type
+  decreases resolved_depth(solver, declared) {
   match resolve(solver, declared) {
     TypeNamed { key, arguments } => TypeNamed {
       key,
@@ -1382,12 +1321,8 @@ pub fn settled(solver: Solver, declared: Type) -> Type {
       }
       TypeRecord { fields: changed, open }
     },
-    TypeTuple { elements } => TypeTuple {
-      elements: settled_all(solver, items: elements),
-    },
-    TypeSum { members } => TypeSum {
-      members: settled_all(solver, items: members),
-    },
+    TypeTuple { elements } => TypeTuple { elements: settled_all(solver, items: elements) },
+    TypeSum { members } => TypeSum { members: settled_all(solver, items: members) },
     TypeFunction { parameters, result } => {
       mut changed: []FunctionParameter = []
       for parameter in parameters {
@@ -1400,15 +1335,9 @@ pub fn settled(solver: Solver, declared: Type) -> Type {
           },
         )
       }
-      TypeFunction {
-        parameters: changed,
-        result: settled(solver, declared: result),
-      }
+      TypeFunction { parameters: changed, result: settled(solver, declared: result) }
     },
-    TypeRefined { base, source } => TypeRefined {
-      base: settled(solver, declared: base),
-      source,
-    },
+    TypeRefined { base, source } => TypeRefined { base: settled(solver, declared: base), source },
     TypeGeneric { index } => TypeGeneric { index },
     TypeValue { value } => TypeValue { value },
     TypeAnyValue => TypeAnyValue,
@@ -1425,24 +1354,11 @@ fn settled_all(solver: Solver, items: []Type) -> []Type {
 }
 
 /// The occurs check: a variable never unifies with a type that holds it.
-law occurs_check(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  index: usize,
-  declared: Type,
-)
-  requires resolve(solver, declared: TypeVariable { index })
-    == TypeVariable { index }
+law occurs_check(solver: Solver, world: World, core: CoreKeys, index: usize, declared: Type)
+  requires resolve(solver, declared: TypeVariable { index }) == TypeVariable { index }
     && occurs(solver, index, declared)
     && head(solver, world, declared) != TypeVariable { index }
-  holds unified(
-    solver,
-    world,
-    core,
-    left: TypeVariable { index },
-    right: declared,
-  ) is None
+  holds unified(solver, world, core, left: TypeVariable { index }, right: declared) is None
 
 /// The expression naming core's `Type`: the one expression with no type.
 pub fn type_of_types(_core: CoreKeys) -> Expression {
@@ -1481,12 +1397,7 @@ pub fn type_expression(
           core,
           form: TypeApplication {
             generic: named,
-            arguments: type_expressions(
-              core,
-              binders,
-              self_generic,
-              items: arguments,
-            ),
+            arguments: type_expressions(core, binders, self_generic, items: arguments),
           },
         )
       }
@@ -1498,12 +1409,7 @@ pub fn type_expression(
           Field {
             id: field.id,
             public: true,
-            type_: type_expression(
-              core,
-              binders,
-              self_generic,
-              declared: field.type_,
-            ),
+            type_: type_expression(core, binders, self_generic, declared: field.type_),
             default: None,
           },
         )
@@ -1512,15 +1418,11 @@ pub fn type_expression(
     },
     TypeTuple { elements } => as_type(
       core,
-      form: TupleType {
-        elements: type_expressions(core, binders, self_generic, items: elements),
-      },
+      form: TupleType { elements: type_expressions(core, binders, self_generic, items: elements) },
     ),
     TypeSum { members } => as_type(
       core,
-      form: SumType {
-        members: type_expressions(core, binders, self_generic, items: members),
-      },
+      form: SumType { members: type_expressions(core, binders, self_generic, items: members) },
     ),
     TypeFunction { parameters, result } => {
       mut stored: []Parameter = []
@@ -1528,12 +1430,7 @@ pub fn type_expression(
         mut stored.push(
           Parameter {
             id: parameter.id,
-            type_: type_expression(
-              core,
-              binders,
-              self_generic,
-              declared: parameter.type_,
-            ),
+            type_: type_expression(core, binders, self_generic, declared: parameter.type_),
             mode: parameter.mode,
             default: None,
           },
@@ -1570,10 +1467,7 @@ pub fn type_expression(
     } else {
       match binders.get(index) {
         Some(binder) => if binder >= known_binder_mark() {
-          as_type(
-            core,
-            form: KnownType { binder: binder - known_binder_mark() },
-          )
+          as_type(core, form: KnownType { binder: binder - known_binder_mark() })
         } else if binder >= 0 && binder < 4294967296 {
           as_type(core, form: Local { binder })
         } else {
@@ -1599,9 +1493,7 @@ fn type_expressions(
 ) -> []Expression {
   mut stored: []Expression = []
   for item in items {
-    mut stored.push(
-      type_expression(core, binders, self_generic, declared: item),
-    )
+    mut stored.push(type_expression(core, binders, self_generic, declared: item))
   }
   stored
 }
@@ -1612,8 +1504,7 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
   match declared {
     TypeNamed { key, arguments } => {
       name := world.names.get(key) or "?"
-      spelled := module_of(world, key).package == "core"
-        && (name == "Signed" || name == "Unsigned")
+      spelled := module_of(world, key).package == "core" && (name == "Signed" || name == "Unsigned")
       match (spelled, arguments.get(0)) {
         (true, Some(TypeValue { value })) => if value >= 1 && value <= 128 {
           return integer_spelled(
@@ -1631,9 +1522,7 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
     TypeRecord { fields, open } => {
       mut parts: []String = []
       for field in fields {
-        mut parts.push(
-          f"{field.name}: {type_text(world, generics, declared: field.type_)}",
-        )
+        mut parts.push(f"{field.name}: {type_text(world, generics, declared: field.type_)}")
       }
       if open {
         mut parts.push("..")

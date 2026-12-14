@@ -37,21 +37,19 @@ use backend.mir.{
 
 /// A function being built. `instructions` are those of the open block, `current`. `kinds` holds the kind of each counted value; the others are plain.
 pub type Builder = {
-  pub name: String,
-  pub parameters: usize,
-  pub values: usize,
-  pub slots: usize,
-  pub blocks: usize,
-  pub current: BlockIndex,
+  pub name:         String,
+  pub parameters:   usize,
+  pub values:       usize,
+  pub slots:        usize,
+  pub blocks:       usize,
+  pub current:      BlockIndex,
   pub instructions: []Instruction,
-  pub done: Dict[BlockIndex, BasicBlock],
-  pub kinds: IndexDict[ValueIndex, Kind],
-  pub result_kind: Kind,
-  pub by_hand: Bool,
-  pub lends: Bool = false,
-  pub uncounted: Set[
-    usize,
-  ] = Set {}, // the blocks of an arena's body, which count nothing
+  pub done:         Dict[BlockIndex, BasicBlock],
+  pub kinds:        IndexDict[ValueIndex, Kind],
+  pub result_kind:  Kind,
+  pub by_hand:      Bool,
+  pub lends:        Bool = false,
+  pub uncounted:    Set[usize] = Set {}, // the blocks of an arena's body, which count nothing
   /// The type of each value that is not a word.
   pub types: IndexDict[ValueIndex, ValueType] = index_dict(),
   /// The type of each slot that holds no word.
@@ -95,11 +93,7 @@ pub fn set_parameter_type(mut b: Builder, position: usize, type_: ValueType) {
 }
 
 /// The type an instruction that is said to give a word gives: a slot's value has the slot's type, and a `Same` its operand's.
-fn settled_type(
-  b: Builder,
-  gives: ValueType,
-  operation: Operation,
-) -> ValueType {
+fn settled_type(b: Builder, gives: ValueType, operation: Operation) -> ValueType {
   if gives != Word {
     return gives
   }
@@ -113,11 +107,7 @@ fn settled_type(
 }
 
 /// Adds an instruction to the open block; the value it defines. A value written to a slot gives the slot its type.
-pub fn emit(
-  mut b: Builder,
-  gives: ValueType,
-  operation: Operation,
-) -> ValueIndex {
+pub fn emit(mut b: Builder, gives: ValueType, operation: Operation) -> ValueIndex {
   match operation {
     WriteSlot { slot, value } => if is_held_type(value_type(b, value))
       && value_type(b, value) != Word {
@@ -144,8 +134,7 @@ pub fn emit(
 pub fn is_word_constant(b: Builder, value: ValueIndex) -> Bool {
   for instruction in b.instructions {
     if instruction.defines == value {
-      return instruction.gives == Word
-        && instruction.operation is IntegerConstant(_)
+      return instruction.gives == Word && instruction.operation is IntegerConstant(_)
     }
   }
   false
@@ -172,9 +161,7 @@ pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
         },
         _ => instruction.operation,
       }
-      mut instructions.push(
-        Instruction { defines: value, gives: type_, operation },
-      )
+      mut instructions.push(Instruction { defines: value, gives: type_, operation })
       mut b.types.insert(key: value, value: type_)
     } else {
       mut instructions.push(instruction)
@@ -184,11 +171,7 @@ pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
 }
 
 /// The integer `value` as a value of the type `type_`: a word or a wide integer.
-pub fn typed_constant[N: Integer](
-  mut b: Builder,
-  value: N,
-  type_: ValueType,
-) -> ValueIndex {
+pub fn typed_constant[N: Integer](mut b: Builder, value: N, type_: ValueType) -> ValueIndex {
   emit(mut b, gives: type_, operation: IntegerConstant(value.to_int()))
 }
 
@@ -210,11 +193,7 @@ pub fn constant[N: Integer](mut b: Builder, value: N) -> ValueIndex {
 /// The bit that says a word is not 0.
 pub fn truth(mut b: Builder, word: ValueIndex) -> ValueIndex {
   zero := constant(mut b, value: 0)
-  emit(
-    mut b,
-    gives: Bit,
-    operation: Compare { comparison: NotEqual, left: word, right: zero },
-  )
+  emit(mut b, gives: Bit, operation: Compare { comparison: NotEqual, left: word, right: zero })
 }
 
 /// A new block, not yet started; its index.
@@ -233,10 +212,7 @@ pub fn new_slot(mut _b: Builder) -> SlotIndex {
 
 /// Ends the open block with `end` and opens `strata`, which was made by `new_block` and never opened.
 pub fn end_block(mut b: Builder, end: Terminator, next: BlockIndex) {
-  mut b.done.insert(
-    key: b.current,
-    value: BasicBlock { instructions: b.instructions, end },
-  )
+  mut b.done.insert(key: b.current, value: BasicBlock { instructions: b.instructions, end })
   b.instructions = []
   b.current = next
 }
@@ -246,15 +222,10 @@ pub fn finish(_builder: Builder) -> Routine {
   mut opened: []BasicBlock = list_with_room(room: _builder.blocks)
   for index in 0.._builder.blocks {
     if index == _builder.current.value {
-      mut opened.push(
-        BasicBlock { instructions: _builder.instructions, end: Unreachable },
-      )
+      mut opened.push(BasicBlock { instructions: _builder.instructions, end: Unreachable })
     } else {
       mut opened.push(
-        _builder.done.get(BlockIndex(index)) or BasicBlock {
-          instructions: [],
-          end: Unreachable,
-        },
+        _builder.done.get(BlockIndex(index)) or BasicBlock { instructions: [], end: Unreachable },
       )
     }
   }
@@ -264,12 +235,7 @@ pub fn finish(_builder: Builder) -> Routine {
     mut written: []BasicBlock = list_with_room(room: blocks.len())
     for block in blocks {
       mut written.push(
-        with_slot_words(
-          block,
-          slot_types: _builder.slot_types,
-          types: _builder.types,
-          mut values,
-        ),
+        with_slot_words(block, slot_types: _builder.slot_types, types: _builder.types, mut values),
       )
     }
     blocks = written
@@ -352,9 +318,7 @@ fn with_slot_words(
   types: IndexDict[ValueIndex, ValueType],
   mut values: usize,
 ) -> BasicBlock {
-  mut instructions: []Instruction = list_with_room(
-    room: block.instructions.len(),
-  )
+  mut instructions: []Instruction = list_with_room(room: block.instructions.len())
   for instruction in block.instructions {
     match instruction.operation {
       WriteSlot { slot, value } => {
@@ -364,11 +328,7 @@ fn with_slot_words(
           whole := ValueIndex(values + 1)
           values += 2
           mut instructions.push(
-            Instruction {
-              defines: zero,
-              gives: Word,
-              operation: IntegerConstant(0),
-            },
+            Instruction { defines: zero, gives: Word, operation: IntegerConstant(0) },
           )
           mut instructions.push(
             Instruction {

@@ -1,0 +1,33 @@
+//! A field of a refined type is checked where the record is built and where the field is written, since each read of it takes the refinement as a fact.
+
+type Small = Int where it < 10
+
+type Holder = { small: Small, other: Int }
+
+type Shape =
+  | Box { side: Small, other: Int }
+  | Empty
+
+/// Refuted: `x + 1` is 10 when `x` is 9.
+fn built(x: Int) -> Holder {
+  Holder { small: x + 1, other: 0 }
+}
+
+/// Proven: `x` is a `Small`.
+fn built_small(x: Small) -> Holder {
+  Holder { small: x, other: 1 }
+}
+
+/// Refuted: `x` may be 10.
+fn rewritten(h: Holder, x: Int) -> Holder {
+  mut changed := h
+  changed.small = x
+  changed
+}
+
+/// Refuted: a member's field is checked too.
+fn boxed(x: Int) -> Shape {
+  Box { side: x * 2, other: 0 }
+}
+
+fn main() {}

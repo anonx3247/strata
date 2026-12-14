@@ -1,32 +1,21 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
-use syntax.tree.{
-  Module,
-  ModulePath,
-  Id,
-  Modules,
-  numbered_path,
-  path_before,
-  add_module,
-}
+use syntax.tree.{Module, ModulePath, Id, Modules, numbered_path, path_before, add_module}
 use syntax.written.WrittenModule
 
 /// A package as read from text: each module at its path.
-pub type WrittenPackage = {
-  pub name: String,
-  pub modules: []WrittenPackageModule,
-}
+pub type WrittenPackage = { pub name: String, pub modules: []WrittenPackageModule }
 
 pub type WrittenPackageModule = {
-  pub path: ModulePath,
+  pub path:   ModulePath,
   pub folder: []String, // the folder its file sits in, from the package's folder
-  pub text: String,
+  pub text:   String,
   pub module: WrittenModule,
 }
 
 /// A package of stored modules; `binding` when it is a foreign library's binding (SPEC.md 11.2), whose capabilities the runtime gives `main`.
 pub type Package = {
-  pub name: String,
+  pub name:    String,
   pub modules: []PackageModule,
   pub binding: Bool = false,
   /// Its place in the store (`package.tree_store`), when the run uses one.
@@ -37,35 +26,31 @@ pub type Package = {
 
 /// A store entry read but not decoded: its bytes, where each module's part is in them, each module's named keys (name, number in its module), and what renumbers its keys into the run.
 pub type PendingEntry = {
-  pub bytes: []u8,
-  pub parts: [](usize, usize),
-  pub own_names: [][](String, u64),
+  pub bytes:          []u8,
+  pub parts:          [](usize, usize),
+  pub own_names:      [][](String, u64),
   pub module_numbers: Dict[String, u32],
-  pub named_keys: Dict[String, u64],
+  pub named_keys:     Dict[String, u64],
 }
 
 /// A package's place in the store: the hash of its files, which names its entry, its key (that hash and its dependencies' keys), and whether this run read it from there.
 pub type StoreMark = {
   pub files_hash: []u8,
-  pub key: []u8,
+  pub key:        []u8,
   pub from_store: Bool,
   /// What `check` warns of its members not used (`elaborate.unused_members`), as its entry keeps it.
   pub unused: []String = [],
 }
 
 /// A stored module, its path and its number in the build (SPEC.md 3.1), which every id it declares carries.
-pub type PackageModule = {
-  pub path: ModulePath,
-  pub module_id: u32,
-  pub module: Module,
-}
+pub type PackageModule = { pub path: ModulePath, pub module_id: u32, pub module: Module }
 
 /// Something wrong at a byte offset of a module's text.
 pub type Problem = {
-  pub module: ModulePath,
+  pub module:   ModulePath,
   pub position: usize,
-  pub message: String,
-  pub kind: ProblemKind = Other,
+  pub message:  String,
+  pub kind:     ProblemKind = Other,
 }
 
 /// What a command can act on in a problem: a function `check` refuses because it only builds a value from its parameters (SPEC.md 6.4), or any other.
@@ -92,11 +77,11 @@ pub fn module_place(_parts: []String) -> ModulePlace {
 /// A problem as a command reports it: at a line and a column of a file (each counted from 1), or with no place.
 pub type Report =
   | Located {
-    pub file: String,
-    pub line: usize,
-    pub column: usize,
+    pub file:    String,
+    pub line:    usize,
+    pub column:  usize,
     pub message: String,
-    pub kind: ProblemKind = Other,
+    pub kind:    ProblemKind = Other,
   }
   | Unplaced { pub message: String }
 
@@ -125,10 +110,7 @@ pub fn without_place(_problem: Problem) -> Report {
 
 /// The numbers of these packages' modules, as each module holds its own (SPEC.md 3.1): a number none holds gives the empty path.
 pub fn modules_of(_packages: []Package) -> Modules {
-  mut modules := Modules {
-    paths: [numbered_path(package: "", path: [])],
-    numbers: Dict {},
-  }
+  mut modules := Modules { paths: [numbered_path(package: "", path: [])], numbers: Dict {} }
   for package in _packages {
     for member in package.modules {
       place := usize(member.module_id)
@@ -143,33 +125,19 @@ pub fn modules_of(_packages: []Package) -> Modules {
 }
 
 /// The numbers of a build that elaborates `written` against `dependencies`: `given` when there is one, else the dependencies' own; a written module with none gets one, `main` 0 when it is free, the others after every number taken, by path.
-pub fn numbers_for(
-  written: WrittenPackage,
-  dependencies: []Package,
-  given: Modules?,
-) -> Modules {
-  numbers_for_paths(
-    paths: [member.path for member in written.modules],
-    dependencies,
-    given,
-  )
+pub fn numbers_for(written: WrittenPackage, dependencies: []Package, given: Modules?) -> Modules {
+  numbers_for_paths(paths: [member.path for member in written.modules], dependencies, given)
 }
 
 /// `numbers_for` from the modules' paths alone.
-pub fn numbers_for_paths(
-  paths: []ModulePath,
-  dependencies: []Package,
-  given: Modules?,
-) -> Modules {
+pub fn numbers_for_paths(paths: []ModulePath, dependencies: []Package, given: Modules?) -> Modules {
   mut modules := given or modules_of(dependencies)
   mut missing: []ModulePath = []
   for path in paths {
     if modules.numbers.contains(path) {
       continue
     }
-    if path.path == ["main"]
-      && modules.paths.len() > 0
-      && modules.paths[0].package == "" {
+    if path.path == ["main"] && modules.paths.len() > 0 && modules.paths[0].package == "" {
       modules.paths[0] = path
       mut modules.numbers.insert(key: path, value: 0)
     } else {

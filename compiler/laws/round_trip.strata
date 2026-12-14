@@ -9,16 +9,8 @@ use parse.parse_module
 use elaborate.elaborate_package
 
 /// The text of each module of a stored package, in order.
-pub fn printed_texts(
-  package: Package,
-  dependencies: []Package,
-  settings: Settings,
-) -> []String {
-  [print_module(
-    module,
-    program: dependencies + [package],
-    settings,
-  ) for module in package.modules]
+pub fn printed_texts(package: Package, dependencies: []Package, settings: Settings) -> []String {
+  [print_module(module, program: dependencies + [package], settings) for module in package.modules]
 }
 
 /// The folder a module's file sits in, as the written package `folders` has it.
@@ -43,24 +35,12 @@ pub fn printed_and_parsed(
     text := print_module(module, program: dependencies + [package], settings)
     tokens := lex(text) except error {
       return Err(
-        [
-          Problem {
-            module: module.path,
-            position: error.position,
-            message: error.message,
-          },
-        ],
+        [Problem { module: module.path, position: error.position, message: error.message }],
       )
     }
     written := parse_module(tokens, source: text) except error {
       return Err(
-        [
-          Problem {
-            module: module.path,
-            position: error.position,
-            message: error.message,
-          },
-        ],
+        [Problem { module: module.path, position: error.position, message: error.message }],
       )
     }
     mut modules.push(
@@ -93,14 +73,8 @@ law printed_text_is_read(
   stored: Package,
   settings: Settings,
 )
-  requires elaborate_package(written, dependencies) == Ok(stored)
-    && !settings.core
-  holds printed_and_parsed(
-    package: stored,
-    folders: written,
-    dependencies,
-    settings,
-  ) is Ok(_)
+  requires elaborate_package(written, dependencies) == Ok(stored) && !settings.core
+  holds printed_and_parsed(package: stored, folders: written, dependencies, settings) is Ok(_)
 
 /// SPEC.md 1.11 `printed_text_lexes`: lexing never fails on what the printer wrote, under any setting.
 law printed_text_lexes(
@@ -110,9 +84,7 @@ law printed_text_lexes(
   settings: Settings,
 )
   requires elaborate_package(written, dependencies) == Ok(stored)
-  holds printed_texts(package: stored, dependencies, settings).all(
-    text -> lex(text) is Ok(_),
-  )
+  holds printed_texts(package: stored, dependencies, settings).all(text -> lex(text) is Ok(_))
 
 /// Whether two packages have the same modules, each with the same ids for the same names.
 pub fn same_names_same_ids(first, second: Package) -> Bool {
@@ -144,12 +116,7 @@ law files_canonical(
 )
   requires elaborate_package(written, dependencies) == Ok(stored)
     && !settings.core
-    && printed_and_parsed(
-      package: stored,
-      folders: written,
-      dependencies,
-      settings,
-    )
+    && printed_and_parsed(package: stored, folders: written, dependencies, settings)
       == Ok(read_again)
     && elaborate_package(written: read_again, dependencies) == Ok(stored_again)
   holds printed_texts(package: stored_again, dependencies, settings)
@@ -191,23 +158,8 @@ law sugar_choice(
   text: String,
 )
   requires elaborate_package(written, dependencies) == Ok(stored)
-    && chosen_sugar(
-      package: stored,
-      dependencies,
-      path,
-      definition,
-      node,
-      settings,
-    )
-      == Some(text)
-  holds reads_as_node(
-    package: stored,
-    dependencies,
-    path,
-    definition,
-    node,
-    text,
-  )
+    && chosen_sugar(package: stored, dependencies, path, definition, node, settings) == Some(text)
+  holds reads_as_node(package: stored, dependencies, path, definition, node, text)
 
 /// SPEC.md 2.11 `stored_round_trip`: printing a stored package and reading the text back gives the same stored package, under every setting but `core`.
 law stored_round_trip(
@@ -216,10 +168,8 @@ law stored_round_trip(
   stored: Package,
   settings: Settings,
 )
-  requires elaborate_package(written, dependencies) == Ok(stored)
-    && !settings.core
-  holds read_back(package: stored, folders: written, dependencies, settings)
-    == Ok(stored)
+  requires elaborate_package(written, dependencies) == Ok(stored) && !settings.core
+  holds read_back(package: stored, folders: written, dependencies, settings) == Ok(stored)
 
 /// SPEC.md 2.11 `printing_is_stable`: the package read back from the printed text prints the same text.
 law printing_is_stable(
@@ -230,8 +180,7 @@ law printing_is_stable(
 )
   requires elaborate_package(written, dependencies) == Ok(stored)
     && !settings.core
-    && read_back(package: stored, folders: written, dependencies, settings)
-      == Ok(again)
+    && read_back(package: stored, folders: written, dependencies, settings) == Ok(again)
   holds printed_texts(package: again, dependencies, settings)
     == printed_texts(package: stored, dependencies, settings)
 
@@ -242,9 +191,7 @@ law stable_from_round_trip(
   dependencies: []Package,
   settings: Settings,
 )
-  requires read_back(package: stored, folders: written, dependencies, settings)
-    == Ok(stored)
-    && read_back(package: stored, folders: written, dependencies, settings)
-      == Ok(again)
+  requires read_back(package: stored, folders: written, dependencies, settings) == Ok(stored)
+    && read_back(package: stored, folders: written, dependencies, settings) == Ok(again)
   holds printed_texts(package: again, dependencies, settings)
     == printed_texts(package: stored, dependencies, settings)
