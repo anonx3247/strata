@@ -1,5 +1,5 @@
 //! The prover's parts run on sample terms: hash-consed terms, the three kinds of verdict from z3, the proof cache with a core replayed, and rung 1 beside z3.
-//! `prover [--z3 PATH] [--rung static|z3|kernel]`: `--rung` is for the last part, `verify` over sample obligations. The exit code is the number of checks that failed.
+//! An integration test of `strata test --integration` (it needs z3): `strata verify` itself is run on example packages by `tools/kernel-check.sh`.
 
 use std.io.Console
 use std.fs.Files
@@ -1037,17 +1037,17 @@ fn verify_story(
   )
 }
 
-/// Runs every sample; the number of checks that failed.
-pub fn run_samples(
-  _arguments: []String,
+/// Every sample run against z3: each check passes.
+integration test the_provers_parts_pass_on_sample_terms(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
-) -> Int {
+) {
   mut failed := 0
-  options := read_options(_arguments) except problem {
+  options := read_options([]) except problem {
     console.print(problem)
-    return 1
+    assert false
+    return
   }
   console.print("terms: hash-consed, printed once")
   check(
@@ -1062,9 +1062,10 @@ pub fn run_samples(
     passed: wrong_sorts_are_refused(),
     cap console,
   )
-  z3 := find_solver(_arguments, cap disk, cap process) except problem {
+  z3 := find_solver([], cap disk, cap process) except problem {
     console.print(problem)
-    return failed + 1
+    assert false
+    return
   }
   settings := Settings {
     solver: z3,
@@ -1083,7 +1084,7 @@ pub fn run_samples(
   } else {
     f"{failed} checks failed"
   })
-  failed
+  assert failed == 0
 }
 
 test equal_terms_share_an_id {
