@@ -684,6 +684,7 @@ fn allocating_allocator(program: Program) -> String? {
 fn allocator_foreign(_name: String) -> Bool {
   _name.starts_with("strata_load")
     || _name.starts_with("strata_store")
+    || _name == "strata_copy_words"
     || _name.starts_with("strata_atomic_")
     || _name == "strata_heap_now"
     || _name == "strata_panic"

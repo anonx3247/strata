@@ -61,7 +61,7 @@
 //   word strata_time_sleep(until)     waits until that time
 //   word strata_time_virtual(void)    makes the run's clock virtual: it moves only when every task waits
 //
-// Values across tasks (9.6, 10.5): a type's copy routine is generated; it calls
+// Values across tasks (9.6, 10.5): a type's copy routine is generated; it calls core.pages'
 //   word strata_copy_start(value)     a copy of the block with the same words, for the routine to copy the
 //                                     counted words of; 0 when there is nothing to do (no block, a block never
 //                                     counted, a block already copied), and then
@@ -1278,39 +1278,6 @@ static void report_copies(void) {
   if (copies_count == 0) fprintf(stderr, "copies: none\n");
 }
 
-// The blocks already copied into a frozen region, by the address of the original: a block reached twice is copied once (10.4).
-typedef struct Memo {
-  word *from, *to;
-  size_t room, count;
-} Memo;
-
-static size_t memo_slot(Memo *memo, word from) {
-  size_t at = ((uintptr_t)from >> 3) * 0x9E3779B97F4A7C15ull >> 20 & (memo->room - 1);
-  while (memo->from[at] && memo->from[at] != from) at = (at + 1) & (memo->room - 1);
-  return at;
-}
-
-static void memo_add(Memo *memo, word from, word to) {
-  if (memo->count * 2 >= memo->room) {
-    Memo old = *memo;
-    memo->room = old.room ? old.room * 2 : 64;
-    memo->from = calloc(memo->room, sizeof *memo->from);
-    memo->to = calloc(memo->room, sizeof *memo->to);
-    for (size_t at = 0; at < old.room; at++) {
-      if (!old.from[at]) continue;
-      size_t slot = memo_slot(memo, old.from[at]);
-      memo->from[slot] = old.from[at];
-      memo->to[slot] = old.to[at];
-    }
-    free(old.from);
-    free(old.to);
-  }
-  size_t slot = memo_slot(memo, from);
-  memo->from[slot] = from;
-  memo->to[slot] = to;
-  memo->count++;
-}
-
 // ---- captures shared by the scope (10.5) ----
 // A value a `spawn` captures is not copied when its type holds no channel's
 // end and no function: the scope shares its blocks with its tasks. A shared
@@ -1326,15 +1293,14 @@ static void memo_add(Memo *memo, word from, word to) {
 // The count words the scopes' shared blocks were given, each scope its own.
 static word share_marks_given;
 
-// Marks a block shared by the scope, which keeps the count it had.
-static void shared_add(Scope *scope, word block) {
+// Lists a block a walk marked shared by the scope (core.pages' `WALK_MARKED`), with the count it had.
+static void shared_listed(Scope *scope, word block, word count) {
   if (scope->shared_count == scope->shared_room) {
     scope->shared_room = scope->shared_room ? scope->shared_room * 2 : 256;
     scope->shared = realloc(scope->shared, scope->shared_room * sizeof *scope->shared);
     if (!scope->shared) out_of_memory();
   }
-  scope->shared[scope->shared_count++] = (SharedBlock){block, COUNT_OF(block)};
-  COUNT_OF(block) = (int32_t)scope->share_mark;
+  scope->shared[scope->shared_count++] = (SharedBlock){block, count};
 }
 
 // The open scope of the running task that shares a block, or NULL: the task is not the one that counts it.
@@ -1380,9 +1346,10 @@ static void shared_count(word value, word change) {
 // `spawn` the value's blocks are shared by the scope instead; anywhere else it is the copy.
 word strata_share(word value, word routine, word release) {
   Now *n = now();
+  word record = n->share_scope ? walk_now() : 0;
   // a cell captured as it is is one more holder of it, which the task lets go of
-  if (!n->share_scope || n->copy_frozen || (is_block(value) && (COUNT_OF(value) == CELL || IS_ARC(COUNT_OF(value))))) return ((word (*)(word))routine)(value);
-  if (n->sharing) {
+  if (!record || WALK(record, WALK_FROZEN) || (is_block(value) && (COUNT_OF(value) == CELL || IS_ARC(COUNT_OF(value))))) return ((word (*)(word))routine)(value);
+  if (WALK(record, WALK_SHARING)) {
     ((word (*)(word))routine)(value);
     return value;
   }
@@ -1390,9 +1357,15 @@ word strata_share(word value, word routine, word release) {
   Scope *scope = n->share_scope;
   if (!scope->share_mark) scope->share_mark = SHARED - (word)__atomic_fetch_add(&share_marks_given, 1, __ATOMIC_RELAXED);
   size_t first = scope->shared_count;
-  n->sharing = 1;
+  word marked_before = WALK(record, WALK_MARKED + 2);
+  WALK(record, WALK_SHARING) = 1;
+  WALK(record, WALK_SHARE_MARK) = scope->share_mark;
+  WALK(record, WALK_SHARE_DEPTH) = scope->heap->depth;
   ((word (*)(word))routine)(value);
-  n->sharing = 0;
+  WALK(record, WALK_SHARING) = 0;
+  word *marked = (word *)WALK(record, WALK_MARKED);
+  for (word at = marked_before; at < WALK(record, WALK_MARKED + 2); at += 2) shared_listed(scope, marked[at], marked[at + 1]);
+  WALK(record, WALK_MARKED + 2) = marked_before;
   if (!was_shared && scope->shared_count > first) {
     // the first block marked is the value's own
     scope->shared[first].count++;
@@ -1425,312 +1398,28 @@ static void shared_restore(Scope *scope, int let_go) {
   scope->share_mark = 0;
 }
 
-// Whether an address lies in the program's own file as loaded: a static block's, never one a heap made.
+// Writes where the program's own file lies as loaded into the region (core.pages' `REGION_IMAGE_START`, `REGION_IMAGE_END`): a static block lies there, never one a heap made.
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
-static int in_program_image(word value) {
+static void program_image_noted(word *region) {
   // get_end gives the address before the image was slid
-  word end = (word)get_end() + (word)_dyld_get_image_vmaddr_slide(0);
-  return value >= (word)&_mh_execute_header && value < end;
+  region[REGION_IMAGE_START] = (word)&_mh_execute_header;
+  region[REGION_IMAGE_END] = (word)get_end() + (word)_dyld_get_image_vmaddr_slide(0);
 }
 #else
 extern char __executable_start[], _end[];
-static int in_program_image(word value) {
-  return value >= (word)__executable_start && value < (word)_end;
+static void program_image_noted(word *region) {
+  region[REGION_IMAGE_START] = (word)__executable_start;
+  region[REGION_IMAGE_END] = (word)_end;
 }
 #endif
-
-// Notes a block a scope shares, which a word of a surveyed value holds: the awaiter counts that holder (`handed_join`).
-static void survey_shared_note(Now *n, word value) {
-  if (n->survey_shared_count == n->survey_shared_room) {
-    n->survey_shared_room = n->survey_shared_room ? n->survey_shared_room * 2 : 64;
-    n->survey_shared = realloc(n->survey_shared, n->survey_shared_room * sizeof *n->survey_shared);
-    if (!n->survey_shared) out_of_memory();
-  }
-  n->survey_shared[n->survey_shared_count++] = value;
-}
-
-// A step of a survey: a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block is left as it is, as a copy leaves it. A block a scope shares is noted for each word that holds it: the awaiter counts those holders (`handed_join`).
-static word survey_step(Now *n, word value) {
-  word *block = (word *)value;
-  // a cell is in the cell heap, and an atomically counted block in an `arc` heap, not the task's: its holders go with the value
-  if (COUNT_OF(block) == CELL || IS_ARC(COUNT_OF(block))) return 0;
-  if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || DEPTH_OF(HEADER_OF(block)) == 0)) return 0;
-  if (IS_SHARED(COUNT_OF(block))) {
-    survey_shared_note(n, value);
-    return 0;
-  }
-  if (COUNT_OF(block) <= 0 || DEPTH_OF(HEADER_OF(block)) != 0) {
-    n->survey_failed = 1;
-    return 0;
-  }
-  if (HEADER_OF(block) & SURVEYED) return 0;
-  HEADER_OF(block) |= SURVEYED;
-  if (n->survey_blocks == n->survey_reached_room) {
-    n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1024;
-    n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
-    if (!n->survey_reached) out_of_memory();
-  }
-  n->survey_reached[n->survey_blocks++] = value;
-  n->survey_words += SIZE_OF(block) + HEADER_WORDS_OF(block);
-  n->survey_last = value;
-  return value;
-}
-
-// Notes that the survey went into an `Owned` (the block last gone into), whose copy routine writes over its word 1.
-static void survey_owned(Now *n, word held) {
-  if (n->survey_owned_count + 2 > n->survey_owned_room) {
-    n->survey_owned_room = n->survey_owned_room ? n->survey_owned_room * 2 : 16;
-    n->survey_owned = realloc(n->survey_owned, n->survey_owned_room * sizeof *n->survey_owned);
-    if (!n->survey_owned) out_of_memory();
-  }
-  n->survey_owned[n->survey_owned_count++] = n->survey_last;
-  n->survey_owned[n->survey_owned_count++] = held;
-}
-
-// A step of a compacting copy, which surveys as it goes (as `survey_step`): a block of the heap at the depth 0 is
-// copied once, into the fresh heap of pages `compact_pages`, and gone into; a block reached again is
-// held once more by its copy. A static or frozen block is left as it is; a block a scope shares is left as it is and
-// noted for each word that holds it.
-static word compact_step(Now *n, word value) {
-  word *block = (word *)value;
-  // a cell is in the cell heap, and an atomically counted block in an `arc` heap, not the task's: its holders go with the value
-  if (COUNT_OF(block) == CELL || IS_ARC(COUNT_OF(block))) return 0;
-  if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || DEPTH_OF(HEADER_OF(block)) == 0)) return 0;
-  if (IS_SHARED(COUNT_OF(block))) {
-    survey_shared_note(n, value);
-    return 0;
-  }
-  if ((HEADER_OF(block) & SIZE_FIELD) == FORWARDED) {
-    word *found = (word *)((uint64_t)block[-1] >> 16 << 3);
-    COUNT_OF(found)++;
-    n->copy_answer = (word)found;
-    return 0;
-  }
-  size_t size = SIZE_OF(block);
-  if (COUNT_OF(block) <= 0 || DEPTH_OF(HEADER_OF(block)) != 0) {
-    n->survey_failed = 1;
-    return 0;
-  }
-  word *copy = (word *)strata_allocate_in(n->compact_pages, (word)size);
-  if (2 * n->survey_blocks + 2 > n->survey_reached_room) {
-    n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1024;
-    n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
-    if (!n->survey_reached) out_of_memory();
-  }
-  n->survey_reached[2 * n->survey_blocks] = value;
-  n->survey_reached[2 * n->survey_blocks + 1] = block[-1];
-  n->survey_blocks++;
-  n->survey_words += size + HEADER_WORDS_OF(block);
-  COUNT_OF(copy) = 1;
-  memcpy(copy, block, size * 8);
-  block[-1] = (word)((uint64_t)copy >> 3 << 16 | FORWARDED);
-  return (word)copy;
-}
-
-// A step of a freezing survey: a block counted at the depth 0 is gone into once, and each reach of it tallied as a
-// holder within the value; a static or frozen block is left as it is; any other block (a cell, a scope's, an arena's) fails it.
-static word freeze_step(Now *n, word value) {
-  word *block = (word *)value;
-  if (n->freezing == 2) {
-    // a value leaving a `frozen` block (`frozen_leaves_in_place`, core.memory): a frozen block of the running heap is
-    // listed for each word reaching it (`strata_frozen_end` counts the ones it thaws); one of the region's own copied
-    // blocks fails it; a cell is held as it is; a counted block is gone into once
-    Region *region = (Region *)n->leaving;
-    if (COUNT_OF(block) == CELL) return 0;
-    if (COUNT_OF(block) == IMMORTAL && DEPTH_OF(HEADER_OF(block)) == 0 && !(HEADER_OF(block) & PLACED)) {
-      if (!(HEADER_OF(block) & FROZEN) || in_program_image(value)) return 0;
-      if (region->message.pages && strata_block_heap(value) == region->message.pages) {
-        n->survey_failed = 1;
-        return 0;
-      }
-      if (region->held_count == region->held_room) {
-        region->held_room = region->held_room ? region->held_room * 2 : 1024;
-        region->held = realloc(region->held, region->held_room * sizeof *region->held);
-        if (!region->held) out_of_memory();
-      }
-      region->held[region->held_count++] = value;
-      return 0;
-    }
-    if (COUNT_OF(block) <= 0 || DEPTH_OF(HEADER_OF(block)) != 0) {
-      n->survey_failed = 1;
-      return 0;
-    }
-    Memo *seen = n->copy_memo;
-    if (seen->room && seen->from[memo_slot(seen, value)]) return 0;
-    memo_add(seen, value, value);
-    n->survey_last = value;
-    return value;
-  }
-  if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || (DEPTH_OF(HEADER_OF(block)) == 0 && !(HEADER_OF(block) & PLACED)))) return 0;
-  if (COUNT_OF(block) <= 0 || DEPTH_OF(HEADER_OF(block)) != 0) {
-    n->survey_failed = 1;
-    return 0;
-  }
-  Memo *memo = n->copy_memo;
-  if (memo->room) {
-    size_t slot = memo_slot(memo, value);
-    if (memo->from[slot]) {
-      n->survey_reached[3 * memo->to[slot] + 2]++;
-      return 0;
-    }
-  }
-  if (3 * n->survey_blocks + 3 > n->survey_reached_room) {
-    n->survey_reached_room = n->survey_reached_room ? n->survey_reached_room * 2 : 1536;
-    n->survey_reached = realloc(n->survey_reached, n->survey_reached_room * sizeof *n->survey_reached);
-    if (!n->survey_reached) out_of_memory();
-  }
-  n->survey_reached[3 * n->survey_blocks] = value;
-  n->survey_reached[3 * n->survey_blocks + 1] = COUNT_OF(block);
-  n->survey_reached[3 * n->survey_blocks + 2] = 1;
-  memo_add(memo, value, (word)n->survey_blocks);
-  n->survey_blocks++;
-  n->survey_last = value;
-  return value;
-}
-
-word strata_copy_start(word value) {
-  Now *n = now();
-  n->copy_answer = value;
-  if (!is_block(value)) return 0;
-  if (n->surveying) return n->freezing ? freeze_step(n, value) : survey_step(n, value);
-  if (n->compact_to) return compact_step(n, value);
-  word *block = (word *)value;
-  // a cell is never copied: a copy is one more holder of it, and a capture the scope shares holds none of its own
-  if (COUNT_OF(block) == CELL) {
-    if (!n->sharing) __atomic_add_fetch(&block[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
-    return 0;
-  }
-  // sealing a value for `arc` (core.memory's `arc_sealed`): each block the value holds is counted atomically where it
-  // is, its holders kept, and gone into once; one counted so already is not gone into; a static one is left; a frozen
-  // one is copied into the `arc` heap, as a frozen region ends while the value may live on
-  if (n->arc_sealing) {
-    int32_t count = COUNT_OF(block);
-    if (IS_ARC(count)) return 0;
-    if (count > 0) {
-      COUNT_OF(block) = ARC_ZERO + count;
-      ((word *)((word *)(value & ~(word)65535))[2])[HEAP_HOLDS_ARC] = 1;
-      return value;
-    }
-    if (count != IMMORTAL || in_program_image(value) || !(HEADER_OF(block) & FROZEN)) {
-      if (IS_SHARED(count)) fail("an `arc` value can't hold a value a scope shares with its tasks: build it before the scope, or in `arc` (SPEC.md 10.5)");
-      if (count != IMMORTAL) freed_block_used(value);
-      return 0;
-    }
-    Memo *seen = n->copy_memo;
-    if (seen->room) {
-      size_t slot = memo_slot(seen, value);
-      if (seen->from[slot]) {
-        COUNT_OF(seen->to[slot])++;
-        n->copy_answer = seen->to[slot];
-        return 0;
-      }
-    }
-    size_t size = SIZE_OF(block);
-    word *copy = (word *)strata_allocate_in(n->arc_sealing, (word)size);
-    memcpy(copy, block, size * 8);
-    HEADER_OF(copy) &= ~FROZEN;
-    COUNT_OF(copy) = ARC_ZERO + 1;
-    memo_add(seen, value, (word)copy);
-    if (copies_on) copy_note("an `arc` value's frozen block", 0, size * 8, 0);
-    return (word)copy;
-  }
-  // nor is an atomically counted block: any task holds it as it is; a frozen copy copies it, so the region holds none
-  if (IS_ARC(COUNT_OF(block)) && !n->copy_frozen) {
-    if (!n->sharing) __atomic_add_fetch(&COUNT_OF(block), 1, __ATOMIC_RELAXED);
-    return 0;
-  }
-  // a block the arena placed in its outer heap, reached the first time, is already where the value goes: walked in place and counted from here (its holders within the value; a later reach is the memo's)
-  if (n->copy_placed && COUNT_OF(block) == IMMORTAL && (HEADER_OF(block) & PLACED) && strata_block_heap(value) == n->copy_placed) {
-    COUNT_OF(block) = 1;
-    HEADER_OF(block) &= ~(PLACED | HELD_TWICE);
-    if (n->copy_memo) memo_add(n->copy_memo, value, value);
-    return value;
-  }
-  // a counted block of the heap the value goes to (an arena's input, or what it holds) is already there: held once more
-  if (n->copy_outer && COUNT_OF(block) > 0 && ((word *)(value & ~(word)65535))[2] == n->copy_outer) {
-    COUNT_OF(block)++;
-    return 0;
-  }
-  // a block a scope shares with the task outlives the arena: held once more, as a dup does
-  if (n->copy_outer && IS_SHARED(COUNT_OF(block))) {
-    shared_count(value, 1);
-    return 0;
-  }
-  // a never-counted block is static or frozen, and not copied, or an arena's (its depth not 0) or one an arena placed, and copied
-  if (COUNT_OF(block) == IMMORTAL && (in_program_image(value) || (DEPTH_OF(HEADER_OF(block)) == 0 && !(HEADER_OF(block) & PLACED) && !(n->copy_thaw && (HEADER_OF(block) & FROZEN))))) return 0;
-  if (n->sharing) {
-    // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
-    if (IS_SHARED(COUNT_OF(block))) return 0;
-    // a block of an arena the scope began in outlives the scope's tasks: shared where it is, never changed in place again, and walked once for the counted blocks it holds
-    if (COUNT_OF(block) == IMMORTAL && (DEPTH_OF(HEADER_OF(block)) != 0 || (HEADER_OF(block) & PLACED))) {
-      if (DEPTH_OF(HEADER_OF(block)) > n->share_scope->heap->depth) fail("a task of a scope begun outside an arena captures a block the arena made (SPEC.md 10.3)");
-      Memo *seen = n->copy_memo;
-      if (seen->room && seen->from[memo_slot(seen, value)]) return 0;
-      HEADER_OF(block) |= HELD_TWICE;
-      memo_add(seen, value, value);
-      return value;
-    }
-    if (COUNT_OF(block) <= 0) freed_block_used(value);
-    shared_add(n->share_scope, value);
-    return value;
-  }
-  if (COUNT_OF(block) <= 0 && !IS_SHARED(COUNT_OF(block)) && !IS_ARC(COUNT_OF(block)) && COUNT_OF(block) != IMMORTAL) freed_block_used(value);
-  Memo *memo = n->copy_memo;
-  if (memo && memo->room) {
-    size_t slot = memo_slot(memo, value);
-    if (memo->from[slot]) {
-      // a block reached again is held once more by its copy
-      word *found = (word *)memo->to[slot];
-      if (COUNT_OF(found) > 0 || IS_ARC(COUNT_OF(found))) COUNT_OF(found)++;
-      n->copy_answer = (word)found;
-      return 0;
-    }
-  }
-  Message *message = n->copy_to;
-  size_t size = SIZE_OF(block);
-  if (!message->pages) message->pages = strata_heap_start(strata_heap, 0);
-  word *copy = (word *)strata_allocate_in(message->pages, (word)size);
-  if (n->copy_frozen) HEADER_OF(copy) |= FROZEN;
-  COUNT_OF(copy) = n->copy_frozen ? IMMORTAL : 1;
-  memcpy(copy, block, size * 8);
-  message->blocks++;
-  message->words += size + HEADER_WORDS_OF(copy);
-  if (memo) memo_add(memo, value, (word)copy);
-  return (word)copy;
-}
-
-word strata_copy_found(void) { return now()->copy_answer; }
-
-word strata_copy_leaf(word value) {
-  word copy = strata_copy_start(value);
-  return copy ? copy : now()->copy_answer;
-}
-
-// A block that holds no other value, given away by its one owner (an `Owned`, SPEC.md 10.7): the block itself, which
-// is copied into the message (its page stays its heap's).
-word strata_move_leaf(word value) {
-  Now *n = now();
-  if (n->surveying) {
-    // the routine that called it writes nothing into this block from here on but its word 1: put back after the survey
-    n->survey_failed = 1;
-    survey_owned(n, value);
-    return value;
-  }
-  if (n->compact_to) {
-    n->survey_failed = 1;
-    return value;
-  }
-  // a block keeps its page: it goes to the message as a copy
-  return strata_copy_leaf(value);
-}
 
 // A closure is [0, routine, release routine, copy routine, what it captured…]: its copy routine copies the counted words of what it captured, in the copy.
 word strata_copy_closure(word value) {
   word copy = strata_copy_start(value);
-  if (!copy) return now()->copy_answer;
+  if (!copy) return strata_copy_found();
   word (*routine)(word) = (word (*)(word))((word *)copy)[3];
   if (routine) routine(copy);
   return copy;
@@ -1740,20 +1429,19 @@ word strata_copy_closure(word value) {
 
 // Whether `value` is all `heap` holds: its copy routine `copy`, run to copy nothing, reaches only blocks this heap
 // counts at the depth 0 (or static, frozen and scope-shared ones), no channel's end and no `Owned`, and as many blocks and words
-// as the heap has live. Then nothing but the value holds a block of the heap, and the heap may go with it.
-static int heap_is_value(Heap *heap, word value, word copy) {
+// as the heap has live. Then nothing but the value holds a block of the heap, and the heap may go with it: the survey's
+// walk record is left in `*survey` for `heap_handed`, which ends it.
+static int heap_is_value(Heap *heap, word value, word copy, word *survey) {
   if (heap->aside_count || heap->depth != 0) return 0;
-  Now *n = now();
-  n->surveying = 1;
-  n->survey_failed = 0;
-  n->survey_blocks = n->survey_words = 0;
-  n->survey_owned_count = 0;
-  n->survey_shared_count = 0;
+  word record = strata_walk_begin(WALK_SURVEY);
   ((word (*)(word))copy)(value);
-  n->surveying = 0;
-  for (size_t at = 0; at < n->survey_blocks; at++) HEADER_OF(n->survey_reached[at]) &= ~SURVEYED;
-  for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
-  return !n->survey_failed && n->survey_blocks == (size_t)TALLY(heap, LIVE_BLOCKS) && n->survey_words == (size_t)TALLY(heap, LIVE_WORDS);
+  strata_survey_undone(record);
+  if (WALK(record, WALK_FAILED) || WALK(record, WALK_BLOCKS) != TALLY(heap, LIVE_BLOCKS) || WALK(record, WALK_WORDS) != TALLY(heap, LIVE_WORDS)) {
+    strata_walk_end(record);
+    return 0;
+  }
+  *survey = record;
+  return 1;
 }
 
 // What comes with a heap given away besides its pages (which go in the message's `pages`): the scope-shared blocks the value holds, once for each holder.
@@ -1762,17 +1450,26 @@ typedef struct Handed {
   size_t shared_count;
 } Handed;
 
-// Takes a heap's pages into a message, which its live blocks and words are counted in; the heap is left with new, empty pages.
-static Handed *heap_handed(Heap *heap, Message *message) {
+// The scope-shared blocks a walk found (core.pages' `WALK_SHARED`), as what comes with a heap given away.
+static Handed *handed_of(word record) {
   Handed *handed = calloc(1, sizeof *handed);
   if (!handed) out_of_memory();
-  Now *n = now();
-  if (n->survey_shared_count) {
-    handed->shared = malloc(n->survey_shared_count * sizeof *handed->shared);
+  size_t count = (size_t)WALK(record, WALK_SHARED + 2);
+  if (count) {
+    handed->shared = malloc(count * sizeof *handed->shared);
     if (!handed->shared) out_of_memory();
-    memcpy(handed->shared, n->survey_shared, n->survey_shared_count * sizeof *handed->shared);
-    handed->shared_count = n->survey_shared_count;
+    memcpy(handed->shared, (word *)WALK(record, WALK_SHARED), count * sizeof *handed->shared);
+    handed->shared_count = count;
   }
+  return handed;
+}
+
+// Takes a heap's pages into a message, which its live blocks and words are counted in; the heap is left with new,
+// empty pages. The survey `record` (`heap_is_value`) ends.
+static Handed *heap_handed(Heap *heap, Message *message, word record) {
+  Handed *handed = handed_of(record);
+  strata_walk_end(record);
+  Now *n = now();
   message->blocks = (size_t)TALLY(heap, LIVE_BLOCKS);
   message->words = message->moved = (size_t)TALLY(heap, LIVE_WORDS);
   message->pages = heap->pages;
@@ -1804,40 +1501,24 @@ static void handed_free(Handed *handed) {
   free(handed);
 }
 
-static Message message_of(word value, word copy, const char *what);
-
 // Whether `value` is all `heap` holds, as `heap_is_value` says, found by copying it with its type's routine `copy`
-// into a fresh heap of pages, with no free slot between its blocks: then the copy is the message, its pages given away
-// as a heap's are, and the heap holds nothing live from here (its pages go back to the pool when it ends). Else the heap is as it was.
+// into a fresh heap of pages, with no free slot between its blocks (core.pages' `WALK_COMPACT`): then the copy is the
+// message, its pages given away as a heap's are, and the heap holds nothing live from here (its pages go back to the
+// pool when it ends). Else the heap is as it was.
 static int heap_compacted(Heap *heap, word value, word copy, Message *message) {
   if (heap->aside_count || heap->depth != 0) return 0;
-  Now *n = now();
-  Handed *handed = calloc(1, sizeof *handed);
-  if (!handed) out_of_memory();
   word pages = strata_heap_start(heap->pages, 0);
-  n->compact_to = handed;
-  n->compact_pages = pages;
-  n->survey_failed = 0;
-  n->survey_blocks = n->survey_words = 0;
-  n->survey_shared_count = 0;
+  word record = strata_walk_begin(WALK_COMPACT);
+  WALK(record, WALK_PAGES) = pages;
   word root = ((word (*)(word))copy)(value);
-  n->compact_to = NULL;
-  n->compact_pages = 0;
-  if (n->survey_failed || n->survey_blocks != (size_t)TALLY(heap, LIVE_BLOCKS) || n->survey_words != (size_t)TALLY(heap, LIVE_WORDS)) {
-    for (size_t at = 0; at < n->survey_blocks; at++) {
-      word *block = (word *)n->survey_reached[2 * at];
-      block[-1] = n->survey_reached[2 * at + 1];
-    }
-    handed_free(handed);
+  if (WALK(record, WALK_FAILED) || WALK(record, WALK_BLOCKS) != TALLY(heap, LIVE_BLOCKS) || WALK(record, WALK_WORDS) != TALLY(heap, LIVE_WORDS)) {
+    strata_compact_undone(record);
+    strata_walk_end(record);
     strata_heap_end(pages);
     return 0;
   }
-  if (n->survey_shared_count) {
-    handed->shared = malloc(n->survey_shared_count * sizeof *handed->shared);
-    if (!handed->shared) out_of_memory();
-    memcpy(handed->shared, n->survey_shared, n->survey_shared_count * sizeof *handed->shared);
-    handed->shared_count = n->survey_shared_count;
-  }
+  Handed *handed = handed_of(record);
+  strata_walk_end(record);
   *message = (Message){0};
   message->root = root;
   message->handed = handed;
@@ -1854,49 +1535,69 @@ static int heap_worth_compacting(Heap *heap) {
   return TALLY(heap, PAGE_WORDS_HELD) > 8 * (TALLY(heap, LIVE_WORDS) + TALLY(heap, LIVE_BLOCKS));
 }
 
+// Begins a copy into a message (core.pages' `WALK_COPY`): with `memo_on`, a block the value reaches twice is copied once.
+static word copy_walk_begin(int memo_on) {
+  word record = strata_walk_begin(WALK_COPY);
+  WALK(record, WALK_MEMO_ON) = memo_on;
+  return record;
+}
+
+// The value as a message, copied by its type's routine `copy` in the copy walk `record`, which ends: noted as `what` for `--copies` (not when NULL).
+static Message copy_walk_message(word record, word value, word copy, const char *what) {
+  Message message = {0};
+  WALK(record, WALK_MESSAGE) = (word)&message;
+  message.root = ((word (*)(word))copy)(value);
+  message.pages = WALK(record, WALK_PAGES);
+  message.blocks = (size_t)WALK(record, WALK_BLOCKS);
+  message.words = (size_t)WALK(record, WALK_WORDS);
+  // a block a scope shares that the arena's value holds is held once more
+  word *held = (word *)WALK(record, WALK_SHARED_HELD);
+  for (word at = 0; at < WALK(record, WALK_SHARED_HELD + 2); at++) shared_count(held[at], 1);
+  strata_walk_end(record);
+  if (copies_on && what && message.blocks > 0) copy_note(what, copy, (message.words - message.moved) * 8, message.moved * 8);
+  return message;
+}
+
+// The value as a message: copied by its type's routine `copy`, or the word itself when its type is plain.
+static Message message_of(word value, word copy, const char *what) {
+  // a word that is no block's address is the copy routine's answer as it is
+  if (!copy || !is_block(value)) return (Message){.root = value};
+  if (copy == (word)strata_copy_leaf) {
+    // a block holding no other value is copied with no walk
+    Message message = {.root = strata_leaf_copied(value)};
+    if (message.root != value) {
+      message.pages = strata_block_heap(message.root);
+      message.blocks = 1;
+      message.words = SIZE_OF(message.root) + HEADER_WORDS_OF(message.root);
+      if (copies_on) copy_note(what, copy, message.words * 8, 0);
+    }
+    return message;
+  }
+  return copy_walk_message(copy_walk_begin(0), value, copy, what);
+}
+
 // The value a task ends with, as the message its awaiter takes, the task holding it no more: the task's heap itself
 // when the value is all the heap holds (compacted first when the heap is mostly free blocks), else a copy.
 static Message task_value_message(Task *me, word value) {
   Now *n = now();
   int movable = me->result_copy && n->heap == me->heap && !listing_leaks;
+  word survey;
   if (movable && !poisoning && heap_worth_compacting(me->heap)) {
     Message message;
     if (heap_compacted(me->heap, value, me->result_copy, &message)) {
       if (copies_on) copy_note("the end of a task", me->result_copy, message.words * 8, 0);
       return message;
     }
-  } else if (movable && heap_is_value(me->heap, value, me->result_copy)) {
+  } else if (movable && heap_is_value(me->heap, value, me->result_copy, &survey)) {
     Message message = {0};
     message.root = value;
-    message.handed = heap_handed(me->heap, &message);
+    message.handed = heap_handed(me->heap, &message, survey);
     if (copies_on) copy_note("the end of a task", me->result_copy, 0, message.words * 8);
     return message;
   }
   // a block the value reaches twice is copied once
-  Memo memo = {0};
-  Memo *outer_memo = n->copy_memo;
-  n->copy_memo = &memo;
-  Message message = message_of(value, me->result_copy, "the end of a task");
-  n->copy_memo = outer_memo;
-  free(memo.from);
-  free(memo.to);
+  Message message = me->result_copy ? copy_walk_message(copy_walk_begin(1), value, me->result_copy, "the end of a task") : (Message){.root = value};
   drop_by(value, me->result_release);
-  return message;
-}
-
-// The value as a message: copied by its type's routine `copy`, or the word itself when its type is plain.
-static Message message_of(word value, word copy, const char *what) {
-  Message message = {0};
-  if (!copy) {
-    message.root = value;
-    return message;
-  }
-  Now *n = now();
-  Message *outer = n->copy_to;
-  n->copy_to = &message;
-  message.root = ((word (*)(word))copy)(value);
-  n->copy_to = outer;
-  if (copies_on && message.blocks > 0) copy_note(what, copy, (message.words - message.moved) * 8, message.moved * 8);
   return message;
 }
 
@@ -2108,15 +1809,16 @@ word strata_resource_drop(word value) {
 
 // The copy routine of an end: the copy is another holder, which the task that takes the message gets.
 word strata_resource_copy(word value) {
-  if (now()->surveying || now()->compact_to) {
+  word record = walk_now();
+  if (WALK(record, WALK_MODE) != WALK_COPY && WALK(record, WALK_MODE) != WALK_ARC_SEAL) {
     // a channel's end is closed at its task's end: it never goes with a heap
-    now()->survey_failed = 1;
+    WALK(record, WALK_FAILED) = 1;
     return value;
   }
   word copy = strata_copy_start(value);
-  if (!copy) return now()->copy_answer;
+  if (!copy) return strata_copy_found();
   End *end = (End *)copy;
-  Message *message = now()->copy_to;
+  Message *message = (Message *)WALK(record, WALK_MESSAGE);
   Channel *channel = end->channel;
   pthread_mutex_lock(&channel->lock);
   channel->holders++;
@@ -2636,13 +2338,7 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   task->ends.before = task->ends.after = &task->ends;
   Now *sharer = now();
   sharer->share_scope = scope;
-  Memo captured = {0};
-  Memo *outer_memo = sharer->copy_memo;
-  sharer->copy_memo = &captured;
-  task->captures = message_of(closure, (word)strata_copy_closure, "`spawn`");
-  sharer->copy_memo = outer_memo;
-  free(captured.from);
-  free(captured.to);
+  task->captures = copy_walk_message(copy_walk_begin(1), closure, (word)strata_copy_closure, "`spawn`");
   sharer->share_scope = NULL;
   task->result_copy = result_copy;
   task->result_release = result_release;
@@ -3037,51 +2733,29 @@ word strata_arena_copy(word given, word value, word copy) {
   Now *n = now();
   if (arena->depth == ARC_SEAL) {
     // the value sealed for `arc` where it is (core.memory's `arc_sealed`): the heap is the `arc` heap a frozen block is copied into
-    Memo memo = {0};
-    Memo *outer_memo = n->copy_memo;
-    word outer_sealing = n->arc_sealing;
-    n->copy_memo = &memo;
-    n->arc_sealing = arena->pages;
+    word record = strata_walk_begin(WALK_ARC_SEAL);
+    WALK(record, WALK_PAGES) = arena->pages;
     word root = ((word (*)(word))copy)(value);
-    n->arc_sealing = outer_sealing;
-    n->copy_memo = outer_memo;
-    free(memo.from);
-    free(memo.to);
+    if (copies_on) {
+      for (word at = 0; at < WALK(record, WALK_ARC_BLOCKS); at++) copy_note("an `arc` value's frozen block", 0, at == 0 ? (size_t)WALK(record, WALK_ARC_BYTES) : 0, 0);
+    }
+    strata_walk_end(record);
     return root;
   }
   if (arena->depth == MUTEX_COPY) {
     // a copy into the heap `arena->pages` directly (core.memory's `Mutex`: its heap, or its locker's): its ends join the running task's
-    Message message = {0};
-    message.pages = arena->pages;
-    Memo memo = {0};
-    Memo *outer_memo = n->copy_memo;
-    Message *outer = n->copy_to;
-    n->copy_memo = &memo;
-    n->copy_to = &message;
-    word root = ((word (*)(word))copy)(value);
-    n->copy_to = outer;
-    n->copy_memo = outer_memo;
-    free(memo.from);
-    free(memo.to);
+    word record = copy_walk_begin(1);
+    WALK(record, WALK_PAGES) = arena->pages;
+    Message message = copy_walk_message(record, value, copy, NULL);
     message.pages = 0;
-    message.root = root;
     return adopt(&message);
   }
-  Memo memo = {0};
-  Memo *outer_memo = n->copy_memo;
-  n->copy_memo = &memo;
   word list = ((word *)arena->pages)[HEAP_DESTINATION];
   word placed = list > 0 ? ((word *)list)[0] : 0;
-  word outer_placed = n->copy_placed;
-  n->copy_placed = placed;
-  word outer_heap = n->copy_outer;
-  n->copy_outer = arena->outer->pages;
-  Message message = message_of(value, copy, "the end of an arena");
-  n->copy_outer = outer_heap;
-  n->copy_placed = outer_placed;
-  n->copy_memo = outer_memo;
-  free(memo.from);
-  free(memo.to);
+  word record = copy_walk_begin(1);
+  WALK(record, WALK_PLACED_HEAP) = placed;
+  WALK(record, WALK_OUTER_HEAP) = arena->outer->pages;
+  Message message = copy_walk_message(record, value, copy, "the end of an arena");
   Heap *inside = n->heap;
   n->heap = arena->outer;
   strata_heap_set(n->heap->pages);
@@ -3109,34 +2783,28 @@ word strata_arena_end(word given) {
 // its blocks are never counted until the region's end gives their counts back; else it is copied into the region.
 static int frozen_in_place(Region *region, word value, word copy) {
   if (!is_block(value) || poisoning) return 0;
-  Now *n = now();
-  Memo memo = {0};
-  Memo *outer_memo = n->copy_memo;
-  n->copy_memo = &memo;
-  n->surveying = n->freezing = 1;
-  n->survey_failed = 0;
-  n->survey_blocks = 0;
-  n->survey_owned_count = 0;
-  n->survey_shared_count = 0;
+  word record = strata_walk_begin(WALK_FREEZE);
   ((word (*)(word))copy)(value);
-  n->surveying = n->freezing = 0;
-  n->copy_memo = outer_memo;
-  free(memo.from);
-  free(memo.to);
-  for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
-  int held_within = !n->survey_failed && n->survey_owned_count == 0;
-  for (size_t at = 0; held_within && at < n->survey_blocks; at++) held_within = n->survey_reached[3 * at + 1] == n->survey_reached[3 * at + 2];
-  if (!held_within) return 0;
-  region->thawed = malloc(2 * n->survey_blocks * sizeof *region->thawed);
+  strata_survey_undone(record);
+  word *reached = (word *)WALK(record, WALK_REACHED);
+  size_t blocks = (size_t)WALK(record, WALK_BLOCKS);
+  int held_within = !WALK(record, WALK_FAILED) && WALK(record, WALK_OWNED + 2) == 0;
+  for (size_t at = 0; held_within && at < blocks; at++) held_within = reached[3 * at + 1] == reached[3 * at + 2];
+  if (!held_within) {
+    strata_walk_end(record);
+    return 0;
+  }
+  region->thawed = malloc(2 * blocks * sizeof *region->thawed);
   if (!region->thawed) out_of_memory();
-  region->thawed_count = n->survey_blocks;
-  for (size_t at = 0; at < n->survey_blocks; at++) {
-    word block = n->survey_reached[3 * at];
+  region->thawed_count = blocks;
+  for (size_t at = 0; at < blocks; at++) {
+    word block = reached[3 * at];
     region->thawed[2 * at] = block;
-    region->thawed[2 * at + 1] = n->survey_reached[3 * at + 1];
+    region->thawed[2 * at + 1] = reached[3 * at + 1];
     COUNT_OF(block) = IMMORTAL;
     HEADER_OF(block) |= FROZEN;
   }
+  strata_walk_end(record);
   region->message.root = value;
   if (copies_on) copy_note("`frozen`", copy, 0, 0);
   return 1;
@@ -3145,18 +2813,11 @@ static int frozen_in_place(Region *region, word value, word copy) {
 word strata_freeze(word value, word copy) {
   Task *me = me_now();
   Region *region = calloc(1, sizeof *region);
-  Now *n = now();
-  if (!copy || !frozen_in_place(region, value, copy)) {
-    Memo memo = {0};
-    Memo *outer_memo = n->copy_memo;
-    int outer_frozen = n->copy_frozen;
-    n->copy_memo = &memo;
-    n->copy_frozen = 1;
-    region->message = message_of(value, copy, "`frozen`");
-    n->copy_memo = outer_memo;
-    n->copy_frozen = outer_frozen;
-    free(memo.from);
-    free(memo.to);
+  if (!copy) region->message = (Message){.root = value};
+  else if (!frozen_in_place(region, value, copy)) {
+    word record = copy_walk_begin(1);
+    WALK(record, WALK_FROZEN) = 1;
+    region->message = copy_walk_message(record, value, copy, "`frozen`");
   }
   region->outer = me->regions;
   me->regions = region;
@@ -3172,39 +2833,33 @@ word strata_frozen_value(word given) { return ((Region *)given)->message.root; }
 word strata_frozen_copy(word given, word value, word copy) {
   Region *region = (Region *)given;
   if (!copy) return value;
-  Now *n = now();
   if (is_block(value) && !poisoning) {
-    size_t held_before = region->held_count;
-    Memo memo = {0};
-    Memo *outer_memo = n->copy_memo;
-    void *outer_leaving = n->leaving;
-    n->copy_memo = &memo;
-    n->leaving = region;
-    n->surveying = 1;
-    n->freezing = 2;
-    n->survey_failed = 0;
-    n->survey_blocks = 0;
-    n->survey_owned_count = 0;
-    n->survey_shared_count = 0;
+    word record = strata_walk_begin(WALK_FREEZE_LEAVE);
+    WALK(record, WALK_LEAVING_PAGES) = region->message.pages;
     ((word (*)(word))copy)(value);
-    n->surveying = n->freezing = 0;
-    n->leaving = outer_leaving;
-    n->copy_memo = outer_memo;
-    free(memo.from);
-    free(memo.to);
-    for (size_t at = 0; at < n->survey_owned_count; at += 2) ((word *)n->survey_owned[at])[1] = n->survey_owned[at + 1];
+    strata_survey_undone(record);
     word *root = (word *)value;
-    int whole = !n->survey_failed && n->survey_owned_count == 0 && (COUNT_OF(root) > 0 || COUNT_OF(root) == IMMORTAL);
+    int whole = !WALK(record, WALK_FAILED) && WALK(record, WALK_OWNED + 2) == 0 && (COUNT_OF(root) > 0 || COUNT_OF(root) == IMMORTAL);
     if (whole) {
+      word *held = (word *)WALK(record, WALK_HELD);
+      for (word at = 0; at < WALK(record, WALK_HELD + 2); at++) {
+        if (region->held_count == region->held_room) {
+          region->held_room = region->held_room ? region->held_room * 2 : 1024;
+          region->held = realloc(region->held, region->held_room * sizeof *region->held);
+          if (!region->held) out_of_memory();
+        }
+        region->held[region->held_count++] = held[at];
+      }
+      strata_walk_end(record);
       if (COUNT_OF(root) > 0) COUNT_OF(root)++;
       if (copies_on) copy_note("the end of a `frozen` block", copy, 0, 0);
       return value;
     }
-    region->held_count = held_before;
+    strata_walk_end(record);
   }
-  n->copy_thaw = 1;
-  Message message = message_of(value, copy, "the end of a `frozen` block");
-  n->copy_thaw = 0;
+  word record = copy_walk_begin(0);
+  WALK(record, WALK_THAW) = 1;
+  Message message = copy_walk_message(record, value, copy, "the end of a `frozen` block");
   return adopt(&message);
 }
 
