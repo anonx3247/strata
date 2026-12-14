@@ -74,13 +74,18 @@ fn elements_of[T, size: usize?](_array: [size]T) -> Buffer[T] {
   word_of(_array) |> value_of |> lent
 }
 
-/// How many elements an array holds: its block's second word, the length.
+/// How many elements an array holds: its block's length (`block_length`), 0 for no block.
 fn length_of[T, size: usize?](_array: [size]T) -> s64 {
   if word_of(_array) == 0 {
     0
   } else {
-    runtime_load(address: word_of(_array), offset: 1)
+    block_length(word_of(_array))
   }
+}
+
+/// The length of the array block at `_block`, its second word: `blank_array` writes it once and no store of an element writes it, so it is a function of the block alone. The backend gives its code, one load.
+fn block_length(_block: s64 where it != 0) -> s64 where 0 <= it < MEMORY_BOUND {
+  ?primitive
 }
 
 /// A dict from keys to values: the keys and the values, each at the same place in its list.
@@ -200,14 +205,24 @@ fn blank_array[T, size: usize?](
 ) -> [size]T
   ensures length_of(it) == count {
   if count == 0 {
-    return value_of(0)
+    none: [size]T = value_of(0)
+    length_written(array: none, count)
+    return none
   }
   named: Buffer[T] = value_of(0)
   words := (count * packed_size(named) + 7) / 8
   block := runtime_allocate(words + HEADER_WORDS)
   _ := runtime_store(address: block, offset: 0, value: count)
   _ := runtime_store(address: block, offset: 1, value: count)
-  owned_of(block)
+  made: [size]T = owned_of(block)
+  length_written(array: made, count)
+  made
+}
+
+/// Marks the length `count` just written in an array's block, or the array of no block when `count` is 0: the block's length is never written again, as no store of an element writes it (`block_length`). Its contract is that axiom; the backend gives no code.
+fn length_written[T, size: usize?](array: [size]T, count: s64)
+  ensures length_of(array) == count {
+  ?primitive
 }
 
 /// An array of the elements of `array` in a block of its own.
@@ -1037,9 +1052,13 @@ impl[T] Set[T] {
 }
 
 impl[T] Finite for [..]T {
-  /// The number of elements.
+  /// The number of elements: `length_of`, written out so that a proof reads it in one step.
   fn len(self) -> usize {
-    value_of(length_of(self))
+    if word_of(self) == 0 {
+      0
+    } else {
+      word_of(self) |> block_length |> value_of
+    }
   }
 }
 
@@ -1065,12 +1084,12 @@ fn put_at[T, size: usize?](mut array: [size]T, index: s64, element: T)
   ensures length_of(array) == old length_of(array) {
   if runtime_counted_once(word_of(array)) {
     stored(array, index, element)
-  } else {
-    put_unshared(mut array, index, element)
+    return
   }
+  put_unshared(mut array, index, element)
 }
 
-/// `put_at`'s rare path, a function of its own so that `put_at` stays small enough to inline: the array is first made changeable where it is (`unshare`).
+/// `put_at`'s rare path, a function of its own so that `put_at`, inlined at every call, stays small: the array is first made changeable where it is (`unshare`).
 fn put_unshared[T, size: usize?](mut array: [size]T, index: s64, element: T)
   ensures length_of(array) == old length_of(array) {
   unshare(mut array)
@@ -1080,9 +1099,19 @@ fn put_unshared[T, size: usize?](mut array: [size]T, index: s64, element: T)
 /// Makes an array changeable where it is: a copy in a block of its own unless one place holds it.
 fn unshare[T, size: usize?](mut array: [size]T)
   ensures length_of(array) == old length_of(array) {
-  if !held_once(array) {
-    array = copied_array(array)
+  if held_once(array) {
+    return
   }
+  array = copied_array(array)
+}
+
+/// Makes an array changeable where it is, as `unshare` does, with `put_at`'s test inline first.
+fn changeable_array[T, size: usize?](mut array: [size]T)
+  ensures length_of(array) == old length_of(array) {
+  if runtime_counted_once(word_of(array)) {
+    return
+  }
+  unshare(mut array)
 }
 
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
@@ -1313,9 +1342,7 @@ impl[S: MachineScalar] Index[Chunk, Vector[S]] for [..]S {
   fn set(mut self, key: Chunk, value: Vector[S])
     requires key.end() <= self.len()
     ensures self.len() == old self.len() {
-    if !runtime_counted_once(word_of(self)) {
-      unshare(array: mut self)
-    }
+    changeable_array(array: mut self)
     address := element_address(array: self, index: key.start())
     on: Mask[S] = if fills(value, count: key.count()) {
       lanes_below(255)

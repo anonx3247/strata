@@ -11541,6 +11541,12 @@ fn lower_primitive(
   if name == "word_of" || name == "value_of" {
     return word(b: mut f.builder, operation: Same(first))
   }
+  if name == "length_written" {
+    return constant(b: mut f.builder, value: 0)
+  }
+  if name == "block_length" {
+    return word(b: mut f.builder, operation: Load { address: first, offset: 1 })
+  }
   match double_primitive(mut f, name, values) {
     Some(value) => {
       return value
