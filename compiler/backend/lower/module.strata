@@ -9156,10 +9156,14 @@ fn leave_region(
         name: "core:allocator.arena_counted",
         arguments: [],
       )
-      counted := word(
-        b: mut f.builder,
-        operation: CallNamed { function: held_by_body, arguments: [value] },
-      )
+      counted := if kind is (Counted { .. }) {
+        word(
+          b: mut f.builder,
+          operation: CallNamed { function: held_by_body, arguments: [value] },
+        )
+      } else {
+        constant(b: mut f.builder, value: 0)
+      }
       // the inputs get their counts back first, so that the value copies a part it shares with one
       restore := core_routine(
         mut l,
@@ -9192,11 +9196,14 @@ fn leave_region(
       out := kept(mut f, value: taken)
       mut made := first.value
       while made < made_until {
-        nothing := constant(b: mut f.builder, value: 0)
-        _ := word(
-          b: mut f.builder,
-          operation: SwapSlot { slot: made, value: nothing },
-        )
+        // a slot of an aggregate holds no block of the arena's own to forget
+        if f.builder.slot_types.get(SlotIndex(made)) is None {
+          nothing := constant(b: mut f.builder, value: 0)
+          _ := word(
+            b: mut f.builder,
+            operation: SwapSlot { slot: made, value: nothing },
+          )
+        }
         made += 1
       }
       next := new_block(mut f.builder)

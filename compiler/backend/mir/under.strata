@@ -92,10 +92,12 @@ pub fn allocations_under(program: Program) -> Program {
   if !program.externs.any(external -> external.name == UNDER_BEGIN) {
     return program
   }
-  mut by_name: Dict[String, Routine] = Dict {}
+  mut every: Dict[String, Routine] = Dict {}
   for routine in program.functions {
-    mut by_name.insert(key: routine.name, value: routine)
+    mut every.insert(key: routine.name, value: routine)
   }
+  // a routine that never allocates or lets go of a block needs no copy
+  by_name := touching_memory(program, by_name: every)
   marked := Marked {
     slots: marker_routines(program, position: 1),
     sizes: marker_routines(program, position: 2),
@@ -139,7 +141,7 @@ pub fn allocations_under(program: Program) -> Program {
       None => {},
     }
   }
-  shared := allocator_routines(program, by_name)
+  shared := allocator_routines(program, by_name: every)
   mut result := program
   result.functions = [if shared.contains(routine.name) {
     shared_routine(routine)
@@ -150,6 +152,50 @@ pub fn allocations_under(program: Program) -> Program {
     external -> external.name != UNDER_BEGIN && external.name != UNDER_END,
   )
   result
+}
+
+/// The routines of `by_name` that may allocate or let go of a block, themselves or through the routines they call by name: those a copy under an allocator changes. A fixed point over the calls.
+fn touching_memory(
+  program: Program,
+  by_name: Dict[String, Routine],
+) -> Dict[String, Routine] {
+  mut touching: Set[String] = Set {}
+  mut changed := true
+  while changed {
+    changed = false
+    for routine in program.functions {
+      if !touching.contains(routine.name) && touches_memory(routine, touching) {
+        mut touching.insert(routine.name)
+        changed = true
+      }
+    }
+  }
+  mut kept: Dict[String, Routine] = Dict {}
+  for routine in program.functions {
+    if touching.contains(routine.name) {
+      mut kept.insert(key: routine.name, value: routine)
+    }
+  }
+  kept
+}
+
+/// Whether a routine allocates, frees, lets go of a block, copies one to change it, takes a routine's address, or calls one of `touching`.
+fn touches_memory(routine: Routine, touching: Set[String]) -> Bool {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, .. } => if function == ALLOCATE
+          || function == FREE
+          || function == FREE_LAST
+          || touching.contains(function) {
+          return true
+        },
+        Drop { .. } | Release { .. } | Unique { .. } | FunctionAddress(_) => return true,
+        _ => {},
+      }
+    }
+  }
+  false
 }
 
 /// The name of a routine's copy that allocates by `allocate`: `|given:` for one taking the allocator's word's address as a parameter.

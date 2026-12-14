@@ -192,8 +192,8 @@ pub let HEAP_ARENA: s64 = 72
 pub let HEAP_OUTER: s64 = 73
 
 /// The words of a heap.
-/// In a task's heap, the depth of its running arena's heap (`HEAP_ARENA`), 0 for none: what `arena_held_once` compares a block's depth with.
-pub let HEAP_ARENA_DEPTH: s64 = 74
+/// In an arena's heap, 1 while its block is the one running in its task (not while an arena's block inside it runs), else 0: what `arena_held_once` reads through a block's page.
+pub let HEAP_ARENA_RUNNING: s64 = 74
 
 let HEAP_WORDS: s64 = 75
 
@@ -2224,27 +2224,29 @@ fn freed_block_used() {
 
 /// 1 when one place holds the block at `value`, whose count is not 1: a block of the running arena (`HEAP_ARENA`, SPEC.md 10.3) or one it placed, that no second place took (`HELD_TWICE_BIT`); else 0.
 pub fn arena_held_once(value: s64) -> s64 {
-  if !is_block(value) || value < 0 {
+  if value & 1 != 0 || value < BLOCK_LIMIT {
     return 0
   }
-  header := header_word(value)
-  count := header >> 32
-  if count == FREED_COUNT >> 32 {
-    freed_block_used()
+  header := get(address: value.wrapping_sub(8), offset: 0)
+  if header >> 32 != -1 {
+    if header >> 32 == FREED_COUNT >> 32 {
+      freed_block_used()
+    }
+    return 0
   }
-  if count != -1 || header & HELD_TWICE_BIT != 0 {
+  if header & HELD_TWICE_BIT != 0 {
     return 0
   }
   if header & PLACED_BIT != 0 {
     return 1
   }
-  depth := depth_of(header)
-  if depth != 0
-    && depth == get(address: running_heap(), offset: HEAP_ARENA_DEPTH) {
-    1
-  } else {
-    0
+  if header >> DEPTH_SHIFT & 255 == 0 {
+    return 0
   }
+  get(
+    address: get(address: value & -PAGE_BYTES, offset: PAGE_OWNER),
+    offset: HEAP_ARENA_RUNNING,
+  )
 }
 
 /// The walk under way on the running thread.
