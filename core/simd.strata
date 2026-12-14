@@ -281,6 +281,46 @@ impl[S: MachineScalar, lanes: usize?] Div[S] for Vector[S, lanes] {
   }
 }
 
+impl[S: MachineScalar, lanes: usize?] Add[
+  Vector[S, lanes],
+  Vector[S, lanes],
+] for S {
+  fn add(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
+    filled: Vector[S, lanes] = splat(self)
+    filled + other
+  }
+}
+
+impl[S: MachineScalar, lanes: usize?] Sub[
+  Vector[S, lanes],
+  Vector[S, lanes],
+] for S {
+  fn sub(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
+    filled: Vector[S, lanes] = splat(self)
+    filled - other
+  }
+}
+
+impl[S: MachineScalar, lanes: usize?] Mul[
+  Vector[S, lanes],
+  Vector[S, lanes],
+] for S {
+  fn mul(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
+    filled: Vector[S, lanes] = splat(self)
+    filled * other
+  }
+}
+
+impl[S: MachineScalar, lanes: usize?] Div[
+  Vector[S, lanes],
+  Vector[S, lanes],
+] for S {
+  fn div(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
+    filled: Vector[S, lanes] = splat(self)
+    filled / other
+  }
+}
+
 impl[S: MachineScalar, lanes: usize?] Vector[S, lanes] {
   /// `+` lane by lane, an integer lane keeping the low bits of a result out of range.
   pub fn wrapping_add(self, _other: Vector[S, lanes]) -> Vector[S, lanes] {

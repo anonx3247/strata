@@ -2299,7 +2299,16 @@ fn applied_type_value(
     return refuse(mut state, position, message: "no such type is in scope")
   }
   wanted := generics_of(state, key: entry.key)
-  if items.len() != wanted {
+  parameter_types := match state.world.types.get(entry.key) {
+    Some(info) => info.parameter_types,
+    None => [],
+  }
+  required := if parameter_types.len() == wanted {
+    required_arguments(core: state.core, parameter_types)
+  } else {
+    wanted
+  }
+  if items.len() > wanted || items.len() < required {
     message := f"`{state.world.names.get(entry.key) or "?"}` takes {wanted} type arguments, and {items.len()} are written"
     report(mut state, position, message)
   }
@@ -6804,6 +6813,36 @@ fn operator_call(
     }
     if preferred.len() == 1 {
       for choice in preferred {
+        types.replay(solver: mut state.solver, changes: choice.changes)
+        return call_of(
+          mut state,
+          position,
+          definition: choice.definition,
+          written_as: method.method,
+          parameters: choice.parameters,
+          operands,
+          result: choice.result,
+        )
+      }
+    }
+  }
+  if choices.len() > 1 {
+    mut alike: []ImplChoice = []
+    for choice in choices {
+      own := settled_with(mut state, changes: choice.changes, declared: first)
+      mut same := true
+      for operand in declared {
+        if settled_with(mut state, changes: choice.changes, declared: operand)
+          != own {
+          same = false
+        }
+      }
+      if same {
+        mut alike.push(choice)
+      }
+    }
+    if alike.len() == 1 {
+      for choice in alike {
         types.replay(solver: mut state.solver, changes: choice.changes)
         return call_of(
           mut state,
