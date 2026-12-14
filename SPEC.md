@@ -1997,6 +1997,7 @@ What `verify` proves, how, and what a verdict means. Every condition a program s
   - `panic(message)` is unreachable;
   - an extern's `requires`, and a `CString`'s refinement, at each call (section 11.1).
 - **Termination:** a function whose body a proof sees through, and every type function (section 6.7), ends (section 8.3).
+- **A law or an `assert` rests on its walk.** The walk takes each obligation it passes as a fact, so a law or an `assert` is proven only when every other obligation of its own definition is proven (vacuity checks and termination aside, which the verdicts above read). Otherwise it takes the verdict of the first one that is not: refuted when that one is refuted, else unknown, naming it. A law the kernel proves stays proven: the kernel reads the definitions, not the walk's facts (section 8.5).
 - **Correctness is total.** A function's `ensures` proven means: it holds, and the function ends. A function whose termination isn't proven gets the verdict "proven if it ends", which `--require proven` doesn't accept.
 - **Outside the logic** (`verify` makes no obligation): a capability's own effects, a non-`pure` extern's `ensures` (callers' proofs trust them, and each call checks them after it returns, section 11.1), and the conditions the checker decides at edit (types, exhaustiveness, the duty to close).
 

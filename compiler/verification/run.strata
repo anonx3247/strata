@@ -15,6 +15,7 @@ use verification.smt.verdict.{
   Kernel,
   SolverFailed,
   NotEncoded,
+  RestsOnCheck,
   Verdict,
   verdict_text,
   is_proven,
@@ -29,6 +30,8 @@ use verification.obligation.{
   NotTied,
   may_be_of,
   Terminates,
+  LawHolds,
+  Asserted,
   kind_text,
   final_verdict,
   is_vacuity_check,
@@ -147,7 +150,7 @@ pub fn ends_by_its_lines(_lines: []Line) -> Bool {
 /// A definition's lines once its end is known: it ends when each of its termination lines is proven and every function it calls ends. An `ensures` or a law proven in one not known to end is proven if it ends, and one kept so is proven once it is known to end. A law the kernel proved stays proven: the kernel reads functions only as definitions through recursors, which end (SPEC.md 8.5).
 pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
   ends := callees_end && ends_by_its_lines(lines)
-  [Line {
+  with_its_walk(lines: [Line {
     ...line,
     outcome: Outcome {
       verdict: match line.outcome.verdict {
@@ -163,8 +166,48 @@ pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
       },
       how: line.outcome.how,
     },
+  } for line in lines])
+}
+
+/// Whether a line is one a law or an `assert` rests on: any obligation of the definition's own walk but a vacuity check, a termination one (`with_the_end` reads those) and the line itself.
+fn rested_on(line, other: Line) -> Bool {
+  !is_vacuity_check(other.kind) && other.kind != Terminates && other != line
+}
+
+/// A definition's lines with each law and `assert` proven only when every obligation of its walk is (SPEC.md 8.1): the walk takes each of those as a fact on its way, so a law over a value whose building is refuted or unknown would be proven from a fact that may be false. Such a law takes the first such obligation's verdict: refuted when it is refuted, else unknown, naming it. A law the kernel proved stays proven: the kernel reads the definitions, not the walk's facts (SPEC.md 8.5).
+pub fn with_its_walk(lines: []Line) -> []Line {
+  [match line.outcome.verdict {
+    Proven { rung: Kernel, .. } => line,
+    Proven { .. } => rest_on_walk(line, lines),
+    ProvenIfItEnds { .. } => rest_on_walk(line, lines),
+    _ => line,
   } for line in lines]
 }
+
+/// A proven law or `assert` with the verdict of the first obligation of its walk not proven, as `with_its_walk`.
+fn rest_on_walk(line: Line, lines: []Line) -> Line {
+  if line.kind != LawHolds && line.kind != Asserted {
+    return line
+  }
+  doubted := lines.find(
+    other -> rested_on(line, other) && !holds_in_a_run(other.outcome.verdict),
+  ) or { return line }
+  verdict := match doubted.outcome.verdict {
+    Refuted { .. } => doubted.outcome.verdict,
+    _ => Unknown { reason: RestsOnCheck { node: doubted.node, check: kind_text(doubted.kind) } },
+  }
+  Line { ...line, outcome: Outcome { verdict, how: line.outcome.how }, finding: None }
+}
+
+/// A law is proven only when each obligation of its walk holds.
+law a_law_rests_on_its_walk(lines: []Line, at: usize)
+  requires at < lines.len()
+    && lines[at].kind == LawHolds
+    && !(lines[at].outcome.verdict is Proven { rung: Kernel, .. })
+    && lines.any(
+      other -> rested_on(line: lines[at], other) && !holds_in_a_run(other.outcome.verdict),
+    )
+  holds !(with_its_walk(lines)[at].outcome.verdict is Proven { .. })
 
 /// A verdict of the kernel is kept as it was found, whatever is known of the end.
 law kernel_verdicts_need_no_end(lines: []Line, callees_end: Bool, at: usize)
