@@ -277,3 +277,44 @@ law pairs_ordered_holds(count: Int)
     unfold pairs_ordered
     simplify
   }
+
+/// Euclid's loop: each round reads the remainder of the last two values.
+fn euclid(_a, _b: Int where it >= 0) -> Int {
+  mut left := _a
+  mut right := _b
+  while right != 0
+    decreases right {
+    rest := left % right
+    left = right
+    right = rest
+  }
+  left
+}
+
+law euclid_consecutive_fibonacci()
+  holds euclid(6765, 4181) == 1
+  by compute
+
+/// Three variables, each new one read from the others.
+fn mixed(_rounds: Int) -> Int {
+  mut rounds := _rounds
+  mut a := 1
+  mut b := 2
+  mut c := 3
+  while rounds > 0
+    decreases rounds {
+    a = b + c + rounds
+    b = a + c
+    c = a + b
+    rounds -= 1
+  }
+  a + b + c
+}
+
+law mixed_four()
+  holds mixed(4) == 3366
+  by compute
+
+law gcd_of_negative()
+  holds gcd(-12, 18) == 6
+  by compute

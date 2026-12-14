@@ -1,0 +1,7 @@
+translated 2.0 6.0 4.0
+rows 5, row 1 0.5 0.25 0.125
+turned -2.0 2.0 -6.0
+total squared 243.32812
+doubled x -4.0, lengths 24.0 216.0
+z total 17.125
+length squared 56.0

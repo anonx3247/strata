@@ -1,0 +1,91 @@
+//! `mut` array parameters made unshared once on entry (SPEC.md 10.1): writes through them, through variables they are moved into, and after passing them on to a callee that keeps them unshared, change no other holder; a parameter shared with something keeps the tested writes.
+
+use std.io.Console
+
+/// Writes through two parameters rotated through a local, as the rows of an anti-diagonal Levenshtein are.
+fn rotate(mut a: [..]usize, mut b: [..]usize) -> usize
+  requires a.len() == 4 && b.len() == 4 {
+  mut k: usize = 0
+  while k < 3
+    invariant a.len() == 4 && b.len() == 4 {
+    a[0] = k
+    spare := a
+    a = b
+    b = spare
+    k = k + 1
+  }
+  a[0] + b[0]
+}
+
+/// One write through a parameter.
+fn plain(mut a: [..]usize) -> usize
+  requires a.len() == 4 {
+  a[1] = 5
+  a[0]
+}
+
+/// A write after passing the parameter on to `plain`, which keeps it unshared.
+fn passes(mut a: [..]usize) -> usize
+  requires a.len() == 4 {
+  x := plain(mut a)
+  a[2] = 7
+  x + a[2]
+}
+
+/// A second name for the parameter, read after a write: the write must not reach it.
+fn aliased(mut a: [..]usize) -> usize
+  requires a.len() == 4 {
+  spare := a
+  a[0] = 9
+  spare[0] + a[0]
+}
+
+/// A second name for the parameter, returned, between two writes: the second must not reach it.
+fn stored_away(mut a: [..]usize) -> [..]usize
+  requires a.len() == 4 {
+  a[0] = 3
+  kept := a
+  a[1] = 4
+  kept
+}
+
+/// Passes the parameter on to `stored_away`, which shares it: the write after must not reach what it returned.
+fn hands_on(mut a: [..]usize) -> usize
+  requires a.len() == 4 {
+  a[2] = 1
+  kept := stored_away(mut a)
+  a[3] = 6
+  kept[1] + kept[3] + a[1] + a[3]
+}
+
+/// A `[n]T` held in a block.
+fn fixed(mut a: [16]usize) -> usize {
+  a[3] = 2
+  a[3]
+}
+
+/// A key of type `u32`.
+fn keyed(mut a: [..]usize, k: u32) -> usize
+  requires k.to_int() < a.len().to_int() {
+  a[k] = 5
+  a[k]
+}
+
+fn main(cap console: Console) {
+  mut a: [..]usize = filled_list(count: 4, item: (0: usize)).to_array()
+  mut b: [..]usize = filled_list(count: 4, item: (1: usize)).to_array()
+  keep := a
+  console.print(f"{rotate(mut a, mut b)} {passes(mut a)} {keep[0]} {keep[2]}")
+  mut c: [..]usize = filled_list(count: 4, item: (0: usize)).to_array()
+  kept_c := c
+  console.print(
+    f"{aliased(a: mut c)} {kept_c[0]} {hands_on(a: mut c)} {kept_c[1]} {c[1]} {c[3]}",
+  )
+  mut f: [16]usize = filled_list(count: 16, item: (0: usize)).to_fixed_array()
+  kept_f := f
+  mut d: [..]usize = filled_list(count: 4, item: (0: usize)).to_array()
+  kept_d := d
+  console.print(
+    f"{fixed(a: mut f)} {kept_f[3]} {f[3]} {keyed(a: mut d, k: 2)} {kept_d[2]} {d[2]}",
+  )
+}

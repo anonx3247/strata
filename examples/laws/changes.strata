@@ -41,7 +41,7 @@ law raised_positive()
   holds raised(7) == 7
   by simplify
 
-fn exchange(mut first: Int, mut second: Int) {
+fn exchange(mut first, second: Int) {
   kept := first
   first = second
   second = kept

@@ -92,6 +92,7 @@ pub fn checks_left_out(
   mut held: Dict[usize, Bool] = Dict {}
   mut ranged: Dict[usize, Bool] = Dict {}
   mut divided: Dict[usize, Bool] = Dict {}
+  mut laned: Dict[usize, Bool] = Dict {}
   for entry in found {
     proven := entry.kind == CachedProven
     if entry.what == 1 {
@@ -112,6 +113,9 @@ pub fn checks_left_out(
     } else if entry.what == 10 {
       before := divided.get(entry.node) or true
       mut divided.insert(key: entry.node, value: before && proven)
+    } else if entry.what == 18 {
+      before := laned.get(entry.node) or true
+      mut laned.insert(key: entry.node, value: before && proven)
     }
   }
   if ensured > 0 && all_ensured {
@@ -142,6 +146,11 @@ pub fn checks_left_out(
       mut left_out.push(divisor_check(function: definition, node: item.0))
     }
   }
+  for item in laned.items() {
+    if item.1 {
+      mut left_out.push(lanes_check(function: definition, node: item.0))
+    }
+  }
   left_out
 }
 
@@ -160,6 +169,11 @@ pub fn divisor_check(function: String, node: usize) -> String {
   f"{function} divisor {node}"
 }
 
+/// The key of the lane checks of an operation on vectors (SPEC.md 12.13): no lane on breaks its obligation.
+pub fn lanes_check(function: String, node: usize) -> String {
+  f"{function} lanes {node}"
+}
+
 /// The check a kept verdict's obligation is of, by its key; None for an
 /// obligation that is no run-time check.
 pub fn check_of(_entry: CachedVerdict) -> String? {
@@ -175,6 +189,8 @@ pub fn check_of(_entry: CachedVerdict) -> String? {
     range_check(function: _entry.definition, node: _entry.node)
   } else if _entry.what == 10 {
     divisor_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 18 {
+    lanes_check(function: _entry.definition, node: _entry.node)
   } else {
     None
   }

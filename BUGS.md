@@ -19,6 +19,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **`.value` of a `Ptr` reads memory.** `vector := calloc(…)` (a `Ptr`), then `vector.value.to_int()` lowers as a load of the word at offset 8 of the address the `Ptr` holds, not as the word itself (seen in `backend.llvm.jit.run_jit`, worked around by taking the address as a `u64` result).
 
+- [ ] **a `mut` array parameter pushed into a `mut` list parameter leaks.** `fn stored_away(mut a: [..]usize, mut into: [][..]usize) -> usize requires a.len() == 4 { a[0] = 3; mut into.push(a); a[1] = 4; into[0][1] }`, called as `mut c: [..]usize = filled_list(count: 4, item: (0: usize)).to_array(); mut lists: [][..]usize = []; console.print(f"{stored_away(a: mut c, into: mut lists)}")`, ends with 3 blocks live (`STRATA_MEMORY=1`). The same push and write in `main`, with no call, leaves none.
+  Where: compiler backend, counts of a `mut` array argument stored into another `mut` argument. Source: mut-unshared-2 PR. Confidence: sure (reproduced with the shared seed and origin/main 3089ef4f's core, 2026-12-14).
+
 - [ ] **an array of arrays of a fixed length leaks.** `row: [4]s64 = filled_array(element: 1); g: [3][4]s64 = filled_array(element: row); console.print(f"{g[0][1]}")` ends with 2 blocks live (`STRATA_MEMORY=1`), with the shared seed and origin/main's core as with this branch.
   Where: compiler backend, counts of a `[n]T` whose elements are `[m]U` (an inline array inside a boxed one). Source: next-fixed-array-filled PR. Confidence: sure.
 - [ ] **indexing a `[n]Bool` held in place gives LLVM text that does not compile.** `flags: [2]Bool = filled_array(element: true); console.print(f"{flags[0]}")` lowers `core:collections.at#…<core:numbers#1,core:types#9,2>` as taking an `i64` while passing the `[2 x i64]` aggregate (opt: "'%v' defined with type 'i64' but expected '[2 x i64]'"). `[2]s64`, `[2]f64`, `[3]u8` work (`inline_arrays`, `filled_arrays`).
@@ -50,6 +53,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
 ## Printer
+
+- [ ] **`fmt` flips a binding's type back and forth.** In `compiler/verification/obligation/walk.strata` (`lane_at`, `mask_at`), `value := match … { … }`, whose arms give `smt_terms.TermId` in some places and `Int` in others, reprints as `value: Int = match …`; that reprints back as `value := match …`, so `fmt --check` never passes. Writing `value: smt_terms.TermId = match …` is stable (done in #1505). Seen once the printer changes of #1464 (a `KnownType` counted as unnamed) met #1495's code.
+  Where: the printer's choice of when to write a binding's type (compiler printer, known types of `match` with arms of an alias and its base). Confidence: sure (reproduced with #1505's stage 1, 2026-12-14).
 
 - [ ] **The printer drops the type of a static call on `usize`.** `strata fmt` on a package with `fn main(cap console: Console) { console.print(f"{usize.maximum()}") }` refuses to write it: the printed text gives "no `maximum` is in scope" (`examples/run/word_sizes` shows it). `usize.exact(x)` likewise becomes "no `exact` is in scope, and `Int` has no method `exact`".
   Where: compiler print (static calls on a machine integer type). Source: no-wrap-usize PR. Confidence: confirmed.

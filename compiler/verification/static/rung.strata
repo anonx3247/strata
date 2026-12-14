@@ -1805,14 +1805,14 @@ fn row_cells(names: []String, row, column: usize) -> []Bool
   }
 }
 
-law row_cells_count(names: []String, row, column: usize)
+law row_cells_count(column: usize, names: []String, row: usize)
   requires row < names.len() && column <= names.len()
   holds row_cells(names, row, column).len() == column
   by {
     if column <= 0 {
       simplify
     } else {
-      row_cells_count(names, row, column: column - 1)
+      row_cells_count(column: column - 1, names, row)
       simplify
     }
   }
@@ -1822,7 +1822,7 @@ law row_cells_last(names: []String, row, column, place: usize)
   requires row < names.len() && column <= names.len() && 0 < column && column - 1 == place
   holds row_cells(names, row, column)[place] == cell(names, row, column: place)
   by {
-    row_cells_count(names, row, column: column - 1)
+    row_cells_count(column: column - 1, names, row)
     simplify
   }
 
@@ -1831,22 +1831,33 @@ law row_cells_keep(names: []String, row, column, place: usize)
   requires row < names.len() && column <= names.len() && place + 1 < column
   holds row_cells(names, row, column)[place] == row_cells(names, row, column: column - 1)[place]
   by {
-    row_cells_count(names, row, column: column - 1)
+    row_cells_count(column: column - 1, names, row)
+    simplify
+  }
+
+/// A row's cell before `column - 1` is the cell at its place when it is so up to `column - 1`.
+law row_cells_before(names: []String, row, column, place: usize)
+  requires row < names.len()
+    && column <= names.len()
+    && place + 1 < column
+    && row_cells(names, row, column: column - 1)[place] == cell(names, row, column: place)
+  holds row_cells(names, row, column)[place] == cell(names, row, column: place)
+  by {
+    row_cells_keep(names, row, column, place)
     simplify
   }
 
 /// Each of a row's cells up to `column` is the cell at its place.
-law row_cells_at(names: []String, row, column, place: usize)
+law row_cells_at(column: usize, names: []String, row, place: usize)
   requires row < names.len() && column <= names.len() && place < column
   holds row_cells(names, row, column)[place] == cell(names, row, column: place)
   by {
     if place + 1 < column {
-      row_cells_keep(names, row, column, place)
-      row_cells_at(names, row, column: column - 1, place)
-      simplify
+      row_cells_at(column: column - 1, names, row, place)
+      row_cells_before(names, row, column, place)
     } else {
+      lemma last: column - 1 == place by arithmetic
       row_cells_last(names, row, column, place)
-      simplify
     }
   }
 
@@ -1873,7 +1884,7 @@ law grid_cells_count(names: []String, rows: usize)
     } else {
       grid_cells_count(names, rows: rows - 1)
       lemma below: rows - 1 < names.len() by arithmetic
-      row_cells_count(names, row: rows - 1, column: names.len())
+      row_cells_count(column: names.len(), names, row: rows - 1)
       simplify
       arithmetic
     }
@@ -1911,14 +1922,35 @@ law appended_at(first, second: []Bool, offset: usize)
   }
 
 /// The grid's cells keep those of the rows before its last.
-law grid_cells_keep(names: []String, rows, place: usize)
+law grid_cells_keep(names: []String, rows: usize, place: Int)
   requires rows <= names.len()
     && names.len() <= 18446744073709551615
     && 0 < rows
-    && Int(place) < (Int(rows) - 1) * Int(names.len())
+    && 0 <= place
+    && place < (Int(rows) - 1) * Int(names.len())
   holds grid_cells(names, rows)[place] == grid_cells(names, rows: rows - 1)[place]
   by {
     grid_cells_count(names, rows: rows - 1)
+    simplify
+  }
+
+/// The grid's cells past the rows before its last are that row's cells.
+law grid_cells_joined(names: []String, rows, row, column: usize, place: Int)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && 0 < rows
+    && rows - 1 == row
+    && column < names.len()
+    && place == Int(grid_cells(names, rows: rows - 1).len()) + Int(column)
+  holds grid_cells(names, rows)[place] == cell(names, row, column)
+  by {
+    row_cells_count(column: names.len(), names, row)
+    appended_at(
+      first:  grid_cells(names, rows: row),
+      second: row_cells(names, row, column: names.len()),
+      offset: column,
+    )
+    row_cells_at(column: names.len(), names, row, place: column)
     simplify
   }
 
@@ -1933,13 +1965,26 @@ law grid_cells_last(names: []String, rows, row, column: usize)
     == cell(names, row, column)
   by {
     grid_cells_count(names, rows: rows - 1)
-    row_cells_count(names, row: rows - 1, column: names.len())
-    appended_at(
-      first:  grid_cells(names, rows: rows - 1),
-      second: row_cells(names, row: rows - 1, column: names.len()),
-      offset: column,
-    )
-    row_cells_at(names, row: rows - 1, column: names.len(), place: column)
+    scaled_at_most(low: Int(row), high: Int(rows) - 1, times: Int(names.len()))
+    scaled_at_most(low: Int(rows) - 1, high: Int(row), times: Int(names.len()))
+    lemma index: Int(row) * Int(names.len()) + Int(column)
+      == Int(grid_cells(names, rows: rows - 1).len()) + Int(column) by arithmetic
+    grid_cells_joined(names, rows, row, column, place: Int(row) * Int(names.len()) + Int(column))
+  }
+
+/// A grid cell before its last row is the cell at its row and column when it is so in the rows before the last.
+law grid_cells_before(names: []String, rows, row, column: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && row + 1 < rows
+    && column < names.len()
+    && grid_cells(names, rows: rows - 1)[Int(row) * Int(names.len()) + Int(column)]
+      == cell(names, row, column)
+  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
+    == cell(names, row, column)
+  by {
+    scaled_at_most(low: Int(row) + 1, high: Int(rows) - 1, times: Int(names.len()))
+    grid_cells_keep(names, rows, place: Int(row) * Int(names.len()) + Int(column))
     simplify
   }
 
@@ -1953,13 +1998,11 @@ law grid_cells_at(names: []String, rows, row, column: usize)
     == cell(names, row, column)
   by {
     if row + 1 < rows {
-      scaled_at_most(low: Int(row) + 1, high: Int(rows) - 1, times: Int(names.len()))
-      grid_cells_keep(names, rows, place: row * names.len() + column)
       grid_cells_at(names, rows: rows - 1, row, column)
-      simplify
+      grid_cells_before(names, rows, row, column)
     } else {
+      lemma last: rows - 1 == row by arithmetic
       grid_cells_last(names, rows, row, column)
-      simplify
     }
   }
 
