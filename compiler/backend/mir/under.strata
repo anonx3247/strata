@@ -4,7 +4,6 @@ use backend.mir.{
   Operation,
   Terminator,
   Kind,
-  Counted,
   Plain,
   Branch,
   ReturnValue,
@@ -73,6 +72,14 @@ let FREE_LAST: String = "strata_free_last"
 /// The prefix of a type's release routine, which a block's last holder calls: copied under an allocator with no heap of its own, though its counts are written by hand, since the copy only changes how it frees.
 let RELEASE_PREFIX: String = "strata$release"
 
+/// The suffix of a closure's release routine, which lets go of what it captured.
+let CLOSURE_RELEASE_SUFFIX: String = "$release"
+
+/// Whether a routine is a release routine: a type's, or a closure's.
+fn is_release(_name: String) -> Bool {
+  _name.starts_with(RELEASE_PREFIX) || _name.ends_with(CLOSURE_RELEASE_SUFFIX)
+}
+
 /// The prefix of the routines that make a block held once, copying it when another place holds it (`Unique`).
 let UNIQUE_PREFIX: String = "strata$unique<"
 
@@ -95,6 +102,7 @@ pub fn allocations_under(program: Program) -> Program {
     freers: marker_routines(program, position: 5),
     last_freers: marker_routines(program, position: 6),
     droppers: marker_routines(program, position: 7),
+    closure_droppers: marker_routines(program, position: 8),
   }
   mut functions: []Routine = []
   mut wanted: []Wanted = []
@@ -426,6 +434,7 @@ type Marked = {
   freers: Dict[String, String],
   last_freers: Dict[String, String],
   droppers: Dict[String, String],
+  closure_droppers: Dict[String, String],
 }
 
 /// Whether a routine an allocation under an allocator reaches is inlined into it: not one of the runtime's, nor the page allocator's (whose steps are inlined where they are needed already), but the foreign blocks' own.
@@ -577,7 +586,6 @@ fn routine_marked(
     return routine
   }
   starts := blocks_under(routine, initial, marked)
-  closures := closure_blocks(routine)
   late := dropped_after(routine, starts, initial, marked)
   addresses := function_addresses(routine)
   mut blocks: []BasicBlock = []
@@ -603,7 +611,6 @@ fn routine_marked(
         }
         mut instructions.push(gone)
       } else if allocate == ""
-        || closures.contains(instruction.defines)
         || freed_by_allocator(allocate, marked)
           && late.contains(instruction.defines) {
         mut instructions.push(instruction)
@@ -679,27 +686,6 @@ fn call(
     gives: Word,
     operation: CallNamed { function, arguments },
   }
-}
-
-/// The values of a routine that are a closure's block as it is made: a closure is released by the runtime's `strata_drop_closure`, which no copy under an allocator replaces, so its block is made outside the allocator.
-fn closure_blocks(routine: Routine) -> Set[ValueIndex] {
-  mut found: Set[ValueIndex] = Set {}
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        Take(value) => match routine.value_kinds.get(
-          instruction.defines.value,
-        ) {
-          Some(Counted { release }) => if release == CLOSURE_DROP {
-            mut found.insert(value)
-          },
-          _ => {},
-        },
-        _ => {},
-      }
-    }
-  }
-  found
 }
 
 /// The values an allocator's block makes that are let go of after it ends, but are not its value nor a copy of it: a temporary its routine holds until later. Their blocks are made outside the allocator, by the routine as it is, since nothing after the block gives back the allocator's.
@@ -810,37 +796,47 @@ fn allocating_by(
     },
     FunctionAddress(function) => if wants_copy(name: function, by_name)
       || freed_by_allocator(allocate, marked)
-        && function.starts_with(RELEASE_PREFIX)
+        && is_release(function)
         && by_name.get(function) is Some(_) {
       mut wanted.push(Wanted { name: function, allocate, given: false })
       changed.operation = FunctionAddress(
         under_name(name: function, allocate, given: false),
       )
     },
-    Drop { value, release } => if release == DROP
-      && marked.droppers.get(allocate) is Some(_) {
+    Drop { value, release } => if release == CLOSURE_DROP
+      && marked.closure_droppers.get(allocate) is Some(_) {
+      changed.operation = Drop {
+        value,
+        release: marked.closure_droppers.get(allocate) or CLOSURE_DROP,
+      }
+    } else if release == DROP && marked.droppers.get(allocate) is Some(_) {
       changed.operation = Drop {
         value,
         release: marked.droppers.get(allocate) or DROP,
       }
     } else if freed_by_allocator(allocate, marked)
       && by_name.get(release) is Some(_)
-      && release.starts_with(RELEASE_PREFIX) {
+      && is_release(release) {
       mut wanted.push(Wanted { name: release, allocate, given: false })
       changed.operation = Drop {
         value,
         release: under_name(name: release, allocate, given: false),
       }
     },
-    Release { value, release } => if release == DROP
-      && marked.droppers.get(allocate) is Some(_) {
+    Release { value, release } => if release == CLOSURE_DROP
+      && marked.closure_droppers.get(allocate) is Some(_) {
+      changed.operation = Release {
+        value,
+        release: marked.closure_droppers.get(allocate) or CLOSURE_DROP,
+      }
+    } else if release == DROP && marked.droppers.get(allocate) is Some(_) {
       changed.operation = Release {
         value,
         release: marked.droppers.get(allocate) or DROP,
       }
     } else if freed_by_allocator(allocate, marked)
       && by_name.get(release) is Some(_)
-      && release.starts_with(RELEASE_PREFIX) {
+      && is_release(release) {
       mut wanted.push(Wanted { name: release, allocate, given: false })
       changed.operation = Release {
         value,

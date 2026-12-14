@@ -8,6 +8,7 @@ use runtime.{
   runtime_store,
   runtime_free_last,
   runtime_drop,
+  runtime_release_last,
 }
 use pages.{
   is_foreign,
@@ -19,6 +20,7 @@ use pages.{
   HEAP_FAMILY,
   foreign_block,
   HEAP_UNDER,
+  HEAP_UNDER_DROP,
   heap_start,
   heap_end,
   heap_live_blocks,
@@ -129,8 +131,11 @@ impl OwnHeap for Arc
 
 impl AtomicHeap for Arc
 
-/// Makes `allocator` the one the running code allocates with (`allocator { body }`, SPEC.md 10.3), and gives the word of the one it was, 0 for none.
-pub fn allocator_entered[A: Allocator](allocator: A) -> s64 {
+/// Makes `allocator` the one the running code allocates with (`allocator { body }`, SPEC.md 10.3), with `closure_dropper` the address of its `drop_closure_under` (0 for an allocator with a heap of its own), and gives the word of the one it was, 0 for none.
+pub fn allocator_entered[A: Allocator](
+  allocator: A,
+  closure_dropper: s64,
+) -> s64 {
   heap := running_heap()
   before := runtime_load(address: heap, offset: HEAP_UNDER)
   _ := runtime_store(
@@ -138,11 +143,17 @@ pub fn allocator_entered[A: Allocator](allocator: A) -> s64 {
     offset: HEAP_UNDER,
     value: word_of(allocator),
   )
+  _ := runtime_store(
+    address: heap,
+    offset: HEAP_UNDER_DROP,
+    value: closure_dropper,
+  )
   before
 }
 
 /// Ends `allocator { body }`: the allocator from before `allocator_entered` is the running one again. A block of one with no heap of its own still held is the allocator's to account for, which its `close` checks (SPEC.md 10.3).
 pub fn allocator_left(before: s64) -> s64 {
+  _ := runtime_store(address: running_heap(), offset: HEAP_UNDER_DROP, value: 0)
   runtime_store(address: running_heap(), offset: HEAP_UNDER, value: before)
 }
 
@@ -169,6 +180,31 @@ pub fn drop_under[A: Allocator](value: s64 where it > 16) -> s64 {
   )
   mut allocator.free(block: foreign_raw(block: value))
   0
+}
+
+/// The word the routine at `address` gives for `first` and `second`: a call through an address, which the backend gives to core's allocators and the compiler's JIT alone.
+fn jit_called_address(address, first, second: s64) -> s64 {
+  ?primitive
+}
+
+/// One place fewer holds `value`, a closure, under an allocator of type `A` with no heap of its own: when none is left, its own routine (word 2) lets go of what it captured, and its block is given back by `free_last_under`. A closure put aside, when release routines run too deep, is released later by this same routine, whose address the allocator's block keeps (`HEAP_UNDER_DROP`).
+pub fn drop_closure_under[A: Allocator](value: s64 where it > 16) -> s64 {
+  own := runtime_load(address: running_heap(), offset: HEAP_UNDER_DROP)
+  if runtime_release_last(value, routine: own) == 0 {
+    return 0
+  }
+  release := runtime_load(address: value, offset: 2)
+  if release != 0 {
+    _ := jit_called_address(address: release, first: value, second: 0)
+  }
+  if !is_foreign(block: value) {
+    return runtime_free_last(value)
+  }
+  mut allocator: A = value_of(
+    runtime_load(address: running_heap(), offset: HEAP_UNDER),
+  )
+  mut allocator.free(block: foreign_raw(block: value))
+  runtime_free_last(0)
 }
 
 /// `free_under`, for a release routine done with `block`: then the blocks put aside are released, as `strata_free_last` does.
