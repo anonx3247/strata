@@ -24,6 +24,7 @@ pub type ObligationKind =
   | Terminates
   | RequiresCanBeMet
   | EnsuresSaysSomething
+  | LanesHold
 
 /// The check a failed run stopped at, as far as the run says: an `assert` by its node, the `ensures` of a function, the refinement of its result (an `ensures` of the result alone is kept as one), or at a call's node the callee's `requires` or a refined parameter of it. `definition` is the key of the function the check is an obligation of.
 pub type FailedCheck =
@@ -122,6 +123,7 @@ pub fn kind_text(_kind: ObligationKind) -> String {
     Terminates => "termination",
     RequiresCanBeMet => "requires can be met",
     EnsuresSaysSomething => "ensures says something",
+    LanesHold => "lanes on hold",
   }
 }
 
@@ -179,6 +181,7 @@ pub fn kind_code(_kind: ObligationKind) -> (Int, String) {
     Terminates => (15, ""),
     RequiresCanBeMet => (16, ""),
     EnsuresSaysSomething => (17, ""),
+    LanesHold => (18, ""),
   }
 }
 
@@ -220,6 +223,8 @@ pub fn kind_from(number: Int, named: String) -> ObligationKind? {
     RequiresCanBeMet
   } else if number == 17 {
     EnsuresSaysSomething
+  } else if number == 18 {
+    LanesHold
   } else {
     None
   }

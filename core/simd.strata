@@ -278,6 +278,32 @@ fn max_of_on[S: MachineScalar, lanes: usize?](vector: Vector[S, lanes], on: Mask
   max_of(filled_off(vector, on, fill: least))
 }
 
+/// `left + right` whose lanes on verify proved in range (SPEC.md 12.13): no check. Lowering calls it at such an operation, `sub_proven`, `mul_proven` and `div_proven` likewise.
+fn add_proven[S: MachineScalar, lanes: usize?](left, right: Vector[S, lanes]) -> Vector[S, lanes] {
+  vector_add(left, right)
+}
+
+fn sub_proven[S: MachineScalar, lanes: usize?](left, right: Vector[S, lanes]) -> Vector[S, lanes] {
+  vector_sub(left, right)
+}
+
+fn mul_proven[S: MachineScalar, lanes: usize?](left, right: Vector[S, lanes]) -> Vector[S, lanes] {
+  vector_mul(left, right)
+}
+
+fn div_proven[S: MachineScalar, lanes: usize?](left, right: Vector[S, lanes]) -> Vector[S, lanes] {
+  vector_div(left, right)
+}
+
+/// `left / right` whose lanes on verify proved: the lanes off divide by 1, so none divides by 0. Only integer lanes are proven.
+fn div_proven_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  one: Vector[S, lanes] = splat(value_of(1))
+  vector_div(left, filled_off(vector: right, on, fill: one))
+}
+
 impl[S: MachineScalar, lanes: usize?] Add for Vector[S, lanes] {
   fn add(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
     if vector_add_fails(self, other) {
@@ -501,7 +527,7 @@ pub type Chunks[S: MachineScalar] = { next: usize, pub length: usize, step: usiz
 impl[S: MachineScalar] Iterator[Chunk] for Chunks[S] {
   /// Lemma `chunks_inside`, which verify takes for every chunk a `for` gets from `Chunks` (SPEC.md 12.13): a chunk given ends at most at `length`.
   fn next(mut self) -> Chunk?
-    ensures it is Some(c) ==> c.start() + c.count() <= self.length {
+    ensures end_of(given: it) <= old self.length {
     if self.next >= self.length {
       return None
     }
@@ -513,8 +539,15 @@ impl[S: MachineScalar] Iterator[Chunk] for Chunks[S] {
       self.step
     }
     self.next = start + count
-    made: Chunk = value_of(word_of(start * 256 + count))
-    made
+    chunk(start, count)
+  }
+}
+
+/// One past the last index of a chunk, 0 for none.
+fn end_of(given: Chunk?) -> usize {
+  match given {
+    Some(found) => found.start() + found.count(),
+    None => 0,
   }
 }
 
