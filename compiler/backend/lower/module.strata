@@ -474,6 +474,17 @@ type Frame = {
   binder_masks: Dict[usize, ValueIndex] = Dict {},
   /// The `mut` array parameters made unshared on entry and the variables moved from them, which the routine shares with nothing (`unshared_group`), by their binders: `xs[i] = v` through one takes `put_in_place` or `chunk_stored`.
   unshared: Set[usize] = Set {},
+  /// The parameters taken as views, by their binders (`takes_view`).
+  views: Dict[usize, View] = Dict {},
+  /// The machine values of the last call `lower_function_call` made, in order.
+  last_values: []ValueIndex = [],
+  /// Whether the next `a[i..j]` lowered is given as a view (`lower_view`), and the view it gave.
+  wants_view: Bool = false,
+  made_view:  View? = None,
+  /// The values a view `lower_view` made reads that only the call it is given to holds: kept, then read after that call.
+  view_alive: []SlotIndex = [],
+  /// The variables bound to a view of `mut a[i..j]` lent to a call (`lent_part`), by their binders.
+  lent_views: Set[usize] = Set {},
 }
 
 /// The blocks `first` to before `past`, made inside a loop that may run without bound.
@@ -527,6 +538,8 @@ type Instance = {
   kind:      InstanceKind,
   /// The values of its parameters known while compiling (SPEC.md 6.7), by the parameters' nodes: a function with a `Type`, `Field` or `Key` parameter is compiled once per value.
   known: Dict[usize, KnownValue] = Dict {},
+  /// The positions of its `[..]T` parameters taken as views (SPEC.md 12.6, `takes_view`): each is two words, the word its element 0 is read from as an array's, and its length.
+  views: Set[usize] = Set {},
 }
 
 /// The key that, in a build's checks left out, leaves out every run-time check, proven or not (`checks = "none"` in strata.toml, or `build --unchecked`; SPEC.md 8.1).
@@ -538,6 +551,9 @@ pub fn every_check() -> String {
 fn leaves_out(l: Lowering, check: String) -> Bool {
   l.left_out.contains(every_check()) || l.left_out.contains(check)
 }
+
+/// A view's two words, each in a slot: `start`, read as an array's word for its elements, and `length`.
+type View = { start: SlotIndex, length: SlotIndex }
 
 /// A place whose new value a call left in a slot.
 type WriteBack = { place: Expression, slot: SlotIndex }
@@ -606,7 +622,14 @@ type Lowering = {
   types_seen: Set[TypeIdentity] = Set {},
   /// The routines a precompiled library defines (`lower_library`), by name: asked for, they are called, not lowered.
   library: Set[String] = Set {},
+  /// Whether a function takes its parameter as a view (`takes_view`), by `view_key`; a function being looked into counts as taking it.
+  view_takers: Dict[String, Bool] = Dict {},
+  /// What `takes_view` found since the wave began, in order.
+  view_found: []ViewFound = [],
 }
+
+/// One answer of `takes_view`, by its key.
+type ViewFound = { key: String, taken: Bool }
 
 /// What the instances lowered so far found: the kind of each type asked, by its key, and the type each release routine is of.
 type Earlier = { kinds: Dict[TypeIdentity, Kind], released: Dict[String, Expression] }
@@ -623,6 +646,8 @@ type InstanceLowered = {
   released:  Dict[String, Expression],
   confused:  Set[String],
   needs_tag: Set[Id],
+  /// What `takes_view` found while lowering it.
+  view_found: []ViewFound,
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -3230,11 +3255,32 @@ fn request(mut l: Lowering, instance: Instance) -> String {
 }
 
 fn request_function(mut l: Lowering, key: Id, home: Home, arguments: []Expression) -> String {
-  name := match shared_class(mut l, key, home, arguments) {
+  name := function_routine_name(mut l, key, home, arguments)
+  request(mut l, instance: Instance { name, home, arguments, kind: FunctionInstance })
+}
+
+/// The name `request_function` gives a function's routine for type arguments.
+fn function_routine_name(mut l: Lowering, key: Id, home: Home, arguments: []Expression) -> String {
+  match shared_class(mut l, key, home, arguments) {
     Some(class) => routine_name(l, key, arguments: []) + "<class " + class + ">",
     None => routine_name(l, key, arguments),
   }
-  request(mut l, instance: Instance { name, home, arguments, kind: FunctionInstance })
+}
+
+/// What a routine's name ends with when it takes the parameters at `views` as views (`takes_view`).
+fn view_suffix(views: Set[usize]) -> String {
+  if views.len() == 0 {
+    return ""
+  }
+  mut positions: []usize = []
+  for position in views.to_list() {
+    mut positions.push(position)
+  }
+  mut text := "$view"
+  for position in positions.sorted() {
+    text += f"{position},"
+  }
+  text
 }
 
 /// The operations of core whose code holds no count operation of their type parameters' values and calls no method of them: a list's `len` and `item`, `empty_list`, `grown`, a dict's and a set's `len`. Their code for one type argument is their code for any other whose values are counted alike (`counting_class`), names of instances aside.
@@ -8721,6 +8767,19 @@ fn lower_call(
     l.bounded_lambda = true
   }
   match target {
+    Static { definition, .. } => match view_call(
+      mut l,
+      mut f,
+      expression,
+      key: definition,
+      arguments,
+    ) {
+      Some(made) => return made,
+      None => {},
+    },
+    _ => {},
+  }
+  match target {
     Static { definition, .. } => match entry_of(index: l.index, key: definition) {
       Some(entry) => match entry {
         FunctionEntry { home } => if l.left_out.contains(every_check())
@@ -10440,6 +10499,9 @@ fn lower_function_call(
   mut in_order: []Expression = []
   mut defaulted := false
   mut callee_bindings: Dict[usize, Expression] = Dict {}
+  mut views: Set[usize] = Set {}
+  mut view_values: Dict[usize, View] = Dict {}
+  mut alive: []SlotIndex = []
   mut type_position: usize = 0
   for node in layout.type_parameters {
     match type_arguments_given.get(type_position) {
@@ -10488,7 +10550,17 @@ fn lower_function_call(
     mut slot: SlotIndex? = None
     match given {
       Some(expression_) => {
-        if is_compile_time_type(index: l.index, type_: parameter.type_) {
+        if view_parameter(mut l, f, key, position, parameter, given: expression_) {
+          view := lower_view(
+            mut l,
+            mut f,
+            expression: expression_,
+            mutable:    parameter.mode is Mutable,
+            mut alive,
+          )
+          mut views.insert(position)
+          mut view_values.insert(key: position, value: view)
+        } else if is_compile_time_type(index: l.index, type_: parameter.type_) {
           match known_value(mut l, expression: expression_, what: "an argument of this type") {
             Some(known_argument) => {
               parameter_node := layout.parameters.get(position) or 0
@@ -10567,24 +10639,38 @@ fn lower_function_call(
     }
     position += 1
   }
-  routine := if known_values.len() == 0 {
+  routine := if known_values.len() == 0 && views.len() == 0 {
     request_function(mut l, key, home, arguments: type_arguments_given)
   } else {
-    known_name := known_routine_name(l, key, arguments: type_arguments_given, values: known_values)
+    base := if known_values.len() == 0 {
+      function_routine_name(mut l, key, home, arguments: type_arguments_given)
+    } else {
+      known_routine_name(l, key, arguments: type_arguments_given, values: known_values)
+    }
     request(
       mut l,
       instance: Instance {
-        name: known_name,
+        name: base + view_suffix(views),
         home,
         arguments: type_arguments_given,
         kind: FunctionInstance,
         known: known_arguments,
+        views,
       },
     )
   }
   mut values: []ValueIndex = []
   position = 0
   for late_slot in slots {
+    match view_values.get(position) {
+      Some(view) => {
+        mut values.push(read_slot(mut f, slot: view.start))
+        mut values.push(read_slot(mut f, slot: view.length))
+        position += 1
+        continue
+      },
+      None => {},
+    }
     if late_slot is Some(_) {
       mut values.push(read_slot(mut f, slot: late_slot or SlotIndex(0)))
     } else {
@@ -10614,6 +10700,7 @@ fn lower_function_call(
         arguments: type_arguments_given,
         kind: UncheckedInstance,
         known: known_arguments,
+        views,
       },
     )
   } else {
@@ -10625,6 +10712,10 @@ fn lower_function_call(
     _ := foreign_call(mut l, mut f, symbol: "strata_site_note", arguments: [site])
   }
   result := word(b: mut f.builder, operation: CallNamed { function: entered, arguments: values })
+  f.last_values = values
+  for held in alive {
+    _ := read_slot(mut f, slot: held)
+  }
   if pending.len() == 0 {
     return result
   }
@@ -11812,6 +11903,12 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
   match statement {
     Bind { pattern, value } => {
       start := l.next
+      if lent_part(mut l, f, value, binder: start) {
+        skip(mut l, node: PatternNode(pattern))
+        lower_lent_part(mut l, mut f, value, binder: start)
+        _ := take(mut l)
+        return
+      }
       skip(mut l, node: PatternNode(pattern))
       if compile_time(l, type_: value.type_) {
         match known_value(mut l, expression: value, what: "a variable of this type") {
@@ -12828,16 +12925,29 @@ fn receiver_parameter(l: Lowering, key: Id) -> Id? {
 }
 
 /// Makes each `mut` array parameter (`array_parameters`) that the routine shares with nothing (`unshared_group`) unshared, once, on entry, when the routine writes through one of the group (SPEC.md 10.1, a `mut` array parameter); notes the group in `f.unshared`.
-fn unshare_parameters(mut l: Lowering, mut f: Frame, layout: FunctionLayout, interface: Interface) {
+fn unshare_parameters(
+  mut l: Lowering,
+  mut f: Frame,
+  layout: FunctionLayout,
+  interface: Interface,
+  machine: []usize,
+  views: Set[usize],
+) {
   candidates := array_parameters(l, layout, interface, concrete_types: true)
   group := unshared_group(l, layout, interface, candidates: set(candidates), visiting: [])
   if !group.writes {
     return
   }
+  mut members := group.members
   mut position: usize = 0
   for parameter in interface.parameters {
     node := layout.parameters.get(position) or 0
+    at := machine.get(position) or position
     position += 1
+    if views.contains(position - 1) {
+      mut members.remove(node)
+      continue
+    }
     if !candidates.contains(node) || !group.members.contains(node) {
       continue
     }
@@ -12847,12 +12957,9 @@ fn unshare_parameters(mut l: Lowering, mut f: Frame, layout: FunctionLayout, int
       name:      "core:collections.unshare_parameter",
       arguments: type_arguments(type_),
     )
-    _ := word(
-      b:         mut f.builder,
-      operation: CallNamed { function: routine, arguments: [position - 1] },
-    )
+    _ := word(b: mut f.builder, operation: CallNamed { function: routine, arguments: [at] })
   }
-  f.unshared = group.members
+  f.unshared = members
 }
 
 /// A call of core's `put_in_place` or `chunk_stored` in place of one of `set` or `put` on an array.
@@ -12929,6 +13036,504 @@ fn make_applied_types(mut l: Lowering, instance: Instance) {
   l.index = made_from(index: l.index, applications: pending)
 }
 
+/// The core functions of arrays that lowering gives their own code for an array taken as a view (`view_call`), or whose code reads only its elements through its word: each takes the array first.
+fn view_operation_names() -> []String {
+  [
+    "len",
+    "length_of",
+    "elements_of",
+    "unshare",
+    "changeable_array",
+    "unshare_parameter",
+    "put_at",
+    "element_address",
+    "range_view_start",
+  ]
+}
+
+/// Whether the core function `key` is one of `view_operation_names`, given the array at `parameter`.
+fn view_operation(l: Lowering, key, parameter: Id) -> Bool {
+  in_core_module(index: l.index, key, module: "collections")
+    && view_operation_names().contains(name_of(index: l.index, key))
+    && receiver_parameter(l, key) == Some(parameter)
+}
+
+/// Whether the function `key` can take its parameter at `position` as a view (SPEC.md 12.6): a pointer to its elements and a length, with no block of its own. It can when each use of the parameter in its body and contracts is an argument that the callee can take as a view too, or that `view_operation` reads. A view is never stored, returned, bound to another name, assigned, captured or kept past the call: it lives as long as the call.
+fn takes_view(mut l: Lowering, key: Id, position: usize) -> Bool {
+  view_key := f"{key.module_id}.{key.id}.{position}"
+  match l.view_takers.get(view_key) {
+    Some(known) => return known,
+    None => {},
+  }
+  home := match entry_of(index: l.index, key) {
+    Some(FunctionEntry { home }) => home,
+    _ => return false,
+  }
+  interface := interface_at(home) or { return false }
+  layout := layout_at(mut l, home) or { return false }
+  body := interface.body or { return false }
+  binder := layout.parameters.get(position) or { return false }
+  mut l.view_takers.insert(key: view_key, value: true)
+  mut taken := view_use(mut l, node: ExpressionNode(body), binder)
+  for clause in interface.contracts {
+    if !taken {
+      break
+    }
+    match clause.form {
+      Requires { condition } => {
+        taken = view_use(mut l, node: ExpressionNode(condition), binder)
+      },
+      Ensures { condition } => {
+        taken = view_use(mut l, node: ExpressionNode(condition), binder)
+      },
+      _ => {},
+    }
+  }
+  mut l.view_takers.insert(key: view_key, value: taken)
+  mut l.view_found.push(ViewFound { key: view_key, taken })
+  taken
+}
+
+/// Whether each use of the variable `binder` under `node` is an argument a view can be (`takes_view`).
+fn view_use(mut l: Lowering, node: Node, binder: usize) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder: used } => return used != binder,
+      Lambda { .. } => return !names(binder, node),
+      Spawn { .. } => return !names(binder, node),
+      Call { target: Static { definition, .. }, arguments } => {
+        for argument in arguments {
+          given := argument.value
+          if used_binder(expression: given) == Some(binder) {
+            if !view_argument(mut l, key: definition, parameter: argument.parameter) {
+              return false
+            }
+          } else if !view_use(mut l, node: ExpressionNode(given), binder) {
+            return false
+          }
+        }
+        return true
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(node) {
+    if !view_use(mut l, node: child, binder) {
+      return false
+    }
+  }
+  true
+}
+
+/// The binder a `Local` names.
+fn used_binder(expression: Expression) -> usize? {
+  match expression.form {
+    Local { binder } => binder,
+    _ => None,
+  }
+}
+
+/// Whether a call of `key` can be given a view for its parameter `parameter`.
+fn view_argument(mut l: Lowering, key, parameter: Id) -> Bool {
+  if view_operation(l, key, parameter) {
+    return true
+  }
+  home := match entry_of(index: l.index, key) {
+    Some(FunctionEntry { home }) => home,
+    _ => return false,
+  }
+  interface := interface_at(home) or { return false }
+  mut position: usize = 0
+  for declared in interface.parameters {
+    if declared.id == Some(parameter) {
+      return takes_view(mut l, key, position)
+    }
+    position += 1
+  }
+  false
+}
+
+/// A call that `view_operation` reads, of an array taken as a view (`f.views`): its length; its word, for its elements; nothing, to make it changeable where it is, which its caller did; `stored` in place of `put_at`. None for any other call, which lowers as it is.
+fn view_call(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  key: Id,
+  arguments: []Argument,
+) -> ValueIndex? {
+  if f.wants_view && range_part(l, expression) {
+    f.wants_view = false
+    return range_view(mut l, mut f, expression, key, arguments)
+  }
+  if f.views.len() == 0 {
+    return None
+  }
+  if f.lent_views.len() > 0
+    && name_of(index: l.index, key) == "set"
+    && in_core_module(index: l.index, key, module: "collections")
+    && arguments.any(argument -> match used_binder(expression: argument.value) {
+      Some(binder) => f.lent_views.contains(binder),
+      None => false,
+    }) {
+    skip_inside(mut l, expression)
+    return constant(b: mut f.builder, value: 0)
+  }
+  receiver := receiver_parameter(l, key)?
+  mut view: View? = None
+  for argument in arguments {
+    if argument.parameter == receiver {
+      match used_binder(expression: argument.value) {
+        Some(binder) => {
+          view = f.views.get(binder)
+        },
+        None => {},
+      }
+    }
+  }
+  found := view?
+  name := name_of(index: l.index, key)
+  if name == "word_of" && in_core_module(index: l.index, key, module: "runtime") {
+    skip_inside(mut l, expression)
+    return read_slot(mut f, slot: found.start)
+  }
+  if !in_core_module(index: l.index, key, module: "collections") {
+    return None
+  }
+  if name == "put_at" {
+    stored := same_call(l, key, name: "core:collections.stored", arguments)?
+    return lower_function_call(
+      mut l,
+      mut f,
+      expression,
+      key:       stored.key,
+      home:      stored.home,
+      arguments: stored.arguments,
+    )
+  }
+  if name == "len" || name == "length_of" {
+    skip_inside(mut l, expression)
+    return read_slot(mut f, slot: found.length)
+  }
+  if name == "elements_of" {
+    skip_inside(mut l, expression)
+    return read_slot(mut f, slot: found.start)
+  }
+  if name == "unshare" || name == "changeable_array" || name == "unshare_parameter" {
+    skip_inside(mut l, expression)
+    return constant(b: mut f.builder, value: 0)
+  }
+  None
+}
+
+/// `a[i..j]` given as a view (`lower_view`), left in `f.made_view`: core's `range_view_start` in place of `at`, with `at`'s `requires` and its proof, gives `i`; the view starts `i` elements on from `a`'s word, and its length is `j - i`. `a`, when only this call holds it, is kept in `f.view_alive`.
+fn range_view(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  key: Id,
+  arguments: []Argument,
+) -> ValueIndex? {
+  start := same_call(l, key, name: "core:collections.range_view_start", arguments)?
+  made := lower_function_call(
+    mut l,
+    mut f,
+    expression,
+    key:       start.key,
+    home:      start.home,
+    arguments: start.arguments,
+  )
+  given := f.last_values
+  mut range_type := unknown_type()
+  mut element := unknown_type()
+  for argument in arguments {
+    type_ := without_names(index: l.index, type_: concrete(l, type_: argument.value.type_))
+    if is_core(l, type_, name: "core:collections.Range") {
+      range_type = type_
+    } else {
+      element = type_arguments(type_).get(0) or unknown_type()
+      if !(used_binder(expression: argument.value) is Some(_)) {
+        mut f.view_alive.push(kept(mut f, value: given.get(0) or made))
+      }
+    }
+  }
+  array := given.get(0) or made
+  end_routine := core_routine(
+    mut l,
+    name:      "core:collections.range_view_end",
+    arguments: type_arguments(range_type),
+  )
+  end := word(
+    b:         mut f.builder,
+    operation: CallNamed { function: end_routine, arguments: [given.last() or made] },
+  )
+  size_routine := core_routine(mut l, name: "core:collections.element_size", arguments: [element])
+  element_bytes := word(
+    b:         mut f.builder,
+    operation: CallNamed { function: size_routine, arguments: [array] },
+  )
+  offset := word(
+    b:         mut f.builder,
+    operation: WordArithmetic { operator: WrappingMultiply, left: made, right: element_bytes },
+  )
+  first := word(
+    b:         mut f.builder,
+    operation: WordArithmetic { operator: WrappingAdd, left: array, right: offset },
+  )
+  length := word(
+    b:         mut f.builder,
+    operation: WordArithmetic { operator: WrappingSubtract, left: end, right: made },
+  )
+  f.made_view = Some(View { start: kept(mut f, value: first), length: kept(mut f, value: length) })
+  constant(b: mut f.builder, value: 0)
+}
+
+/// Whether a binding of `mut a[i..j]` lent to a call (`lending`: `lent := mut a.lend_range(i..j)`, the call, then `a[i..j] = lent`) can bind a view of `a`'s elements in place of a copy: `a` is a `[..]T` and each use of the variable `binder` after it in its block is an argument a view can be (`view_use`). The call's writes then land in `a`, and the write back is left out (`view_call`).
+fn lent_part(mut l: Lowering, f: Frame, value: Expression, binder: usize) -> Bool {
+  match value.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      if !in_core_module(index: l.index, key: definition, module: "collections")
+        || name_of(index: l.index, key: definition) != "lend_range"
+        || arguments.len() != 2
+        || !unsized_array(
+          l,
+          type_: without_names(index: l.index, type_: concrete(l, type_: value.type_)),
+        ) {
+        return false
+      }
+    },
+    _ => return false,
+  }
+  block := f.open_block or { return false }
+  mut position := block.position + 1
+  while position < block.statements.len() {
+    statement := block.statements.get(position) or { return false }
+    if !view_use(mut l, node: StatementNode(statement), binder) {
+      return false
+    }
+    position += 1
+  }
+  view_use(mut l, node: ExpressionNode(block.result), binder)
+}
+
+/// Binds the variable `binder` to the view `a[i..j]` for `lent_part`: `a` made changeable where it is, then the view as `range_view` gives it for `a.lend_range(i..j)`, whose `requires` are `at`'s.
+fn lower_lent_part(mut l: Lowering, mut f: Frame, value: Expression, binder: usize) {
+  match value.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      receiver := receiver_parameter(l, key: definition)
+      for argument in arguments {
+        if Some(argument.parameter) == receiver
+          && !(used_binder(expression: argument.value) is Some(_)
+            && f.views.contains(used_binder(expression: argument.value) or 0))
+          && is_place(argument.value) {
+          element := type_arguments(
+            without_names(index: l.index, type_: concrete(l, type_: argument.value.type_)),
+          ).get(0) or unknown_type()
+          address := place_address(mut l, mut f, place: argument.value)
+          routine := core_routine(
+            mut l,
+            name:      "core:collections.unshare_parameter",
+            arguments: [element],
+          )
+          _ := word(
+            b:         mut f.builder,
+            operation: CallNamed { function: routine, arguments: [address] },
+          )
+        }
+      }
+      _ := range_view(mut l, mut f, expression: value, key: definition, arguments)
+      _ := take(mut l)
+      view := f.made_view or View { start: 0, length: 0 }
+      f.made_view = None
+      f.view_alive = []
+      mut f.kinds.insert(key: binder, value: Plain)
+      mut f.variables.insert(key: binder, value: SlotVariable { slot: view.start })
+      mut f.views.insert(key: binder, value: view)
+      mut f.lent_views.insert(binder)
+    },
+    _ => {},
+  }
+}
+
+/// Passes over the nodes under an expression, lowering none: `lower_expression` takes its own.
+fn skip_inside(mut l: Lowering, expression: Expression) {
+  l.next = l.next + size(ExpressionNode(expression)) - 1
+}
+
+/// A call of the core function `name` with the arguments of a call of `key`, parameter for parameter by position.
+fn same_call(l: Lowering, key: Id, name: String, arguments: []Argument) -> InPlaceWrite? {
+  written := interface_at(match entry_of(index: l.index, key)? {
+    FunctionEntry { home } => home,
+    _ => return None,
+  })?
+  target := core_key(index: l.index, name)?
+  home := match entry_of(index: l.index, key: target)? {
+    FunctionEntry { home } => home,
+    _ => return None,
+  }
+  replacing := interface_at(home)?
+  if written.parameters.len() != replacing.parameters.len() {
+    return None
+  }
+  mut placed: []Argument = []
+  for argument in arguments {
+    mut position: usize = 0
+    for declared in written.parameters {
+      if declared.id == Some(argument.parameter) {
+        to := replacing.parameters.get(position)?.id?
+        mut placed.push(Argument { parameter: to, value: argument.value })
+      }
+      position += 1
+    }
+  }
+  InPlaceWrite { key: target, home, arguments: placed }
+}
+
+/// Whether a call of `key` gives its parameter at `position` a view (SPEC.md 12.6): a `[..]T` with no refinement that the function can take as one (`takes_view`), given an array this routine already holds as a view, a part `a[i..j]`, a `mut` place, or any other value it keeps until the call ends. Core's array operations read a whole array's block in one step, so they take views only of views and parts.
+fn view_parameter(
+  mut l: Lowering,
+  f: Frame,
+  key: Id,
+  position: usize,
+  parameter: Parameter,
+  given: Expression,
+) -> Bool {
+  if argument_refines(l, declared: parameter.type_) {
+    return false
+  }
+  if parameter.mode is Mutable && !is_place(given) && !(used_binder(expression: given) is Some(_)) {
+    return false
+  }
+  if !unsized_array(l, type_: without_names(index: l.index, type_: concrete(l, type_: given.type_)))
+    && !range_part(l, expression: given) {
+    return false
+  }
+  held_as_view := match used_binder(expression: given) {
+    Some(binder) => f.views.contains(binder),
+    None => false,
+  }
+  if in_core_module(index: l.index, key, module: "collections")
+    && !held_as_view
+    && !range_part(l, expression: given) {
+    return false
+  }
+  takes_view(mut l, key, position)
+}
+
+/// Whether a type is an array whose length is known only while running, `[..]T`.
+fn unsized_array(l: Lowering, type_: Expression) -> Bool {
+  if !is_core(l, type_, name: "core:collections.Array") {
+    return false
+  }
+  match type_arguments(type_).get(1) {
+    Some(length) => !(length.form is Integer { .. }),
+    None => true,
+  }
+}
+
+/// Whether an expression is `a[i..j]` of an array `a`: a call of core's `at` with a range key, giving `[..]T`.
+fn range_part(l: Lowering, expression: Expression) -> Bool {
+  match expression.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      in_core_module(index: l.index, key: definition, module: "collections")
+        && name_of(index: l.index, key: definition) == "at"
+        && arguments.len() == 2
+        && arguments.any(
+          argument -> is_core(
+            l,
+            type_: without_names(index: l.index, type_: concrete(l, type_: argument.value.type_)),
+            name:  "core:collections.Range",
+          ),
+        )
+    },
+    _ => false,
+  }
+}
+
+/// The view a call gives for `expression` (`view_parameter`): the view this routine holds it as; for `a[i..j]`, `a`'s word moved on to element `i` and the length `j - i`, with `at`'s `requires` checked where unproven; for a `mut` place, made changeable where it is, then its word and length; else the value's word and length. A value only this call holds is kept in a slot of `alive`, read after the call, so it lives until the call ends.
+fn lower_view(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  mutable: Bool,
+  mut alive: []SlotIndex,
+) -> View {
+  match used_binder(expression) {
+    Some(binder) => match f.views.get(binder) {
+      Some(view) => {
+        skip(mut l, node: ExpressionNode(expression))
+        return view
+      },
+      None => {},
+    },
+    None => {},
+  }
+  element := type_arguments(
+    without_names(index: l.index, type_: concrete(l, type_: expression.type_)),
+  ).get(0) or unknown_type()
+  if range_part(l, expression) {
+    f.wants_view = true
+    _ := lower_form(mut l, mut f, expression)
+    _ := take(mut l)
+    f.wants_view = false
+    for held in f.view_alive {
+      mut alive.push(held)
+    }
+    f.view_alive = []
+    match f.made_view {
+      Some(view) => {
+        f.made_view = None
+        return view
+      },
+      None => {},
+    }
+  }
+  word_ := if mutable && is_place(expression) {
+    skip(mut l, node: ExpressionNode(expression))
+    address := place_address(mut l, mut f, place: expression)
+    routine := core_routine(mut l, name: "core:collections.unshare_parameter", arguments: [element])
+    _ := word(b: mut f.builder, operation: CallNamed { function: routine, arguments: [address] })
+    word(b: mut f.builder, operation: Load { address, offset: 0 })
+  } else {
+    value := lower_expression(mut l, mut f, expression)
+    if !(used_binder(expression) is Some(_)) {
+      mut alive.push(kept(mut f, value))
+    }
+    value
+  }
+  word_routine := core_routine(mut l, name: "core:collections.array_word", arguments: [element])
+  start := word(
+    b:         mut f.builder,
+    operation: CallNamed { function: word_routine, arguments: [word_] },
+  )
+  length_routine := core_routine(mut l, name: "core:collections.array_length", arguments: [element])
+  length := word(
+    b:         mut f.builder,
+    operation: CallNamed { function: length_routine, arguments: [word_] },
+  )
+  View { start: kept(mut f, value: start), length: kept(mut f, value: length) }
+}
+
+/// The machine position of each parameter: a view (`takes_view`) takes two.
+fn machine_positions(parameters: usize, views: Set[usize]) -> []usize {
+  mut positions: []usize = []
+  mut at: usize = 0
+  for position in 0..parameters {
+    mut positions.push(at)
+    at += if views.contains(position) {
+      2
+    } else {
+      1
+    }
+  }
+  positions
+}
+
+/// How many machine parameters a routine has: a view (`takes_view`) takes two.
+fn machine_count(parameters: usize, views: Set[usize]) -> usize {
+  parameters + views.len()
+}
+
 /// A function compiled for its instance's type arguments: its `requires` and its parameters' refinements checked on entry (SPEC.md 7.6: at the call, after the arguments are evaluated), its `ensures` before it returns. An unchecked instance leaves the checks on entry out: the calls that reach it proved them.
 fn lower_function_instance(mut l: Lowering, instance: Instance) {
   enter(mut l, instance)
@@ -12963,28 +13568,52 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     },
     _ => {},
   }
-  mut f := new_frame(name: instance.name, parameters: interface.parameters.len())
+  machine := machine_positions(parameters: interface.parameters.len(), views: instance.views)
+  mut f := new_frame(
+    name:       instance.name,
+    parameters: machine_count(parameters: interface.parameters.len(), views: instance.views),
+  )
   f.builder.result_kind = kind_read(mut l, type_: interface.result)
   position = 0
   for parameter in interface.parameters {
-    if !(parameter.mode is Mutable) {
-      set_parameter_type(b: mut f.builder, position, type_: machine_type(l, type_: parameter.type_))
+    at := machine.get(position) or position
+    if instance.views.contains(position) {
+      set_parameter_type(b: mut f.builder, position: at, type_: Word)
+      set_parameter_type(b: mut f.builder, position: at + 1, type_: Word)
+    } else if !(parameter.mode is Mutable) {
+      set_parameter_type(
+        b:        mut f.builder,
+        position: at,
+        type_:    machine_type(l, type_: parameter.type_),
+      )
     }
     position += 1
   }
   poll(mut l, mut f)
   position = 0
   for parameter in interface.parameters {
-    kind := kind_read(mut l, type_: parameter.type_)
+    at := machine.get(position) or position
     node := layout.parameters.get(position) or 0
+    if instance.views.contains(position) {
+      set_kind(b: mut f.builder, value: at, kind: Plain)
+      set_kind(b: mut f.builder, value: at + 1, kind: Plain)
+      start := kept(mut f, value: at)
+      length := kept(mut f, value: at + 1)
+      mut f.kinds.insert(key: node, value: Plain)
+      mut f.variables.insert(key: node, value: SlotVariable { slot: start })
+      mut f.views.insert(key: node, value: View { start, length })
+      position += 1
+      continue
+    }
+    kind := kind_read(mut l, type_: parameter.type_)
     mut f.kinds.insert(key: node, value: kind)
     if parameter.mode is Mutable {
-      slot := kept(mut f, value: position)
+      slot := kept(mut f, value: at)
       mut f.variables.insert(key: node, value: AddressVariable { slot })
       mut f.changeable.push(node)
     } else {
-      set_kind(b: mut f.builder, value: position, kind)
-      slot := kept(mut f, value: position)
+      set_kind(b: mut f.builder, value: at, kind)
+      slot := kept(mut f, value: at)
       mut f.variables.insert(key: node, value: SlotVariable { slot })
     }
     position += 1
@@ -13003,13 +13632,16 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   }
   position = 0
   for parameter in interface.parameters {
-    if checked && argument_refines(l, declared: parameter.type_) {
+    at := machine.get(position) or position
+    if checked
+      && !instance.views.contains(position)
+      && argument_refines(l, declared: parameter.type_) {
       given := if parameter.mode is Mutable {
-        loaded := word(b: mut f.builder, operation: Load { address: position, offset: 0 })
+        loaded := word(b: mut f.builder, operation: Load { address: at, offset: 0 })
         held := typed_read(mut l, mut f, value: loaded, type_: parameter.type_)
         kept(mut f, value: held)
       } else {
-        kept(mut f, value: position)
+        kept(mut f, value: at)
       }
       check_refinement(
         mut l,
@@ -13067,7 +13699,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     }
     position += 1
   }
-  unshare_parameters(mut l, mut f, layout, interface)
+  unshare_parameters(mut l, mut f, layout, interface, machine, views: instance.views)
   match lower_inline_array_function(mut l, mut f, home: instance.home, interface) {
     Some(result) => finish_frame(mut l, mut f, value: result),
     None => match interface.body {
@@ -14372,6 +15004,7 @@ fn lower_pending(mut _l: Lowering) {
       confused: Set {},
       needs_tag: Set {},
       made: Set {},
+      view_found: [],
     }
     spread_fold(context, items: wave, work: lower_apart, into: mut _l, combine: merge_lowered)
   }
@@ -14409,6 +15042,7 @@ fn lower_apart(context: Lowering, position: usize, instance: Instance) -> Instan
     released: l.released,
     confused: l.confused,
     needs_tag: l.needs_tag,
+    view_found: l.view_found,
   }
 }
 
@@ -14451,6 +15085,9 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
   }
   mut l.confused.insert_all(lowered.confused)
   mut l.needs_tag.insert_all(lowered.needs_tag)
+  for found in lowered.view_found {
+    mut l.view_takers.insert(key: found.key, value: found.taken)
+  }
 }
 
 /// The name of the generic function an instance is made of: its name without its type arguments, so that a message of its code is the same in every instance.
