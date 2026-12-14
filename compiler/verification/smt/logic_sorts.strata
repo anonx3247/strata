@@ -388,3 +388,141 @@ pub fn type_definition_of(index: Index, key: Id) -> Definition? {
 pub fn is_atom(index: Index, key: Id) -> Bool {
   entry_of(index, key) is Some(AtomEntry { .. })
 }
+
+/// Whether `==` on a type is the logic's equality of its sort: `Bool`, the integers and `String` by core's own `Eq`, a list when its items' is, and a record, sum or tuple with no `Eq` of its own when each field's is (the structural impl, SPEC.md 6.6). `seen` holds the types being read, taken as structural while their other fields are read; a type nested past `limit` is not.
+pub fn equality_is_structural(logic: Logic, type_: Expression, seen: []String, limit: usize) -> Bool
+  decreases limit {
+  if limit == 0 {
+    return false
+  }
+  plain := unrefined(type_)
+  (key, arguments) := match plain.form {
+    Global { key } => (key, []),
+    TypeApplication { .. } => match head_key(plain) {
+      Some(head) => (head, type_arguments(plain)),
+      None => return false,
+    },
+    TupleType { elements } => return elements.len() == 0
+      || shape_is_structural(logic, shape: plain, seen, limit: limit - 1),
+    RecordType { .. } => return shape_is_structural(logic, shape: plain, seen, limit: limit - 1),
+    SumType { .. } => return shape_is_structural(logic, shape: plain, seen, limit: limit - 1),
+    _ => return false,
+  }
+  if Some(key) == logic.keys.bool
+    || Some(key) == logic.keys.int
+    || Some(key) == logic.keys.string
+    || machine_integer(index: logic.index, type_: plain) is Some(_)
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Signed")
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Unsigned") {
+    return true
+  }
+  if Some(key) == logic.keys.list {
+    return match arguments.first() {
+      Some(element) => equality_is_structural(logic, type_: element, seen, limit: limit - 1),
+      None => false,
+    }
+  }
+  name := type_key(plain, table: logic.index.table)
+  if seen.contains(name) {
+    return true
+  }
+  if has_own_equality(logic, key) {
+    return false
+  }
+  match entry_of(index: logic.index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => {
+        mut bindings: Dict[usize, Expression] = Dict {}
+        mut place: usize = 0
+        for parameter in type_definition_parameters(definition) {
+          match arguments.get(place) {
+            Some(argument) => mut bindings.insert(key: parameter, value: argument),
+            None => (),
+          }
+          place += 1
+        }
+        body := substituted_members(bindings, type_: value)
+        match body.form {
+          RecordType { .. } => shape_is_structural(
+            logic,
+            shape: body,
+            seen: seen + [name],
+            limit: limit - 1,
+          ),
+          SumType { .. } => shape_is_structural(
+            logic,
+            shape: body,
+            seen: seen + [name],
+            limit: limit - 1,
+          ),
+          TupleType { .. } => shape_is_structural(
+            logic,
+            shape: body,
+            seen: seen + [name],
+            limit: limit - 1,
+          ),
+          _ => equality_is_structural(logic, type_: body, seen: seen + [name], limit: limit - 1),
+        }
+      },
+      _ => false,
+    },
+    Some(MemberEntry { owner, .. }) => {
+      sum := Expression { type_: None, form: Global { key: owner.id } }
+      whole := if arguments.len() == 0 {
+        sum
+      } else {
+        Expression { type_: None, form: TypeApplication { generic: sum, arguments } }
+      }
+      equality_is_structural(logic, type_: whole, seen, limit: limit - 1)
+    },
+    Some(AtomEntry { .. }) => true,
+    _ => false,
+  }
+}
+
+/// Whether `==` on a record, sum or tuple shape is the logic's equality: each field's is, as `equality_is_structural`.
+fn shape_is_structural(logic: Logic, shape: Expression, seen: []String, limit: usize) -> Bool
+  decreases limit {
+  if limit == 0 {
+    return false
+  }
+  match shape.form {
+    RecordType { fields, .. } => fields.all(
+      field -> equality_is_structural(logic, type_: field.type_, seen, limit: limit - 1),
+    ),
+    TupleType { elements } => elements.all(
+      element -> equality_is_structural(logic, type_: element, seen, limit: limit - 1),
+    ),
+    SumType { members } => members.all(member -> match member.form {
+      Atom { .. } => true,
+      Named { inner, .. } => equality_is_structural(logic, type_: inner, seen, limit: limit - 1),
+      _ => equality_is_structural(logic, type_: member, seen, limit: limit - 1),
+    }),
+    _ => false,
+  }
+}
+
+/// `substituted`, reaching the payload of each named member of a sum too.
+fn substituted_members(bindings: Dict[usize, Expression], type_: Expression) -> Expression {
+  match type_.form {
+    SumType { members } => Expression {
+      type_: type_.type_,
+      form: SumType {
+        members: [match member.form {
+          Named { id, inner } => Expression {
+            type_: member.type_,
+            form: Named { id, inner: substituted(bindings, type_: inner) },
+          },
+          _ => substituted(bindings, type_: member),
+        } for member in members],
+      },
+    },
+    _ => substituted(bindings, type_),
+  }
+}
+
+/// Whether a type named by `key` has an `Eq` impl of its own, which replaces the structural one.
+fn has_own_equality(logic: Logic, key: Id) -> Bool {
+  contract_ := logic.keys.eq_contract or { return false }
+  (logic.index.impls.get(contract_) or []).any(entry -> head_key(entry.target) == Some(key))
+}
