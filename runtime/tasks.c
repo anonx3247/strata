@@ -878,7 +878,6 @@ static void *carrier_thread(void *given) {
   record_given_back(c->timers, (size_t)c->timer_room * sizeof *c->timers);
   pthread_mutex_destroy(&c->lock);
   record_given_back(c, sizeof *c);
-  strata_thread_heaps_given_back(*(word *)main_heap.pages);
   return NULL;
 }
 
@@ -2242,6 +2241,8 @@ static void task_end(Task *me, int outcome) {
   record_given_back(me->arms, (size_t)me->arm_room * sizeof *me->arms);
   me->arm_room = me->arm_count = 0;
   me->arms = NULL;
+  // contract: a task on a thread of its own allocates nothing on it from here; its slots in the tables of heaps go back before its scope or awaiters see it ended
+  if (me->own_thread) strata_thread_heaps_given_back(*(word *)main_heap.pages);
   Scope *scope = me->scope;
   pthread_mutex_lock(&run.lock);
   me->outcome = outcome;

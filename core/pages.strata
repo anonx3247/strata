@@ -1380,38 +1380,60 @@ extern c fn pthread_self() -> s64
 /// The heap of a table of heaps, one for each thread, for the running thread: a slot it holds, else one it claims, whose heap a thread that ended left (`strata_thread_heaps_given_back`), else a heap made with `counting`. The tables are `site_heaps`', `arc_heap`'s and the records' (`strata_record_taken`). Only one thread allocates in each, with no lock, since nothing here polls; a block of it freed by another thread goes on its page's list of blocks freed by others.
 pub fn thread_heap(table, counting: s64) -> s64 {
   thread := pthread_self()
-  mut at := thread / 8 % SITE_THREADS
-  if at < 0 {
-    at = 0 - at
+  mut start := thread / 8 % SITE_THREADS
+  if start < 0 {
+    start = 0 - start
   }
-  mut tried: s64 = 0
-  while tried < SITE_THREADS {
-    owner := runtime_atomic_load(address: table, offset: at * 2)
-    if owner == thread {
-      return get(address: table, offset: at * 2 + 1)
+  loop {
+    claim := thread_slot_found(table, thread, start)
+    if claim < 0 {
+      return get(address: table, offset: (-1 - claim) * 2 + 1)
     }
-    if owner == 0
-      && runtime_atomic_compare_exchange(
-        address: table,
-        offset: at * 2,
-        expected: 0,
-        replacement: thread,
-      )
-        == 0 {
-      kept := get(address: table, offset: at * 2 + 1)
+    if claim >= SITE_THREADS {
+      _ := runtime_panic(word_of("more threads than a table of heaps holds"))
+    }
+    if runtime_atomic_compare_exchange(
+      address: table,
+      offset: claim * 2,
+      expected: 0,
+      replacement: thread,
+    )
+      == 0 {
+      kept := get(address: table, offset: claim * 2 + 1)
       if kept != 0 {
         return kept
       }
       heap := heap_start(near: running_heap(), outer: 0)
       put(address: heap, offset: HEAP_COUNTING, value: counting)
-      put(address: table, offset: at * 2 + 1, value: heap)
+      put(address: table, offset: claim * 2 + 1, value: heap)
       return heap
+    }
+  }
+  0
+}
+
+/// Where `thread` stands in `table`, probing from `start`: `-1 - at` when it holds the slot `at`; else the first slot free to claim, one given back taken before one never used (`SITE_THREADS` when none is). The probe stops at a slot never used: a thread's slot never lies past one, since it claimed the first free slot it met.
+fn thread_slot_found(table, thread, start: s64) -> s64 {
+  mut free_at := SITE_THREADS
+  mut at := start
+  mut tried: s64 = 0
+  while tried < SITE_THREADS {
+    owner := runtime_atomic_load(address: table, offset: at * 2)
+    if owner == thread {
+      return -1 - at
+    }
+    if owner == 0 {
+      if free_at == SITE_THREADS {
+        free_at = at
+      }
+      if get(address: table, offset: at * 2 + 1) == 0 {
+        return free_at
+      }
     }
     at = (at + 1) % SITE_THREADS
     tried += 1
   }
-  _ := runtime_panic(word_of("more threads than a table of heaps holds"))
-  0
+  free_at
 }
 
 /// Lets go of every slot the running thread holds in `table`: the slot keeps its heap, live blocks and all, for the next thread that claims it.
@@ -1465,7 +1487,7 @@ pub fn record_heap_slots_held() -> s64 {
   )
 }
 
-/// Called by a thread that ends, after its last allocation: its slots in the region's tables of heaps (the records', the `arc` heaps', each site's) go to the threads that come after, so no number of threads over a run fills a table.
+/// Called on a thread that ends (a task on a thread of its own, from `task_end`), after its last allocation: its slots in the region's tables of heaps (the records', the `arc` heaps', each site's) go to the threads that come after, so no number of threads over a run fills a table.
 pub fn strata_thread_heaps_given_back(region: s64) -> s64 {
   thread_slots_given_back(
     table: runtime_atomic_load(address: region, offset: REGION_RECORD_HEAPS),
