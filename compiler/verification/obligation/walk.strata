@@ -2293,11 +2293,16 @@ fn structural_equal_call(walk: Walk, target: Target, definition: Id) -> Bool {
   }
 }
 
+/// How deep `equality_is_structural` reads the types inside a type, two steps for each type it enters, before it takes `==` as a call: deep enough for the compiler's own tree types.
+fn structural_depth_limit() -> usize {
+  512
+}
+
 /// Whether the operands of a call written as `==` are of a type whose `==` is the logic's equality (`equality_is_structural`).
 fn compared_structurally(walk: Walk, arguments: []Argument) -> Bool {
   match arguments.first() {
     Some(first) => match first.value.type_ {
-      Some(type_) => equality_is_structural(logic: walk.logic, type_, seen: [], limit: 32),
+      Some(type_) => equality_is_structural(logic: walk.logic, type_, seen: [], limit: structural_depth_limit()),
       None => false,
     },
     None => false,

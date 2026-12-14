@@ -1,0 +1,53 @@
+//! `==` on a type nested twenty types deep is the logic's equality.
+
+type Level0 = { value: Int, inner: Level1 }
+
+type Level1 = { value: Int, inner: Level2 }
+
+type Level2 = { value: Int, inner: Level3 }
+
+type Level3 = { value: Int, inner: Level4 }
+
+type Level4 = { value: Int, inner: Level5 }
+
+type Level5 = { value: Int, inner: Level6 }
+
+type Level6 = { value: Int, inner: Level7 }
+
+type Level7 = { value: Int, inner: Level8 }
+
+type Level8 = { value: Int, inner: Level9 }
+
+type Level9 = { value: Int, inner: Level10 }
+
+type Level10 = { value: Int, inner: Level11 }
+
+type Level11 = { value: Int, inner: Level12 }
+
+type Level12 = { value: Int, inner: Level13 }
+
+type Level13 = { value: Int, inner: Level14 }
+
+type Level14 = { value: Int, inner: Level15 }
+
+type Level15 = { value: Int, inner: Level16 }
+
+type Level16 = { value: Int, inner: Level17 }
+
+type Level17 = { value: Int, inner: Level18 }
+
+type Level18 = { value: Int, inner: Level19 }
+
+type Level19 = { value: Int }
+
+/// A value is equal to itself.
+fn same(level: Level0) -> Bool where it {
+  level == level
+}
+
+/// Refuted: two values may differ.
+fn alike(first, second: Level0) -> Bool where it {
+  first == second
+}
+
+fn main() {}
