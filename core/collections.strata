@@ -396,8 +396,7 @@ fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
   room := runtime_load(address: table, offset: 0)
   mut at := hash % room
   mut tried: s64 = 0
-  while tried < room
-    && runtime_load(address: table, offset: at + HEADER_WORDS) != 0
+  while tried < room && runtime_load(address: table, offset: at + HEADER_WORDS) != 0
     decreases room - tried {
     at = (at + 1) % room
     tried += 1
@@ -435,8 +434,7 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
   mut tried: s64 = 0
   while tried < room && held != 0
     decreases room - tried {
-    if held <= count_of(keys)
-      && same_value(left: keys.item(value_of(held - 1)), right: key) {
+    if held <= count_of(keys) && same_value(left: keys.item(value_of(held - 1)), right: key) {
       return held - 1
     }
     at = (at + 1) % room

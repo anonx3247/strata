@@ -1879,11 +1879,7 @@ fn non_recursive(mut walk: Walk, key: String) -> Bool {
     Some(signature) => signature.body or { return true },
     None => return true,
   }
-  mut readable := !loops_or_calls(
-    node: ExpressionNode(body),
-    key,
-    table: walk.logic.index.table,
-  )
+  mut readable := !loops_or_calls(node: ExpressionNode(body), key, table: walk.logic.index.table)
   if readable {
     mut callees: []String = []
     called(node: ExpressionNode(body), found: mut callees, table: walk.logic.index.table)
