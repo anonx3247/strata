@@ -7,11 +7,7 @@ type Tree[T] =
 fn mirror[T](_tree: Tree[T]) -> Tree[T] {
   match _tree {
     Leaf => Leaf,
-    Node { left, value, right } => Node {
-      left: mirror(right),
-      value,
-      right: mirror(left),
-    },
+    Node { left, value, right } => Node { left: mirror(right), value, right: mirror(left) },
   }
 }
 
@@ -373,3 +369,13 @@ law all_small_wrong(count: Int)
     unfold all_small
     simplify
   }
+
+/// A number below 10.
+type Small = Int where it < 10
+
+/// A record with a field of a refined type.
+type Holder = { small: Small, other: Int }
+
+/// False: `x + 1` is 10 when `x` is 9, so the `Holder` built here breaks its field's refinement, and a read of the field may not take it as a fact.
+law built_small_field(x: Int)
+  holds Holder { small: x + 1, other: 0 }.small < 10

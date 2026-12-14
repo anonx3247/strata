@@ -44,7 +44,7 @@ pub fn conflicts_of(_tokens: []Token, source: String) -> []ConflictPlace {
                   line: line_column(text: source, position: opened).line,
                   ours: source.slice(
                     from: after_line(text: source, position: opened),
-                    to: ours_end or opened,
+                    to:   ours_end or opened,
                   ),
                   theirs: source.slice(from: theirs_from, to: token.position),
                 },

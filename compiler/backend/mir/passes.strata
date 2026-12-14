@@ -87,7 +87,7 @@ law pass_keeps_results(
 )
   requires pass_names().contains(pass)
   holds agree(
-    first: run(program: program_after(translated, pass), world, counts: Ignored, steps),
+    first:  run(program: program_after(translated, pass), world, counts: Ignored, steps),
     second: run(program: translated, world, counts: Ignored, steps),
   )
   by ?proof_of_pass_keeps_results

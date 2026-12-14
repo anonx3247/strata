@@ -467,12 +467,12 @@ pub fn command(
     None => (),
   }
   viewed := run_view(
-    program: loaded.packages,
+    program:  loaded.packages,
     selector: options.extras.get(0),
-    level: level_of(options),
-    kinds: kinds_of(options),
+    level:    level_of(options),
+    kinds:    kinds_of(options),
     settings: settings_of(options),
-    json: options.flags.contains("--json"),
+    json:     options.flags.contains("--json"),
     paint,
     cap console,
   )
@@ -495,7 +495,7 @@ fn module_text(options: Options, cap disk: Files) -> String? {
   name := package_name(toml)?
   file := module_file(
     folder: options.folder,
-    path: numbered_path(package: name, path: selector.split(".")),
+    path:   numbered_path(package: name, path: selector.split(".")),
     cap disk,
   )
   if !disk.exists(file) {
@@ -525,7 +525,7 @@ fn written_definition(options: Options, cap disk: Files) -> String? {
   name := parts.last()?
   file := module_file(
     folder: options.folder,
-    path: numbered_path(package, path: parts.take(parts.len() - 1)),
+    path:   numbered_path(package, path: parts.take(parts.len() - 1)),
     cap disk,
   )
   if !disk.exists(file) {

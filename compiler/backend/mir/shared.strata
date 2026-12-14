@@ -109,8 +109,8 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
     names := [references(routine, routines) for routine in chosen]
     columns := varying_columns(names, first)
     if !worth_sharing(
-      size: instruction_count(routine: chosen[first]),
-      count: chosen.len(),
+      size:       instruction_count(routine: chosen[first]),
+      count:      chosen.len(),
       parameters: columns.parameters,
     ) {
       continue
@@ -125,10 +125,10 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
     mut index: usize = 0
     for member in class {
       mut replaced.insert(
-        key: member,
+        key:   member,
         value: instance_of(
-          routine: chosen[index],
-          body: body.name,
+          routine:   chosen[index],
+          body:      body.name,
           addresses: addresses_of(names: names[index], columns),
         ),
       )
@@ -216,7 +216,7 @@ fn addresses_of(names: []String, columns: Columns) -> []String {
 
 /// Whether `count` routines of `size` instructions each are fewer instructions as one body and `count` instances that pass `parameters` addresses.
 fn worth_sharing(size, count, parameters: usize) -> Bool {
-  size + count * (parameters + 2) < size * count
+  Int(size) + Int(count) * (Int(parameters) + 2) < Int(size) * Int(count)
 }
 
 /// How many instructions a routine has.
@@ -230,19 +230,19 @@ fn instruction_count(routine: Routine) -> usize {
 
 /// A routine's code with no name of its own, each name a body may take as a parameter (`references`) written `@`, and kinds without their release names, with its blocks left uncounted, the parameters it keeps and the types of its slots, each in order: two routines of one shape are alike but for those names.
 type Shape = {
-  parameters: []ValueType,
-  result: ValueType,
-  values: usize,
-  slots: usize,
-  blocks: []BasicBlock,
+  parameters:  []ValueType,
+  result:      ValueType,
+  values:      usize,
+  slots:       usize,
+  blocks:      []BasicBlock,
   value_kinds: []Kind,
-  slot_kinds: []Kind,
-  slot_types: []ValueType,
+  slot_kinds:  []Kind,
+  slot_types:  []ValueType,
   result_kind: Kind,
-  by_hand: Bool,
-  lends: Bool,
-  kept: []usize,
-  uncounted: []usize,
+  by_hand:     Bool,
+  lends:       Bool,
+  kept:        []usize,
+  uncounted:   []usize,
 }
 
 /// The shape of a routine (`Shape`).
@@ -549,7 +549,7 @@ law sharing_keeps_results(
   steps: Int where it >= 0,
 )
   holds agree(
-    first: run(program: bodies_shared(program, hot), world, counts: Ignored, steps),
+    first:  run(program: bodies_shared(program, hot), world, counts: Ignored, steps),
     second: run(program, world, counts: Ignored, steps),
   )
   by ?proof_of_sharing_keeps_results

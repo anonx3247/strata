@@ -98,10 +98,10 @@ fn called_at(address: Ptr, first, second: Int) -> Int {
 
 /// What the JIT is given: the plans of the program's LLVM modules, the objects it is linked with (a precompiled library, then the runtime's object compiled with emulated thread-locals), the archive that defines `___emutls_get_address`, and the C libraries the program links, as `[native]` writes them (`z`, a folder `/usr/lib/` to look in, or a library's path).
 pub type JitInput = {
-  pub parts: []ModulePlan,
-  pub objects: []String,
+  pub parts:           []ModulePlan,
+  pub objects:         []String,
   pub support_archive: String,
-  pub libraries: []String,
+  pub libraries:       []String,
 }
 
 /// LLVM's AArch64 target, as the JIT needs it: with its assembly parser, for inline assembly.
@@ -128,8 +128,8 @@ fn made_jit(support_archive: String, generation: CodeGeneration) -> Ptr ! String
   found := taken_error(
     process_generator(
       mut generator,
-      prefix: global_prefix(jit),
-      filter: null_pointer(),
+      prefix:         global_prefix(jit),
+      filter:         null_pointer(),
       filter_context: null_pointer(),
     ),
   )
@@ -179,8 +179,8 @@ fn with_libraries(jit: Ptr, libraries: []String) -> String {
         library_generator(
           mut generator,
           path,
-          prefix: global_prefix(jit),
-          filter: null_pointer(),
+          prefix:         global_prefix(jit),
+          filter:         null_pointer(),
           filter_context: null_pointer(),
         ),
       )
@@ -234,7 +234,7 @@ pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
   prepare_jit()
   jit := made_jit(
     support_archive: input.support_archive,
-    generation: CodeGeneration { level: 0, fast_selection: true },
+    generation:      CodeGeneration { level: 0, fast_selection: true },
   )!
   linked := with_libraries(jit, libraries: input.libraries)
   if linked != "" {

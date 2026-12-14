@@ -264,7 +264,7 @@ fn constant_condition(block: BasicBlock, condition: ValueIndex) -> Bool? {
         match (constants.get(left), constants.get(right)) {
           (Some(first), Some(second)) => return compared_constants(
             comparison,
-            left: first,
+            left:  first,
             right: second,
           ),
           _ => return None,
@@ -419,7 +419,7 @@ law simplifying_keeps_results(
   steps: Int where it >= 0,
 )
   holds agree(
-    first: run(program: simplified_control(program), world, counts, steps),
+    first:  run(program: simplified_control(program), world, counts, steps),
     second: run(program, world, counts, steps),
   )
   by ?proof_of_simplifying_keeps_results

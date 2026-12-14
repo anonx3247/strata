@@ -10,18 +10,18 @@ use stored.evaluate.{made_type, unevaluated_text}
 pub type World = {
   pub modules: []ModulePath,
   /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
-  pub table: Modules,
-  pub module_names: Dict[ModulePath, Dict[String, Entry]],
-  pub types: Dict[Id, TypeInfo],
-  pub members: Dict[Id, MemberInfo],
-  pub functions: Dict[Id, FunctionInfo],
-  pub contracts: Dict[Id, ContractInfo],
-  pub constants: Dict[Id, ConstantInfo],
-  pub impls: []ImplInfo,
-  pub names: Dict[Id, String],
-  pub own_methods: Dict[String, []OwnMethod],
+  pub table:            Modules,
+  pub module_names:     Dict[ModulePath, Dict[String, Entry]],
+  pub types:            Dict[Id, TypeInfo],
+  pub members:          Dict[Id, MemberInfo],
+  pub functions:        Dict[Id, FunctionInfo],
+  pub contracts:        Dict[Id, ContractInfo],
+  pub constants:        Dict[Id, ConstantInfo],
+  pub impls:            []ImplInfo,
+  pub names:            Dict[Id, String],
+  pub own_methods:      Dict[String, []OwnMethod],
   pub contract_methods: Dict[String, []ContractMethodName],
-  pub impls_of: Dict[Id, []usize],
+  pub impls_of:         Dict[Id, []usize],
   /// For each named type looked into: whether its values hold a function, its type arguments left out (`holds_function_within`).
   pub function_holders: Dict[Id, Bool],
   /// For each named type looked into: the named types its values hold, its type arguments left out (`held_keys_within`).
@@ -55,16 +55,16 @@ pub type EntryKind =
   | LawEntry
 
 pub type TypeInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub generics: usize,
+  pub key:       Id,
+  pub name:      String,
+  pub public:    Bool,
+  pub generics:  usize,
   pub variances: []tree.Variance,
-  pub bounds: [][]Bound,
+  pub bounds:    [][]Bound,
   /// Each parameter's type: core's `Type` for a type parameter, the value's type for a value parameter.
   pub parameter_types: []Type,
-  pub distinct_: Bool,
-  pub shape: TypeShape,
+  pub distinct_:       Bool,
+  pub shape:           TypeShape,
 }
 
 /// What a type parameter's type must be: one that implements a contract with
@@ -113,10 +113,10 @@ pub type RecordField = { pub id: Id, pub name: String, pub type_: Type }
 /// A function type's parameter: `id` is the id derived from `name`
 /// (`structural_id`).
 pub type FunctionParameter = {
-  pub id: Id,
-  pub name: String,
+  pub id:    Id,
+  pub name:  String,
   pub type_: Type,
-  pub mode: ParameterMode,
+  pub mode:  ParameterMode,
 }
 
 pub type TypeShape =
@@ -132,21 +132,21 @@ pub type TypeShape =
   | FunctionShape { pub value: Expression }
 
 pub type FieldInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub type_: Type,
+  pub key:         Id,
+  pub name:        String,
+  pub public:      Bool,
+  pub type_:       Type,
   pub has_default: Bool,
 }
 
 /// A type or an atom declared in a sum. Its type arguments are its sum's.
 pub type MemberInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub sum: Id,
+  pub key:      Id,
+  pub name:     String,
+  pub public:   Bool,
+  pub sum:      Id,
   pub generics: usize,
-  pub payload: Payload,
+  pub payload:  Payload,
 }
 
 pub type Payload =
@@ -156,23 +156,23 @@ pub type Payload =
   | WrapperPayload { pub inner: Type }
 
 pub type FunctionInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub generics: usize,
-  pub bounds: [][]Bound, // the bounds of each type parameter
+  pub key:        Id,
+  pub name:       String,
+  pub public:     Bool,
+  pub generics:   usize,
+  pub bounds:     [][]Bound, // the bounds of each type parameter
   pub parameters: []ParameterInfo,
-  pub result: Type,
-  pub has_self: Bool,
-  pub has_body: Bool,
-  pub home: FunctionHome,
+  pub result:     Type,
+  pub has_self:   Bool,
+  pub has_body:   Bool,
+  pub home:       FunctionHome,
 }
 
 pub type ParameterInfo = {
-  pub key: Id,
-  pub name: String,
-  pub type_: Type,
-  pub mode: ParameterMode,
+  pub key:         Id,
+  pub name:        String,
+  pub type_:       Type,
+  pub mode:        ParameterMode,
   pub has_default: Bool,
 }
 
@@ -188,15 +188,15 @@ pub type Supercontract = { pub contract_: Id, pub arguments: []Type }
 /// A contract. Its first type parameter is `Self`; `defaults` has one entry for
 /// each type parameter.
 pub type ContractInfo = {
-  pub key: Id,
-  pub name: String,
-  pub public: Bool,
-  pub generics: usize,
-  pub defaults: []Type?,
+  pub key:            Id,
+  pub name:           String,
+  pub public:         Bool,
+  pub generics:       usize,
+  pub defaults:       []Type?,
   pub supercontracts: []Supercontract,
-  pub methods: []MethodName,
-  pub laws: []MethodName,
-  pub models: []ModelInfo, // the ghost state the contract declares
+  pub methods:        []MethodName,
+  pub laws:           []MethodName,
+  pub models:         []ModelInfo, // the ghost state the contract declares
 }
 
 pub type MethodName = { pub name: String, pub key: Id }
@@ -208,14 +208,14 @@ pub type ConstantInfo = { pub key: Id, pub name: String, pub public: Bool, pub t
 
 /// An impl. `arguments` are the contract's type arguments after `Self`.
 pub type ImplInfo = {
-  pub key: Id,
-  pub module: ModulePath,
-  pub generics: usize,
-  pub bounds: [][]Bound,
+  pub key:       Id,
+  pub module:    ModulePath,
+  pub generics:  usize,
+  pub bounds:    [][]Bound,
   pub contract_: Id?,
   pub arguments: []Type,
-  pub target: Type,
-  pub methods: []MethodName,
+  pub target:    Type,
+  pub methods:   []MethodName,
   /// A `derived impl`: it applies only to the types that derive its contract (SPEC.md 6.6).
   pub for_derives: Bool,
 }
@@ -550,7 +550,10 @@ fn settle_member_bounds(mut _world: World) {
       Some(info) => {
         mut _world.functions.insert(
           key,
-          value: FunctionInfo { ...info, bounds: member_bounds(world: _world, bounds: info.bounds) },
+          value: FunctionInfo {
+            ...info,
+            bounds: member_bounds(world: _world, bounds: info.bounds),
+          },
         )
       },
       None => (),

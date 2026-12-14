@@ -88,12 +88,12 @@ pub type NamedTerm =
   | Exactly(Term)
   /// A value of the inductive type `inductive` at `parameters` taken apart by its recursor: one arm per constructor, naming its fields and then its induction hypotheses. `motive` gives the result's type for a value.
   | MatchOn {
-    pub others: []MemberCase,
-    pub inductive: String,
+    pub others:     []MemberCase,
+    pub inductive:  String,
     pub parameters: []NamedTerm,
-    pub motive: NamedTerm,
-    pub subject: NamedTerm,
-    pub arms: []NamedArm,
+    pub motive:     NamedTerm,
+    pub subject:    NamedTerm,
+    pub arms:       []NamedArm,
   }
 
 /// One arm of a `MatchOn`.
@@ -104,10 +104,10 @@ pub type MemberCase = { pub inductive: String, pub motive: NamedTerm, pub arms: 
 
 /// The environment, with a name for each of its constants, types and constructors.
 pub type Library = {
-  pub environment: Environment,
-  pub table: Dict[String, Term],
-  pub constant_names: []String,
-  pub inductive_names: []String,
+  pub environment:       Environment,
+  pub table:             Dict[String, Term],
+  pub constant_names:    []String,
+  pub inductive_names:   []String,
   pub constructor_names: [][]String,
   /// For each function, by its library name: the lemmas of its range loops, which `simplify` takes as hypotheses when the goal reads the function.
   pub loop_lemmas: Dict[String, []String],
@@ -243,9 +243,9 @@ pub fn resolve(library: Library, scope_: []String, named: NamedTerm) -> Term ! P
       mut result := Recursor { inductive: id, level: 0 }
       mut remaining := infer(
         environment: library.environment,
-        context: [],
-        term: result,
-        fuel: DEFAULT_FUEL,
+        context:     [],
+        term:        result,
+        fuel:        DEFAULT_FUEL,
       ) except error { return refused(library, step: "resolve", goal: inductive, error) }
       for given in parameters {
         resolved := resolve(library, scope_, named: given)!
@@ -296,7 +296,7 @@ pub fn resolve(library: Library, scope_: []String, named: NamedTerm) -> Term ! P
       for member in 0..group.1 {
         count := constructor_count(
           environment: library.environment,
-          id: group.0 + member,
+          id:          group.0 + member,
         ) except error { return refused(library, step: "resolve", goal: inductive, error) }
         own_member := group.0 + member == id
         given_case := member_case(library, others, id: group.0 + member)
@@ -648,8 +648,8 @@ pub fn with_inductive(
     Ok(added) => Library { ...named, environment: added.0 },
     Err(error) => refused(
       library: named,
-      step: f"add the inductive type {name}",
-      goal: name,
+      step:    f"add the inductive type {name}",
+      goal:    name,
       error,
     ),
   }
@@ -717,13 +717,13 @@ pub fn with_inductive_group(
     member := members[position]
     mut table.insert(key: member.0, value: Inductive(first + position))
     mut table.insert(
-      key: f"{member.0}.recursor",
+      key:   f"{member.0}.recursor",
       value: Recursor { inductive: first + position, level: 0 },
     )
     mut own: []String = []
     for index in 0..member.1.len() {
       mut table.insert(
-        key: member.1[index].0,
+        key:   member.1[index].0,
         value: Constructor { inductive: first + position, index },
       )
       mut own.push(member.1[index].0)
@@ -749,13 +749,13 @@ pub fn with_inductive_group(
   }
   match add_inductives(
     environment: library.environment,
-    group: InductiveGroup { parameters: [], level: 0, types },
+    group:       InductiveGroup { parameters: [], level: 0, types },
   ) {
     Ok(added) => Library { ...named, environment: added.0 },
     Err(error) => refused(
       library: named,
-      step: "add the inductive types",
-      goal: [member.0 for member in members].first() or "",
+      step:    "add the inductive types",
+      goal:    [member.0 for member in members].first() or "",
       error,
     ),
   }

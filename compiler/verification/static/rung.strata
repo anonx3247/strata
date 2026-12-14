@@ -22,8 +22,8 @@ pub type Formula =
 /// A value for each variable: 0, `false` and no variant for the ones it leaves out.
 pub type World = {
   pub integers: Dict[String, Int],
-  pub flags: Dict[String, Bool],
-  pub makers: Dict[String, String],
+  pub flags:    Dict[String, Bool],
+  pub makers:   Dict[String, String],
 }
 
 /// What rung 1 answers: proven, refuted in a world it checked, or passed up.
@@ -52,15 +52,15 @@ type Placed =
 
 /// What the facts give: the variables (the first, with no name, stands for zero) and the place of each name, for each two the largest their difference may be, the forms known at most zero and known nonzero, the Booleans, the variants, and the choices still open.
 type Known = {
-  names: []String,
-  places: Dict[String, usize],
-  bound: []Limit,
-  has: []Bool,
-  forms: []Sum,
-  nonzero: []Sum,
-  flags: Dict[String, Bool],
-  makers: Dict[String, []String],
-  choices: [][]Branch,
+  names:         []String,
+  places:        Dict[String, usize],
+  bound:         []Limit,
+  has:           []Bool,
+  forms:         []Sum,
+  nonzero:       []Sum,
+  flags:         Dict[String, Bool],
+  makers:        Dict[String, []String],
+  choices:       [][]Branch,
   contradiction: Bool,
 }
 
@@ -650,16 +650,16 @@ fn with_form(known: Known, form: Sum, keep_closed: Bool) -> Known {
     if slot.coefficient > 0 {
       return bounded_by(
         known: known_,
-        high: slot.place,
-        low: 0,
+        high:  slot.place,
+        low:   0,
         limit: (0 - form.constant) / slot.coefficient,
         keep_closed,
       )
     }
     return bounded_by(
       known: known_,
-      high: 0,
-      low: slot.place,
+      high:  0,
+      low:   slot.place,
       limit: (0 - form.constant) / (0 - slot.coefficient),
       keep_closed,
     )
@@ -673,16 +673,16 @@ fn with_form(known: Known, form: Sum, keep_closed: Bool) -> Known {
     if first.coefficient > 0 {
       return bounded_by(
         known: known_,
-        high: first.place,
-        low: second.place,
+        high:  first.place,
+        low:   second.place,
         limit: (0 - form.constant) / first.coefficient,
         keep_closed,
       )
     }
     return bounded_by(
       known: known_,
-      high: second.place,
-      low: first.place,
+      high:  second.place,
+      low:   first.place,
       limit: (0 - form.constant) / second.coefficient,
       keep_closed,
     )
@@ -697,7 +697,7 @@ fn with_placed(known: Known, fact: Placed, keep_closed: Bool) -> Known {
     PlacedAtMostZero { sum } => with_form(known, form: sum, keep_closed),
     PlacedIsZero { sum } => with_form(
       known: with_form(known, form: sum, keep_closed),
-      form: sum_scaled(form: sum, times: -1),
+      form:  sum_scaled(form: sum, times: -1),
       keep_closed,
     ),
     PlacedNotZero { sum } => Known {
@@ -812,20 +812,20 @@ fn sharpened(_known: Known) -> Known {
         excluded := (0 - form.constant) / slot.coefficient
         if upper_bound(known: alone, place) == Some(excluded) {
           alone = bounded_by(
-            known: alone,
-            high: place,
-            low: 0,
-            limit: excluded - 1,
+            known:       alone,
+            high:        place,
+            low:         0,
+            limit:       excluded - 1,
             keep_closed: false,
           )
           known = bounded_by(known, high: place, low: 0, limit: excluded - 1, keep_closed: true)
         }
         if lower_bound(known: alone, place) == Some(excluded) {
           alone = bounded_by(
-            known: alone,
-            high: 0,
-            low: place,
-            limit: 0 - excluded - 1,
+            known:       alone,
+            high:        0,
+            low:         place,
+            limit:       0 - excluded - 1,
             keep_closed: false,
           )
           known = bounded_by(known, high: 0, low: place, limit: 0 - excluded - 1, keep_closed: true)
@@ -985,10 +985,10 @@ fn proves_at_most_zero(known: Known, form: Sum) -> Bool {
   for fact in known.forms {
     if difference_bounded(
       known,
-      goal: form,
-      first: fact,
+      goal:   form,
+      first:  fact,
       second: nothing,
-      times: multiple_of(goal: form, fact),
+      times:  multiple_of(goal: form, fact),
     ) {
       return true
     }
@@ -1157,7 +1157,7 @@ pub fn static_answer(facts: []Formula, goal: Formula) -> StaticAnswer {
     || !fits_words(
       magnitudes: all_magnitudes(
         magnitudes: Magnitudes { coefficient: 0, constant: 0 },
-        formulas: facts + [goal],
+        formulas:   facts + [goal],
       ),
     ) {
     return PassedUp
@@ -1343,7 +1343,7 @@ law plus_adds(left, right: Linear, world: World)
         form: Linear { constant: 0, parts: merged(left: left.parts, right: right.parts) },
         world,
       ) by value_starts(
-      parts: merged(left: left.parts, right: right.parts),
+      parts:    merged(left: left.parts, right: right.parts),
       constant: left.constant + right.constant,
       world,
     )
@@ -1398,7 +1398,7 @@ law merged_adds(left, right: []Part, world: World)
           + value_in(form: Linear { constant: 0, parts: right }, world) by {
           value_step(constant: 0, head, rest, world)
           value_starts(
-            parts: rest,
+            parts:    rest,
             constant: 0 + head.coefficient * integer_in(world, name: head.variable),
             world,
           )
@@ -1443,7 +1443,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                 + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
                 value_step(constant: 0, head, rest, world)
                 value_starts(
-                  parts: rest,
+                  parts:    rest,
                   constant: 0 + head.coefficient * integer_in(world, name: head.variable),
                   world,
                 )
@@ -1473,7 +1473,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                 + value_in(form: Linear { constant: 0, parts: rest }, world) by {
                 value_step(
                   constant: 0,
-                  head: Part {
+                  head:     Part {
                     variable: head.variable,
                     coefficient: part.coefficient + head.coefficient,
                   },
@@ -1481,7 +1481,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                   world,
                 )
                 value_starts(
-                  parts: rest,
+                  parts:    rest,
                   constant: 0
                     + (part.coefficient + head.coefficient)
                       * integer_in(world, name: head.variable),
@@ -1499,7 +1499,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                 + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
                 value_step(constant: 0, head, rest, world)
                 value_starts(
-                  parts: rest,
+                  parts:    rest,
                   constant: 0 + head.coefficient * integer_in(world, name: head.variable),
                   world,
                 )
@@ -1522,7 +1522,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                 + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
                 value_step(constant: 0, head: part, rest: [head] + rest, world)
                 value_starts(
-                  parts: [head] + rest,
+                  parts:    [head] + rest,
                   constant: 0 + part.coefficient * integer_in(world, name: part.variable),
                   world,
                 )
@@ -1546,7 +1546,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                 ) by {
                 value_step(constant: 0, head, rest: inserted(part, parts: rest), world)
                 value_starts(
-                  parts: inserted(part, parts: rest),
+                  parts:    inserted(part, parts: rest),
                   constant: 0 + head.coefficient * integer_in(world, name: head.variable),
                   world,
                 )
@@ -1562,7 +1562,7 @@ law inserted_adds(parts: []Part, part: Part, world: World)
                 + value_in(form: Linear { constant: 0, parts: [head] + rest }, world) by {
                 value_step(constant: 0, head, rest, world)
                 value_starts(
-                  parts: rest,
+                  parts:    rest,
                   constant: 0 + head.coefficient * integer_in(world, name: head.variable),
                   world,
                 )
@@ -1598,7 +1598,7 @@ law scaled_scales(form: Linear, times: Int, world: World)
         == form.constant * times
           + times * value_in(form: Linear { constant: 0, parts: form.parts }, world) by {
           value_starts(
-            parts: [Part {
+            parts:    [Part {
               variable: part.variable,
               coefficient: part.coefficient * times,
             } for part in form.parts],
@@ -1648,7 +1648,7 @@ law value_starts(parts: []Part, constant: Int, world: World)
         == constant
           + head.coefficient * integer_in(world, name: head.variable)
           + value_in(form: Linear { constant: 0, parts: rest }, world) by value_starts(
-          parts: rest,
+          parts:    rest,
           constant: constant + head.coefficient * integer_in(world, name: head.variable),
           world,
         )
@@ -1661,7 +1661,7 @@ law value_starts(parts: []Part, constant: Int, world: World)
             world,
           ) by {
           value_starts(
-            parts: rest,
+            parts:    rest,
             constant: 0 + head.coefficient * integer_in(world, name: head.variable),
             world,
           )
@@ -1724,7 +1724,7 @@ law scaled_parts_scale(parts: []Part, times: Int, world: World)
             },
             world,
           ) by value_starts(
-          parts: [Part {
+          parts:    [Part {
             variable: part.variable,
             coefficient: part.coefficient * times,
           } for part in rest],
@@ -1745,7 +1745,7 @@ law scaled_parts_scale(parts: []Part, times: Int, world: World)
             world,
           ) by {
           simplify by value_starts(
-            parts: rest,
+            parts:    rest,
             constant: 0 + head.coefficient * integer_in(world, name: head.variable),
             world,
           )
@@ -1846,6 +1846,126 @@ law row_cells_at(names: []String, row, column, place: usize)
       simplify
     } else {
       row_cells_last(names, row, column, place)
+      simplify
+    }
+  }
+
+/// The cells of `nothing_known(names)`'s first `rows` rows, row by row.
+fn grid_cells(names: []String, rows: usize) -> []Bool
+  requires rows <= names.len()
+  decreases rows {
+  if rows <= 0 {
+    []
+  } else {
+    grid_cells(names, rows: rows - 1)
+      + row_cells(names, row: rows - 1, column: names.len())
+  }
+}
+
+law grid_cells_count(names: []String, rows: usize)
+  requires rows <= names.len() && names.len() <= 18446744073709551615
+  holds Int(grid_cells(names, rows).len()) == Int(rows) * Int(names.len())
+  by {
+    if rows <= 0 {
+      product_natural(left: Int(rows), right: Int(names.len()))
+      scaled_at_most(low: Int(rows), high: 0, times: Int(names.len()))
+      simplify
+      arithmetic
+    } else {
+      grid_cells_count(names, rows: rows - 1)
+      lemma below: rows - 1 < names.len() by arithmetic
+      row_cells_count(names, row: rows - 1, column: names.len())
+      simplify
+      arithmetic
+    }
+  }
+
+law product_natural(left, right: Int)
+  requires 0 <= left && 0 <= right
+  holds 0 <= left * right
+  by arithmetic
+
+law scaled_at_most(low, high, times: Int)
+  requires 0 <= times && low <= high
+  holds times * low <= times * high
+  by {
+    product_natural(left: times, right: high - low)
+    arithmetic
+  }
+
+/// An element of two lists joined, past the first list, is the second list's element at the rest of the place.
+law appended_at(first, second: []Bool, offset: usize)
+  requires offset < second.len()
+  holds (first + second)[Int(first.len()) + Int(offset)] == second[offset]
+  by {
+    match first {
+      [] => {
+        simplify
+        arithmetic
+      },
+      [_, ..rest] => {
+        appended_at(first: rest, second, offset)
+        lemma back: 1 + rest.len() + offset - 1
+          == rest.len() + offset by arithmetic
+        simplify
+      },
+    }
+  }
+
+/// The grid's cells keep those of the rows before its last.
+law grid_cells_keep(names: []String, rows, place: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && 0 < rows
+    && Int(place) < (Int(rows) - 1) * Int(names.len())
+  holds grid_cells(names, rows)[place]
+    == grid_cells(names, rows: rows - 1)[place]
+  by {
+    grid_cells_count(names, rows: rows - 1)
+    simplify
+  }
+
+/// The grid's cells in its last row are that row's cells.
+law grid_cells_last(names: []String, rows, row, column: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && 0 < rows
+    && rows - 1 == row
+    && column < names.len()
+  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
+    == cell(names, row, column)
+  by {
+    grid_cells_count(names, rows: rows - 1)
+    row_cells_count(names, row: rows - 1, column: names.len())
+    appended_at(
+      first: grid_cells(names, rows: rows - 1),
+      second: row_cells(names, row: rows - 1, column: names.len()),
+      offset: column,
+    )
+    row_cells_at(names, row: rows - 1, column: names.len(), place: column)
+    simplify
+  }
+
+/// Each of the grid's cells is the cell at its row and column.
+law grid_cells_at(names: []String, rows, row, column: usize)
+  requires rows <= names.len()
+    && names.len() <= 18446744073709551615
+    && row < rows
+    && column < names.len()
+  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
+    == cell(names, row, column)
+  by {
+    if row + 1 < rows {
+      scaled_at_most(
+        low: Int(row) + 1,
+        high: Int(rows) - 1,
+        times: Int(names.len()),
+      )
+      grid_cells_keep(names, rows, place: row * names.len() + column)
+      grid_cells_at(names, rows: rows - 1, row, column)
+      simplify
+    } else {
+      grid_cells_last(names, rows, row, column)
       simplify
     }
   }

@@ -145,7 +145,7 @@ pub fn conjunct_bounds(name: (Id) -> String, predicate: Expression) -> Bounds {
   open := Bounds { low: None, high: None, apart: [] }
   match predicate.form {
     And { left, right } => both(
-      first: conjunct_bounds(name, predicate: left),
+      first:  conjunct_bounds(name, predicate: left),
       second: conjunct_bounds(name, predicate: right),
     ),
     Not { value } => match compared(name, comparison: value) {

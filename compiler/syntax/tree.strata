@@ -18,13 +18,13 @@ use syntax.codec.{
 /// comment.
 pub derive TreeEncode, TreeDecode for
 type Module = {
-  pub doc: []String,
-  pub imports: []Import,
+  pub doc:         []String,
+  pub imports:     []Import,
   pub definitions: []Definition,
-  pub names: Dict[Id, String],
+  pub names:       Dict[Id, String],
   pub local_names: Dict[NodeKey, String],
-  pub docs: Dict[NodeKey, []String],
-  pub comments: Dict[NodeKey, []String],
+  pub docs:        Dict[NodeKey, []String],
+  pub comments:    Dict[NodeKey, []String],
 }
 
 pub derive TreeEncode, TreeDecode for
@@ -183,46 +183,46 @@ pub derive TreeEncode, TreeDecode for
 type DefinitionForm =
   | Function {
     pub type_parameters: []TypeParameter,
-    pub parameters: []Parameter,
-    pub result: Expression,
-    pub contracts: []Clause,
-    pub body: Expression?,
+    pub parameters:      []Parameter,
+    pub result:          Expression,
+    pub contracts:       []Clause,
+    pub body:            Expression?,
     /// Marked `noalloc` (SPEC.md 10.10): checked to make no block.
     pub noalloc_: Bool = false,
   }
   | Extern {
-    pub language: ForeignLanguage,
-    pub blocking_: Bool,
-    pub pure_: Bool,
+    pub language:   ForeignLanguage,
+    pub blocking_:  Bool,
+    pub pure_:      Bool,
     pub parameters: []Parameter,
-    pub result: Expression,
-    pub contracts: []Clause,
+    pub result:     Expression,
+    pub contracts:  []Clause,
     /// The C symbol when it isn't the extern's name: `zlibVersion` for `zlib_version` (SPEC.md 11.2).
     pub symbol: String? = None,
   }
   | TypeDefinition {
-    pub distinct_: Bool,
+    pub distinct_:       Bool,
     pub type_parameters: []TypeParameter,
-    pub value: Expression,
+    pub value:           Expression,
   }
   | Contract {
     pub type_parameters: []TypeParameter,
-    pub supercontracts: []Expression,
-    pub models: []ModelDeclaration,
-    pub contracts: []Clause,
-    pub laws: []Definition,
-    pub methods: []Definition,
+    pub supercontracts:  []Expression,
+    pub models:          []ModelDeclaration,
+    pub contracts:       []Clause,
+    pub laws:            []Definition,
+    pub methods:         []Definition,
   }
   | Impl {
     pub type_parameters: []TypeParameter,
-    pub contract_: Expression?,
-    pub target: Expression,
-    pub models: []ModelValue,
-    pub laws: []LawProof,
-    pub derived_: Id?,
+    pub contract_:       Expression?,
+    pub target:          Expression,
+    pub models:          []ModelValue,
+    pub laws:            []LawProof,
+    pub derived_:        Id?,
     /// `derived impl`: it applies only to the types that derive its contract (`derive C for`), not to every type meeting its bounds (SPEC.md 6.6).
     pub for_derives: Bool,
-    pub methods: []Definition,
+    pub methods:     []Definition,
   }
   // `integration_`: an `integration test`, whose capability parameters are the real ones
   | Test { pub integration_: Bool, pub parameters: []Parameter, pub body: Expression }
@@ -230,18 +230,18 @@ type DefinitionForm =
   | Constant { pub type_: Expression, pub value: Expression }
   | Law {
     pub type_parameters: []TypeParameter,
-    pub parameters: []Parameter,
-    pub requires_: Expression?,
-    pub holds_: Expression,
-    pub proof: Expression?,
+    pub parameters:      []Parameter,
+    pub requires_:       Expression?,
+    pub holds_:          Expression,
+    pub proof:           Expression?,
   }
 
 pub derive TreeEncode, TreeDecode for
 type TypeParameter = {
-  pub type_: Expression,
-  pub bounds: []Expression,
+  pub type_:    Expression,
+  pub bounds:   []Expression,
   pub variance: Variance,
-  pub default: Expression?,
+  pub default:  Expression?,
 }
 
 /// An expression with its type; only core's `Type` itself has none.
@@ -348,9 +348,9 @@ type ExpressionForm =
   | Scope { pub body: Expression }
   | Spawn {
     pub supervised_: Bool,
-    pub stack: Expression?,
-    pub on: Expression?,
-    pub task: Expression,
+    pub stack:       Expression?,
+    pub on:          Expression?,
+    pub task:        Expression,
   }
   | Await { pub tasks: Expression }
   | Select { pub arms: []SelectArm }
@@ -408,9 +408,9 @@ type Argument = { pub parameter: Id, pub value: Expression }
 
 pub derive TreeEncode, TreeDecode for
 type Parameter = {
-  pub id: Id?,
-  pub type_: Expression,
-  pub mode: ParameterMode,
+  pub id:      Id?,
+  pub type_:   Expression,
+  pub mode:    ParameterMode,
   pub default: Expression?,
 }
 
@@ -428,18 +428,18 @@ type Statement =
   | Bind { pub pattern: Pattern, pub value: Expression }
   | Assign { pub place: Expression, pub value: Expression }
   | While {
-    pub condition: Expression,
+    pub condition:  Expression,
     pub invariants: []Expression,
     pub decreases_: []Expression,
-    pub body: Expression,
+    pub body:       Expression,
   }
   | For {
-    pub pattern: Pattern,
-    pub iterable: Expression,
+    pub pattern:    Pattern,
+    pub iterable:   Expression,
     pub invariants: []Expression,
     pub decreases_: []Expression,
-    pub unrolled: Bool,
-    pub body: Expression,
+    pub unrolled:   Bool,
+    pub body:       Expression,
   }
   | Assert { pub condition: Expression, pub proof: Expression? }
   | Debug { pub value: Expression }
@@ -506,9 +506,9 @@ type Procedure =
 
 pub derive TreeEncode, TreeDecode for
 type Arm = {
-  pub pattern: Pattern,
+  pub pattern:   Pattern,
   pub condition: Expression?,
-  pub body: Expression,
+  pub body:      Expression,
   /// `for x in list` after the body: the arm stands for one arm per item of a list known while compiling (SPEC.md 2.5).
   pub generator: ArmGenerator? = None,
 }
@@ -523,9 +523,9 @@ type SelectArm = { pub operation: Expression, pub binding: Pattern?, pub body: E
 pub derive TreeEncode, TreeDecode for
 type RaceArm = {
   pub supervised_: Bool,
-  pub task: Expression,
-  pub binding: Pattern?,
-  pub body: Expression,
+  pub task:        Expression,
+  pub binding:     Pattern?,
+  pub body:        Expression,
 }
 
 pub derive TreeEncode, TreeDecode for

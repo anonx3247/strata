@@ -136,17 +136,17 @@ use parallel.spread.{spread, shared_across}
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.
 type Work = {
-  path: ModulePath,
-  module_id: u32,
-  written: WrittenModule,
-  state: State,
-  definition_ids: []Id,
-  first_free_id: Int,
-  opened_names: Dict[Id, String],
+  path:            ModulePath,
+  module_id:       u32,
+  written:         WrittenModule,
+  state:           State,
+  definition_ids:  []Id,
+  first_free_id:   Int,
+  opened_names:    Dict[Id, String],
   opened_problems: []Problem,
-  imports: []Import,
-  type_: []Declared?,
-  module: Module,
+  imports:         []Import,
+  type_:           []Declared?,
+  module:          Module,
   /// Once finished: the modules it refers to by key (`referenced_modules`).
   referenced: []ModulePath,
   /// Once finished: its functions that only build a value (`builders_of`).
@@ -229,7 +229,7 @@ pub fn elaborate_package(
   mut opening := base
   for source in ordered {
     _ := open_module(
-      world: mut opening,
+      world:   mut opening,
       package: written.name,
       known,
       source,
@@ -240,7 +240,7 @@ pub fn elaborate_package(
   for source in ordered {
     mut works.push(
       open_module(
-        world: mut opening,
+        world:   mut opening,
         package: written.name,
         known,
         source,
@@ -272,7 +272,7 @@ pub fn elaborate_package(
     mut bare.push(Work { ...work, written: no_module() })
   }
   passed: Passed = shared_across(
-    shared: writtens,
+    shared:  writtens,
     context: Passes {
       works: bare,
       opening,
@@ -282,7 +282,7 @@ pub fn elaborate_package(
       dependencies,
       package_name: written.name,
     },
-    body: passes,
+    body:    passes,
   )
   for found in passed.problems {
     mut problems.push(found)
@@ -304,7 +304,7 @@ pub fn elaborate_package(
     world: varied_world,
     dependencies,
     package_name: written.name,
-    works: finished,
+    works:        finished,
   ) {
     mut problems.push(found)
   }
@@ -312,7 +312,7 @@ pub fn elaborate_package(
     world: varied_world,
     dependencies,
     package_name: written.name,
-    works: finished,
+    works:        finished,
   ) {
     mut problems.push(found)
   }
@@ -419,11 +419,11 @@ fn lock_waits(
 
 /// What the passes over a package's modules start from (`passes`).
 type Passes = {
-  works: []Work,
-  opening: World,
-  base: World,
-  core: CoreKeys,
-  is_core: Bool,
+  works:        []Work,
+  opening:      World,
+  base:         World,
+  core:         CoreKeys,
+  is_core:      Bool,
   dependencies: []Package,
   package_name: String,
 }
@@ -432,12 +432,12 @@ type Passes = {
 /// against, core's keys, the problems found reading the works at each pass,
 /// and those found on the way.
 type Passed = {
-  finished: []Work,
-  world: World,
-  core: CoreKeys,
-  unread: []Problem,
+  finished:      []Work,
+  world:         World,
+  core:          CoreKeys,
+  unread:        []Problem,
   unread_second: []Problem,
-  problems: []Problem,
+  problems:      []Problem,
 }
 
 /// The passes over a package's modules, each spread over them: interfaces
@@ -522,8 +522,8 @@ fn declare_all(
 fn finish_all(works: []Work, writtens: []WrittenModule, seen: World, core: CoreKeys) -> []Work {
   spread(
     context: Against { writtens, seen, core, expressions: true },
-    items: works,
-    work: finished_apart,
+    items:   works,
+    work:    finished_apart,
   )
 }
 
@@ -536,9 +536,9 @@ type Against = { writtens: []WrittenModule, seen: World, core: CoreKeys, express
 fn declared_apart(against: Against, at: usize, work: Work) -> Work {
   carried(
     declare_module(
-      work: Work { ...work, written: written_at(against, at) },
-      seen: against.seen,
-      core: against.core,
+      work:        Work { ...work, written: written_at(against, at) },
+      seen:        against.seen,
+      core:        against.core,
       expressions: against.expressions,
     ),
   )
@@ -657,7 +657,7 @@ fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
       for definition in module.module.definitions {
         below := numbered_path(
           package: module.path.package,
-          path: module.path.path + [definition.name],
+          path:    module.path.path + [definition.name],
         )
         if module_or_prefix(known, path: below) {
           mut problems.push(
@@ -856,7 +856,7 @@ fn visit(
                 known,
                 package,
                 module: candidate,
-                path: path + [module.path],
+                path:   path + [module.path],
                 mut done,
                 mut ordered,
                 mut problems,
@@ -1038,7 +1038,7 @@ fn open_module(
         )
       } else {
         mut own.insert(
-          key: definition.name,
+          key:   definition.name,
           value: Entry { key: id, public: definition.public, kind },
         )
         mut names.insert(key: id, value: definition.name)
@@ -1203,12 +1203,12 @@ fn open_module(
                   )
                 }
                 mut own.insert(
-                  key: name,
+                  key:   name,
                   value: Entry { key: id, public: definition.public, kind: MemberEntry },
                 )
                 mut names.insert(key: id, value: name)
                 mut member_owner.insert(
-                  key: id,
+                  key:   id,
                   value: definition_ids.get(ordinal) or Id { module_id, id: 1 },
                 )
               },
@@ -1240,7 +1240,7 @@ fn open_module(
   }
   mut state := new_state(
     world_: empty_world(),
-    core: find_builtin_keys(empty_world()),
+    core:   find_builtin_keys(empty_world()),
     module_scope,
     module_id,
   )
@@ -1328,7 +1328,7 @@ fn declare_module(work: Work, seen: World, core: CoreKeys, expressions: Bool) ->
     found := interface(
       mut state,
       written: definition,
-      id: work.definition_ids.get(ordinal) or Id { module_id: work.module_id, id: 1 },
+      id:      work.definition_ids.get(ordinal) or Id { module_id: work.module_id, id: 1 },
     )
     match found {
       Some(known) => mut definitions.push(known.definition),
@@ -1934,7 +1934,7 @@ fn package_problems(
           Some(info) => if info.public {
             for hidden in private_types(
               world,
-              path: implementation.module,
+              path:  implementation.module,
               shown: signature_types(info),
             ) {
               mut problems.push(
@@ -2199,7 +2199,7 @@ fn heads_meet(
     mut solver,
     world,
     core,
-    left: substitute(declared: left.target, arguments: left_arguments),
+    left:  substitute(declared: left.target, arguments: left_arguments),
     right: substitute(declared: right.target, arguments: right_arguments),
   ) {
     return false
@@ -2211,7 +2211,7 @@ fn heads_meet(
       mut solver,
       world,
       core,
-      left: substitute(declared: argument, arguments: left_arguments),
+      left:  substitute(declared: argument, arguments: left_arguments),
       right: substitute(declared: other, arguments: right_arguments),
     ) {
       return false
@@ -2234,7 +2234,7 @@ fn conditions_meet(
       solver,
       world,
       core,
-      bounds: right.bounds,
+      bounds:    right.bounds,
       arguments: right_arguments,
     ) {
     return false
@@ -2265,13 +2265,13 @@ fn conditions_meet(
         world,
         core,
         conditions: left_conditions,
-        bindings: chosen_bindings(solver, arguments: left_arguments, free, chosen),
+        bindings:   chosen_bindings(solver, arguments: left_arguments, free, chosen),
       )
         && all_hold(
           world,
           core,
           conditions: right_conditions,
-          bindings: chosen_bindings(solver, arguments: right_arguments, free, chosen),
+          bindings:   chosen_bindings(solver, arguments: right_arguments, free, chosen),
         ) {
         return true
       }
@@ -2373,7 +2373,7 @@ fn targets_unify(world: World, core: CoreKeys, left, right: ImplInfo) -> Bool {
         mut solver,
         world,
         core,
-        left: substitute(declared: left.target, arguments: left_arguments),
+        left:  substitute(declared: left.target, arguments: left_arguments),
         right: substitute(declared: right.target, arguments: right_arguments),
       )
       types.undo(mut solver, to: at)

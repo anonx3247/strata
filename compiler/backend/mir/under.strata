@@ -389,12 +389,12 @@ fn blocks_under(routine: Routine, initial: Region, marked: Marked) -> Dict[usize
 
 /// What a begin marker names after its allocation routine, by that routine: for an allocator with a heap of its own, whose allocation is its `allocate` method, the routine giving the address of the running allocator's word (its `mut self`), and the two a copy of a block held twice is made with around the allocation: the block's words, and the filling; for one without, the copier of a block held twice.
 type Marked = {
-  slots: Dict[String, String],
-  sizes: Dict[String, String],
-  fillers: Dict[String, String],
-  freers: Dict[String, String],
-  last_freers: Dict[String, String],
-  droppers: Dict[String, String],
+  slots:            Dict[String, String],
+  sizes:            Dict[String, String],
+  fillers:          Dict[String, String],
+  freers:           Dict[String, String],
+  last_freers:      Dict[String, String],
+  droppers:         Dict[String, String],
   closure_droppers: Dict[String, String],
 }
 
@@ -570,8 +570,8 @@ fn routine_marked(
         && slot is Some(_) {
         mut instructions.push(
           call(
-            defines: instruction.defines,
-            function: allocate,
+            defines:   instruction.defines,
+            function:  allocate,
             arguments: [slot or ValueIndex(0)] + arguments,
           ),
         )
@@ -590,8 +590,8 @@ fn routine_marked(
         )
         mut instructions.push(
           call(
-            defines: instruction.defines,
-            function: marked.fillers.get(allocate) or "",
+            defines:   instruction.defines,
+            function:  marked.fillers.get(allocate) or "",
             arguments: [copied, made, size],
           ),
         )

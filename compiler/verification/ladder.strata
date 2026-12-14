@@ -51,10 +51,10 @@ use verification.static.terms.formula_of
 
 /// How `verify` is asked to prove: the solver's path, a query's budget, the prover's version, the one rung allowed to decide when `--rung` names one, and whether the cache's proofs are replayed, each by its own rung alone (`check-certificate`, SPEC.md 8.8).
 pub type Settings = {
-  pub solver: String,
-  pub budget: u64,
-  pub prover: String,
-  pub only: Rung?,
+  pub solver:    String,
+  pub budget:    u64,
+  pub prover:    String,
+  pub only:      Rung?,
   pub replaying: Bool,
 }
 
@@ -243,13 +243,13 @@ pub fn kept_for(
 ) -> (Verdict?, Lookup) {
   found := look_up(
     cache,
-    prover: settings.prover,
+    prover:     settings.prover,
     definition: obligation.definition,
-    code_hash: obligation.code_hash,
-    stamp: obligation.stamp,
-    node: obligation.node,
-    part: obligation.part,
-    origins: origin_stamps(obligation.facts),
+    code_hash:  obligation.code_hash,
+    stamp:      obligation.stamp,
+    node:       obligation.node,
+    part:       obligation.part,
+    origins:    origin_stamps(obligation.facts),
   )
   match found {
     Reuse { entry } => match kept_verdict(entry) {
@@ -322,10 +322,10 @@ pub fn decide(
           solver: settings.solver,
           terms,
           assertions: part,
-          budget: settings.budget,
+          budget:     settings.budget,
           cap process,
         ),
-        goal: goal_name(),
+        goal:   goal_name(),
         budget: settings.budget,
       )
       if replayed is (Proven { .. }) {
@@ -341,7 +341,7 @@ pub fn decide(
   }
   decided := verdict_of(
     answer: ask(solver: settings.solver, terms, assertions, budget: settings.budget, cap process),
-    goal: goal_name(),
+    goal:   goal_name(),
     budget: settings.budget,
   )
   keep(mut cache, obligation, verdict: decided)
@@ -362,8 +362,8 @@ fn replayed(
   entry := entry_for(
     cache,
     definition: obligation.definition,
-    node: obligation.node,
-    part: obligation.part,
+    node:       obligation.node,
+    part:       obligation.part,
   ) or { return not_asked }
   if entry.kind != CachedProven || entry.code_hash != obligation.code_hash {
     return not_asked
@@ -386,10 +386,10 @@ fn replayed(
       solver: settings.solver,
       terms,
       assertions: part,
-      budget: settings.budget,
+      budget:     settings.budget,
       cap process,
     ),
-    goal: goal_name(),
+    goal:   goal_name(),
     budget: settings.budget,
   )
   Outcome { verdict: decided, how: ByCore { sent: part.len() - 1, of: assertions.len() - 1 } }
@@ -425,8 +425,8 @@ law kept_verdicts_are_for_this_code(settings: Settings, cache: ProofCache, oblig
     Some(_) => match entry_for(
       cache,
       definition: obligation.definition,
-      node: obligation.node,
-      part: obligation.part,
+      node:       obligation.node,
+      part:       obligation.part,
     ) {
       Some(entry) => entry.code_hash == obligation.code_hash
         && entry.stamp == obligation.stamp

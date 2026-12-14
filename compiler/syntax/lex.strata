@@ -196,11 +196,11 @@ pub fn hex_digit_byte(_value: HexDigit) -> u8 {
 /// The tokens of `text`, ending with `End`, or the first error.
 pub fn lex(_text: String) -> []Token ! LexError {
   scan(
-    source: _text,
-    start: text_start(_text),
+    source:  _text,
+    start:   text_start(_text),
     opening: None,
-    laying: true,
-    stop: _text.byte_len(),
+    laying:  true,
+    stop:    _text.byte_len(),
   )!.tokens
 }
 
@@ -254,11 +254,11 @@ law lex_is_layout_of_scan(_text: String)
 /// The tokens of a text before layout drops newlines.
 pub fn scan_text(_source: String) -> Scan ! LexError {
   scan(
-    source: _source,
-    start: text_start(_source),
+    source:  _source,
+    start:   text_start(_source),
     opening: None,
-    laying: false,
-    stop: _source.byte_len(),
+    laying:  false,
+    stop:    _source.byte_len(),
   )
 }
 
@@ -366,10 +366,10 @@ fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize
         }
         inner := scan(
           source,
-          start: run.end + 1,
+          start:   run.end + 1,
           opening: run.end,
-          laying: false,
-          stop: source.byte_len(),
+          laying:  false,
+          stop:    source.byte_len(),
         )!
         if inner.end <= run.end {
           return LexError { position: run.end, message: "an unclosed interpolation" }
@@ -1170,10 +1170,10 @@ pub fn layout(_tokens: []Token) -> []Token {
 /// the newlines and comments not settled yet, whether the last token kept
 /// continues its line, and whether a `derive` came on the line at hand.
 type Layout = {
-  kept: []Token,
-  brackets: []PunctuationMark,
-  pending: []Pending,
-  continues: Bool,
+  kept:           []Token,
+  brackets:       []PunctuationMark,
+  pending:        []Pending,
+  continues:      Bool,
   derive_on_line: Bool,
 }
 
@@ -1288,9 +1288,9 @@ noalloc fn is_continuing_keyword(_word: KeywordName) -> Bool {
 /// comment; else empty), whether space comes before it, and for an
 /// f-string the tokens of each interpolation, spelled the same way.
 pub type SpelledToken = {
-  pub kind: TokenKind,
-  pub text: String,
-  pub space_before: Bool,
+  pub kind:           TokenKind,
+  pub text:           String,
+  pub space_before:   Bool,
   pub interpolations: [][]SpelledToken,
 }
 
@@ -1352,13 +1352,13 @@ pub law spans_slice_back_to_their_text(_text: String, index: usize)
       ==> tokens[index].position + tokens[index].length <= _text.byte_len()
         && match tokens[index].kind {
           Keyword(word) => token_is(
-            source: _text,
-            token: tokens[index],
+            source:   _text,
+            token:    tokens[index],
             expected: keyword_text(word),
           ),
           Punctuation(mark) => token_is(
-            source: _text,
-            token: tokens[index],
+            source:   _text,
+            token:    tokens[index],
             expected: punctuation_text(mark),
           ),
           Identifier => !is_keyword(token_text(source: _text, token: tokens[index])),

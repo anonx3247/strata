@@ -246,9 +246,9 @@ pub fn target_machine(generation: CodeGeneration) -> Ptr ! String {
   machine := create_target_machine(
     target,
     triple,
-    processor: "",
-    features: "",
-    level: generation.level,
+    processor:  "",
+    features:   "",
+    level:      generation.level,
     relocation: 2,
     code_model: 0,
   )
@@ -319,7 +319,7 @@ fn keep_frame_pointers(context, module: Ptr) {
       && string_attribute_at(function, index: -1, key, key_length: 13) == null_pointer() {
       add_attribute(
         function,
-        index: -1,
+        index:     -1,
         attribute: string_attribute(context, key, key_length: 13, value, value_length: 3),
       )
     }

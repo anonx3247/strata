@@ -34,15 +34,15 @@ fn run_tests_llvm(
     Err(_) => "",
   }
   tests := build_tests_llvm(
-    packages: loaded.packages,
-    filter: options.filter,
+    packages:     loaded.packages,
+    filter:       options.filter,
     integration_: options.flags.contains("--integration"),
     runtime_path: runtime,
     output,
     checks_mir: options.flags.contains("--check-mir")
       || (process.variable("STRATA_CHECK_MIR") or "") != "",
     task_stack: task_stack(settings),
-    libraries: linked_libraries(settings),
+    libraries:  linked_libraries(settings),
     cap disk,
     cap process,
   ) except messages { return report_problems(problems: messages, cap console) }
@@ -58,11 +58,11 @@ fn run_tests_llvm(
       skipped += 1
       say_test(
         options,
-        verdict: "skipped",
-        name: case.name,
+        verdict:     "skipped",
+        name:        case.name,
         description: case.description,
-        seed: None,
-        output: [],
+        seed:        None,
+        output:      [],
         cap console,
       )
       position += 1
@@ -78,8 +78,8 @@ fn run_tests_llvm(
         passed += 1
         say_test(
           options,
-          verdict: "ok",
-          name: case.name,
+          verdict:     "ok",
+          name:        case.name,
           description: case.description,
           seed,
           output: [],
@@ -89,8 +89,8 @@ fn run_tests_llvm(
         failures += 1
         say_test(
           options,
-          verdict: "failed",
-          name: case.name,
+          verdict:     "failed",
+          name:        case.name,
           description: case.description,
           seed,
           output: (finished.output + finished.errors).split("\n"),
@@ -101,8 +101,8 @@ fn run_tests_llvm(
         failures += 1
         say_test(
           options,
-          verdict: "failed",
-          name: case.name,
+          verdict:     "failed",
+          name:        case.name,
           description: case.description,
           seed,
           output: [problem.message],
@@ -137,9 +137,9 @@ fn drawn_seeds(given: String?, cap process: Process) -> Seeds ! String {
       None => "`--seed` takes a number, not `" + written + "`",
     },
     None => match process.run(
-      program: "od",
+      program:   "od",
       arguments: ["-An", "-N4", "-tu4", "/dev/urandom"],
-      input: "",
+      input:     "",
     ) {
       Ok(finished) => Drawn { first: number_in(finished.output) },
       Err(_) => Drawn { first: 0 },
@@ -176,9 +176,9 @@ fn run_test(
 ) -> Finished ! IoError {
   match seed {
     Some(number) => process.run(
-      program: "/usr/bin/env",
+      program:   "/usr/bin/env",
       arguments: ["STRATA_DETERMINISTIC_SCHEDULE=" + number.text(), program, position.text()],
-      input: "",
+      input:     "",
     ),
     None => process.run(program, arguments: [position.text()], input: ""),
   }

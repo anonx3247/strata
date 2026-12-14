@@ -108,9 +108,9 @@ fn main(
 fn picked_options(options: Options, cap disk: Files, cap process: Process) -> Options? {
   names := found_lines(
     options,
-    wanted: "",
+    wanted:   "",
     own_only: true,
-    paint: Paint { on: true },
+    paint:    Paint { on: true },
     cap disk,
     cap process,
   ) except { return options }

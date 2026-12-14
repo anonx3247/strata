@@ -31,12 +31,12 @@ pub type Fact = { pub origin: Origin, pub stamp: String, pub term: TermId }
 /// One thing to prove: the goal at a node of a definition, under the facts that hold there. `code_hash` and `stamp` are the definition's; `part` tells the obligations of one node apart, in the order they are stated.
 pub type Obligation = {
   pub definition: String,
-  pub code_hash: String,
-  pub stamp: String,
-  pub node: usize,
-  pub part: Int,
-  pub facts: []Fact,
-  pub goal: TermId,
+  pub code_hash:  String,
+  pub stamp:      String,
+  pub node:       usize,
+  pub part:       Int,
+  pub facts:      []Fact,
+  pub goal:       TermId,
 }
 
 /// A node's index as text, `none` for no node.

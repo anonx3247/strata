@@ -75,17 +75,17 @@ pub type Fix =
 
 /// One place a routine copies a value or holds it twice. `changed_by` names the routine a `CopiedOnWrite` change calls (`push`, `insert`, …); `slot` is the slot the value is held in.
 pub type Finding = {
-  pub routine: String,
-  pub block: usize,
-  pub slot: usize,
-  pub happening: Happening,
-  pub cause: Cause,
-  pub fix: Fix,
+  pub routine:    String,
+  pub block:      usize,
+  pub slot:       usize,
+  pub happening:  Happening,
+  pub cause:      Cause,
+  pub fix:        Fix,
   pub changed_by: String,
   /// How many calls of `changed_by` the routine makes before the change, in the order of its blocks.
   pub earlier_calls: usize,
-  pub loop_depth: usize,
-  pub cost: Int,
+  pub loop_depth:    usize,
+  pub cost:          Int,
 }
 
 /// What a value of a routine was read from, following slots written once.

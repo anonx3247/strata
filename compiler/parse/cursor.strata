@@ -49,18 +49,18 @@ use syntax.written.{ParseError, WrittenExpression}
 /// pipe step's `_` stands for. `mentions` collects the names read while
 /// `tracking`, and `renamed` is the name read as `it`.
 pub type Parser = {
-  pub source: String,
-  pub tokens: []Token,
-  pub at: usize,
-  pub comments: []PlacedComment,
-  pub claimed: usize,
-  pub orphans: []String,
-  pub head: Bool,
-  pub piped: WrittenExpression?,
+  pub source:     String,
+  pub tokens:     []Token,
+  pub at:         usize,
+  pub comments:   []PlacedComment,
+  pub claimed:    usize,
+  pub orphans:    []String,
+  pub head:       Bool,
+  pub piped:      WrittenExpression?,
   pub piped_used: Bool,
-  pub tracking: Bool,
-  pub mentions: []String,
-  pub renamed: String?,
+  pub tracking:   Bool,
+  pub mentions:   []String,
+  pub renamed:    String?,
 }
 
 /// A plain comment set aside: the index of the token it stands before, and

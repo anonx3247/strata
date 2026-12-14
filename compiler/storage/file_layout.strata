@@ -25,17 +25,17 @@ pub type EncodeError = { pub message: String }
 /// are held as plain numbers: the lab checks a list of refined numbers
 /// whole at every call.
 pub type IdTable = {
-  pub ids: []Id,
-  pub owners: []usize,
-  pub positions: Dict[Id, usize],
+  pub ids:        []Id,
+  pub owners:     []usize,
+  pub positions:  Dict[Id, usize],
   pub seen_types: Dict[Expression, Bool],
 }
 
 /// A definition's texts (section 4.5), each list sorted by node index.
 pub type DefinitionTexts = {
   pub local_names: []NodeName,
-  pub docs: []NodeLines,
-  pub comments: []NodeLines,
+  pub docs:        []NodeLines,
+  pub comments:    []NodeLines,
 }
 
 /// The name of a node that binds without an id.
