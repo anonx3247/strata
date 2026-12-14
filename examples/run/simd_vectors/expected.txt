@@ -5,3 +5,4 @@ less all true, equal any false, select 16
 raised 100 109 total 1045
 dot 32.0
 spread 6.0 8.0 2 14.0
+quotients 0.25 0.4 0.5 least 5

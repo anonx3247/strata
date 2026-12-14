@@ -217,6 +217,104 @@ fn lane_fault() -> Never {
   panic("a vector operation's result is out of range in a lane")
 }
 
+/// `vector` with the lanes `on` turns off replaced by those of `fill`.
+fn filled_off[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+  fill: Vector[S, lanes],
+) -> Vector[S, lanes] {
+  select_(mask: on, then: vector, otherwise: fill)
+}
+
+/// `vector` with the lanes `on` turns off read as 0.
+fn zero_off[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  zero: Vector[S, lanes] = splat(value_of(0))
+  filled_off(vector, on, fill: zero)
+}
+
+/// `left + right` whose obligation (SPEC.md 12.13) is checked on the lanes `on` turns on only: lowering calls it where it knows the operands come from chunks. The lanes off hold anything.
+fn add_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  if vector_add_fails(zero_off(vector: left, on), zero_off(vector: right, on)) {
+    lane_fault()
+  }
+  vector_add(left, right)
+}
+
+/// `left - right`, checked on the lanes on only.
+fn sub_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  if vector_sub_fails(zero_off(vector: left, on), zero_off(vector: right, on)) {
+    lane_fault()
+  }
+  vector_sub(left, right)
+}
+
+/// `left * right`, checked on the lanes on only.
+fn mul_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  if vector_mul_fails(zero_off(vector: left, on), zero_off(vector: right, on)) {
+    lane_fault()
+  }
+  vector_mul(left, right)
+}
+
+/// `left / right`, checked on the lanes on only: an off lane divides 0 by the first lane of `right`, on in every chunk, so no off lane divides by 0.
+fn div_on[S: MachineScalar, lanes: usize?](
+  left, right: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  first: Vector[S, lanes] = splat(vector_lane(right, 0))
+  divisor := filled_off(vector: right, on, fill: first)
+  if vector_div_fails(zero_off(vector: left, on), divisor) {
+    lane_fault()
+  }
+  vector_div(left, divisor)
+}
+
+/// `vector.sqrt()`, its lanes off read as 0 first.
+fn sqrt_on[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> Vector[S, lanes] {
+  zero_off(vector, on).sqrt()
+}
+
+/// `sum(vector)` over the lanes on.
+fn sum_on[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> S {
+  sum(zero_off(vector, on))
+}
+
+/// `min_of(vector)` over the lanes on: the lanes off read the greatest lane, which is never below the least on.
+fn min_of_on[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> S {
+  greatest: Vector[S, lanes] = splat(max_of(vector))
+  min_of(filled_off(vector, on, fill: greatest))
+}
+
+/// `max_of(vector)` over the lanes on: the lanes off read the least lane.
+fn max_of_on[S: MachineScalar, lanes: usize?](
+  vector: Vector[S, lanes],
+  on: Mask[S, lanes],
+) -> S {
+  least: Vector[S, lanes] = splat(min_of(vector))
+  max_of(filled_off(vector, on, fill: least))
+}
+
 impl[S: MachineScalar, lanes: usize?] Add for Vector[S, lanes] {
   fn add(self, other: Vector[S, lanes]) -> Vector[S, lanes] {
     if vector_add_fails(self, other) {

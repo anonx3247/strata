@@ -268,6 +268,7 @@ use backend.mir.{
   MaskedLoad,
   MaskedStore,
   mask_like,
+  is_vector,
   Nothing,
 }
 use backend.mir.builder.{
@@ -470,6 +471,10 @@ type Frame = {
   supposed: Dict[usize, IntRange] = Dict {},
   /// The block whose statement is being lowered.
   open_block: OpenBlock? = None,
+  /// The lanes on of vector values whose lanes lowering knows (SPEC.md 12.13), by value: a mask value.
+  lane_masks: Dict[ValueIndex, ValueIndex] = Dict {},
+  /// The lanes on of the variables bound once to such a value, by their binders.
+  binder_masks: Dict[usize, ValueIndex] = Dict {},
 }
 
 /// The blocks `first` to before `past`, made inside a loop that may run without bound.
@@ -7559,7 +7564,13 @@ fn lower_form(
     },
     Text { value } => text_address(mut l, mut f, text: value),
     Local { binder } => match f.variables.get(binder) {
-      Some(variable) => read_variable(mut f, variable),
+      Some(variable) => {
+        read := read_variable(mut f, variable)
+        if f.binder_masks.get(binder) is Some(mask) {
+          mut f.lane_masks.insert(key: read, value: mask)
+        }
+        read
+      },
       None => match bound_integer(l, binder) {
         Some(number) => constant(b: mut f.builder, value: number),
         _ => {
@@ -10264,14 +10275,34 @@ fn lower_call(
             name: operation,
             arguments,
           ),
-          None => lower_function_call(
+          None => match masked_call(
             mut l,
             mut f,
             expression,
-            key: definition,
-            home,
+            definition,
             arguments,
-          ),
+          ) {
+            Some(made) => made,
+            None => {
+              made := lower_function_call(
+                mut l,
+                mut f,
+                expression,
+                key: definition,
+                home,
+                arguments,
+              )
+              note_chunk_read(
+                mut l,
+                mut f,
+                expression,
+                definition,
+                arguments,
+                value: made,
+              )
+              made
+            },
+          },
         },
         ForeignEntry { symbol, waits, home, trusted, .. } => if !trusted
           && foreign_checks(l, home)
@@ -10289,6 +10320,10 @@ fn lower_call(
           call_foreign(mut l, mut f, symbol, waits, values)
         },
         PrimitiveEntry { name: written } => {
+          match masked_call(mut l, mut f, expression, definition, arguments) {
+            Some(made) => return made,
+            None => {},
+          }
           if written == "jit_called_address" {
             return lower_jit_call(mut l, mut f, key: definition, arguments)
           }
@@ -10451,6 +10486,10 @@ fn lower_call(
           }
         },
         ContractMethodEntry { implemented, name, home, .. } => {
+          match masked_call(mut l, mut f, expression, definition, arguments) {
+            Some(made) => return made,
+            None => {},
+          }
           subject := method_subject(l, home, expression, arguments)
           values := lower_method_arguments(mut l, mut f, home, arguments)
           method_arguments := bound_method_arguments(
@@ -10459,7 +10498,7 @@ fn lower_call(
             arguments,
             result: expression.type_,
           )
-          call_method(
+          made := call_method(
             mut l,
             mut f,
             implemented,
@@ -10468,6 +10507,15 @@ fn lower_call(
             values,
             method_arguments,
           )
+          note_chunk_read(
+            mut l,
+            mut f,
+            expression,
+            definition,
+            arguments,
+            value: made,
+          )
+          made
         },
         _ => {
           name := name_of(index: l.index, key: definition)
@@ -11979,6 +12027,192 @@ fn lower_arguments(
     mut expressions.push(argument.value)
   }
   lower_operands(mut l, mut f, expressions)
+}
+
+/// The name of the operation `definition` on `simd` vectors, a function of `simd` or an operator's method given a vector, when it has a form checked on the lanes on only (`add_on` for `add`, SPEC.md 12.13).
+fn masked_operation(
+  l: Lowering,
+  definition: Id,
+  arguments: []Argument,
+) -> String? {
+  name := l.index.names.get(definition)?
+  if !["add", "sub", "mul", "div", "sqrt", "sum", "min_of", "max_of"].contains(
+    name,
+  ) {
+    return None
+  }
+  if in_core_module(index: l.index, key: definition, module: "simd")
+    || arguments.any(
+      argument -> is_core(
+        l,
+        type_: concrete(l, type_: argument.value.type_),
+        name: "core:simd.Vector",
+      ),
+    ) {
+    name
+  } else {
+    None
+  }
+}
+
+/// The key of a call of core's `at` whose key is a `simd.Chunk`: `xs[c]`.
+fn chunk_read(
+  l: Lowering,
+  definition: Id,
+  arguments: []Argument,
+) -> Expression? {
+  if l.index.names.get(definition) != Some("at") {
+    return None
+  }
+  for argument in arguments {
+    if is_core(
+      l,
+      type_: concrete(l, type_: argument.value.type_),
+      name: "core:simd.Chunk",
+    ) {
+      return argument.value
+    }
+  }
+  None
+}
+
+/// Whether lowering will know the lanes on of the value of `expression`: a read of `xs[c]`, a variable bound to one, or an operation on one.
+fn bears_mask(l: Lowering, f: Frame, expression: Expression) -> Bool {
+  match expression.form {
+    Local { binder } => f.binder_masks.get(binder) is Some(_),
+    Call { target: Static { definition, .. }, arguments } => match chunk_read(
+      l,
+      definition,
+      arguments,
+    ) {
+      Some(key) => key.form is Local { .. }
+        && is_vector(machine_type(l, type_: expression.type_)),
+      None => false,
+    }
+      || masked_operation(l, definition, arguments) is Some(_)
+        && arguments.any(
+          argument -> bears_mask(l, f, expression: argument.value),
+        ),
+    _ => false,
+  }
+}
+
+/// After `xs[c]` lowered to `value`, with `c` a variable: notes the chunk's lanes on as `value`'s.
+fn note_chunk_read(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  definition: Id,
+  arguments: []Argument,
+  value: ValueIndex,
+) {
+  key := chunk_read(l, definition, arguments) or return
+  vector := machine_type(l, type_: expression.type_)
+  if !(key.form is Local { .. }) {
+    return
+  }
+  if !is_vector(vector) {
+    return
+  }
+  start := l.next
+  chunk := lower_expression(mut l, mut f, expression: key)
+  l.next = start
+  low_byte := constant(b: mut f.builder, value: 255)
+  count := operate(mut f, operator: AndBits, left: chunk, right: low_byte)
+  match vector_primitive(
+    mut f,
+    name: "lanes_below",
+    values: [count],
+    operands: [Word],
+    result: mask_like(vector),
+  ) {
+    Some(mask) => mut f.lane_masks.insert(key: value, value: mask),
+    None => {},
+  }
+}
+
+/// A call of `simd`'s operation on vectors some of whose lanes lowering knows are off: its `_on` form, given the lanes on of all its operands together, a scalar operand repeated in every lane (SPEC.md 12.13). None for any other call.
+fn masked_call(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  definition: Id,
+  arguments: []Argument,
+) -> ValueIndex? {
+  name := masked_operation(l, definition, arguments)?
+  if !arguments.any(argument -> bears_mask(l, f, expression: argument.value)) {
+    return None
+  }
+  mut vector_expression: Expression? = None
+  for argument in arguments {
+    held := concrete(l, type_: argument.value.type_)
+    if vector_expression is None && is_vector(machine_type(l, type_: held)) {
+      vector_expression = Some(held)
+    }
+  }
+  vector_type := vector_expression?
+  vector := machine_type(l, type_: vector_type)
+  mut kept_values: []SlotIndex = []
+  mut kept_masks: []SlotIndex = []
+  for argument in arguments {
+    value := lower_expression(mut l, mut f, expression: argument.value)
+    if f.lane_masks.get(value) is Some(known) {
+      mut kept_masks.push(kept(mut f, value: known))
+    }
+    mut kept_values.push(kept(mut f, value))
+  }
+  mut mask: ValueIndex? = None
+  for slot in kept_masks {
+    known := emit(
+      b: mut f.builder,
+      gives: mask_like(vector),
+      operation: ReadSlot(slot),
+    )
+    mask = Some(
+      match mask {
+        Some(before) => on_vectors(
+          mut f,
+          gives: mask_like(vector),
+          operator: VectorAndBits,
+          operands: [before, known],
+        ),
+        None => known,
+      },
+    )
+  }
+  mut operands: []ValueIndex = []
+  mut position: usize = 0
+  for slot in kept_values {
+    given := match arguments.get(position) {
+      Some(argument) => machine_type(l, type_: argument.value.type_),
+      None => vector,
+    }
+    value := emit(b: mut f.builder, gives: given, operation: ReadSlot(slot))
+    if is_vector(given) {
+      mut operands.push(value)
+    } else {
+      mut operands.push(
+        on_vectors(mut f, gives: vector, operator: Splat, operands: [value]),
+      )
+    }
+    position += 1
+  }
+  on := mask?
+  routine := core_routine(
+    mut l,
+    name: "core:simd." + name + "_on",
+    arguments: type_arguments(vector_type),
+  )
+  result := machine_type(l, type_: expression.type_)
+  made := emit(
+    b: mut f.builder,
+    gives: result,
+    operation: CallNamed { function: routine, arguments: operands + [on] },
+  )
+  if is_vector(result) {
+    mut f.lane_masks.insert(key: made, value: on)
+  }
+  made
 }
 
 /// For a call of core's `at` or `set` of a list or an array whose key is an `Int` with a narrow range of no negative integers: the key's parameter. The call then takes the instance for `usize` keys, given the narrow word.
@@ -13670,6 +13904,14 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       }
       slot := kept(mut f, value: bound)
       bind_pattern(mut l, mut f, slot, pattern, start)
+      match pattern.form {
+        Binding { mutable } => if !mutable {
+          if f.lane_masks.get(lowered) is Some(mask) {
+            mut f.binder_masks.insert(key: start, value: mask)
+          }
+        },
+        _ => {},
+      }
       match narrowed {
         Some(range) => note_narrow(
           mut f,
