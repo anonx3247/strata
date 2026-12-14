@@ -1,0 +1,9 @@
+main.fresh node 20, ensures says something: says something (full query)
+main.fresh node 23, requires can be met: says something (full query)
+main.fresh node 27, ensures: proven [z3] by 1 facts (full query)
+main.retagged node 21, ensures says something: says something (full query)
+main.retagged node 29, ensures: proven [z3] by 0 facts (full query)
+main.kept_tag node 9, ensures says something: says something (full query)
+main.kept_tag node 17, ensures: refuted [z3] when main.kept_tag#1.parameter = (|record_parts:main#1.of| 3 |core:types#11<core:numbers#1>.21| |core:types#11<core:numbers#1>.21|), main.kept_tag#3.parameter = 2 (full query)
+2 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1
