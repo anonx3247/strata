@@ -415,7 +415,16 @@ struct Scope {
   // the values a `spawn` gave to be shared: the scope holds each once more while it is open
   struct SharedRoot *roots;
   size_t root_room, root_count;
+  // the records of task values taken in whose scope-shared blocks are all its own: each block one holder more at its end
+  struct Handed *handed;
 };
+
+// What comes with a heap given away besides its pages (which go in the message's `pages`): the scope-shared blocks the value holds, once for each holder.
+typedef struct Handed {
+  word *shared;
+  size_t shared_count;
+  struct Handed *next;  // on a scope's `handed`
+} Handed;
 
 typedef struct SharedBlock {
   word block, count;
@@ -1389,10 +1398,16 @@ word strata_share(word value, word routine, word release) {
   return value;
 }
 
+static void handed_free(Handed *handed);
+
 // A scope's end: its shared blocks get their counts back, and the scope lets go of each value it held for its tasks.
+
 static void shared_restore(Scope *scope, int let_go) {
   if (let_go) {
     for (size_t at = 0; at < scope->shared_count; at++) COUNT_OF(scope->shared[at].block) = (int32_t)scope->shared[at].count;
+    for (Handed *handed = scope->handed; handed; handed = handed->next) {
+      for (size_t at = 0; at < handed->shared_count; at++) COUNT_OF(handed->shared[at]) = COUNT_OF(handed->shared[at]) + 1;
+    }
     for (size_t at = 0; at < scope->changes_room; at++) {
       word *block = (word *)scope->changes[at].block;
       // the scope held each value it shared, and a block it shares holds what it reaches: none was let go of by all
@@ -1403,6 +1418,12 @@ static void shared_restore(Scope *scope, int let_go) {
   record_given_back(scope->shared, scope->shared_room * sizeof *scope->shared);
   record_given_back(scope->changes, scope->changes_room * sizeof *scope->changes);
   record_given_back(scope->roots, scope->root_room * sizeof *scope->roots);
+  for (Handed *handed = scope->handed; handed;) {
+    Handed *next = handed->next;
+    handed_free(handed);
+    handed = next;
+  }
+  scope->handed = NULL;
   scope->shared = scope->changes = NULL;
   scope->roots = NULL;
   scope->shared_room = scope->shared_count = scope->changes_room = scope->changes_count = scope->root_room = scope->root_count = 0;
@@ -1455,11 +1476,6 @@ static int heap_is_value(Heap *heap, word value, word copy, word *survey) {
   return 1;
 }
 
-// What comes with a heap given away besides its pages (which go in the message's `pages`): the scope-shared blocks the value holds, once for each holder.
-typedef struct Handed {
-  word *shared;
-  size_t shared_count;
-} Handed;
 
 // The scope-shared blocks a walk found (core.pages' `WALK_SHARED`), as what comes with a heap given away.
 static Handed *handed_of(word record) {
@@ -1501,12 +1517,21 @@ static void handed_free(Handed *handed) {
   record_given_back(handed, sizeof *handed + handed->shared_count * sizeof(word));
 }
 
-// The scope-shared blocks a heap given with a message holds, counted by the running task that takes it in.
+// The scope-shared blocks a heap given with a message holds, counted by the running task that takes it in: kept on
+// their scope as they are, to be counted at its end, when one scope shares them all; else counted one by one.
 static void handed_join(Message *message) {
   Handed *handed = message->handed;
+  message->handed = NULL;
+  Scope *scope = handed->shared_count ? sharing_scope(handed->shared[0]) : NULL;
+  size_t same = 0;
+  while (scope && same < handed->shared_count && COUNT_OF(handed->shared[same]) == scope->share_mark) same++;
+  if (scope && same == handed->shared_count) {
+    handed->next = scope->handed;
+    scope->handed = handed;
+    return;
+  }
   for (size_t at = 0; at < handed->shared_count; at++) shared_count(handed->shared[at], 1);
   handed_free(handed);
-  message->handed = NULL;
 }
 
 // Whether `value` is all `heap` holds, as `heap_is_value` says, found by copying it with its type's routine `copy`
