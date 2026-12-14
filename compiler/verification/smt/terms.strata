@@ -765,6 +765,9 @@ fn term_text(terms: Terms, id: TermId, names: []String, top: Bool) -> String
     BitVectorLiteral { value, width } => "#b" + binary_digits(value, width),
     EmptySequence { element } => f"(as seq.empty (Seq {sort_text(element)}))",
     Apply { operator, arguments } => {
+      if arguments.len() == 0 {
+        return operator_text(operator)
+      }
       mut text := "(" + operator_text(operator)
       for argument in arguments {
         if 0 <= argument < id {
