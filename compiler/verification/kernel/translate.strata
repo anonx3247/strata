@@ -7790,6 +7790,8 @@ fn integer_primitive(_primitive: String) -> String? {
     "Integer.divide"
   } else if _primitive == "Rem.Int.rem" {
     "Integer.remainder"
+  } else if _primitive == ".Int.abs" {
+    "Integer.distance"
   } else {
     None
   }
