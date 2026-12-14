@@ -2031,6 +2031,75 @@ law nothing_known_agrees(names: []String, world: World)
   requires lengths_are_natural(world) && (names.len() == 0 || names[0] == "")
   holds agrees(known: nothing_known(names), world)
 
+/// Whether `nothing_known(names)` bounds the difference of the names at `row` and `column`.
+fn cell(names: []String, row, column: usize) -> Bool
+  requires row < names.len() && column < names.len() {
+  row == column
+    || row == 0 && is_length(names[column])
+    || column == 0 && row != 0 && is_length(names[row])
+}
+
+/// The cells of `row` in `nothing_known(names)`, up to `column`.
+fn row_cells(names: []String, row, column: usize) -> []Bool
+  requires row < names.len() && column <= names.len()
+  decreases column {
+  if column <= 0 {
+    []
+  } else {
+    row_cells(names, row, column: column - 1)
+      + [cell(names, row, column: column - 1)]
+  }
+}
+
+law row_cells_count(names: []String, row, column: usize)
+  requires row < names.len() && column <= names.len()
+  holds row_cells(names, row, column).len() == column
+  by {
+    if column <= 0 {
+      simplify
+    } else {
+      row_cells_count(names, row, column: column - 1)
+      simplify
+    }
+  }
+
+/// The last of a row's cells up to `column` is the cell at `column - 1`.
+law row_cells_last(names: []String, row, column, place: usize)
+  requires row < names.len()
+    && column <= names.len()
+    && 0 < column
+    && column - 1 == place
+  holds row_cells(names, row, column)[place] == cell(names, row, column: place)
+  by {
+    row_cells_count(names, row, column: column - 1)
+    simplify
+  }
+
+/// A row's cells up to `column` keep the cells before `column - 1`.
+law row_cells_keep(names: []String, row, column, place: usize)
+  requires row < names.len() && column <= names.len() && place + 1 < column
+  holds row_cells(names, row, column)[place]
+    == row_cells(names, row, column: column - 1)[place]
+  by {
+    row_cells_count(names, row, column: column - 1)
+    simplify
+  }
+
+/// Each of a row's cells up to `column` is the cell at its place.
+law row_cells_at(names: []String, row, column, place: usize)
+  requires row < names.len() && column <= names.len() && place < column
+  holds row_cells(names, row, column)[place] == cell(names, row, column: place)
+  by {
+    if place + 1 < column {
+      row_cells_keep(names, row, column, place)
+      row_cells_at(names, row, column: column - 1, place)
+      simplify
+    } else {
+      row_cells_last(names, row, column, place)
+      simplify
+    }
+  }
+
 /// Whether the first of `known`'s names is `""`, the one that stands for zero, and each name has its own position in `places`.
 fn names_placed(known: Known) -> Bool {
   count := known.names.len()
