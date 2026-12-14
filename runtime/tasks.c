@@ -76,9 +76,7 @@
 //                                     message with no copy, when it has memory of its own and one holder; else a copy
 //
 // Arenas (10.3) and frozen values (10.4)
-//   word strata_arena_begin(size)     what the running task makes from here goes to a heap of its own, of `size` bytes at most (0: no size)
-//   word strata_arena_copy(arena, value, copy)   the value copied to the heap around the arena, held by the caller
-//   word strata_arena_end(arena)      frees the arena's heap in one step: its blocks were never counted
+//   word strata_heap_copy(place, value, copy)   the value copied into a heap, held by the caller
 //   word strata_frozen_copy(region, value, copy)   the value copied out of a frozen region, held by the caller
 //   word strata_freeze(value, copy)   copies the value once into a frozen region: the region
 //   word strata_frozen_value(region)  the frozen value: never counted, read by any task
@@ -258,11 +256,13 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 
 // ---- what there is ----
 
-// core.memory's `Mutex`: the depth word it gives `strata_arena_copy` for a copy made straight into a heap; core.pages'
+// core.memory's `Mutex`: the depth word it gives `strata_heap_copy` for a copy made straight into a heap; core.pages'
 // heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark.
 #define MUTEX_COPY (-1)
-// core.memory's `ARC_SEAL`: the depth word that has `strata_arena_copy` seal a value for `arc` in place.
+// core.memory's `ARC_SEAL`: the depth word that has `strata_heap_copy` seal a value for `arc` in place.
 #define ARC_SEAL (-2)
+// core.memory's `ARENA_LEAVE`: the mode word that has `strata_heap_copy` copy an arena's value out.
+#define ARENA_LEAVE (-3)
 #define HEAP_MUTEX_CELL 62
 #define MUTEX_STATE 1
 #define MUTEX_SENDER 7
@@ -404,6 +404,7 @@ struct Scope {
   int64_t live;
   Task *waiter;
   Heap *heap;  // the heap its task allocated in when it began: where its tasks' values go
+  word arena_depth;  // the depth of the arena whose block ran when it began (core.pages' HEAP_ARENA), 0 for none
   int race, arms, winner, deadline_arm;
   int64_t deadline;
   // the count word of the blocks it shares with its tasks (10.5), its own (0 until it shares one); those blocks, each with
@@ -1369,7 +1370,7 @@ word strata_share(word value, word routine, word release) {
   word marked_before = WALK(record, WALK_MARKED + 2);
   WALK(record, WALK_SHARING) = 1;
   WALK(record, WALK_SHARE_MARK) = scope->share_mark;
-  WALK(record, WALK_SHARE_DEPTH) = scope->heap->depth;
+  WALK(record, WALK_SHARE_DEPTH) = scope->arena_depth;
   ((word (*)(word))routine)(value);
   WALK(record, WALK_SHARING) = 0;
   word *marked = (word *)WALK(record, WALK_MARKED);
@@ -2098,6 +2099,8 @@ static Scope *scope_new(int race) {
   Scope *scope = record_taken(sizeof *scope);
   scope->owner = me;
   scope->heap = now()->heap;
+  word arena = ((word *)me->heap->pages)[HEAP_ARENA];
+  scope->arena_depth = arena ? ((word *)arena)[HEAP_DEPTH_WORD] : 0;
   scope->outer = me->scopes;
   scope->race = race;
   scope->winner = -1;
@@ -2426,6 +2429,18 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   return (word)task;
 }
 
+// The value an `await` gives: the task's record holds it; inside an arena's block (core.pages' HEAP_ARENA, SPEC.md 10.3),
+// whose body counts nothing, a copy in the arena's heap, given back with it.
+static word awaited_in_arena(Task *me, Task *task) {
+  word arena = ((word *)me->heap->pages)[HEAP_ARENA];
+  if (!arena || !task->result_copy || !is_block(task->value)) return task->value;
+  word record = copy_walk_begin(1);
+  WALK(record, WALK_PAGES) = arena;
+  Message message = copy_walk_message(record, task->value, task->result_copy, "`await` inside an arena");
+  message.pages = 0;
+  return adopt(&message);
+}
+
 word strata_task_await(word given) {
   Task *me = me_now();
   Task *task = (Task *)given;
@@ -2448,7 +2463,7 @@ word strata_task_await(word given) {
   }
   pthread_mutex_unlock(&run.lock);
   if (task->given) fail("`await` of a task whose value was taken");
-  if (task->taken) return task->value;
+  if (task->taken) return awaited_in_arena(me, task);
   // the task's record holds the value until its scope ends: it goes to the scope's heap, not to an arena opened since
   Now *n = now();
   Heap *running = n->heap;
@@ -2478,7 +2493,7 @@ word strata_task_await(word given) {
   n->heap = running;
   strata_heap_set(n->heap->pages);
   task->taken = 1;
-  return task->value;
+  return awaited_in_arena(me, task);
 }
 
 word strata_task_take(word given) {
@@ -2718,28 +2733,17 @@ word strata_descriptor_wait(word descriptor, word writing, word until) {
 // ---- arenas (10.3) and frozen values (10.4) ----
 
 
-// `size` bytes, or 0 for an arena with no size: an allocation past it panics (10.3).
-word strata_arena_begin(word size) {
-  Now *n = now();
-  if (n->heap->depth >= 250) fail("arenas inside each other too deep");
-  Heap *arena = record_taken(sizeof *arena);
-  size_t words = (size_t)size / 8;
-  heap_start(arena, n->heap);
-  strata_heap_limit(arena->pages, (word)words);
-  if (strata_staging_start) strata_staging_start(arena->pages, n->heap->pages);
-  n->heap = arena;
-  strata_heap_set(n->heap->pages);
-  return (word)arena;
-}
-
-word strata_arena_copy(word given, word value, word copy) {
-  Heap *arena = (Heap *)given;
+// A value copied into a heap, held by the caller. `given` is three words: the heap's pages, a word for the mode, and the mode:
+// MUTEX_COPY (core.memory's `Mutex`: copied into the heap directly, its ends joining the running task's), ARC_SEAL (sealed
+// for `arc` where it is) or ARENA_LEAVE (core.memory's `arena_left`, SPEC.md 10.3: an arena's value, whose arena heap is the
+// second word, copied into the heap its value goes to; the blocks the arena placed there are counted where they are).
+word strata_heap_copy(word given, word value, word copy) {
+  word *place = (word *)given;
   if (!copy) return value;
-  Now *n = now();
-  if (arena->depth == ARC_SEAL) {
+  if (place[2] == ARC_SEAL) {
     // the value sealed for `arc` where it is (core.memory's `arc_sealed`): the heap is the `arc` heap a frozen block is copied into
     word record = strata_walk_begin(WALK_ARC_SEAL);
-    WALK(record, WALK_PAGES) = arena->pages;
+    WALK(record, WALK_PAGES) = place[0];
     word root = ((word (*)(word))copy)(value);
     if (copies_on) {
       for (word at = 0; at < WALK(record, WALK_ARC_BLOCKS); at++) copy_note("an `arc` value's frozen block", 0, at == 0 ? (size_t)WALK(record, WALK_ARC_BYTES) : 0, 0);
@@ -2747,41 +2751,18 @@ word strata_arena_copy(word given, word value, word copy) {
     strata_walk_end(record);
     return root;
   }
-  if (arena->depth == MUTEX_COPY) {
-    // a copy into the heap `arena->pages` directly (core.memory's `Mutex`: its heap, or its locker's): its ends join the running task's
-    word record = copy_walk_begin(1);
-    WALK(record, WALK_PAGES) = arena->pages;
-    Message message = copy_walk_message(record, value, copy, NULL);
-    message.pages = 0;
-    return adopt(&message);
-  }
-  word list = ((word *)arena->pages)[HEAP_DESTINATION];
-  word placed = list > 0 ? ((word *)list)[0] : 0;
   word record = copy_walk_begin(1);
-  WALK(record, WALK_PLACED_HEAP) = placed;
-  WALK(record, WALK_OUTER_HEAP) = arena->outer->pages;
-  Message message = copy_walk_message(record, value, copy, "the end of an arena");
-  Heap *inside = n->heap;
-  n->heap = arena->outer;
-  strata_heap_set(n->heap->pages);
-  word copied = adopt(&message);
-  // the placed blocks the value did not reach are freed
-  if (placed) strata_placed_freed(arena->pages);
-  n->heap = inside;
-  strata_heap_set(n->heap->pages);
-  return copied;
-}
-
-word strata_arena_end(word given) {
-  Heap *arena = (Heap *)given;
-  Now *n = now();
-  n->heap = arena->outer;
-  strata_heap_set(n->heap->pages);
-  // nothing outside points into a sealed arena: its blocks, never counted, go all at once; blocks it placed outside and never gave (no value copied out) are freed
-  if (((word *)arena->pages)[HEAP_DESTINATION] > 0) strata_placed_freed(arena->pages);
-  heap_end(arena, 0);
-  record_given_back(arena, sizeof *arena);
-  return 0;
+  WALK(record, WALK_PAGES) = place[0];
+  const char *what = NULL;
+  if (place[2] == ARENA_LEAVE) {
+    word list = ((word *)place[1])[HEAP_DESTINATION];
+    WALK(record, WALK_PLACED_HEAP) = list > 0 ? ((word *)list)[0] : 0;
+    WALK(record, WALK_OUTER_HEAP) = place[0];
+    what = "the end of an arena";
+  }
+  Message message = copy_walk_message(record, value, copy, what);
+  message.pages = 0;
+  return adopt(&message);
 }
 
 // Freezes a value where it is when every holder of each block it reaches is within it (`frozen_in_place`, core.memory):

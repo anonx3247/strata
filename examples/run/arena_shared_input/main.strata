@@ -5,13 +5,16 @@ use std.io.Console
 type Node = { name: String, parts: []Node }
 
 fn kept(context: []Node, at: usize) -> []Node {
-  arena (context, at) {
+  mut scratch := arena()
+  result := scratch (context, at) {
     mut kept: []Node = []
     for node in context {
       mut kept.push(node)
     }
     kept
   }
+  mut scratch.close()
+  result
 }
 
 fn main(cap console: Console) {

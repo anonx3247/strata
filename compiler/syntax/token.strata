@@ -99,7 +99,6 @@ pub type KeywordName =
   | KeywordSelect
   | KeywordRace
   | KeywordSupervised
-  | KeywordArena
   | KeywordFrozen
   | KeywordRequires
   | KeywordEnsures
@@ -225,7 +224,6 @@ pub noalloc fn keyword_text(_word: KeywordName) -> String {
     KeywordSelect => "select",
     KeywordRace => "race",
     KeywordSupervised => "supervised",
-    KeywordArena => "arena",
     KeywordFrozen => "frozen",
     KeywordRequires => "requires",
     KeywordEnsures => "ensures",
@@ -548,9 +546,6 @@ pub fn keyword_of(source: String, start, end: usize) -> KeywordName? {
   if size == 5 && first == 97 {
     if span_is(text: source, start, end, expected: "await") {
       return KeywordAwait
-    }
-    if span_is(text: source, start, end, expected: "arena") {
-      return KeywordArena
     }
     return None
   }

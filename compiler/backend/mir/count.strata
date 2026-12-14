@@ -2457,6 +2457,7 @@ fn counted_from(
     uncounted: routine.uncounted,
     looped_callees: routine.looped_callees,
     bounded_in: routine.bounded_in,
+    task_body: routine.task_body,
   }
 }
 

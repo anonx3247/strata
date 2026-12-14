@@ -9,6 +9,9 @@ use runtime.{
   runtime_free_last,
   runtime_drop,
   runtime_release_last,
+  runtime_allocate,
+  runtime_free,
+  runtime_heap_copy,
 }
 use pages.{
   is_foreign,
@@ -31,7 +34,19 @@ use pages.{
   HEAP_COUNTING,
   COUNTED_PLAIN,
   arc_heap,
+  heap_limit,
+  heap_reserved,
+  heap_reset,
+  HEAP_TAKEN_WORDS,
+  HEAP_ARENA_RUNNING,
+  strata_staging_start,
+  strata_placed_freed,
+  task_heap,
+  HEAP_ARENA,
+  HEAP_OUTER,
 }
+use task.Bytes
+use numbers.int_word
 
 /// How an allocator's blocks are counted: each page keeps its allocator's choice, and a count operation does what it says.
 pub type Counting =
@@ -97,6 +112,175 @@ impl Allocator for Pool {
 }
 
 impl OwnHeap for Pool
+
+/// An allocator that counts nothing (SPEC.md 10.3): pages of its own, handed out block by block and given back all at once when it closes. A block under it is sealed, and its value leaves it when the block ends.
+pub type Arena = { heap: s64 }
+
+/// A new arena: one that grows as it needs with no `size` (a size of 0), else a fixed one whose whole `size` is reserved up front, past which an allocation panics.
+pub fn arena(size: Bytes = Bytes { count: 0 }) -> Arena {
+  words := int_word(size.count) / 8
+  made := arena_made(words)
+  // a quarter more than the size, for the room classes leave in their slots
+  if words > 0 {
+    heap_reserved(heap: made.heap, pages: (words + words / 4) / 8176 + 1)
+  }
+  made
+}
+
+/// A new arena of at most `words` words (0: no size), inside the arena whose block runs, else inside the running task's heap: its value goes there.
+fn arena_made(words: s64) -> Arena {
+  running := running_heap()
+  if running == 0 {
+    _ := runtime_panic(word_of("an arena with no heap"))
+  }
+  task := task_heap()
+  around := runtime_load(address: task, offset: HEAP_ARENA)
+  outer := if around != 0 {
+    around
+  } else {
+    task
+  }
+  if runtime_load(address: outer, offset: HEAP_DEPTH) >= 250 {
+    _ := runtime_panic(word_of("arenas inside each other too deep"))
+  }
+  heap := heap_start(near: running, outer)
+  heap_limit(heap, words)
+  _ := runtime_store(address: heap, offset: HEAP_OUTER, value: outer)
+  pool_linked(task_heap: task, pool: heap)
+  Arena { heap }
+}
+
+/// After a reset, an arena's heap holds no block and has taken no words: its next block starts empty, on the pages it kept.
+law reset_arena_is_empty(scratch: Arena)
+  holds {
+    heap_reset(heap: scratch.heap)
+    heap_live_blocks(heap: scratch.heap) == 0
+      && runtime_load(address: scratch.heap, offset: HEAP_TAKEN_WORDS) == 0
+  }
+
+impl Allocator for Arena {
+  fn counting(self) -> Counting {
+    Uncounted
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    allocate_in(heap: self.heap, words, packed: false)
+  }
+  fn free(mut self, block: s64 where it > 16) {}
+  fn live(self) -> s64 where it >= 0 {
+    0
+  }
+  fn close(mut self)
+    requires self.live() == 0 {
+    heap_end(heap: self.heap)
+  }
+}
+
+impl OwnHeap for Arena
+
+impl SealedHeap for Arena
+
+/// An allocator whose block is sealed (SPEC.md 10.3): it names what it reads, changes nothing outside, counts nothing inside, and its value leaves when the block ends, built where it goes or copied there (`arena_entered`, `arena_left`).
+pub contract SealedHeap {}
+
+/// Starts a block of `scratch`: it is the running arena, and the blocks building the block's value are placed in its outer heap (`strata_allocate_result`). Gives the heap of the arena running before, 0 for none.
+pub fn arena_entered(scratch: Arena) -> s64 {
+  arena_heap := scratch.heap
+  task := task_heap()
+  before := runtime_load(address: task, offset: HEAP_ARENA)
+  _ := runtime_store(address: task, offset: HEAP_ARENA, value: arena_heap)
+  if before != 0 {
+    _ := runtime_store(address: before, offset: HEAP_ARENA_RUNNING, value: 0)
+  }
+  _ := runtime_store(address: arena_heap, offset: HEAP_ARENA_RUNNING, value: 1)
+  _ := strata_staging_start(
+    arena_heap,
+    outer: runtime_load(address: arena_heap, offset: HEAP_OUTER),
+  )
+  before
+}
+
+/// One holder in a header word: its high half is the count.
+let ONE_HOLDER: s64 = 4294967296
+
+/// The mode word that has `strata_heap_copy` copy straight into a heap (the C runtime's `MUTEX_COPY`).
+let HEAP_COPY: s64 = -1
+
+/// `value`, a call's result in the body of the running arena's block, whose type's copy routine is `copy` and release routine `release` (0 for a plain type): a counted block made outside the arena (by a call through a value, which has no copy for the arena) is copied into the arena, and the call's holder of it let go of, since the body counts nothing (SPEC.md 10.3). Any other value as it is.
+pub fn arena_taken(value, copy, release: s64) -> s64 {
+  arena_heap := runtime_load(address: task_heap(), offset: HEAP_ARENA)
+  if copy == 0 || arena_heap == 0 || value & 1 != 0 || value < 1048576 {
+    return value
+  }
+  count := runtime_load(address: value - 8, offset: 0) >> 32
+  if count <= 0 {
+    return value
+  }
+  place := runtime_allocate(3)
+  _ := runtime_store(address: place, offset: 0, value: arena_heap)
+  _ := runtime_store(address: place, offset: 1, value: 0)
+  _ := runtime_store(address: place, offset: 2, value: HEAP_COPY)
+  taken := runtime_heap_copy(place, value, copy)
+  _ := runtime_free(place)
+  if count > 1 || release == 0 {
+    _ := runtime_store(
+      address: value - 8,
+      offset: 0,
+      value: runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
+    )
+  } else {
+    _ := jit_called_address(address: release, first: value, second: 0)
+  }
+  taken
+}
+
+/// The mode word that has `strata_heap_copy` copy an arena's value out (the C runtime's `ARENA_LEAVE`).
+let ARENA_LEAVE: s64 = -3
+
+/// 1 when `value` is a counted block, as the body of an arena's block holds it before its inputs get their counts back (an input's blocks count nothing until then), else 0.
+pub fn arena_counted(value: s64) -> s64 {
+  if value & 1 == 0
+    && value >= 1048576
+    && runtime_load(address: value - 8, offset: 0) >> 32 > 0 {
+    1
+  } else {
+    0
+  }
+}
+
+/// Ends a block of `scratch` with its value `value`, whose type's copy routine is `copy` (0 for a plain type), and `held` 1 when the body holds it counted (`arena_counted`), a holder the walk takes over: the value where it goes, held once, its placed blocks counted where they are and the rest copied; the placed blocks it doesn't reach are freed, and the arena whose heap is `before` is the running one again.
+pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
+  arena_heap := scratch.heap
+  mut left := value
+  // a counted block of the outer heap is held once more by the walk: the body's own holder goes, which its code, counting nothing, never let go of
+  if copy != 0 {
+    place := runtime_allocate(3)
+    _ := runtime_store(
+      address: place,
+      offset: 0,
+      value: runtime_load(address: arena_heap, offset: HEAP_OUTER),
+    )
+    _ := runtime_store(address: place, offset: 1, value: arena_heap)
+    _ := runtime_store(address: place, offset: 2, value: ARENA_LEAVE)
+    left = runtime_heap_copy(place, value, copy)
+    _ := runtime_free(place)
+    if held != 0 && left == value {
+      _ := runtime_store(
+        address: value - 8,
+        offset: 0,
+        value: runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
+      )
+    }
+  }
+  _ := strata_placed_freed(arena_heap)
+  heap_reset(heap: arena_heap)
+  task := task_heap()
+  _ := runtime_store(address: task, offset: HEAP_ARENA, value: before)
+  _ := runtime_store(address: arena_heap, offset: HEAP_ARENA_RUNNING, value: 0)
+  if before != 0 {
+    _ := runtime_store(address: before, offset: HEAP_ARENA_RUNNING, value: 1)
+  }
+  left
+}
 
 /// An allocator whose `allocate` gives counted blocks of a heap of its own, freed into it through their page wherever their last holder lets go (SPEC.md 10.3). An allocator without one gives raw memory: its blocks are never counted, and are given back by its `free` when the block they were made in ends.
 pub contract OwnHeap {}

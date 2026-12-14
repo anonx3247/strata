@@ -17,12 +17,13 @@ mut ys.push(4) // ys is copied here, since xs still holds the list</pre>
 <p>Counting costs an increment and a decrement per reference. When the compiler sees that a value has one holder, it changes it in place and leaves the counting out.</p>
 <h2 id="arenas">Arenas</h2>
 <p>Arenas allocate a large chunk of memory at once, and free it at once. This is much cheaper than the heap allocation reference counting uses: allocating is just moving a pointer up, and freeing is moving it all the way back down at the end.</p>
-<p>However, since the whole arena is freed, the value it returns has to be copied out. So the best use of an arena is building a large data structure for a computation, then keeping only a small result that is cheap to copy. An arena names the values it reads, in parentheses. Below, the lines of the log are split into the arena, only two numbers are returned, and the rest is freed in one go, instead of counting every intermediate object.</p>
+<p>However, since the whole arena is freed, the value it returns has to be copied out. So the best use of an arena is building a large data structure for a computation, then keeping only a small result that is cheap to copy. An arena is a value: <code>arena()</code> makes one, <code>scratch (inputs) { … }</code> runs a block in it, naming the values it reads in parentheses, and <code>close</code> frees it. Below, the lines of the log are split into the arena, only two numbers are returned, and the rest is freed in one go, instead of counting every intermediate object.</p>
 <pre class="strata">type Summary = { errors: Int, longest: Int }
 
 /// Reads every line of a log, but keeps only two numbers.
 fn summarise(log: String) -&gt; Summary {
-  arena (log) {
+  mut scratch := arena()
+  summary := scratch (log) {
     lines := log.split("\n")
     mut errors := 0
     mut longest := 0
@@ -34,6 +35,8 @@ fn summarise(log: String) -&gt; Summary {
     }
     Summary { errors, longest }
   }
+  mut scratch.close()
+  summary
 }</pre>
 <h2 id="owned">Owned values</h2>
 <p>Owned values work like values under Rust's borrow checker: an owned value has a single owner at any moment, and giving it to another place takes the <code>move</code> keyword. <code>owned(value)</code> makes one. Below, once <code>numbers</code> has been moved into the channel, it can no longer be used in the rest of the function. Sending an <code>Owned</code> value to another task hands it over without a copy.</p>

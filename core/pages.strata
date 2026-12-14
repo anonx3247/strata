@@ -185,8 +185,20 @@ pub let HEAP_HOLDS_ARC: s64 = 68
 /// The address of `drop_closure_under` for the allocator in `HEAP_UNDER`: what a closure it made, put aside when release routines run too deep, is released by later. 0 when none.
 pub let HEAP_UNDER_DROP: s64 = 69
 
+/// In a task's heap, the heap of the arena whose block runs (SPEC.md 10.3), innermost first: 0 when none.
+pub let HEAP_ARENA: s64 = 72
+
+/// In an arena's heap, the heap its value goes to when a block of it ends: its task's, or the arena around it.
+pub let HEAP_OUTER: s64 = 73
+
 /// The words of a heap.
-let HEAP_WORDS: s64 = 72
+/// In an arena's heap, 1 while its block is the one running in its task (not while an arena's block inside it runs), else 0: what `arena_held_once` reads through a block's page.
+pub let HEAP_ARENA_RUNNING: s64 = 74
+
+/// The classes a heap has had pages of since it started or was last reset (`heap_reset`), bit `class` for each: what a reset walks.
+let HEAP_CLASSES_USED: s64 = 75
+
+let HEAP_WORDS: s64 = 76
 
 /// The region, its first page: the address of its first page never used, and its end.
 let REGION_BUMP: s64 = 0
@@ -541,6 +553,120 @@ pub fn heap_limit(heap, words: s64) {
   put(address: heap, offset: HEAP_LIMIT_WORDS, value: words)
 }
 
+/// Takes `pages` pages for an arena's heap at once, one run of the region's never used pages, and keeps them among its empty pages: a fixed arena's size, reserved up front.
+pub fn heap_reserved(heap, pages: s64) {
+  if pages <= 0 {
+    return
+  }
+  region := get(address: heap, offset: HEAP_REGION)
+  first := runtime_atomic_add(
+    address: region,
+    offset: REGION_BUMP,
+    amount: pages.wrapping_mul(PAGE_BYTES),
+  )
+  if first.wrapping_add(pages.wrapping_mul(PAGE_BYTES))
+    > get(address: region, offset: REGION_END)
+    || first == 0 {
+    _ := runtime_panic(word_of("out of memory: the region is used up"))
+  }
+  mut at: s64 = 0
+  while at < pages
+    invariant at >= 0 {
+    page_kept(heap, page: first.wrapping_add(at.wrapping_mul(PAGE_BYTES)))
+    at += 1
+  }
+  put(
+    address: heap,
+    offset: HEAP_PAGE_WORDS,
+    value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(
+      pages.wrapping_mul(PAGE_WORDS),
+    ),
+  )
+}
+
+/// Empties an arena's heap and keeps its pages for its next blocks: its small pages go to its empty pages, its runs back to the pools, and its tallies to none. Every block it held is gone.
+pub fn heap_reset(heap: s64) {
+  // an arena frees nothing, so a heap with no live block has made none since its last reset
+  if get(address: heap, offset: HEAP_LIVE_BLOCKS) == 0
+    && get(address: heap, offset: HEAP_POOLS) == 0 {
+    return
+  }
+  while get(address: heap, offset: HEAP_POOLS) != 0 {
+    heap_end(heap: get(address: heap, offset: HEAP_POOLS))
+  }
+  used := get(address: heap, offset: HEAP_CLASSES_USED)
+  put(address: heap, offset: HEAP_CLASSES_USED, value: 0)
+  mut class: s64 = 3
+  while used >> class != 0 && class < CLASS_COUNT
+    invariant class >= 3 {
+    if used >> class & 1 != 0 {
+      pages_kept(
+        heap,
+        first: get(address: heap, offset: HEAP_AVAILABLE + class),
+      )
+      put(address: heap, offset: HEAP_AVAILABLE + class, value: 0)
+    }
+    class += 1
+  }
+  pages_kept(heap, first: get(address: heap, offset: HEAP_FULL))
+  put(address: heap, offset: HEAP_FULL, value: 0)
+  region := get(address: heap, offset: HEAP_REGION)
+  mut run := get(address: heap, offset: HEAP_RUNS)
+  while run != 0 {
+    next := get(address: run, offset: PAGE_NEXT)
+    words := if get(address: run, offset: PAGE_CLASS) == -2 {
+      get(address: run, offset: PAGE_PAGES) / 8
+    } else {
+      get(address: run, offset: PAGE_PAGES).wrapping_mul(PAGE_WORDS)
+    }
+    put(
+      address: heap,
+      offset: HEAP_PAGE_WORDS,
+      value: get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_sub(words),
+    )
+    run_given_back(region, run)
+    run = next
+  }
+  put(address: heap, offset: HEAP_RUNS, value: 0)
+  put(address: heap, offset: HEAP_PACKED, value: 0)
+  put(address: heap, offset: HEAP_TAKEN_WORDS, value: 0)
+  put(address: heap, offset: HEAP_LIVE_BLOCKS, value: 0)
+  put(address: heap, offset: HEAP_LIVE_WORDS, value: 0)
+}
+
+/// Keeps each page of a list (linked by `PAGE_NEXT`) among the heap's empty pages, whatever their number; with `POISON_FREED`, its words written with `POISON`, so that a block read after the reset shows.
+fn pages_kept(heap, first: s64) {
+  mut page := first
+  while page != 0 {
+    next := get(address: page, offset: PAGE_NEXT)
+    if get(address: heap, offset: HEAP_FLAGS) & POISON_FREED != 0 {
+      mut at := PAGE_DESCRIPTOR_WORDS
+      while at < PAGE_WORDS
+        invariant at >= 0 {
+        put(address: page, offset: at, value: POISON)
+        at += 1
+      }
+    }
+    page_kept(heap, page)
+    page = next
+  }
+}
+
+/// Puts `page` among the heap's empty pages.
+fn page_kept(heap, page: s64) {
+  put(
+    address: page,
+    offset: PAGE_NEXT,
+    value: get(address: heap, offset: HEAP_EMPTY),
+  )
+  put(address: heap, offset: HEAP_EMPTY, value: page)
+  put(
+    address: heap,
+    offset: HEAP_EMPTY_COUNT,
+    value: get(address: heap, offset: HEAP_EMPTY_COUNT).wrapping_add(1),
+  )
+}
+
 /// Puts the pool heap `pool` in the list of its task's heap `task_heap`, so that it ends with it if it is not closed first.
 pub fn pool_linked(task_heap, pool: s64) {
   put(
@@ -870,6 +996,11 @@ fn slot_refilled(heap: s64, class: s64 where 3 <= it < CLASS_COUNT) -> s64 {
     if page == 0 {
       page = page_for_class(heap, class)
       list_push(heap, offset: HEAP_AVAILABLE + class, page)
+      put(
+        address: heap,
+        offset: HEAP_CLASSES_USED,
+        value: get(address: heap, offset: HEAP_CLASSES_USED) | 1 << class,
+      )
     }
     stride := get(address: page, offset: PAGE_STRIDE)
     free := get(address: page, offset: PAGE_FREE)
@@ -1731,13 +1862,20 @@ pub fn heap_live_blocks(heap: s64) -> s64 {
 
 /// `words` words for a block that builds an arena's value: in the arena's outer heap, never counted until the arena's end counts what its value holds, and listed in the arena's placed list; outside an arena as `strata_allocate`.
 pub fn strata_allocate_result(words: s64) -> s64 {
-  heap := running_heap()
-  if heap == 0 || words < 0 {
+  running := running_heap()
+  if running == 0 || words < 0 {
     _ := runtime_panic(word_of("allocating with no heap"))
+  }
+  heap := get(
+    address: get(address: running, offset: HEAP_TASK),
+    offset: HEAP_ARENA,
+  )
+  if heap == 0 {
+    return allocate_in(heap: running, words, packed: false)
   }
   destination := get(address: heap, offset: HEAP_DESTINATION)
   if destination == 0 {
-    return allocate_in(heap, words, packed: false)
+    return allocate_in(heap: running, words, packed: false)
   }
   mut placed := destination
   if destination < 0 {
@@ -1797,13 +1935,13 @@ pub fn strata_staging_start(arena_heap, outer: s64) -> s64 {
   0
 }
 
-/// A new, empty placed list with room for `capacity` blocks, in the arena heap, which records it.
+/// A new, empty placed list with room for `capacity` blocks, in the task's heap (so the arena's heap stays empty when its value is all placed), which the arena heap records.
 fn placed_list_made(
   arena_heap, outer: s64,
   capacity: s64 where it >= 0,
 ) -> s64 {
   placed := allocate_in(
-    heap: arena_heap,
+    heap: get(address: arena_heap, offset: HEAP_TASK),
     words: PLACED_ENTRIES + capacity,
     packed: false,
   )
@@ -1833,6 +1971,7 @@ fn placed_list_grown(arena_heap, placed: s64) -> s64 {
     at += 1
   }
   put(address: grown, offset: PLACED_COUNT, value: count)
+  free_from(running: get(address: arena_heap, offset: HEAP_TASK), block: placed)
   grown
 }
 
@@ -1854,6 +1993,7 @@ pub fn strata_placed_freed(arena_heap: s64) -> s64 {
     }
     at += 1
   }
+  free_from(running: get(address: arena_heap, offset: HEAP_TASK), block: placed)
   0
 }
 
@@ -2102,6 +2242,33 @@ fn in_program_image(value: s64) -> Bool {
 /// A block a freed block's word reached: the task panics.
 fn freed_block_used() {
   _ := runtime_panic(word_of("a block is used after it was freed"))
+}
+
+/// 1 when one place holds the block at `value`, whose count is not 1: a block of the running arena (`HEAP_ARENA`, SPEC.md 10.3) or one it placed, that no second place took (`HELD_TWICE_BIT`); else 0.
+pub fn arena_held_once(value: s64) -> s64 {
+  if value & 1 != 0 || value < BLOCK_LIMIT {
+    return 0
+  }
+  header := get(address: value.wrapping_sub(8), offset: 0)
+  if header >> 32 != -1 {
+    if header >> 32 == FREED_COUNT >> 32 {
+      freed_block_used()
+    }
+    return 0
+  }
+  if header & HELD_TWICE_BIT != 0 {
+    return 0
+  }
+  if header & PLACED_BIT != 0 {
+    return 1
+  }
+  if header >> DEPTH_SHIFT & 255 == 0 {
+    return 0
+  }
+  get(
+    address: get(address: value & -PAGE_BYTES, offset: PAGE_OWNER),
+    offset: HEAP_ARENA_RUNNING,
+  )
 }
 
 /// The walk under way on the running thread.

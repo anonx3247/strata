@@ -375,11 +375,6 @@ type ExpressionForm =
   | Await { pub tasks: Expression }
   | Select { pub arms: []SelectArm }
   | Race { pub arms: []RaceArm }
-  | Arena {
-    pub inputs: []Expression,
-    pub size: Expression?,
-    pub body: Expression,
-  }
   | Allocated {
     pub allocator: Expression,
     pub inputs: []Expression,

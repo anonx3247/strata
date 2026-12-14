@@ -1,8 +1,10 @@
 // expect: an arena changes nothing outside it: `kept` is bound outside the arena
 fn f(rows: List[Int]) -> Int {
   mut kept: List[Int] = []
-  arena (rows, kept) {
+  mut scratch := arena()
+  scratch (rows, kept) {
     mut kept.push(rows.len().to_int())
   }
+  mut scratch.close()
   kept.len().to_int()
 }

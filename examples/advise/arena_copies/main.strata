@@ -1,4 +1,4 @@
-//! Arena copy-outs `strata advise` reports (SPEC.md 10.3): an arena whose value holds its input, and one whose value is the result of a call through a value.
+//! Arena findings `strata advise` reports (SPEC.md 10.3): an arena whose value holds its input, one whose value is the result of a call through a value, and a call through a value whose block goes to the task's heap.
 
 use std.io.Console
 
@@ -8,19 +8,38 @@ fn named(index: Int) -> String {
 
 /// The arena's value is its input: made before the arena, so copied out.
 fn kept_input(names: []String) -> []String {
-  arena (names) {
+  mut scratch := arena()
+  result := scratch (names) {
     names
   }
+  mut scratch.close()
+  result
 }
 
 /// The arena's value is made by a call through a value.
 fn made_through(make: (Int) -> String) -> String {
-  arena (make) {
+  mut scratch := arena()
+  result := scratch (make) {
     make(1)
   }
+  mut scratch.close()
+  result
+}
+
+/// A call through a value inside the arena's block: its text is made on the task's heap, not in the arena.
+fn length_through(make: (Int) -> String) -> Int {
+  mut scratch := arena()
+  result := scratch (make) {
+    made := make(2)
+    made.byte_len().to_int()
+  }
+  mut scratch.close()
+  result
 }
 
 fn main(cap console: Console) {
   kept := kept_input(names: [named(index: 1), named(index: 2)])
-  console.print(f"{kept.len()} {made_through(make: named)}")
+  console.print(
+    f"{kept.len()} {made_through(make: named)} {length_through(make: named)}",
+  )
 }

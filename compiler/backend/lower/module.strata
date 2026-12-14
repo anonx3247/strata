@@ -61,7 +61,6 @@ use syntax.tree.{
   Await,
   Select,
   Race,
-  Arena,
   Allocated,
   Frozen,
   SelectArm,
@@ -414,14 +413,13 @@ type Variable =
 /// The blocks a `continue` and a `break` of a loop go to.
 type Loop = { continue_to: BlockIndex, break_to: BlockIndex, regions: usize }
 
-/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began; `first` is the first slot its body made: each slot from it on is emptied before the arena's memory goes), a frozen region copies out the same and is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
+/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks; an arena's block (`slot` holds the arena, a word that holds nothing, `inputs` its inputs' saved counts, `before` the arena running before it) gives its value where it goes; a frozen region copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the region began) and is freed. `first` is the first slot the body made: each slot from it on is emptied before the region's memory goes. A frozen region's `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
 type Region =
   | ScopeRegion { slot: SlotIndex, bound: usize }
   | ArenaRegion {
     slot: SlotIndex,
     inputs: SlotIndex,
-    changed: []usize,
-    saved: []SlotIndex,
+    before: SlotIndex,
     first: SlotIndex,
   }
   | FrozenRegion {
@@ -465,6 +463,8 @@ type Frame = {
   looped_blocks: []LoopedBlocks = [],
   /// For a lambda run a bounded number of times each time its writer runs: the writer's routine.
   bounded_in: String? = None,
+  /// Whether the routine is a spawned task's body, which runs in a task of its own under no allocator.
+  task_body: Bool = false,
   /// The locals carried as narrow words too, by their binders.
   narrow: Dict[usize, NarrowLocal] = Dict {},
   /// The ranges `mutable_range` supposes variables in while it reads the values assigned to one, by their binders.
@@ -724,6 +724,7 @@ fn bounds_noted(routine: Routine, f: Frame) -> Routine {
     }
   }
   noted.bounded_in = f.bounded_in
+  noted.task_body = f.task_body
   noted
 }
 
@@ -7935,113 +7936,27 @@ fn lower_form(
     Race { arms } => lower_race(mut l, mut f, arms),
     Allocated { allocator, inputs, body } => {
       given := lower_expression(mut l, mut f, expression: allocator)
+      subject := concrete(l, type_: allocator.type_)
+      if is_arena(l, subject) {
+        return lowered_arena(
+          mut l,
+          mut f,
+          given,
+          subject,
+          inputs,
+          body,
+          type_: expression.type_,
+        )
+      }
       for input in inputs {
         skip(mut l, node: ExpressionNode(input))
       }
-      subject := concrete(l, type_: allocator.type_)
       value := lowered_under(mut l, mut f, given, subject, body)
       if counts_atomically(l, subject) {
         sealed_atomically(mut l, mut f, type_: body.type_, value)
       } else {
         value
       }
-    },
-    Arena { inputs, size: limit_given, body } => {
-      size_slot := match limit_given {
-        Some(wanted) => {
-          sized := lower_expression(mut l, mut f, expression: wanted)
-          count := word(
-            b: mut f.builder,
-            operation: Load { address: sized, offset: 1 },
-          )
-          bytes := numbers_call(
-            mut l,
-            mut f,
-            name: "int_word",
-            arguments: [count],
-          )
-          kept(mut f, value: bytes)
-        },
-        None => {
-          none := constant(b: mut f.builder, value: 0)
-          kept(mut f, value: none)
-        },
-      }
-      body_start := new_block(mut f.builder)
-      end_block(b: mut f.builder, end: Jump(body_start), next: body_start)
-      limit := read_slot(mut f, slot: size_slot)
-      made := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_arena_begin",
-        arguments: [limit],
-      )
-      slot := kept(mut f, value: made)
-      start := core_routine(
-        mut l,
-        name: "core:memory.arena_inputs_start",
-        arguments: [],
-      )
-      started := word(
-        b: mut f.builder,
-        operation: CallNamed { function: start, arguments: [] },
-      )
-      inputs_slot := kept(mut f, value: started)
-      for input in inputs {
-        read := lower_expression(mut l, mut f, expression: input)
-        match kind_read(mut l, type_: input.type_) {
-          Counted { release } => {
-            routine := walk_routine(mut l, release, walk: InputWalk)
-            saved_counts := read_slot(mut f, slot: inputs_slot)
-            _ := word(
-              b: mut f.builder,
-              operation: CallNamed {
-                function: routine,
-                arguments: [read, saved_counts],
-              },
-            )
-          },
-          Plain => {},
-        }
-      }
-      changed: []usize = []
-      saved: []SlotIndex = []
-      first := f.builder.slots
-      mut f.regions.push(
-        ArenaRegion { slot, inputs: inputs_slot, changed, saved, first: first },
-      )
-      value := lower_expression(mut l, mut f, expression: body)
-      _ := mut f.regions.pop()
-      kind := kind_read(mut l, type_: expression.type_)
-      outside := leave_region(
-        mut l,
-        mut f,
-        region: ArenaRegion {
-          slot,
-          inputs: inputs_slot,
-          changed,
-          saved,
-          first: first,
-        },
-        value,
-        kind,
-      )
-      for block in body_start.value..f.builder.current.value {
-        mut f.builder.uncounted.insert(block)
-      }
-      // the inputs are held to the arena's end, so that none is let go of inside its body, which counts nothing
-      for input in inputs {
-        match input.form {
-          Local { binder } => match f.variables.get(binder) {
-            Some(variable) => {
-              _ := read_variable(mut f, variable)
-            },
-            None => {},
-          },
-          _ => {},
-        }
-      }
-      outside
     },
     Frozen { inputs, bindings, body } => {
       mut givens: []ValueIndex = []
@@ -8486,6 +8401,7 @@ fn lower_closure(
   l.lambdas += 1
   name := f"{l.instance}$lambda{l.lambdas}"
   mut inner := new_frame(name, parameters: parameters.len() + 1)
+  inner.task_body = own_task
   if (own_task || l.bounded_lambda) && f.looped == 0 {
     inner.bounded_in = Some(f.builder.name)
   }
@@ -9233,7 +9149,21 @@ fn leave_region(
       )
       value
     },
-    ArenaRegion { slot, inputs, changed, saved, first } => {
+    ArenaRegion { slot, inputs, before, first } => {
+      // whether the body holds the value counted, read before the inputs, which count nothing until then, get their counts back
+      held_by_body := core_routine(
+        mut l,
+        name: "core:allocator.arena_counted",
+        arguments: [],
+      )
+      counted := if kind is (Counted { .. }) {
+        word(
+          b: mut f.builder,
+          operation: CallNamed { function: held_by_body, arguments: [value] },
+        )
+      } else {
+        constant(b: mut f.builder, value: 0)
+      }
       // the inputs get their counts back first, so that the value copies a part it shares with one
       restore := core_routine(
         mut l,
@@ -9245,18 +9175,40 @@ fn leave_region(
         b: mut f.builder,
         operation: CallNamed { function: restore, arguments: [saved_counts] },
       )
-      leave_copying(
+      made_until := f.builder.slots
+      left := core_routine(
         mut l,
-        mut f,
-        slot,
-        changed,
-        saved,
-        first,
-        value,
-        kind,
-        copy: "strata_arena_copy",
-        end: "strata_arena_end",
+        name: "core:allocator.arena_left",
+        arguments: [],
       )
+      scratch := read_slot(mut f, slot)
+      routine := copy_address(mut l, mut f, kind)
+      outer_arena := read_slot(mut f, slot: before)
+      copied := word(
+        b: mut f.builder,
+        operation: CallNamed {
+          function: left,
+          arguments: [scratch, value, routine, outer_arena, counted],
+        },
+      )
+      taken := word(b: mut f.builder, operation: Take(copied))
+      set_kind(b: mut f.builder, value: taken, kind)
+      out := kept(mut f, value: taken)
+      mut made := first.value
+      while made < made_until {
+        // a slot of an aggregate holds no block of the arena's own to forget
+        if f.builder.slot_types.get(SlotIndex(made)) is None {
+          nothing := constant(b: mut f.builder, value: 0)
+          _ := word(
+            b: mut f.builder,
+            operation: SwapSlot { slot: made, value: nothing },
+          )
+        }
+        made += 1
+      }
+      next := new_block(mut f.builder)
+      end_block(b: mut f.builder, end: Jump(next), next)
+      read_slot(mut f, slot: out)
     },
     FrozenRegion { slot, given, changed, saved, first } => leave_copying(
       mut l,
@@ -10539,10 +10491,39 @@ fn lower_call(
         b: mut f.builder,
         operation: Load { address: closure, offset: 1 },
       )
-      word(
+      called := word(
         b: mut f.builder,
         operation: CallAddress { address, arguments: values },
       )
+      mut in_arena := false
+      for region in f.regions {
+        if region is (ArenaRegion { .. }) {
+          in_arena = true
+        }
+      }
+      kind := kind_read(mut l, type_: expression.type_)
+      if in_arena && kind is (Counted { .. }) {
+        // made outside the arena, which the body counting nothing would never let go of: taken into the arena
+        taken := core_routine(
+          mut l,
+          name: "core:allocator.arena_taken",
+          arguments: [],
+        )
+        copy := copy_address(mut l, mut f, kind)
+        release := release_address(mut l, mut f, kind)
+        moved := word(
+          b: mut f.builder,
+          operation: CallNamed {
+            function: taken,
+            arguments: [called, copy, release],
+          },
+        )
+        result := word(b: mut f.builder, operation: Take(moved))
+        set_kind(b: mut f.builder, value: result, kind)
+        result
+      } else {
+        called
+      }
     },
     Bound { type_parameter, method } => {
       subject := l.bindings.get(type_parameter) or l.self_type
@@ -13598,6 +13579,92 @@ fn counts_atomically(l: Lowering, subject: Expression) -> Bool {
   }
 }
 
+/// Whether an allocator's type is an arena's (`SealedHeap`, SPEC.md 10.3): its block is sealed and its value leaves it.
+fn is_arena(l: Lowering, subject: Expression) -> Bool {
+  match core_key(index: l.index, name: "core:allocator.SealedHeap") {
+    Some(key) => has_impl(l, implemented: key, subject),
+    None => false,
+  }
+}
+
+/// `a (inputs) { body }` under an arena `a` (SPEC.md 10.3): the arena made the running one (`arena_entered`), its inputs taken out of counting, the body run under it as under any allocator with a heap of its own and counting nothing, and its value given where it goes when it ends (`arena_left`).
+fn lowered_arena(
+  mut l: Lowering,
+  mut f: Frame,
+  given: ValueIndex,
+  subject: Expression,
+  inputs: []Expression,
+  body: Expression,
+  type_: Expression?,
+) -> ValueIndex {
+  raw := word(b: mut f.builder, operation: Same(given))
+  slot := kept(mut f, value: raw)
+  body_start := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Jump(body_start), next: body_start)
+  entered := core_routine(
+    mut l,
+    name: "core:allocator.arena_entered",
+    arguments: [],
+  )
+  scratch := read_slot(mut f, slot)
+  outer_arena := word(
+    b: mut f.builder,
+    operation: CallNamed { function: entered, arguments: [scratch] },
+  )
+  before := kept(mut f, value: outer_arena)
+  start := core_routine(
+    mut l,
+    name: "core:memory.arena_inputs_start",
+    arguments: [],
+  )
+  started := word(
+    b: mut f.builder,
+    operation: CallNamed { function: start, arguments: [] },
+  )
+  inputs_slot := kept(mut f, value: started)
+  for input in inputs {
+    read := lower_expression(mut l, mut f, expression: input)
+    match kind_read(mut l, type_: input.type_) {
+      Counted { release } => {
+        routine := walk_routine(mut l, release, walk: InputWalk)
+        saved_counts := read_slot(mut f, slot: inputs_slot)
+        _ := word(
+          b: mut f.builder,
+          operation: CallNamed {
+            function: routine,
+            arguments: [read, saved_counts],
+          },
+        )
+      },
+      Plain => {},
+    }
+  }
+  first := f.builder.slots
+  region := ArenaRegion { slot, inputs: inputs_slot, before, first: first }
+  mut f.regions.push(region)
+  under := read_slot(mut f, slot)
+  value := lowered_under(mut l, mut f, given: under, subject, body)
+  _ := mut f.regions.pop()
+  kind := kind_read(mut l, type_)
+  outside := leave_region(mut l, mut f, region, value, kind)
+  for block in body_start.value..f.builder.current.value {
+    mut f.builder.uncounted.insert(block)
+  }
+  // the inputs are held to the arena's end, so that none is let go of inside its body, which counts nothing
+  for input in inputs {
+    match input.form {
+      Local { binder } => match f.variables.get(binder) {
+        Some(variable) => {
+          _ := read_variable(mut f, variable)
+        },
+        None => {},
+      },
+      _ => {},
+    }
+  }
+  outside
+}
+
 /// The end of `arc { body }` (SPEC.md 10.5): every block the value reaches counted atomically where it is, by `arc_sealed`.
 fn sealed_atomically(
   mut l: Lowering,
@@ -13694,7 +13761,7 @@ fn lowered_under(
   }
   _ := foreign_call(mut l, mut f, symbol: UNDER_BEGIN, arguments: marks)
   value := lower_expression(mut l, mut f, expression: body)
-  ended := if counted {
+  ended := if counted && !is_arena(l, subject) {
     []
   } else {
     [value]
@@ -15765,11 +15832,14 @@ fn lower_unique_instance(
   slot := f.result_slot
   exit := f.exit_block
   effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
-  alone := foreign_call(
+  held_once := core_routine(
     mut l,
-    mut f,
-    symbol: "strata_held_once",
-    arguments: [0],
+    name: "core:runtime.runtime_held_once",
+    arguments: [],
+  )
+  alone := word(
+    b: mut f.builder,
+    operation: CallNamed { function: held_once, arguments: [0] },
   )
   bit := truth(b: mut f.builder, word: alone)
   shared := new_block(mut f.builder)

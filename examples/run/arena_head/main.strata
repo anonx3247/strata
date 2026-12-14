@@ -1,0 +1,19 @@
+//! An allocator made by a call in a block's head (SPEC.md 10.3): `arena() (inputs) { … }` and `arena(size: …) { … }` close the arena when the block ends.
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  base: []s64 = [1, 2, 3]
+  grown := arena() (base) {
+    mut made := base
+    mut made.push(4)
+    made
+  }
+  doubled := arena(size: kibibytes(64)) (base) {
+    [item * 2 for item in base]
+  }
+  words := arena() {
+    ["one", "two"]
+  }
+  console.print(f"{grown} {doubled} {words} {base}")
+}

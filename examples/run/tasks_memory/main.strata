@@ -33,22 +33,28 @@ fn main(cap console: Console) {
   mut served := 0
   for request in 0..50 {
     if request % 7 != 0 {
-      served += arena (request) {
+      mut scratch := arena()
+      served += scratch (request) {
         sum(squares(count: request))
       }
+      mut scratch.close()
       if request % 10 == 0 {
-        made: Int = arena (request) {
+        mut counting := arena()
+        made: Int = counting (request) {
           squares(count: request).len().to_int()
         }
+        mut counting.close()
         mut kept.push(f"request {request}: {made} squares")
       }
     }
   }
   console.print(f"served {served}, kept {kept.len()}: {kept[0]}")
-  last: []Int = arena {
+  mut ending := arena()
+  last: []Int = ending {
     made := squares(count: 10)
     [made[9], made[8]]
   }
+  mut ending.close()
   console.print(f"an arena's value: {last[0]} and {last[1]}")
   words := ["frozen", "values", "are", "read", "by", "any", "task"]
   counts: []Int = frozen (words) {

@@ -754,17 +754,6 @@ static void test_nested_sharing(void) {
 
 static void test_memory_regions(void) {
   word outside = text_of("kept", 4);
-  word arena = strata_arena_begin(0);
-  word inside = 0;
-  for (int at = 0; at < 1000; at++) {
-    if (inside) strata_drop(inside);
-    inside = text_of("made in the arena", 17);
-  }
-  word out = strata_arena_copy(arena, inside, (word)strata_copy_leaf);
-  strata_drop(inside);
-  strata_arena_end(arena);
-  printf("arena: %.*s, outside %.*s\n", (int)text_length(out), text_bytes(out), (int)text_length(outside), text_bytes(outside));
-  strata_drop(out);
   // a frozen list whose first and third elements are one block: copied once
   word shared = text_of("one", 3);
   word list = strata_allocate(3);

@@ -393,6 +393,7 @@ fn operation_shifted(operation: Operation, first: usize) -> Operation {
 /// Whether a routine may be copied to allocate under an allocator: not the page allocator's own, nor the C runtime's, nor one whose counts are written by hand.
 fn copyable(routine: Routine) -> Bool {
   !routine.by_hand
+    && !routine.task_body
     && !routine.name.starts_with("strata_")
     && !routine.name.starts_with("core:pages.")
 }

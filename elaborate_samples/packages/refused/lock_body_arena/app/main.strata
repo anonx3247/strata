@@ -3,9 +3,11 @@
 fn main() {
   total := mutex(0)
   total.lock(mut count -> {
-    arena {
+    mut scratch := arena()
+    scratch {
       _ := [1, 2, 3].len()
     }
+    mut scratch.close()
     count += 1
   })
 }

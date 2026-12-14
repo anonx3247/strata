@@ -41,7 +41,6 @@ use syntax.tree.{
   Await,
   Select,
   Race,
-  Arena,
   Allocated,
   Frozen,
   It,
@@ -1143,63 +1142,6 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       }
       Sequence([Words("race "), braced_lines(lines)])
     },
-    Arena { inputs, size: limit_given, body } => Sequence(
-      [
-        Words("arena "),
-        if inputs.len() == 0 {
-          Words("")
-        } else {
-          Sequence(
-            [
-              listed(
-                opening: "(",
-                items: [input_name(
-                  site,
-                  part: input,
-                  place: inside(place),
-                ) for input in placed_in_order(
-                  items: inputs,
-                  start: part.start,
-                )],
-                closing: ")",
-              ),
-              Words(" "),
-            ],
-          )
-        },
-        match limit_given {
-          Some(given) => Sequence(
-            [
-              Words("size "),
-              expression(
-                site,
-                part: placed(
-                  written: given,
-                  start: part.start + expressions_size(written: inputs),
-                ),
-                place: inside(place),
-              ),
-              Words(" "),
-            ],
-          ),
-          None => Words(""),
-        },
-        block_form(
-          site,
-          part: placed(
-            written: body,
-            start: part.start
-              + expressions_size(written: inputs)
-              + match limit_given {
-                Some(given) => expression_size(given),
-                None => 0,
-              },
-          ),
-          place: inside(place),
-          lined: true,
-        ),
-      ],
-    ),
     Allocated { allocator, inputs, body } => Sequence(
       [
         expression(

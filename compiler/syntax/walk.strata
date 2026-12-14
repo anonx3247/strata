@@ -23,7 +23,6 @@ use syntax.tree.{
   Allocated,
   Alternatives,
   And,
-  Arena,
   Assert,
   Assign,
   Assume,
@@ -564,11 +563,6 @@ fn map_expression(
       changed := through_all(change, items: arms)
       Race { arms: changed }
     },
-    Arena { inputs, size, body } => Arena {
-      inputs: through_all(change, items: inputs),
-      size: through_optional(change, item: size),
-      body: through(change, item: body),
-    },
     Allocated { allocator, inputs, body } => Allocated {
       allocator: through(change, item: allocator),
       inputs: through_all(change, items: inputs),
@@ -1067,11 +1061,6 @@ fn push_expression_children(_expression: Expression, mut into: []Node) {
     Await { tasks } => mut into.push(ExpressionNode(tasks)),
     Select { arms } => push_nodes(items: arms, mut into),
     Race { arms } => push_nodes(items: arms, mut into),
-    Arena { inputs, size, body } => {
-      push_nodes(items: inputs, mut into)
-      push_optional(item: size, mut into)
-      mut into.push(ExpressionNode(body))
-    },
     Allocated { allocator, inputs, body } => {
       mut into.push(ExpressionNode(allocator))
       push_nodes(items: inputs, mut into)

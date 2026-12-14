@@ -90,11 +90,14 @@ fn summed(inbox: Receiver[Owned[[]Int]], outbox: Sender[Int]) {
   }
 }
 
-/// The label is built in an arena, freed at once when it ends.
+/// The label is built in an arena, freed at once when it closes.
 fn label_length(names: []String) -&gt; Int {
-  arena (names) {
+  mut scratch := arena()
+  length := scratch (names) {
     f"{names[0]} {names[1]}".byte_len().to_int()
   }
+  mut scratch.close()
+  length
 }</pre></div>
 </section>
 </div>

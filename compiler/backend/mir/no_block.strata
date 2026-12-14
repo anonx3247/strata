@@ -58,7 +58,6 @@ fn foreign_without_block(_name: String) -> Bool {
     || _name == "strata_drop"
     || _name == "strata_drop_closure"
     || _name == "strata_resource_drop"
-    || _name == "strata_held_once"
     || _name == "strata_heap_now"
     || _name == "strata_panic"
     || _name == "strata_fail"
