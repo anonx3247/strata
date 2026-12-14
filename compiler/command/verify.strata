@@ -110,6 +110,8 @@ use verification.obligation.walk.{
   proof_is_auto,
 }
 use storage.store.PackageFiles
+use storage.hashes.folder_hash
+use bytes.sha256.hexadecimal
 use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
@@ -1366,6 +1368,16 @@ pub fn command(
 ) -> Int {
   loaded := command_line.load(options, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
+  }
+  if options.flags.contains("--prover-hash") {
+    hash := folder_hash(
+      packages: loaded.packages,
+      package: "compiler",
+      folder: "verification",
+      leaving: ["verification", "prover_hash"],
+    )
+    console.print(hexadecimal(hash).slice(from: 0, to: 16))
+    return 0
   }
   verify_packages(
     packages: loaded.packages,
