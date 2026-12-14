@@ -80,10 +80,7 @@ pub type Logic = {
 /// The start of the name of each datatype made from core's generic type of a name, written whole (`core_key`): its key and the bracket that opens its arguments. A text no name starts with when core has no such type.
 pub fn generic_name_start(index: Index, name: String) -> String {
   match core_key(index, name) {
-    Some(key) => type_key(
-      Expression { type_: None, form: Global { key } },
-      table: index.table,
-    )
+    Some(key) => type_key(Expression { type_: None, form: Global { key } }, table: index.table)
       + "<",
     None => "no such type",
   }
@@ -152,10 +149,7 @@ fn payload_fields(mut logic: Logic, payload: Expression) -> []FieldDeclaration {
     RecordType { fields: declared, .. } => {
       for field in declared {
         mut fields.push(
-          FieldDeclaration {
-            name: f"{field.id}",
-            sort: sort_of(mut logic, type_: field.type_),
-          },
+          FieldDeclaration { name: f"{field.id}", sort: sort_of(mut logic, type_: field.type_) },
         )
       }
     },
@@ -163,17 +157,12 @@ fn payload_fields(mut logic: Logic, payload: Expression) -> []FieldDeclaration {
       mut place := 0
       for element in elements {
         mut fields.push(
-          FieldDeclaration {
-            name: f"{place}",
-            sort: sort_of(mut logic, type_: element),
-          },
+          FieldDeclaration { name: f"{place}", sort: sort_of(mut logic, type_: element) },
         )
         place += 1
       }
     },
-    _ => mut fields.push(
-      FieldDeclaration { name: "0", sort: sort_of(mut logic, type_: payload) },
-    ),
+    _ => mut fields.push(FieldDeclaration { name: "0", sort: sort_of(mut logic, type_: payload) }),
   }
   fields
 }
@@ -200,12 +189,7 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
         fields := match member.form {
           Named { inner, .. } => payload_fields(mut logic, payload: inner),
           Atom { .. } => [],
-          _ => [
-            FieldDeclaration {
-              name: "0",
-              sort: sort_of(mut logic, type_: member),
-            },
-          ],
+          _ => [FieldDeclaration { name: "0", sort: sort_of(mut logic, type_: member) }],
         }
         mut constructors.push(
           ConstructorDeclaration {
@@ -235,12 +219,7 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
 }
 
 /// The sort of the values of a type named by a key, with its type arguments.
-fn named_sort(
-  mut logic: Logic,
-  key: Id,
-  arguments: []Expression,
-  whole: Expression,
-) -> Sort {
+fn named_sort(mut logic: Logic, key: Id, arguments: []Expression, whole: Expression) -> Sort {
   logic_table := logic.index.table
   if Some(key) == logic.keys.bool {
     return BooleanSort
@@ -248,8 +227,7 @@ fn named_sort(
   if Some(key) == logic.keys.int
     || machine_integer(index: logic.index, type_: whole) is Some(_)
     || Some(key) == core_key(index: logic.index, name: "core:numbers.Signed")
-    || Some(key)
-      == core_key(index: logic.index, name: "core:numbers.Unsigned") {
+    || Some(key) == core_key(index: logic.index, name: "core:numbers.Unsigned") {
     return IntegerSort
   }
   if Some(key) == logic.keys.string {
@@ -257,37 +235,25 @@ fn named_sort(
   }
   if Some(key) == logic.keys.list {
     return match arguments.first() {
-      Some(element) => SequenceSort {
-        element: sort_of(mut logic, type_: element),
-      },
-      None => UninterpretedSort {
-        name: "type " + type_key(whole, table: logic_table),
-      },
+      Some(element) => SequenceSort { element: sort_of(mut logic, type_: element) },
+      None => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
     }
   }
   match entry_of(index: logic.index, key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
       TypeDefinition { value, .. } => {
-        mut logic.touched.insert(
-          key: key_text(key, table: logic_table),
-          value: key,
-        )
+        mut logic.touched.insert(key: key_text(key, table: logic_table), value: key)
         mut bindings: Dict[usize, Expression] = Dict {}
         mut place: usize = 0
         for parameter in type_definition_parameters(definition) {
           match arguments.get(place) {
-            Some(argument) => mut bindings.insert(
-              key: parameter,
-              value: argument,
-            ),
+            Some(argument) => mut bindings.insert(key: parameter, value: argument),
             None => (),
           }
           place += 1
         }
         match value.form {
-          Hole { .. } => UninterpretedSort {
-            name: "type " + type_key(whole, table: logic_table),
-          },
+          Hole { .. } => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
           RecordType { .. } => declare_shape(
             mut logic,
             name: type_key(whole, table: logic_table),
@@ -306,9 +272,7 @@ fn named_sort(
           _ => sort_of(mut logic, type_: substituted(bindings, type_: value)),
         }
       },
-      _ => UninterpretedSort {
-        name: "type " + type_key(whole, table: logic_table),
-      },
+      _ => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
     },
     Some(MemberEntry { module, owner, .. }) => {
       sum := Expression { type_: None, form: Global { key: owner.id } }
@@ -317,16 +281,11 @@ fn named_sort(
       } else {
         sort_of(
           mut logic,
-          type_: Expression {
-            type_: None,
-            form: TypeApplication { generic: sum, arguments },
-          },
+          type_: Expression { type_: None, form: TypeApplication { generic: sum, arguments } },
         )
       }
     },
-    _ => UninterpretedSort {
-      name: "type " + type_key(whole, table: logic_table),
-    },
+    _ => UninterpretedSort { name: "type " + type_key(whole, table: logic_table) },
   }
 }
 
@@ -337,24 +296,13 @@ pub fn sort_of(mut logic: Logic, type_: Expression) -> Sort {
   found := match plain.form {
     Global { key } => named_sort(mut logic, key, arguments: [], whole: plain),
     TypeApplication { .. } => match head_key(plain) {
-      Some(key) => named_sort(
-        mut logic,
-        key,
-        arguments: type_arguments(plain),
-        whole: plain,
-      ),
-      None => UninterpretedSort {
-        name: "type " + type_key(plain, table: logic_table),
-      },
+      Some(key) => named_sort(mut logic, key, arguments: type_arguments(plain), whole: plain),
+      None => UninterpretedSort { name: "type " + type_key(plain, table: logic_table) },
     },
     TupleType { elements } => if elements.len() == 0 {
       BooleanSort
     } else {
-      declare_shape(
-        mut logic,
-        name: type_key(plain, table: logic_table),
-        shape: plain,
-      )
+      declare_shape(mut logic, name: type_key(plain, table: logic_table), shape: plain)
     },
     RecordType { .. } => declare_shape(
       mut logic,
@@ -366,9 +314,7 @@ pub fn sort_of(mut logic: Logic, type_: Expression) -> Sort {
       name: type_key(plain, table: logic_table),
       shape: plain,
     ),
-    _ => UninterpretedSort {
-      name: "type " + type_key(plain, table: logic_table),
-    },
+    _ => UninterpretedSort { name: "type " + type_key(plain, table: logic_table) },
   }
   match found {
     UninterpretedSort { name } => if is_symbol_text(name) {

@@ -140,37 +140,30 @@ pub fn panicked[T](
   message: String = owned_of(
     runtime_text_of_bytes(address: message_address, length: message_length),
   )
-  trace: String = owned_of(
-    runtime_text_of_bytes(address: trace_address, length: trace_length),
-  )
+  trace: String = owned_of(runtime_text_of_bytes(address: trace_address, length: trace_length))
   Err(panic_of(message, trace))
 }
 
 /// A scope ends only after every task spawned in it has ended (`strata_scope_end`).
 law scope_waits(run: Run, finished: ScopeId, spawned: TaskId)
-  requires scope_ended(run, scope_: finished)
-    && tasks_of(run, scope_: finished).contains(spawned)
+  requires scope_ended(run, scope_: finished) && tasks_of(run, scope_: finished).contains(spawned)
   holds task_ended(run, task: spawned)
-    && end_visible(run, task: spawned).value
-      <= scope_end(run, scope_: finished).value
+    && end_visible(run, task: spawned).value <= scope_end(run, scope_: finished).value
 
 /// A race runs its winner's body only after every loser has stopped (`strata_race_wait`).
 law race_waits(run: Run, raced: RaceId, loser: TaskId)
   requires losers(run, race_: raced).contains(loser)
   holds task_ended(run, task: loser)
-    && end_visible(run, task: loser).value
-      <= body_start(run, race_: raced).value
+    && end_visible(run, task: loser).value <= body_start(run, race_: raced).value
 
 /// A task runs on one carrier for its whole life (`Task.carrier` is written once).
 law task_stays(run: Run, placed: TaskId, first, second: Time)
-  holds carrier_at(run, task: placed, at: first)
-    == carrier_at(run, task: placed, at: second)
+  holds carrier_at(run, task: placed, at: first) == carrier_at(run, task: placed, at: second)
 
 /// A task placed on a carrier runs there for its whole life.
 law placement_kept(run: Run, placed: TaskId, at: Time)
   requires placed_carrier(run, task: placed) >= 0
-  holds carrier_at(run, task: placed, at)
-    == placed_carrier(run, task: placed) % carriers_of(run)
+  holds carrier_at(run, task: placed, at) == placed_carrier(run, task: placed) % carriers_of(run)
 
 /// An `OwnThread` task shares its thread with no other task.
 law own_thread_alone(run: Run, alone, other: TaskId, at: Time)
@@ -189,13 +182,11 @@ law deadlock_reported(run: Run, at: Time)
 
 /// A run under one seed gives one order of tasks.
 law seed_replays(program, seed: s64)
-  holds schedule(seeded_run(program, seed))
-    == schedule(seeded_run(program, seed))
+  holds schedule(seeded_run(program, seed)) == schedule(seeded_run(program, seed))
 
 /// No wake is lost: a task parked and then unparked runs again (`park`, `unpark`).
 law no_lost_wake(run: Run, waiting: TaskId, at: Time)
-  requires parked(run, task: waiting, at)
-    && unparked_after(run, task: waiting, at)
+  requires parked(run, task: waiting, at) && unparked_after(run, task: waiting, at)
   holds runs_after(run, task: waiting, at)
 
 /// The rank of a lock: a `Mutex`'s first (a task holds one at most), channels by address, then the run, then a carrier.
@@ -210,18 +201,14 @@ pub fn lock_rank(_lock: Lock) -> (s64, s64) {
 
 /// Locks are taken in the one order: a thread that holds a lock takes only a lock of a higher rank.
 law lock_order(run: Run, thread: s64, held, taken: Lock, at: Time)
-  requires holds_lock(run, thread, lock: held, at)
-    && takes_lock(run, thread, lock: taken, at)
+  requires holds_lock(run, thread, lock: held, at) && takes_lock(run, thread, lock: taken, at)
   holds lock_rank(held).0 < lock_rank(taken).0
-    || lock_rank(held).0 == 0
-      && lock_rank(taken).0 == 0
-      && lock_rank(held).1 < lock_rank(taken).1
+    || lock_rank(held).0 == 0 && lock_rank(taken).0 == 0 && lock_rank(held).1 < lock_rank(taken).1
 
 /// A task's memory is given back before any other task can see its end (`task_end`).
 law end_after_memory(run: Run, finished: TaskId)
   requires task_ended(run, task: finished)
-  holds memory_returned(run, task: finished).value
-    <= end_visible(run, task: finished).value
+  holds memory_returned(run, task: finished).value <= end_visible(run, task: finished).value
 
 /// A blocking call never holds its carrier: its task is parked while it is under way (`strata_blocking_call`).
 law blocking_frees_carrier(run: Run, call: CallId, at: Time)

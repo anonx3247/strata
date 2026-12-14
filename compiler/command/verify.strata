@@ -4,17 +4,7 @@ use std.fs.Files
 use std.process.Process
 use std.io.Console
 use std.time.{Clock, seconds}
-use syntax.tree.{
-  Definition,
-  Function,
-  Extern,
-  Impl,
-  Requires,
-  Ensures,
-  Refinement,
-  Law,
-  Id,
-}
+use syntax.tree.{Definition, Function, Extern, Impl, Requires, Ensures, Refinement, Law, Id}
 use syntax.program.{Package, modules_of}
 use command.line as command_line
 use command.edit.json_text
@@ -128,11 +118,7 @@ use parallel.spread.{run_queue, runs_done, RunDone, results_in_order}
 fn milliseconds(cap process: Process) -> Int {
   match process.run(
     program: "/usr/bin/perl",
-    arguments: [
-      "-MTime::HiRes",
-      "-e",
-      "printf '%d', Time::HiRes::time() * 1000",
-    ],
+    arguments: ["-MTime::HiRes", "-e", "printf '%d', Time::HiRes::time() * 1000"],
     input: "",
   ) {
     Ok(finished) => finished.output.trimmed().parse_int() or 0,
@@ -222,9 +208,7 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
         Extern { contracts, .. } => {
           for clause in contracts {
             match clause.form {
-              Ensures { .. } => mut lines.push(
-                f"{name}: an extern's `ensures`",
-              ),
+              Ensures { .. } => mut lines.push(f"{name}: an extern's `ensures`"),
               Requires { .. } => if clause.assumed_ {
                 mut lines.push(f"{name}: an assumed contract")
               },
@@ -257,9 +241,7 @@ fn ends_wholly(
   mut whole := found.own
   mut asking.push(key)
   for callee in found.callees {
-    if whole
-      && callee != key
-      && !ends_wholly(facts, mut ends, key: callee, mut asking) {
+    if whole && callee != key && !ends_wholly(facts, mut ends, key: callee, mut asking) {
       whole = false
     }
   }
@@ -318,10 +300,7 @@ fn end_facts(
         Some(stood_for) => {
           mut facts.insert(
             key,
-            value: EndFacts {
-              own: stood_for.unknown is None,
-              callees: stood_for.named,
-            },
+            value: EndFacts { own: stood_for.unknown is None, callees: stood_for.named },
           )
           stood_for.named
         },
@@ -424,9 +403,7 @@ fn workers_of(_arguments: []String) -> usize ! String {
   mut after := false
   for argument in _arguments {
     if after {
-      count := argument.parse_int() or {
-        return f"`--workers` takes a number, not `{argument}`"
-      }
+      count := argument.parse_int() or { return f"`--workers` takes a number, not `{argument}`" }
       return match usize(count) {
         Ok(workers) => if workers > 0 {
           workers
@@ -452,12 +429,7 @@ fn workers_of(_arguments: []String) -> usize ! String {
 }
 
 /// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it.
-type Asked = {
-  stated: []Stated,
-  terms: Terms,
-  cache: ProofCache,
-  callees_end: Bool,
-}
+type Asked = { stated: []Stated, terms: Terms, cache: ProofCache, callees_end: Bool }
 
 /// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next one from a queue as they come free (each solver query is its own process): one slow definition holds up no other. As `queued_fold_is_sequential` states for `spread_fold`, the lines are those decided one after another.
 fn decide_queued(
@@ -507,10 +479,7 @@ fn decided_from_queue(
       Some(at) => match asked.get(at) {
         Some(item) => {
           _ := finished.send(
-            RunDone {
-              run: at,
-              results: [decided_one(settings, item, cap process)],
-            },
+            RunDone { run: at, results: [decided_one(settings, item, cap process)] },
           )
         },
         None => {
@@ -557,8 +526,7 @@ fn wanted_by(selector: String?, name: String) -> Bool {
 
 /// `MODULE.*` selects what is inside `MODULE` and nothing else.
 law module_selector_selects_inside(module, name: String)
-  holds wanted_by(selector: module + ".*", name)
-    == name.starts_with(module + ".")
+  holds wanted_by(selector: Some(module + ".*"), name) == name.starts_with(module + ".")
 
 /// Prints a line of `verify`'s report on standard output, unless `quiet`.
 fn say(quiet: Bool, cap console: Console, line: String) {
@@ -614,9 +582,7 @@ pub fn verify_packages(
   json := given.contains("--json")
   selector := selector_of(given)
   keeps := replaying
-    || !given.contains("--no-cache")
-      && options.rung is None
-      && !given.contains("--scripts")
+    || !given.contains("--no-cache") && options.rung is None && !given.contains("--scripts")
   loaded := if replaying {
     ProofCache {
       prover: prover_version(),
@@ -634,10 +600,7 @@ pub fn verify_packages(
       definitions: [],
     }
   } else if keeps {
-    rekeyed(
-      read_cache(folder, prover: prover_version(), cap disk),
-      change: from_stable,
-    )
+    rekeyed(read_cache(folder, prover: prover_version(), cap disk), change: from_stable)
   } else {
     empty_cache(prover_version())
   }
@@ -709,8 +672,7 @@ pub fn verify_packages(
     if wanted {
       for callee in calls_of(mut walk, placed).named {
         mut asking := [own_key]
-        if callee != own_key
-          && !ends_wholly(facts, ends: mut ended, key: callee, mut asking) {
+        if callee != own_key && !ends_wholly(facts, ends: mut ended, key: callee, mut asking) {
           callees_end = false
         }
       }
@@ -780,9 +742,7 @@ pub fn verify_packages(
           Ok(assertions) => mut scripts.push(
             f"; {name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
           ),
-          Err(_) => mut scripts.push(
-            f"; {name} node {asked.obligation.node}: no script",
-          ),
+          Err(_) => mut scripts.push(f"; {name} node {asked.obligation.node}: no script"),
         }
       }
     }
@@ -849,11 +809,7 @@ pub fn verify_packages(
         reused += kept.len()
         text := report(kept)
         for position in 0..text.len().saturating_sub(1) {
-          say(
-            quiet,
-            cap console,
-            line: text[position].replace(old_: own_key, new: name),
-          )
+          say(quiet, cap console, line: text[position].replace(old_: own_key, new: name))
         }
         continue
       },
@@ -899,8 +855,7 @@ pub fn verify_packages(
         None => false,
       }
       assert_node: usize? = match stated.get(asked_at) {
-        Some(asked) => if asked.kind == Asserted
-          && asked.blocked == Some(kernel_reason()) {
+        Some(asked) => if asked.kind == Asserted && asked.blocked == Some(kernel_reason()) {
           asked.obligation.node
         } else {
           None
@@ -915,17 +870,10 @@ pub fn verify_packages(
         }
         match found {
           Ok(ready) => {
-            in_time := proven_in_time(
-              prover: ready,
-              key: own,
-              assert_node,
-              cap clock,
-            )
+            in_time := proven_in_time(prover: ready, key: own, assert_node, cap clock)
             proven := match in_time {
               Some(done) => done.verdict,
-              None => Unknown {
-                reason: KernelTimedOut { seconds: Int(kernel_seconds()) },
-              },
+              None => Unknown { reason: KernelTimedOut { seconds: Int(kernel_seconds()) } },
             }
             reads := match in_time {
               Some(done) => done.reads,
@@ -945,11 +893,7 @@ pub fn verify_packages(
               mut decided.push(line)
             } else {
               mut decided.push(
-                Line {
-                  ...line,
-                  outcome: Outcome { verdict: proven, how: NotAsked },
-                  finding: None,
-                },
+                Line { ...line, outcome: Outcome { verdict: proven, how: NotAsked }, finding: None },
               )
             }
           },
@@ -1016,9 +960,7 @@ pub fn verify_packages(
       }
       mut depends: []OriginStamp = []
       for origin in walk.depends.keys().sorted() {
-        mut depends.push(
-          OriginStamp { origin, stamp: walk.depends.get(origin) or "" },
-        )
+        mut depends.push(OriginStamp { origin, stamp: walk.depends.get(origin) or "" })
       }
       replayed_entries += entries
       mut kept_entries.insert(key: own_key, value: entries)
@@ -1049,10 +991,7 @@ pub fn verify_packages(
     }
     text := report(decided)
     for position in 0..text.len().saturating_sub(1) {
-      shown := text[position].replace(
-        old_: key_text(placed.function.id, table),
-        new: name,
-      )
+      shown := text[position].replace(old_: key_text(placed.function.id, table), new: name)
       if json {
         node := match decided.get(position) {
           Some(line) => line.node,
@@ -1115,11 +1054,7 @@ pub fn verify_packages(
       } else if waits && ends {
         mut open.push(target)
       } else if waits {
-        say(
-          quiet,
-          cap console,
-          line: f"{target.name}: not fuzzed: it is not shown to end",
-        )
+        say(quiet, cap console, line: f"{target.name}: not fuzzed: it is not shown to end")
       }
     }
     open += pure_promises(package, index: walk.logic.index, selector)
@@ -1149,17 +1084,11 @@ pub fn verify_packages(
       if !binding.binding {
         continue
       }
-      promised := pure_promises(
-        package: binding,
-        index: walk.logic.index,
-        selector,
-      )
+      promised := pure_promises(package: binding, index: walk.logic.index, selector)
       binding_files := files.find(each -> each.name == binding.name) or continue
       if promised.len() > 0 {
         found += fuzz(
-          packages: packages.filter(
-            each -> each.name != package.name && each.name != binding.name,
-          )
+          packages: packages.filter(each -> each.name != package.name && each.name != binding.name)
             + [binding],
           files: binding_files,
           targets: promised,
@@ -1223,11 +1152,7 @@ pub fn verify_packages(
           }
         }
         if refuted == 0 {
-          say(
-            quiet,
-            cap console,
-            line: "  " + untied_text(failed: each.failed, lines),
-          )
+          say(quiet, cap console, line: "  " + untied_text(failed: each.failed, lines))
         }
         lines = marked
       }
@@ -1236,12 +1161,7 @@ pub fn verify_packages(
         for line in lines {
           (what, _) := kind_code(line.kind)
           if line.definition == each.key && is_open(line) && fuzzable(what) {
-            mut marked.push(
-              Line {
-                ...line,
-                outcome: Outcome { verdict: Fuzzed, how: NotAsked },
-              },
-            )
+            mut marked.push(Line { ...line, outcome: Outcome { verdict: Fuzzed, how: NotAsked } })
           } else {
             mut marked.push(line)
           }
@@ -1275,11 +1195,7 @@ pub fn verify_packages(
   }
   if keeps {
     if timed {
-      say(
-        quiet,
-        cap console,
-        line: f"  {reused} verdicts kept from strata.proofs",
-      )
+      say(quiet, cap console, line: f"  {reused} verdicts kept from strata.proofs")
     }
     match saved_cache(
       folder,
@@ -1328,11 +1244,7 @@ fn proven_in_time(
 }
 
 /// The kernel's proof of the law `key`, or of its assertion at `assert_node`.
-fn kernel_proof(
-  prover: Translator,
-  key: Id,
-  assert_node: usize?,
-) -> KernelProof {
+fn kernel_proof(prover: Translator, key: Id, assert_node: usize?) -> KernelProof {
   mut working := prover
   verdict := match assert_node {
     Some(node) => prove_assert_with(t: mut working, key, node),
@@ -1406,13 +1318,7 @@ pub fn command(
 
 /// Whether a kind, by its number in the cache, is a check that runs: a callee's `requires`, an `ensures`, a refinement, an `assert`, a divisor, an index, a `panic`.
 fn fuzzable(_what: Int) -> Bool {
-  _what == 0
-    || _what == 1
-    || _what == 2
-    || _what == 3
-    || _what == 10
-    || _what == 12
-    || _what == 13
+  _what == 0 || _what == 1 || _what == 2 || _what == 3 || _what == 10 || _what == 12 || _what == 13
 }
 
 /// Whether a line's verdict is unknown.
@@ -1424,11 +1330,7 @@ fn is_open(_line: Line) -> Bool {
 }
 
 /// The externs of `package` that `verify` runs (`is_pure_promise`), core's runtime declarations apart, whose names `selector` picks when given, as fuzzing targets.
-fn pure_promises(
-  package: Package,
-  index: Index,
-  selector: String?,
-) -> []Target {
+fn pure_promises(package: Package, index: Index, selector: String?) -> []Target {
   mut found: []Target = []
   for module in package.modules {
     for definition in module.module.definitions {
@@ -1437,9 +1339,7 @@ fn pure_promises(
         key := definition.id
         name := name_of(index, key)
         wanted := match selector {
-          Some(text) => name == text
-            || name.ends_with("." + text)
-            || name.starts_with(text + "."),
+          Some(text) => name == text || name.ends_with("." + text) || name.starts_with(text + "."),
           None => true,
         }
         if wanted {
@@ -1506,10 +1406,7 @@ fn untied_text(failed: FailedCheck, lines: []Line) -> String {
     EnsuresFailed { .. } => ("an `ensures`", no_node),
     ResultFailed { .. } => ("the refinement of a result", no_node),
     RequiresFailed { node: at, .. } => ("a callee's `requires`", Some(at)),
-    ArgumentFailed { node: at, .. } => (
-      "a callee's refined parameter",
-      Some(at),
-    ),
+    ArgumentFailed { node: at, .. } => ("a callee's refined parameter", Some(at)),
     DivisorFailed { node: at, .. } => ("a divisor", Some(at)),
     NotTied => {
       return "the run does not say which check failed: no line is refuted"
@@ -1517,12 +1414,7 @@ fn untied_text(failed: FailedCheck, lines: []Line) -> String {
   }
   mut open := 0
   for line in lines {
-    if may_be_of(
-      failed,
-      definition: line.definition,
-      node: line.node,
-      kind: line.kind,
-    )
+    if may_be_of(failed, definition: line.definition, node: line.node, kind: line.kind)
       && !holds_where_reached(line) {
       open += 1
     }

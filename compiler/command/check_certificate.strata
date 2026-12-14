@@ -17,23 +17,14 @@ use verification.certificate.{
   cached_verdicts,
   certificate_of_package,
 }
-use verification.proof_cache.{
-  CachedVerdict,
-  ProofCache,
-  prover_version,
-  rekeyed,
-  run_key_texts,
-}
+use verification.proof_cache.{CachedVerdict, ProofCache, prover_version, rekeyed, run_key_texts}
 use syntax.program.Package
 use verification.proven_checks.checks_left_out
 use command.line.{Options, load, failed, mistaken, home_path}
 use command.verify.verify_packages
 
 /// The checks a build leaves out by a certificate: those its proofs prove, each definition's as `proven_checks` finds them from its verdicts.
-pub fn certified_checks(
-  certificate: Certificate,
-  packages: []Package,
-) -> Set[String] {
+pub fn certified_checks(certificate: Certificate, packages: []Package) -> Set[String] {
   mut by_definition: Dict[String, []CachedVerdict] = Dict {}
   kept := ProofCache {
     prover: prover_version(),
@@ -74,17 +65,13 @@ pub fn differences(
     mut found.push("the compiler's hash is not the certificate's")
   }
   if certificate.toolchain != tools {
-    mut found.push(
-      f"the tools are `{tools}`, the certificate's `{certificate.toolchain}`",
-    )
+    mut found.push(f"the tools are `{tools}`, the certificate's `{certificate.toolchain}`")
   }
   if certificate.definitions != definitions {
     mut found.push("the definitions' code hashes are not the certificate's")
   }
   if certificate.executable != sha256(executable) {
-    mut found.push(
-      "the executable built again is not the one certified: its SHA-256 differs",
-    )
+    mut found.push("the executable built again is not the one certified: its SHA-256 differs")
   }
   found
 }
@@ -99,9 +86,7 @@ pub fn command(
 ) -> Int {
   path := options.extras.get(0) or {
     return mistaken(
-      messages: [
-        "strata: `check-certificate` needs FOLDER and NAME.certificate",
-      ],
+      messages: ["strata: `check-certificate` needs FOLDER and NAME.certificate"],
       cap console,
     )
   }
@@ -123,10 +108,7 @@ pub fn command(
   }
   output := options.output or { options.folder + "/.strata/certified" }
   runtime := options.runtime or {
-    process.variable("STRATA_RUNTIME") or home_path(
-      name: "runtime/runtime.c",
-      cap process,
-    )
+    process.variable("STRATA_RUNTIME") or home_path(name: "runtime/runtime.c", cap process)
   }
   settings := disk.read(options.folder + "/strata.toml") except ""
   match build_llvm(
@@ -142,10 +124,7 @@ pub fn command(
     cap process,
   ) {
     Ok(_) => (),
-    Err(_) => return failed(
-      messages: [options.folder + ": not built again"],
-      cap console,
-    ),
+    Err(_) => return failed(messages: [options.folder + ": not built again"], cap console),
   }
   executable := disk.read_bytes(output) except problem {
     return failed(messages: [output + ": " + problem.message], cap console)

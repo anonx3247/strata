@@ -6,24 +6,14 @@ use std.process.Process
 use syntax.tree.Id
 use syntax.dump.definition_lines
 use syntax.program.PackageModule
-use storage.codec_run.{
-  RunNames,
-  run_names,
-  encoded_module,
-  decoded_module,
-  path_text,
-}
+use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module, path_text}
 use parallel.spread.spread
 use package.current.load_current
 use command.edit.say_problems
 use command.line.{Options, load_around, report_problems}
 
 /// One module's check of `tree_round_trip`: its byte count, and whether it read back equal.
-fn round_trip(
-  names: RunNames,
-  position: usize,
-  placed: PackageModule,
-) -> (usize, Bool) {
+fn round_trip(names: RunNames, position: usize, placed: PackageModule) -> (usize, Bool) {
   bytes := encoded_module(names, placed)
   read := decoded_module(names, module_id: placed.module_id, bytes)
   (bytes.len(), read == Ok(placed.module))
@@ -32,9 +22,7 @@ fn round_trip(
 /// Where a module read back differs from it: the first table or definition that differs.
 pub fn difference(names: RunNames, placed: PackageModule) -> String {
   bytes := encoded_module(names, placed)
-  read := decoded_module(names, module_id: placed.module_id, bytes) except {
-    return "not read"
-  }
+  read := decoded_module(names, module_id: placed.module_id, bytes) except { return "not read" }
   before := placed.module
   if read.imports != before.imports {
     return "imports"
@@ -90,11 +78,7 @@ pub fn difference(names: RunNames, placed: PackageModule) -> String {
 }
 
 /// One module's bytes only.
-fn encoded_size(
-  names: RunNames,
-  position: usize,
-  placed: PackageModule,
-) -> usize {
+fn encoded_size(names: RunNames, position: usize, placed: PackageModule) -> usize {
   encoded_module(names, placed).len()
 }
 
@@ -139,11 +123,7 @@ pub fn command(
     return 0
   }
   results: [](usize, Bool) = if options.flags.contains("--sequential") {
-    [round_trip(
-      names,
-      position: index,
-      placed: modules[index],
-    ) for index in 0..modules.len()]
+    [round_trip(names, position: index, placed: modules[index]) for index in 0..modules.len()]
   } else {
     spread(context: names, items: modules, work: round_trip)
   }
@@ -162,9 +142,7 @@ pub fn command(
       )
     }
   }
-  console.print(
-    f"{modules.len()} modules, {total} bytes, {failed} not read back equal",
-  )
+  console.print(f"{modules.len()} modules, {total} bytes, {failed} not read back equal")
   if failed > 0 {
     1
   } else {

@@ -119,13 +119,11 @@ pub fn cost(happening: Happening, loop_depth: usize) -> Int {
 /// A finding inside one more loop costs more, up to 4 loops.
 law deeper_costs_more(happening: Happening, loop_depth: usize)
   requires loop_depth < 4
-  holds cost(happening, loop_depth)
-    < cost(happening, loop_depth: loop_depth + 1)
+  holds cost(happening, loop_depth) < cost(happening, loop_depth: loop_depth + 1)
 
 /// A copy on write costs more than a second holder in the same loops.
 law copies_cost_more(loop_depth: usize)
-  holds cost(happening: HeldTwice, loop_depth)
-    < cost(happening: CopiedOnWrite, loop_depth)
+  holds cost(happening: HeldTwice, loop_depth) < cost(happening: CopiedOnWrite, loop_depth)
 
 /// The fix for a cause.
 pub fn fix_for(_cause: Cause) -> Fix {
@@ -192,10 +190,7 @@ pub fn routine_findings(routine: Routine, lending: Set[String]) -> []Finding {
             Some(slot) => {
               if is_counted(routine.slot_kinds.get(slot.position()) or Plain)
                 && changes.contains(slot) {
-                change := changes.get(slot) or Change {
-                  name: "",
-                  earlier_calls: 0,
-                }
+                change := changes.get(slot) or Change { name: "", earlier_calls: 0 }
                 cause := cause_of(
                   routine,
                   lending,
@@ -220,12 +215,7 @@ pub fn routine_findings(routine: Routine, lending: Set[String]) -> []Finding {
               } else {
                 match defined.get(value) {
                   Some(ReadSlot(read)) => {
-                    if !read_later(
-                      routine,
-                      block_index,
-                      after: position,
-                      slot: read,
-                    ) {
+                    if !read_later(routine, block_index, after: position, slot: read) {
                       mut found.push(
                         Finding {
                           routine: routine.name,
@@ -299,9 +289,7 @@ pub fn arena_copies(routine: Routine, program: Program) -> []Finding {
         if reaching.contains(value)
           && routine.value_kinds.get(value.position()) is Some(Counted { .. }) {
           cause: Cause? = match defined.get(value) {
-            Some(Load { .. }) | Some(ReadSlot(_)) => if outside.contains(
-              value,
-            ) {
+            Some(Load { .. }) | Some(ReadSlot(_)) => if outside.contains(value) {
               ReadFromInput
             } else {
               None
@@ -413,8 +401,7 @@ fn made_inside(_routine: Routine) -> Set[ValueIndex] {
     } else {
       mut before: []ValueIndex = []
       for instruction in block.instructions {
-        if instruction.operation is (CallNamed { function, .. })
-          && ends_arena(function) {
+        if instruction.operation is (CallNamed { function, .. }) && ends_arena(function) {
           for value in before {
             mut inside.insert(value)
           }
@@ -475,14 +462,9 @@ fn made_outside(routine: Routine, inside: Set[ValueIndex]) -> Set[ValueIndex] {
 }
 
 /// Whether `value` is a call's result an arena's block takes in from the task's heap (`core:allocator.arena_taken`): a call through a value, which has no copy for the arena.
-fn taken_into_arena(
-  defined: Dict[ValueIndex, Operation],
-  value: ValueIndex,
-) -> Bool {
+fn taken_into_arena(defined: Dict[ValueIndex, Operation], value: ValueIndex) -> Bool {
   match defined.get(value) {
-    Some(CallNamed { function, .. }) => function.starts_with(
-      "core:allocator.arena_taken",
-    ),
+    Some(CallNamed { function, .. }) => function.starts_with("core:allocator.arena_taken"),
     _ => false,
   }
 }
@@ -536,10 +518,7 @@ fn changed_slots(
             match defined.get(argument) {
               Some(SlotAddress(slot)) => {
                 if !changed.contains(slot) {
-                  mut changed.insert(
-                    key: slot,
-                    value: Change { name, earlier_calls: earlier },
-                  )
+                  mut changed.insert(key: slot, value: Change { name, earlier_calls: earlier })
                 }
               },
               _ => {},
@@ -562,11 +541,7 @@ pub fn short_name(_routine: String) -> String {
 }
 
 /// The slot an instruction of a block after `after` writes `value` to.
-fn written_to(
-  block: BasicBlock,
-  after: usize,
-  value: ValueIndex,
-) -> SlotIndex? {
+fn written_to(block: BasicBlock, after: usize, value: ValueIndex) -> SlotIndex? {
   mut position: usize = 0
   for instruction in block.instructions {
     if position > after {
@@ -627,12 +602,7 @@ fn cause_of(
     } else {
       BorrowedParameter { position: index }
     },
-    FromSlot(slot) => if read_later(
-      routine,
-      block_index,
-      after: position,
-      slot,
-    ) {
+    FromSlot(slot) => if read_later(routine, block_index, after: position, slot) {
       StillRead
     } else {
       HeldPastLastUse
@@ -647,11 +617,7 @@ fn cause_of(
 }
 
 /// Whether a slot is read (or its address taken) after `after` in block `block_index`, or in a block reachable from its end.
-fn read_later(
-  routine: Routine,
-  block_index, after: usize,
-  slot: SlotIndex,
-) -> Bool {
+fn read_later(routine: Routine, block_index, after: usize, slot: SlotIndex) -> Bool {
   block := routine.blocks.get(block_index) or { return false }
   mut position: usize = 0
   for instruction in block.instructions {

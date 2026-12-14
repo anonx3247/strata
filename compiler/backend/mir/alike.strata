@@ -49,10 +49,7 @@ pub fn alike_merged(program: Program) -> Program {
     mut renamed_words: []CountedWord = []
     for counted in words {
       mut renamed_words.push(
-        CountedWord {
-          word: counted.word,
-          release: rename(name: counted.release),
-        },
+        CountedWord { word: counted.word, release: rename(name: counted.release) },
       )
     }
     if parts.get(rename(name: release)) is None {
@@ -98,10 +95,7 @@ pub fn alike_merged(program: Program) -> Program {
 }
 
 /// A routine renamed by `rename_in_place`.
-fn renamed_in_place(
-  original: Routine,
-  merged: Dict[String, String],
-) -> Routine {
+fn renamed_in_place(original: Routine, merged: Dict[String, String]) -> Routine {
   mut routine := original
   rename_in_place(mut routine, merged)
   routine
@@ -123,10 +117,7 @@ fn rename_in_place(mut routine: Routine, merged: Dict[String, String]) {
   while index < count {
     if names_merged(block: routine.blocks.item(index), merged) {
       mut block := routine.blocks.item(index)
-      mut routine.blocks.put(
-        index,
-        item: BasicBlock { instructions: [], end: block.end },
-      )
+      mut routine.blocks.put(index, item: BasicBlock { instructions: [], end: block.end })
       mut position: usize = 0
       while position < block.instructions.len() {
         instruction := block.instructions.item(position)
@@ -135,10 +126,7 @@ fn rename_in_place(mut routine: Routine, merged: Dict[String, String]) {
             index: position,
             item: Instruction {
               ...instruction,
-              operation: renamed_operation(
-                operation: instruction.operation,
-                rename,
-              ),
+              operation: renamed_operation(operation: instruction.operation, rename),
             },
           )
         }
@@ -167,10 +155,7 @@ fn kinds_renamed(mut kinds: []Kind, merged: Dict[String, String]) {
   while index < kinds.len() {
     kind := kinds.item(index)
     if kind_names_merged(kind, merged) {
-      mut kinds.put(
-        index,
-        item: renamed_kind(kind, rename: name -> merged.get(name) or name),
-      )
+      mut kinds.put(index, item: renamed_kind(kind, rename: name -> merged.get(name) or name))
     }
     index += 1
   }
@@ -185,10 +170,7 @@ fn kind_names_merged(kind: Kind, merged: Dict[String, String]) -> Bool {
 }
 
 /// Whether an operation names a routine of `merged` (as `names_in` reads it).
-fn operation_names_merged(
-  operation: Operation,
-  merged: Dict[String, String],
-) -> Bool {
+fn operation_names_merged(operation: Operation, merged: Dict[String, String]) -> Bool {
   match operation {
     FunctionAddress(function) => merged.contains(function),
     Unique { copy, .. } => merged.contains(copy),
@@ -218,11 +200,7 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
   mut shapes: Dict[Shape, usize] = Dict {}
   mut shape_of_routine: []usize = []
   mut references_of: [][]String = []
-  pieces: []RoutineShape = spread(
-    context: routines,
-    items: program.functions,
-    work: routine_shape,
-  )
+  pieces: []RoutineShape = spread(context: routines, items: program.functions, work: routine_shape)
   for piece in pieces {
     shape := piece.shape
     number := match shapes.get(shape) {
@@ -283,15 +261,8 @@ type Shape = { hidden: Routine, uncounted: []usize, kept: []usize }
 type RoutineShape = { shape: Shape, references: []String }
 
 /// The shape and references of `routine`, the `position`th, among the program's `routines`.
-fn routine_shape(
-  routines: Set[String],
-  position: usize,
-  routine: Routine,
-) -> RoutineShape {
-  RoutineShape {
-    shape: shape_of(routine, routines),
-    references: references(routine, routines),
-  }
+fn routine_shape(routines: Set[String], position: usize, routine: Routine) -> RoutineShape {
+  RoutineShape { shape: shape_of(routine, routines), references: references(routine, routines) }
 }
 
 /// A routine's shape: two routines of one shape name routines at the same places of their code (`references`), and are alike when those are alike.
@@ -398,17 +369,11 @@ fn renamed_kind(kind: Kind, rename: (String) -> String) -> Kind {
   }
 }
 
-fn renamed_operation(
-  operation: Operation,
-  rename: (String) -> String,
-) -> Operation {
+fn renamed_operation(operation: Operation, rename: (String) -> String) -> Operation {
   match operation {
     FunctionAddress(function) => FunctionAddress(rename(function)),
     Unique { value, copy } => Unique { value, copy: rename(copy) },
-    CallNamed { function, arguments } => CallNamed {
-      function: rename(function),
-      arguments,
-    },
+    CallNamed { function, arguments } => CallNamed { function: rename(function), arguments },
     Drop { value, release } => Drop { value, release: rename(release) },
     Release { value, release } => Release { value, release: rename(release) },
     _ => operation,
@@ -416,11 +381,7 @@ fn renamed_operation(
 }
 
 /// Merging alike routines changes no result: a call of a routine runs code alike to the code of the routine it calls instead.
-law merging_keeps_results(
-  program: Program,
-  world: World,
-  steps: Int where it >= 0,
-)
+law merging_keeps_results(program: Program, world: World, steps: Int where it >= 0)
   holds agree(
     first: run(program: alike_merged(program), world, counts: Ignored, steps),
     second: run(program, world, counts: Ignored, steps),

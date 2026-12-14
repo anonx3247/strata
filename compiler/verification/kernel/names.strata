@@ -100,11 +100,7 @@ pub type NamedTerm =
 pub type NamedArm = { pub names: []String, pub body: NamedTerm }
 
 /// The motive and arms a `MatchOn` gives another member of the inductive type's group; a member with none gets `True` and trivial arms.
-pub type MemberCase = {
-  pub inductive: String,
-  pub motive: NamedTerm,
-  pub arms: []NamedArm,
-}
+pub type MemberCase = { pub inductive: String, pub motive: NamedTerm, pub arms: []NamedArm }
 
 /// The environment, with a name for each of its constants, types and constructors.
 pub type Library = {
@@ -135,10 +131,7 @@ pub fn for_all(binders: [](String, NamedTerm), body: NamedTerm) -> NamedTerm {
 }
 
 /// The function taking each binder, the first outermost, to `body`.
-pub fn function_of(
-  binders: [](String, NamedTerm),
-  body: NamedTerm,
-) -> NamedTerm {
+pub fn function_of(binders: [](String, NamedTerm), body: NamedTerm) -> NamedTerm {
   mut result := body
   for binder in binders.reversed() {
     result = FunctionOf { name: binder.0, domain: binder.1, body: result }
@@ -162,10 +155,7 @@ pub fn empty_library() -> Library {
   mut table.insert(key: "Type", value: Sort(0))
   mut table.insert(key: "Equal", value: Equal(0))
   mut table.insert(key: "Reflexive", value: Reflexive(0))
-  mut table.insert(
-    key: "Equal.recursor",
-    value: EqualRecursor { level: 0, motive_level: 0 },
-  )
+  mut table.insert(key: "Equal.recursor", value: EqualRecursor { level: 0, motive_level: 0 })
   mut table.insert(key: "Integer", value: Integer)
   mut table.insert(key: "Integer.add", value: IntegerAdd)
   mut table.insert(key: "Integer.multiply", value: IntegerMultiply)
@@ -206,11 +196,7 @@ pub fn empty_library() -> Library {
 }
 
 /// The kernel term `named` stands for. `scope` names the variables in scope, the outermost first.
-pub fn resolve(
-  library: Library,
-  scope_: []String,
-  named: NamedTerm,
-) -> Term ! ProofError {
+pub fn resolve(library: Library, scope_: []String, named: NamedTerm) -> Term ! ProofError {
   match named {
     Name(name) => {
       for distance in 0..scope_.len() {
@@ -220,11 +206,7 @@ pub fn resolve(
       }
       match library.table.get(name) {
         Some(term) => term,
-        None => ProofError {
-          step: "resolve",
-          goal: name,
-          reason: f"no `{name}` is in scope",
-        },
+        None => ProofError { step: "resolve", goal: name, reason: f"no `{name}` is in scope" },
       }
     },
     Number(value) => IntegerLiteral(value),
@@ -264,9 +246,7 @@ pub fn resolve(
         context: [],
         term: result,
         fuel: DEFAULT_FUEL,
-      ) except error {
-        return refused(library, step: "resolve", goal: inductive, error)
-      }
+      ) except error { return refused(library, step: "resolve", goal: inductive, error) }
       for given in parameters {
         resolved := resolve(library, scope_, named: given)!
         match remaining {
@@ -293,18 +273,11 @@ pub fn resolve(
           Pi { domain: motive_type, body } => {
             given := if group.0 + member == id {
               resolve(library, scope_, named: motive)!
-            } else if member_case(
-              library,
-              others,
-              id: group.0 + member,
-            ) is Some(case_) {
+            } else if member_case(library, others, id: group.0 + member) is Some(case_) {
               resolve(library, scope_, named: case_.motive)!
             } else {
               match motive_type {
-                Pi { domain: carrier, .. } => Lambda {
-                  domain: carrier,
-                  body: truth,
-                },
+                Pi { domain: carrier, .. } => Lambda { domain: carrier, body: truth },
                 _ => truth,
               }
             }
@@ -324,9 +297,7 @@ pub fn resolve(
         count := constructor_count(
           environment: library.environment,
           id: group.0 + member,
-        ) except error {
-          return refused(library, step: "resolve", goal: inductive, error)
-        }
+        ) except error { return refused(library, step: "resolve", goal: inductive, error) }
         own_member := group.0 + member == id
         given_case := member_case(library, others, id: group.0 + member)
         member_arms := if own_member {
@@ -394,11 +365,7 @@ pub fn resolve(
 }
 
 /// The case `others` gives the group member `id`, if any.
-fn member_case(
-  library: Library,
-  others: []MemberCase,
-  id: usize,
-) -> MemberCase? {
+fn member_case(library: Library, others: []MemberCase, id: usize) -> MemberCase? {
   for case_ in others {
     if library.table.get(case_.inductive) == Some(Inductive(id)) {
       return case_
@@ -428,11 +395,7 @@ pub fn explain(library: Library, error: KernelError) -> String {
 }
 
 /// A proof error for a kernel error at `step`.
-pub fn refused(
-  library: Library,
-  step, goal: String,
-  error: KernelError,
-) -> ProofError {
+pub fn refused(library: Library, step, goal: String, error: KernelError) -> ProofError {
   ProofError { step, goal, reason: explain(library, error) }
 }
 
@@ -518,23 +481,11 @@ pub fn show(library: Library, scope_: []String, term: Term) -> String {
         _ => f"{show(library, scope_, term: head)}({join(parts: shown, separator: ", ")})",
       }
     },
-    Constant(id) => name_at(
-      names: library.constant_names,
-      index: id,
-      kind: "constant",
-    ),
-    Inductive(id) => name_at(
-      names: library.inductive_names,
-      index: id,
-      kind: "inductive",
-    ),
+    Constant(id) => name_at(names: library.constant_names, index: id, kind: "constant"),
+    Inductive(id) => name_at(names: library.inductive_names, index: id, kind: "inductive"),
     Constructor { inductive, index } => if inductive >= 0
       && inductive < library.constructor_names.len() {
-      name_at(
-        names: library.constructor_names[inductive],
-        index,
-        kind: "constructor",
-      )
+      name_at(names: library.constructor_names[inductive], index, kind: "constructor")
     } else {
       f"constructor{inductive}.{index}"
     },
@@ -658,16 +609,10 @@ pub fn with_inductive(
   id := library.inductive_names.len()
   mut table := library.table
   mut table.insert(key: name, value: Inductive(id))
-  mut table.insert(
-    key: f"{name}.recursor",
-    value: Recursor { inductive: id, level: 0 },
-  )
+  mut table.insert(key: f"{name}.recursor", value: Recursor { inductive: id, level: 0 })
   mut constructor_names: []String = []
   for index in 0..constructors.len() {
-    mut table.insert(
-      key: constructors[index].0,
-      value: Constructor { inductive: id, index },
-    )
+    mut table.insert(key: constructors[index].0, value: Constructor { inductive: id, index })
     mut constructor_names.push(constructors[index].0)
   }
   named := Library {
@@ -711,42 +656,20 @@ pub fn with_inductive(
 }
 
 /// What is to be proven: `statement`, in the context of hypotheses and variables with the types `context` and the names `names`, the outermost first.
-pub type Goal = {
-  pub context: []Term,
-  pub names: []String,
-  pub statement: Term,
-}
+pub type Goal = { pub context: []Term, pub names: []String, pub statement: Term }
 
 /// A proof error at `step` for `goal`.
-pub fn failed(
-  library: Library,
-  step: String,
-  goal: Goal,
-  reason: String,
-) -> ProofError {
-  ProofError {
-    step,
-    goal: show(library, scope_: goal.names, term: goal.statement),
-    reason,
-  }
+pub fn failed(library: Library, step: String, goal: Goal, reason: String) -> ProofError {
+  ProofError { step, goal: show(library, scope_: goal.names, term: goal.statement), reason }
 }
 
 /// A proof error for a kernel error at `step` for `goal`.
-pub fn refused_goal(
-  library: Library,
-  step: String,
-  goal: Goal,
-  error: KernelError,
-) -> ProofError {
+pub fn refused_goal(library: Library, step: String, goal: Goal, error: KernelError) -> ProofError {
   failed(library, step, goal, reason: explain(library, error))
 }
 
 /// SPEC.md 8.11 `checker_agrees`: every way the library grows is `kernel_core`'s: the environment it gives is the one `define` gives.
-law checker_agrees(
-  library, larger: Library,
-  name: String,
-  statement, value: Term,
-)
+law checker_agrees(library, larger: Library, name: String, statement, value: Term)
   requires with_constant(library, name, statement, value) == Ok(larger)
   holds define(environment: library.environment, statement, value)
     == Ok((larger.environment, constant_count(library.environment)))
@@ -761,12 +684,7 @@ law with_definition_agrees(
   requires with_definition(library, name, statement, value) == Ok(larger)
     && resolve(library, scope_: [], named: statement) == Ok(resolved_statement)
     && resolve(library, scope_: [], named: value) == Ok(resolved_value)
-  holds with_constant(
-    library,
-    name,
-    statement: resolved_statement,
-    value: resolved_value,
-  )
+  holds with_constant(library, name, statement: resolved_statement, value: resolved_value)
     == Ok(larger)
 
 /// A declaration is added by `declare`.
@@ -782,14 +700,8 @@ law with_declaration_agrees(
     == Ok((larger.environment, constant_count(library.environment)))
 
 /// Naming never changes the environment: a library that fails to grow leaves no trace, and one that grows holds every earlier name.
-law names_are_kept(
-  library, larger: Library,
-  name: String,
-  statement, value: Term,
-  earlier: String,
-)
-  requires with_constant(library, name, statement, value) == Ok(larger)
-    && earlier != name
+law names_are_kept(library, larger: Library, name: String, statement, value: Term, earlier: String)
+  requires with_constant(library, name, statement, value) == Ok(larger) && earlier != name
   holds larger.table.get(earlier) == library.table.get(earlier)
 
 /// The library with inductive types added together, with no parameters, of `Sort(0)`: each a name and its constructors, whose fields may use any of the names. Checked by `add_inductives`.
@@ -827,11 +739,7 @@ pub fn with_inductive_group(
       mut field_scope: []String = []
       mut fields: []Term = []
       for field in constructor.1 {
-        resolved := resolve(
-          library: named,
-          scope_: field_scope,
-          named: field.1,
-        )!
+        resolved := resolve(library: named, scope_: field_scope, named: field.1)!
         mut fields.push(resolved)
         mut field_scope.push(field.0)
       }

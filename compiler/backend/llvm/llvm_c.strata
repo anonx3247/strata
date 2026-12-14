@@ -595,22 +595,13 @@ extern c "LLVMModuleCreateWithNameInContext" fn llvm_module_create_with_name_in_
 ) -> Ptr
 
 /// Return a string representation of the module. Use LLVMDisposeMessage to free the string.
-extern c "LLVMPrintModuleToString" fn llvm_print_module_to_string(
-  _m: Ptr,
-) -> CString?
+extern c "LLVMPrintModuleToString" fn llvm_print_module_to_string(_m: Ptr) -> CString?
 
 /// Add a function to a module under a specified name.
-extern c "LLVMAddFunction" fn llvm_add_function(
-  m: Ptr,
-  name: CString,
-  function_ty: Ptr,
-) -> Ptr
+extern c "LLVMAddFunction" fn llvm_add_function(m: Ptr, name: CString, function_ty: Ptr) -> Ptr
 
 /// Obtain a Function value from a Module by its name.
-extern c "LLVMGetNamedFunction" fn llvm_get_named_function(
-  m: Ptr,
-  name: CString,
-) -> Ptr
+extern c "LLVMGetNamedFunction" fn llvm_get_named_function(m: Ptr, name: CString) -> Ptr
 
 /// Obtain an integer type from a context with specified bit width.
 extern c "LLVMInt1TypeInContext" fn llvm_int1_type_in_context(_c: Ptr) -> Ptr
@@ -623,31 +614,22 @@ extern c "LLVMInt32TypeInContext" fn llvm_int32_type_in_context(_c: Ptr) -> Ptr
 
 extern c "LLVMInt64TypeInContext" fn llvm_int64_type_in_context(_c: Ptr) -> Ptr
 
-extern c "LLVMInt128TypeInContext" fn llvm_int128_type_in_context(
-  _c: Ptr,
-) -> Ptr
+extern c "LLVMInt128TypeInContext" fn llvm_int128_type_in_context(_c: Ptr) -> Ptr
 
 /// Obtain a 16-bit floating point type from a context.
 extern c "LLVMHalfTypeInContext" fn llvm_half_type_in_context(_c: Ptr) -> Ptr
 
 /// Obtain a 16-bit brain floating point type from a context.
-extern c "LLVMBFloatTypeInContext" fn llvmb_float_type_in_context(
-  _c: Ptr,
-) -> Ptr
+extern c "LLVMBFloatTypeInContext" fn llvmb_float_type_in_context(_c: Ptr) -> Ptr
 
 /// Obtain a 32-bit floating point type from a context.
 extern c "LLVMFloatTypeInContext" fn llvm_float_type_in_context(_c: Ptr) -> Ptr
 
 /// Obtain a 64-bit floating point type from a context.
-extern c "LLVMDoubleTypeInContext" fn llvm_double_type_in_context(
-  _c: Ptr,
-) -> Ptr
+extern c "LLVMDoubleTypeInContext" fn llvm_double_type_in_context(_c: Ptr) -> Ptr
 
 /// Create a fixed size array type that refers to a specific type.
-extern c "LLVMArrayType2" fn llvm_array_type2(
-  element_type: Ptr,
-  element_count: u64,
-) -> Ptr
+extern c "LLVMArrayType2" fn llvm_array_type2(element_type: Ptr, element_count: u64) -> Ptr
 
 /// Create an opaque pointer type in a context.
 extern c "LLVMPointerTypeInContext" fn llvm_pointer_type_in_context(
@@ -668,23 +650,14 @@ extern c "LLVMConstNull" fn llvm_const_null(_ty: Ptr) -> Ptr
 extern c "LLVMGetPoison" fn llvm_get_poison(_ty: Ptr) -> Ptr
 
 /// Obtain a constant value for an integer type.
-extern c "LLVMConstInt" fn llvm_const_int(
-  int_ty: Ptr,
-  n: u64,
-  sign_extend: s32,
-) -> Ptr
+extern c "LLVMConstInt" fn llvm_const_int(int_ty: Ptr, n: u64, sign_extend: s32) -> Ptr
 
 extern c "LLVMSetLinkage" fn llvm_set_linkage(global: Ptr, linkage: s32)
 
-extern c "LLVMSetUnnamedAddress" fn llvm_set_unnamed_address(
-  global: Ptr,
-  unnamed_addr: s32,
-)
+extern c "LLVMSetUnnamedAddress" fn llvm_set_unnamed_address(global: Ptr, unnamed_addr: s32)
 
 /// Returns the "value type" of a global value.  This differs from the formal type of a global value which is always a pointer type.
-extern c "LLVMGlobalGetValueType" fn llvm_global_get_value_type(
-  _global: Ptr,
-) -> Ptr
+extern c "LLVMGlobalGetValueType" fn llvm_global_get_value_type(_global: Ptr) -> Ptr
 
 /// Set the preferred alignment of the value. @see llvm::AllocaInst::setAlignment() @see llvm::LoadInst::setAlignment() @see llvm::StoreInst::setAlignment() @see llvm::AtomicRMWInst::setAlignment() @see llvm::AtomicCmpXchgInst::setAlignment() @see llvm::GlobalValue::setAlignment()
 extern c "LLVMSetAlignment" fn llvm_set_alignment(v: Ptr, bytes: u32)
@@ -692,21 +665,12 @@ extern c "LLVMSetAlignment" fn llvm_set_alignment(v: Ptr, bytes: u32)
 /// @defgroup LLVMCoreValueConstantGlobalVariable Global Variables
 extern c "LLVMAddGlobal" fn llvm_add_global(m, ty: Ptr, name: CString) -> Ptr
 
-extern c "LLVMSetInitializer" fn llvm_set_initializer(
-  global_var, constant_val: Ptr,
-)
+extern c "LLVMSetInitializer" fn llvm_set_initializer(global_var, constant_val: Ptr)
 
-extern c "LLVMSetGlobalConstant" fn llvm_set_global_constant(
-  global_var: Ptr,
-  is_constant: s32,
-)
+extern c "LLVMSetGlobalConstant" fn llvm_set_global_constant(global_var: Ptr, is_constant: s32)
 
 /// Add an attribute to a function.
-extern c "LLVMAddAttributeAtIndex" fn llvm_add_attribute_at_index(
-  f: Ptr,
-  idx: u32,
-  a: Ptr,
-)
+extern c "LLVMAddAttributeAtIndex" fn llvm_add_attribute_at_index(f: Ptr, idx: u32, a: Ptr)
 
 /// Obtain the parameter at the specified index.
 extern c "LLVMGetParam" fn llvm_get_param(fn_: Ptr, index: u32) -> Ptr
@@ -718,13 +682,9 @@ extern c "LLVMAppendBasicBlockInContext" fn llvm_append_basic_block_in_context(
 ) -> Ptr
 
 /// @defgroup LLVMCCoreInstructionBuilder Instruction Builders
-extern c "LLVMCreateBuilderInContext" fn llvm_create_builder_in_context(
-  _c: Ptr,
-) -> Ptr
+extern c "LLVMCreateBuilderInContext" fn llvm_create_builder_in_context(_c: Ptr) -> Ptr
 
-extern c "LLVMPositionBuilderAtEnd" fn llvm_position_builder_at_end(
-  builder, block: Ptr,
-)
+extern c "LLVMPositionBuilderAtEnd" fn llvm_position_builder_at_end(builder, block: Ptr)
 
 extern c "LLVMDisposeBuilder" fn llvm_dispose_builder(_builder: Ptr)
 
@@ -735,25 +695,13 @@ extern c "LLVMBuildRet" fn llvm_build_ret(argument_0, v: Ptr) -> Ptr
 
 extern c "LLVMBuildBr" fn llvm_build_br(argument_0, dest: Ptr) -> Ptr
 
-extern c "LLVMBuildCondBr" fn llvm_build_cond_br(
-  argument_0, if_, then, else_: Ptr,
-) -> Ptr
+extern c "LLVMBuildCondBr" fn llvm_build_cond_br(argument_0, if_, then, else_: Ptr) -> Ptr
 
-extern c "LLVMBuildUnreachable" fn llvm_build_unreachable(
-  _argument_0: Ptr,
-) -> Ptr
+extern c "LLVMBuildUnreachable" fn llvm_build_unreachable(_argument_0: Ptr) -> Ptr
 
-extern c "LLVMBuildBinOp" fn llvm_build_bin_op(
-  b: Ptr,
-  op: s32,
-  lhs, rhs: Ptr,
-  name: CString,
-) -> Ptr
+extern c "LLVMBuildBinOp" fn llvm_build_bin_op(b: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr
 
-extern c "LLVMBuildAlloca" fn llvm_build_alloca(
-  argument_0, ty: Ptr,
-  name: CString,
-) -> Ptr
+extern c "LLVMBuildAlloca" fn llvm_build_alloca(argument_0, ty: Ptr, name: CString) -> Ptr
 
 extern c "LLVMBuildLoad2" fn llvm_build_load2(
   argument_0, ty, pointer_val: Ptr,
@@ -854,11 +802,7 @@ extern c "LLVMConstStructInContext" fn llvm_const_struct_in_context(
   requires Int(count) == Int(values.len())
 
 /// The constant array of `values`, each of `element`.
-extern c "LLVMConstArray2" fn llvm_const_array2(
-  element: Ptr,
-  values: [..]Ptr,
-  length: u64,
-) -> Ptr
+extern c "LLVMConstArray2" fn llvm_const_array2(element: Ptr, values: [..]Ptr, length: u64) -> Ptr
   requires Int(length) == Int(values.len())
 
 /// The constant `[N x i8]` of the bytes of `text`.
@@ -919,10 +863,7 @@ pub type LlvmAttribute = { pub pointer: Ptr }
 /// An empty module named `name` in `context`.
 pub fn module_in(context: LlvmContext, name: String) -> LlvmModule {
   LlvmModule {
-    pointer: llvm_module_create_with_name_in_context(
-      module_id: name,
-      c: context.pointer,
-    ),
+    pointer: llvm_module_create_with_name_in_context(module_id: name, c: context.pointer),
   }
 }
 
@@ -974,18 +915,13 @@ pub fn void_type(context: LlvmContext) -> LlvmType {
 
 /// The opaque pointer type `ptr`.
 pub fn pointer_type(context: LlvmContext) -> LlvmType {
-  LlvmType {
-    pointer: llvm_pointer_type_in_context(c: context.pointer, address_space: 0),
-  }
+  LlvmType { pointer: llvm_pointer_type_in_context(c: context.pointer, address_space: 0) }
 }
 
 /// `[count x element]`.
 pub fn array_type(element: LlvmType, count: Int) -> LlvmType {
   LlvmType {
-    pointer: llvm_array_type2(
-      element_type: element.pointer,
-      element_count: u64(count) except 0,
-    ),
+    pointer: llvm_array_type2(element_type: element.pointer, element_count: u64(count) except 0),
   }
 }
 
@@ -1012,10 +948,7 @@ pub fn struct_type(context: LlvmContext, elements: []LlvmType) -> LlvmType {
 
 /// The type of a function taking `parameters` and giving `result`.
 pub fn function_type(result: LlvmType, parameters: []LlvmType) -> LlvmType {
-  pointers := pointers_of(
-    handles: parameters,
-    pointer: handle -> handle.pointer,
-  )
+  pointers := pointers_of(handles: parameters, pointer: handle -> handle.pointer)
   match u32(pointers.len()) {
     Ok(count) => LlvmType {
       pointer: llvm_function_type(
@@ -1048,11 +981,7 @@ pub fn constant_integer(integer: LlvmType, value: Int) -> LlvmValue {
   if value >= 0 {
     match u64(value) {
       Ok(small) => return LlvmValue {
-        pointer: llvm_const_int(
-          int_ty: integer.pointer,
-          n: small,
-          sign_extend: 0,
-        ),
+        pointer: llvm_const_int(int_ty: integer.pointer, n: small, sign_extend: 0),
       },
       Err(_) => {},
     }
@@ -1064,11 +993,7 @@ pub fn constant_integer(integer: LlvmType, value: Int) -> LlvmValue {
     remainder
   }
   LlvmValue {
-    pointer: llvm_const_int(
-      int_ty: integer.pointer,
-      n: u64(low) except 0,
-      sign_extend: 0,
-    ),
+    pointer: llvm_const_int(int_ty: integer.pointer, n: u64(low) except 0, sign_extend: 0),
   }
 }
 
@@ -1081,10 +1006,7 @@ pub fn constant_wide(integer: LlvmType, value: Int) -> LlvmValue {
   } else {
     remainder
   }
-  words := [
-    u64(positive % word_range()) except 0,
-    u64(positive / word_range()) except 0,
-  ]
+  words := [u64(positive % word_range()) except 0, u64(positive / word_range()) except 0]
   LlvmValue {
     pointer: llvm_const_int_of_arbitrary_precision(
       integer_type: integer.pointer,
@@ -1172,11 +1094,7 @@ pub fn constant_global(
   alignment: Int,
   unnamed: Bool,
 ) -> LlvmValue {
-  global := llvm_add_global(
-    m: module.pointer,
-    ty: type_of(value: initial).pointer,
-    name,
-  )
+  global := llvm_add_global(m: module.pointer, ty: type_of(value: initial).pointer, name)
   llvm_set_initializer(global_var: global, constant_val: initial.pointer)
   llvm_set_global_constant(global_var: global, is_constant: 1)
   llvm_set_linkage(global, linkage: linkage_number(linkage))
@@ -1190,22 +1108,12 @@ pub fn constant_global(
 }
 
 /// The function `name` of `module` with the type `type_`, declared when it isn't there.
-pub fn function_named(
-  module: LlvmModule,
-  name: String,
-  type_: LlvmType,
-) -> LlvmValue {
+pub fn function_named(module: LlvmModule, name: String, type_: LlvmType) -> LlvmValue {
   found := llvm_get_named_function(m: module.pointer, name)
   if found != null_pointer() {
     LlvmValue { pointer: found }
   } else {
-    LlvmValue {
-      pointer: llvm_add_function(
-        m: module.pointer,
-        name,
-        function_ty: type_.pointer,
-      ),
-    }
+    LlvmValue { pointer: llvm_add_function(m: module.pointer, name, function_ty: type_.pointer) }
   }
 }
 
@@ -1225,28 +1133,17 @@ pub fn set_linkage(global: LlvmValue, linkage: Linkage) {
 
 /// The function's parameter at `index`.
 pub fn parameter(function: LlvmValue, index: Int) -> LlvmValue {
-  LlvmValue {
-    pointer: llvm_get_param(fn_: function.pointer, index: u32(index) except 0),
-  }
+  LlvmValue { pointer: llvm_get_param(fn_: function.pointer, index: u32(index) except 0) }
 }
 
 /// The function attribute `name` with no value (`alwaysinline`).
 pub fn enum_attribute(context: LlvmContext, name: String) -> LlvmAttribute {
   kind := llvm_get_enum_attribute_kind_for_name(name, length: name.byte_len())
-  LlvmAttribute {
-    pointer: llvm_create_enum_attribute(
-      c: context.pointer,
-      kind_id: kind,
-      val: 0,
-    ),
-  }
+  LlvmAttribute { pointer: llvm_create_enum_attribute(c: context.pointer, kind_id: kind, val: 0) }
 }
 
 /// The attribute `"key"="value"`.
-pub fn string_attribute(
-  context: LlvmContext,
-  key, value: String,
-) -> LlvmAttribute {
+pub fn string_attribute(context: LlvmContext, key, value: String) -> LlvmAttribute {
   LlvmAttribute {
     pointer: llvm_create_string_attribute(
       c: context.pointer,
@@ -1260,21 +1157,13 @@ pub fn string_attribute(
 
 /// Gives the function itself (not a parameter or its result) `attribute`.
 pub fn add_function_attribute(function: LlvmValue, attribute: LlvmAttribute) {
-  llvm_add_attribute_at_index(
-    f: function.pointer,
-    idx: 4294967295,
-    a: attribute.pointer,
-  )
+  llvm_add_attribute_at_index(f: function.pointer, idx: 4294967295, a: attribute.pointer)
 }
 
 /// A new block at the end of `function`.
 pub fn append_block(context: LlvmContext, function: LlvmValue) -> LlvmBlock {
   LlvmBlock {
-    pointer: llvm_append_basic_block_in_context(
-      c: context.pointer,
-      fn_: function.pointer,
-      name: "",
-    ),
+    pointer: llvm_append_basic_block_in_context(c: context.pointer, fn_: function.pointer, name: ""),
   }
 }
 
@@ -1292,11 +1181,7 @@ pub fn position_at_end(builder: LlvmBuilder, block: LlvmBlock) {
 }
 
 /// An instruction of two operands, by `LLVMOpcode`'s number (`add` is 8).
-pub fn binary(
-  builder: LlvmBuilder,
-  opcode: s32,
-  left, right: LlvmValue,
-) -> LlvmValue {
+pub fn binary(builder: LlvmBuilder, opcode: s32, left, right: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_bin_op(
       b: builder.pointer,
@@ -1309,11 +1194,7 @@ pub fn binary(
 }
 
 /// An `icmp`, by `LLVMIntPredicate`'s number (`eq` is 32).
-pub fn integer_compare(
-  builder: LlvmBuilder,
-  predicate: s32,
-  left, right: LlvmValue,
-) -> LlvmValue {
+pub fn integer_compare(builder: LlvmBuilder, predicate: s32, left, right: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_i_cmp(
       argument_0: builder.pointer,
@@ -1326,11 +1207,7 @@ pub fn integer_compare(
 }
 
 /// An `fcmp`, by `LLVMRealPredicate`'s number (`olt` is 4).
-pub fn float_compare(
-  builder: LlvmBuilder,
-  predicate: s32,
-  left, right: LlvmValue,
-) -> LlvmValue {
+pub fn float_compare(builder: LlvmBuilder, predicate: s32, left, right: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_f_cmp(
       argument_0: builder.pointer,
@@ -1343,12 +1220,7 @@ pub fn float_compare(
 }
 
 /// A conversion to `target`, by `LLVMOpcode`'s number (`zext` is 31).
-pub fn cast(
-  builder: LlvmBuilder,
-  opcode: s32,
-  value: LlvmValue,
-  target: LlvmType,
-) -> LlvmValue {
+pub fn cast(builder: LlvmBuilder, opcode: s32, value: LlvmValue, target: LlvmType) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_cast(
       b: builder.pointer,
@@ -1361,11 +1233,7 @@ pub fn cast(
 }
 
 /// `aggregate` with `value` as its element at `index`.
-pub fn insert_value(
-  builder: LlvmBuilder,
-  aggregate, value: LlvmValue,
-  index: Int,
-) -> LlvmValue {
+pub fn insert_value(builder: LlvmBuilder, aggregate, value: LlvmValue, index: Int) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_insert_value(
       argument_0: builder.pointer,
@@ -1379,19 +1247,11 @@ pub fn insert_value(
 
 /// `<count x element>`.
 pub fn vector_type(element: LlvmType, count: Int) -> LlvmType {
-  LlvmType {
-    pointer: llvm_vector_type(
-      element: element.pointer,
-      count: u32(count) except 1,
-    ),
-  }
+  LlvmType { pointer: llvm_vector_type(element: element.pointer, count: u32(count) except 1) }
 }
 
 /// The lane `index` of `vector`.
-pub fn extract_element(
-  builder: LlvmBuilder,
-  vector, index: LlvmValue,
-) -> LlvmValue {
+pub fn extract_element(builder: LlvmBuilder, vector, index: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_extract_element(
       builder: builder.pointer,
@@ -1403,10 +1263,7 @@ pub fn extract_element(
 }
 
 /// `vector` with `element` in the lane `index`.
-pub fn insert_element(
-  builder: LlvmBuilder,
-  vector, element, index: LlvmValue,
-) -> LlvmValue {
+pub fn insert_element(builder: LlvmBuilder, vector, element, index: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_insert_element(
       builder: builder.pointer,
@@ -1419,10 +1276,7 @@ pub fn insert_element(
 }
 
 /// `condition ? then : otherwise`, lane by lane for vectors.
-pub fn select_value(
-  builder: LlvmBuilder,
-  condition, then, otherwise: LlvmValue,
-) -> LlvmValue {
+pub fn select_value(builder: LlvmBuilder, condition, then, otherwise: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_select(
       argument_0: builder.pointer,
@@ -1435,11 +1289,7 @@ pub fn select_value(
 }
 
 /// The element of `aggregate` at `index`.
-pub fn extract_value(
-  builder: LlvmBuilder,
-  aggregate: LlvmValue,
-  index: Int,
-) -> LlvmValue {
+pub fn extract_value(builder: LlvmBuilder, aggregate: LlvmValue, index: Int) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_extract_value(
       argument_0: builder.pointer,
@@ -1470,16 +1320,8 @@ pub fn load(
 }
 
 /// A store of `value` at `address`, aligned as `load` is.
-pub fn store(
-  builder: LlvmBuilder,
-  value, address: LlvmValue,
-  alignment: Int = 0,
-) {
-  stored := llvm_build_store(
-    argument_0: builder.pointer,
-    val: value.pointer,
-    ptr: address.pointer,
-  )
+pub fn store(builder: LlvmBuilder, value, address: LlvmValue, alignment: Int = 0) {
+  stored := llvm_build_store(argument_0: builder.pointer, val: value.pointer, ptr: address.pointer)
   if alignment > 0 {
     llvm_set_alignment(v: stored, bytes: u32(alignment) except 8)
   }
@@ -1505,16 +1347,8 @@ pub fn element_address(
 }
 
 /// A stack slot of `type_` aligned to `alignment` bytes.
-pub fn stack_slot(
-  builder: LlvmBuilder,
-  type_: LlvmType,
-  alignment: Int,
-) -> LlvmValue {
-  slot := llvm_build_alloca(
-    argument_0: builder.pointer,
-    ty: type_.pointer,
-    name: "",
-  )
+pub fn stack_slot(builder: LlvmBuilder, type_: LlvmType, alignment: Int) -> LlvmValue {
+  slot := llvm_build_alloca(argument_0: builder.pointer, ty: type_.pointer, name: "")
   llvm_set_alignment(v: slot, bytes: u32(alignment) except 8)
   LlvmValue { pointer: slot }
 }
@@ -1546,11 +1380,7 @@ pub fn jump(builder: LlvmBuilder, target: LlvmBlock) {
   _ := llvm_build_br(argument_0: builder.pointer, dest: target.pointer)
 }
 
-pub fn branch(
-  builder: LlvmBuilder,
-  condition: LlvmValue,
-  then, otherwise: LlvmBlock,
-) {
+pub fn branch(builder: LlvmBuilder, condition: LlvmValue, then, otherwise: LlvmBlock) {
   _ := llvm_build_cond_br(
     argument_0: builder.pointer,
     if_: condition.pointer,
@@ -1586,11 +1416,7 @@ pub contract LLVM: Capability {
     v_length: u32,
   ) -> Ptr
   /// Create a new, empty module in a specific context.
-  fn llvm_module_create_with_name_in_context(
-    self,
-    module_id: CString,
-    c: Ptr,
-  ) -> Ptr
+  fn llvm_module_create_with_name_in_context(self, module_id: CString, c: Ptr) -> Ptr
   /// Return a string representation of the module. Use LLVMDisposeMessage to free the string.
   fn llvm_print_module_to_string(self, _m: Ptr) -> CString?
   /// Add a function to a module under a specified name.
@@ -1652,64 +1478,19 @@ pub contract LLVM: Capability {
   fn llvm_build_br(self, argument_0, dest: Ptr) -> Ptr
   fn llvm_build_cond_br(self, argument_0, if_, then, else_: Ptr) -> Ptr
   fn llvm_build_unreachable(self, _argument_0: Ptr) -> Ptr
-  fn llvm_build_bin_op(
-    self,
-    b: Ptr,
-    op: s32,
-    lhs, rhs: Ptr,
-    name: CString,
-  ) -> Ptr
+  fn llvm_build_bin_op(self, b: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr
   fn llvm_build_alloca(self, argument_0, ty: Ptr, name: CString) -> Ptr
-  fn llvm_build_load2(
-    self,
-    argument_0, ty, pointer_val: Ptr,
-    name: CString,
-  ) -> Ptr
+  fn llvm_build_load2(self, argument_0, ty, pointer_val: Ptr, name: CString) -> Ptr
   fn llvm_build_store(self, argument_0, val, ptr: Ptr) -> Ptr
-  fn llvm_build_cast(
-    self,
-    b: Ptr,
-    op: s32,
-    val, dest_ty: Ptr,
-    name: CString,
-  ) -> Ptr
+  fn llvm_build_cast(self, b: Ptr, op: s32, val, dest_ty: Ptr, name: CString) -> Ptr
   /// Comparisons
-  fn llvm_build_i_cmp(
-    self,
-    argument_0: Ptr,
-    op: s32,
-    lhs, rhs: Ptr,
-    name: CString,
-  ) -> Ptr
-  fn llvm_build_f_cmp(
-    self,
-    argument_0: Ptr,
-    op: s32,
-    lhs, rhs: Ptr,
-    name: CString,
-  ) -> Ptr
-  fn llvm_build_select(
-    self,
-    argument_0, if_, then, else_: Ptr,
-    name: CString,
-  ) -> Ptr
+  fn llvm_build_i_cmp(self, argument_0: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr
+  fn llvm_build_f_cmp(self, argument_0: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr
+  fn llvm_build_select(self, argument_0, if_, then, else_: Ptr, name: CString) -> Ptr
   fn llvm_vector_type(self, element: Ptr, count: u32) -> Ptr
-  fn llvm_build_extract_element(
-    self,
-    builder, vector, index: Ptr,
-    name: CString,
-  ) -> Ptr
-  fn llvm_build_insert_element(
-    self,
-    builder, vector, element, index: Ptr,
-    name: CString,
-  ) -> Ptr
-  fn llvm_build_extract_value(
-    self,
-    argument_0, agg_val: Ptr,
-    index: u32,
-    name: CString,
-  ) -> Ptr
+  fn llvm_build_extract_element(self, builder, vector, index: Ptr, name: CString) -> Ptr
+  fn llvm_build_insert_element(self, builder, vector, element, index: Ptr, name: CString) -> Ptr
+  fn llvm_build_extract_value(self, argument_0, agg_val: Ptr, index: u32, name: CString) -> Ptr
   fn llvm_build_insert_value(
     self,
     argument_0, agg_val, elt_val: Ptr,
@@ -1723,13 +1504,7 @@ pub contract LLVM: Capability {
     words: [..]u64,
   ) -> Ptr
     requires Int(count) == Int(words.len())
-  fn llvm_function_type(
-    self,
-    result: Ptr,
-    parameters: [..]Ptr,
-    count: u32,
-    variadic: s32,
-  ) -> Ptr
+  fn llvm_function_type(self, result: Ptr, parameters: [..]Ptr, count: u32, variadic: s32) -> Ptr
     requires Int(count) == Int(parameters.len())
   fn llvm_struct_type_in_context(
     self,
@@ -1757,11 +1532,7 @@ pub contract LLVM: Capability {
     no_null_end: s32,
   ) -> Ptr
     requires length == text.byte_len()
-  fn llvm_get_enum_attribute_kind_for_name(
-    self,
-    name: String,
-    length: usize,
-  ) -> u32
+  fn llvm_get_enum_attribute_kind_for_name(self, name: String, length: usize) -> u32
     requires length == name.byte_len()
   fn llvm_build_gep2(
     self,
@@ -1802,11 +1573,7 @@ impl LLVM for LinkedLLVM {
   ) -> Ptr {
     llvm_create_string_attribute(c, k, k_length, v, v_length)
   }
-  fn llvm_module_create_with_name_in_context(
-    self,
-    module_id: CString,
-    c: Ptr,
-  ) -> Ptr {
+  fn llvm_module_create_with_name_in_context(self, module_id: CString, c: Ptr) -> Ptr {
     llvm_module_create_with_name_in_context(module_id, c)
   }
   fn llvm_print_module_to_string(self, _m: Ptr) -> CString? {
@@ -1896,11 +1663,7 @@ impl LLVM for LinkedLLVM {
   fn llvm_get_param(self, fn_: Ptr, index: u32) -> Ptr {
     llvm_get_param(fn_, index)
   }
-  fn llvm_append_basic_block_in_context(
-    self,
-    c, fn_: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_append_basic_block_in_context(self, c, fn_: Ptr, name: CString) -> Ptr {
     llvm_append_basic_block_in_context(c, fn_, name)
   }
   fn llvm_create_builder_in_context(self, _c: Ptr) -> Ptr {
@@ -1927,85 +1690,40 @@ impl LLVM for LinkedLLVM {
   fn llvm_build_unreachable(self, _argument_0: Ptr) -> Ptr {
     llvm_build_unreachable(_argument_0)
   }
-  fn llvm_build_bin_op(
-    self,
-    b: Ptr,
-    op: s32,
-    lhs, rhs: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_bin_op(self, b: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr {
     llvm_build_bin_op(b, op, lhs, rhs, name)
   }
   fn llvm_build_alloca(self, argument_0, ty: Ptr, name: CString) -> Ptr {
     llvm_build_alloca(argument_0, ty, name)
   }
-  fn llvm_build_load2(
-    self,
-    argument_0, ty, pointer_val: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_load2(self, argument_0, ty, pointer_val: Ptr, name: CString) -> Ptr {
     llvm_build_load2(argument_0, ty, pointer_val, name)
   }
   fn llvm_build_store(self, argument_0, val, ptr: Ptr) -> Ptr {
     llvm_build_store(argument_0, val, ptr)
   }
-  fn llvm_build_cast(
-    self,
-    b: Ptr,
-    op: s32,
-    val, dest_ty: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_cast(self, b: Ptr, op: s32, val, dest_ty: Ptr, name: CString) -> Ptr {
     llvm_build_cast(b, op, val, dest_ty, name)
   }
-  fn llvm_build_i_cmp(
-    self,
-    argument_0: Ptr,
-    op: s32,
-    lhs, rhs: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_i_cmp(self, argument_0: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr {
     llvm_build_i_cmp(argument_0, op, lhs, rhs, name)
   }
-  fn llvm_build_f_cmp(
-    self,
-    argument_0: Ptr,
-    op: s32,
-    lhs, rhs: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_f_cmp(self, argument_0: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr {
     llvm_build_f_cmp(argument_0, op, lhs, rhs, name)
   }
-  fn llvm_build_select(
-    self,
-    argument_0, if_, then, else_: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_select(self, argument_0, if_, then, else_: Ptr, name: CString) -> Ptr {
     llvm_build_select(argument_0, if_, then, else_, name)
   }
   fn llvm_vector_type(self, element: Ptr, count: u32) -> Ptr {
     llvm_vector_type(element, count)
   }
-  fn llvm_build_extract_element(
-    self,
-    builder, vector, index: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_extract_element(self, builder, vector, index: Ptr, name: CString) -> Ptr {
     llvm_build_extract_element(builder, vector, index, name)
   }
-  fn llvm_build_insert_element(
-    self,
-    builder, vector, element, index: Ptr,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_insert_element(self, builder, vector, element, index: Ptr, name: CString) -> Ptr {
     llvm_build_insert_element(builder, vector, element, index, name)
   }
-  fn llvm_build_extract_value(
-    self,
-    argument_0, agg_val: Ptr,
-    index: u32,
-    name: CString,
-  ) -> Ptr {
+  fn llvm_build_extract_value(self, argument_0, agg_val: Ptr, index: u32, name: CString) -> Ptr {
     llvm_build_extract_value(argument_0, agg_val, index, name)
   }
   fn llvm_build_insert_value(
@@ -2025,13 +1743,7 @@ impl LLVM for LinkedLLVM {
     requires Int(count) == Int(words.len()) {
     llvm_const_int_of_arbitrary_precision(integer_type, count, words)
   }
-  fn llvm_function_type(
-    self,
-    result: Ptr,
-    parameters: [..]Ptr,
-    count: u32,
-    variadic: s32,
-  ) -> Ptr
+  fn llvm_function_type(self, result: Ptr, parameters: [..]Ptr, count: u32, variadic: s32) -> Ptr
     requires Int(count) == Int(parameters.len()) {
     llvm_function_type(result, parameters, count, variadic)
   }
@@ -2069,11 +1781,7 @@ impl LLVM for LinkedLLVM {
     requires length == text.byte_len() {
     llvm_const_string_in_context2(context, text, length, no_null_end)
   }
-  fn llvm_get_enum_attribute_kind_for_name(
-    self,
-    name: String,
-    length: usize,
-  ) -> u32
+  fn llvm_get_enum_attribute_kind_for_name(self, name: String, length: usize) -> u32
     requires length == name.byte_len() {
     llvm_get_enum_attribute_kind_for_name(name, length)
   }

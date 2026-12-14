@@ -68,21 +68,13 @@ extern c "LLVMOrcCreateNewThreadSafeContextFromLLVMContext" fn thread_safe_conte
   _context: Ptr,
 ) -> Ptr
 
-extern c "LLVMOrcDisposeThreadSafeContext" fn dispose_thread_safe_context(
-  _context: Ptr,
-)
+extern c "LLVMOrcDisposeThreadSafeContext" fn dispose_thread_safe_context(_context: Ptr)
 
-extern c "LLVMOrcCreateNewThreadSafeModule" fn thread_safe_module(
-  module, context: Ptr,
-) -> Ptr
+extern c "LLVMOrcCreateNewThreadSafeModule" fn thread_safe_module(module, context: Ptr) -> Ptr
 
-extern c "LLVMOrcLLJITAddLLVMIRModule" fn add_module(
-  jit, library, module: Ptr,
-) -> Ptr
+extern c "LLVMOrcLLJITAddLLVMIRModule" fn add_module(jit, library, module: Ptr) -> Ptr
 
-extern c "LLVMOrcLLJITAddObjectFile" fn add_object(
-  jit, library, buffer: Ptr,
-) -> Ptr
+extern c "LLVMOrcLLJITAddObjectFile" fn add_object(jit, library, buffer: Ptr) -> Ptr
 
 extern c "calloc" fn zeroed_memory(count, size: usize) -> Ptr
 
@@ -92,11 +84,7 @@ extern c "free" fn freed_memory(_memory: Ptr)
 extern c "memcpy" fn copied_words(to: Ptr, from: [..]Ptr, count: usize) -> u64
   requires count == from.len() * 8
 
-extern c "LLVMOrcLLJITLookup" fn look_up(
-  jit: Ptr,
-  mut address: Ptr,
-  name: CString,
-) -> Ptr
+extern c "LLVMOrcLLJITLookup" fn look_up(jit: Ptr, mut address: Ptr, name: CString) -> Ptr
 
 /// The word the C function at `address` returns, called by C's calling convention with the words `first` and `second`. The backend gives it, to this module alone (`jit_module` in lowering).
 fn jit_called_address(address: Ptr, first, second: s64) -> s64 {
@@ -105,13 +93,7 @@ fn jit_called_address(address: Ptr, first, second: s64) -> s64 {
 
 /// The integer the C function at `address` returns, called with the integers `first` and `second` as 64-bit words; 0 for an argument out of their range.
 fn called_at(address: Ptr, first, second: Int) -> Int {
-  Int(
-    jit_called_address(
-      address,
-      first: s64(first) except 0,
-      second: s64(second) except 0,
-    ),
-  )
+  Int(jit_called_address(address, first: s64(first) except 0, second: s64(second) except 0))
 }
 
 /// What the JIT is given: the plans of the program's LLVM modules, the objects it is linked with (a precompiled library, then the runtime's object compiled with emulated thread-locals), the archive that defines `___emutls_get_address`, and the C libraries the program links, as `[native]` writes them (`z`, a folder `/usr/lib/` to look in, or a library's path).
@@ -132,10 +114,7 @@ fn prepare_jit() {
 }
 
 /// A JIT whose code is generated at `generation`, with the process's symbols and those of `support_archive` as its fallbacks; or what LLVM says is wrong.
-fn made_jit(
-  support_archive: String,
-  generation: CodeGeneration,
-) -> Ptr ! String {
+fn made_jit(support_archive: String, generation: CodeGeneration) -> Ptr ! String {
   machine := target_machine(generation)!
   builder := create_builder()
   set_machine_builder(builder, machine_builder: machine_builder_of(machine))
@@ -160,11 +139,7 @@ fn made_jit(
   add_generator(library, generator)
   generator = null_pointer()
   read := taken_error(
-    archive_generator(
-      mut generator,
-      layer: object_layer(jit),
-      path: support_archive,
-    ),
+    archive_generator(mut generator, layer: object_layer(jit), path: support_archive),
   )
   if read != "" {
     return support_archive + ": " + read
@@ -224,20 +199,13 @@ fn with_libraries(jit: Ptr, libraries: []String) -> String {
 /// The module of `part` built in a context of its own and added to `jit`'s main library; a problem, or "".
 fn added_part(jit: Ptr, part: ModulePlan, name: String) -> String {
   context := context_create()
-  module := match built_module(
-    part,
-    context: LlvmContext { pointer: context },
-  ) {
+  module := match built_module(part, context: LlvmContext { pointer: context }) {
     Ok(made) => made.pointer,
     Err(problem) => return name + ": " + problem,
   }
   shared := thread_safe_context(context)
   problem := taken_error(
-    add_module(
-      jit,
-      library: main_library(jit),
-      module: thread_safe_module(module, context: shared),
-    ),
+    add_module(jit, library: main_library(jit), module: thread_safe_module(module, context: shared)),
   )
   dispose_thread_safe_context(shared)
   if problem == "" {
@@ -293,16 +261,8 @@ pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
   }
   words := c_strings(texts: arguments) + [null_pointer()]
   vector := zeroed_memory(count: words.len(), size: 8)
-  vector_address := copied_words(
-    to: vector,
-    from: words.to_array(),
-    count: words.len() * 8,
-  )
-  code := called_at(
-    address,
-    first: arguments.len().to_int(),
-    second: Int(vector_address),
-  )
+  vector_address := copied_words(to: vector, from: words.to_array(), count: words.len() * 8)
+  code := called_at(address, first: arguments.len().to_int(), second: Int(vector_address))
   freed_memory(vector)
   disposed_strings(strings: words)
   code % 256
@@ -319,10 +279,7 @@ pub fn started_live_jit(
   name: String,
 ) -> LiveJit ! String {
   prepare_jit()
-  jit := made_jit(
-    support_archive,
-    generation: CodeGeneration { level: 0, fast_selection: true },
-  )!
+  jit := made_jit(support_archive, generation: CodeGeneration { level: 0, fast_selection: true })!
   linked := with_libraries(jit, libraries)
   if linked != "" {
     return linked
@@ -340,11 +297,7 @@ pub fn started_live_jit(
   }
   words := c_strings(texts: [name]) + [null_pointer()]
   vector := zeroed_memory(count: words.len(), size: 8)
-  vector_address := copied_words(
-    to: vector,
-    from: words.to_array(),
-    count: words.len() * 8,
-  )
+  vector_address := copied_words(to: vector, from: words.to_array(), count: words.len() * 8)
   _ := called_at(address, first: 1, second: Int(vector_address))
   LiveJit { jit }
 }
@@ -358,11 +311,7 @@ extern c "_exit" fn exited(_code: s32)
 extern c "fflush" fn flushed(_stream: Ptr) -> s32
 
 /// The modules of `parts` added to `live` and compiled, then the routine `entry` they define called with no arguments in a copy of this process (`fork`), so that a program that panics or exits ends only the copy: the copy's exit code (the word the entry returns, modulo 256), or 128 and the signal that ended it; or why it could not run.
-pub fn entry_called(
-  live: LiveJit,
-  parts: []ModulePlan,
-  entry: String,
-) -> Int ! String {
+pub fn entry_called(live: LiveJit, parts: []ModulePlan, entry: String) -> Int ! String {
   mut at := 0
   for part in parts {
     problem := added_part(jit: live.jit, part, name: f"part {at}")

@@ -1,21 +1,10 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
-use syntax.tree.{
-  Module,
-  ModulePath,
-  Id,
-  Modules,
-  numbered_path,
-  path_before,
-  add_module,
-}
+use syntax.tree.{Module, ModulePath, Id, Modules, numbered_path, path_before, add_module}
 use syntax.written.WrittenModule
 
 /// A package as read from text: each module at its path.
-pub type WrittenPackage = {
-  pub name: String,
-  pub modules: []WrittenPackageModule,
-}
+pub type WrittenPackage = { pub name: String, pub modules: []WrittenPackageModule }
 
 pub type WrittenPackageModule = {
   pub path: ModulePath,
@@ -54,11 +43,7 @@ pub type StoreMark = {
 }
 
 /// A stored module, its path and its number in the build (SPEC.md 3.1), which every id it declares carries.
-pub type PackageModule = {
-  pub path: ModulePath,
-  pub module_id: u32,
-  pub module: Module,
-}
+pub type PackageModule = { pub path: ModulePath, pub module_id: u32, pub module: Module }
 
 /// Something wrong at a byte offset of a module's text.
 pub type Problem = {
@@ -125,10 +110,7 @@ pub fn without_place(_problem: Problem) -> Report {
 
 /// The numbers of these packages' modules, as each module holds its own (SPEC.md 3.1): a number none holds gives the empty path.
 pub fn modules_of(_packages: []Package) -> Modules {
-  mut modules := Modules {
-    paths: [numbered_path(package: "", path: [])],
-    numbers: Dict {},
-  }
+  mut modules := Modules { paths: [numbered_path(package: "", path: [])], numbers: Dict {} }
   for package in _packages {
     for member in package.modules {
       place := usize(member.module_id)
@@ -143,33 +125,19 @@ pub fn modules_of(_packages: []Package) -> Modules {
 }
 
 /// The numbers of a build that elaborates `written` against `dependencies`: `given` when there is one, else the dependencies' own; a written module with none gets one, `main` 0 when it is free, the others after every number taken, by path.
-pub fn numbers_for(
-  written: WrittenPackage,
-  dependencies: []Package,
-  given: Modules?,
-) -> Modules {
-  numbers_for_paths(
-    paths: [member.path for member in written.modules],
-    dependencies,
-    given,
-  )
+pub fn numbers_for(written: WrittenPackage, dependencies: []Package, given: Modules?) -> Modules {
+  numbers_for_paths(paths: [member.path for member in written.modules], dependencies, given)
 }
 
 /// `numbers_for` from the modules' paths alone.
-pub fn numbers_for_paths(
-  paths: []ModulePath,
-  dependencies: []Package,
-  given: Modules?,
-) -> Modules {
+pub fn numbers_for_paths(paths: []ModulePath, dependencies: []Package, given: Modules?) -> Modules {
   mut modules := given or modules_of(dependencies)
   mut missing: []ModulePath = []
   for path in paths {
     if modules.numbers.contains(path) {
       continue
     }
-    if path.path == ["main"]
-      && modules.paths.len() > 0
-      && modules.paths[0].package == "" {
+    if path.path == ["main"] && modules.paths.len() > 0 && modules.paths[0].package == "" {
       modules.paths[0] = path
       mut modules.numbers.insert(key: path, value: 0)
     } else {

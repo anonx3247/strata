@@ -1,15 +1,7 @@
 //! Value arguments (SPEC.md 6.7): whether an integer is a value a value parameter's type allows, and the arithmetic of a `where` over value parameters.
 
 use syntax.tree.{Expression, Target, Static, Dynamic, Bound, Refinement}
-use elaborate.world.{
-  World,
-  Type,
-  TypeNamed,
-  TypeRefined,
-  TypeTuple,
-  TypeSum,
-  TypeAnyValue,
-}
+use elaborate.world.{World, Type, TypeNamed, TypeRefined, TypeTuple, TypeSum, TypeAnyValue}
 use syntax.computed.computed_by
 use elaborate.builtin_keys.{CoreKeys, integer_type}
 
@@ -17,12 +9,7 @@ use elaborate.builtin_keys.{CoreKeys, integer_type}
 pub type ValueBinding = { pub binder: usize, pub value: Int }
 
 /// Whether `value` is a value of a value parameter's type `declared`: within its machine integer type's range, and meeting its refinement where that is computed (`computed`). A refinement that can't be computed allows the value; a type that is no machine integer allows none.
-pub fn allows(
-  world: World,
-  core: CoreKeys,
-  declared: Type,
-  value: Int,
-) -> Bool {
+pub fn allows(world: World, core: CoreKeys, declared: Type, value: Int) -> Bool {
   match declared {
     TypeRefined { base, source } => {
       if !allows(world, core, declared: base, value) {
@@ -143,30 +130,17 @@ pub fn without_left_out(world: World, core: CoreKeys, declared: Type) -> Type {
         None => [],
       }
       required := required_arguments(core, parameter_types)
-      mut kept := [without_left_out(
-        world,
-        core,
-        declared: argument,
-      ) for argument in arguments]
-      while kept.len() > required
-        && is_left_out(core, declared: kept.last() or TypeAnyValue) {
+      mut kept := [without_left_out(world, core, declared: argument) for argument in arguments]
+      while kept.len() > required && is_left_out(core, declared: kept.last() or TypeAnyValue) {
         kept = kept.slice(from: 0, to: kept.len() - 1)
       }
       TypeNamed { key, arguments: kept }
     },
     TypeTuple { elements } => TypeTuple {
-      elements: [without_left_out(
-        world,
-        core,
-        declared: element,
-      ) for element in elements],
+      elements: [without_left_out(world, core, declared: element) for element in elements],
     },
     TypeSum { members } => TypeSum {
-      members: [without_left_out(
-        world,
-        core,
-        declared: member,
-      ) for member in members],
+      members: [without_left_out(world, core, declared: member) for member in members],
     },
     TypeRefined { base, source } => TypeRefined {
       base: without_left_out(world, core, declared: base),

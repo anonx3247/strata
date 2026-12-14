@@ -53,9 +53,7 @@ fn main(
     console.print("strata " + version())
     return 0
   }
-  given := parse_options(arguments) except refusal {
-    return refused(refusal, cap console)
-  }
+  given := parse_options(arguments) except refusal { return refused(refusal, cap console) }
   placed := with_core_or_std_folder(
     options: with_package_settings(options: given, cap disk),
     cap disk,
@@ -71,48 +69,12 @@ fn main(
   }
   match options.command {
     "check" => check.command(options, cap console, cap disk, cap process),
-    "view" => view.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-      cap terminal,
-    ),
-    "find" => find.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-      cap terminal,
-    ),
-    "advise" => advise.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-      cap terminal,
-    ),
-    "refs" => refs.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-      cap terminal,
-    ),
-    "repl" => repl.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-      cap terminal,
-    ),
-    "doc" => doc.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-      cap terminal,
-    ),
+    "view" => view.command(options, cap console, cap disk, cap process, cap terminal),
+    "find" => find.command(options, cap console, cap disk, cap process, cap terminal),
+    "advise" => advise.command(options, cap console, cap disk, cap process, cap terminal),
+    "refs" => refs.command(options, cap console, cap disk, cap process, cap terminal),
+    "repl" => repl.command(options, cap console, cap disk, cap process, cap terminal),
+    "doc" => doc.command(options, cap console, cap disk, cap process, cap terminal),
     "bind-c" => bind_c.command(options, cap console, cap disk, cap process),
     "holes" => holes.command(options, cap console, cap disk, cap process),
     "edit" => edit.command(options, cap console, cap disk, cap process),
@@ -126,13 +88,7 @@ fn main(
       cap clock,
     ),
     "test" => test_.command(options, cap console, cap disk, cap process),
-    "verify" => verify.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-      cap clock,
-    ),
+    "verify" => verify.command(options, cap console, cap disk, cap process, cap clock),
     "check-certificate" => check_certificate.command(
       options,
       cap console,
@@ -140,33 +96,16 @@ fn main(
       cap process,
       cap clock,
     ),
-    "merge-file" | "setup-git" => merge.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-    ),
-    "tree-codec" => tree_codec.command(
-      options,
-      cap console,
-      cap disk,
-      cap process,
-    ),
+    "merge-file" | "setup-git" => merge.command(options, cap console, cap disk, cap process),
+    "tree-codec" => tree_codec.command(options, cap console, cap disk, cap process),
     "rename" => rename.command(options, cap console, cap disk, cap process),
-    _ => mistaken(
-      messages: ["strata: no command `" + options.command + "`"],
-      cap console,
-    ),
+    _ => mistaken(messages: ["strata: no command `" + options.command + "`"], cap console),
   }
 }
 
 /// The options of a command given no target, with the one picked among the
 /// package's names; None when the picker is given up.
-fn picked_options(
-  options: Options,
-  cap disk: Files,
-  cap process: Process,
-) -> Options? {
+fn picked_options(options: Options, cap disk: Files, cap process: Process) -> Options? {
   names := found_lines(
     options,
     wanted: "",
@@ -183,9 +122,7 @@ fn picked_options(
 
 /// The options with core's and std's folders from the package's strata.toml when the command line gives none (`core = "…"`, `std = "…"` in `[package]`, relative to the package, SPEC.md 9.1): they come before the environment's and a release's.
 fn with_package_settings(options: Options, cap disk: Files) -> Options {
-  settings := disk.read(options.folder + "/strata.toml") except {
-    return options
-  }
+  settings := disk.read(options.folder + "/strata.toml") except { return options }
   core := match (options.core, core_setting(settings)) {
     (None, Some(path)) => Some(normal_path(options.folder + "/" + path)),
     (given, _) => given,
@@ -199,11 +136,7 @@ fn with_package_settings(options: Options, cap disk: Files) -> Options {
 
 /// The options of a command run on a folder with no `strata.toml` named
 /// `core` or `std` (the repository's own): that folder is core's or std's.
-fn with_core_or_std_folder(
-  options: Options,
-  cap disk: Files,
-  cap process: Process,
-) -> Options {
+fn with_core_or_std_folder(options: Options, cap disk: Files, cap process: Process) -> Options {
   if disk.exists(options.folder + "/strata.toml") {
     return options
   }

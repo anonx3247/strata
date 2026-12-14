@@ -252,21 +252,12 @@ type PlaceRead = { place: String, value: Placed, steps: Int }
 
 /// An operand looser than its place takes is written in parentheses
 /// (SPEC.md section 2.5).
-law looser_operand_is_parenthesized(
-  site: Site,
-  part: Placed,
-  place: Place,
-  limit: Int,
-)
+law looser_operand_is_parenthesized(site: Site, part: Placed, place: Place, limit: Int)
   requires !place.in_type
     && !site.settings.types
     && place.expected == None
     && kept_annotation(site, part, place) == None
-    && level_of(
-      reading: read(site, part, chained: place.chained),
-      written: part.written,
-    )
-      > limit
+    && level_of(reading: read(site, part, chained: place.chained), written: part.written) > limit
   holds operand(site, part, place, limit)
     == parenthesized(
       written_form(
@@ -284,11 +275,7 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
     && !site.settings.types
     && place.expected == None
     && kept_annotation(site, part, place) == None
-    && level_of(
-      reading: read(site, part, chained: place.chained),
-      written: part.written,
-    )
-      > limit
+    && level_of(reading: read(site, part, chained: place.chained), written: part.written) > limit
     ==> it
       == parenthesized(
         written_form(
@@ -303,18 +290,8 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
     && !place.head
     && place.expected == None
     && kept_annotation(site, part, place) == None
-    && level_of(
-      reading: read(site, part, chained: place.chained),
-      written: part.written,
-    )
-      <= limit
-    ==> it
-      == written_form(
-        site,
-        part,
-        place,
-        reading: read(site, part, chained: place.chained),
-      ) {
+    && level_of(reading: read(site, part, chained: place.chained), written: part.written) <= limit
+    ==> it == written_form(site, part, place, reading: read(site, part, chained: place.chained)) {
   if place.in_type {
     return type_operand(site, part, place, limit: 5)
   }
@@ -344,11 +321,8 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
     Some(with_type) => return with_type,
     None => (),
   }
-  if level > limit
-    || place.head && opens_with_brace(reading, written: part.written) {
-    return parenthesized(
-      written_form(site, part, place: inside(place), reading),
-    )
+  if level > limit || place.head && opens_with_brace(reading, written: part.written) {
+    return parenthesized(written_form(site, part, place: inside(place), reading))
   }
   written_form(site, part, place, reading)
 }
@@ -359,32 +333,17 @@ fn parenthesized(_inner: Document) -> Document {
 }
 
 /// The written form of an expression read as `reading`.
-fn written_form(
-  site: Site,
-  part: Placed,
-  place: Place,
-  reading: Reading,
-) -> Document {
+fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Document {
   match reading {
     PlainForm => plain_form(site, part, place),
-    Infix { symbol, level, left, right } => infix_form(
-      site,
-      place,
-      symbol,
-      level,
-      left,
-      right,
-    ),
+    Infix { symbol, level, left, right } => infix_form(site, place, symbol, level, left, right),
     PrefixSign { symbol, value } => Sequence(
       [
         Words(symbol),
         operand(
           site,
           part: value,
-          place: Place {
-            ...of_operand(place),
-            untyped: is_literal(value.written),
-          },
+          place: Place { ...of_operand(place), untyped: is_literal(value.written) },
           limit: 4,
         ),
       ],
@@ -396,9 +355,7 @@ fn written_form(
         if index > 0 {
           parts += [Words(" " + (symbols.get(index - 1) or "==") + " ")]
         }
-        mut parts.push(
-          infix_operand(site, part: item, place: of_operand(place), limit: 12),
-        )
+        mut parts.push(infix_operand(site, part: item, place: of_operand(place), limit: 12))
         index += 1
       }
       Sequence(parts)
@@ -408,26 +365,16 @@ fn written_form(
         postfix_base(site, part: base, place),
         listed(
           opening: "[",
-          items: [expression(
-            site,
-            part: key,
-            place: inside(place),
-          ) for key in keys],
+          items: [expression(site, part: key, place: inside(place)) for key in keys],
           closing: "]",
         ),
       ],
     ),
     RangeTo { end } => Sequence(
-      [
-        Words(".."),
-        operand(site, part: end, place: of_operand(place), limit: 10),
-      ],
+      [Words(".."), operand(site, part: end, place: of_operand(place), limit: 10)],
     ),
     RangeFrom { begin } => Sequence(
-      [
-        operand(site, part: begin, place: of_operand(place), limit: 10),
-        Words(".."),
-      ],
+      [operand(site, part: begin, place: of_operand(place), limit: 10), Words("..")],
     ),
     Called { callee, receiver, marked, arguments } => {
       mut given := arguments
@@ -444,30 +391,17 @@ fn written_form(
           }
         },
         None => match callee {
-          NamedCallee(name) => match fixed_array_called(
-            site,
-            name,
-            called: part.written.type_,
-          ) {
+          NamedCallee(name) => match fixed_array_called(site, name, called: part.written.type_) {
             Some(owner) => {
               mut parts.push(
-                type_document(
-                  site,
-                  part: Placed { written: owner, start: part.start },
-                  place,
-                ),
+                type_document(site, part: Placed { written: owner, start: part.start }, place),
               )
               mut parts.push(Words(name.slice(from: 5, to: name.byte_len())))
-              given = [NamedArgument {
-                ...argument,
-                open: false,
-              } for argument in arguments]
+              given = [NamedArgument { ...argument, open: false } for argument in arguments]
             },
             None => mut parts.push(Words(name)),
           },
-          ValueCallee(function) => mut parts.push(
-            postfix_base(site, part: function, place),
-          ),
+          ValueCallee(function) => mut parts.push(postfix_base(site, part: function, place)),
         },
       }
       mut parts.push(arguments_form(site, arguments: given, place))
@@ -489,10 +423,7 @@ fn written_form(
               block_form(
                 site,
                 part: body,
-                place: expecting(
-                  place: inside(place),
-                  expected: place.expected,
-                ),
+                place: expecting(place: inside(place), expected: place.expected),
                 lined: false,
               ),
             )
@@ -510,10 +441,7 @@ fn written_form(
               block_form(
                 site,
                 part: body,
-                place: expecting(
-                  place: inside(place),
-                  expected: place.expected,
-                ),
+                place: expecting(place: inside(place), expected: place.expected),
                 lined: false,
               ),
             ),
@@ -529,9 +457,7 @@ fn written_form(
           ),
         ),
         FallbackSomeArms(arms) => mut parts.push(
-          braced_lines(
-            [arm_form(site, arm, place: inside(place)) for arm in arms],
-          ),
+          braced_lines([arm_form(site, arm, place: inside(place)) for arm in arms]),
         ),
       }
       Sequence(parts)
@@ -552,11 +478,7 @@ fn written_form(
         Words("Set "),
         spaced_listed(
           opening: "{",
-          items: [expression(
-            site,
-            part: element,
-            place: inside(place),
-          ) for element in elements],
+          items: [expression(site, part: element, place: inside(place)) for element in elements],
           closing: "}",
         ),
       ],
@@ -568,21 +490,14 @@ fn written_form(
         mut parts.push(entry_form(site, entry: element, place))
       } else {
         mut parts.push(Words("["))
-        mut parts.push(
-          operand(site, part: element, place: inside(place), limit: 17),
-        )
+        mut parts.push(operand(site, part: element, place: inside(place), limit: 17))
       }
       for clause in clauses {
         mut parts.push(Words(" for "))
         match clause.binder {
           NamedBinder(name) => mut parts.push(Words(name)),
           PatternBinder(taken) => mut parts.push(
-            pattern_form(
-              site,
-              pattern: taken.pattern,
-              start: taken.start,
-              head: false,
-            ),
+            pattern_form(site, pattern: taken.pattern, start: taken.start, head: false),
           ),
         }
         mut parts.push(Words(" in "))
@@ -599,12 +514,7 @@ fn written_form(
         Some(kept) => {
           mut parts.push(Words(" where "))
           mut parts.push(
-            operand(
-              site,
-              part: kept,
-              place: Place { ...inside(place), chained: false },
-              limit: 17,
-            ),
+            operand(site, part: kept, place: Place { ...inside(place), chained: false }, limit: 17),
           )
         },
         None => (),
@@ -627,10 +537,7 @@ fn written_form(
       }
       Group(
         Sequence(
-          [
-            operand(site, part: first, place: of_operand(place), limit: 11),
-            Nested(Sequence(rest)),
-          ],
+          [operand(site, part: first, place: of_operand(place), limit: 11), Nested(Sequence(rest))],
         ),
       )
     },
@@ -657,13 +564,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       Some(reading) => written_form(site, part, place, reading),
       None => Words("?"),
     },
-    Lambda { parameters, body } => lambda_form(
-      site,
-      part,
-      place,
-      parameters,
-      body,
-    ),
+    Lambda { parameters, body } => lambda_form(site, part, place, parameters, body),
     Construct { named, value } => {
       name := written_name(site, key: named)
       content := placed(written: value, start: part.start)
@@ -674,18 +575,10 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         RecordLiteral { base, fields } => Sequence(
           [
             Words(name + " "),
-            record_literal_form(
-              site,
-              part: content,
-              place,
-              base,
-              fields,
-              named: named,
-            ),
+            record_literal_form(site, part: content, place, base, fields, named: named),
           ],
         ),
-        Tuple { elements } => if elements.len() >= 2
-          && holds_tuple(site, named) {
+        Tuple { elements } => if elements.len() >= 2 && holds_tuple(site, named) {
           Sequence(
             [
               Words(name),
@@ -695,21 +588,14 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
                   site,
                   part: element,
                   place: inside(place),
-                ) for element in placed_in_order(
-                  items: elements,
-                  start: part.start,
-                )],
+                ) for element in placed_in_order(items: elements, start: part.start)],
                 closing: ")",
               ),
             ],
           )
         } else {
           Sequence(
-            [
-              Words(name + "("),
-              expression(site, part: content, place: inside(place)),
-              Words(")"),
-            ],
+            [Words(name + "("), expression(site, part: content, place: inside(place)), Words(")")],
           )
         },
         _ => Sequence(
@@ -721,11 +607,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
                 operand(
                   site,
                   part: content,
-                  place: Place {
-                    ...inside(place),
-                    chained: false,
-                    argument: true,
-                  },
+                  place: Place { ...inside(place), chained: false, argument: true },
                   limit: 18,
                 ),
               ],
@@ -765,10 +647,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
               items: [
                 expression(
                   site,
-                  part: placed(
-                    written: given,
-                    start: part.start + expression_size(member),
-                  ),
+                  part: placed(written: given, start: part.start + expression_size(member)),
                   place: Place { ...inside(place), argument: true },
                 ),
               ],
@@ -781,11 +660,10 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     },
     Tuple { elements } => listed(
       opening: "(",
-      items: [expression(
-        site,
-        part: element,
-        place: inside(place),
-      ) for element in placed_in_order(items: elements, start: part.start)],
+      items: [expression(site, part: element, place: inside(place)) for element in placed_in_order(
+        items: elements,
+        start: part.start,
+      )],
       closing: ")",
     ),
     ListLiteral { elements } => listed(
@@ -801,19 +679,11 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       closing: "]",
     ),
     FieldAccess { record, field } => if lends_owned(site, field) {
-      postfix_base(
-        site,
-        part: placed(written: record, start: part.start),
-        place,
-      )
+      postfix_base(site, part: placed(written: record, start: part.start), place)
     } else {
       Sequence(
         [
-          postfix_base(
-            site,
-            part: placed(written: record, start: part.start),
-            place,
-          ),
+          postfix_base(site, part: placed(written: record, start: part.start), place),
           Words("." + field_name(site, field)),
         ],
       )
@@ -830,17 +700,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       }
       base := match tuple.form {
         TupleElement { .. } => parenthesized(
-          expression(
-            site,
-            part: placed(written: tuple, start: part.start),
-            place: inside(place),
-          ),
+          expression(site, part: placed(written: tuple, start: part.start), place: inside(place)),
         ),
-        _ => postfix_base(
-          site,
-          part: placed(written: tuple, start: part.start),
-          place,
-        ),
+        _ => postfix_base(site, part: placed(written: tuple, start: part.start), place),
       }
       Sequence([base, Words(f".{index}")])
     },
@@ -850,14 +712,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       place,
       lined: true,
     ),
-    If { condition, then, otherwise } => if_form(
-      site,
-      part,
-      place,
-      condition,
-      then,
-      otherwise,
-    ),
+    If { condition, then, otherwise } => if_form(site, part, place, condition, then, otherwise),
     Match { subject, name, arms } => {
       mut head: []Document = [
         Words("match "),
@@ -897,12 +752,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
           operand(
             site,
             part: placed(written: value, start: part.start),
-            place: Place {
-              ...place,
-              chained: true,
-              argument: false,
-              expected: site.returns,
-            },
+            place: Place { ...place, chained: true, argument: false, expected: site.returns },
             limit: 18,
           ),
         ],
@@ -970,12 +820,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
           limit: 12,
         ),
         Words(" is "),
-        pattern_form(
-          site,
-          pattern,
-          start: part.start + expression_size(subject),
-          head: place.head,
-        ),
+        pattern_form(site, pattern, start: part.start + expression_size(subject), head: place.head),
       ],
     ),
     Scope { body } => Sequence(
@@ -998,11 +843,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             Sequence(
               [
                 Words("stack: "),
-                expression(
-                  site,
-                  part: placed(written: given, start: next),
-                  place: inside(place),
-                ),
+                expression(site, part: placed(written: given, start: next), place: inside(place)),
               ],
             ),
           )
@@ -1016,11 +857,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
             Sequence(
               [
                 Words("on: "),
-                expression(
-                  site,
-                  part: placed(written: given, start: next),
-                  place: inside(place),
-                ),
+                expression(site, part: placed(written: given, start: next), place: inside(place)),
               ],
             ),
           )
@@ -1042,12 +879,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       spawned_task := operand(
         site,
         part: placed(written: task, start: next),
-        place: Place {
-          ...place,
-          argument: false,
-          untyped: true,
-          expected: None,
-        },
+        place: Place { ...place, argument: false, untyped: true, expected: None },
         limit: 18,
       )
       mut parts.push(spawned_task)
@@ -1080,20 +912,14 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         match arm.binding {
           Some(bound) => {
             mut line.push(Words(" as "))
-            mut line.push(
-              pattern_form(site, pattern: bound, start: body_start, head: false),
-            )
+            mut line.push(pattern_form(site, pattern: bound, start: body_start, head: false))
             body_start += pattern_size(bound)
           },
           None => (),
         }
         mut line.push(Words(" => "))
         mut line.push(
-          expression(
-            site,
-            part: placed(written: arm.body, start: body_start),
-            place: inside(place),
-          ),
+          expression(site, part: placed(written: arm.body, start: body_start), place: inside(place)),
         )
         mut line.push(Words(","))
         mut lines.push(Sequence(line))
@@ -1121,20 +947,14 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         match arm.binding {
           Some(bound) => {
             mut line.push(Words(" as "))
-            mut line.push(
-              pattern_form(site, pattern: bound, start: body_start, head: false),
-            )
+            mut line.push(pattern_form(site, pattern: bound, start: body_start, head: false))
             body_start += pattern_size(bound)
           },
           None => (),
         }
         mut line.push(Words(" => "))
         mut line.push(
-          expression(
-            site,
-            part: placed(written: arm.body, start: body_start),
-            place: inside(place),
-          ),
+          expression(site, part: placed(written: arm.body, start: body_start), place: inside(place)),
         )
         mut line.push(Words(","))
         mut lines.push(Sequence(line))
@@ -1144,11 +964,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     },
     Allocated { allocator, inputs, body } => Sequence(
       [
-        expression(
-          site,
-          part: placed(written: allocator, start: part.start),
-          place: inside(place),
-        ),
+        expression(site, part: placed(written: allocator, start: part.start), place: inside(place)),
         Words(" "),
         if inputs.len() == 0 {
           Words("")
@@ -1175,9 +991,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
           site,
           part: placed(
             written: body,
-            start: part.start
-              + expression_size(allocator)
-              + expressions_size(written: inputs),
+            start: part.start + expression_size(allocator) + expressions_size(written: inputs),
           ),
           place: inside(place),
           lined: true,
@@ -1203,10 +1017,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
                     site,
                     part: input,
                     place: inside(place),
-                  ) for input in placed_in_order(
-                    items: inputs,
-                    start: part.start,
-                  )],
+                  ) for input in placed_in_order(items: inputs, start: part.start)],
                   closing: ")",
                 ),
                 Words(" "),
@@ -1351,23 +1162,14 @@ fn lambda_form(
       operand(
         site: with_returns(site, returns: None),
         part: placed(written: body, start: body_start),
-        place: Place {
-          ...place,
-          in_type: false,
-          chained: true,
-          argument: false,
-          expected: None,
-        },
+        place: Place { ...place, in_type: false, chained: true, argument: false, expected: None },
         limit: 18,
       ),
     ],
   )
 }
 
-pub fn placed_parameters(
-  parameters: []Parameter,
-  start: usize,
-) -> []PlacedParameter {
+pub fn placed_parameters(parameters: []Parameter, start: usize) -> []PlacedParameter {
   mut parts: []PlacedParameter = []
   mut next := start
   for parameter in parameters {
@@ -1398,21 +1200,9 @@ pub fn type_document(site: Site, part: Placed, place: Place) -> Document {
 
 /// A type as a part of a type that takes parts up to `limit`: in
 /// parentheses when its own level is looser.
-pub fn type_operand(
-  site: Site,
-  part: Placed,
-  place: Place,
-  limit: Int,
-) -> Document {
+pub fn type_operand(site: Site, part: Placed, place: Place, limit: Int) -> Document {
   if type_level(site, written: part.written) > limit {
-    parenthesized(
-      type_form(
-        site,
-        part,
-        place: Place { ...place, head: false },
-        value: false,
-      ),
-    )
+    parenthesized(type_form(site, part, place: Place { ...place, head: false }, value: false))
   } else {
     type_form(site, part, place, value: false)
   }
@@ -1426,11 +1216,7 @@ pub fn type_level(site: Site, written: Expression) -> Int where 0 <= it <= 5 {
     Refinement { .. } => 5,
     FunctionType { .. } => 5,
     SumType { .. } => 3,
-    TypeApplication { generic, arguments } => match short_notation(
-      site,
-      generic,
-      arguments,
-    ) {
+    TypeApplication { generic, arguments } => match short_notation(site, generic, arguments) {
       1 => 1,
       2 => 2,
       3 => 4,
@@ -1443,11 +1229,7 @@ pub fn type_level(site: Site, written: Expression) -> Int where 0 <= it <= 5 {
 }
 
 /// `sN` or `uN` for core's `Signed[N]` or `Unsigned[N]` with a width written as a number (SPEC.md 7.3).
-pub fn integer_spelled_type(
-  site: Site,
-  generic: Expression,
-  arguments: []Expression,
-) -> String? {
+pub fn integer_spelled_type(site: Site, generic: Expression, arguments: []Expression) -> String? {
   signed := is_core_global(site, written: generic, name: "Signed")
   if !signed && !is_core_global(site, written: generic, name: "Unsigned") {
     return None
@@ -1470,11 +1252,7 @@ pub fn integer_spelled_type(
 
 /// The short notation a type application is written in under the reader's
 /// settings: 1 `T?`, 2 `[]T`, 3 `A ! E`, 4 `[..]T`, 0 none.
-fn short_notation(
-  site: Site,
-  generic: Expression,
-  arguments: []Expression,
-) -> Int {
+fn short_notation(site: Site, generic: Expression, arguments: []Expression) -> Int {
   if site.settings.core {
     0
   } else if site.settings.short_option
@@ -1504,22 +1282,10 @@ fn short_notation(
 
 /// A type's written form. `value` says it is the whole value of a type
 /// definition, where a sum that declares members starts on a new line.
-pub fn type_form(
-  site: Site,
-  part: Placed,
-  place: Place,
-  value: Bool,
-) -> Document {
+pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Document {
   match part.written.form {
     RecordType { fields, open } => {
-      written := fields_form(
-        site,
-        fields,
-        open,
-        start: part.start,
-        place,
-        declared: value,
-      )
+      written := fields_form(site, fields, open, start: part.start, place, declared: value)
       if place.head {
         parenthesized(written)
       } else {
@@ -1607,20 +1373,11 @@ pub fn type_form(
         [
           listed(
             opening: "(",
-            items: [function_type_parameter(
-              site,
-              item,
-              place,
-            ) for item in listed_parameters],
+            items: [function_type_parameter(site, item, place) for item in listed_parameters],
             closing: ")",
           ),
           Words(" -> "),
-          type_operand(
-            site,
-            part: placed(written: result, start: result_start),
-            place,
-            limit: 5,
-          ),
+          type_operand(site, part: placed(written: result, start: result_start), place, limit: 5),
         ],
       )
     },
@@ -1628,43 +1385,17 @@ pub fn type_form(
       [
         match base.form {
           RecordType { fields, open } => if value {
-            fields_form(
-              site,
-              fields,
-              open,
-              start: part.start,
-              place,
-              declared: true,
-            )
+            fields_form(site, fields, open, start: part.start, place, declared: true)
           } else {
-            type_operand(
-              site,
-              part: placed(written: base, start: part.start),
-              place,
-              limit: 0,
-            )
+            type_operand(site, part: placed(written: base, start: part.start), place, limit: 0)
           },
-          _ => type_operand(
-            site,
-            part: placed(written: base, start: part.start),
-            place,
-            limit: 0,
-          ),
+          _ => type_operand(site, part: placed(written: base, start: part.start), place, limit: 0),
         },
         Words(" where "),
         operand(
           site,
-          part: placed(
-            written: predicate,
-            start: part.start + expression_size(base),
-          ),
-          place: Place {
-            ...place,
-            in_type: false,
-            refined: true,
-            chained: false,
-            argument: false,
-          },
+          part: placed(written: predicate, start: part.start + expression_size(base)),
+          place: Place { ...place, in_type: false, refined: true, chained: false, argument: false },
           limit: 17,
         ),
       ],
@@ -1710,19 +1441,10 @@ pub fn type_form(
         ),
         _ => Sequence(
           [
-            type_operand(
-              site,
-              part: placed(written: generic, start: part.start),
-              place,
-              limit: 0,
-            ),
+            type_operand(site, part: placed(written: generic, start: part.start), place, limit: 0),
             listed(
               opening: "[",
-              items: [type_argument(
-                site,
-                part: argument,
-                place,
-              ) for argument in listed_arguments],
+              items: [type_argument(site, part: argument, place) for argument in listed_arguments],
               closing: "]",
             ),
           ],
@@ -1732,12 +1454,7 @@ pub fn type_form(
     Local { binder } => Words(binder_name(site, index: binder)),
     Global { key } => Words(written_name(site, key)),
     SelfType => Words("Self"),
-    _ => operand(
-      site,
-      part,
-      place: Place { ...place, in_type: false },
-      limit: 17,
-    ),
+    _ => operand(site, part, place: Place { ...place, in_type: false }, limit: 17),
   }
 }
 
@@ -1765,9 +1482,7 @@ pub fn fields_form(
     comments := comments_of(site, index)
     mut commented.push(match comments.get(0) {
       Some(only) => if comments.len() == 1 {
-        Sequence(
-          [line.written, Words(", " + marked_line(marker: "//", text: only))],
-        )
+        Sequence([line.written, Words(", " + marked_line(marker: "//", text: only))])
       } else {
         Sequence(comment_lines(comments) + [line.written, Words(",")])
       },
@@ -1810,11 +1525,7 @@ pub fn field_line(
   }
   parts += [
     Words(text + name_of_id_or_key(site, field) + ": "),
-    type_document(
-      site,
-      part: placed(written: field.type_, start),
-      place: inside(place),
-    ),
+    type_document(site, part: placed(written: field.type_, start), place: inside(place)),
   ]
   match field.default {
     Some(default) => {
@@ -1822,20 +1533,14 @@ pub fn field_line(
         Words(" = "),
         expression(
           site,
-          part: placed(
-            written: default,
-            start: start + expression_size(field.type_),
-          ),
+          part: placed(written: default, start: start + expression_size(field.type_)),
           place: inside(place),
         ),
       ]
     },
     None => (),
   }
-  FieldLine {
-    written: Sequence(parts),
-    lined: docs.len() > 0 || comments.len() > 0,
-  }
+  FieldLine { written: Sequence(parts), lined: docs.len() > 0 || comments.len() > 0 }
 }
 
 /// A comment's or a doc's line after its marker.
@@ -1882,13 +1587,7 @@ pub fn expression(site: Site, part: Placed, place: Place) -> Document {
 /// first `shared` fields; any other member is a type. Its comments stand
 /// on the lines after it, where the parser reads them as its own; the last
 /// member's at the end of its line.
-fn member_form(
-  site: Site,
-  part: Placed,
-  place: Place,
-  shared: usize,
-  last: Bool,
-) -> Document {
+fn member_form(site: Site, part: Placed, place: Place, shared: usize, last: Bool) -> Document {
   index := node_index(part)
   mut parts := comment_lines(comments_of(site, index))
   for doc in docs_of(site, index) {
@@ -1923,10 +1622,7 @@ fn member_form(
                 site,
                 part: element,
                 place: inside(place),
-              ) for element in placed_in_order(
-                items: elements,
-                start: part.start,
-              )],
+              ) for element in placed_in_order(items: elements, start: part.start)],
               closing: ")",
             ),
           )
@@ -1956,12 +1652,7 @@ fn member_form(
     },
     Atom { id } => mut parts.push(Words(name_of_id(site, id))),
     _ => mut parts.push(
-      type_operand(
-        site,
-        part,
-        place: Place { ...place, in_type: false },
-        limit: 2,
-      ),
+      type_operand(site, part, place: Place { ...place, in_type: false }, limit: 2),
     ),
   }
   Sequence(parts)
@@ -2049,11 +1740,7 @@ fn fields_before(fields: []Field, count: usize) -> []Field {
 
 /// A function type's parameter: its mode, its name unless it is named by
 /// its position, its type.
-fn function_type_parameter(
-  site: Site,
-  item: PlacedParameter,
-  place: Place,
-) -> Document {
+fn function_type_parameter(site: Site, item: PlacedParameter, place: Place) -> Document {
   name := match item.parameter.id {
     Some(id) => name_of_key(site, key: id),
     None => binder_name(site, index: parameter_index(item)),
@@ -2066,9 +1753,7 @@ fn function_type_parameter(
   if is_position_name(name) {
     Sequence([Words(mode_mark(item.parameter.mode)), written_type])
   } else {
-    Sequence(
-      [Words(mode_mark(item.parameter.mode) + name + ": "), written_type],
-    )
+    Sequence([Words(mode_mark(item.parameter.mode) + name + ": "), written_type])
   }
 }
 
@@ -2088,23 +1773,12 @@ fn is_position_name(_name: String) -> Bool {
 
 /// An argument of a type application: a type, or a value.
 fn type_argument(site: Site, part: Placed, place: Place) -> Document {
-  type_operand(
-    site,
-    part,
-    place: Place { ...inside(place), in_type: true },
-    limit: 5,
-  )
+  type_operand(site, part, place: Place { ...inside(place), in_type: true }, limit: 5)
 }
 
 /// The place of a type written inside `place`.
 fn of_type(_place: Place) -> Place {
-  Place {
-    ..._place,
-    in_type: true,
-    chained: false,
-    argument: false,
-    expected: None,
-  }
+  Place { ..._place, in_type: true, chained: false, argument: false, expected: None }
 }
 
 /// `{ ...base, name: value }`; under a constructor, a variable of its
@@ -2119,10 +1793,7 @@ fn record_literal_form(
 ) -> Document {
   puns := named != None
   declared := match named {
-    Some(key) => fields_of(
-      world: site.world,
-      declared: TypeNamed { key, arguments: [] },
-    ) or [],
+    Some(key) => fields_of(world: site.world, declared: TypeNamed { key, arguments: [] }) or [],
     None => [],
   }
   mut items: []Document = []
@@ -2215,12 +1886,7 @@ fn record_comprehension_form(
         limit: 18,
       ),
       Words(" for "),
-      pattern_form(
-        site,
-        pattern: generator.pattern,
-        start: part.start,
-        head: false,
-      ),
+      pattern_form(site, pattern: generator.pattern, start: part.start, head: false),
       Words(" in "),
       operand(
         site,
@@ -2274,8 +1940,7 @@ pub fn expecting(place: Place, expected: Type?) -> Place {
 /// expected to be a `List` of it.
 fn element_type(site: Site, expected: Type?) -> Type? {
   match expected {
-    Some(TypeNamed { key, arguments }) => if key == site.core.list
-      && arguments.len() == 1 {
+    Some(TypeNamed { key, arguments }) => if key == site.core.list && arguments.len() == 1 {
       arguments.get(0)
     } else {
       None
@@ -2295,8 +1960,7 @@ fn postfix_base(site: Site, part: Placed, place: Place) -> Document {
   }
   reading := read(site, part, chained: false)
   base_place := of_operand(place)
-  if takes_postfix(reading, written: part.written)
-    && typed_form(site, part, place) == None {
+  if takes_postfix(reading, written: part.written) && typed_form(site, part, place) == None {
     written_form(site, part, place: base_place, reading)
   } else {
     typed_form(site, part, place) or parenthesized(
@@ -2346,12 +2010,7 @@ fn typed_form(site: Site, part: Placed, place: Place) -> Document?
 }
 
 /// `(e: T)` around an expression of type `T`.
-fn annotated(
-  site: Site,
-  part: Placed,
-  place: Place,
-  written_type: Expression,
-) -> Document {
+fn annotated(site: Site, part: Placed, place: Place, written_type: Expression) -> Document {
   reading := read(site, part, chained: false)
   inner := Place { ...inside(place), chained: false }
   Sequence(
@@ -2359,11 +2018,7 @@ fn annotated(
       Words("("),
       operand_unchecked(site, part, place: inner, reading, limit: 12),
       Words(": "),
-      type_document(
-        site,
-        part: placed(written: written_type, start: 0),
-        place: inner,
-      ),
+      type_document(site, part: placed(written: written_type, start: 0), place: inner),
       Words(")"),
     ],
   )
@@ -2472,8 +2127,7 @@ fn lends_owned(site: Site, field: Id) -> Bool {
 }
 
 fn field_name(site: Site, field: Id) -> String {
-  if key_path(site, key: field).package == "core"
-    && !has_name(site, key: field) {
+  if key_path(site, key: field).package == "core" && !has_name(site, key: field) {
     "value"
   } else {
     name_of_key(site, key: field)
@@ -2549,12 +2203,7 @@ fn element_argument_form(site: Site, part: Placed, place: Place) -> Document? {
           _ => None,
         },
         Evaluate { value: call } => if is_unit(result) {
-          operand(
-            site: through,
-            part: placed(written: call, start: second_start),
-            place,
-            limit: 18,
-          )
+          operand(site: through, part: placed(written: call, start: second_start), place, limit: 18)
         } else {
           None
         },
@@ -2573,12 +2222,7 @@ fn without_types(_site: Site) -> Site {
 /// An expression's text on one line.
 fn flat_text(site: Site, part: Placed, place: Place) -> String {
   render(
-    document: operand(
-      site,
-      part,
-      place: Place { ...place, chained: false },
-      limit: 2,
-    ),
+    document: operand(site, part, place: Place { ...place, chained: false }, limit: 2),
     width: 1000000,
     indentation: 2,
   )
@@ -2599,12 +2243,7 @@ fn keys_text(site: Site, keys: []Placed, around: Place) -> String {
 /// A block: `{}`, `{ value }` when it holds one value that fits its line,
 /// else a line for each statement. `()` is written as the value only after
 /// an expression statement, which would be read as the value otherwise.
-pub fn block_form(
-  site: Site,
-  part: Placed,
-  place: Place,
-  lined: Bool,
-) -> Document {
+pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Document {
   match part.written.form {
     Block { statements, result } => {
       mut lines: []Document = []
@@ -2636,14 +2275,7 @@ pub fn block_form(
           return braced_lines([value])
         }
         return Group(
-          Sequence(
-            [
-              Words("{"),
-              Nested(Sequence([Line(" "), value])),
-              Line(" "),
-              Words("}"),
-            ],
-          ),
+          Sequence([Words("{"), Nested(Sequence([Line(" "), value])), Line(" "), Words("}")]),
         )
       }
       if !is_unit(result) || last_is_expression && !place.proof {
@@ -2655,9 +2287,7 @@ pub fn block_form(
       Sequence(
         [
           Words("{"),
-          Nested(
-            Sequence([Line(" "), expression(site, part, place: inside(place))]),
-          ),
+          Nested(Sequence([Line(" "), expression(site, part, place: inside(place))])),
           Line(" "),
           Words("}"),
         ],
@@ -2667,15 +2297,8 @@ pub fn block_form(
 }
 
 /// A statement: its comments above it, then its written form.
-pub fn statement_form(
-  site: Site,
-  statement: Statement,
-  start: usize,
-  place: Place,
-) -> Document {
-  comments := comment_lines(
-    comments_of(site, index: start + statement_size(statement) - 1),
-  )
+pub fn statement_form(site: Site, statement: Statement, start: usize, place: Place) -> Document {
+  comments := comment_lines(comments_of(site, index: start + statement_size(statement) - 1))
   Sequence(comments + [bare_statement(site, statement, start, place)])
 }
 
@@ -2689,12 +2312,7 @@ pub fn comment_lines(_comments: []String) -> []Document {
   lines
 }
 
-fn bare_statement(
-  site: Site,
-  statement: Statement,
-  start: usize,
-  place: Place,
-) -> Document {
+fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) -> Document {
   around := Place { ...inside(place), proof: place.proof }
   match statement {
     Bind { pattern, value } => {
@@ -2709,39 +2327,25 @@ fn bare_statement(
           }
           if binding_type_left_out(site, pattern, part: value_part) {
             Sequence(
-              [
-                Words(mark + name + " := "),
-                expression(site, part: value_part, place: around),
-              ],
+              [Words(mark + name + " := "), expression(site, part: value_part, place: around)],
             )
           } else {
             match pattern.type_ {
               Some(bound) => Sequence(
                 [
                   Words(mark + name + ": "),
-                  type_document(
-                    site,
-                    part: placed(written: bound, start: 0),
-                    place: around,
-                  ),
+                  type_document(site, part: placed(written: bound, start: 0), place: around),
                   Words(" = "),
                   operand(
                     site,
                     part: value_part,
-                    place: Place {
-                      ...around,
-                      argument: true,
-                      expected: closed_type(bound),
-                    },
+                    place: Place { ...around, argument: true, expected: closed_type(bound) },
                     limit: 18,
                   ),
                 ],
               ),
               None => Sequence(
-                [
-                  Words(mark + name + " := "),
-                  expression(site, part: value_part, place: around),
-                ],
+                [Words(mark + name + " := "), expression(site, part: value_part, place: around)],
               ),
             }
           }
@@ -2757,10 +2361,7 @@ fn bare_statement(
     },
     Assign { place: target, value } => {
       target_part := placed(written: target, start)
-      value_part := placed(
-        written: value,
-        start: start + expression_size(target),
-      )
+      value_part := placed(written: value, start: start + expression_size(target))
       target_form := Sequence(
         [
           operand(
@@ -2775,28 +2376,14 @@ fn bare_statement(
         Infix { symbol, left, right, .. } => if left.written == target
           && !site.settings.core
           && !site.settings.types
-          && (symbol == "+"
-            || symbol == "-"
-            || symbol == "*"
-            || symbol == "/"
-            || symbol == "%") {
+          && (symbol == "+" || symbol == "-" || symbol == "*" || symbol == "/" || symbol == "%") {
           return Sequence(
-            [
-              target_form,
-              Words(" " + symbol + "= "),
-              expression(site, part: right, place: around),
-            ],
+            [target_form, Words(" " + symbol + "= "), expression(site, part: right, place: around)],
           )
         },
         _ => (),
       }
-      Sequence(
-        [
-          target_form,
-          Words(" = "),
-          expression(site, part: value_part, place: around),
-        ],
-      )
+      Sequence([target_form, Words(" = "), expression(site, part: value_part, place: around)])
     },
     While { condition, invariants, decreases_: decreasing, body } => {
       clauses_start := start + expression_size(condition)
@@ -2825,13 +2412,7 @@ fn bare_statement(
             place: before_block(Place { ...around, chained: false }),
             limit: 17,
           ),
-          loop_clauses(
-            site,
-            invariants,
-            decreasing,
-            start: clauses_start,
-            place: around,
-          ),
+          loop_clauses(site, invariants, decreasing, start: clauses_start, place: around),
           Words(" "),
           body_form,
         ],
@@ -2855,13 +2436,7 @@ fn bare_statement(
             place: before_block(Place { ...around, chained: false }),
             limit: 17,
           ),
-          loop_clauses(
-            site,
-            invariants,
-            decreasing,
-            start: clauses_start,
-            place: around,
-          ),
+          loop_clauses(site, invariants, decreasing, start: clauses_start, place: around),
           Words(" "),
           block_form(
             site,
@@ -2888,10 +2463,7 @@ fn bare_statement(
             Words(" by "),
             proof_form(
               site,
-              part: placed(
-                written: given,
-                start: start + expression_size(condition),
-              ),
+              part: placed(written: given, start: start + expression_size(condition)),
               place: around,
             ),
           ]
@@ -2901,10 +2473,7 @@ fn bare_statement(
       Sequence(parts)
     },
     Debug { value } => Sequence(
-      [
-        Words("dbg "),
-        expression(site, part: placed(written: value, start), place: around),
-      ],
+      [Words("dbg "), expression(site, part: placed(written: value, start), place: around)],
     ),
     Evaluate { value } => {
       part := placed(written: value, start)
@@ -2912,19 +2481,10 @@ fn bare_statement(
         match read_index_set(site, part) {
           Some(set) => return Sequence(
             [
-              operand(
-                site,
-                part: set.base,
-                place: Place { ...around, chained: false },
-                limit: 2,
-              ),
+              operand(site, part: set.base, place: Place { ...around, chained: false }, limit: 2),
               listed(
                 opening: "[",
-                items: [expression(
-                  site,
-                  part: key,
-                  place: around,
-                ) for key in set.keys],
+                items: [expression(site, part: key, place: around) for key in set.keys],
                 closing: "]",
               ),
               Words(" = "),
@@ -2942,24 +2502,12 @@ fn bare_statement(
       }
       if place.proof {
         match value.form {
-          Match { .. } => return expression(
-            site,
-            part,
-            place: Place { ...around, proof: true },
-          ),
-          If { .. } => return expression(
-            site,
-            part,
-            place: Place { ...around, proof: true },
-          ),
+          Match { .. } => return expression(site, part, place: Place { ...around, proof: true }),
+          If { .. } => return expression(site, part, place: Place { ...around, proof: true }),
           _ => (),
         }
       }
-      expression(
-        site,
-        part,
-        place: Place { ...around, proof: false, untyped: true },
-      )
+      expression(site, part, place: Place { ...around, proof: false, untyped: true })
     },
     Simplify { laws, once_ } => {
       mut parts: []Document = [
@@ -2993,34 +2541,20 @@ fn bare_statement(
       place: Place { ...around, proof: false },
     ),
     Unfold { functions } => Words(
-      "unfold "
-        + join(
-          parts: [written_name(site, key) for key in functions],
-          separator: ", ",
-        ),
+      "unfold " + join(parts: [written_name(site, key) for key in functions], separator: ", "),
     ),
     Witness { value } => Sequence(
-      [
-        Words("witness "),
-        expression(site, part: placed(written: value, start), place: around),
-      ],
+      [Words("witness "), expression(site, part: placed(written: value, start), place: around)],
     ),
     Assume { condition } => match condition {
       Some(given) => Sequence(
-        [
-          Words("assume "),
-          expression(site, part: placed(written: given, start), place: around),
-        ],
+        [Words("assume "), expression(site, part: placed(written: given, start), place: around)],
       ),
       None => Words("assume"),
     },
     Lemma { condition, proof } => Sequence(
       [
-        Words(
-          "lemma "
-            + binder_name(site, index: start + statement_size(statement) - 1)
-            + ": ",
-        ),
+        Words("lemma " + binder_name(site, index: start + statement_size(statement) - 1) + ": "),
         operand(
           site,
           part: placed(written: condition, start),
@@ -3030,10 +2564,7 @@ fn bare_statement(
         Words(" by "),
         proof_form(
           site,
-          part: placed(
-            written: proof,
-            start: start + expression_size(condition),
-          ),
+          part: placed(written: proof, start: start + expression_size(condition)),
           place: around,
         ),
       ],
@@ -3066,11 +2597,7 @@ fn bare_statement(
           Some(given) => {
             line += [
               Words(" by "),
-              proof_form(
-                site,
-                part: placed(written: given, start: next),
-                place: around,
-              ),
+              proof_form(site, part: placed(written: given, start: next), place: around),
             ]
             next += expression_size(given)
           },
@@ -3096,18 +2623,13 @@ fn bare_statement(
 /// written type its value's type without refinement (SPEC.md section 6.4),
 /// so the type is left out when that is the type stored and the value's
 /// type does not depend on the type its place expects.
-pub fn binding_type_left_out(
-  site: Site,
-  pattern: Pattern,
-  part: Placed,
-) -> Bool {
+pub fn binding_type_left_out(site: Site, pattern: Pattern, part: Placed) -> Bool {
   value := part.written
   match (pattern.type_, value.type_) {
     (Some(bound), Some(given)) => mentions_unnamed(site, written: bound)
       || !mentions_kept(site, written: bound)
         && is_binding_type_of(site, pattern, bound, given)
-        && (synthesizes(site, written: value)
-          || some_arms_settle(site, part, given)),
+        && (synthesizes(site, written: value) || some_arms_settle(site, part, given)),
     _ => false,
   }
 }
@@ -3115,11 +2637,7 @@ pub fn binding_type_left_out(
 /// Whether `bound` is the type a binding with no written type gets from a
 /// value of type `given`: the value's type without refinement, and for a
 /// `mut` binding of a member of a sum, that sum.
-fn is_binding_type_of(
-  site: Site,
-  pattern: Pattern,
-  bound, given: Expression,
-) -> Bool {
+fn is_binding_type_of(site: Site, pattern: Pattern, bound, given: Expression) -> Bool {
   mutable := match pattern.form {
     Binding { mutable: is_mutable } => is_mutable,
     _ => false,
@@ -3148,9 +2666,7 @@ fn without_refinement(_written: Expression) -> Expression {
 /// Whether a type has value parameters (SPEC.md 6.7), which no field of a literal settles.
 fn has_value_parameters(site: Site, key: Id) -> Bool {
   match site.world.types.get(key) {
-    Some(info) => info.parameter_types.any(
-      declared -> is_value_type(core: site.core, declared),
-    ),
+    Some(info) => info.parameter_types.any(declared -> is_value_type(core: site.core, declared)),
     None => false,
   }
 }
@@ -3184,8 +2700,7 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       signature := signature_of(site, key) or { return false }
       if signature.target == Some("Array")
         && !signature.parameters.any(parameter -> parameter.name == "self")
-        && fixed_array_called(site, name: "Array.", called: written.type_)
-          != None {
+        && fixed_array_called(site, name: "Array.", called: written.type_) != None {
         return true
       }
       if signature.generic {
@@ -3232,24 +2747,17 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       }
       first := elements.get(0) or written
       for element in elements {
-        if !synthesizes(site, written: element)
-          || element.type_ != first.type_ {
+        if !synthesizes(site, written: element) || element.type_ != first.type_ {
           return false
         }
       }
       is_list_of(list: written, first)
     },
     // a block read with no expected type is stored with its result's type
-    Block { result, .. } => synthesizes(site, written: result)
-      && written.type_ == result.type_,
-    If { then, otherwise, .. } => branch_settles(
-      site,
-      branch: then,
-      whole: written.type_,
-    )
+    Block { result, .. } => synthesizes(site, written: result) && written.type_ == result.type_,
+    If { then, otherwise, .. } => branch_settles(site, branch: then, whole: written.type_)
       && branch_settles(site, branch: otherwise, whole: written.type_)
-      && (branch_anchors(site, branch: then)
-        || branch_anchors(site, branch: otherwise)),
+      && (branch_anchors(site, branch: then) || branch_anchors(site, branch: otherwise)),
     Match { arms, .. } => {
       mut anchored := false
       for arm in arms {
@@ -3282,11 +2790,7 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
 
 /// The type `[n]T` a call `Array.name(…)` with no receiver is written on,
 /// from the call's type `called`: `[4]s64.filled(element: 0)`.
-fn fixed_array_called(
-  site: Site,
-  name: String,
-  called: Expression?,
-) -> Expression? {
+fn fixed_array_called(site: Site, name: String, called: Expression?) -> Expression? {
   if !name.starts_with("Array.") {
     return None
   }
@@ -3452,8 +2956,7 @@ fn gives_generic_member(site: Site, branch: Expression) -> Bool {
 /// member's own type, as one read with no expected type is.
 fn member_reads_back(site: Site, branch: Expression) -> Bool {
   match branch.form {
-    Construct { value, .. } => (synthesizes(site, written: value)
-      || is_literal(value))
+    Construct { value, .. } => (synthesizes(site, written: value) || is_literal(value))
       && !is_refined(site, written: value),
     Block { result, .. } => match result.form {
       Construct { named, .. } => has_head(written: branch, key: named)
@@ -3481,8 +2984,7 @@ fn is_refined(site: Site, written: Expression) -> Bool {
 /// beside it.
 fn is_literal_branch(_branch: Expression) -> Bool {
   match _branch.form {
-    Block { statements, result } => statements.len() == 0
-      && is_literal_branch(result),
+    Block { statements, result } => statements.len() == 0 && is_literal_branch(result),
     If { then, otherwise, .. } => (is_literal_branch(then) || leaves(then))
       && (is_literal_branch(otherwise) || leaves(otherwise)),
     Match { arms, .. } => {
@@ -3504,8 +3006,7 @@ fn is_literal_branch(_branch: Expression) -> Bool {
 fn is_bare_member(_branch: Expression) -> Bool {
   match _branch.form {
     Global { key } => has_head(written: _branch, key),
-    Block { statements, result } => (statements.len() == 0
-      || _branch.type_ == result.type_)
+    Block { statements, result } => (statements.len() == 0 || _branch.type_ == result.type_)
       && is_bare_member(result),
     _ => false,
   }
@@ -3577,12 +3078,7 @@ fn some_arms_settle(site: Site, part: Placed, given: Expression) -> Bool {
 }
 
 /// A pattern. In a head, one that holds a `{` is parenthesized.
-pub fn pattern_form(
-  site: Site,
-  pattern: Pattern,
-  start: usize,
-  head: Bool,
-) -> Document {
+pub fn pattern_form(site: Site, pattern: Pattern, start: usize, head: Bool) -> Document {
   match pattern.form {
     Wildcard => Words("_"),
     Binding { mutable } => Words(
@@ -3602,38 +3098,24 @@ pub fn pattern_form(
       name := written_name(site, key: named)
       match inner.form {
         RecordPattern { fields, rest } => {
-          written := Sequence(
-            [Words(name + " "), record_pattern_form(site, fields, rest, start)],
-          )
+          written := Sequence([Words(name + " "), record_pattern_form(site, fields, rest, start)])
           if head {
             parenthesized(written)
           } else {
             written
           }
         },
-        TuplePattern { elements } => if elements.len() >= 2
-          && holds_tuple(site, named) {
+        TuplePattern { elements } => if elements.len() >= 2 && holds_tuple(site, named) {
           Sequence(
-            [
-              Words(name),
-              patterns_listed(site, elements, start, opening: "(", closing: ")"),
-            ],
+            [Words(name), patterns_listed(site, elements, start, opening: "(", closing: ")")],
           )
         } else {
           Sequence(
-            [
-              Words(name + "("),
-              pattern_form(site, pattern: inner, start, head: false),
-              Words(")"),
-            ],
+            [Words(name + "("), pattern_form(site, pattern: inner, start, head: false), Words(")")],
           )
         },
         _ => Sequence(
-          [
-            Words(name + "("),
-            pattern_form(site, pattern: inner, start, head: false),
-            Words(")"),
-          ],
+          [Words(name + "("), pattern_form(site, pattern: inner, start, head: false), Words(")")],
         ),
       }
     },
@@ -3649,29 +3131,19 @@ pub fn pattern_form(
       mut items: []Document = []
       mut next := start
       for element in elements {
-        mut items.push(
-          pattern_form(site, pattern: element, start: next, head: false),
-        )
+        mut items.push(pattern_form(site, pattern: element, start: next, head: false))
         next += pattern_size(element)
       }
       match rest {
         Some(remaining) => match remaining.form {
-          Binding { .. } => mut items.push(
-            Words(".." + binder_name(site, index: next)),
-          ),
+          Binding { .. } => mut items.push(Words(".." + binder_name(site, index: next))),
           _ => mut items.push(Words("..")),
         },
         None => (),
       }
       Sequence([Words("["), joined(items, separator: ", "), Words("]")])
     },
-    TuplePattern { elements } => patterns_listed(
-      site,
-      elements,
-      start,
-      opening: "(",
-      closing: ")",
-    ),
+    TuplePattern { elements } => patterns_listed(site, elements, start, opening: "(", closing: ")"),
     MemberPayload { member, payload } => Sequence(
       [
         Words(
@@ -3681,12 +3153,7 @@ pub fn pattern_form(
           }
             + "(",
         ),
-        pattern_form(
-          site,
-          pattern: payload,
-          start: start + expression_size(member),
-          head: false,
-        ),
+        pattern_form(site, pattern: payload, start: start + expression_size(member), head: false),
         Words(")"),
       ],
     ),
@@ -3699,12 +3166,7 @@ pub fn pattern_form(
       )
       match binding {
         Some(_) => Sequence(
-          [
-            Words(
-              binder_name(site, index: start + expression_size(tested)) + ": ",
-            ),
-            tested_type,
-          ],
+          [Words(binder_name(site, index: start + expression_size(tested)) + ": "), tested_type],
         ),
         None => tested_type,
       }
@@ -3713,9 +3175,7 @@ pub fn pattern_form(
       mut items: []Document = []
       mut next := start
       for alternative in alternatives {
-        mut items.push(
-          pattern_form(site, pattern: alternative, start: next, head),
-        )
+        mut items.push(pattern_form(site, pattern: alternative, start: next, head))
         next += pattern_size(alternative)
       }
       joined(items, separator: " | ")
@@ -3724,19 +3184,13 @@ pub fn pattern_form(
 }
 
 /// `{ x, y: p, .. }`: a binding of its field's name is written bare.
-fn record_pattern_form(
-  site: Site,
-  fields: []FieldPattern,
-  rest: Bool,
-  start: usize,
-) -> Document {
+fn record_pattern_form(site: Site, fields: []FieldPattern, rest: Bool, start: usize) -> Document {
   mut items: []Document = []
   mut next := start
   for field in fields {
     name := name_of_key(site, key: field.field)
     punned := match field.pattern.form {
-      Binding { mutable } => !mutable
-        && local_name(site, index: next) == Some(name),
+      Binding { mutable } => !mutable && local_name(site, index: next) == Some(name),
       _ => false,
     }
     if punned {
@@ -3744,10 +3198,7 @@ fn record_pattern_form(
     } else {
       mut items.push(
         Sequence(
-          [
-            Words(name + ": "),
-            pattern_form(site, pattern: field.pattern, start: next, head: false),
-          ],
+          [Words(name + ": "), pattern_form(site, pattern: field.pattern, start: next, head: false)],
         ),
       )
     }
@@ -3772,9 +3223,7 @@ fn patterns_listed(
   mut items: []Document = []
   mut next := start
   for element in elements {
-    mut items.push(
-      pattern_form(site, pattern: element, start: next, head: false),
-    )
+    mut items.push(pattern_form(site, pattern: element, start: next, head: false))
     next += pattern_size(element)
   }
   Sequence([Words(opening), joined(items, separator: ", "), Words(closing)])
@@ -3799,12 +3248,7 @@ fn loop_clauses(
     parts += [
       Forced,
       Words("invariant "),
-      operand(
-        site,
-        part: placed(written: invariant_, start: next),
-        place: head,
-        limit: 17,
-      ),
+      operand(site, part: placed(written: invariant_, start: next), place: head, limit: 17),
     ]
     next += expression_size(invariant_)
   }
@@ -3815,11 +3259,7 @@ fn loop_clauses(
       place: head,
       limit: 17,
     ) for measure in placed_in_order(items: decreasing, start: next)]
-    parts += [
-      Forced,
-      Words("decreases "),
-      joined(items: measures, separator: ", "),
-    ]
+    parts += [Forced, Words("decreases "), joined(items: measures, separator: ", ")]
   }
   Nested(Sequence(parts))
 }
@@ -3832,12 +3272,7 @@ pub fn proof_form(site: Site, part: Placed, place: Place) -> Document {
       if statements.len() == 1 && is_unit(result) {
         match statements.get(0) {
           Some(step) => if is_proof_step(step) {
-            return statement_form(
-              site,
-              statement: step,
-              start: part.start,
-              place: around,
-            )
+            return statement_form(site, statement: step, start: part.start, place: around)
           },
           None => (),
         }
@@ -3865,11 +3300,7 @@ fn is_proof_step(_statement: Statement) -> Bool {
 
 /// `mut a.b[i].c = v`: the assignment a block of statements is the stored
 /// form of, when the block assigns a nested place.
-fn nested_place_form(
-  typed_site: Site,
-  part: Placed,
-  around: Place,
-) -> Document? {
+fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document? {
   site := without_types(typed_site)
   match part.written.form {
     Block { statements, result } => {
@@ -3887,18 +3318,10 @@ fn nested_place_form(
         return None
       }
       match read(site, part: place_read.value, chained: false) {
-        Infix { symbol, left, right, .. } => if flat_text(
-          site,
-          part: left,
-          place: around,
-        )
+        Infix { symbol, left, right, .. } => if flat_text(site, part: left, place: around)
           == place_read.place
           && !typed_site.settings.types
-          && (symbol == "+"
-            || symbol == "-"
-            || symbol == "*"
-            || symbol == "/"
-            || symbol == "%") {
+          && (symbol == "+" || symbol == "-" || symbol == "*" || symbol == "/" || symbol == "%") {
           return Sequence(
             [
               Words(place_read.place + " " + symbol + "= "),
@@ -3955,11 +3378,7 @@ fn read_place(
         _ => return None,
       }
       outer := read_place(site, statements, starts, index: index + 2, around)?
-      copied_text := flat_text(
-        site,
-        part: placed(written: copied, start: start + 1),
-        place: around,
-      )
+      copied_text := flat_text(site, part: placed(written: copied, start: start + 1), place: around)
       match outer.value.written.form {
         Local { binder } => if binder != start || outer.place != copied_text {
           return None
@@ -3969,10 +3388,7 @@ fn read_place(
       through_updates(
         site,
         read_: PlaceRead {
-          place: copied_text
-            + "["
-            + keys_text(site, keys: set.keys, around)
-            + "]",
+          place: copied_text + "[" + keys_text(site, keys: set.keys, around) + "]",
           value: set.value,
           steps: outer.steps + 1,
         },
@@ -4004,11 +3420,7 @@ fn read_place(
       through_updates(
         site,
         read_: PlaceRead {
-          place: flat_text(
-            site,
-            part: placed(written: target, start),
-            place: around,
-          ),
+          place: flat_text(site, part: placed(written: target, start), place: around),
           value: placed(written: value, start: start + expression_size(target)),
           steps: 0,
         },
@@ -4031,11 +3443,7 @@ fn through_updates(site: Site, read_: PlaceRead, around: Place) -> PlaceRead {
     RecordLiteral { base, fields } => match (base, fields.get(0)) {
       (Some(spread), Some(field)) => {
         if fields.len() != 1
-          || flat_text(
-            site,
-            part: placed(written: spread, start: read_.value.start),
-            place: around,
-          )
+          || flat_text(site, part: placed(written: spread, start: read_.value.start), place: around)
             != read_.place {
           return read_
         }
@@ -4043,10 +3451,7 @@ fn through_updates(site: Site, read_: PlaceRead, around: Place) -> PlaceRead {
           site,
           read_: PlaceRead {
             place: read_.place + "." + name_of_key(site, key: field.field),
-            value: placed(
-              written: field.value,
-              start: read_.value.start + expression_size(spread),
-            ),
+            value: placed(written: field.value, start: read_.value.start + expression_size(spread)),
             steps: read_.steps + 1,
           },
           around,
@@ -4082,11 +3487,7 @@ fn if_form(
     Tuple { elements } => if elements.len() > 0 {
       parts += [
         Words(" else "),
-        branch_form(
-          site,
-          part: placed(written: otherwise, start: otherwise_start),
-          place,
-        ),
+        branch_form(site, part: placed(written: otherwise, start: otherwise_start), place),
       ]
     },
     If { condition: next_condition, then: next_then, otherwise: next_otherwise } => {
@@ -4105,11 +3506,7 @@ fn if_form(
     _ => {
       parts += [
         Words(" else "),
-        branch_form(
-          site,
-          part: placed(written: otherwise, start: otherwise_start),
-          place,
-        ),
+        branch_form(site, part: placed(written: otherwise, start: otherwise_start), place),
       ]
     },
   }
@@ -4122,11 +3519,7 @@ fn branch_form(site: Site, part: Placed, place: Place) -> Document {
     Block { .. } => block_form(
       site,
       part,
-      place: Place {
-        ...inside(place),
-        argument: place.argument,
-        expected: place.expected,
-      },
+      place: Place { ...inside(place), argument: place.argument, expected: place.expected },
       lined: true,
     ),
     _ => braced_lines([expression(site, part, place: inside(place))]),
@@ -4150,12 +3543,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
         Wildcard => (),
         _ => {
           mut parts.push(
-            pattern_form(
-              site,
-              pattern: arm.arm.pattern,
-              start: pattern_start,
-              head: false,
-            ),
+            pattern_form(site, pattern: arm.arm.pattern, start: pattern_start, head: false),
           )
           mut parts.push(Words(" "))
         },
@@ -4172,12 +3560,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
       body_start += expression_size(condition)
     },
     None => mut parts.push(
-      pattern_form(
-        site,
-        pattern: arm.arm.pattern,
-        start: pattern_start,
-        head: false,
-      ),
+      pattern_form(site, pattern: arm.arm.pattern, start: pattern_start, head: false),
     ),
   }
   mut parts.push(Words(" => "))
@@ -4191,12 +3574,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
     Some(generator) => {
       mut parts.push(Words(" for "))
       mut parts.push(
-        pattern_form(
-          site,
-          pattern: generator.pattern,
-          start: generator_start,
-          head: false,
-        ),
+        pattern_form(site, pattern: generator.pattern, start: generator_start, head: false),
       )
       mut parts.push(Words(" in "))
       mut parts.push(
@@ -4264,12 +3642,7 @@ fn infix_form(
               [
                 Line(" "),
                 Words(symbol + " "),
-                infix_operand(
-                  site,
-                  part: right,
-                  place: around,
-                  limit: right_limit,
-                ),
+                infix_operand(site, part: right, place: around, limit: right_limit),
               ],
             ),
           ),
@@ -4313,19 +3686,14 @@ fn infix_form(
           mut rest.push(Line(" "))
           mut rest.push(Words(sign + " "))
         }
-        mut rest.push(
-          infix_operand(site, part: next, place: around, limit: level - 1),
-        )
+        mut rest.push(infix_operand(site, part: next, place: around, limit: level - 1))
       },
       None => (),
     }
   }
   Group(
     Sequence(
-      [
-        infix_operand(site, part: first, place: around, limit: level),
-        Nested(Sequence(rest)),
-      ],
+      [infix_operand(site, part: first, place: around, limit: level), Nested(Sequence(rest))],
     ),
   )
 }
@@ -4343,23 +3711,15 @@ fn grouping_side(symbol: String, level: Int) -> Int {
 
 /// An operand of an operator. A handler whose fallback has no braces is
 /// parenthesized: `x or d - y` is refused (SPEC.md section 2.9).
-fn infix_operand(
-  site: Site,
-  part: Placed,
-  place: Place,
-  limit: Int,
-) -> Document {
+fn infix_operand(site: Site, part: Placed, place: Place, limit: Int) -> Document {
   match read(site, part, chained: false) {
     Handled { fallback, binder, .. } => {
       braced := match fallback {
-        FallbackBlock(body) => binder != None
-          || tight_fallback(site, body) == None,
+        FallbackBlock(body) => binder != None || tight_fallback(site, body) == None,
         _ => true,
       }
       if !braced && !site.settings.types {
-        return parenthesized(
-          operand(site, part, place: inside(place), limit: 18),
-        )
+        return parenthesized(operand(site, part, place: inside(place), limit: 18))
       }
       operand(site, part, place, limit)
     },
@@ -4393,27 +3753,10 @@ fn operand_base(site: Site, part: Placed, place: Place) -> Document {
 
 fn infix_parts(site: Site, part: Placed) -> InfixParts? {
   match read(site, part, chained: false) {
-    Infix { symbol, level, left, right } => InfixParts {
-      symbol,
-      level,
-      left,
-      right,
-    },
+    Infix { symbol, level, left, right } => InfixParts { symbol, level, left, right },
     PlainForm => match part.written.form {
-      And { left, right } => node_infix(
-        symbol: "&&",
-        level: 14,
-        left,
-        right,
-        start: part.start,
-      ),
-      Or { left, right } => node_infix(
-        symbol: "||",
-        level: 15,
-        left,
-        right,
-        start: part.start,
-      ),
+      And { left, right } => node_infix(symbol: "&&", level: 14, left, right, start: part.start),
+      Or { left, right } => node_infix(symbol: "||", level: 15, left, right, start: part.start),
       Implies { left, right } => node_infix(
         symbol: "==>",
         level: 16,
@@ -4421,13 +3764,7 @@ fn infix_parts(site: Site, part: Placed) -> InfixParts? {
         right,
         start: part.start,
       ),
-      Iff { left, right } => node_infix(
-        symbol: "<=>",
-        level: 17,
-        left,
-        right,
-        start: part.start,
-      ),
+      Iff { left, right } => node_infix(symbol: "<=>", level: 17, left, right, start: part.start),
       _ => None,
     },
     _ => None,
@@ -4435,12 +3772,7 @@ fn infix_parts(site: Site, part: Placed) -> InfixParts? {
 }
 
 /// The parts of a logic node, its operands placed from `start`.
-fn node_infix(
-  symbol: String,
-  level: Int,
-  left, right: Expression,
-  start: usize,
-) -> InfixParts? {
+fn node_infix(symbol: String, level: Int, left, right: Expression, start: usize) -> InfixParts? {
   InfixParts {
     symbol,
     level,
@@ -4451,20 +3783,14 @@ fn node_infix(
 
 /// A hole, `?name`; one that holds a conflict's sides is written between
 /// git's markers, or as `?conflict { … }` when the reader asks.
-fn hole_form(
-  site: Site,
-  part: Placed,
-  place: Place,
-  choices: []Expression,
-) -> Document {
+fn hole_form(site: Site, part: Placed, place: Place, choices: []Expression) -> Document {
   if choices.len() < 2 {
     return Words("?" + (local_name(site, index: node_index(part)) or "hole"))
   }
-  sides := [expression(
-    site,
-    part: side,
-    place: inside(place),
-  ) for side in placed_in_order(items: choices, start: part.start)]
+  sides := [expression(site, part: side, place: inside(place)) for side in placed_in_order(
+    items: choices,
+    start: part.start,
+  )]
   ours := sides.get(0) or Words("")
   theirs := sides.get(1) or Words("")
   if site.settings.conflict_blocks {
@@ -4477,10 +3803,7 @@ fn hole_form(
       None => (),
     }
     return Sequence(
-      [
-        Words("?conflict "),
-        spaced_listed(opening: "{", items: entries, closing: "}"),
-      ],
+      [Words("?conflict "), spaced_listed(opening: "{", items: entries, closing: "}")],
     )
   }
   mut lines: []Document = [AtMargin("<<<<<<< ours"), Forced, ours]
@@ -4490,13 +3813,7 @@ fn hole_form(
     },
     None => (),
   }
-  lines += [
-    AtMargin("======="),
-    Forced,
-    theirs,
-    AtMargin(">>>>>>> theirs"),
-    Forced,
-  ]
+  lines += [AtMargin("======="), Forced, theirs, AtMargin(">>>>>>> theirs"), Forced]
   Sequence(lines)
 }
 
@@ -4506,11 +3823,7 @@ fn hole_form(
 /// when its parameter's name starts with `_`, a variable of its
 /// parameter's name written bare, the marks `mut` and `cap` from the
 /// parameter's mode.
-fn arguments_form(
-  site: Site,
-  arguments: []NamedArgument,
-  place: Place,
-) -> Document {
+fn arguments_form(site: Site, arguments: []NamedArgument, place: Place) -> Document {
   written := [argument_form(site, argument, place) for argument in arguments]
   match written.get(0) {
     Some(only) => if written.len() == 1 && flat_width(only) == None {
@@ -4521,11 +3834,7 @@ fn arguments_form(
   listed(opening: "(", items: written, closing: ")")
 }
 
-fn argument_form(
-  site: Site,
-  argument: NamedArgument,
-  place: Place,
-) -> Document {
+fn argument_form(site: Site, argument: NamedArgument, place: Place) -> Document {
   mark := match argument.mode {
     Mutable => "mut ",
     Capability => "cap ",
@@ -4536,24 +3845,17 @@ fn argument_form(
     chained: false,
     argument: true,
     untyped: argument.mode == Capability,
-    unsettled: argument.open
-      && (!argument.settled_by_result || place.unsettled),
+    unsettled: argument.open && (!argument.settled_by_result || place.unsettled),
     typed_parameters: argument.open_in_parameters
-      && (!argument.settled_by_result
-        || place.unsettled
-        || place.expected == None),
+      && (!argument.settled_by_result || place.unsettled || place.expected == None),
     expected: argument.expected,
   }
   unsettled_literal := argument.open
-    && (!argument.settled_by_result
-      || place.unsettled
-      || place.expected == None)
+    && (!argument.settled_by_result || place.unsettled || place.expected == None)
     && is_unsettled_literal(site, written: argument.value.written)
   value := if starts_marked(site, part: argument.value) {
     parenthesized(expression(site, part: argument.value, place: inside(place)))
-  } else if unsettled_literal
-    && !site.settings.types
-    && argument.value.written.type_ is Some(_) {
+  } else if unsettled_literal && !site.settings.types && argument.value.written.type_ is Some(_) {
     annotated(
       site,
       part: argument.value,
@@ -4580,35 +3882,15 @@ fn argument_form(
 fn handler_subject(site: Site, part: Placed, place: Place) -> Document {
   reading := read(site, part, chained: false)
   match reading {
-    Handled { .. } => written_form(
-      site,
-      part,
-      place: of_operand(place),
-      reading,
-    ),
-    Propagated { .. } => written_form(
-      site,
-      part,
-      place: of_operand(place),
-      reading,
-    ),
-    Called { .. } => written_form(
-      site,
-      part,
-      place: of_operand(place),
-      reading,
-    ),
+    Handled { .. } => written_form(site, part, place: of_operand(place), reading),
+    Propagated { .. } => written_form(site, part, place: of_operand(place), reading),
+    Called { .. } => written_form(site, part, place: of_operand(place), reading),
     _ => postfix_base(site, part, place),
   }
 }
 
 /// An f-string; a call of `concat` when a piece can't stand on one line.
-fn formatted_form(
-  site: Site,
-  part: Placed,
-  place: Place,
-  pieces: []FormatPiece,
-) -> Document {
+fn formatted_form(site: Site, part: Placed, place: Place, pieces: []FormatPiece) -> Document {
   mut text := "f\""
   for piece in pieces {
     match piece {
@@ -4708,12 +3990,7 @@ fn of_known_member(value: Expression) -> Bool {
 /// values, and the constructor is its one member over a type parameter
 /// that accepts the value. Only for a value whose type does not depend on
 /// its place, or a number literal.
-pub fn constructor_left_out(
-  site: Site,
-  expected: Type,
-  named: Id,
-  value: Expression,
-) -> Bool {
+pub fn constructor_left_out(site: Site, expected: Type, named: Id, value: Expression) -> Bool {
   if site.settings.core || site.settings.types || site.kept.contains(named) {
     return false
   }
@@ -4725,10 +4002,7 @@ pub fn constructor_left_out(
     return false
   }
   match value.form {
-    Construct { named: inner, .. } => if !declared_without_parameters(
-      site,
-      key: inner,
-    ) {
+    Construct { named: inner, .. } => if !declared_without_parameters(site, key: inner) {
       return false
     },
     Tuple { elements } => if !is_tuple_of_its_elements(value, elements) {
@@ -4764,11 +4038,7 @@ pub fn constructor_left_out(
       info := site.world.types.get(key) or { return false }
       match info.shape {
         DistinctShape { underlying } => key == named
-          && accepted_at(
-            site,
-            value,
-            inner: substitute(declared: underlying, arguments),
-          ),
+          && accepted_at(site, value, inner: substitute(declared: underlying, arguments)),
         SumShape { members } => {
           if info.generics == 0 {
             return false
@@ -4777,9 +4047,7 @@ pub fn constructor_left_out(
           mut ours := false
           for member in members {
             match member {
-              TypeNamed { key: member_key, .. } => match site.world.members.get(
-                member_key,
-              ) {
+              TypeNamed { key: member_key, .. } => match site.world.members.get(member_key) {
                 Some(member_info) => match member_info.payload {
                   WrapperPayload { inner } => match inner {
                     TypeGeneric { .. } => if accepted_at(
@@ -4816,10 +4084,7 @@ fn is_number_literal(site: Site, written: Expression) -> Bool {
   match written.form {
     Integer { .. } => true,
     Decimal { .. } => true,
-    Call { .. } => match sugar_readers.read_operator(
-      site,
-      part: placed(written, start: 0),
-    ) {
+    Call { .. } => match sugar_readers.read_operator(site, part: placed(written, start: 0)) {
       Some(PrefixSign { symbol, value }) => symbol == "-"
         && is_number_literal(site, written: value.written),
       _ => false,
@@ -4914,18 +4179,9 @@ law tighter_operand_is_bare(site: Site, part: Placed, place: Place, limit: Int)
     && !site.settings.types
     && !place.head
     && place.expected == None
-    && level_of(
-      reading: read(site, part, chained: place.chained),
-      written: part.written,
-    )
-      <= limit
+    && level_of(reading: read(site, part, chained: place.chained), written: part.written) <= limit
   holds operand(site, part, place, limit)
-    == written_form(
-      site,
-      part,
-      place,
-      reading: read(site, part, chained: place.chained),
-    )
+    == written_form(site, part, place, reading: read(site, part, chained: place.chained))
 
 /// Parameters that follow one another, each placed after the one before.
 /// An impl's proof of a law: the steps inside the function over the law's parameters that holds them.
