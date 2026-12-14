@@ -54,6 +54,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Printer
 
+- [ ] **`fmt` flips a binding's type back and forth.** In `compiler/verification/obligation/walk.strata` (`lane_at`, `mask_at`), `value := match … { … }`, whose arms give `smt_terms.TermId` in some places and `Int` in others, reprints as `value: Int = match …`; that reprints back as `value := match …`, so `fmt --check` never passes. Writing `value: smt_terms.TermId = match …` is stable (done in #1505). Seen once the printer changes of #1464 (a `KnownType` counted as unnamed) met #1495's code.
+  Where: the printer's choice of when to write a binding's type (compiler printer, known types of `match` with arms of an alias and its base). Confidence: sure (reproduced with #1505's stage 1, 2026-12-14).
+
 - [ ] **The printer drops the type of a static call on `usize`.** `strata fmt` on a package with `fn main(cap console: Console) { console.print(f"{usize.maximum()}") }` refuses to write it: the printed text gives "no `maximum` is in scope" (`examples/run/word_sizes` shows it). `usize.exact(x)` likewise becomes "no `exact` is in scope, and `Int` has no method `exact`".
   Where: compiler print (static calls on a machine integer type). Source: no-wrap-usize PR. Confidence: confirmed.
 - [ ] **The printer drops the type of `usize.checked(...)`.** `fn f(x: Int) -> usize { match usize.checked(x) { Some(i) => i, None => 0 } }` reprints to text that gives "no `checked` is in scope, and `Int` has no method `checked`", then "`Some` is not a member of `Never`", so `strata fmt` refuses it. The compiler writes `usize(x)` (a Result) instead.
