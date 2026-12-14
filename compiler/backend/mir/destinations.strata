@@ -295,10 +295,17 @@ fn kept_calls_pushed(
   }
 }
 
+/// Whether a routine is one of an arena's own (SPEC.md 10.3): its entry and end, and the walk over its inputs, which build no part of its value.
+fn keeps_arena(function: String) -> Bool {
+  function.starts_with("core:allocator.arena_")
+    || function.starts_with("core:memory.arena_input")
+    || function.contains("$input_walk")
+}
+
 /// Whether a call's result reaches, or one of its arguments does: what the callee stores through it is then part of what reaches.
 fn call_kept(instruction: Instruction, reaching: Reaching) -> Bool {
   if instruction.operation is (CallNamed { function, .. })
-    && ends_arena(function) {
+    && keeps_arena(function) {
     return false
   }
   if reaching.values.contains(instruction.defines) {

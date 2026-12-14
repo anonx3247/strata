@@ -9150,6 +9150,16 @@ fn leave_region(
       value
     },
     ArenaRegion { slot, inputs, before, first } => {
+      // whether the body holds the value counted, read before the inputs, which count nothing until then, get their counts back
+      held_by_body := core_routine(
+        mut l,
+        name: "core:allocator.arena_counted",
+        arguments: [],
+      )
+      counted := word(
+        b: mut f.builder,
+        operation: CallNamed { function: held_by_body, arguments: [value] },
+      )
       // the inputs get their counts back first, so that the value copies a part it shares with one
       restore := core_routine(
         mut l,
@@ -9174,7 +9184,7 @@ fn leave_region(
         b: mut f.builder,
         operation: CallNamed {
           function: left,
-          arguments: [arena, value, routine, outer_arena],
+          arguments: [arena, value, routine, outer_arena, counted],
         },
       )
       taken := word(b: mut f.builder, operation: Take(copied))
@@ -10474,10 +10484,39 @@ fn lower_call(
         b: mut f.builder,
         operation: Load { address: closure, offset: 1 },
       )
-      word(
+      called := word(
         b: mut f.builder,
         operation: CallAddress { address, arguments: values },
       )
+      mut in_arena := false
+      for region in f.regions {
+        if region is (ArenaRegion { .. }) {
+          in_arena = true
+        }
+      }
+      kind := kind_read(mut l, type_: expression.type_)
+      if in_arena && kind is (Counted { .. }) {
+        // made outside the arena, which the body counting nothing would never let go of: taken into the arena
+        taken := core_routine(
+          mut l,
+          name: "core:allocator.arena_taken",
+          arguments: [],
+        )
+        copy := copy_address(mut l, mut f, kind)
+        release := release_address(mut l, mut f, kind)
+        moved := word(
+          b: mut f.builder,
+          operation: CallNamed {
+            function: taken,
+            arguments: [called, copy, release],
+          },
+        )
+        result := word(b: mut f.builder, operation: Take(moved))
+        set_kind(b: mut f.builder, value: result, kind)
+        result
+      } else {
+        called
+      }
     },
     Bound { type_parameter, method } => {
       subject := l.bindings.get(type_parameter) or l.self_type

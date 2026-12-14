@@ -182,13 +182,59 @@ pub fn arena_entered(scratch: Arena) -> s64 {
   before
 }
 
+/// One holder in a header word: its high half is the count.
+let ONE_HOLDER: s64 = 4294967296
+
+/// The mode word that has `strata_heap_copy` copy straight into a heap (the C runtime's `MUTEX_COPY`).
+let HEAP_COPY: s64 = -1
+
+/// `value`, a call's result in the body of the running arena's block, whose type's copy routine is `copy` and release routine `release` (0 for a plain type): a counted block made outside the arena (by a call through a value, which has no copy for the arena) is copied into the arena, and the call's holder of it let go of, since the body counts nothing (SPEC.md 10.3). Any other value as it is.
+pub fn arena_taken(value, copy, release: s64) -> s64 {
+  arena_heap := runtime_load(address: task_heap(), offset: HEAP_ARENA)
+  if copy == 0 || arena_heap == 0 || value & 1 != 0 || value < 1048576 {
+    return value
+  }
+  count := runtime_load(address: value - 8, offset: 0) >> 32
+  if count <= 0 {
+    return value
+  }
+  place := runtime_allocate(3)
+  _ := runtime_store(address: place, offset: 0, value: arena_heap)
+  _ := runtime_store(address: place, offset: 1, value: 0)
+  _ := runtime_store(address: place, offset: 2, value: HEAP_COPY)
+  taken := runtime_heap_copy(place, value, copy)
+  _ := runtime_free(place)
+  if count > 1 || release == 0 {
+    _ := runtime_store(
+      address: value - 8,
+      offset: 0,
+      value: runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
+    )
+  } else {
+    _ := jit_called_address(address: release, first: value, second: 0)
+  }
+  taken
+}
+
 /// The mode word that has `strata_heap_copy` copy an arena's value out (the C runtime's `ARENA_LEAVE`).
 let ARENA_LEAVE: s64 = -3
 
-/// Ends a block of `scratch` with its value `value`, whose type's copy routine is `copy` (0 for a plain type): the value where it goes, held once, its placed blocks counted where they are and the rest copied; the placed blocks it doesn't reach are freed, and the arena whose heap is `before` is the running one again.
-pub fn arena_left(scratch: Arena, value, copy, before: s64) -> s64 {
+/// 1 when `value` is a counted block, as the body of an arena's block holds it before its inputs get their counts back (an input's blocks count nothing until then), else 0.
+pub fn arena_counted(value: s64) -> s64 {
+  if value & 1 == 0
+    && value >= 1048576
+    && runtime_load(address: value - 8, offset: 0) >> 32 > 0 {
+    1
+  } else {
+    0
+  }
+}
+
+/// Ends a block of `scratch` with its value `value`, whose type's copy routine is `copy` (0 for a plain type), and `held` 1 when the body holds it counted (`arena_counted`), a holder the walk takes over: the value where it goes, held once, its placed blocks counted where they are and the rest copied; the placed blocks it doesn't reach are freed, and the arena whose heap is `before` is the running one again.
+pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
   arena_heap := scratch.heap
   mut left := value
+  // a counted block of the outer heap is held once more by the walk: the body's own holder goes, which its code, counting nothing, never let go of
   if copy != 0 {
     place := runtime_allocate(3)
     _ := runtime_store(
@@ -200,6 +246,13 @@ pub fn arena_left(scratch: Arena, value, copy, before: s64) -> s64 {
     _ := runtime_store(address: place, offset: 2, value: ARENA_LEAVE)
     left = runtime_heap_copy(place, value, copy)
     _ := runtime_free(place)
+    if held != 0 && left == value {
+      _ := runtime_store(
+        address: value - 8,
+        offset: 0,
+        value: runtime_load(address: value - 8, offset: 0) - ONE_HOLDER,
+      )
+    }
   }
   _ := strata_placed_freed(arena_heap)
   _ := runtime_store(address: task_heap(), offset: HEAP_ARENA, value: before)
