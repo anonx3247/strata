@@ -587,11 +587,25 @@ impl[T] []T {
       self = self.with_item(index, item)
     }
   }
-  /// Puts an item at an index, moving the items from there on up by one.
+  /// Puts an item at an index, moving the items from there on up by one: where the list is when its block may be changed there (`changeable`), grown first when full, its items moved in one copy, else in a new list.
   pub fn insert(mut self, index: usize, item: T) {
     index_ := word_of(index)
     if index > self.len() {
       _ := runtime_fail(1)
+    }
+    width := item_bits(items_of(self))
+    if width % 8 == 0 && changeable(self) {
+      count := count_of(self)
+      mut self.make_room(total: count + 1)
+      from := word_of(self) + HEADER_WORDS * 8 + index_ * width / 8
+      _ := runtime_copy_bytes(
+        to: from + width / 8,
+        from,
+        count: item_bytes(count: count - index_, width),
+      )
+      item_store(buffer: items_of(self), index: index_, value: item)
+      mut self.set_length(count + 1)
+      return
     }
     mut made: []T = empty_list()
     count := count_of(self)
@@ -609,11 +623,25 @@ impl[T] []T {
     }
     self = made
   }
-  /// Takes the item at an index out, moving the items after it down by one.
+  /// Takes the item at an index out, moving the items after it down by one: where the list is when its block may be changed there (`changeable`), its items moved in one copy, else in a new list.
   pub fn remove(mut self, _index: usize) {
     index_ := word_of(_index)
     if _index >= self.len() {
       _ := runtime_fail(1)
+    }
+    width := item_bits(items_of(self))
+    if width % 8 == 0 && changeable(self) {
+      count := count_of(self)
+      taken := item_load(buffer: items_of(self), index: index_)
+      to := word_of(self) + HEADER_WORDS * 8 + index_ * width / 8
+      _ := runtime_copy_bytes(
+        to,
+        from:  to + width / 8,
+        count: item_bytes(count: count - index_ - 1, width),
+      )
+      mut self.set_length(count - 1)
+      release(taken)
+      return
     }
     mut made: []T = empty_list()
     count := count_of(self)
@@ -1464,6 +1492,19 @@ law range_len(a, b: Int)
 law push_into_owned_only[T](list: []T, item: T)
   requires list.len() > 0 && !owned_here(word_of(list))
   holds word_of(list.pushed(item)) != word_of(list) && list.pushed(item).len() == list.len() + 1
+
+/// SPEC.md 10.1, 10.3: an insert into a list whose block may be changed where it is (`changeable`) and has room moves its items in that block, and a remove from one does too: no item is copied or given a second holder, so inside an arena none is marked held twice.
+law insert_remove_in_place[T](list: []T, item: T, index: usize)
+  requires index < list.len()
+  holds {
+    mut grown := list
+    held := changeable(grown) && runtime_load(address: word_of(grown), offset: 1) > count_of(grown)
+    mut grown.insert(index, item)
+    mut shrunk := list
+    removable := changeable(shrunk)
+    mut shrunk.remove(index)
+    (!held || word_of(grown) == word_of(list)) && (!removable || word_of(shrunk) == word_of(list))
+  }
 
 /// SPEC.md 10.3: a push inside an arena, in place on the arena's own blocks, gives the list a copy would.
 law push_in_arena_as_copied[T: Eq](list: []T, item: T)
