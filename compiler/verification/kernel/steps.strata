@@ -77,6 +77,7 @@ use verification.kernel.rewrite.{
   lowered,
 }
 use verification.kernel.linear_arithmetic.{linear, linear_over}
+use verification.kernel.oracle.{nonlinear_question, answer_name}
 
 /// One line of a proof.
 pub type Step =
@@ -844,12 +845,24 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
           },
         }
       },
-      Nonlinear => failed(
-        library,
-        step: "nonlinear",
-        goal,
-        reason: "the Z3 oracle is not connected to this kernel yet",
-      ),
+      Nonlinear => {
+        question := nonlinear_question(library, goal) or {
+          return failed(library, step: "nonlinear", goal, reason: "the goal is not about integers")
+        }
+        match library.table.get(answer_name(query: question.query)) {
+          Some(answer) => {
+            size := goal.context.len()
+            apply(
+              function:  answer,
+              arguments: [Variable(size - 1 - position) for position in 0..size],
+            )
+          },
+          None => ProofError {
+            ...failed(library, step: "nonlinear", goal, reason: "Z3 has not answered"),
+            question: question,
+          },
+        }
+      },
       Bits => failed(
         library,
         step: "bits",
