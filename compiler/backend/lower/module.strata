@@ -2666,13 +2666,7 @@ fn lower_inline_array_function(
     return None
   }
   name := name_of(index: l.index, key)
-  if ![
-    "fixed_load",
-    "fixed_store",
-    "fixed_of",
-    "filled_array",
-    "length_of",
-  ].contains(name) {
+  if !["fixed_load", "fixed_store", "fixed_of", "filled_array", "length_of"].contains(name) {
     return None
   }
   first := interface.parameters.get(0)?
@@ -2718,15 +2712,7 @@ fn lower_inline_array_function(
   mut parts: []ValueIndex = []
   for at in 0..words {
     place := constant(b: mut f.builder, value: at)
-    mut parts.push(
-      lower_packed(
-        mut l,
-        mut f,
-        name: "packed_load",
-        element,
-        values: [0, place],
-      ),
-    )
+    mut parts.push(lower_packed(mut l, mut f, name: "packed_load", element, values: [0, place]))
   }
   emit(b: mut f.builder, gives: Aggregate { words }, operation: Assemble(parts))
 }

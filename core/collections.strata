@@ -187,9 +187,7 @@ pub fn packed_store[T](buffer: Buffer[T], index: s64, value: T) {
 }
 
 /// An array of `count` elements in a block of its own, not written: each to be stored before it is read.
-fn blank_array[T, size: usize?](
-  count: s64 where 0 <= it < MEMORY_BOUND,
-) -> [size]T
+fn blank_array[T, size: usize?](count: s64 where 0 <= it < MEMORY_BOUND) -> [size]T
   ensures length_of(it) == count {
   if count == 0 {
     none: [size]T = value_of(0)
@@ -1078,7 +1076,7 @@ fn same_elements[T, size: usize?](left, right: [size]T) -> Bool {
   while at < length
     invariant at >= 0 {
     if !same_value(
-      left: packed_load(buffer: elements_of(left), index: at),
+      left:  packed_load(buffer: elements_of(left), index: at),
       right: packed_load(buffer: elements_of(right), index: at),
     ) {
       return false
@@ -1131,9 +1129,7 @@ fn fixed_of[T, n: usize](
 }
 
 /// An array of `n` elements, each `element`, `n` and `T` from the type expected: where that type is written already (a field, a parameter, an annotated binding), `[n]T.filled` without writing it again. The backend gives its own code where the array's elements are held in place.
-pub fn filled_array[T, n: usize](
-  element: T,
-) -> ([n]T) where length_of(it) == word_of(n) {
+pub fn filled_array[T, n: usize](element: T) -> ([n]T) where length_of(it) == word_of(n) {
   made: [n]T = blank_array(count: word_of(n))
   mut at: s64 = 0
   while at < word_of(n)
@@ -1254,9 +1250,7 @@ impl[T] [..]T {
 
 /// The byte address of the element `index` of an array's elements.
 fn element_address[T](array: [..]T, index: usize) -> s64 {
-  word_of(array)
-    + HEADER_WORDS * 8
-    + word_of(index) * packed_size(elements_of(array))
+  word_of(array) + HEADER_WORDS * 8 + word_of(index) * packed_size(elements_of(array))
 }
 
 /// `xs[c]`: a chunk's elements as a vector, the lanes past its count off (they read 0); `xs[c] = v` writes only the lanes on (SPEC.md 12.13).
