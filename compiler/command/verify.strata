@@ -113,6 +113,7 @@ use verification.obligation.walk.{
 }
 use storage.store.PackageFiles
 use storage.hashes.folder_hash
+use package.tree_store.all_decoded
 use bytes.sha256.hexadecimal
 use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
@@ -1410,9 +1411,13 @@ pub fn command(
     return command_line.report_problems(problems: messages, cap console)
   }
   if options.flags.contains("--prover-hash") {
+    decoded := all_decoded(packages: loaded.packages) or {
+      console.print("the stored compiler package does not read back")
+      return 1
+    }
     hash := folder_hash(
-      packages: loaded.packages,
-      package:  "compiler",
+      packages: decoded,
+      package:  "strata",
       folder:   "verification",
       leaving:  ["verification", "prover_hash"],
     )
