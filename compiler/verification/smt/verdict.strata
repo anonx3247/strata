@@ -28,6 +28,8 @@ pub type UnknownReason =
   | KeptUnknown
   | NotEncoded { pub reason: String }
   | NeedsKernel
+  /// A law or `assert` whose walk has an obligation not proven, which it rests on (`with_its_walk`).
+  | RestsOnCheck { pub node: usize, pub check: String }
 
 /// What `verify` found for one obligation.
 pub type Verdict =
@@ -142,6 +144,7 @@ pub fn verdict_text(_verdict: Verdict) -> String {
       KeptUnknown => "unknown, as before",
       NotEncoded { reason: why } => f"unknown: not encoded ({why})",
       NeedsKernel => "unknown: its written proof goes to the kernel",
+      RestsOnCheck { node, check } => f"unknown: it rests on the {check} at node {node}, not proven",
     },
     FailedProof { step, goal, reason } => f"failed proof at `{step}`: {reason}; goal {goal}",
   }
