@@ -3262,8 +3262,15 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           return unsupported("a recursive call on a value that is no field of the matched one")
         }
         cast := qualified(t, key: definition)
-        if (cast == "core:runtime.word_of" || cast == "core:runtime.value_of") && arguments.len() == 1 {
-          return word_cast(mut t, mut f, to_word: cast == "core:runtime.word_of", given: arguments[0].value, type_: e.type_)
+        if (cast == "core:runtime.word_of" || cast == "core:runtime.value_of")
+          && arguments.len() == 1 {
+          return word_cast(
+            mut t,
+            mut f,
+            to_word: cast == "core:runtime.word_of",
+            given:   arguments[0].value,
+            type_:   e.type_,
+          )
         }
         if memory_primitive(t, key: definition) == "load" {
           memory_ready(mut t)!
@@ -7833,7 +7840,7 @@ fn truncated_ready(mut t: Translator, remainder: Bool) -> String ! ProofError {
   integer := Name("Integer")
   negated := call(function: "Integer.multiply", arguments: [Number(-1), Name("dividend")])
   t.library = with_definition(
-    library:   t.library,
+    library: t.library,
     name,
     statement: for_all(binders: [("dividend", integer), ("divisor", integer)], body: integer),
     value:     function_of(

@@ -708,7 +708,138 @@ fn floor_of(a, m: NamedTerm) -> NamedTerm {
   call(function: "Integer.floor", arguments: [a, m])
 }
 
-/// Euclid's division of integers, as core's `/` and `%` on `Int`: `Integer.distance`, `Integer.evaluated_into` (a continuation given an integer's value, read once, as a count up from 0 with its sign), `Integer.counted_quotient` (the quotient of a count: the greatest `k <= n` with `k * m <= n`, by recursion on `k` down from `n`, each round reading the one below once), `Integer.floor`, `Integer.divide` and `Integer.remainder`, with the division identity `a == b * (a / b) + a % b`.
+/// `Integer.counted_with(result, f, count, bound)`.
+fn counted_with_at(count, bound: NamedTerm) -> NamedTerm {
+  call(function: "Integer.counted_with", arguments: [Name("result"), Name("f"), count, bound])
+}
+
+/// For every proof that `count` is not negative, `Integer.counted_with` at `count` is `f(count)`.
+fn gives_at(count: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: [("bound", call(function: "Integer.less_equal", arguments: [Number(0), count]))],
+    body:    equals(
+      carrier: Name("result"),
+      left:    counted_with_at(count, bound: Name("bound")),
+      right:   call(function: "f", arguments: [count]),
+    ),
+  )
+}
+
+/// `continue` at `signed` of `a`'s distance from 0, reached as a count.
+fn evaluated_count(signed: NamedTerm) -> NamedTerm {
+  call(
+    function:  "Integer.counted_with",
+    arguments: [
+      Name("result"),
+      function_of(
+        binders: [("count", integer())],
+        body:    call(
+          function:  "continue",
+          arguments: [Applied { function: signed, arguments: [Name("count")] }],
+        ),
+      ),
+      distance(Name("a")),
+      distance_bound(Name("a")),
+    ],
+  )
+}
+
+/// `Integer.evaluated_into(result, a, continue) == continue(a)`.
+fn evaluated_gives_statement() -> NamedTerm {
+  equals(
+    carrier: Name("result"),
+    left:    call(
+      function:  "Integer.evaluated_into",
+      arguments: [Name("result"), Name("a"), Name("continue")],
+    ),
+    right:   call(function: "continue", arguments: [Name("a")]),
+  )
+}
+
+/// The proof of `evaluated_gives_statement` on one side of 0: `chosen` takes the side's count, `Integer.counted_with_gives` gives `continue` at `counted_value`, and `reached` proves `counted_value == a`.
+fn evaluated_gives_branch(signed, chosen, counted_value, reached: NamedTerm) -> NamedTerm {
+  result := Name("result")
+  continued := call(function: "continue", arguments: [Name("a")])
+  from_count := call(function: "continue", arguments: [counted_value])
+  call(
+    function:  "equal_transitive",
+    arguments: [
+      result,
+      call(function: "Integer.evaluated_into", arguments: [result, Name("a"), Name("continue")]),
+      evaluated_count(signed),
+      continued,
+      chosen,
+      call(
+        function:  "equal_transitive",
+        arguments: [
+          result,
+          evaluated_count(signed),
+          from_count,
+          continued,
+          call(
+            function:  "Integer.counted_with_gives",
+            arguments: [
+              result,
+              function_of(
+                binders: [("count", integer())],
+                body:    call(
+                  function:  "continue",
+                  arguments: [Applied { function: signed, arguments: [Name("count")] }],
+                ),
+              ),
+              distance(Name("a")),
+              distance_bound(Name("a")),
+            ],
+          ),
+          call(
+            function:  "equal_congruent",
+            arguments: [integer(), result, Name("continue"), counted_value, Name("a"), reached],
+          ),
+        ],
+      ),
+    ],
+  )
+}
+
+/// The proof of `-(-a) == a`: `(-1 * -1) * a` is `1 * a`, then `a * 1`, then `a`.
+fn negated_twice(_value: NamedTerm) -> NamedTerm {
+  minus_one := Number(-1)
+  squared := times(left: times(left: minus_one, right: minus_one), right: _value)
+  call(
+    function:  "equal_transitive",
+    arguments: [
+      integer(),
+      negated(negated(_value)),
+      squared,
+      _value,
+      call(
+        function:  "equal_symmetric",
+        arguments: [
+          integer(),
+          squared,
+          negated(negated(_value)),
+          call(function: "Integer.multiply_associative", arguments: [minus_one, minus_one, _value]),
+        ],
+      ),
+      call(
+        function:  "equal_transitive",
+        arguments: [
+          integer(),
+          squared,
+          times(left: _value, right: Number(1)),
+          _value,
+          call(
+            function:  "Integer.multiply_commutative",
+            arguments: [times(left: minus_one, right: minus_one), _value],
+          ),
+          call(function: "Integer.multiply_one", arguments: [_value]),
+        ],
+      ),
+    ],
+  )
+}
+
+/// Euclid's division of integers, as core's `/` and `%` on `Int`: `Integer.distance`, `Integer.counted_with` (a function at a count, reached by `Integer.recursor` from 0), `Integer.evaluated_into` (a continuation given an integer's value, read once, as such a count with its sign; `Integer.evaluated_into_gives` states it is the continuation at the integer), `Integer.counted_quotient` (the quotient of a count: the greatest `k <= n` with `k * m <= n`, by recursion on `k` down from `n`, each round reading the one below once), `Integer.floor`, `Integer.divide` and `Integer.remainder`, with the division identity `a == b * (a / b) + a % b`.
 fn with_division(_library: Library) -> Library ! ProofError {
   a := Name("a")
   b := Name("b")
@@ -776,31 +907,99 @@ fn with_division(_library: Library) -> Library ! ProofError {
     ],
   )!
   continuation := ("continue", implies(condition: integer(), conclusion: Name("result")))
-  counted_into := function_of(
-    binders: [("signed", unary)],
-    body:    call(
-      function:  "Integer.recursor",
-      arguments: [
-        function_of(binders: [("_", integer())], body: Name("result")),
-        call(function: "continue", arguments: [Number(0)]),
-        function_of(
-          binders: [
-            ("k", integer()),
-            ("k.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
-            ("_", Name("result")),
-          ],
-          body:    call(
-            function:  "continue",
-            arguments: [
-              call(function: "signed", arguments: [plus(left: Name("k"), right: Number(1))]),
-            ],
-          ),
-        ),
-        distance(a),
-        distance_bound(a),
-      ],
-    ),
+  counted_binders: [](String, NamedTerm) = [
+    ("result", Name("Type")),
+    ("f", implies(condition: integer(), conclusion: Name("result"))),
+    ("n", integer()),
+    ("bound", call(function: "Integer.less_equal", arguments: [Number(0), n])),
+  ]
+  counted_motive := function_of(binders: [("_", integer())], body: Name("result"))
+  counted_step := function_of(
+    binders: [
+      ("k", integer()),
+      ("k.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
+      ("_", Name("result")),
+    ],
+    body:    call(function: "f", arguments: [plus(left: Name("k"), right: Number(1))]),
   )
+  library = with_definition(
+    library,
+    name:      "Integer.counted_with",
+    statement: for_all(binders: counted_binders, body: Name("result")),
+    value:     function_of(
+      binders: counted_binders,
+      body:    call(
+        function:  "Integer.recursor",
+        arguments: [
+          counted_motive,
+          call(function: "f", arguments: [Number(0)]),
+          counted_step,
+          n,
+          Name("bound"),
+        ],
+      ),
+    ),
+  )!
+  library = with_definition(
+    library,
+    name:      "Integer.counted_with_gives",
+    statement: for_all(
+      binders: counted_binders,
+      body:    equals(
+        carrier: Name("result"),
+        left:    counted_with_at(count: n, bound: Name("bound")),
+        right:   call(function: "f", arguments: [n]),
+      ),
+    ),
+    value:     function_of(
+      binders: counted_binders,
+      body:    call(
+        function:  "Integer.recursor",
+        arguments: [
+          function_of(binders: [("m", integer())], body: gives_at(count: Name("m"))),
+          function_of(
+            binders: [
+              ("bound", call(function: "Integer.less_equal", arguments: [Number(0), Number(0)])),
+            ],
+            body:    call(
+              function:  "Reflexive",
+              arguments: [Name("result"), call(function: "f", arguments: [Number(0)])],
+            ),
+          ),
+          function_of(
+            binders: [
+              ("m", integer()),
+              ("m.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("m")])),
+              ("_", gives_at(count: Name("m"))),
+              (
+                "bound",
+                call(
+                  function:  "Integer.less_equal",
+                  arguments: [Number(0), plus(left: Name("m"), right: Number(1))],
+                ),
+              ),
+            ],
+            body:    call(
+              function:  "Integer.recursor_step",
+              arguments: [
+                counted_motive,
+                call(function: "f", arguments: [Number(0)]),
+                counted_step,
+                Name("m"),
+                Name("m.bound"),
+                Name("bound"),
+              ],
+            ),
+          ),
+          n,
+          Name("bound"),
+          Name("bound"),
+        ],
+      ),
+    ),
+  )!
+  same := function_of(binders: [("count", integer())], body: Name("count"))
+  opposite := function_of(binders: [("count", integer())], body: negated(Name("count")))
   library = with_definition(
     library,
     name:      "Integer.evaluated_into",
@@ -816,14 +1015,97 @@ fn with_division(_library: Library) -> Library ! ProofError {
           Name("result"),
           Number(0),
           a,
-          Applied {
-            function: counted_into,
-            arguments: [function_of(binders: [("count", integer())], body: Name("count"))],
-          },
-          Applied {
-            function: counted_into,
-            arguments: [function_of(binders: [("count", integer())], body: negated(Name("count")))],
-          },
+          evaluated_count(signed: same),
+          evaluated_count(signed: opposite),
+        ],
+      ),
+    ),
+  )!
+  gives_binders: [](String, NamedTerm) = [("result", Name("Type")), ("a", integer()), continuation]
+  library = with_definition(
+    library,
+    name:      "Integer.evaluated_into_gives",
+    statement: for_all(binders: gives_binders, body: evaluated_gives_statement()),
+    value:     function_of(
+      binders: gives_binders,
+      body:    call(
+        function:  "Integer.less_equal_total",
+        arguments: [
+          Number(0),
+          a,
+          evaluated_gives_statement(),
+          function_of(
+            binders: [("below", call(function: "Integer.less_equal", arguments: [Number(0), a]))],
+            body:    evaluated_gives_branch(
+              signed:        same,
+              chosen:        call(
+                function:  "Integer.choose_at_most",
+                arguments: [
+                  Name("result"),
+                  Number(0),
+                  a,
+                  evaluated_count(signed: same),
+                  evaluated_count(signed: opposite),
+                  Name("below"),
+                ],
+              ),
+              counted_value: distance(a),
+              reached:       call(
+                function:  "Integer.choose_at_most",
+                arguments: [integer(), Number(0), a, a, negated(a), Name("below")],
+              ),
+            ),
+          ),
+          function_of(
+            binders: [
+              (
+                "above",
+                call(
+                  function:  "Integer.less_equal",
+                  arguments: [plus(left: a, right: Number(1)), Number(0)],
+                ),
+              ),
+            ],
+            body:    evaluated_gives_branch(
+              signed:        opposite,
+              chosen:        call(
+                function:  "Integer.choose_above",
+                arguments: [
+                  Name("result"),
+                  Number(0),
+                  a,
+                  evaluated_count(signed: same),
+                  evaluated_count(signed: opposite),
+                  Name("above"),
+                ],
+              ),
+              counted_value: negated(distance(a)),
+              reached:       call(
+                function:  "equal_transitive",
+                arguments: [
+                  integer(),
+                  negated(distance(a)),
+                  negated(negated(a)),
+                  a,
+                  call(
+                    function:  "equal_congruent",
+                    arguments: [
+                      integer(),
+                      integer(),
+                      function_of(binders: [("count", integer())], body: negated(Name("count"))),
+                      distance(a),
+                      negated(a),
+                      call(
+                        function:  "Integer.choose_above",
+                        arguments: [integer(), Number(0), a, a, negated(a), Name("above")],
+                      ),
+                    ],
+                  ),
+                  negated_twice(a),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     ),
