@@ -281,7 +281,16 @@ use elaborate.builtin_keys.{
   operator_method,
   range_literal,
 }
-use elaborate.types.{Solver, SolverChange, resolve, settled, has_variable, head, as_sum}
+use elaborate.types.{
+  Solver,
+  SolverChange,
+  resolve,
+  resolved_depth,
+  settled,
+  has_variable,
+  head,
+  as_sum,
+}
 use elaborate.patterns.{
   Shape,
   ShapeAny,
@@ -509,7 +518,8 @@ pub fn finish_types(mut _state: State) -> []Type {
 /// Gives each literal's type still to be found inside a type the type a
 /// literal has with no expected type: `Int` for an integer, `Real` for a
 /// decimal (SPEC.md 6.4).
-fn default_literals(mut state: State, declared: Type) {
+fn default_literals(mut state: State, declared: Type)
+  decreases resolved_depth(solver: state.solver, declared) {
   match resolve(solver: state.solver, declared) {
     TypeNamed { arguments, .. } => {
       for argument in arguments {
@@ -1179,7 +1189,8 @@ fn parameter_keys(state: State, method: Id) -> []Id {
 
 /// Gives `Never` to each type still to be found inside a type: for a place
 /// nothing reads, as what a law's `!` would return.
-pub fn close_unknowns(mut state: State, declared: Type) {
+pub fn close_unknowns(mut state: State, declared: Type)
+  decreases resolved_depth(solver: state.solver, declared) {
   match resolve(solver: state.solver, declared) {
     TypeNamed { arguments, .. } => {
       for argument in arguments {
