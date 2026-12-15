@@ -356,7 +356,8 @@ fn kept_lends(
   if works.all(
     work -> work.state.owned_lends.len() == 0
       && work.state.lambda_givens.len() == 0
-      && work.state.owned_takes.len() == 0,
+      && work.state.owned_takes.len() == 0
+      && work.state.parts_given.len() == 0,
   ) {
     return []
   }
@@ -377,6 +378,17 @@ fn kept_lends(
             module: work.path,
             position: lend.position,
             message: f"`{lend.callee_name}` keeps its parameter `{lend.parameter_name}` (it stores, sends, returns or moves it): write `move {lend.argument}` to give `{lend.argument}` away",
+          },
+        )
+      }
+    }
+    for given in work.state.parts_given {
+      if keeps(mut keeping, function: given.callee, parameter: given.parameter) {
+        mut problems.push(
+          Problem {
+            module: work.path,
+            position: given.position,
+            message: f"`{given.callee_name}` keeps its parameter `{given.parameter_name}` (it stores, sends, returns or moves it), and `{given.argument}` holds a frozen region's value or a part of one, which can't outlive the region: give `{given.argument}.copy()` (SPEC.md 10.4)",
           },
         )
       }

@@ -1,0 +1,7 @@
+// expect: `send` sends its parameter
+fn f(names: List[String], tx: Sender[Frozen[List[String]]]) {
+  mut region := frozen()
+  shared := region.freeze(names)
+  _ := tx.send(shared)
+  mut region.close()
+}
