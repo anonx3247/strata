@@ -692,6 +692,26 @@ law byte_of_front_at_end(front, back: String, index: usize)
   holds (front + back).byte_at(index) == front.byte_at(index)
   by simplify
 
+/// The first byte `separator` at or past `from`, else the text's length.
+fn next_separator(text: String, separator: u8, from: usize) -> usize
+  requires from <= text.byte_len()
+  ensures it >= from && it <= text.byte_len()
+  decreases text.byte_len() - from {
+  if from == text.byte_len() {
+    from
+  } else if text.byte_at(from) == separator {
+    from
+  } else {
+    next_separator(text, separator, from: from + 1)
+  }
+}
+
+/// False: the separator may be at `from` itself.
+law next_separator_past(text: String, from: usize)
+  requires from <= text.byte_len()
+  holds next_separator(text, separator: 10, from) > from
+  by simplify
+
 /// False: a list's second item is not its first.
 law item_second_is_first(items: []u8)
   requires items.len() > 1

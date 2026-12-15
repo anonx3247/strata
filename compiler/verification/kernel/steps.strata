@@ -564,6 +564,15 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         inner := run(library, goal: with_facts(goal, facts), steps)!
         return using_facts(facts, inner)
       }
+      ensured := fresh_facts(goal, found: contract_instances(library, goal))
+      if ensured.len() > 0 {
+        widened := with_facts(goal, facts: ensured)
+        if rest.len() == 0 && computed(library, goal: widened, step: "simplify") is Ok(direct) {
+          return using_facts(facts: ensured, inner: direct)
+        }
+        inner := run(library, goal: widened, steps)!
+        return using_facts(facts: ensured, inner)
+      }
       bounded := fresh_facts(goal, found: remainder_facts(library, goal))
       if bounded.len() > 0 {
         inner := run(library, goal: with_facts(goal, facts: bounded), steps)!
