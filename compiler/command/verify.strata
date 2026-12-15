@@ -73,6 +73,7 @@ use verification.kernel.names.ProofError
 use verification.obligation.{
   Stated,
   LawHolds,
+  EnsuresAtReturn,
   Terminates,
   FailedCheck,
   AssertFailed,
@@ -100,9 +101,11 @@ use verification.run.{
   with_the_end,
   ends_by_its_lines,
 }
+use syntax.walk.ExpressionNode
 use verification.obligation.walk.{
   Walk,
   Placed,
+  holds_loop,
   start_walk,
   walk_function,
   provable,
@@ -204,18 +207,27 @@ fn rung_one_laws() -> []String {
   ]
 }
 
-/// Each contract of the package that is trusted and never checked: an `assumed` one, and an extern's `ensures`.
+/// Each contract of the package that is trusted and never checked: an `assumed` one, an extern's `ensures`, and the `ensures` of a function with a loop, which the kernel takes on the ladder's word.
 fn assumed_lines(walk: Walk, package: Package) -> []String {
   mut lines: []String = []
   for item in package.modules {
     for top in item.module.definitions {
       name := f"{join(parts: item.path.path, separator: ".")}.{name_of(index: walk.logic.index, key: top.id)}"
       match top.form {
-        Function { contracts, .. } => {
+        Function { contracts, body, .. } => {
           for clause in contracts {
             if clause.assumed_ {
               mut lines.push(f"{name}: an assumed contract")
             }
+          }
+          match body {
+            Some(given) => if holds_loop(node: ExpressionNode(given))
+              && contracts.any(clause -> clause.form is Ensures) {
+              mut lines.push(
+                f"{name}: its `ensures`, which the kernel takes on the ladder's proof of them when the ladder proves all of it",
+              )
+            },
+            None => (),
           }
         },
         Extern { contracts, .. } => {
@@ -611,8 +623,8 @@ fn place_after_laws(
   mut ordered.push(item)
 }
 
-/// The laws the definitions `selector` asks about call, and those these call, by key text: `verify` decides them too, since a law's statement is a fact only where it is proven.
-fn laws_relied_on(walk: Walk, placed: []Placed, selector: String?) -> Set[String] {
+/// The laws the definitions `selector` asks about call, and those these call, and the functions they call that the kernel may know by their contract (`known_by_contract`), by key text: `verify` decides them too, since a law's statement is a fact only where it is proven, and a contract is taken only where the ladder proved it.
+fn laws_relied_on(mut walk: Walk, placed: []Placed, selector: String?) -> Set[String] {
   mut found: Set[String] = Set {}
   if selector is None {
     return found
@@ -626,6 +638,7 @@ fn laws_relied_on(walk: Walk, placed: []Placed, selector: String?) -> Set[String
       mut waiting.push(key)
     }
   }
+  mut seen: Set[String] = Set {}
   while waiting.len() > 0 {
     key := mut waiting.pop() or break
     match by_key.get(key) {
@@ -636,11 +649,32 @@ fn laws_relied_on(walk: Walk, placed: []Placed, selector: String?) -> Set[String
             mut waiting.push(stated_law)
           }
         }
+        for callee in calls_of(mut walk, placed: item).named {
+          if !seen.contains(callee) {
+            mut seen.insert(callee)
+            mut waiting.push(callee)
+            match by_key.get(callee) {
+              Some(called) => if known_by_contract(placed: called) {
+                mut found.insert(callee)
+              },
+              None => (),
+            }
+          }
+        }
       },
       None => (),
     }
   }
   found
+}
+
+/// Whether the function `placed` has a loop in its body and states an `ensures`: the kernel knows it by that contract once the ladder proves all of it.
+fn known_by_contract(placed: Placed) -> Bool {
+  match placed.function.form {
+    Function { body: Some(given), contracts, .. } => holds_loop(node: ExpressionNode(given))
+      && contracts.any(clause -> clause.form is Ensures),
+    _ => false,
+  }
 }
 
 /// Whether a law's lines are proven, all but its vacuity checks.
@@ -818,7 +852,7 @@ pub fn verify_packages(
     return 1
   }
   placed_ones := law_ordered(walk, placed: provable(walk, package))
-  supporting := laws_relied_on(walk, placed: placed_ones, selector)
+  supporting := laws_relied_on(mut walk, placed: placed_ones, selector)
   mut proven_laws: Dict[String, Bool] = Dict {}
   mut law_names: Dict[String, String] = Dict {}
   for placed in placed_ones {
@@ -1006,6 +1040,20 @@ pub fn verify_packages(
     workers,
     cap process,
   )
+  mut contracts_proven: Set[String] = Set {}
+  for at in 0..pending.len() {
+    item := pending.get(at) or continue
+    verdicts := match item.kept {
+      Some(kept) => kept,
+      None => decided_all.get(at) or [],
+    }
+    if contract_proven(
+      placed: item.placed,
+      lines:  with_the_end(lines: verdicts, callees_end: item.callees_end),
+    ) {
+      mut contracts_proven.insert(item.own_key)
+    }
+  }
   for at in 0..pending.len() {
     item := pending.get(at) or continue
     reached := decided_all.get(at) or []
@@ -1137,7 +1185,7 @@ pub fn verify_packages(
         match found {
           Ok(found_ready) => {
             (in_time, ready) := proven_after_callees(
-              prover: found_ready,
+              prover: Translator { ...found_ready, contracts_proven },
               key:    own,
               assert_node,
               cap clock,
@@ -1523,6 +1571,13 @@ pub fn verify_packages(
 
 /// A kernel proof that ended in time: its verdict, the definitions it read, and the translator it left.
 type KernelProof = { verdict: Verdict, reads: []Id, prover: Translator }
+
+/// Whether the kernel may know the function `placed` by its contract: its body holds a loop, it states an `ensures`, and the ladder proved every obligation of it but the checks that its contracts say something, termination included.
+fn contract_proven(placed: Placed, lines: []Line) -> Bool {
+  known_by_contract(placed)
+    && lines.any(line -> line.kind == EnsuresAtReturn)
+    && lines.all(line -> is_vacuity_check(line.kind) || line.outcome.verdict is Proven { .. })
+}
 
 /// What asking the kernel for a function's equations gives: whether it proved them, and the translator after it.
 type EquationsAsked = { proven: Bool, prover: Translator }

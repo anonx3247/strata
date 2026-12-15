@@ -90,6 +90,8 @@ use syntax.tree.{
   For,
   Assert,
   Requires,
+  Ensures,
+  Clause,
   Mutable,
 }
 use syntax.program.Package
@@ -259,6 +261,8 @@ pub type Translator = {
   named: Dict[String, Bool]?,
   /// How each function uses memory, by its key text: 0 not at all, 1 it reads it, 2 it writes it (`memory_use`).
   memory_uses: Dict[String, Int],
+  /// The functions known by their contract, by key text: a function with a loop whose `ensures` and termination the ladder proved. The kernel takes it as a function of which it knows only its `ensures`, on the word of the oracle `the ladder's proof of F's ensures`.
+  pub contracts_proven: Set[String],
 }
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
@@ -440,6 +444,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     integer_recursion: None,
     named: None,
     memory_uses: Dict {},
+    contracts_proven: Set {},
   }
 }
 
@@ -8760,6 +8765,70 @@ fn mentions(_term: NamedTerm, name: String) -> Bool {
 /// Records that the definition `key` is read for what is being translated now.
 /// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
 /// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
+/// A function known by its contract (`Translator.contracts_proven`): a constant `name` with no value, and the lemma `name.ensures` that for parameters meeting their refinements and the `requires`, the result meets each `ensures`, both on the word of the oracle `the ladder's proof of NAME's ensures`. The lemma is a fact of every goal that reads the function.
+fn contract_known(
+  mut t: Translator,
+  mut f: Frame,
+  name, text: String,
+  parameters: []Parameter,
+  plain: [](String, NamedTerm),
+  result: NamedTerm,
+  contracts: []Clause,
+  contract_nodes: []Int,
+) -> String ! ProofError {
+  oracle := f"the ladder's proof of {name}'s ensures"
+  t.library = with_admitted(
+    library: t.library,
+    oracle,
+    name,
+    statement: for_all(binders: plain, body: result),
+  )!
+  mut binders := plain
+  for position in 0..parameters.len() {
+    refined := conjuncts_of(
+      refinements(mut t, f, type_: parameters[position].type_, name: plain[position].0)!,
+    )
+    for place in 0..refined.len() {
+      mut binders.push((f"{plain[position].0}.refined{place}", refined[place]))
+    }
+  }
+  called := call(function: name, arguments: [Name(binder.0) for binder in plain])
+  mut ensured: []NamedTerm = []
+  for position in 0..contracts.len() {
+    f.next = contract_nodes[position]
+    match contracts[position].form {
+      Requires { condition } => {
+        parts := conjuncts_of([proposition(mut t, mut f, e: condition)!])
+        for place in 0..parts.len() {
+          mut binders.push((f"required.{position}.{place}", parts[place]))
+        }
+      },
+      Ensures { condition } => {
+        mut scratch := f
+        scratch.it_name = "it"
+        stated := proposition(mut t, f: mut scratch, e: condition)!
+        mut ensured.push(
+          Applied {
+            function: function_of(binders: [("it", result)], body: stated),
+            arguments: [called],
+          },
+        )
+      },
+      _ => {},
+    }
+  }
+  ensures_name := f"{name}.ensures"
+  t.library = with_admitted(
+    library: t.library,
+    oracle,
+    name:      ensures_name,
+    statement: for_all(binders, body: all_hold(terms: ensured)),
+  )!
+  mut t.library.loop_lemmas.insert(key: name, value: [ensures_name])
+  mut t.functions.insert(key: text, value: name)
+  name
+}
+
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, contract, impl and law its statement and proof reach. Empty for a law not proven here.
 fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
   text := key_text(key, table: t.index.table)
@@ -8901,6 +8970,22 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
             name: plain[position].0,
             domain: plain[position].1,
           },
+        )
+      }
+      if t.contracts_proven.contains(text)
+        && changes.len() == 0
+        && !recursive
+        && generics.len() == 0 {
+        return contract_known(
+          mut t,
+          f:    mut frame,
+          name: name_,
+          text,
+          parameters,
+          plain,
+          result:         result_type,
+          contracts:      shape.contracts,
+          contract_nodes: [node.to_int() for node in layout.contracts],
         )
       }
       mut t.busy.push(text)
