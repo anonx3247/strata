@@ -1,0 +1,36 @@
+//! A part of a frozen value kept past its region's close (SPEC.md 10.4): a task reads it, and the program keeps a `.copy()`, which outlives the region.
+
+use std.io.Console
+
+fn made_names() -> []String {
+  mut names: []String = []
+  for i in 0..4 {
+    mut names.push(f"name number {i} long enough to be a block")
+  }
+  names
+}
+
+fn first_of(names: Frozen[[]String]) -> String {
+  (names.get(0) or "").copy()
+}
+
+fn main(cap console: Console) {
+  mut region := frozen()
+  shared: Frozen[[]String] = region {
+    made_names()
+  }
+  task_kept := scope {
+    reader: Task[String] = spawn first_of(names: shared)
+    await reader
+  }
+  kept := task_kept.copy()
+  direct := (shared.get(1) or "").copy()
+  mut region.close()
+  mut filler: []String = []
+  for i in 0..1000 {
+    mut filler.push(f"filler text {i} over the region's memory")
+  }
+  console.print(kept)
+  console.print(direct)
+  console.print(f"{filler.len()}")
+}

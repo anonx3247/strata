@@ -259,6 +259,8 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 #define ARC_SEAL (-2)
 // core.memory's `ARENA_LEAVE`: the mode word that has `strata_heap_copy` copy an arena's value out.
 #define ARENA_LEAVE (-3)
+// core.memory's THAWING_COPY: `x.copy()`, which copies frozen blocks too (WALK_THAWS).
+#define THAWING_COPY (-4)
 #define HEAP_MUTEX_CELL 62
 #define MUTEX_STATE 1
 #define MUTEX_SENDER 7
@@ -2573,6 +2575,7 @@ word strata_heap_copy(word given, word value, word copy) {
   }
   word record = copy_walk_begin(1, 0);
   WALK(record, WALK_PAGES) = place[0];
+  if (place[2] == THAWING_COPY) WALK(record, WALK_THAWS) = 1;
   const char *what = NULL;
   if (place[2] == ARENA_LEAVE) {
     word list = ((word *)place[1])[HEAP_DESTINATION];
