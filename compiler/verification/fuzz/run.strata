@@ -213,10 +213,11 @@ fn refused_at(starts: []Int, line: usize) -> Int {
   found
 }
 
-/// A module with the tests of the targets in it, and those targets; a target whose tests the checker refuses is left out and said so.
+/// A module with the tests of the targets in it, and those targets; a target whose tests the checker refuses is left out and said so. `package` holds the package's modules as stored, whose ids the module with its tests names them by.
 fn with_tests(
   files: PackageFiles,
   dependencies: []Package,
+  package: []PackageModule,
   member: PackageModule,
   prepared: []Prepared,
   mut ready: []Prepared,
@@ -229,7 +230,7 @@ fn with_tests(
     match plan_trees(
       files,
       changes: [Change { module: member.path, text, removals: [] }],
-      earlier: [member],
+      earlier: package,
       dependencies,
       seed: "",
     ) {
@@ -383,7 +384,15 @@ pub fn fuzz(
       mut modules.push(member)
     } else {
       mut modules.push(
-        with_tests(files, dependencies, member, prepared: here, mut ready, mut found),
+        with_tests(
+          files,
+          dependencies,
+          package: own.modules,
+          member,
+          prepared: here,
+          mut ready,
+          mut found,
+        ),
       )
     }
   }

@@ -23,6 +23,17 @@ main.outside node 16, ensures: unknown: not encoded (no counterexample: it rests
 main.through_a_local node 16, refinement written in place: refuted [static] when main.through_a_local#5.parameter = -1 (static pass)
 main.through_a_local node 16, index in range: refuted [z3] when main.through_a_local#5.parameter = 0, main.through_a_local#3.parameter = (as seq.empty (Seq Int)) (full query)
 main.through_a_local node 18, termination: unknown: not encoded (a call of a function value: what it calls is not known) (not asked)
+stores.all_leaves node 23, integer in range: proven [static] (static pass)
+stores.all_leaves node 35, integer in range: proven [static] (static pass)
+stores.all_leaves node 36, integer in range: proven [static] (static pass)
+stores.all_leaves node 36, termination: proven [static] (static pass)
+stores.all_leaves node 42, integer in range: proven [static] (static pass)
+stores.all_leaves node 45, integer in range: proven [static] (static pass)
+stores.all_leaves node 50, integer in range: proven [static] (static pass)
+stores.all_leaves node 51, integer in range: proven [static] (static pass)
+stores.all_leaves node 51, termination: proven [static] (static pass)
+stores.empty_store node 5, integer in range: proven [static] (static pass)
+stores.empty_store node 6, ensures: unknown: not encoded (no counterexample: it rests on the call of all_leaves, known by its contract alone) (full query)
 main.outside: not fuzzed: it is not pure, and a run could reach the outside world
 main.rare: not fuzzed: none of 50 generated cases met its `requires`
 main.shifted: failed on a generated value (case 22 of 50, seed 7): shifted(n: 0)
@@ -30,4 +41,5 @@ main.shifted node 16, ensures: refuted [fuzz] by the run shifted(n: 0) (not aske
 main.slow: not fuzzed: a case ran longer than 1000 ms (case 1 of 50, seed 7): slow(Green, n: 3, k: -4611686018427387892)
 labs: fuzzed: 50 cases from seed 7, no failure
 llabs: failed on a generated value (case 17 of 50, seed 7): llabs(0)
-8 proven, 0 proven if they end, 8 refuted, 0 fuzzed, 6 unknown, 0 failed proofs
+stores.empty_store: fuzzed: 50 cases from seed 7, no failure
+18 proven, 0 proven if they end, 8 refuted, 1 fuzzed, 6 unknown, 0 failed proofs
