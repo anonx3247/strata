@@ -534,3 +534,22 @@ fn counted_links(chain: Chain, extra: Int) -> Int {
 law counted_links_skips_the_end()
   holds counted_links(chain: Link { next: End }, extra: 0) == 1
   by simplify
+
+/// 0, reached two at a time.
+fn stepped_down(count: Int) -> Int {
+  if count <= 0 {
+    0
+  } else {
+    stepped_down(count: count - 2)
+  }
+}
+
+/// False: the value past the kernel's rounds is no value the kernel knows.
+law stepped_down_far_is_one()
+  holds stepped_down(count: 1000) == 1
+  by compute
+
+/// True, but past the kernel's rounds: it decides nothing there.
+law stepped_down_far_is_zero()
+  holds stepped_down(count: 1000) == 0
+  by compute
