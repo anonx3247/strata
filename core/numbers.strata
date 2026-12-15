@@ -230,7 +230,7 @@ impl Div for Real {
 
 impl Neg for Real {
   fn neg(self) -> Real {
-    assert coprime_by_combination(
+    coprime_by_combination(
       u: -self.numerator,
       v: self.denominator,
       x: -common_divisor(a: self.numerator, b: self.denominator).a_coefficient,
@@ -279,7 +279,7 @@ impl Real {
     } else {
       1
     }
-    assert coprime_by_combination(
+    coprime_by_combination(
       u: sign * self.numerator,
       v: self.denominator,
       x: sign * common_divisor(a: self.numerator, b: self.denominator).a_coefficient,
@@ -1241,78 +1241,62 @@ pub fn ratio(numerator: Int, denominator: NonZero) -> Real
   }
   assert sign * bottom > 0
   (made_top, made_bottom) := (sign * top, sign * bottom)
-  assert coprime_by_combination(u: made_top, v: made_bottom, x: sign * x, y: sign * y)
+  coprime_by_combination(u: made_top, v: made_bottom, x: sign * x, y: sign * y)
   Real { numerator: made_top, denominator: made_bottom }
 }
 
-/// Two integers some combination of which is 1 have no common divisor but 1: a lemma for `assert`, always true.
-fn coprime_by_combination(u, v, x, y: Int) -> Bool
+/// Two integers some combination of which is 1 have no common divisor but 1.
+law coprime_by_combination(u, v, x, y: Int)
   requires u * x + v * y == 1
-  ensures it && gcd(u, v) == 1 {
-  common := common_divisor(a: u, b: v)
-  other := common.a_quotient * x + common.b_quotient * y
-  assert u * x + v * y == common.divisor * other
-  assert unit_factor(factor: common.divisor, other)
-  true
-}
+  holds gcd(u, v) == 1
 
-/// Two numbers in lowest terms whose cross products are equal are equal: a lemma for `assert`, always true.
-fn equal_by_cross(left, right: Real) -> Bool
+/// Two numbers in lowest terms whose cross products are equal are equal.
+law equal_by_cross(left, right: Real)
   requires left.numerator * right.denominator == right.numerator * left.denominator
-  ensures it && left == right {
-  assert divides_by_cross(
-    top: left.numerator,
-    bottom: left.denominator,
-    other_top: right.numerator,
-    other_bottom: right.denominator,
-  )
-  assert divides_by_cross(
-    top: right.numerator,
-    bottom: right.denominator,
-    other_top: left.numerator,
-    other_bottom: left.denominator,
-  )
-  assert mutual_multiples(
-    first: left.denominator,
-    second: right.denominator,
-    first_times: right.numerator * common_divisor(a: left.numerator, b: left.denominator).a_coefficient
-      + right.denominator * common_divisor(a: left.numerator, b: left.denominator).b_coefficient,
-    second_times: left.numerator * common_divisor(a: right.numerator, b: right.denominator).a_coefficient
-      + left.denominator * common_divisor(a: right.numerator, b: right.denominator).b_coefficient,
-  )
-  true
-}
+  holds left == right
+  by {
+    divides_by_cross(
+      top:          left.numerator,
+      bottom:       left.denominator,
+      other_top:    right.numerator,
+      other_bottom: right.denominator,
+    )
+    divides_by_cross(
+      top:          right.numerator,
+      bottom:       right.denominator,
+      other_top:    left.numerator,
+      other_bottom: left.denominator,
+    )
+    mutual_multiples(
+      first:        left.denominator,
+      second:       right.denominator,
+      first_times:  right.numerator * common_divisor(a: left.numerator, b: left.denominator).a_coefficient
+        + right.denominator * common_divisor(a: left.numerator, b: left.denominator).b_coefficient,
+      second_times: left.numerator * common_divisor(a: right.numerator, b: right.denominator).a_coefficient
+        + left.denominator * common_divisor(a: right.numerator, b: right.denominator).b_coefficient,
+    )
+    nonlinear
+  }
 
-/// For `top / bottom` in lowest terms and a fraction with the same cross products, `bottom` divides the other's bottom, by Bézout's coefficients of `top` and `bottom`: a lemma for `assert`, always true.
-fn divides_by_cross(top, bottom, other_top, other_bottom: Int) -> Bool
+/// For `top / bottom` in lowest terms and a fraction with the same cross products, `bottom` divides the other's bottom, by Bézout's coefficients of `top` and `bottom`.
+law divides_by_cross(top, bottom, other_top, other_bottom: Int)
   requires gcd(top, bottom) == 1 && top * other_bottom == other_top * bottom
-  ensures it
-    && other_bottom
-      == bottom
-        * (other_top * common_divisor(a: top, b: bottom).a_coefficient
-          + other_bottom * common_divisor(a: top, b: bottom).b_coefficient) {
-  x := common_divisor(a: top, b: bottom).a_coefficient
-  y := common_divisor(a: top, b: bottom).b_coefficient
-  assert top * x + bottom * y == 1
-  assert other_bottom == other_bottom * (top * x + bottom * y)
-  assert other_bottom * (top * x + bottom * y) == top * other_bottom * x + bottom * other_bottom * y
-  assert top * other_bottom * x + bottom * other_bottom * y == bottom * (other_top * x + other_bottom * y)
-  true
-}
+  holds other_bottom
+    == bottom
+      * (other_top * common_divisor(a: top, b: bottom).a_coefficient
+        + other_bottom * common_divisor(a: top, b: bottom).b_coefficient)
 
-/// Two positive integers each a multiple of the other are equal: a lemma for `assert`, always true.
-fn mutual_multiples(first, second, first_times, second_times: Int) -> Bool
+/// Two positive integers each a multiple of the other are equal.
+law mutual_multiples(first, second, first_times, second_times: Int)
   requires first > 0 && second > 0 && second == first * first_times && first == second * second_times
-  ensures it && first == second {
-  true
-}
+  holds first == second
+  by nonlinear
 
-/// A factor of 1 that isn't negative is 1: a lemma for `assert`, always true.
-fn unit_factor(factor, other: Int) -> Bool
+/// A factor of 1 that isn't negative is 1.
+law unit_factor(factor, other: Int)
   requires factor >= 0 && factor * other == 1
-  ensures it && factor == 1 {
-  true
-}
+  holds factor == 1
+  by nonlinear
 
 /// The rational a decimal literal writes: `digits * 10 ** exponent`, the digits as their decimal text. The backend calls it for a literal of type `Real`.
 pub fn real_of_decimal(digits: String, exponent: Int) -> Real {
