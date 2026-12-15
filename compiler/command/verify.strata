@@ -953,7 +953,7 @@ pub fn verify_packages(
               outcome: Outcome {
                 verdict: Unknown {
                   reason: NotEncoded {
-                    reason: f"the kernel library is refused: {error.step}: {error.reason} GOAL {error.goal}",
+                    reason: f"the kernel library is refused: {error.step}: {error.reason}",
                   },
                 },
                 how: line.outcome.how,
