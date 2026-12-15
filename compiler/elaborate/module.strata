@@ -1536,35 +1536,35 @@ fn broken_alias_cycles(mut world: World, works: []Work, writtens: []WrittenModul
             mut current := base
             mut following := true
             mut cycle := false
-            while following {
-              match current {
-                TypeRefined { base: inner, .. } => {
-                  current = inner
-                },
-                TypeNamed { key: named, .. } => if named == key {
-                  cycle = true
-                  following = false
-                } else if chain.contains(named) {
-                  following = false
-                } else {
-                  match world.types.get(named) {
-                    Some(next) => match next.shape {
-                      RefinementShape { base: next_base } => {
-                        mut chain.push(named)
-                        current = next_base
+            limit := world.types.len()
+            for _ in 0..limit + 1 {
+              if following {
+                match without_refinements(declared: current) {
+                  TypeNamed { key: named, .. } => if named == key {
+                    cycle = true
+                    following = false
+                  } else if chain.contains(named) {
+                    following = false
+                  } else {
+                    match world.types.get(named) {
+                      Some(next) => match next.shape {
+                        RefinementShape { base: next_base } => {
+                          mut chain.push(named)
+                          current = next_base
+                        },
+                        _ => {
+                          following = false
+                        },
                       },
-                      _ => {
+                      None => {
                         following = false
                       },
-                    },
-                    None => {
-                      following = false
-                    },
-                  }
-                },
-                _ => {
-                  following = false
-                },
+                    }
+                  },
+                  _ => {
+                    following = false
+                  },
+                }
               }
             }
             if cycle {
@@ -1596,6 +1596,14 @@ fn broken_alias_cycles(mut world: World, works: []Work, writtens: []WrittenModul
     }
   }
   problems
+}
+
+/// A type with its refinements taken off, outermost first.
+fn without_refinements(declared: Type) -> Type {
+  match declared {
+    TypeRefined { base, .. } => without_refinements(declared: base),
+    _ => declared,
+  }
 }
 
 /// The id of the method at a place among a contract's or an impl's.
