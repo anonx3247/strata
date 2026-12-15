@@ -1,4 +1,4 @@
-// expect: is a frozen region's value, and the region is closed here
+// expect: holds a frozen region's value or a part of one, and the region is closed here
 fn f(routes: List[String]) -> Frozen[List[String]] {
   mut region := frozen()
   kept := region.freeze(routes)

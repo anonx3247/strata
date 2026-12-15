@@ -1,0 +1,9 @@
+// expect: `measure` holds a frozen region's value or a part of one, and the region is closed here
+fn f(names: List[String]) -> usize {
+  mut region := frozen()
+  shared := region.freeze(names)
+  part := shared.get(0) or ""
+  measure := () -> part.byte_len()
+  mut region.close()
+  measure()
+}

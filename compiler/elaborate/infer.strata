@@ -309,6 +309,7 @@ use elaborate.state.{
   OpenArena,
   Linear,
   OwnedLend,
+  PartGiven,
   LambdaGiven,
   OwnedTake,
   PendingCapture,
@@ -3720,9 +3721,11 @@ fn call_function(
                   )
                 }
                 mut changed.push(binder)
+                mut state.written_binders.push(binder)
               },
               FieldAccess { record, .. } => match record_root(expression: record) {
                 Some(binder) => {
+                  mut state.written_binders.push(binder)
                   for binding in state.locals {
                     if binding.binder == binder {
                       arena_writes(mut state, position, binding)
@@ -3834,6 +3837,7 @@ fn call_function(
           } else {
             owned_lent(mut state, info, target, parameter, value: argument.value)
           }
+          region_part_given(mut state, info, target, parameter, value: argument.value)
           given_value := match lent {
             Some(inner) => owned_lent_value(
               mut state,
@@ -4305,6 +4309,7 @@ fn check_mark(
             )
           }
           arena_writes(mut state, position, binding)
+          mut state.written_binders.push(binding.binder)
           binding.binder
         },
         None => {
@@ -6781,6 +6786,9 @@ fn block(
 
 fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
   position := written.position
+  reads_before := state.region_reads.len()
+  writes_before := state.written_binders.len()
+  locals_before_statement := state.locals.len()
   mut statement_name: String? = None
   stored: Statement = match written.form {
     WrittenBind { pattern, value } => {
@@ -7047,6 +7055,13 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
     },
     None => (),
   }
+  region_parts_kept(
+    mut state,
+    written,
+    reads_before,
+    writes_before,
+    locals_before: locals_before_statement,
+  )
   stored
 }
 
@@ -7861,6 +7876,7 @@ fn assignment(
       }
       stored_outside(mut state, position, binding)
       arena_writes(mut state, position, binding)
+      mut state.written_binders.push(binding.binder)
     },
     None => report(
       mut state,
@@ -9091,16 +9107,19 @@ fn region_valued(mut state: State, value: WrittenExpression, locals_before: usiz
   }
 }
 
-/// A read of a frozen region's value after the region closed is refused: its memory is gone (SPEC.md 10.4).
+/// A read of a frozen region's value, or of a part of one, after the region closed is refused: its memory is gone (SPEC.md 10.4). A read before is noted for the statement around it (`region_parts_kept`).
 fn region_value_read(mut state: State, position: usize, binding: LocalBinding) {
   for held in state.region_values {
-    if held.binder == binding.binder && state.closed_regions.contains(held.region) {
-      report(
-        mut state,
-        position,
-        message: f"`{binding.name}` is a frozen region's value, and the region is closed here: use it before `close` (SPEC.md 10.4)",
-      )
-      return
+    if held.binder == binding.binder {
+      if state.closed_regions.contains(held.region) {
+        report(
+          mut state,
+          position,
+          message: f"`{binding.name}` holds a frozen region's value or a part of one, and the region is closed here: use it before `close`, or keep a `.copy()` of it (SPEC.md 10.4)",
+        )
+        return
+      }
+      mut state.region_reads.push(held.region)
     }
   }
 }
@@ -9152,6 +9171,68 @@ fn region_value_stored_outside(mut state: State, position, receiver: usize, stor
         return
       }
     }
+  }
+}
+
+/// A part read through a frozen region's value is the region's, as the value is (SPEC.md 10.4, law `frozen_parts_borrowed`): when a statement reads one, each variable it binds and each variable it changes (assigned, or given as `mut`) holds a part of the region from then on, unless its type holds no block, or the statement binds a `.copy()`.
+fn region_parts_kept(
+  mut state: State,
+  written: WrittenStatement,
+  reads_before, writes_before, locals_before: usize,
+) {
+  if state.region_reads.len() <= reads_before {
+    return
+  }
+  regions: []usize = state.region_reads.drop(reads_before)
+  copied := match written.form {
+    WrittenBind { value, .. } => is_copy_call(written: value),
+    _ => false,
+  }
+  mut holders: []usize = []
+  if !copied {
+    for binding in state.locals.drop(locals_before) {
+      if !holds_no_block(state, declared: binding.type_) {
+        mut holders.push(binding.binder)
+      }
+    }
+  }
+  for binder in state.written_binders.drop(writes_before) {
+    for binding in state.locals {
+      if binding.binder == binder && !holds_no_block(state, declared: binding.type_) {
+        mut holders.push(binder)
+      }
+    }
+  }
+  for binder in holders {
+    for region in regions {
+      if !state.region_values.any(held -> held.binder == binder && held.region == region) {
+        mut state.region_values.push(RegionValue { binder, region })
+      }
+    }
+  }
+}
+
+/// Whether an expression is a call of `copy`: `x.copy()`.
+fn is_copy_call(written: WrittenExpression) -> Bool {
+  match written.form {
+    WrittenApply { function, .. } => match function.form {
+      WrittenMember { name, .. } => name == "copy",
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether a value of a type is plain words: a number, a `Bool`, or a tuple of such.
+fn holds_no_block(state: State, declared: Type) -> Bool {
+  whole := top(state, declared)
+  if is_number(core: state.core, declared: whole) {
+    return true
+  }
+  match whole {
+    TypeNamed { key, .. } => key == state.core.bool,
+    TypeTuple { elements } => elements.all(element -> holds_no_block(state, declared: element)),
+    _ => false,
   }
 }
 
@@ -10562,6 +10643,61 @@ fn owned_lent(
       position: value.position,
       message:  f"`{info.name}` is called through a contract or a type parameter: whether it keeps `{parameter.name}` is not known, so it counts as kept: write `move {name}` to give `{name}` away",
     ),
+  }
+}
+
+/// A part of a frozen region's value given to a call: refused where the callee keeps the parameter (it stores, sends, returns or moves it) or sends it on a channel (`Sender`, `Reply`), since the holder it keeps can outlive the region (SPEC.md 10.4). A static callee is judged once the package's functions are known (`PartGiven`); any other counts as keeping it.
+fn region_part_given(
+  mut state: State,
+  info: FunctionInfo,
+  target: Target,
+  parameter: ParameterInfo,
+  value: WrittenExpression,
+) {
+  if is_copy_call(written: value) {
+    return
+  }
+  mut part: String? = None
+  for held in state.region_values {
+    if state.closed_regions.contains(held.region) {
+      continue
+    }
+    for binding in state.locals {
+      if binding.binder == held.binder && carries(written: value, name: binding.name) {
+        part = Some(binding.name)
+      }
+    }
+  }
+  name := part or return
+  sends := info.has_self
+    && match info.parameters.get(0) {
+      Some(receiver) => receiver.key != parameter.key
+        && match top(state, declared: receiver.type_) {
+          TypeNamed { key, .. } => key == state.core.sender || key == state.core.reply,
+          _ => false,
+        },
+      None => false,
+    }
+  if sends {
+    report(
+      mut state,
+      position: value.position,
+      message:  f"`{info.name}` sends its parameter `{parameter.name}` to another task, and `{name}` holds a frozen region's value or a part of one, which can't outlive the region: give `{name}.copy()` (SPEC.md 10.4)",
+    )
+    return
+  }
+  match target {
+    Static { definition, .. } => mut state.parts_given.push(
+      PartGiven {
+        callee: definition,
+        parameter: parameter.key,
+        position: value.position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+        argument: name,
+      },
+    ),
+    _ => (),
   }
 }
 

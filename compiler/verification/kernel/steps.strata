@@ -157,7 +157,16 @@ fn settled_premise(library: Library, goal: Goal, premise: Term, laws: []NamedTer
       goal:       Goal { ...goal, statement: premise },
       most_nodes: premise_hypothesis_nodes(),
     ) {
-      Ok(proof) => return proof,
+      Ok(proof) => match check(
+        environment: library.environment,
+        context:     goal.context,
+        term:        proof,
+        expected:    premise,
+        fuel:        DEFAULT_FUEL,
+      ) {
+        Ok(_) => return proof,
+        Err(_) => {},
+      },
       Err(_) => {},
     }
     return match run(
@@ -486,6 +495,11 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       if facts.len() > 0 {
         inner := run(library, goal: with_facts(goal, facts), steps)!
         return using_facts(facts, inner)
+      }
+      bounded := fresh_facts(goal, found: remainder_facts(library, goal))
+      if bounded.len() > 0 {
+        inner := run(library, goal: with_facts(goal, facts: bounded), steps)!
+        return using_facts(facts: bounded, inner)
       }
       looked_up := fresh_facts(goal, found: dict_facts(library, goal))
       if looked_up.len() > 0 {
@@ -935,6 +949,84 @@ fn bool_facts(library: Library, goal: Goal) -> [](Term, Term) {
     found += facts_of(library, goal, statement, proof: Variable(size - 1 - position), depth: 8)
   }
   fresh_facts(goal, found)
+}
+
+/// `0 <= a % b` and `a % b < b` for each remainder `a % b` (core's or a machine integer's) in `goal` whose `a >= 0` and `b >= 1` arithmetic proves, by `Integer.remainder_nonnegative` and `Integer.remainder_below`.
+fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
+  table := library.table
+  bound := table.get("Integer.remainder_nonnegative") or { return [] }
+  below := table.get("Integer.remainder_below") or { return [] }
+  remainder := table.get("Integer.remainder") or { return [] }
+  mut heads := [remainder]
+  match table.get("Integer.truncated_remainder") {
+    Some(truncated) => mut heads.push(truncated),
+    None => (),
+  }
+  mut pairs: [](Term, Term) = []
+  size := goal.context.len()
+  mut terms := [goal.statement]
+  for position in 0..size {
+    mut terms.push(lift(term: goal.context[position], amount: size - position, cutoff: 0))
+  }
+  for term in terms {
+    remainders_in(term, heads, depth: 0, found: mut pairs)
+  }
+  mut facts: [](Term, Term) = []
+  for (a, b) in pairs {
+    dividend := linear(
+      library,
+      goal: Goal { ...goal, statement: less_equal(left: IntegerLiteral(0), right: a) },
+    )
+    divisor := linear(
+      library,
+      goal: Goal { ...goal, statement: less_equal(left: IntegerLiteral(1), right: b) },
+    )
+    match (dividend, divisor) {
+      (Ok(dividend_proof), Ok(divisor_proof)) => {
+        left := apply(function: remainder, arguments: [a, b])
+        mut facts.push(
+          (
+            less_equal(left: IntegerLiteral(0), right: left),
+            apply(function: bound, arguments: [a, b, dividend_proof, divisor_proof]),
+          ),
+        )
+        mut facts.push(
+          (
+            less_equal(left: add(left, right: IntegerLiteral(1)), right: b),
+            apply(function: below, arguments: [a, b, dividend_proof, divisor_proof]),
+          ),
+        )
+      },
+      _ => (),
+    }
+  }
+  facts
+}
+
+/// Adds to `found` the operands of each application of one of `heads` to two arguments in `term`, outside its binders (`depth` binders in).
+fn remainders_in(term: Term, heads: []Term, depth: usize, mut found: [](Term, Term)) {
+  (head, arguments) := spine(term)
+  if arguments.len() == 2 && heads.contains(head) && depth == 0 {
+    pair := (arguments[0], arguments[1])
+    if !found.contains(pair) {
+      mut found.push(pair)
+    }
+  }
+  match term {
+    Pi { domain, body } => {
+      remainders_in(term: domain, heads, depth, mut found)
+      remainders_in(term: body, heads, depth: depth + 1, mut found)
+    },
+    Lambda { domain, body } => {
+      remainders_in(term: domain, heads, depth, mut found)
+      remainders_in(term: body, heads, depth: depth + 1, mut found)
+    },
+    Apply { function, argument } => {
+      remainders_in(term: function, heads, depth, mut found)
+      remainders_in(term: argument, heads, depth, mut found)
+    },
+    _ => (),
+  }
 }
 
 /// The facts of `found` that no hypothesis of `goal` and no earlier fact states.
@@ -2388,7 +2480,9 @@ pub fn proven(
 ) -> (Library, Theorem) ! ProofError {
   statement_ := resolve(library, scope_: [], named: statement)!
   whole := Goal { context: [], names: [], statement: statement_ }
-  proof := introduced(library, goal: whole, binders: binder_names(statement), steps)!
+  proof := introduced(library, goal: whole, binders: binder_names(statement), steps) except error {
+    return ProofError { ...error, step: f"{name}: {error.step}" }
+  }
   match prove(environment: library.environment, statement: statement_, proof) {
     Ok(theorem) => {
       library_ := with_constant(
