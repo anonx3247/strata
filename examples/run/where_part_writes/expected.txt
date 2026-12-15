@@ -1,0 +1,4 @@
+3
+panic: a value is outside its refined type: a value changed in part
+  in where_part_writes:main.grow
+  in where_part_writes:main.main
