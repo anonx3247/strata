@@ -528,7 +528,6 @@ fn placed_holds(names: []String, formula: Placed, world: World) -> Bool? {
 fn nothing_known(_names: []String) -> Known {
   mut bound: []Limit = []
   mut has: []Bool = []
-  mut places: Dict[String, usize] = Dict {}
   for row in 0.._names.len()
     invariant bound
       == grid_cells(
@@ -542,7 +541,6 @@ fn nothing_known(_names: []String) -> Known {
           columns: _names.len(),
           at:      (grid_row, grid_column) -> cell(names: _names, row: grid_row, column: grid_column),
         ) {
-    mut places.insert(key: _names[row], value: row)
     for column in 0.._names.len()
       invariant bound
         == grid_cells(
@@ -584,7 +582,7 @@ fn nothing_known(_names: []String) -> Known {
   }
   Known {
     names: _names,
-    places,
+    places: placed_names(names: _names, count: _names.len()),
     bound,
     has,
     forms: [],
@@ -1830,6 +1828,133 @@ law nothing_known_sized(names: []String)
     arithmetic
   }
 
+/// Each of the first `count` names at its position, a later position for a name given twice.
+fn placed_names(names: []String, count: usize) -> Dict[String, usize]
+  requires count <= names.len()
+  decreases count {
+  if count <= 0 {
+    Dict {}
+  } else {
+    with_entry(
+      places: placed_names(names, count: count - 1),
+      key:    names[count - 1],
+      value:  count - 1,
+    )
+  }
+}
+
+/// `places` with `key` at `value`.
+fn with_entry(places: Dict[String, usize], key: String, value: usize) -> Dict[String, usize] {
+  mut entries := places
+  mut entries.insert(key, value)
+  entries
+}
+
+/// A place set to a position holding its name keeps every place at a position of the names holding its name.
+law with_entry_placed(places: Dict[String, usize], names: []String, value: usize)
+  requires places.items().all(entry -> entry.1 < names.len() && names[entry.1] == entry.0)
+    && value < names.len()
+  holds with_entry(places, key: names[value], value).items().all(
+    entry -> entry.1 < names.len() && names[entry.1] == entry.0,
+  )
+  by {
+    unfold with_entry
+    simplify
+  }
+
+/// Each place `placed_names` gives is a position of the names holding that name.
+law placed_names_placed(names: []String, count: usize)
+  requires count <= names.len()
+  holds placed_names(names, count).items().all(
+    entry -> entry.1 < names.len() && names[entry.1] == entry.0,
+  )
+  by {
+    if count <= 0 {
+      unfold placed_names
+      simplify
+    } else {
+      placed_names_placed(names, count: count - 1)
+      calc {
+        placed_names(names, count).items().all(
+          entry -> entry.1 < names.len() && names[entry.1] == entry.0,
+        )
+        == with_entry(
+          places: placed_names(names, count: count - 1),
+          key:    names[count - 1],
+          value:  count - 1,
+        ).items().all(
+          entry -> entry.1 < names.len() && names[entry.1] == entry.0,
+        ) by placed_names_step(names, count)
+        == true by with_entry_placed(
+          places: placed_names(names, count: count - 1),
+          names,
+          value: count - 1,
+        )
+      }
+    }
+  }
+
+/// `placed_names` of `count` names sets the last one's place over those before, as far as which places are positions holding their names.
+law placed_names_step(names: []String, count: usize)
+  requires 0 < count <= names.len()
+  holds placed_names(names, count).items().all(
+    entry -> entry.1 < names.len() && names[entry.1] == entry.0,
+  )
+    == with_entry(
+      places: placed_names(names, count: count - 1),
+      key:    names[count - 1],
+      value:  count - 1,
+    ).items().all(entry -> entry.1 < names.len() && names[entry.1] == entry.0)
+  by {
+    unfold placed_names
+    simplify
+  }
+
+/// Before any fact, each place is a position of the names holding that name.
+law nothing_known_names_placed(names: []String)
+  requires (names.len() == 0 || names[0] == "") && names.len() <= 18446744073709551615
+  holds names_placed(known: nothing_known(names))
+  by {
+    nothing_known_places(names)
+    nothing_known_names(names)
+    unfold names_placed
+    if names.len() == 0 {
+      simplify by nothing_known_names(names)
+    } else {
+      simplify by nothing_known_names(names)
+    }
+  }
+
+/// Before any fact, the names are those given.
+law nothing_known_names(names: []String)
+  holds nothing_known(names).names == names
+  by {
+    unfold nothing_known
+    simplify
+  }
+
+/// Before any fact, each place is a position of the names given holding that name.
+law nothing_known_places(names: []String)
+  requires names.len() <= 18446744073709551615
+  holds nothing_known(names).places.items().all(
+    entry -> entry.1 < names.len() && names[entry.1] == entry.0,
+  )
+  by {
+    placed_names_placed(names, count: names.len())
+    calc {
+      nothing_known(names).places.items().all(
+        entry -> entry.1 < names.len() && names[entry.1] == entry.0,
+      )
+      == placed_names(names, count: names.len()).items().all(
+        entry -> entry.1 < names.len() && names[entry.1] == entry.0,
+      ) by {
+        unfold nothing_known
+        simplify
+      }
+      == true by simplify
+    }
+  }
+
 /// Before any fact, every world with natural lengths is within what is known, when the first name is `""`, the one that stands for zero.
 law nothing_known_agrees(names: []String, world: World)
   requires lengths_are_natural(world)
@@ -2407,18 +2532,12 @@ law nothing_known_bound_cell(names: []String)
     simplify
   }
 
-/// Whether the first of `known`'s names is `""`, the one that stands for zero, and each name has its own position in `places`.
+/// Whether the first of `known`'s names is `""`, the one that stands for zero, and each place in `places` is a position of `names` holding that name.
 fn names_placed(known: Known) -> Bool {
-  count := known.names.len()
-  if count > 0 && known.names[0] != "" {
-    return false
-  }
-  for place in 0..count {
-    if known.places.get(known.names[place]) != Some(place) {
-      return false
-    }
-  }
-  true
+  (known.names.len() == 0 || known.names[0] == "")
+    && known.places.items().all(
+      entry -> entry.1 < known.names.len() && known.names[entry.1] == entry.0,
+    )
 }
 
 /// Whether a world is within `known`'s difference bound for the names at `high` and `low`, when it has one.

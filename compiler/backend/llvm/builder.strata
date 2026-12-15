@@ -133,6 +133,7 @@ use backend.mir.{
   Unreachable,
 }
 use backend.mir.text.type_text
+use backend.mir.unwinding.{DropChains, shared_chain, chained}
 use bytes.sha256.{sha256, hexadecimal}
 use backend.llvm.text.{
   llvm_name,
@@ -1029,9 +1030,36 @@ fn body(
     }
     mut slots.push(place)
   }
+  landing := struct_type(
+    context:  types.context,
+    elements: [types.pointer, integer_type(context: types.context, width: 32)],
+  )
+  unwinding := Unwinding {
+    personality: function_named(
+      module,
+      name:  "__gcc_personality_v0",
+      type_: function_type(result: integer_type(context: types.context, width: 32), parameters: []),
+    ),
+    landing,
+    exception: if function.cleanups.len() > 0 {
+      stack_slot(builder, type_: landing, alignment: 8)
+    } else {
+      LlvmValue { pointer: null_pointer() }
+    },
+    resumed: if function.cleanups.len() > 0 {
+      append_block(context: types.context, function: made)
+    } else {
+      LlvmBlock { pointer: null_pointer() }
+    },
+  }
   match blocks.get(0) {
     Some(first) => jump(builder, target: first),
     None => unreachable(builder),
+  }
+  if function.cleanups.len() > 0 {
+    set_personality(function: made, personality: unwinding.personality)
+    position_at_end(builder, block: unwinding.resumed)
+    resume(builder, exception: load(builder, type_: landing, address: unwinding.exception))
   }
   mut values: []LlvmValue = [LlvmValue {
     pointer: null_pointer(),
@@ -1063,20 +1091,6 @@ fn body(
       }
     }
   }
-  unwinding := Unwinding {
-    personality: function_named(
-      module,
-      name:  "__gcc_personality_v0",
-      type_: function_type(result: integer_type(context: types.context, width: 32), parameters: []),
-    ),
-    landing: struct_type(
-      context:  types.context,
-      elements: [types.pointer, integer_type(context: types.context, width: 32)],
-    ),
-  }
-  if function.cleanups.len() > 0 {
-    set_personality(function: made, personality: unwinding.personality)
-  }
   place := Place {
     types,
     module,
@@ -1089,11 +1103,17 @@ fn body(
     wide,
     vectors,
   }
+  mut pads := FunctionPads {
+    chains: DropChains { nodes: [], children: Dict {} },
+    keys: Dict {},
+    drops: [],
+    starts: [],
+  }
   for at in block_order(function) {
     match (function.blocks.get(at), blocks.get(at)) {
       (Some(block), Some(llvm_block)) => {
         position_at_end(builder, block: llvm_block)
-        mut latest: Dict[usize, LlvmValue] = Dict {}
+        mut latest: Dict[usize, ValueIndex] = Dict {}
         mut here: Set[usize] = Set {}
         for instruction in block.instructions {
           built := if function.cleanups.get(instruction.defines) is Some(cleanup) {
@@ -1105,7 +1125,20 @@ fn body(
               instruction,
             )
             position_at_end(builder, block: catch)
-            landing_pad(place, function, memory, values, here, latest, cleanup, unwinding)
+            landing_pad(
+              place,
+              function,
+              memory,
+              values,
+              here,
+              latest,
+              cleanup,
+              unwinding,
+              made,
+              catch,
+              block: at,
+              mut pads,
+            )
             position_at_end(builder, block: then)
             value
           } else if memory.escaped.contains(slot_of(instruction.operation)) {
@@ -1113,18 +1146,17 @@ fn body(
           } else {
             match instruction.operation {
               ReadSlot(slot) => match latest.get(slot.value) {
-                Some(value) => Some(value),
+                Some(index) => Some(operand(place, values, index)),
                 None => {
                   loaded := instruction_value(place, values, instruction)
-                  match loaded {
-                    Some(value) => mut latest.insert(key: slot.value, value),
-                    None => {},
+                  if loaded is Some(_) {
+                    mut latest.insert(key: slot.value, value: instruction.defines)
                   }
                   loaded
                 },
               },
               WriteSlot { slot, value } => {
-                mut latest.insert(key: slot.value, value: operand(place, values, index: value))
+                mut latest.insert(key: slot.value, value)
                 if memory.kept.contains(slot.value) {
                   instruction_value(place, values, instruction)
                 } else {
@@ -1137,11 +1169,11 @@ fn body(
                     if memory.kept.contains(slot.value) {
                       _ := instruction_value(place, values, instruction)
                     }
-                    found
+                    operand(place, values, index: found)
                   },
                   None => instruction_value(place, values, instruction),
                 }
-                mut latest.insert(key: slot.value, value: operand(place, values, index: value))
+                mut latest.insert(key: slot.value, value)
                 before
               },
               _ => instruction_value(place, values, instruction),
@@ -1162,51 +1194,143 @@ fn body(
   }
 }
 
-/// The personality routine of the program's landing pads and the type of what a `landingpad` gives.
-type Unwinding = { personality: LlvmValue, landing: LlvmType }
+/// The personality routine of the program's landing pads, the type of what a `landingpad` gives, the slot a pad keeps it in and the block that goes on unwinding with it.
+type Unwinding = {
+  personality: LlvmValue,
+  landing:     LlvmType,
+  exception:   LlvmValue,
+  resumed:     LlvmBlock,
+}
 
-/// A landing pad, built where the builder is: it lets go of what `cleanup` names (the values `here` built in the block, or parameters, and the slots), then goes on unwinding.
+/// The landing pads of a function built so far: the chains of drops they share (`chains`), each distinct drop (`drops`, its key its index; `keys`, the key of each by its `drop_name`), and the block of each node of the chains (`starts`).
+type FunctionPads = {
+  chains: DropChains,
+  keys:   Dict[String, usize],
+  drops:  []PadDrop,
+  starts: []LlvmBlock,
+}
+
+/// A drop of a landing pad: the holder, the value it holds, or `None` for a slot in memory, loaded when the drop is made, and the block whose builder gave the value (a value index names a value of that block only, a parameter's of every block).
+type PadDrop = { holder: CleanupDrop, value: ValueIndex?, block: usize }
+
+/// A name for what `drop` lets go of: the same for two drops of the same word of the same value or slot in memory.
+fn drop_name(drop: PadDrop) -> String {
+  word := match drop.holder.word {
+    Some(at) => f"{at}",
+    None => "-",
+  }
+  match drop.value {
+    Some(value) => f"v{drop.block}:{value.value}:{word}:{drop.holder.release}",
+    None => f"s{drop.holder.held}:{word}:{drop.holder.release}",
+  }
+}
+
+/// The key of `drop` in `pads`, added when it is not there yet.
+fn drop_key(mut pads: FunctionPads, drop: PadDrop) -> usize {
+  name := drop_name(drop)
+  match pads.keys.get(name) {
+    Some(key) => key,
+    None => {
+      key := pads.drops.len()
+      mut pads.keys.insert(key: name, value: key)
+      mut pads.drops.push(drop)
+      key
+    },
+  }
+}
+
+/// The block where the chain node `node` of `pads` starts, or `unwinding.resumed` for none.
+fn node_block(pads: FunctionPads, unwinding: Unwinding, node: usize?) -> LlvmBlock {
+  match node {
+    Some(at) => pads.starts.get(at) or unwinding.resumed,
+    None => unwinding.resumed,
+  }
+}
+
+/// A landing pad at `catch`: it keeps what it caught in `unwinding.exception`, lets go of what `cleanup` names (the values `here` built in the block, or parameters, and the slots) and goes on unwinding at `unwinding.resumed`. Its drops end with the longest chain of drops of the function's earlier pads it can share (`shared_chain`); each of its own is a new block of `made`.
 fn landing_pad(
   place: Place,
   function: Routine,
   memory: SlotsInMemory,
   values: []LlvmValue,
   here: Set[usize],
-  latest: Dict[usize, LlvmValue],
+  latest: Dict[usize, ValueIndex],
   cleanup: Cleanup,
   unwinding: Unwinding,
+  made: LlvmValue,
+  catch: LlvmBlock,
+  block: usize,
+  mut pads: FunctionPads,
 ) {
   builder := place.builder
+  position_at_end(builder, block: catch)
   exception := cleanup_landing_pad(
     builder,
     type_:       unwinding.landing,
     personality: unwinding.personality,
   )
+  store(builder, value: exception, address: unwinding.exception)
+  mut holders: []usize = []
   for holder in cleanup.drops {
     if here.contains(holder.held) || holder.held < function.parameters.len() {
-      held := operand(place, values, index: holder.held)
-      dropped_word(place, held, holder)
+      mut holders.push(drop_key(
+        mut pads,
+        drop: PadDrop {
+          holder,
+          value: ValueIndex(holder.held),
+          block: if holder.held < function.parameters.len() {
+            0
+          } else {
+            block
+          },
+        },
+      ))
     }
   }
   for holder in cleanup.slots {
-    held: LlvmValue? = if memory.kept.contains(holder.held) {
-      load(
-        builder,
-        type_:   value_type(
-          types: place.types,
-          held:  slot_type(routine: function, slot: SlotIndex(holder.held)),
-        ),
-        address: slot_place(place, index: holder.held),
-      )
+    if memory.kept.contains(holder.held) {
+      mut holders.push(drop_key(mut pads, drop: PadDrop { holder, value: None, block: 0 }))
     } else {
-      latest.get(holder.held)
-    }
-    match held {
-      Some(value) => dropped_word(place, held: value, holder),
-      None => {},
+      match latest.get(holder.held) {
+        Some(value) => mut holders.push(
+          drop_key(mut pads, drop: PadDrop { holder, value: value, block }),
+        ),
+        None => {},
+      }
     }
   }
-  resume(builder, exception)
+  plan := shared_chain(chains: pads.chains, holders)
+  known := pads.chains.nodes.len()
+  first := chained(chains: mut pads.chains, own: plan.own, onward: plan.onward)
+  while pads.starts.len() < pads.chains.nodes.len() {
+    mut pads.starts.push(append_block(context: place.types.context, function: made))
+  }
+  jump(builder, target: node_block(pads, unwinding, node: first))
+  for at in known..pads.chains.nodes.len() {
+    node := pads.chains.nodes.item(at)
+    position_at_end(builder, block: pads.starts.item(at))
+    match pads.drops.get(node.key) {
+      Some(drop) => pad_drop(place, function, values, drop),
+      None => {},
+    }
+    jump(builder, target: node_block(pads, unwinding, node: node.next))
+  }
+}
+
+/// The drop `drop` of a landing pad, built where the builder is.
+fn pad_drop(place: Place, function: Routine, values: []LlvmValue, drop: PadDrop) {
+  held := match drop.value {
+    Some(value) => operand(place, values, index: value),
+    None => load(
+      builder: place.builder,
+      type_:   value_type(
+        types: place.types,
+        held:  slot_type(routine: function, slot: SlotIndex(drop.holder.held)),
+      ),
+      address: slot_place(place, index: drop.holder.held),
+    ),
+  }
+  dropped_word(place, held, holder: drop.holder)
 }
 
 /// A drop of the holder `holder` names of `held`: its word `holder.word` when it has one and `held` is an aggregate.
