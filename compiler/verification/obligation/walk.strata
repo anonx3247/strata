@@ -2480,7 +2480,7 @@ fn breaks(_node: Node) -> Bool {
 }
 
 /// Whether the nodes at and below `node` hold a `while` or a `for`.
-fn holds_loop(node: Node) -> Bool {
+pub fn holds_loop(node: Node) -> Bool {
   match node {
     StatementNode(statement) => match statement {
       While { .. } => true,
