@@ -402,20 +402,15 @@ fn built_with_runtime(
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
-  attempt := load(options, cap disk, cap process)
-  mut region := frozen()
-  code := match attempt {
-    Ok(loaded) => built_loaded(
-      mut region,
-      options,
-      loaded,
-      cap console,
-      cap disk,
-      cap process,
-      cap clock,
-    ),
-    Err(messages) => not_built(options, messages, cap console),
+  loaded := match load(options, cap disk, cap process) {
+    Ok(found) => found,
+    Err(messages) => {
+      return not_built(options, messages, cap console)
+    },
   }
+  mut region := frozen()
+  shared := region.freeze(loaded)
+  code := built_loaded(mut region, options, shared, cap console, cap disk, cap process, cap clock)
   mut region.close()
   code
 }
@@ -424,12 +419,13 @@ fn built_with_runtime(
 fn built_loaded(
   mut region: FrozenRegion,
   options: Options,
-  loaded: LoadedProgram,
+  shared: Frozen[LoadedProgram],
   cap console: Console,
   cap disk: Files,
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
+  loaded := shared.held()
   if options.command == "precompile" {
     left_out := proven_checks(
       packages:          loaded.packages,
@@ -477,15 +473,13 @@ fn built_loaded(
   }
   store := store_of(options, cap disk, cap process)
   mut kept_program: Program? = None
-  shared := region.freeze(loaded)
-  program := shared.held()
   code: Int = {
     scope {
       storing: Task[()] = spawn kept(store: store.copy(), loaded: shared, cap disk)
       build_through_llvm(
         mut region,
         options,
-        loaded: program,
+        loaded,
         mut kept_program,
         cap console,
         cap disk,
@@ -494,7 +488,7 @@ fn built_loaded(
       )
     }
   }
-  (ended, _) := exited(code, kept: (program, kept_program), cap process)
+  (ended, _) := exited(code, kept: (loaded, kept_program), cap process)
   ended
 }
 
