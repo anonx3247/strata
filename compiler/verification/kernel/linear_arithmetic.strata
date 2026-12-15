@@ -26,13 +26,12 @@ use verification.kernel.core.{
   LessEqualCancel,
   spine,
   apply,
-  lift,
   add,
   multiply,
   less_equal,
 }
 use verification.kernel.names.{Library, ProofError, Goal, failed, refused_goal}
-use verification.kernel.rewrite.{normalize, equality_sides}
+use verification.kernel.rewrite.{normalize, equality_sides, hypothesis_statements}
 
 /// A whole multiple of an atom: a term the procedure doesn't look inside, numbered in the order met.
 type LinearTerm = { atom: usize, coefficient: Int }
@@ -1232,6 +1231,7 @@ pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! Pro
     return refused_goal(library, step: "arithmetic", goal, error)
   }
   size := goal.context.len()
+  statements := hypothesis_statements(library, goal)
   mut bounds: []Bound = []
   mut seen_terms := [statement]
   for index in 0..size {
@@ -1241,11 +1241,9 @@ pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! Pro
       },
       None => {},
     }
-    hypothesis := normalize(
-      environment,
-      term: lift(term: goal.context[index], amount: size - index, cutoff: 0),
-      fuel: 1000,
-    ) except error { return refused_goal(library, step: "arithmetic", goal, error) }
+    hypothesis := statements[index] or {
+      return failed(library, step: "arithmetic", goal, reason: "a hypothesis has no normal form")
+    }
     proof := Variable(size - 1 - index)
     mut seen_terms.push(hypothesis)
     (head, arguments) := spine(hypothesis)

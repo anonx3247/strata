@@ -306,6 +306,12 @@ type Frame = {
   may_return: Bool,
   /// Whether a function's body is read for the values its `mut` parameters end with: a value its last place gives is not read.
   discards_result: Bool,
+  /// Whether the expression read now runs once, before the rest of its statement, whenever the statement runs: a call there that changes an argument is read ahead of the statement, into `ahead`.
+  may_go_ahead: Bool,
+  /// The calls that change an argument, read ahead of the statement read now: each one's value as `ahead.N`, then the new values of what it changes.
+  ahead: []Entry,
+  /// The variables the calls in `ahead` change.
+  ahead_changed: []String,
 }
 
 fn unsupported(_what: String) -> ProofError {
@@ -340,6 +346,9 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     self_applied: None,
     may_return: false,
     discards_result: false,
+    may_go_ahead: false,
+    ahead: [],
+    ahead_changed: [],
   }
 }
 
@@ -1649,6 +1658,473 @@ fn with_string_starts_with(library: Library) -> Library ! ProofError {
   )
 }
 
+/// Core's `String` and its operations in the library, each a definition over the string's bytes: `String.bytes`, `String.length` (their count), `String.append` (the bytes of one, then the other's), `String.join` (the parts with a separator between each two), `String.find` (the first place at or past `from` where a part's bytes begin, or -1, as the runtime's `strata_text_find`), `String.contains`, `String.byte_at` (0 past the end, where core's fails) and `String.slice` (the bytes from `from` up to `to`).
+fn string_ready(mut t: Translator) -> NamedTerm ! ProofError {
+  string_key := core_key(index: t.index, name: "core:text.String") or {
+    return unsupported("a text with no `String` in core")
+  }
+  string := named_type(mut t, key: string_key)!
+  if t.library.table.get("String.contains") is Some(_) {
+    return string
+  }
+  if !(t.library.table.get("String.starts_with") is Some(_)) {
+    t.library = with_string_starts_with(library: t.library)!
+  }
+  t.library = with_string_operations(library: t.library)!
+  string
+}
+
+/// The library's model of core's text function `name` called with `count` arguments, or "".
+fn string_model(name: String, count: usize) -> String {
+  if count == 1 && (name == "core:text.byte_len" || name == "core:text.length_of") {
+    "String.length"
+  } else if count == 2 && (name == "core:text.joined_pair" || name == "core:text.add") {
+    "String.append"
+  } else if count == 2 && name == "core:text.join" {
+    "String.join"
+  } else if count == 2 && name == "core:text.contains" {
+    "String.contains"
+  } else if count == 2 && name == "core:text.byte_at" {
+    "String.byte_at"
+  } else if count == 3 && (name == "core:text.slice" || name == "core:text.part") {
+    "String.slice"
+  } else {
+    ""
+  }
+}
+
+/// The definitions of `string_ready`, after `String.starts_with` (whose `List.prefix_integers` `String.find` reads).
+fn with_string_operations(library: Library) -> Library ! ProofError {
+  integers := call(function: "List", arguments: [Name("Integer")])
+  integer := Name("Integer")
+  bool := Name("Bool")
+  string := Name("String")
+  strings := call(function: "List", arguments: [string])
+  bytes_of := (text: NamedTerm) -> call(function: "String.bytes", arguments: [text])
+  mut made := with_definition(
+    library,
+    name:      "String.bytes",
+    statement: implies(condition: string, conclusion: integers),
+    value:     function_of(
+      binders: [("text", string)],
+      body:    call(
+        function:  "String.recursor",
+        arguments: [
+          function_of(binders: [("_", string)], body: integers),
+          function_of(binders: [("bytes", integers)], body: Name("bytes")),
+          Name("text"),
+        ],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.length",
+    statement: implies(condition: string, conclusion: integer),
+    value:     function_of(
+      binders: [("text", string)],
+      body:    call(function: "List.count", arguments: [integer, bytes_of(text: Name("text"))]),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.append",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(condition: string, conclusion: string),
+    ),
+    value:     function_of(
+      binders: [("first", string), ("second", string)],
+      body:    call(
+        function:  "String.of",
+        arguments: [
+          call(
+            function:  "List.append",
+            arguments: [integer, bytes_of(text: Name("first")), bytes_of(text: Name("second"))],
+          ),
+        ],
+      ),
+    ),
+  )!
+  empty_string := call(
+    function:  "String.of",
+    arguments: [call(function: "empty", arguments: [integer])],
+  )
+  made = with_definition(
+    library:   made,
+    name:      "String.join",
+    statement: implies(
+      condition:  strings,
+      conclusion: implies(condition: string, conclusion: string),
+    ),
+    value:     function_of(
+      binders: [("parts", strings), ("separator", string)],
+      body:    call(
+        function:  "List.recursor",
+        arguments: [
+          string,
+          function_of(binders: [("_", strings)], body: string),
+          empty_string,
+          function_of(
+            binders: [("head", string), ("tail", strings), ("joined", string)],
+            body:    call(
+              function:  "List.recursor",
+              arguments: [
+                string,
+                function_of(binders: [("_", strings)], body: string),
+                Name("head"),
+                function_of(
+                  binders: [("next", string), ("rest", strings), ("unused", string)],
+                  body:    call(
+                    function:  "String.append",
+                    arguments: [
+                      Name("head"),
+                      call(
+                        function:  "String.append",
+                        arguments: [Name("separator"), Name("joined")],
+                      ),
+                    ],
+                  ),
+                ),
+                Name("tail"),
+              ],
+            ),
+          ),
+          Name("parts"),
+        ],
+      ),
+    ),
+  )!
+  searching := implies(condition: integer, conclusion: integer)
+  starts_here := (list: NamedTerm) -> call(
+    function:  "Bool.and",
+    arguments: [
+      at_most_value(left: Name("from"), right: Number(0)),
+      call(function: "List.prefix_integers", arguments: [Name("part"), list]),
+    ],
+  )
+  made = with_definition(
+    library:   made,
+    name:      "List.find_integers",
+    statement: implies(
+      condition:  integers,
+      conclusion: implies(condition: integers, conclusion: searching),
+    ),
+    value:     function_of(
+      binders: [("part", integers), ("xs", integers)],
+      body:    call(
+        function:  "List.recursor",
+        arguments: [
+          integer,
+          function_of(binders: [("_", integers)], body: searching),
+          function_of(
+            binders: [("from", integer)],
+            body:    bool_choice(
+              subject: starts_here(list: call(function: "empty", arguments: [integer])),
+              result:  integer,
+              yes:     Number(0),
+              no:      Number(-1),
+            ),
+          ),
+          function_of(
+            binders: [
+              ("head", integer),
+              ("tail", integers),
+              ("later", searching),
+              ("from", integer),
+            ],
+            body:    bool_choice(
+              subject: starts_here(
+                list: call(function: "prepend", arguments: [integer, Name("head"), Name("tail")]),
+              ),
+              result:  integer,
+              yes:     Number(0),
+              no:      bool_choice(
+                subject: at_most_value(
+                  left:  Number(0),
+                  right: call(
+                    function:  "later",
+                    arguments: [plus(left: Name("from"), right: Number(-1))],
+                  ),
+                ),
+                result:  integer,
+                yes:     plus(
+                  left:  call(
+                    function:  "later",
+                    arguments: [plus(left: Name("from"), right: Number(-1))],
+                  ),
+                  right: Number(1),
+                ),
+                no:      Number(-1),
+              ),
+            ),
+          ),
+          Name("xs"),
+        ],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.find",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(
+        condition:  string,
+        conclusion: implies(condition: integer, conclusion: integer),
+      ),
+    ),
+    value:     function_of(
+      binders: [("text", string), ("part", string), ("from", integer)],
+      body:    call(
+        function:  "List.find_integers",
+        arguments: [bytes_of(text: Name("part")), bytes_of(text: Name("text")), Name("from")],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.byte_at",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(condition: integer, conclusion: integer),
+    ),
+    value:     function_of(
+      binders: [("text", string), ("offset", integer)],
+      body:    call(
+        function:  "List.at_or",
+        arguments: [integer, bytes_of(text: Name("text")), Name("offset"), Number(0)],
+      ),
+    ),
+  )!
+  bounded := implies(
+    condition:  integer,
+    conclusion: implies(condition: integer, conclusion: integers),
+  )
+  later_part := call(
+    function:  "later",
+    arguments: [
+      plus(left: Name("from"), right: Number(-1)),
+      plus(left: Name("to"), right: Number(-1)),
+    ],
+  )
+  made = with_definition(
+    library:   made,
+    name:      "List.slice_integers",
+    statement: implies(condition: integers, conclusion: bounded),
+    value:     function_of(
+      binders: [("xs", integers)],
+      body:    call(
+        function:  "List.recursor",
+        arguments: [
+          integer,
+          function_of(binders: [("_", integers)], body: bounded),
+          function_of(
+            binders: [("from", integer), ("to", integer)],
+            body:    call(function: "empty", arguments: [integer]),
+          ),
+          function_of(
+            binders: [
+              ("head", integer),
+              ("tail", integers),
+              ("later", bounded),
+              ("from", integer),
+              ("to", integer),
+            ],
+            body:    bool_choice(
+              subject: at_most_value(left: Name("to"), right: Number(0)),
+              result:  integers,
+              yes:     call(function: "empty", arguments: [integer]),
+              no:      bool_choice(
+                subject: at_most_value(left: Name("from"), right: Number(0)),
+                result:  integers,
+                yes:     call(function: "prepend", arguments: [integer, Name("head"), later_part]),
+                no:      later_part,
+              ),
+            ),
+          ),
+          Name("xs"),
+        ],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.slice",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(
+        condition:  integer,
+        conclusion: implies(condition: integer, conclusion: string),
+      ),
+    ),
+    value:     function_of(
+      binders: [("text", string), ("from", integer), ("to", integer)],
+      body:    call(
+        function:  "String.of",
+        arguments: [
+          call(
+            function:  "List.slice_integers",
+            arguments: [bytes_of(text: Name("text")), Name("from"), Name("to")],
+          ),
+        ],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.contains",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(condition: string, conclusion: bool),
+    ),
+    value:     function_of(
+      binders: [("text", string), ("part", string)],
+      body:    at_most_value(
+        left:  Number(0),
+        right: call(function: "String.find", arguments: [Name("text"), Name("part"), Number(0)]),
+      ),
+    ),
+  )!
+  with_string_lemmas(library: made)
+}
+
+/// The rewrites `simplify` knows of strings, once the library has them (`string_ready`).
+fn string_rewrites() -> []NamedTerm {
+  [
+    Name("String.of_bytes"),
+    Name("String.length_append"),
+    Name("String.append_empty_left"),
+    Name("String.append_empty_right"),
+    Name("String.contains_empty"),
+  ]
+}
+
+/// The proven laws of `string_rewrites`: a string is made of its bytes (`String.of_bytes`); the length of two strings appended is the sum of their lengths; appending the empty string on either side changes nothing (through `List.append_nothing`, appending the empty list); every string contains the empty one.
+fn with_string_lemmas(library: Library) -> Library ! ProofError {
+  integer := Name("Integer")
+  string := Name("String")
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  nothing := call(function: "empty", arguments: [item])
+  empty_string := call(
+    function:  "String.of",
+    arguments: [call(function: "empty", arguments: [integer])],
+  )
+  appended := (first: NamedTerm, second: NamedTerm) -> call(
+    function:  "String.append",
+    arguments: [first, second],
+  )
+  length := (text: NamedTerm) -> call(function: "String.length", arguments: [text])
+  simplified := (laws: []NamedTerm) -> kernel_steps.Simplify { laws, once_only: false }
+  on_text := (proof: []Step) -> [
+    kernel_steps.Match { subject: "text", arms: [ProofArm { names: ["bytes"], proof }] },
+  ]
+  mut made := proven(
+    library,
+    name:      "List.append_nothing",
+    statement: for_all(
+      binders: [("item", Name("Type")), ("xs", items)],
+      body:    equals(
+        carrier: items,
+        left:    call(function: "List.append", arguments: [item, Name("xs"), nothing]),
+        right:   Name("xs"),
+      ),
+    ),
+    steps:     [
+      kernel_steps.Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [simplified(laws: [])] },
+          ProofArm { names: ["head", "tail", "again"], proof: [simplified(laws: [Name("again")])] },
+        ],
+      },
+    ],
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.of_bytes",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    equals(
+        carrier: string,
+        left:    call(
+          function:  "String.of",
+          arguments: [call(function: "String.bytes", arguments: [Name("text")])],
+        ),
+        right:   Name("text"),
+      ),
+    ),
+    steps:     on_text(proof: [simplified(laws: [])]),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.length_append",
+    statement: for_all(
+      binders: [("first", string), ("second", string)],
+      body:    equals(
+        carrier: integer,
+        left:    length(text: appended(first: Name("first"), second: Name("second"))),
+        right:   plus(left: length(text: Name("first")), right: length(text: Name("second"))),
+      ),
+    ),
+    steps:     [
+      kernel_steps.Unfold { functions: ["String.length", "String.bytes"] },
+      simplified(laws: [Name("List.count_append")]),
+    ],
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.append_empty_left",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    equals(
+        carrier: string,
+        left:    appended(first: empty_string, second: Name("text")),
+        right:   Name("text"),
+      ),
+    ),
+    steps:     on_text(proof: [simplified(laws: [])]),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.append_empty_right",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    equals(
+        carrier: string,
+        left:    appended(first: Name("text"), second: empty_string),
+        right:   Name("text"),
+      ),
+    ),
+    steps:     on_text(proof: [simplified(laws: [Name("List.append_nothing")])]),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.contains_empty",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    equals(
+        carrier: Name("Bool"),
+        left:    call(function: "String.contains", arguments: [Name("text"), empty_string]),
+        right:   Name("true"),
+      ),
+    ),
+    steps:     on_text(
+      proof: [
+        kernel_steps.Match {
+          subject: "bytes",
+          arms: [
+            ProofArm { names: [], proof: [simplified(laws: [])] },
+            ProofArm { names: ["head", "tail", "again"], proof: [simplified(laws: [])] },
+          ],
+        },
+      ],
+    ),
+  )!.0
+  made
+}
+
 /// `String.same` defined: the strings' bytes compared one by one with `Integer.same_value`, through `List.same_integers`.
 fn with_string_same(library: Library, name: String, statement: NamedTerm) -> Library ! ProofError {
   integers := call(function: "List", arguments: [Name("Integer")])
@@ -2245,6 +2721,9 @@ fn known_rewrites(_t: Translator) -> []NamedTerm {
     Name("List.at_or_append_keeps"),
     Name("List.at_or_append_at_count"),
   ]
+  if _t.library.table.get("String.contains_empty") is Some(_) {
+    found += string_rewrites()
+  }
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))
   }
@@ -2388,9 +2867,14 @@ fn is_integer(mut t: Translator, frame: Frame, type_: Expression?) -> Bool {
 }
 
 fn is_list(t: Translator, type_: Expression?) -> Bool {
+  is_named(t, type_, name: "core:collections.List")
+}
+
+/// Whether a type's head is the definition `name`.
+fn is_named(t: Translator, type_: Expression?, name: String) -> Bool {
   match type_ {
     Some(given) => match head_key(given) {
-      Some(head) => qualified(t, key: head) == "core:collections.List",
+      Some(head) => qualified(t, key: head) == name,
       None => false,
     },
     None => false,
@@ -2434,9 +2918,29 @@ fn value(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofErr
   end := f.next + size(ExpressionNode(e)).to_int()
   was := f.may_return
   f.may_return = was && is_tail_form(e)
+  was_ahead := f.may_go_ahead
+  f.may_go_ahead = was_ahead && runs_parts_once(e)
   result := value_inside(mut t, mut f, e)
   f.may_return = was
+  f.may_go_ahead = was_ahead
   f.next = end
+  result
+}
+
+/// Whether an expression runs its parts at most once, before its own value, so a call among them may be read ahead of its statement. Of an `if`, a `match`, `and` and `or` only the first part counts: `value_inside` turns `may_go_ahead` off for the others.
+fn runs_parts_once(_expression: Expression) -> Bool {
+  match _expression.form {
+    Block { .. } | Lambda { .. } | Return { .. } => false,
+    _ => true,
+  }
+}
+
+/// Reads `e` with `may_go_ahead` off: a part that runs only on some paths.
+fn conditional_value(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofError {
+  was := f.may_go_ahead
+  f.may_go_ahead = false
+  result := value(mut t, mut f, e)
+  f.may_go_ahead = was
   result
 }
 
@@ -2898,6 +3402,12 @@ fn operation(
     same := same_at(mut t, frame: f, type_: first or arguments[0].value)!
     return Applied { function: same, arguments: operands }
   }
+  if is_named(t, type_: first, name: "core:text.String")
+    && operator == "add"
+    && operands.len() == 2 {
+    _ := string_ready(mut t)!
+    return call(function: "String.append", arguments: operands)
+  }
   if is_list(t, type_: first) && operator == "add" && operands.len() == 2 {
     items := type_arguments(mut t, frame: f, type_)!
     return call(function: "List.append", arguments: items + operands)
@@ -3172,6 +3682,12 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           operands := values(mut t, mut f, arguments)!
           return call(function: "String.starts_with", arguments: operands)
         }
+        modelled := string_model(name: qualified(t, key: definition), count: arguments.len())
+        if modelled != "" {
+          _ := string_ready(mut t)!
+          operands := values(mut t, mut f, arguments)!
+          return call(function: modelled, arguments: operands)
+        }
         if qualified(t, key: definition) == "core:collections.dict" && arguments.len() == 1 {
           return dict_of_pairs(mut t, mut f, type_: e.type_, pairs: arguments[0].value)
         }
@@ -3286,10 +3802,28 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         }
         use_ := memory_use(mut t, key: definition)
         if mutable_positions(t, key: definition).len() > 0 || use_ == 2 {
-          if !f.may_return {
-            return unsupported("a call that changes an argument inside an expression")
+          if f.may_return {
+            return changing_call(mut t, mut f, definition, arguments, type_: e.type_)!.0
           }
-          return changing_call(mut t, mut f, definition, arguments, type_: e.type_)!.0
+          if !f.may_go_ahead {
+            return unsupported("a call that changes an argument where it may not run")
+          }
+          if is_memory_write(t, key: definition) {
+            return unsupported("a write to memory whose result is read")
+          }
+          (made, after, changed) := changing_call(
+            mut t,
+            mut f,
+            definition,
+            arguments,
+            type_: e.type_,
+          )!
+          name := f"ahead.{f.ahead.len()}"
+          domain := type_term(mut t, frame: f, type_: e.type_ or e)!
+          mut f.ahead.push(Entry { name, domain, term: made, parts: None })
+          f.ahead += rebound(mut t, changed, term: after)!
+          f.ahead_changed += [one.name for one in changed]
+          return Name(name)
         }
         name := function_added(mut t, key: definition)!
         items := call_items(mut t, f, definition, arguments, type_: e.type_)!
@@ -3523,8 +4057,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
     },
     If { condition, then, otherwise } => {
       tested := value(mut t, mut f, e: condition)!
-      first := value(mut t, mut f, e: then)!
-      second := value(mut t, mut f, e: otherwise)!
+      first := conditional_value(mut t, mut f, e: then)!
+      second := conditional_value(mut t, mut f, e: otherwise)!
       result := type_term(mut t, frame: f, type_: e.type_ or e)!
       MatchOn {
         others: [],
@@ -3540,6 +4074,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         return unsupported("a named match")
       }
       matched := value(mut t, mut f, e: subject)!
+      f.may_go_ahead = false
       domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
       result := type_term(mut t, frame: f, type_: e.type_ or e)!
       saved := f
@@ -3593,12 +4128,12 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
     },
     And { left, right } => {
       first := value(mut t, mut f, e: left)!
-      second := value(mut t, mut f, e: right)!
+      second := conditional_value(mut t, mut f, e: right)!
       call(function: "Bool.and", arguments: [first, second])
     },
     Or { left, right } => {
       first := value(mut t, mut f, e: left)!
-      second := value(mut t, mut f, e: right)!
+      second := conditional_value(mut t, mut f, e: right)!
       call(function: "Bool.or", arguments: [first, second])
     },
     ListLiteral { elements } => {
@@ -4110,8 +4645,9 @@ fn changed_by(
     Block { statements, result } => {
       for statement in statements {
         match statement {
-          Assign { place, .. } => {
+          Assign { place, value: given } => {
             note_changed(mut t, f, place, before, mut found)!
+            changed_by(mut t, f, e: given, before, mut found)!
           },
           Evaluate { value: inner } => {
             changed_by(mut t, f, e: inner, before, mut found)!
@@ -4153,12 +4689,34 @@ fn changed_by(
             }
           }
         }
+        for argument in arguments {
+          changed_by(mut t, f, e: argument.value, before, mut found)!
+        }
         ()
       },
-      _ => (),
+      _ => parts_changed_by(mut t, f, e, before, mut found),
     },
-    _ => (),
+    _ => parts_changed_by(mut t, f, e, before, mut found),
   }
+}
+
+/// `changed_by` of each expression directly inside `e`.
+fn parts_changed_by(
+  mut t: Translator,
+  f: Frame,
+  e: Expression,
+  before: Int,
+  mut found: []Changed,
+) -> () ! ProofError {
+  for child in children(ExpressionNode(e)) {
+    match child {
+      ExpressionNode(part) => {
+        changed_by(mut t, f, e: part, before, mut found)!
+      },
+      _ => {},
+    }
+  }
+  ()
 }
 
 /// The values of some changed variables together: the one, or a tuple of them; with its type.
@@ -5420,9 +5978,9 @@ fn entries_of(
                   arguments: [Applied { function: Name(pair.name), arguments }],
                 )
               } else {
-                value(mut t, mut f, e: given)!
+                value_ahead(mut t, mut f, e: given, mut entries)!
               },
-              _ => value(mut t, mut f, e: given)!,
+              _ => value_ahead(mut t, mut f, e: given, mut entries)!,
             }
             mut entries.push(Entry { name, domain, term: one, parts: None })
           },
@@ -5441,7 +5999,7 @@ fn entries_of(
               read
             }
             domain := type_term(mut t, frame: f, type_: pattern.type_ or { given.type_ or given })!
-            one := value(mut t, mut f, e: given)!
+            one := value_ahead(mut t, mut f, e: given, mut entries)!
             mut entries.push(
               Entry { name: "_", domain, term: one, parts: (info, items, shape.names) },
             )
@@ -5451,7 +6009,7 @@ fn entries_of(
           Local { binder } => {
             domain := type_term(mut t, frame: f, type_: place.type_ or place)!
             f.next += 1
-            one := value(mut t, mut f, e: given)!
+            one := value_ahead(mut t, mut f, e: given, mut entries)!
             mut entries.push(
               Entry {
                 name: bound_name(frame: f, binder: binder.to_int()),
@@ -5491,6 +6049,31 @@ fn entries_of(
     }
   }
   entries
+}
+
+/// A statement's value, `e`, with the calls in it that change an argument read ahead: their entries go onto `entries`, before the statement's own. Refused when the value reads a variable such a call changes, since the order of the two would be lost.
+fn value_ahead(
+  mut t: Translator,
+  mut f: Frame,
+  e: Expression,
+  mut entries: []Entry,
+) -> NamedTerm ! ProofError {
+  outer := (f.may_go_ahead, f.ahead, f.ahead_changed)
+  f.may_go_ahead = true
+  f.ahead = []
+  f.ahead_changed = []
+  attempt := value(mut t, mut f, e)
+  ahead := f.ahead
+  changed := f.ahead_changed
+  f.may_go_ahead = outer.0
+  f.ahead = outer.1
+  f.ahead_changed = outer.2
+  one := attempt!
+  if changed.any(name -> mentions(one, name)) {
+    return unsupported("a statement that reads a variable a call in it changes")
+  }
+  entries += ahead
+  one
 }
 
 /// A loop read as a map: `mut made: List[U] = []`, then `for item in items { mut made.push(e) }`, makes `made` the list of `e` for each item, built by the recursor of `items`' type. `None` when the three are another shape.
@@ -7994,7 +8577,91 @@ fn truncated_ready(mut t: Translator, remainder: Bool) -> String ! ProofError {
       ),
     ),
   )!
+  if remainder {
+    truncated_remainder_bounds(mut t)!
+  }
   name
+}
+
+/// The library with `Integer.truncated_remainder_nonnegative` and `Integer.truncated_remainder_below`: for `0 <= a` and `1 <= b`, `0 <= a % b` and `a % b + 1 <= b` for a machine integer's `%`, which `simplify` keeps folded. Each is Euclid's bound carried to the choice the definition makes on `0 <= a`, by `Integer.at_most_value_holds`.
+fn truncated_remainder_bounds(mut t: Translator) -> () ! ProofError {
+  a := Name("a")
+  b := Name("b")
+  integer := Name("Integer")
+  boolean := Name("Bool")
+  binders: [](String, NamedTerm) = [
+    ("a", integer),
+    ("b", integer),
+    ("a.bound", at_most(left: Number(0), right: a)),
+    ("b.bound", at_most(left: Number(1), right: b)),
+  ]
+  decided := call(function: "Integer.at_most_value", arguments: [Number(0), a])
+  chosen := (subject: NamedTerm) -> bool_choice(
+    subject,
+    result: integer,
+    yes:    call(function: "Integer.remainder", arguments: [a, b]),
+    no:     call(
+      function:  "Integer.multiply",
+      arguments: [
+        Number(-1),
+        call(
+          function:  "Integer.remainder",
+          arguments: [call(function: "Integer.multiply", arguments: [Number(-1), a]), b],
+        ),
+      ],
+    ),
+  )
+  holds_ := call(
+    function:  "equal_symmetric",
+    arguments: [
+      boolean,
+      decided,
+      Name("true"),
+      call(function: "Integer.at_most_value_holds", arguments: [Number(0), a, Name("a.bound")]),
+    ],
+  )
+  for (name, euclid, bound) in [
+    (
+      "Integer.truncated_remainder_nonnegative",
+      "Integer.remainder_nonnegative",
+      (value: NamedTerm) -> at_most(left: Number(0), right: value),
+    ),
+    (
+      "Integer.truncated_remainder_below",
+      "Integer.remainder_below",
+      (value: NamedTerm) -> at_most(left: plus(left: value, right: Number(1)), right: b),
+    ),
+  ] {
+    t.library = with_definition(
+      library: t.library,
+      name,
+      statement: for_all(
+        binders,
+        body: bound(value: call(function: "Integer.truncated_remainder", arguments: [a, b])),
+      ),
+      value:     function_of(
+        binders,
+        body: call(
+          function:  "Equal.recursor",
+          arguments: [
+            boolean,
+            Name("true"),
+            function_of(
+              binders: [
+                ("c", boolean),
+                ("_", equals(carrier: boolean, left: Name("true"), right: Name("c"))),
+              ],
+              body:    bound(value: chosen(subject: Name("c"))),
+            ),
+            call(function: euclid, arguments: [a, b, Name("a.bound"), Name("b.bound")]),
+            decided,
+            holds_,
+          ],
+        ),
+      ),
+    )!
+  }
+  ()
 }
 
 /// The kernel's function for a primitive of core's `Int` that has one, by the name core declares it with.

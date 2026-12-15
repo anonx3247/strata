@@ -1,0 +1,36 @@
+//! A call of a law, written as a statement in a function, is a proof step: the program builds and runs it as nothing.
+
+use std.io.Console
+
+/// The sum of the integers from 1 to `n`, none when `n` is not positive.
+fn sum_to(n: Int) -> Int
+  decreases n {
+  if n <= 0 {
+    0
+  } else {
+    n + sum_to(n: n - 1)
+  }
+}
+
+/// The sum reaches its last term.
+law sum_to_at_least(n: Int)
+  requires n >= 0
+  holds sum_to(n) >= n
+  by {
+    if n <= 0 {
+      simplify
+    } else {
+      sum_to_at_least(n: n - 1)
+      simplify
+    }
+  }
+
+/// The sum, at least `n` by the law `sum_to_at_least`.
+fn sum_at_least(n: Int where it >= 0) -> Int where it >= n {
+  sum_to_at_least(n)
+  sum_to(n)
+}
+
+fn main(cap console: Console) {
+  console.print(f"sum: {sum_at_least(n: 4)}")
+}
