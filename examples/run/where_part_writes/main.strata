@@ -1,0 +1,22 @@
+//! A write to part of a record that breaks its `where` stops the program where it is made.
+
+use std.io.Console
+
+/// Whether no item is 7.
+fn heavy(items: []usize) -> Bool {
+  !items.contains(7)
+}
+
+type Bag = { items: []usize } where heavy(items: it.items)
+
+fn grow(mut bag: Bag, item: usize) {
+  mut bag.items.push(item)
+}
+
+fn main(cap console: Console) {
+  mut bag := Bag { items: [1, 2] }
+  grow(mut bag, item: 3)
+  console.print(f"{bag.items.len()}")
+  grow(mut bag, item: 7)
+  console.print(f"{bag.items.len()}")
+}

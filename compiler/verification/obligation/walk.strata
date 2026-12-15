@@ -282,7 +282,7 @@ type FrameOrigin =
   | BodyFrame { callee: String }
   | TypeFrame { refined: String }
 
-/// One definition being run on terms: the term of each binder's node, the terms before the call (for `old`), `it`, the condition of reaching this point, the facts so far, the values returned so far with the condition of each, and how deep in callees' bodies the frame is.
+/// One definition being run on terms: the term of each binder's node, the terms before the call (for `old`), `it`, the condition of reaching this point, the facts so far, the values returned so far with the condition of each and the binders' terms there, and how deep in callees' bodies the frame is.
 type Frame = {
   module:   ModulePath,
   name:     String,
@@ -292,7 +292,7 @@ type Frame = {
   subject:  Int,
   guard:    Int,
   facts:    []Fact,
-  returned: [](Int, Int),
+  returned: [](Int, Int, Dict[Int, Int]),
   emit:     Bool,
   origin:   FrameOrigin,
   stamp:    String,
@@ -1107,6 +1107,22 @@ fn same_bits(mut walk: Walk, frame: Frame, value: Int, to_signed: Bool, node: us
     arguments: [value, whole],
   ) except value
   chosen(mut walk, frame, condition: kept, then: value, otherwise: moved, node)
+}
+
+/// A binder's term when a callee's body is left: at the first `return` whose condition holds, else at the body's end; None when some exit lacks it or gives another sort.
+fn after_returns(mut walk: Walk, frame, inside: Frame, binder: Int, node: usize?) -> Int? {
+  mut value := inside.env.get(binder)?
+  mut index := inside.returned.len().to_int() - 1
+  while index >= 0 {
+    (condition, _, env) := inside.returned[index]
+    there := env.get(binder)?
+    if sort_at(walk, term: there) != sort_at(walk, term: value) {
+      return None
+    }
+    value = chosen(mut walk, frame, condition, then: there, otherwise: value, node)
+    index -= 1
+  }
+  value
 }
 
 /// The value that is `then` where `condition` holds and `otherwise` elsewhere.
@@ -2389,6 +2405,40 @@ fn joined(
   result
 }
 
+/// The value a place is part of, one step up: the record of a field, the tuple of an element, the collection of an element read by a call.
+fn enclosing_value(place: Expression) -> Expression? {
+  match place.form {
+    FieldAccess { record, .. } => record,
+    TupleElement { tuple, .. } => tuple,
+    Call { arguments, .. } => match arguments.first() {
+      Some(first) => first.value,
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// After a write to `place`, obliges the `where` of each value the place is a part of whose type is a record its definition refines (`refines_own_record`): a change to a part leaves the whole in its type only when the `where` holds again (SPEC.md 8.3). A whole the walk does not follow is any value of its sort, so its `where` is left to the run-time check.
+fn oblige_wheres_kept(mut walk: Walk, mut frame: Frame, place: Expression, node: usize?) {
+  mut part := place
+  while enclosing_value(place: part) is Some(whole) {
+    match whole.type_ {
+      Some(declared) => if refines_own_record(walk, type_: unrefined(declared)) {
+        term := match current_of(mut walk, frame, place: whole) {
+          Some(found) => found,
+          None => {
+            sort := sort_of(logic: mut walk.logic, type_: declared)
+            fresh(mut walk, frame, node, role: "a value changed in part", sort)
+          },
+        }
+        oblige_type(mut walk, frame, reader: frame, type_: declared, start: None, value: term, node)
+      },
+      None => (),
+    }
+    part = whole
+  }
+}
+
 /// The local a place starts at: `xs` for `xs[i].f`.
 fn root_local(_place: Expression) -> Int? {
   match _place.form {
@@ -2403,8 +2453,8 @@ fn root_local(_place: Expression) -> Int? {
   }
 }
 
-/// The mode of a callee's parameter.
-fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
+/// The mode of a callee's parameter; `when_unknown` when the callee's signature is not found.
+fn takes_mutably(walk: Walk, target: Target, parameter: Id, when_unknown: Bool = true) -> Bool {
   match target {
     Static { definition, .. } => match walk.places.get(
       key_text(definition, table: walk.logic.index.table),
@@ -2413,20 +2463,20 @@ fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
         Some(signature) => signature.parameters.any(
           parameter_ -> parameter_.id == Some(parameter) && parameter_.mode == Mutable,
         ),
-        None => true,
+        None => when_unknown,
       },
-      None => true,
+      None => when_unknown,
     },
     Value { function } => match function.type_ {
       Some(declared) => match unrefined(declared).form {
         tree.FunctionType { parameters, .. } => parameters.any(
           parameter_ -> parameter_.mode == Mutable,
         ),
-        _ => true,
+        _ => when_unknown,
       },
-      None => true,
+      None => when_unknown,
     },
-    _ => true,
+    _ => when_unknown,
   }
 }
 
@@ -3298,6 +3348,7 @@ fn eval_call(
             node,
             role: "after 0",
           ) {
+            oblige_wheres_kept(mut walk, mut frame, place: first.value, node)
             return walk.yes
           },
           Err(_) => (),
@@ -3632,7 +3683,7 @@ fn eval_call(
       mut value := last
       mut index := inside.returned.len().to_int() - 1
       while index >= 0 {
-        (condition, returned) := inside.returned[index]
+        (condition, returned, _) := inside.returned[index]
         value = chosen(mut walk, frame, condition, then: returned, otherwise: value, node)
         index -= 1
       }
@@ -3665,25 +3716,26 @@ fn eval_call(
       for fact in inside.facts {
         mut frame.facts.push(fact)
       }
-      if inside.returned.len() == 0 {
-        mut at: usize = 0
-        for parameter in signature.parameters {
-          if parameter.mode == Mutable && at < layout.parameters.len() {
-            match (inside.env.get(layout.parameters[at]), parameter.id) {
-              (Some(after), Some(id)) => {
-                mut given: usize = 0
-                for argument in arguments {
-                  if argument.parameter == id {
-                    mut changed_inside.insert(key: given, value: after)
-                  }
-                  given += 1
+      mut at: usize = 0
+      for parameter in signature.parameters {
+        if parameter.mode == Mutable && at < layout.parameters.len() {
+          match (
+            after_returns(mut walk, frame, inside, binder: layout.parameters[at], node),
+            parameter.id,
+          ) {
+            (Some(after), Some(id)) => {
+              mut given: usize = 0
+              for argument in arguments {
+                if argument.parameter == id {
+                  mut changed_inside.insert(key: given, value: after)
                 }
-              },
-              _ => (),
-            }
+                given += 1
+              }
+            },
+            _ => (),
           }
-          at += 1
         }
+        at += 1
       }
     },
     None => (),
@@ -3917,6 +3969,9 @@ fn havoc_arguments(
           },
           None => (),
         }
+      }
+      if takes_mutably(walk, target, parameter: argument.parameter, when_unknown: false) {
+        oblige_wheres_kept(mut walk, mut frame, place: argument.value, node)
       }
     }
     place += 1
@@ -5448,7 +5503,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       returned := eval(mut walk, mut frame, expression: value, start)
       state_ensures(mut walk, mut frame, value: returned, node)
       reached := frame.guard
-      mut frame.returned.push((reached, returned))
+      mut frame.returned.push((reached, returned, frame.env))
       frame.guard = walk.no
       unread(mut walk, frame, expression, node, role: "never")
     },
@@ -5990,6 +6045,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
           None => (),
         },
       }
+      oblige_wheres_kept(mut walk, mut frame, place, node)
     },
     Assert { condition, proof } => {
       goal := eval(mut walk, mut frame, expression: condition, start)

@@ -257,3 +257,11 @@ law pushed_last_adds()
 law opened_log_adds()
   holds opened_log(log: Log { open: 0, entries: [1] }).entries == [1, 4]
   by compute
+
+/// Read by z3: `raise_to` returns early, and `held` takes the value it has at that `return`.
+law raised_held_at_least_zero(_start: Int)
+  holds {
+    mut held := _start
+    _ := raise_to(mut held, low: 0)
+    held >= 0 && (held == _start || _start < 0)
+  }
