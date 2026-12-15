@@ -103,16 +103,26 @@ pub type Reply =
   | Answered { pub changed: Dict[Int, ModelBlock], pub values: []Int, pub said: []String }
   | Halted { pub message: String }
 
-/// One call of a foreign function, by its name and its argument words, and the world's reply to it.
+/// One call of a foreign function, by its name and its argument words as the world sees them (`seen_arguments`), and the world's reply to it.
 pub type Answer = { pub name: String, pub arguments: []Int, pub reply: Reply }
 
 /// The foreign functions of a run, as data: the reply to each call the world answers. They are the runtime's C routines, the world outside them, and what the model leaves to the machine: float arithmetic (`float.<operator>`, `float.rounded.<format>`, `llvm.<function>.f64`, `float.from32`, `float.to32`) and vector operations (`vector.<operator>`). A call the world has no answer for ends the run as `Unfinished`: the run is not judged past it.
 pub type World = { pub answers: []Answer }
 
-/// The world's reply to the call of `name` on `arguments`: its first answer for them.
-pub fn reply_to(world: World, name: String, arguments: []Int) -> Reply? {
+/// A call's arguments as the world sees them: a word that is the address of a block, or of a byte inside one, is seen as 0. So no reply depends on where a block is, and a run that copies a block and a run that does not are answered alike.
+pub fn seen_arguments(memory: Memory, arguments: []Int) -> []Int {
+  [if memory.blocks.contains(block_of(address: argument)) {
+    0
+  } else {
+    argument
+  } for argument in arguments]
+}
+
+/// The world's reply to the call of `name` on `arguments` from `memory`: its first answer for them as it sees them.
+pub fn reply_to(world: World, memory: Memory, name: String, arguments: []Int) -> Reply? {
+  seen := seen_arguments(memory, arguments)
   for answer in world.answers {
-    if answer.name == name && answer.arguments == arguments {
+    if answer.name == name && answer.arguments == seen {
       return answer.reply
     }
   }
@@ -450,7 +460,7 @@ pub fn called(
         return Ended { outcome: Stuck { why: f"no routine or foreign function {name}" } }
       }
       flat := [word for argument in arguments for word in argument]
-      match reply_to(world, name, arguments: flat) {
+      match reply_to(world, memory: machine.memory, name, arguments: flat) {
         None => Ended { outcome: Unfinished },
         Some(Halted { message }) => Ended { outcome: Stopped { message, said: machine.said } },
         Some(Answered { changed, values, said }) => {
@@ -658,7 +668,7 @@ pub fn asked(
   arguments: []Int,
   defines: ValueIndex,
 ) -> Step {
-  match reply_to(world, name, arguments) {
+  match reply_to(world, memory: machine.memory, name, arguments) {
     None => Ended { outcome: Unfinished },
     Some(Halted { message }) => Ended { outcome: Stopped { message, said: machine.said } },
     Some(Answered { changed, values, said }) => {
@@ -836,7 +846,12 @@ pub fn run_instruction(
       (at, byte) := place_of(address: base, offset, width: memory_width, held: Word)
       block := live_block(memory: machine.memory, counts, address: at) or { return bad_memory }
       stored := match memory_width {
-        Float32 => match reply_to(world, name: "float.to32", arguments: words) {
+        Float32 => match reply_to(
+          world,
+          memory:    machine.memory,
+          name:      "float.to32",
+          arguments: words,
+        ) {
           None => return Ended { outcome: Unfinished },
           Some(Answered { values, .. }) => values.first() or 0,
           Some(Halted { message }) => return Ended {
