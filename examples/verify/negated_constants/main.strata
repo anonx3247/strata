@@ -1,0 +1,16 @@
+/// The least value kept: a constant written as a negated literal.
+let LOWEST: Int = -100
+
+/// A value moved up to `LOWEST`.
+pub fn raised(value: Int) -> Int where it >= LOWEST {
+  if value < LOWEST {
+    LOWEST
+  } else {
+    value
+  }
+}
+
+/// A value one under `LOWEST`, which its `ensures` wrongly claims is at least `LOWEST`.
+pub fn lowered() -> Int where it >= LOWEST {
+  LOWEST - 1
+}
