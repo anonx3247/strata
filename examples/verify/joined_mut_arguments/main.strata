@@ -1,0 +1,18 @@
+//! A `mut` argument changed in one branch of an `if` keeps what the callee's `ensures` says past the join: the length of an array written in one branch.
+
+/// Writes the first element when asked, then counts up to `n`: the loop's invariant holds on entry.
+fn written_in_one_branch(mut values: [..]u16, n: usize, write: Bool) -> u16
+  requires values.len() == n + 2 {
+  if write {
+    values[0] = 1
+    ()
+  }
+  mut i: usize = 0
+  while i < n
+    invariant values.len() == n + 2 {
+    i += 1
+  }
+  values[0]
+}
+
+fn main() {}

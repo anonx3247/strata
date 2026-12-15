@@ -27,7 +27,7 @@ fn distance(
   mut d: usize = 2
   mut diagonal: u16 = 2
   while d <= m + n
-    invariant before.len() == m + 17 && last.len() == m + 17 && current.len() == m + 17 {
+    invariant before.len() == m + 17 && last.len() == m + 17 && current.len() == m + 17 && 2 <= d {
     low := if d > n {
       d - n
     } else {
@@ -44,7 +44,11 @@ fn distance(
     }
     mut i := low
     while i <= high
-      invariant before.len() == m + 17 && last.len() == m + 17 && current.len() == m + 17 {
+      invariant before.len() == m + 17
+        && last.len() == m + 17
+        && current.len() == m + 17
+        && 1 <= i
+        && d <= n + i {
       count: usize = 8
       here := chunk(start: i, count)
       back := chunk(start: i - 1, count)
