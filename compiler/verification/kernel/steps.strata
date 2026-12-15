@@ -52,6 +52,7 @@ use verification.kernel.names.{
   Library,
   ProofError,
   Goal,
+  ReadHypotheses,
   resolve,
   show,
   failed,
@@ -65,7 +66,10 @@ use verification.kernel.rewrite.{
   rewritten,
   rewrite_with,
   hypothesis_instance,
+  hypothesis_statements,
+  read_count,
   normalize,
+  normalize_noting,
   normalize_for,
   wanted_heads,
   equality_sides,
@@ -140,6 +144,7 @@ fn extended(goal: Goal, name: String, statement: Term) -> Goal {
     context: goal.context + [statement],
     names: goal.names + [name],
     statement: lift(term: goal.statement, amount: 1, cutoff: 0),
+    read: goal.read,
   }
 }
 
@@ -186,6 +191,7 @@ fn settled_premise(library: Library, goal: Goal, premise: Term, laws: []NamedTer
     context: goal.context + domains,
     names: goal.names + [f"premise.{goal.names.len() + place}" for place in 0..domains.len()],
     statement: body,
+    read: goal.read,
   }
   simplifying := Simplify { laws, once_only: false }
   for attempt in [[simplifying], [simplifying, Decide(Arithmetic)]] {
@@ -374,7 +380,7 @@ pub fn with_conjunct_parts(library: Library, name: String) -> (Library, []String
   }
   leaves := conjuncts(
     library,
-    goal:      Goal { context: domains, names: ["_" for _ in domains], statement: body },
+    goal:      Goal { context: domains, names: ["_" for _ in domains], statement: body, read: None },
     statement: body,
     proof:     whole,
     depth:     8,
@@ -412,27 +418,74 @@ fn conjunction_sides(library: Library, goal: Goal) -> ([]Term)? ! ProofError {
   Ok(None)
 }
 
-/// The goal closed by one of its hypotheses, or a part of one that is a conjunction, at some arguments; or by one that evaluates to `true == false` or `false == true`.
-fn by_hypothesis(library: Library, goal: Goal) -> Term? {
+/// The parts of the conjunctions of `goal`'s hypotheses, whose normal statements are `statements`, in normal form with their proofs; those `goal.read` has are lifted, not read again.
+fn hypothesis_parts(library: Library, goal: Goal, statements: []Term?) -> [](Term, Term) {
   size := goal.context.len()
-  mut known: [](Term, Term) = []
-  for position in 0..size {
-    for leaf in conjuncts(
-      library,
-      goal,
-      statement: lift(term: goal.context[position], amount: size - position, cutoff: 0),
-      proof:     Variable(size - 1 - position),
-      depth:     8,
-    ) {
-      match normalize(environment: library.environment, term: leaf.0, fuel: 1000) {
-        Ok(normal) => {
-          mut known.push((normal, leaf.1))
+  start := read_count(goal)
+  mut parts: [](Term, Term) = []
+  match goal.read {
+    Some(read) => {
+      for part in read.parts {
+        mut parts.push(
+          (
+            lift(term: part.0, amount: size - start, cutoff: 0),
+            lift(term: part.1, amount: size - start, cutoff: 0),
+          ),
+        )
+      }
+    },
+    None => {},
+  }
+  for position in start..size {
+    hypothesis := lift(term: goal.context[position], amount: size - position, cutoff: 0)
+    proof := Variable(size - 1 - position)
+    leaves := conjuncts(library, goal, statement: hypothesis, proof, depth: 8)
+    if leaves.len() == 1 && leaves[0].0 == hypothesis {
+      match statements[position] {
+        Some(normal) => {
+          mut parts.push((normal, proof))
         },
-        Err(_) => {},
+        None => {},
+      }
+    } else {
+      for leaf in leaves {
+        match normalize(environment: library.environment, term: leaf.0, fuel: 1000) {
+          Ok(normal) => {
+            mut parts.push((normal, leaf.1))
+          },
+          Err(_) => {},
+        }
       }
     }
   }
+  parts
+}
+
+/// `goal` with its hypotheses read in normal form, for the goals that share them.
+fn read_hypotheses(library: Library, goal: Goal) -> Goal {
+  statements := hypothesis_statements(library, goal)
+  parts := hypothesis_parts(library, goal, statements)
+  Goal { ...goal, read: ReadHypotheses { context: goal.context, statements, parts } }
+}
+
+/// The goal closed by one of its hypotheses, or a part of one that is a conjunction, at some arguments; or by one that evaluates to `true == false` or `false == true`.
+fn by_hypothesis(library: Library, goal: Goal) -> Term? {
+  size := goal.context.len()
+  statements := hypothesis_statements(library, goal)
+  known := hypothesis_parts(library, goal, statements)
+  truth := library.table.get("true")
+  falsity := library.table.get("false")
   for leaf in known {
+    match equality_sides(leaf.0) {
+      Some((_, left, right)) => if left == right
+        || Some(left) != truth && Some(left) != falsity
+        || Some(right) != truth && Some(right) != falsity {
+        continue
+      },
+      None => {
+        continue
+      },
+    }
     premised := Pi { domain: leaf.0, body: lift(term: goal.statement, amount: 1, cutoff: 0) }
     match by_distinct_booleans(library, goal, statement: premised) {
       Ok(Some(proof)) => {
@@ -451,12 +504,20 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
     },
     Err(_) => {},
   }
+  wanted_normal := normalize_noting(
+    environment: library.environment,
+    term:        goal.statement,
+    fuel:        1000,
+    noting:      goal.context,
+  ) except error { return None }
   for position in 0..size {
+    stated := statements[position] or continue
     match hypothesis_instance(
       library,
-      context:   goal.context,
-      proof:     Variable(size - 1 - position),
-      statement: goal.statement,
+      context: goal.context,
+      proof:   Variable(size - 1 - position),
+      stated,
+      goal: wanted_normal,
       known,
     ) {
       Some(proof) => {
@@ -515,8 +576,9 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         resolved := typed(library, goal, step: "simplify", named: given_law)!
         mut proofs.push(resolved.0)
       }
-      settle := (premise: Term) -> settled_premise(library, goal, premise, laws)
-      result := simplified(library, goal, laws: proofs, once_only, settle)!
+      read := read_hypotheses(library, goal)
+      settle := (premise: Term) -> settled_premise(library, goal: read, premise, laws)
+      result := simplified(library, goal: read, laws: proofs, once_only, settle)!
       mut statement := result.0
       mut rewrites := result.1
       mut rounds := 0
@@ -543,7 +605,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
                 mut rewrites.push(step.1)
                 again := simplified(
                   library,
-                  goal: Goal { ...goal, statement: step.0 },
+                  goal: Goal { ...read, statement: step.0 },
                   laws: proofs,
                   once_only,
                   settle,
@@ -681,6 +743,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
               context: goal.context + [domain],
               names: goal.names + [name],
               statement: body,
+              read: goal.read,
             },
             steps: rest,
           )!
@@ -1771,6 +1834,7 @@ fn introduced(library: Library, goal: Goal, binders: []String, steps: []Step) ->
       context: goal.context + domains,
       names: goal.names + binders.take(domains.len()),
       statement: body,
+      read: goal.read,
     },
     steps,
   )!
@@ -2042,6 +2106,7 @@ fn split(library: Library, goal: Goal, subject: String, arms: []ProofArm) -> Ter
                   context: outer + binders + later_binders,
                   names: outer_names + names + later_names,
                   statement,
+                  read: None,
                 }
                 arm_proof := run(library, goal: arm_goal, steps: arms[index].proof)!
                 built = lambdas(domains: binders + later_binders, body: arm_proof)
@@ -2379,6 +2444,7 @@ fn state_generalized_split(
           context: goal.context + [carrier],
           names: goal.names + [f"loop.start.{size}"],
           statement,
+          read: goal.read,
         },
         subject,
         arms,
@@ -2493,7 +2559,7 @@ pub fn proven(
   steps: []Step,
 ) -> (Library, Theorem) ! ProofError {
   statement_ := resolve(library, scope_: [], named: statement)!
-  whole := Goal { context: [], names: [], statement: statement_ }
+  whole := Goal { context: [], names: [], statement: statement_, read: None }
   proof := introduced(library, goal: whole, binders: binder_names(statement), steps) except error {
     return ProofError { ...error, step: f"{name}: {error.step}" }
   }
