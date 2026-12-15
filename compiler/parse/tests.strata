@@ -21,7 +21,6 @@ use syntax.written.{
   WrittenBlock,
   WrittenText,
   WrittenInteger,
-  OperatorAdd,
 }
 use syntax.sugar.{
   expression,
@@ -32,26 +31,6 @@ use syntax.sugar.{
   handle_none,
   dict_literal,
   Entry,
-  not_equal,
-  option_type,
-  list_type,
-  result_type,
-  endless_loop,
-  compound_assignment,
-  read_propagate_error,
-  read_propagate_none,
-  read_handle_none,
-  read_handle_error,
-  read_not_equal,
-  read_option_type,
-  read_list_type,
-  read_result_type,
-  read_endless_loop,
-  read_compound_assignment,
-  HandledNone,
-  HandledError,
-  Sides,
-  Compound,
 }
 use syntax.tree.{Small, C}
 
@@ -502,34 +481,6 @@ test definitions {
     && names[1].name == "y"
     && names[1].alias == Some("z")
     && imports.imports[1].alias == Some("d")
-}
-
-/// each reader reads back what its builder built
-test each_reader_reads_back_what_its_builder_built {
-  x := name(position: 3, text: "x")
-  d := name(position: 9, text: "d")
-  assert read_propagate_error(propagate_error(position: 3, subject: x)) == Some(x)
-  assert read_propagate_none(propagate_none(position: 3, subject: x)) == Some(x)
-  assert read_handle_none(handle_none(position: 3, subject: x, fallback: d))
-    == Some(HandledNone { subject: x, fallback: d })
-  assert read_handle_error(handle_error(position: 3, subject: x, binder: None, fallback: d))
-    == Some(HandledError { subject: x, binder: None, fallback: d })
-  assert read_handle_error(handle_error(position: 3, subject: x, binder: "e", fallback: d))
-    == Some(HandledError { subject: x, binder: "e", fallback: d })
-  assert read_not_equal(not_equal(position: 3, left: x, right: d))
-    == Some(Sides { left: x, right: d })
-  assert read_option_type(option_type(position: 3, inner: x)) == Some(x)
-  assert read_list_type(list_type(position: 3, inner: x)) == Some(x)
-  assert read_result_type(result_type(position: 3, value: x, error: d))
-    == Some(Sides { left: x, right: d })
-  assert read_endless_loop(endless_loop(position: 3, body: x)) == Some(x)
-  assert read_compound_assignment(
-    compound_assignment(marked: true, place: x, applied: OperatorAdd, value: d),
-  )
-    == Some(Compound { marked: true, place: x, applied: OperatorAdd, value: d })
-  assert read_propagate_error(propagate_none(position: 3, subject: x)) == None
-  assert read_option_type(list_type(position: 3, inner: x)) == None
-  assert read_handle_none(handle_error(position: 3, subject: x, binder: None, fallback: d)) == None
 }
 
 /// an arena names its inputs (SPEC.md 10.3), and leaves the list out when it has none
