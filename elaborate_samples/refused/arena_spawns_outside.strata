@@ -7,7 +7,7 @@ fn f() -> Int {
   scope {
     mut scratch := arena()
     result := scratch {
-      made: Task[Int] = spawn one()
+      made := spawn one()
       0
     }
     mut scratch.close()
