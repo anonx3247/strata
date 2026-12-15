@@ -38,7 +38,8 @@ use backend.lower.{lower_program, every_check}
 use backend.mir.passes.{pass_names, program_after}
 use backend.mir.text.program_text
 use backend.mir.no_block.{noalloc_routines, shown_name}
-use backend.mir.uniqueness.unique_tests
+use backend.mir.uniqueness.{unique_tests, changeable_calls}
+use backend.mir.last_use.dup_count
 use command.verify.verify_packages
 use verification.proven_checks.standing_verdicts_in
 use verification.obligation.walk.walk_with_hashes
@@ -178,7 +179,9 @@ fn build_through_llvm(
         match program {
           Some(finished) => {
             (tested, known) := unique_tests(program: finished)
-            console.print_error(f"uniqueness: {known} count tests left out, {tested} kept")
+            console.print_error(
+              f"uniqueness: {known} count tests left out, {tested} kept; {changeable_calls(program: finished)} list tests left; {dup_count(program: finished)} dups left",
+            )
           },
           None => {},
         }

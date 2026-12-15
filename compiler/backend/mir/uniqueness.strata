@@ -30,6 +30,11 @@ use backend.mir.{
   Branch,
   ReturnValue,
   Plain,
+  Word,
+  Bit,
+  Compare,
+  NotEqual,
+  BitWord,
   is_counted,
   values_read,
 }
@@ -75,6 +80,8 @@ pub type AddressUse =
   | WrittenAt { value: ValueIndex, result: ValueIndex? }
   /// Given to `callee` at `position`.
   | PassedTo { callee: String, position: usize }
+  /// Written to `slot`.
+  | StoredIn { slot: SlotIndex }
   /// Any other use.
   | Escapes
 
@@ -166,7 +173,7 @@ pub type RoutineFacts = {
   pub slot_writes:    Dict[SlotIndex, []ValueIndex],
   pub slot_reads:     Dict[SlotIndex, []ValueIndex],
   pub slot_addresses: Dict[SlotIndex, []ValueIndex],
-  pub counted_slots:  []SlotIndex,
+  pub all_slots:      []SlotIndex,
   pub calls:          []CallArgument,
   pub returns:        []ValueIndex,
   pub candidates:     []ValueIndex,
@@ -222,11 +229,9 @@ pub fn routine_facts(routine: Routine) -> RoutineFacts {
       _ => {},
     }
   }
-  mut counted_slots: []SlotIndex = []
+  mut all_slots: []SlotIndex = []
   for slot in 0..routine.slot_kinds.len() {
-    if is_counted(routine.slot_kinds[slot]) {
-      mut counted_slots.push(SlotIndex(slot))
-    }
+    mut all_slots.push(SlotIndex(slot))
   }
   RoutineFacts {
     name: routine.name,
@@ -238,7 +243,7 @@ pub fn routine_facts(routine: Routine) -> RoutineFacts {
     slot_writes,
     slot_reads,
     slot_addresses,
-    counted_slots,
+    all_slots,
     calls,
     returns,
     candidates,
@@ -449,6 +454,8 @@ fn instruction_address_uses(_instruction: Instruction) -> [](ValueIndex, Address
     } else {
       [(address, Escapes), (value, Escapes)]
     },
+    WriteSlot { slot, value } => [(value, StoredIn { slot })],
+    SwapSlot { slot, value } => [(value, StoredIn { slot })],
     CallNamed { function, arguments } => {
       mut found: [](ValueIndex, AddressUse) = []
       for position in 0..arguments.len() {
@@ -463,6 +470,7 @@ fn instruction_address_uses(_instruction: Instruction) -> [](ValueIndex, Address
 /// The values made where a block held once can start: a `Unique` or `HeldOnce`, a call of an allocation routine or of a routine with a fresh result, a word read or taken out of a slot or a place, or a value seen as another type.
 fn candidate(operation: Operation) -> Bool {
   match operation {
+    IntegerConstant(_) => true,
     Unique { .. } => true,
     HeldOnce(_) => true,
     CallNamed { .. } => true,
@@ -487,105 +495,146 @@ pub fn local_analysis(assumptions: Assumptions, routine: Routine) -> Local {
   local_with(assumptions, facts: routine_facts(routine))
 }
 
-/// A routine's unique values, slots and parameter places under `assumptions`, from the largest sets down: each round drops a value whose source is not unique or that is held twice, a slot written with a value that is not unique (nor 0), read into one, or whose address is used other than as a unique place, and a parameter place the body uses so; until a round drops nothing.
+/// The sets a routine's analysis works down: its unique values, the slots holding only unique values, its parameters that are unique places, and the slots holding only the address of a unique place.
+pub type LocalSets = {
+  pub unique:      Set[ValueIndex],
+  pub slots:       Set[SlotIndex],
+  pub places:      Set[usize],
+  pub place_slots: Set[SlotIndex],
+}
+
+/// A routine's unique values, slots and places under `assumptions`, from the largest sets down: each round drops a value whose source is not unique or that is held twice, a slot written with a value that is not unique (nor 0), read into one, or whose address is used other than as a unique place, a parameter place the body uses so, and a place slot written with anything but a unique place's address or whose reads are used other than as one; until a round drops nothing.
 pub fn local_with(assumptions: Assumptions, facts: RoutineFacts) -> Local {
-  mut unique: Set[ValueIndex] = Set {}
-  mut slots: Set[SlotIndex] = Set {}
-  mut places: Set[usize] = Set {}
+  mut sets := LocalSets { unique: Set {}, slots: Set {}, places: Set {}, place_slots: Set {} }
   if !facts.left {
     for value in facts.candidates {
       if !facts.twice_sources.contains(facts.sources.get(value) or value) {
-        mut unique.insert(value)
+        mut sets.unique.insert(value)
       }
     }
-    slots = set(facts.counted_slots)
-    places = assumptions.places.get(facts.name) or { Set {} }
+    sets.slots = set(facts.all_slots)
+    sets.places = assumptions.places.get(facts.name) or { Set {} }
+    for slot in facts.all_slots {
+      if !facts.slot_addresses.contains(slot) {
+        mut sets.place_slots.insert(slot)
+      }
+    }
   }
   mut changed := true
   while changed {
     changed = false
-    mut next_slots: Set[SlotIndex] = Set {}
-    for slot in slots {
-      if slot_stays(assumptions, facts, unique, slots, places, slot) {
-        mut next_slots.insert(slot)
+    mut next := LocalSets { unique: Set {}, slots: Set {}, places: Set {}, place_slots: Set {} }
+    for slot in sets.slots {
+      if slot_stays(assumptions, facts, sets, slot) {
+        mut next.slots.insert(slot)
       }
     }
-    mut next_places: Set[usize] = Set {}
-    for position in places {
-      if place_stays(assumptions, facts, unique, address: position) {
-        mut next_places.insert(position)
+    for position in sets.places {
+      if place_stays(assumptions, facts, sets, address: position) {
+        mut next.places.insert(position)
       }
     }
-    mut next_unique: Set[ValueIndex] = Set {}
-    for value in unique {
-      if source_unique(assumptions, facts, unique, slots, places, value) {
-        mut next_unique.insert(value)
+    for slot in sets.place_slots {
+      if place_slot_stays(assumptions, facts, sets, slot) {
+        mut next.place_slots.insert(slot)
       }
     }
-    if next_slots.len() != slots.len()
-      || next_places.len() != places.len()
-      || next_unique.len() != unique.len() {
+    for value in sets.unique {
+      if source_unique(assumptions, facts, sets, value) {
+        mut next.unique.insert(value)
+      }
+    }
+    if next.slots.len() != sets.slots.len()
+      || next.places.len() != sets.places.len()
+      || next.place_slots.len() != sets.place_slots.len()
+      || next.unique.len() != sets.unique.len() {
       changed = true
     }
-    slots = next_slots
-    places = next_places
-    unique = next_unique
+    sets = next
   }
-  returns_unique := !facts.left && facts.returns.all(value -> unique.contains(value))
+  returns_unique := !facts.left && facts.returns.all(value -> sets.unique.contains(value))
   place_arguments := [PlaceArgument {
     callee: call.callee,
     position: call.position,
-    unique: !facts.left && unique_place(facts, slots, places, address: call.value),
+    unique: !facts.left && unique_place(facts, sets, address: call.value),
   } for call in facts.calls]
-  Local { unique, slots, places, returns_unique, place_arguments }
+  Local {
+    unique: sets.unique,
+    slots: sets.slots,
+    places: sets.places,
+    returns_unique,
+    place_arguments,
+  }
 }
 
-/// Whether `address` is a unique place: the address of a unique slot, or a parameter that is a unique place.
-fn unique_place(
-  facts: RoutineFacts,
-  slots: Set[SlotIndex],
-  places: Set[usize],
-  address: ValueIndex,
-) -> Bool {
+/// Whether `address` is a unique place: the address of a unique slot, a parameter that is a unique place, or a read of a place slot.
+fn unique_place(facts: RoutineFacts, sets: LocalSets, address: ValueIndex) -> Bool {
   if address.value < facts.parameters {
-    return places.contains(address.value)
+    return sets.places.contains(address.value)
   }
   match facts.defined.get(address) {
-    Some(SlotAddress(slot)) => slots.contains(slot),
+    Some(SlotAddress(slot)) => sets.slots.contains(slot),
+    Some(ReadSlot(slot)) => sets.place_slots.contains(slot),
     _ => false,
   }
 }
 
-/// Whether each use of `address` keeps a unique place one: a read gives a unique value, a write is of one (or of 0) and the old word it takes is unique, and it is given only to a parameter that is a unique place.
+/// Whether each use of `address` keeps a unique place one: a read gives a unique value, a write is of one (or of 0) and the old word it takes is unique, it is given only to a parameter that is a unique place, and stored only in a place slot.
 fn place_stays(
   assumptions: Assumptions,
   facts: RoutineFacts,
-  unique: Set[ValueIndex],
+  sets: LocalSets,
   address: ValueIndex,
 ) -> Bool {
   address_uses := facts.uses.get(address) or []
   for use_ in address_uses {
     match use_ {
-      ReadAt { result } => if !unique.contains(result) {
+      ReadAt { result } => if !sets.unique.contains(result) {
         return false
       },
       WrittenAt { value, result } => {
-        if !unique.contains(value) && !is_zero(defined: facts.defined, value) {
+        if !sets.unique.contains(value) && !is_zero(defined: facts.defined, value) {
           return false
         }
         match result {
-          Some(taken) => if !unique.contains(taken) {
+          Some(taken) => if !sets.unique.contains(taken) {
             return false
           },
           None => {},
         }
       },
-      PassedTo { callee, position } => if !(assumptions.places.get(callee) or { Set {} }).contains(
-        position,
-      ) {
+      PassedTo { callee, position } => {
+        callee_places: Set[usize] = assumptions.places.get(callee) or { Set {} }
+        if !callee_places.contains(position) {
+          return false
+        }
+      },
+      StoredIn { slot } => if !sets.place_slots.contains(slot) {
         return false
       },
       Escapes => return false,
+    }
+  }
+  true
+}
+
+/// Whether a place slot stays one: each value written to it is a unique place, and each read of it is used as a unique place.
+fn place_slot_stays(
+  assumptions: Assumptions,
+  facts: RoutineFacts,
+  sets: LocalSets,
+  slot: SlotIndex,
+) -> Bool {
+  writes := facts.slot_writes.get(slot) or []
+  for value in writes {
+    if !unique_place(facts, sets, address: value) {
+      return false
+    }
+  }
+  reads := facts.slot_reads.get(slot) or []
+  for value in reads {
+    if !place_stays(assumptions, facts, sets, address: value) {
+      return false
     }
   }
   true
@@ -595,55 +644,50 @@ fn place_stays(
 fn slot_stays(
   assumptions: Assumptions,
   facts: RoutineFacts,
-  unique: Set[ValueIndex],
-  slots: Set[SlotIndex],
-  places: Set[usize],
+  sets: LocalSets,
   slot: SlotIndex,
 ) -> Bool {
   writes := facts.slot_writes.get(slot) or []
   for value in writes {
-    if !unique.contains(value) && !is_zero(defined: facts.defined, value) {
+    if !sets.unique.contains(value) && !is_zero(defined: facts.defined, value) {
       return false
     }
   }
   reads := facts.slot_reads.get(slot) or []
   for value in reads {
-    if !unique.contains(value) {
+    if !sets.unique.contains(value) {
       return false
     }
   }
   addresses := facts.slot_addresses.get(slot) or []
   for address in addresses {
-    if !place_stays(assumptions, facts, unique, address) {
+    if !place_stays(assumptions, facts, sets, address) {
       return false
     }
   }
   true
 }
 
-/// Whether a value's source keeps it unique: a `Unique` or `HeldOnce` makes a block held once, an allocation routine or a routine with a fresh result gives one, a unique slot or place gives its unique word, and a value seen as another type is unique when what it is seen from is.
+/// Whether a value's source keeps it unique: a constant holds no block, a `Unique` or `HeldOnce` makes a block held once, an allocation routine or a routine with a fresh result gives one, a unique slot or place gives its unique word, and a value seen as another type is unique when what it is seen from is.
 fn source_unique(
   assumptions: Assumptions,
   facts: RoutineFacts,
-  unique: Set[ValueIndex],
-  slots: Set[SlotIndex],
-  places: Set[usize],
+  sets: LocalSets,
   value: ValueIndex,
 ) -> Bool {
   match facts.defined.get(value) {
+    Some(IntegerConstant(_)) => true,
     Some(Unique { .. }) => true,
     Some(HeldOnce(_)) => true,
     Some(CallNamed { function, .. }) => allocation_root(function)
       || assumptions.fresh.contains(function),
-    Some(ReadSlot(slot)) => slots.contains(slot),
-    Some(SwapSlot { slot, .. }) => slots.contains(slot),
-    Some(Load { address, offset, .. }) => offset == 0
-      && unique_place(facts, slots, places, address),
-    Some(Replace { address, offset, .. }) => offset == 0
-      && unique_place(facts, slots, places, address),
-    Some(Same(from)) => unique.contains(from),
-    Some(Take(from)) => unique.contains(from),
-    Some(Move(from)) => unique.contains(from),
+    Some(ReadSlot(slot)) => sets.slots.contains(slot),
+    Some(SwapSlot { slot, .. }) => sets.slots.contains(slot),
+    Some(Load { address, offset, .. }) => offset == 0 && unique_place(facts, sets, address),
+    Some(Replace { address, offset, .. }) => offset == 0 && unique_place(facts, sets, address),
+    Some(Same(from)) => sets.unique.contains(from),
+    Some(Take(from)) => sets.unique.contains(from),
+    Some(Move(from)) => sets.unique.contains(from),
     _ => false,
   }
 }
@@ -788,7 +832,74 @@ fn without_tests_of(unique: Set[ValueIndex], routine: Routine) -> Routine {
     instructions: [without_test(unique, twice, instruction) for instruction in block.instructions],
     end: block.end,
   } for block in routine.blocks]
+  without_changeable_calls(unique, twice, routine: changed)
+}
+
+/// Whether a routine is core's `changeable` of a list: whether its block may be changed where it is (a block held once, or the word 0 of the empty list, which is not).
+fn is_changeable_test(function: String) -> Bool {
+  function.starts_with("core:collections.changeable#")
+}
+
+/// A routine with each call of core's `changeable` on a unique list not in `twice` made the list's test against 0: a unique list is a block held once by the running task, or the word 0.
+fn without_changeable_calls(unique, twice: Set[ValueIndex], routine: Routine) -> Routine {
+  mut changed := routine
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, arguments } => if is_changeable_test(function)
+          && arguments.len() == 1
+          && unique.contains(arguments[0])
+          && !twice.contains(arguments[0]) {
+          zero := ValueIndex(changed.value_kinds.len())
+          mut changed.value_kinds.push(Plain)
+          bit := ValueIndex(changed.value_kinds.len())
+          mut changed.value_kinds.push(Plain)
+          mut instructions.push(
+            Instruction { defines: zero, gives: Word, operation: IntegerConstant(0) },
+          )
+          mut instructions.push(
+            Instruction {
+              defines: bit,
+              gives: Bit,
+              operation: Compare { comparison: NotEqual, left: arguments[0], right: zero },
+            },
+          )
+          mut instructions.push(
+            Instruction { defines: instruction.defines, gives: Word, operation: BitWord(bit) },
+          )
+          mut changed.cleanups.remove(instruction.defines)
+        } else {
+          mut instructions.push(instruction)
+        },
+        _ => {
+          mut instructions.push(instruction)
+        },
+      }
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  changed.blocks = blocks
   changed
+}
+
+/// How many calls of core's `changeable` a program holds: the list tests left.
+pub fn changeable_calls(program: Program) -> usize {
+  mut count: usize = 0
+  for routine in program.functions {
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          CallNamed { function, .. } => if is_changeable_test(function) {
+            count += 1
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  count
 }
 
 /// The counted program with each routine's `Unique`s of its unique values made `HeldOnce`s (`without_tests_of`), its analysis from `worked_out`.

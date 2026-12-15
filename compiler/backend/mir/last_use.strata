@@ -1,0 +1,279 @@
+//! Moving a slot's holder at its last read (IDEAS.md "Less counting", SPEC.md 10.1): a counted slot read, given one more holder (`Dup`) and given away, and let go of where its basic block ends with nothing of the block reading it between, gives its own holder at the read instead. The `Dup`, and the taking and `Drop` at the block's end, go.
+
+use backend.mir.{
+  ValueIndex,
+  SlotIndex,
+  Program,
+  Routine,
+  BasicBlock,
+  Instruction,
+  Operation,
+  IntegerConstant,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  CallNamed,
+  CallAddress,
+  Dup,
+  Drop,
+  Same,
+  Take,
+  Move,
+  Word,
+  Plain,
+  Branch,
+  ReturnValue,
+  is_counted,
+  reads_value,
+}
+
+/// A move found in a basic block, by instruction position: the read of the slot, its `Dup`, the one instruction that takes the value after it, and the taking of the slot's word and its `Drop` where the block ends.
+pub type LastRead = {
+  pub slot:  SlotIndex,
+  pub read:  usize,
+  pub dup:   usize,
+  pub given: usize,
+  pub taken: usize,
+  pub drop:  usize,
+}
+
+/// The slots of a routine whose address is taken: a callee may read or change them anywhere.
+fn addressed_slots(_routine: Routine) -> Set[SlotIndex] {
+  mut addressed: Set[SlotIndex] = Set {}
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        SlotAddress(slot) => {
+          mut addressed.insert(slot)
+        },
+        _ => {},
+      }
+    }
+  }
+  addressed
+}
+
+/// Whether an operation names `slot`: reads it, writes it, or takes its address.
+fn names_slot(operation: Operation, slot: SlotIndex) -> Bool {
+  match operation {
+    ReadSlot(read) => read == slot,
+    WriteSlot { slot: written, .. } => written == slot,
+    SwapSlot { slot: written, .. } => written == slot,
+    SlotAddress(taken) => taken == slot,
+    _ => false,
+  }
+}
+
+/// Whether an operation calls a routine: the one kind of instruction that may unwind.
+fn calls(operation: Operation) -> Bool {
+  operation is CallNamed { .. } || operation is CallAddress { .. }
+}
+
+/// The moves of one basic block: for each `Dup` of a value read from a counted slot no address of which is taken, when exactly one later instruction reads the value, no call comes between the read and that instruction but that one, and the block later takes the slot's word with 0 and drops it, with nothing between the read and that taking naming the slot. Moves of one slot never overlap: one taking ends one move.
+pub fn last_reads(_routine: Routine, addressed: Set[SlotIndex], block: BasicBlock) -> []LastRead {
+  instructions := block.instructions
+  mut found: []LastRead = []
+  mut used_takings: Set[usize] = Set {}
+  for dup in 0..instructions.len() {
+    value := match instructions[dup].operation {
+      Dup(duplicated) => duplicated,
+      _ => continue,
+    }
+    mut read: usize? = None
+    for earlier in 0..dup {
+      if instructions[earlier].defines == value {
+        read = Some(earlier)
+      }
+    }
+    at := read or continue
+    slot := match instructions[at].operation {
+      ReadSlot(read_slot) => read_slot,
+      _ => continue,
+    }
+    if addressed.contains(slot)
+      || slot.value >= _routine.slot_kinds.len()
+      || !is_counted(_routine.slot_kinds[slot.value]) {
+      continue
+    }
+    mut readers: []usize = []
+    for later in dup + 1..instructions.len() {
+      if reads_value(instructions[later].operation, value) {
+        mut readers.push(later)
+      }
+    }
+    if readers.len() != 1 || seen_as_another(instructions, value, from: at + 1) {
+      continue
+    }
+    given := readers[0]
+    mut between_calls := false
+    for middle in at + 1..given {
+      if calls(operation: instructions[middle].operation) {
+        between_calls = true
+      }
+    }
+    if between_calls {
+      continue
+    }
+    mut taken: usize? = None
+    mut named := false
+    for later in at + 1..instructions.len() {
+      if taken is None && names_slot(operation: instructions[later].operation, slot) {
+        match instructions[later].operation {
+          SwapSlot { value: emptied, .. } => if is_zero_in(
+            instructions,
+            value:  emptied,
+            before: later,
+          ) {
+            taken = Some(later)
+          } else {
+            named = true
+          },
+          _ => {
+            named = true
+          },
+        }
+      }
+    }
+    if named {
+      continue
+    }
+    taking := taken or continue
+    if used_takings.contains(taking) {
+      continue
+    }
+    mut dropped: usize? = None
+    for later in taking + 1..instructions.len() {
+      match instructions[later].operation {
+        Drop { value: let_go, .. } => if let_go == instructions[taking].defines && dropped is None {
+          dropped = Some(later)
+        },
+        _ => {},
+      }
+    }
+    drop := dropped or continue
+    mut other_readers := false
+    for later in taking + 1..instructions.len() {
+      if later != drop
+        && reads_value(instructions[later].operation, value: instructions[taking].defines) {
+        other_readers = true
+      }
+    }
+    if other_readers || reads_value_at_end(block, value: instructions[taking].defines) {
+      continue
+    }
+    mut used_takings.insert(taking)
+    mut found.push(LastRead { slot, read: at, dup, given, taken: taking, drop })
+  }
+  found
+}
+
+/// Whether an instruction of the block from position `from` on sees `value` as another value (`Same`, `Take`, `Move`), which may be read after `value` is given away.
+fn seen_as_another(instructions: []Instruction, value: ValueIndex, from: usize) -> Bool {
+  for index in from..instructions.len() {
+    match instructions[index].operation {
+      Same(seen) => if seen == value {
+        return true
+      },
+      Take(seen) => if seen == value {
+        return true
+      },
+      Move(seen) => if seen == value {
+        return true
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+/// Whether the block's end reads `value`.
+fn reads_value_at_end(block: BasicBlock, value: ValueIndex) -> Bool {
+  match block.end {
+    Branch { condition, .. } => condition == value,
+    ReturnValue(returned) => returned == value,
+    _ => false,
+  }
+}
+
+/// Whether `value` is the constant 0 made by an instruction of the block before position `before`.
+fn is_zero_in(instructions: []Instruction, value: ValueIndex, before: usize) -> Bool {
+  for index in 0..before {
+    if instructions[index].defines == value {
+      return instructions[index].operation is IntegerConstant(0)
+    }
+  }
+  false
+}
+
+/// A routine with its slots' holders moved at their last reads (`last_reads`): each read becomes the taking of the slot's word with a new constant 0 made just before it, and the `Dup`, the taking at the block's end and its `Drop` go. A routine whose counts are written by hand, or with an arena's blocks, is left as it is.
+pub fn moved_at_last_reads(_routine: Routine) -> Routine {
+  if _routine.by_hand || _routine.uncounted.len() > 0 {
+    return _routine
+  }
+  addressed := addressed_slots(_routine)
+  mut changed := _routine
+  mut blocks: []BasicBlock = []
+  for block in _routine.blocks {
+    moves := last_reads(_routine, addressed, block)
+    if moves.len() == 0 {
+      mut blocks.push(block)
+      continue
+    }
+    mut gone: Set[usize] = Set {}
+    mut reads: Dict[usize, SlotIndex] = Dict {}
+    for one in moves {
+      mut gone.insert(one.dup)
+      mut gone.insert(one.taken)
+      mut gone.insert(one.drop)
+      mut reads.insert(key: one.read, value: one.slot)
+    }
+    mut instructions: []Instruction = []
+    for index in 0..block.instructions.len() {
+      if gone.contains(index) {
+        continue
+      }
+      instruction := block.instructions[index]
+      match reads.get(index) {
+        Some(slot) => {
+          zero := ValueIndex(changed.value_kinds.len())
+          mut changed.value_kinds.push(Plain)
+          mut instructions.push(
+            Instruction { defines: zero, gives: Word, operation: IntegerConstant(0) },
+          )
+          mut taken := instruction
+          taken.operation = SwapSlot { slot, value: zero }
+          mut instructions.push(taken)
+        },
+        None => {
+          mut instructions.push(instruction)
+        },
+      }
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  changed.blocks = blocks
+  changed
+}
+
+/// A program with each routine `moved_at_last_reads`.
+pub fn last_reads_moved(program: Program) -> Program {
+  mut moved := program
+  moved.functions = [moved_at_last_reads(routine) for routine in program.functions]
+  moved
+}
+
+/// How many `Dup`s a program holds: what `STRATA_UNIQUE`'s report counts before and after the moves.
+pub fn dup_count(program: Program) -> usize {
+  mut count: usize = 0
+  for routine in program.functions {
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        if instruction.operation is Dup(_) {
+          count += 1
+        }
+      }
+    }
+  }
+  count
+}

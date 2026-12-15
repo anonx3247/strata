@@ -27,6 +27,7 @@ use backend.lower.{
 }
 use backend.mir.count.{counted_program, library_misuse, finished_routine}
 use backend.mir.uniqueness.uniqueness_applied
+use backend.mir.last_use.last_reads_moved
 use backend.mir.library.{
   LibraryFacts,
   LibraryRoutine,
@@ -777,7 +778,7 @@ fn finished_program(
     counted_program(lowered, library, finishes: true)
   }
   mut finished := if infers_unique {
-    uniqueness_applied(program: counted_finished)
+    last_reads_moved(program: uniqueness_applied(program: counted_finished))
   } else {
     counted_finished
   }
