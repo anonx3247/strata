@@ -3305,6 +3305,7 @@ fn changing_call(
     function_added(mut t, key: definition)!
   }
   mut changed: []Changed = []
+  mut places: []Expression = []
   if use_ == 2 {
     mut changed.push(memory_changed())
   }
@@ -3312,43 +3313,38 @@ fn changing_call(
     if position >= arguments.len() {
       return unsupported("a call that leaves out a `mut` argument")
     }
-    given := unmoved(arguments[position].value)
-    match given.form {
-      Local { binder } => {
-        domain := type_term(mut t, frame: f, type_: given.type_ or given)!
-        mut changed.push(
-          Changed {
-            binder: binder.to_int(),
-            name: bound_name(frame: f, binder: binder.to_int()),
-            domain,
-          },
-        )
-      },
-      _ => {
-        return unsupported("a `mut` argument that is no variable")
-      },
+    one := rooted_change(mut t, f, place: arguments[position].value)!
+    if changed.any(known -> known.binder == one.binder) {
+      return unsupported("two `mut` arguments in one variable")
     }
+    mut changed.push(one)
+    mut places.push(arguments[position].value)
   }
   if fuel_member {
     if key_text(definition, table: t.index.table) == f.own {
       operands := values(mut t, mut f, arguments)!
+      again_after := Applied { function: Name(f.fuel_after or ""), arguments: operands }
+      after := rooted_after(mut t, mut f, places, changed, after: again_after)!
       return Ok((
         Applied { function: Name(f.fuel_again or ""), arguments: operands },
-        Applied { function: Name(f.fuel_after or ""), arguments: operands },
+        after,
         changed,
       ))
     }
     (made, after) := member_read(mut t, mut f, key: definition, arguments, changing: true)!
-    return (made, after, changed)
+    return (made, rooted_after(mut t, mut f, places, changed, after)!, changed)
   }
   items := call_items(mut t, f, definition, arguments, type_)!
   operands := values(mut t, mut f, arguments)!
   memory := memory_operands(use_)
-  (
-    Applied { function: Name(name), arguments: items + memory + operands },
-    Applied { function: Name(after_name(name)), arguments: items + memory + operands },
+  after := rooted_after(
+    mut t,
+    mut f,
+    places,
     changed,
-  )
+    after: Applied { function: Name(after_name(name)), arguments: items + memory + operands },
+  )!
+  (Applied { function: Name(name), arguments: items + memory + operands }, after, changed)
 }
 
 /// Core's `pop` of a list variable, `given`, as its model: on the list reversed, `None` and the list itself when it is empty, else `Some` of its first item and the rest reversed back.
@@ -3359,12 +3355,7 @@ fn list_pop(
   type_: Expression?,
 ) -> (NamedTerm, NamedTerm, []Changed) ! ProofError {
   place := unmoved(given)
-  binder := match place.form {
-    Local { binder } => binder.to_int(),
-    _ => {
-      return unsupported("a `pop` of a list that is no variable")
-    },
-  }
+  root := rooted_change(mut t, f, place)!
   listed := place.type_
   items := type_arguments(mut t, frame: f, type_: listed)!
   domain := type_term(mut t, frame: f, type_: listed or place)!
@@ -3420,7 +3411,7 @@ fn list_pop(
       },
     ],
   }
-  (made, after, [Changed { binder, name: bound_name(frame: f, binder), domain }])
+  (made, updated_root(mut t, mut f, place, new: after)!, [root])
 }
 
 /// A value as the word that holds it, or a word as the value it holds: the integer itself for an integer type. Another value's word is `Runtime.word_of`, declared, of which nothing is known (a function into the integers, so declaring it proves nothing false); a word as a value of another type is refused, as such a function could make a value of an empty type.
@@ -5021,6 +5012,31 @@ fn ends_in_return(_expression: Expression) -> Bool {
   }
 }
 
+/// Whether an expression ends in a `break`, `continue` or `return`, alone or as a block's result.
+fn ends_in_escape(_expression: Expression) -> Bool {
+  match _expression.form {
+    Break { .. } | Continue | Return { .. } => true,
+    Block { result, .. } => ends_in_escape(result),
+    _ => false,
+  }
+}
+
+/// Whether a statement binds a name to a `match` whose arms each leave the loop's step or hold no escape.
+fn is_leaving_bind(_statement: Statement, f: Frame) -> Bool {
+  match _statement {
+    Bind { pattern, value: given } => pattern.form is Binding { .. }
+      && match given.form {
+        Match { arms, name, .. } => name is None
+          && arms.all(
+            arm -> arm.condition is None
+              && (ends_in_escape(arm.body) || !escapes(f, statement: Evaluate { value: arm.body })),
+          ),
+        _ => false,
+      },
+    _ => false,
+  }
+}
+
 /// Whether an expression is the empty tuple or a block with nothing in it.
 fn is_nothing(_expression: Expression) -> Bool {
   match _expression.form {
@@ -5164,6 +5180,120 @@ fn constructed(environment: Environment, start: Term, fields: usize, depth: Int)
   built
 }
 
+/// The variable a place is part of: the place itself, or the variable under its fields.
+fn place_root(place: Expression) -> Expression? {
+  match unmoved(place).form {
+    Local { .. } => unmoved(place),
+    FieldAccess { record, .. } => place_root(place: record),
+    _ => None,
+  }
+}
+
+/// The variable a changed place is part of, as a changed variable.
+fn rooted_change(mut t: Translator, f: Frame, place: Expression) -> Changed ! ProofError {
+  root := place_root(place) or {
+    return unsupported("a change to a place that is no variable or field of one")
+  }
+  binder := match root.form {
+    Local { binder } => binder.to_int(),
+    _ => {
+      return unsupported("a change to a place that is no variable or field of one")
+    },
+  }
+  domain := type_term(mut t, frame: f, type_: root.type_ or root)!
+  Changed { binder, name: bound_name(frame: f, binder), domain }
+}
+
+/// The variable under `place` after `place` takes the value `new`: each field on the way rebuilt as a record update.
+fn updated_root(
+  mut t: Translator,
+  mut f: Frame,
+  place: Expression,
+  new: NamedTerm,
+) -> NamedTerm ! ProofError {
+  match unmoved(place).form {
+    Local { .. } => new,
+    FieldAccess { record, field } => {
+      kept := f.next
+      attempt := value(mut t, mut f, e: record)
+      f.next = kept
+      previous := attempt!
+      info := type_info(mut t, frame: f, type_: record.type_)!
+      if info.constructors.len() != 1 {
+        return unsupported("an assignment to a field of a sum")
+      }
+      constructor := info.constructors[0]
+      items := type_arguments(mut t, frame: f, type_: record.type_)!
+      domain := type_term(mut t, frame: f, type_: record.type_ or record)!
+      wanted := field_name(t, field)
+      conversions_ready(mut t, constructor, read: true)!
+      conversions_ready(mut t, constructor, read: false)!
+      mut names: []String = []
+      mut parts: []NamedTerm = []
+      for position in 0..constructor.fields.len() {
+        mut names.push(f"field{position}")
+        mut parts.push(if constructor.fields[position] == wanted {
+          inward(constructor, position: position.to_int(), term: new)
+        } else {
+          Name(f"field{position}")
+        })
+      }
+      rebuilt := MatchOn {
+        others: [],
+        inductive: info.name,
+        parameters: items,
+        motive: function_of(binders: [("_", domain)], body: domain),
+        subject: previous,
+        arms: [NamedArm { names, body: call(function: constructor.name, arguments: items + parts) }],
+      }
+      updated_root(mut t, mut f, place: record, new: rebuilt)
+    },
+    _ => unsupported("a change to a place that is no variable or field of one"),
+  }
+}
+
+/// A changing call's after value with each changed place that is a field put back into its variable: `places` are the call's changed places, in the order of `after`'s parts.
+fn rooted_after(
+  mut t: Translator,
+  mut f: Frame,
+  places: []Expression,
+  changed: []Changed,
+  after: NamedTerm,
+) -> NamedTerm ! ProofError {
+  if places.all(place -> unmoved(place).form is Local { .. }) {
+    return after
+  }
+  if places.len() != changed.len() {
+    return unsupported("a call that changes memory and a field")
+  }
+  if places.len() == 1 {
+    return updated_root(mut t, mut f, place: places[0], new: after)
+  }
+  info := tuple_info(mut t, count: changed.len().to_int())!
+  state := together(mut t, changed)!
+  names: []String = [f"changed.{position}" for position in 0..changed.len()]
+  mut parts: []NamedTerm = []
+  for position in 0..places.len() {
+    mut parts.push(updated_root(mut t, mut f, place: places[position], new: Name(names[position]))!)
+  }
+  MatchOn {
+    others: [],
+    inductive: info.name,
+    parameters: [one.domain for one in changed],
+    motive: function_of(binders: [("_", state.1)], body: state.1),
+    subject: after,
+    arms: [
+      NamedArm {
+        names,
+        body: call(
+          function:  info.constructors[0].name,
+          arguments: [one.domain for one in changed] + parts,
+        ),
+      },
+    ],
+  }
+}
+
 fn note_changed(
   mut t: Translator,
   f: Frame,
@@ -5171,22 +5301,11 @@ fn note_changed(
   before: Int,
   mut found: []Changed,
 ) -> () ! ProofError {
-  match place.form {
-    Local { binder } => {
-      if binder.to_int() < before && !found.any(known -> known.binder == binder.to_int()) {
-        domain := type_term(mut t, frame: f, type_: place.type_ or place)!
-        mut found.push(
-          Changed {
-            binder: binder.to_int(),
-            name: bound_name(frame: f, binder: binder.to_int()),
-            domain,
-          },
-        )
-      }
-      ()
-    },
-    _ => unsupported("an assignment to part of a value"),
+  one := rooted_change(mut t, f, place)!
+  if one.binder < before && !found.any(known -> known.binder == one.binder) {
+    mut found.push(one)
   }
+  ()
 }
 
 /// The variables declared before the node `before` that an expression in a statement's place changes: those it assigns, and the lists it pushes onto.
@@ -5223,7 +5342,8 @@ fn changed_by(
       changed_by(mut t, f, e: then, before, mut found)!
       changed_by(mut t, f, e: otherwise, before, mut found)
     },
-    Match { arms, .. } => {
+    Match { subject, arms, .. } => {
+      changed_by(mut t, f, e: subject, before, mut found)!
       for arm in arms {
         changed_by(mut t, f, e: arm.body, before, mut found)!
       }
@@ -5367,6 +5487,74 @@ fn after_block(
           split = position
         }
       }
+      if split < statements.len() && is_leaving_bind(statements[split], f) {
+        entries := entries_of(mut t, mut f, statements: statements.take(split), result: last)!
+        (given, domain_type) := match statements[split] {
+          Bind { pattern, value: given } => (given, pattern.type_ or { given.type_ or given }),
+          _ => {
+            return unsupported("a binding that leaves a loop's step")
+          },
+        }
+        start := f.next
+        name := local_name(frame: f, index: start)
+        mut f.binders.insert(key: start, value: name)
+        domain := type_term(mut t, frame: f, type_: domain_type)!
+        f.next = start + size(StatementNode(statements[split])).to_int()
+        mut rest_entries := entries_of(
+          mut t,
+          mut f,
+          statements: statements.drop(split + 1),
+          result:     last,
+        )!
+        more := effect_of(mut t, mut f, e: last)!
+        rest_entries += more
+        rest := function_of(
+          binders: [(name, domain)],
+          body:    wrapped(entries: rest_entries, inner: state.0, whole: state.1),
+        )
+        f.next = start + 1
+        (subject, arms) := match given.form {
+          Match { subject, arms, .. } => (subject, arms),
+          _ => {
+            return unsupported("a binding that leaves a loop's step")
+          },
+        }
+        matched_type := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+        subject_end := f.next + size(ExpressionNode(subject)).to_int()
+        mut leading: []Entry = []
+        matched: NamedTerm = match changing_target(mut t, e: subject) {
+          Some((definition, arguments)) => {
+            (made, after_change, moved) := changing_call(
+              mut t,
+              mut f,
+              definition,
+              arguments,
+              type_: subject.type_,
+            )!
+            subject_name := f"{name}.subject"
+            mut leading.push(
+              Entry { name: subject_name, domain: matched_type, term: made, parts: None },
+            )
+            leading += rebound(mut t, changed: moved, term: after_change)!
+            Name(subject_name)
+          },
+          None => value(mut t, mut f, e: subject)!,
+        }
+        f.next = subject_end
+        info := type_info(mut t, frame: f, type_: subject.type_)!
+        items := type_arguments(mut t, frame: f, type_: subject.type_)!
+        read := arms_of(mut t, mut f, info, arms, others: [], mode: ArmLeave { rest, changed })!
+        inner := MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: items,
+          motive: function_of(binders: [("_", matched_type)], body: state.1),
+          subject: matched,
+          arms: read,
+        }
+        f.next = end
+        return wrapped(entries: entries + leading, inner, whole: state.1)
+      }
       if split + 1 < statements.len() || split < statements.len() && !is_nothing(last) {
         mut entries := entries_of(
           mut t,
@@ -5421,6 +5609,10 @@ fn effect_inside(
   start: Int,
 ) -> []Entry ! ProofError {
   match e.form {
+    Block { statements, result } => {
+      inner := entries_of(mut t, mut f, statements, result)!
+      inner + effect_of(mut t, mut f, e: result)!
+    },
     Tuple { elements } => if elements.len() == 0
       || f.discards_result && quiet(mut t, f, e, start)! {
       Ok([])
@@ -5455,21 +5647,19 @@ fn effect_inside(
         if is_list_put(mut t, f, key: definition, arguments) {
           listed := arguments[0].value.type_
           items := type_arguments(mut t, frame: f, type_: listed)!
-          domain := type_term(mut t, frame: f, type_: listed or arguments[0].value)!
+          root := rooted_change(mut t, f, place: arguments[0].value)!
+          at := f.next
           operands := values(mut t, mut f, arguments)!
-          return match operands[0] {
-            Name(name) => Ok(
-              [
-                Entry {
-                  name,
-                  domain,
-                  term: call(function: "List.with_at", arguments: items + operands),
-                  parts: None,
-                },
-              ],
-            ),
-            _ => unsupported("an assignment to an item of a list that is no variable"),
-          }
+          after := f.next
+          f.next = at
+          term := updated_root(
+            mut t,
+            mut f,
+            place: arguments[0].value,
+            new:   call(function: "List.with_at", arguments: items + operands),
+          )!
+          f.next = after
+          return Ok([Entry { name: root.name, domain: root.domain, term, parts: None }])
         }
         if !is_push(t, key: definition)
           && (mutable_positions(t, key: definition).len() > 0
@@ -5485,31 +5675,25 @@ fn effect_inside(
         }
         listed := arguments[0].value.type_
         items := type_arguments(mut t, frame: f, type_: listed)!
-        domain := type_term(mut t, frame: f, type_: listed or arguments[0].value)!
+        root := rooted_change(mut t, f, place: arguments[0].value)!
+        at := f.next
         operands := values(mut t, mut f, arguments)!
-        match operands[0] {
-          Name(name) => Ok(
-            [
-              Entry {
-                name,
-                domain,
-                term: call(
-                  function:  "List.append",
-                  arguments: items
-                    + [
-                      operands[0],
-                      call(
-                        function:  "prepend",
-                        arguments: items + [operands[1], call(function: "empty", arguments: items)],
-                      ),
-                    ],
-                ),
-                parts: None,
-              },
+        after := f.next
+        f.next = at
+        appended := call(
+          function:  "List.append",
+          arguments: items
+            + [
+              operands[0],
+              call(
+                function:  "prepend",
+                arguments: items + [operands[1], call(function: "empty", arguments: items)],
+              ),
             ],
-          ),
-          _ => unsupported("a push onto a list that is no variable"),
-        }
+        )
+        term := updated_root(mut t, mut f, place: arguments[0].value, new: appended)!
+        f.next = after
+        Ok([Entry { name: root.name, domain: root.domain, term, parts: None }])
       },
       _ => if f.discards_result && quiet(mut t, f, e, start)! {
         Ok([])
@@ -6586,23 +6770,16 @@ fn entries_of(
             )
           },
         },
-        Assign { place, value: given } => match place.form {
-          Local { binder } => {
-            domain := type_term(mut t, frame: f, type_: place.type_ or place)!
-            f.next += 1
-            one := value_ahead(mut t, mut f, e: given, mut entries)!
-            mut entries.push(
-              Entry {
-                name: bound_name(frame: f, binder: binder.to_int()),
-                domain,
-                term: one,
-                parts: None,
-              },
-            )
-          },
-          _ => {
-            return unsupported("an assignment to part of a value")
-          },
+        Assign { place, value: given } => {
+          root := rooted_change(mut t, f, place)!
+          at := f.next
+          f.next += size(ExpressionNode(place)).to_int()
+          one := value_ahead(mut t, mut f, e: given, mut entries)!
+          after := f.next
+          f.next = at
+          term := updated_root(mut t, mut f, place, new: one)!
+          f.next = after
+          mut entries.push(Entry { name: root.name, domain: root.domain, term, parts: None })
         },
         Evaluate { value: inner } => {
           more := effect_of(mut t, mut f, e: inner)!
@@ -7387,12 +7564,13 @@ fn arm_names(mut f: Frame, constructor: ConstructorInfo, shape: Shape) -> []Stri
   names
 }
 
-/// What a match's arms are read as: values, the variables they change, each value paired with the variables it changes (`branch_ahead`), or values the rest of a block takes (an arm that ends in a `return` gives the returned value).
+/// What a match's arms are read as: values, the variables they change, each value paired with the variables it changes (`branch_ahead`), values the rest of a block takes (an arm that ends in a `return` gives the returned value), or values the rest of a loop's step takes (an arm that leaves the step gives the variables `changed` as it leaves them).
 type ArmMode =
   | ArmValue
   | ArmEffect { changed: []Changed }
   | ArmAhead { changed: []Changed, result: NamedTerm }
   | ArmContinue { rest: NamedTerm }
+  | ArmLeave { rest: NamedTerm, changed: []Changed }
 
 /// A match's arms as values, one per constructor in the type's order; an arm for every value fills the constructors left. `others` are rebound around each arm's value (a recursive function's other parameters).
 fn arms_of(
@@ -7436,6 +7614,11 @@ fn arms_of(
         changed,
         result,
       )!,
+      ArmLeave { rest, changed } => if ends_in_escape(arm.body) {
+        after_block(mut t, mut f, body: arm.body, changed)!
+      } else {
+        Applied { function: rest, arguments: [value(mut t, mut f, e: arm.body)!] }
+      },
       ArmContinue { rest } => if ends_in_return(arm.body) {
         outer := f.may_return
         f.may_return = true
