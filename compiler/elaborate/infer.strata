@@ -313,6 +313,7 @@ use elaborate.state.{
   LambdaGiven,
   OwnedTake,
   ArcBound,
+  ArcGiven,
   PendingCapture,
   PendingOwned,
   RegionValue,
@@ -3815,6 +3816,9 @@ fn call_function(
           }
           if holding {
             lambda_given(mut state, position: argument.position, info, target, parameter)
+          }
+          if holds_arc_block(state, expression: typed_argument.expression) {
+            arc_given(mut state, position: argument.position, info, target, parameter)
           }
           lent := lent_inner(mut state, actual: typed_argument.type_, expected: declared)
           state.argument_lambda = false
@@ -9462,6 +9466,28 @@ fn lambda_given(
   }
 }
 
+/// An `arc { … }` given to a call's parameter: refused once the callee is known to neither keep that parameter nor give it to a task (`ArcGiven`, SPEC.md 10.5); a callee not known by its key is taken to keep it.
+fn arc_given(
+  mut state: State,
+  position: usize,
+  info: FunctionInfo,
+  target: Target,
+  parameter: ParameterInfo,
+) {
+  match target {
+    Static { definition, .. } => mut state.arc_givens.push(
+      ArcGiven {
+        callee: definition,
+        parameter: parameter.key,
+        position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+      },
+    ),
+    _ => (),
+  }
+}
+
 /// Whether a value of a type may cross tasks (SPEC.md 9.6): plain data (numbers, `Int` of any size included, `Bool`, `Vector`, `Mask`, records, tuples and sums of them), a function value (a lambda capturing what can't cross is refused where it is given to a task: `holding_names`, `LambdaGiven`), a `Frozen`, an `Arc`, an `Owned`, an `Atomic`, a `Mutex`, a channel's end, a `Reply`, a task's handle, or a capability.
 fn crosses_tasks(mut state: State, declared: Type) -> Bool {
   mut seen: []Id = []
@@ -10113,18 +10139,24 @@ fn allocator_block(
   }
 }
 
-/// A variable bound to an `arc { … }` is noted, to be refused once its value is found to reach no task (`ArcBound`, SPEC.md 10.5).
+/// A variable bound alone to an `arc { … }`, or to a literal holding one, is noted, to be refused once its value is found to reach no task (`ArcBound`, SPEC.md 10.5); an `arc { … }` whose value is thrown away is refused here.
 fn arc_bound(mut state: State, position: usize, expression: Expression, locals_before: usize) {
-  match expression.form {
-    Construct { named, value: _ } => if named != state.core.arc_value {
-      return
-    },
-    _ => return,
-  }
-  if !made_by_arc_block(expression) {
+  if !holds_arc_block(state, expression) {
     return
   }
-  for binding in state.locals.drop(locals_before) {
+  if state.locals.len() == locals_before {
+    report(
+      mut state,
+      position,
+      message: "an `arc` block's value is thrown away here: an `Arc[T]` is counted atomically to be shared between tasks; build a plain value, or freeze it (`Frozen[T]`) to share it read-only (SPEC.md 10.5)",
+    )
+    return
+  }
+  bound: []LocalBinding = state.locals.drop(locals_before)
+  if bound.len() != 1 {
+    return
+  }
+  for binding in bound {
     mut state.arc_bounds.push(
       ArcBound {
         definition: state.definition,
@@ -10133,6 +10165,22 @@ fn arc_bound(mut state: State, position: usize, expression: Expression, locals_b
         name: binding.name,
       },
     )
+  }
+}
+
+/// Whether a value is an `arc { … }`, or a record, tuple, list or sum literal holding one as a whole part.
+fn holds_arc_block(state: State, expression: Expression) -> Bool {
+  match expression.form {
+    Construct { named, value } => named == state.core.arc_value && made_by_arc_block(expression)
+      || holds_arc_block(state, expression: value),
+    RecordLiteral { fields, .. } => fields.any(
+      field -> holds_arc_block(state, expression: field.value),
+    ),
+    Tuple { elements } => elements.any(element -> holds_arc_block(state, expression: element)),
+    ListLiteral { elements } => elements.any(
+      element -> holds_arc_block(state, expression: element),
+    ),
+    _ => false,
   }
 }
 

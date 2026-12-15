@@ -2760,12 +2760,17 @@ mut region.close()
   - **A heap holding one** is marked (`HEAP_HOLDS_ARC`): when it ends, its pages go to the running thread's `arc` heap instead of the pools, so its blocks counted atomically outlive it. A heap handed to an awaiter hands the mark on.
   - **Never changed in place.** Its count is never 1, so a change to it copies first, as for a shared block.
   - **Frozen.** Freezing a value that holds an `arc` block copies that block into the frozen region, so the region holds no `arc` block and lets go of none.
-  - **Made for a task** (user, 2026-12-15). A variable bound to an `arc { … }` whose value never reaches a task is refused by `check`: a plain value does the same with plain counts, and `Frozen[T]` (section 10.4) shares one read-only. Its value reaches a task when, in the function that binds it, a `spawn` or a `race` reads it or a name given it, or a call keeps it (section 10.7: it stores, sends, returns or moves it, or gives it to a task), or the function returns, moves or stores it outside its body. Anything else, reading it and giving it to calls that only read it, is refused, with an error naming the variable and the two fixes. An `arc { … }` not bound to a variable (an argument, a field, a result) is not checked.
+  - **Made for a task** (user, 2026-12-15). A variable bound to an `arc { … }` whose value never reaches a task is refused by `check`: a plain value does the same with plain counts, and `Frozen[T]` (section 10.4) shares one read-only. Its value reaches a task when, in the function that binds it, a `spawn` or a `race` reads it or a name given it, or a call keeps it (section 10.7: it stores, sends, returns or moves it, or gives it to a task), or the function returns, moves or stores it outside its body. Anything else, reading it and giving it to calls that only read it, is refused, with an error naming the variable and the two fixes. An `arc { … }` not bound to a variable is checked where it is written:
+    - given as an argument to a function known by its key, it reaches a task when that function keeps the parameter or gives it to a task; a call through a function value is taken to keep it, but for its receiver;
+    - a field, an element or a payload of a record, tuple, list or sum literal bound to a variable reaches a task when that variable's value does, as above;
+    - given to a `spawn` or a `race`, sent, returned, or stored outside the function, it reaches one;
+    - its value thrown away (`_ := arc { … }`, or a statement of its own) is refused.
 
     ```strata
     fn main(cap console: Console) {
       words := arc { [f"word {index}" for index in 0..1000] }  // refused: `words` reaches no task
       console.print(words.held()[999])
+      console.print(f"{count(arc { [1, 2] })}")                // refused if `count` neither keeps its parameter nor gives it to a task
     }
     ```
 

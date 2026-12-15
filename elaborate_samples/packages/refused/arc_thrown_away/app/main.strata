@@ -1,0 +1,7 @@
+//! An `arc` block whose value is thrown away: refused (SPEC.md 10.5).
+
+use core.allocator.arc
+
+fn main() {
+  _ := arc { ["a", "b"] }
+}
