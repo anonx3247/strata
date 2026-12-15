@@ -568,3 +568,13 @@ law stepped_down_far_is_one()
 law stepped_down_far_is_zero()
   holds stepped_down(count: 1000) == 0
   by compute
+
+/// Whether `items` holds `item`.
+fn held(items: Set[Int], item: Int) -> Bool {
+  items.contains(item)
+}
+
+/// False: 3 is not among them.
+law two_hold_a_third()
+  holds held(items: Set { 1, 2 }, item: 3)
+  by compute
