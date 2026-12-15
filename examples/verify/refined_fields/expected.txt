@@ -1,6 +1,6 @@
 main.built node 9, refinement refined_fields:main#1: refuted [static] when main.built#1.parameter = 9 (static pass)
 main.built_small node 7, refinement refined_fields:main#1: proven [static] (static pass)
-main.rewritten node 12, refinement refined_fields:main#1: refuted [static] when main.rewritten#3.parameter = 10 (static pass)
+main.rewritten node 12, refinement refined_fields:main#1: refuted [z3] when main.rewritten#1.parameter = (|refined_fields:main#2.of| 0 2), main.rewritten#3.parameter = 10 (full query)
 main.boxed node 9, refinement refined_fields:main#1: refuted [static] when main.boxed#1.parameter = 5 (static pass)
 1 proven, 0 proven if they end, 3 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
 exit 1
