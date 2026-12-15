@@ -8253,7 +8253,6 @@ fn integer_recursive_value(
   result: NamedTerm,
   condition, then, otherwise: Expression,
 ) -> NamedTerm ! ProofError {
-  f.next += 1
   tested := value(mut t, mut f, e: condition)!
   mut found: usize? = None
   for index in 0..parameters.len() {
