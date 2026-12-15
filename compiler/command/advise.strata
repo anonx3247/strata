@@ -28,7 +28,7 @@ pub type Place = {
 /// A finding with its place, one for each definition, block and slot: the instances of a generic routine give one.
 pub type Placed = { pub finding: Finding, pub place: Place }
 
-/// `strata advise FOLDER [WORDS] [--json] [--all] [--top N]`: the findings of the package's routines whose names hold `WORDS`, the costliest first: with `--all` core's and std's too, with `--top N` the first N. Exit code 0, with findings or none.
+/// `strata advise FOLDER [WORDS] [--json] [--all] [--top N]`: the findings of the package's routines whose names hold `WORDS`, the costliest first: with `--all` core's and std's too, with `--top N` the first N. With `--frozen`, the frozen values the program copies as it runs (`frozen_copies`). Exit code 0, with findings or none.
 pub fn command(
   options: Options,
   cap console: Console,
@@ -36,6 +36,9 @@ pub fn command(
   cap process: Process,
   cap terminal: Terminal,
 ) -> Int {
+  if options.flags.contains("--frozen") {
+    return frozen_copies(cap console, cap process)
+  }
   top: Int? = match options.values.get("--top") {
     Some(written) => match written.parse_int() {
       Some(number) => if number > 0 {
@@ -249,4 +252,30 @@ fn starts(line, written: String) -> Bool {
 /// Whether a line declares the function `definition`.
 fn declares(line, definition: String) -> Bool {
   line.contains("fn " + definition + "(") || line.contains("fn " + definition + "[")
+}
+
+/// `advise --frozen`: the program run as `strata run … --copies`, and each frozen value its runtime copied rather than froze in place, with the block that is held from outside it and where (SPEC.md 10.4).
+fn frozen_copies(cap console: Console, cap process: Process) -> Int {
+  mut arguments: []String = []
+  mut seen_command := false
+  for argument in process.arguments() {
+    if !seen_command && argument == "advise" {
+      seen_command = true
+      mut arguments.push("run")
+    } else if argument != "--frozen" {
+      mut arguments.push(argument)
+    }
+  }
+  mut arguments.push("--copies")
+  ran := process.run(program: process.program(), arguments, input: "") except problem {
+    return mistaken(messages: [f"strata advise --frozen: {problem.message}"], cap console)
+  }
+  found := [line for line in ran.errors.split("\n") where line.starts_with("copies: a frozen")]
+  if found.len() == 0 {
+    console.print("no frozen value was copied")
+  }
+  for line in found {
+    console.print(line.slice(from: 8, to: line.byte_len()))
+  }
+  0
 }

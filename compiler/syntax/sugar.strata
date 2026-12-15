@@ -84,28 +84,6 @@ pub type ContractHome =
   | RefinesResultElement(usize)
   | SaysNothing
 
-/// The parts of `x or { b }`: the subject and the fallback.
-pub type HandledNone = { pub subject: WrittenExpression, pub fallback: WrittenExpression }
-
-/// The parts of `x except e { b }`: the subject, the binder when one is
-/// written, and the fallback.
-pub type HandledError = {
-  pub subject:  WrittenExpression,
-  pub binder:   String?,
-  pub fallback: WrittenExpression,
-}
-
-/// The two sides of `a != b`.
-pub type Sides = { pub left: WrittenExpression, pub right: WrittenExpression }
-
-/// The parts of `place op= value`.
-pub type Compound = {
-  pub marked:  Bool,
-  pub place:   WrittenExpression,
-  pub applied: Operator,
-  pub value:   WrittenExpression,
-}
-
 /// `x except { P => b, … }`: `match x { Ok(v) => v, Err(e) => match e { P =>
 /// b, … } }`.
 pub fn handle_error_arms(
@@ -800,61 +778,6 @@ pub fn fallback_block(_value: WrittenExpression) -> WrittenExpression
   expression(position: _value.position, form: WrittenBlock { statements: [], result: _value })
 }
 
-/// The parts of `x except { b }` or `x except e { b }`, when an expression is
-/// the core form `handle_error` builds.
-pub fn read_handle_error(_written: WrittenExpression) -> HandledError?
-  ensures match it {
-    Some(parts) => handle_error(
-      position: _written.position,
-      subject:  parts.subject,
-      binder:   parts.binder,
-      fallback: parts.fallback,
-    )
-      == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenMatch { subject, arms, .. } => match arms.get(1) {
-      Some(second) => {
-        binder := caught_name(second)
-        if _written
-          == handle_error(position: _written.position, subject, binder, fallback: second.body) {
-          HandledError { subject, binder, fallback: second.body }
-        } else {
-          None
-        }
-      },
-      None => None,
-    },
-    _ => None,
-  }
-}
-
-/// `x except { b }` with no binder, or `x except e { b }`:
-/// `match x { Ok(v) => v, Err(e) => b }`.
-pub fn handle_error(
-  position: usize,
-  subject: WrittenExpression,
-  binder: String?,
-  fallback: WrittenExpression,
-) -> WrittenExpression
-  ensures subject_of(it) == Some(subject) {
-  caught := match binder {
-    Some(text) => binding(position, text),
-    None => pattern(position, form: WrittenWildcard),
-  }
-  two_arm_match(
-    position,
-    subject,
-    first:  unwrapping_arm(position, item: CoreOk),
-    second: arm(
-      position,
-      matched: core_pattern(position, item: CoreErr, inner: caught),
-      body:    fallback,
-    ),
-  )
-}
-
 /// The name an arm's pattern `Err(name)` binds.
 fn caught_name(_caught: WrittenArm) -> String? {
   match _caught.pattern {
@@ -872,334 +795,190 @@ fn caught_name(_caught: WrittenArm) -> String? {
   }
 }
 
-/// The parts of `place op= value`, when a statement is the core form
-/// `compound_assignment` builds.
-pub fn read_compound_assignment(_written: WrittenStatementForm) -> Compound?
-  ensures match it {
-    Some(parts) => compound_assignment(
-      marked:  parts.marked,
-      place:   parts.place,
-      applied: parts.applied,
-      value:   parts.value,
-    )
-      == _written,
-    None => true,
-  } {
-  match _written {
-    WrittenAssign { marked, place, value: assigned } => match assigned.form {
-      WrittenOperator { operator: applied, operands } => match operands.get(1) {
-        Some(value) => if _written == compound_assignment(marked, place, applied, value) {
-          Compound { marked, place, applied, value }
-        } else {
-          None
-        },
-        None => None,
-      },
-      _ => None,
-    },
-    _ => None,
-  }
-}
-
-/// `place op= value`: the assignment of `place op value` to the place.
-pub fn compound_assignment(
-  marked: Bool,
-  place: WrittenExpression,
-  applied: Operator,
-  value: WrittenExpression,
-) -> WrittenStatementForm
-  ensures it
-    == (WrittenAssign {
-      marked,
-      place,
-      value: operator(position: place.position, applied, operands: [place, value]),
-    }) {
-  WrittenAssign {
-    marked,
-    place,
-    value: operator(position: place.position, applied, operands: [place, value]),
-  }
-}
-
-/// A sugar whose core form is an expression, one for each pair of a builder
-/// and its reader.
+/// A sugar of SPEC.md section 2 whose core form is an expression, with the parts it is written from: one row of the sugar table each.
 pub type Sugar =
-  | PropagatedError
-  | PropagatedNone
-  | HandledNoneSugar
-  | HandledErrorSugar
-  | NotEqual
-  | OptionTypeSugar
-  | ListTypeSugar
-  | ArrayTypeSugar
-  | FixedArrayTypeSugar
-  | ResultTypeSugar
+  // `x!`
+  | PropagatedError { pub subject: WrittenExpression }
+  // `x?`
+  | PropagatedNone { pub subject: WrittenExpression }
+  // `x or { b }`
+  | HandledNone { pub subject: WrittenExpression, pub fallback: WrittenExpression }
+  // `x except { b }`, `x except e { b }`
+  | HandledError {
+    pub subject:  WrittenExpression,
+    pub binder:   String?,
+    pub fallback: WrittenExpression,
+  }
+  // `a != b`
+  | NotEqual { pub left: WrittenExpression, pub right: WrittenExpression }
+  // `T?`
+  | OptionType { pub inner: WrittenExpression }
+  // `[]T`
+  | ListType { pub inner: WrittenExpression }
+  // `[..]T`
+  | ArrayType { pub inner: WrittenExpression }
+  // `[n]T`
+  | FixedArrayType { pub inner: WrittenExpression, pub size: WrittenExpression }
+  // `A ! E`
+  | ResultType { pub value: WrittenExpression, pub error: WrittenExpression }
 
-/// A sugar whose core form is a statement.
+/// The row of the sugar table a sugar is in, without its parts.
+pub type SugarForm =
+  | PropagatedErrorForm
+  | PropagatedNoneForm
+  | HandledNoneForm
+  | HandledErrorForm
+  | NotEqualForm
+  | OptionTypeForm
+  | ListTypeForm
+  | ArrayTypeForm
+  | FixedArrayTypeForm
+  | ResultTypeForm
+
+/// A sugar of SPEC.md section 2 whose core form is a statement, with its parts.
 pub type StatementSugar =
-  | CompoundAssignment
-  | EndlessLoop
+  // `place op= value`
+  | CompoundAssignment {
+    pub marked:  Bool,
+    pub place:   WrittenExpression,
+    pub applied: Operator,
+    pub value:   WrittenExpression,
+  }
+  // `loop { … }`, its `true` at `position`
+  | EndlessLoop { pub position: usize, pub body: WrittenExpression }
 
-/// What a sugar's builder makes of what its reader reads in an expression;
-/// None when the expression does not read as that sugar.
-pub fn rebuilt(form: Sugar, written: WrittenExpression) -> WrittenExpression? {
-  match form {
-    PropagatedError => match read_propagate_error(written) {
-      Some(subject) => propagate_error(position: written.position, subject),
-      None => None,
-    },
-    PropagatedNone => match read_propagate_none(written) {
-      Some(subject) => propagate_none(position: written.position, subject),
-      None => None,
-    },
-    HandledNoneSugar => match read_handle_none(written) {
-      Some(parts) => handle_none(
-        position: written.position,
-        subject:  parts.subject,
-        fallback: parts.fallback,
-      ),
-      None => None,
-    },
-    HandledErrorSugar => match read_handle_error(written) {
-      Some(parts) => handle_error(
-        position: written.position,
-        subject:  parts.subject,
-        binder:   parts.binder,
-        fallback: parts.fallback,
-      ),
-      None => None,
-    },
-    NotEqual => match read_not_equal(written) {
-      Some(sides) => not_equal(position: written.position, left: sides.left, right: sides.right),
-      None => None,
-    },
-    OptionTypeSugar => match read_option_type(written) {
-      Some(inner) => option_type(position: written.position, inner),
-      None => None,
-    },
-    ListTypeSugar => match read_list_type(written) {
-      Some(inner) => list_type(position: written.position, inner),
-      None => None,
-    },
-    ArrayTypeSugar => match read_array_type(written) {
-      Some(inner) => array_type(position: written.position, inner),
-      None => None,
-    },
-    FixedArrayTypeSugar => match read_fixed_array_type(written) {
-      Some(sides) => fixed_array_type(
-        position: written.position,
-        inner:    sides.left,
-        size:     sides.right,
-      ),
-      None => None,
-    },
-    ResultTypeSugar => match read_result_type(written) {
-      Some(sides) => result_type(position: written.position, value: sides.left, error: sides.right),
-      None => None,
-    },
+/// The row of the statement sugar table a statement sugar is in.
+pub type StatementSugarForm =
+  | CompoundAssignmentForm
+  | EndlessLoopForm
+
+/// A type sugar's core form: core's type `item` applied to `arity` types.
+pub type CoreApplication = { pub item: CoreItem, pub arity: usize }
+
+/// The row a sugar is in.
+pub fn form_of(sugar: Sugar) -> SugarForm {
+  match sugar {
+    PropagatedError { .. } => PropagatedErrorForm,
+    PropagatedNone { .. } => PropagatedNoneForm,
+    HandledNone { .. } => HandledNoneForm,
+    HandledError { .. } => HandledErrorForm,
+    NotEqual { .. } => NotEqualForm,
+    OptionType { .. } => OptionTypeForm,
+    ListType { .. } => ListTypeForm,
+    ArrayType { .. } => ArrayTypeForm,
+    FixedArrayType { .. } => FixedArrayTypeForm,
+    ResultType { .. } => ResultTypeForm,
   }
 }
 
-/// What a statement sugar's builder makes of what its reader reads in a
-/// statement; None when the statement does not read as that sugar.
-pub fn rebuilt_statement(
-  form: StatementSugar,
-  written: WrittenStatementForm,
-) -> WrittenStatementForm? {
-  match form {
-    CompoundAssignment => match read_compound_assignment(written) {
-      Some(parts) => compound_assignment(
-        marked:  parts.marked,
-        place:   parts.place,
-        applied: parts.applied,
-        value:   parts.value,
-      ),
-      None => None,
-    },
-    EndlessLoop => match read_endless_loop(written) {
-      Some(body) => match written {
-        WrittenWhile { condition, .. } => endless_loop(position: condition.position, body),
-        _ => None,
-      },
-      None => None,
-    },
+/// The row a statement sugar is in.
+pub fn statement_form_of(sugar: StatementSugar) -> StatementSugarForm {
+  match sugar {
+    CompoundAssignment { .. } => CompoundAssignmentForm,
+    EndlessLoop { .. } => EndlessLoopForm,
   }
 }
 
-/// SPEC.md 2.11 `sugar_pairs`: each sugar's builder and reader are inverse:
-/// an expression that reads as a sugar is what the builder makes of its parts.
-law sugar_pairs(form: Sugar, written: WrittenExpression)
-  holds match rebuilt(form, written) {
-    Some(again) => again == written,
-    None => true,
-  }
-
-/// SPEC.md 2.11 `sugar_pairs`, for the sugars that are statements.
-law statement_sugar_pairs(form: StatementSugar, written: WrittenStatementForm)
-  holds match rebuilt_statement(form, written) {
-    Some(again) => again == written,
-    None => true,
-  }
-
-/// SPEC.md 2.11 `sugar_pairs` for `x!`: reading what `propagate_error` built gives its parts back.
-law propagate_error_reads_back(position: usize, subject: WrittenExpression)
-  holds read_propagate_error(propagate_error(position, subject)) == Some(subject)
-  by simplify
-
-/// What `propagate_error` builds is a match on its subject.
-law propagate_error_subject(position: usize, subject: WrittenExpression)
-  holds subject_of(propagate_error(position, subject)) == Some(subject)
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `x?`: reading what `propagate_none` built gives its parts back.
-law propagate_none_reads_back(position: usize, subject: WrittenExpression)
-  holds read_propagate_none(propagate_none(position, subject)) == Some(subject)
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `x or { b }`: reading what `handle_none` built gives its parts back.
-law handle_none_reads_back(position: usize, subject, fallback: WrittenExpression)
-  holds read_handle_none(handle_none(position, subject, fallback))
-    == Some(HandledNone { subject, fallback })
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `x except { b }` and `x except e { b }`: reading what `handle_error` built gives its parts back.
-law handle_error_reads_back(
-  position: usize,
-  subject: WrittenExpression,
-  binder: String?,
-  fallback: WrittenExpression,
-)
-  holds read_handle_error(handle_error(position, subject, binder, fallback))
-    == Some(HandledError { subject, binder, fallback })
-  by {
-    match binder {
-      _ => simplify,
-    }
-  }
-
-/// SPEC.md 2.11 `sugar_pairs` for `place op= value`: reading what `compound_assignment` built gives its parts back.
-law compound_assignment_reads_back(
-  marked: Bool,
-  place: WrittenExpression,
-  applied: Operator,
-  value: WrittenExpression,
-)
-  holds read_compound_assignment(compound_assignment(marked, place, applied, value))
-    == Some(Compound { marked, place, applied, value })
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `a != b`: reading what `not_equal` built gives its parts back.
-law not_equal_reads_back(position: usize, left, right: WrittenExpression)
-  holds read_not_equal(not_equal(position, left, right)) == Some(Sides { left, right })
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `T?`: reading what `option_type` built gives its parts back.
-law option_type_reads_back(position: usize, inner: WrittenExpression)
-  holds read_option_type(option_type(position, inner)) == Some(inner)
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `[]T`: reading what `list_type` built gives its parts back.
-law list_type_reads_back(position: usize, inner: WrittenExpression)
-  holds read_list_type(list_type(position, inner)) == Some(inner)
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `[..]T`: reading what `array_type` built gives its parts back.
-law array_type_reads_back(position: usize, inner: WrittenExpression)
-  holds read_array_type(array_type(position, inner)) == Some(inner)
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `[n]T`: reading what `fixed_array_type` built gives its parts back.
-law fixed_array_type_reads_back(position: usize, inner, size: WrittenExpression)
-  holds read_fixed_array_type(fixed_array_type(position, inner, size))
-    == Some(Sides { left: inner, right: size })
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `A ! E`: reading what `result_type` built gives its parts back.
-law result_type_reads_back(position: usize, value, error: WrittenExpression)
-  holds read_result_type(result_type(position, value, error))
-    == Some(Sides { left: value, right: error })
-  by simplify
-
-/// SPEC.md 2.11 `sugar_pairs` for `loop { … }`: reading what `endless_loop` built gives its parts back.
-law endless_loop_reads_back(position: usize, body: WrittenExpression)
-  holds read_endless_loop(endless_loop(position, body)) == Some(body)
-  by simplify
-
-/// The subject of `x!`, when an expression is the core form `propagate_error`
-/// builds.
-pub fn read_propagate_error(_written: WrittenExpression) -> WrittenExpression?
-  ensures match it {
-    Some(subject) => propagate_error(position: _written.position, subject) == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenMatch { subject, .. } => if _written
-      == propagate_error(position: _written.position, subject) {
-      subject
-    } else {
-      None
-    },
+/// The core type a type sugar's row applies; None for the rows that are not types.
+pub fn core_application(form: SugarForm) -> CoreApplication? {
+  match form {
+    OptionTypeForm => CoreApplication { item: CoreOption, arity: 1 },
+    ListTypeForm => CoreApplication { item: CoreList, arity: 1 },
+    ArrayTypeForm => CoreApplication { item: CoreArray, arity: 1 },
+    FixedArrayTypeForm => CoreApplication { item: CoreArray, arity: 2 },
+    ResultTypeForm => CoreApplication { item: CoreResult, arity: 2 },
     _ => None,
   }
 }
 
-/// `x!`: `match x { Ok(v) => v, Err(e) => return Err(e) }`.
-pub fn propagate_error(position: usize, subject: WrittenExpression) -> WrittenExpression
-  ensures subject_of(it) == Some(subject) {
-  returned := expression(
-    position,
-    form: WrittenReturn {
-      value: apply(
-        position,
-        function: core(position, item: CoreErr),
-        values:   [name(position, text: error_binder())],
-      ),
-    },
-  )
-  two_arm_match(
-    position,
-    subject,
-    first:  unwrapping_arm(position, item: CoreOk),
-    second: arm(
+/// The name core gives a type `CoreApplication` applies.
+pub fn core_type_name(item: CoreItem) -> String? {
+  match item {
+    CoreOption => "Option",
+    CoreList => "List",
+    CoreArray => "Array",
+    CoreResult => "Result",
+    _ => None,
+  }
+}
+
+/// Core's type `item` applied to `items`.
+fn core_applied(position: usize, item: CoreItem, items: []WrittenExpression) -> WrittenExpression
+  ensures it.position == position {
+  expression(position, form: WrittenBracket { base: core(position, item), items })
+}
+
+/// The sugar table: each sugar's core form, at `position` (SPEC.md section 2).
+pub fn desugared(position: usize, sugar: Sugar) -> WrittenExpression
+  ensures it.position == position {
+  match sugar {
+    PropagatedError { subject } => two_arm_match(
       position,
-      matched: core_pattern(
+      subject,
+      first:  unwrapping_arm(position, item: CoreOk),
+      second: arm(
         position,
-        item:  CoreErr,
-        inner: binding(position, text: error_binder()),
+        matched: core_pattern(
+          position,
+          item:  CoreErr,
+          inner: binding(position, text: error_binder()),
+        ),
+        body:    expression(
+          position,
+          form: WrittenReturn {
+            value: apply(
+              position,
+              function: core(position, item: CoreErr),
+              values:   [name(position, text: error_binder())],
+            ),
+          },
+        ),
       ),
-      body:    returned,
     ),
-  )
-}
-
-/// The subject of `x?`, when an expression is the core form `propagate_none`
-/// builds.
-pub fn read_propagate_none(_written: WrittenExpression) -> WrittenExpression?
-  ensures match it {
-    Some(subject) => propagate_none(position: _written.position, subject) == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenMatch { subject, .. } => if _written
-      == propagate_none(position: _written.position, subject) {
-      subject
-    } else {
-      None
-    },
-    _ => None,
+    PropagatedNone { subject } => two_arm_match(
+      position,
+      subject,
+      first:  unwrapping_arm(position, item: CoreSome),
+      second: none_arm(
+        position,
+        body: expression(position, form: WrittenReturn { value: core(position, item: CoreNone) }),
+      ),
+    ),
+    HandledNone { subject, fallback } => two_arm_match(
+      position,
+      subject,
+      first:  unwrapping_arm(position, item: CoreSome),
+      second: none_arm(position, body: fallback),
+    ),
+    HandledError { subject, binder, fallback } => two_arm_match(
+      position,
+      subject,
+      first:  unwrapping_arm(position, item: CoreOk),
+      second: arm(
+        position,
+        matched: core_pattern(
+          position,
+          item:  CoreErr,
+          inner: match binder {
+            Some(text) => binding(position, text),
+            None => pattern(position, form: WrittenWildcard),
+          },
+        ),
+        body:    fallback,
+      ),
+    ),
+    NotEqual { left, right } => expression(
+      position,
+      form: WrittenNot {
+        value: operator(position, applied: OperatorEqual, operands: [left, right]),
+      },
+    ),
+    OptionType { inner } => core_applied(position, item: CoreOption, items: [inner]),
+    ListType { inner } => core_applied(position, item: CoreList, items: [inner]),
+    ArrayType { inner } => core_applied(position, item: CoreArray, items: [inner]),
+    FixedArrayType { inner, size } => core_applied(position, item: CoreArray, items: [inner, size]),
+    ResultType { value, error } => core_applied(position, item: CoreResult, items: [value, error]),
   }
-}
-
-/// `x?`: `match x { Some(v) => v, None => return None }`.
-pub fn propagate_none(position: usize, subject: WrittenExpression) -> WrittenExpression
-  ensures subject_of(it) == Some(subject) {
-  returned := expression(position, form: WrittenReturn { value: core(position, item: CoreNone) })
-  two_arm_match(
-    position,
-    subject,
-    first:  unwrapping_arm(position, item: CoreSome),
-    second: none_arm(position, body: returned),
-  )
 }
 
 /// The arm for core's `None`.
@@ -1214,260 +993,194 @@ fn none_arm(position: usize, body: WrittenExpression) -> WrittenArm {
   )
 }
 
-/// The parts of `x or { b }`, when an expression is the core form
-/// `handle_none` builds.
-pub fn read_handle_none(_written: WrittenExpression) -> HandledNone?
-  ensures match it {
-    Some(parts) => handle_none(
-      position: _written.position,
-      subject:  parts.subject,
-      fallback: parts.fallback,
-    )
-      == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenMatch { subject, arms, .. } => match arms.get(1) {
-      Some(second) => if _written
-        == handle_none(position: _written.position, subject, fallback: second.body) {
-        HandledNone { subject, fallback: second.body }
-      } else {
-        None
-      },
-      None => None,
+/// The statement sugar table: each statement sugar's core form.
+pub fn desugared_statement(sugar: StatementSugar) -> WrittenStatementForm {
+  match sugar {
+    CompoundAssignment { marked, place, applied, value } => WrittenAssign {
+      marked,
+      place,
+      value: operator(position: place.position, applied, operands: [place, value]),
     },
-    _ => None,
-  }
-}
-
-/// `x or { b }`: `match x { Some(v) => v, None => b }`.
-pub fn handle_none(position: usize, subject, fallback: WrittenExpression) -> WrittenExpression
-  ensures subject_of(it) == Some(subject) {
-  two_arm_match(
-    position,
-    subject,
-    first:  unwrapping_arm(position, item: CoreSome),
-    second: none_arm(position, body: fallback),
-  )
-}
-
-/// The sides of `a != b`, when an expression is the core form `not_equal`
-/// builds.
-pub fn read_not_equal(_written: WrittenExpression) -> Sides?
-  ensures match it {
-    Some(sides) => not_equal(position: _written.position, left: sides.left, right: sides.right)
-      == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenNot { value } => match value.form {
-      WrittenOperator { operands, .. } => match (operands.get(0), operands.get(1)) {
-        (Some(left), Some(right)) => if _written
-          == not_equal(position: _written.position, left, right) {
-          Sides { left, right }
-        } else {
-          None
-        },
-        _ => None,
-      },
-      _ => None,
-    },
-    _ => None,
-  }
-}
-
-/// `a != b`: `Not` of `a == b`.
-pub fn not_equal(position: usize, left, right: WrittenExpression) -> WrittenExpression
-  ensures it.form
-    == (WrittenNot { value: operator(position, applied: OperatorEqual, operands: [left, right]) }) {
-  expression(
-    position,
-    form: WrittenNot { value: operator(position, applied: OperatorEqual, operands: [left, right]) },
-  )
-}
-
-/// The `T` of `T?`, when a type is the core form `option_type` builds.
-pub fn read_option_type(_written: WrittenExpression) -> WrittenExpression?
-  ensures match it {
-    Some(inner) => option_type(position: _written.position, inner) == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenBracket { items, .. } => match items.get(0) {
-      Some(inner) => if _written == option_type(position: _written.position, inner) {
-        inner
-      } else {
-        None
-      },
-      None => None,
-    },
-    _ => None,
-  }
-}
-
-/// `T?`: `Option[T]`.
-pub fn option_type(position: usize, inner: WrittenExpression) -> WrittenExpression
-  ensures it.form == (WrittenBracket { base: core(position, item: CoreOption), items: [inner] }) {
-  expression(
-    position,
-    form: WrittenBracket { base: core(position, item: CoreOption), items: [inner] },
-  )
-}
-
-/// The `T` of `[]T`, when a type is the core form `list_type` builds.
-pub fn read_list_type(_written: WrittenExpression) -> WrittenExpression?
-  ensures match it {
-    Some(inner) => list_type(position: _written.position, inner) == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenBracket { items, .. } => match items.get(0) {
-      Some(inner) => if _written == list_type(position: _written.position, inner) {
-        inner
-      } else {
-        None
-      },
-      None => None,
-    },
-    _ => None,
-  }
-}
-
-/// `[]T`: `List[T]`.
-pub fn list_type(position: usize, inner: WrittenExpression) -> WrittenExpression
-  ensures it.form == (WrittenBracket { base: core(position, item: CoreList), items: [inner] }) {
-  expression(
-    position,
-    form: WrittenBracket { base: core(position, item: CoreList), items: [inner] },
-  )
-}
-
-/// The `T` of `[..]T`, when a type is the core form `array_type` builds.
-pub fn read_array_type(_written: WrittenExpression) -> WrittenExpression?
-  ensures match it {
-    Some(inner) => array_type(position: _written.position, inner) == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenBracket { items, .. } => match items.get(0) {
-      Some(inner) => if _written == array_type(position: _written.position, inner) {
-        inner
-      } else {
-        None
-      },
-      None => None,
-    },
-    _ => None,
-  }
-}
-
-/// `[..]T`: `Array[T]`, an array whose length is known while running.
-pub fn array_type(position: usize, inner: WrittenExpression) -> WrittenExpression
-  ensures it.form == (WrittenBracket { base: core(position, item: CoreArray), items: [inner] }) {
-  expression(
-    position,
-    form: WrittenBracket { base: core(position, item: CoreArray), items: [inner] },
-  )
-}
-
-/// The `T` (left) and `n` (right) of `[n]T`, when a type is the core form
-/// `fixed_array_type` builds.
-pub fn read_fixed_array_type(_written: WrittenExpression) -> Sides?
-  ensures match it {
-    Some(sides) => fixed_array_type(
-      position: _written.position,
-      inner:    sides.left,
-      size:     sides.right,
-    )
-      == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenBracket { items, .. } => match (items.get(0), items.get(1)) {
-      (Some(left), Some(right)) => if _written
-        == fixed_array_type(position: _written.position, inner: left, size: right) {
-        Sides { left, right }
-      } else {
-        None
-      },
-      _ => None,
-    },
-    _ => None,
-  }
-}
-
-/// `[n]T`: `Array[T, n]`, an array of exactly `n` elements.
-pub fn fixed_array_type(position: usize, inner, size: WrittenExpression) -> WrittenExpression
-  ensures it.form
-    == (WrittenBracket { base: core(position, item: CoreArray), items: [inner, size] }) {
-  expression(
-    position,
-    form: WrittenBracket { base: core(position, item: CoreArray), items: [inner, size] },
-  )
-}
-
-/// The `A` and `E` of `A ! E`, when a type is the core form `result_type`
-/// builds.
-pub fn read_result_type(_written: WrittenExpression) -> Sides?
-  ensures match it {
-    Some(sides) => result_type(position: _written.position, value: sides.left, error: sides.right)
-      == _written,
-    None => true,
-  } {
-  match _written.form {
-    WrittenBracket { items, .. } => match (items.get(0), items.get(1)) {
-      (Some(left), Some(right)) => if _written
-        == result_type(position: _written.position, value: left, error: right) {
-        Sides { left, right }
-      } else {
-        None
-      },
-      _ => None,
-    },
-    _ => None,
-  }
-}
-
-/// `A ! E`: `Result[A, E]`.
-pub fn result_type(position: usize, value, error: WrittenExpression) -> WrittenExpression
-  ensures it.form
-    == (WrittenBracket { base: core(position, item: CoreResult), items: [value, error] }) {
-  expression(
-    position,
-    form: WrittenBracket { base: core(position, item: CoreResult), items: [value, error] },
-  )
-}
-
-/// The body of `loop { … }`, when a statement is the core form `endless_loop`
-/// builds.
-pub fn read_endless_loop(_written: WrittenStatementForm) -> WrittenExpression?
-  ensures match it {
-    Some(body) => match _written {
-      WrittenWhile { condition, .. } => endless_loop(position: condition.position, body)
-        == _written,
-      _ => false,
-    },
-    None => true,
-  } {
-  match _written {
-    WrittenWhile { condition, body, .. } => if _written
-      == endless_loop(position: condition.position, body) {
-      body
-    } else {
-      None
-    },
-    _ => None,
-  }
-}
-
-/// `loop { … }`: a `while` whose condition is `true`.
-pub fn endless_loop(position: usize, body: WrittenExpression) -> WrittenStatementForm
-  ensures it
-    == (WrittenWhile {
+    EndlessLoop { position, body } => WrittenWhile {
       condition: core(position, item: CoreTrue),
       invariants: [],
       decreases_: [],
       body,
-    }) {
-  WrittenWhile { condition: core(position, item: CoreTrue), invariants: [], decreases_: [], body }
+    },
+  }
 }
+
+/// The parts row `form` would have in an expression, read off where its core form keeps them; the table decides whether they are its parts.
+fn candidate(form: SugarForm, written: WrittenExpression) -> Sugar? {
+  match form {
+    PropagatedErrorForm => match subject_of(written) {
+      Some(subject) => PropagatedError { subject },
+      None => None,
+    },
+    PropagatedNoneForm => match subject_of(written) {
+      Some(subject) => PropagatedNone { subject },
+      None => None,
+    },
+    HandledNoneForm => match (subject_of(written), second_arm(written)) {
+      (Some(subject), Some(second)) => HandledNone { subject, fallback: second.body },
+      _ => None,
+    },
+    HandledErrorForm => match (subject_of(written), second_arm(written)) {
+      (Some(subject), Some(second)) => HandledError {
+        subject,
+        binder: caught_name(second),
+        fallback: second.body,
+      },
+      _ => None,
+    },
+    NotEqualForm => match written.form {
+      WrittenNot { value } => match (operand(value, index: 0), operand(value, index: 1)) {
+        (Some(left), Some(right)) => NotEqual { left, right },
+        _ => None,
+      },
+      _ => None,
+    },
+    OptionTypeForm => match bracket_item(written, index: 0) {
+      Some(inner) => OptionType { inner },
+      None => None,
+    },
+    ListTypeForm => match bracket_item(written, index: 0) {
+      Some(inner) => ListType { inner },
+      None => None,
+    },
+    ArrayTypeForm => match bracket_item(written, index: 0) {
+      Some(inner) => ArrayType { inner },
+      None => None,
+    },
+    FixedArrayTypeForm => match (bracket_item(written, index: 0), bracket_item(written, index: 1)) {
+      (Some(inner), Some(size)) => FixedArrayType { inner, size },
+      _ => None,
+    },
+    ResultTypeForm => match (bracket_item(written, index: 0), bracket_item(written, index: 1)) {
+      (Some(value), Some(error)) => ResultType { value, error },
+      _ => None,
+    },
+  }
+}
+
+/// The second arm of a match.
+fn second_arm(_written: WrittenExpression) -> WrittenArm? {
+  match _written.form {
+    WrittenMatch { arms, .. } => arms.get(1),
+    _ => None,
+  }
+}
+
+/// An operand of an operator.
+fn operand(_written: WrittenExpression, index: usize) -> WrittenExpression? {
+  match _written.form {
+    WrittenOperator { operands, .. } => operands.get(index),
+    _ => None,
+  }
+}
+
+/// The operator an expression applies.
+fn applied_operator(_written: WrittenExpression) -> Operator? {
+  match _written.form {
+    WrittenOperator { operator: applied, .. } => applied,
+    _ => None,
+  }
+}
+
+/// An item of a bracket.
+fn bracket_item(_written: WrittenExpression, index: usize) -> WrittenExpression? {
+  match _written.form {
+    WrittenBracket { items, .. } => items.get(index),
+    _ => None,
+  }
+}
+
+/// The sugar of row `form` an expression is the core form of, read from the table backwards.
+pub fn resugared(form: SugarForm, written: WrittenExpression) -> Sugar?
+  ensures match it {
+    Some(sugar) => form_of(sugar) == form
+      && desugared(position: written.position, sugar) == written,
+    None => true,
+  } {
+  match candidate(form, written) {
+    Some(sugar) => if form_of(sugar) == form
+      && desugared(position: written.position, sugar) == written {
+      sugar
+    } else {
+      None
+    },
+    None => None,
+  }
+}
+
+/// The statement sugar of row `form` a statement is the core form of.
+pub fn resugared_statement(
+  form: StatementSugarForm,
+  written: WrittenStatementForm,
+) -> StatementSugar?
+  ensures match it {
+    Some(sugar) => statement_form_of(sugar) == form && desugared_statement(sugar) == written,
+    None => true,
+  } {
+  match statement_candidate(form, written) {
+    Some(sugar) => if statement_form_of(sugar) == form && desugared_statement(sugar) == written {
+      sugar
+    } else {
+      None
+    },
+    None => None,
+  }
+}
+
+/// The parts row `form` would have in a statement, read off where its core form keeps them.
+fn statement_candidate(form: StatementSugarForm, written: WrittenStatementForm) -> StatementSugar? {
+  match form {
+    CompoundAssignmentForm => match written {
+      WrittenAssign { marked, place, value: assigned } => match (
+        applied_operator(assigned),
+        operand(assigned, index: 1),
+      ) {
+        (Some(applied), Some(value)) => CompoundAssignment { marked, place, applied, value },
+        _ => None,
+      },
+      _ => None,
+    },
+    EndlessLoopForm => match written {
+      WrittenWhile { condition, body, .. } => EndlessLoop { position: condition.position, body },
+      _ => None,
+    },
+  }
+}
+
+/// SPEC.md 2.11 `sugar_pairs`: reading a sugar's core form as its row gives the sugar back.
+law sugar_reads_back(position: usize, sugar: Sugar)
+  holds resugared(form: form_of(sugar), written: desugared(position, sugar)) == Some(sugar)
+  by {
+    match sugar {
+      PropagatedError { .. } => simplify,
+      PropagatedNone { .. } => simplify,
+      HandledNone { .. } => simplify,
+      HandledError { binder, .. } => {
+        match binder {
+          _ => simplify,
+        }
+      },
+      NotEqual { .. } => simplify,
+      OptionType { .. } => simplify,
+      ListType { .. } => simplify,
+      ArrayType { .. } => simplify,
+      FixedArrayType { .. } => simplify,
+      ResultType { .. } => simplify,
+    }
+  }
+
+/// SPEC.md 2.11 `sugar_pairs`, for the sugars that are statements.
+law statement_sugar_reads_back(sugar: StatementSugar)
+  holds resugared_statement(form: statement_form_of(sugar), written: desugared_statement(sugar))
+    == Some(sugar)
+  by {
+    match sugar {
+      CompoundAssignment { .. } => simplify,
+      EndlessLoop { .. } => simplify,
+    }
+  }

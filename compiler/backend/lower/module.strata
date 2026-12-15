@@ -14476,7 +14476,8 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
     return_frame(mut l, mut f)
     return
   }
-  made := foreign_call(mut l, mut f, symbol: "strata_copy_start", arguments: [0])
+  routine_address := word(b: mut f.builder, operation: FunctionAddress(instance.name))
+  made := foreign_call(mut l, mut f, symbol: "strata_copy_start", arguments: [0, routine_address])
   copy := kept(mut f, value: made)
   bit := truth(b: mut f.builder, word: made)
   work := new_block(mut f.builder)
