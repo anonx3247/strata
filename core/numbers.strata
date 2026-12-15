@@ -1425,6 +1425,15 @@ law real_mul_commutes(a, b: Real)
 
 law real_mul_associates(a, b, c: Real)
   holds a * b * c == a * (b * c)
+  by {
+    lemma left_lowest: gcd((a * b * c).numerator, (a * b * c).denominator) == 1 by nonlinear
+    lemma left_positive: (a * b * c).denominator > 0 by nonlinear
+    lemma right_lowest: gcd((a * (b * c)).numerator, (a * (b * c)).denominator) == 1 by nonlinear
+    lemma right_positive: (a * (b * c)).denominator > 0 by nonlinear
+    lemma cross: (a * b * c).numerator * (a * (b * c)).denominator
+      == (a * (b * c)).numerator * (a * b * c).denominator by nonlinear
+    equal_by_cross(left: a * b * c, right: a * (b * c))
+  }
 
 law real_one_multiplies_nothing(a: Real)
   holds a * 1.0 == a
@@ -1435,6 +1444,16 @@ law real_reciprocal_cancels(a: Real)
 
 law real_mul_distributes(a, b, c: Real)
   holds a * (b + c) == a * b + a * c
+  by {
+    lemma left_lowest: gcd((a * (b + c)).numerator, (a * (b + c)).denominator) == 1 by nonlinear
+    lemma left_positive: (a * (b + c)).denominator > 0 by nonlinear
+    lemma right_lowest: gcd((a * b + a * c).numerator, (a * b + a * c).denominator)
+      == 1 by nonlinear
+    lemma right_positive: (a * b + a * c).denominator > 0 by nonlinear
+    lemma cross: (a * (b + c)).numerator * (a * b + a * c).denominator
+      == (a * b + a * c).numerator * (a * (b + c)).denominator by nonlinear
+    equal_by_cross(left: a * (b + c), right: a * b + a * c)
+  }
 
 law real_order_irreflexive(a: Real)
   holds !(a < a)
