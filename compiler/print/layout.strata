@@ -61,7 +61,7 @@ fn aligned(_text: String) -> String
   if !_text.contains(COLUMN_MARK) {
     return _text
   }
-  lines := _text.split("\n")
+  lines := pieces(_text, separator: 10)
   join(parts: aligned_lines(lines, from: 0, to: lines.len()), separator: "\n")
 }
 
@@ -156,7 +156,7 @@ fn column_widths(lines: []String, from, to, depth: usize) -> []Int
   mut widths: []Int = []
   for index in from..to {
     if index == from || is_member(line: lines[index], depth) {
-      cells := lines[index].split(COLUMN_MARK)
+      cells := pieces(lines[index], separator: 11)
       for column in 0..cells.len() {
         if column + 1 < cells.len() {
           if column >= widths.len() {
@@ -175,7 +175,7 @@ fn column_widths(lines: []String, from, to, depth: usize) -> []Int
 
 /// A member's line with the text before each mark padded to its column's width.
 fn padded(line: String, widths: []Int) -> String {
-  cells := line.split(COLUMN_MARK)
+  cells := pieces(line, separator: 11)
   mut written := ""
   for column in 0..cells.len() {
     written = if column + 1 < cells.len() && column < widths.len() {
@@ -199,7 +199,8 @@ fn closes_item(_line: String, depth: usize) -> Bool {
 /// The spaces a line starts with.
 fn indentation_of(_line: String) -> usize {
   mut count: usize = 0
-  while count < _line.byte_len() && _line.byte_at(count) == 32 {
+  while count < _line.byte_len() && _line.byte_at(count) == 32
+    decreases _line.byte_len() - count {
     count += 1
   }
   count
@@ -223,16 +224,16 @@ fn render_part(
     Words(text) => write_words(progress, text),
     Sequence(parts) => {
       mut current := progress
-      mut leads := leads_after(parts, flat)
-      for part in parts {
-        lead := mut leads.pop() or Lead { width: 0, ended: false }
+      leads := leads_after(parts, flat)
+      for index in 0..parts.len() {
+        lead := leads[parts.len() - 1 - index]
         after := if lead.ended {
           lead.width
         } else {
           lead.width + trailing
         }
         current = render_part(
-          document: part,
+          document: parts[index],
           depth,
           flat,
           trailing: after,
@@ -304,9 +305,28 @@ fn write_words(progress: Progress, text: String) -> Progress
   }
 }
 
+/// The pieces of a text between the bytes `separator`.
+fn pieces(_text: String, separator: u8) -> []String {
+  mut found: []String = []
+  mut start: usize = 0
+  for index in 0.._text.byte_len()
+    invariant start <= index {
+    if _text.byte_at(index) == separator {
+      mut found.push(_text.slice(from: start, to: index))
+      start = index + 1
+    }
+  }
+  mut found.push(_text.slice(from: start, to: _text.byte_len()))
+  found
+}
+
 /// That many spaces.
 pub fn spaces_of(_count: Int) -> String {
-  " ".repeat(_count)
+  mut written := ""
+  for step in 0.._count {
+    written += " "
+  }
+  written
 }
 
 /// The columns a text takes: its code points.
@@ -324,20 +344,24 @@ pub fn text_width(_text: String) -> Int where 0 <= it
 }
 
 /// The lead of the parts after each part, the last part's first.
-fn leads_after(parts: []Document, flat: Bool) -> []Lead {
+fn leads_after(parts: []Document, flat: Bool) -> []Lead
+  ensures it.len() == parts.len() {
   mut leads: []Lead = []
-  for part in parts {
-    mut leads.push(lead_of(document: part, flat))
+  for index in 0..parts.len()
+    invariant leads.len() == index {
+    mut leads.push(lead_of(document: parts[index], flat))
   }
   mut afters: []Lead = []
   mut rest := Lead { width: 0, ended: false }
-  mut index := leads.len()
-  while index > 0
-    invariant index <= leads.len()
-    decreases index {
-    index -= 1
+  mut remaining := leads.len()
+  while remaining > 0
+    invariant remaining <= leads.len()
+      && leads.len() == parts.len()
+      && afters.len() + remaining == leads.len()
+    decreases remaining {
+    remaining -= 1
     mut afters.push(rest)
-    rest = followed(lead: leads[index], rest)
+    rest = followed(lead: leads[remaining], rest)
   }
   afters
 }
@@ -351,25 +375,22 @@ fn followed(lead, rest: Lead) -> Lead {
   }
 }
 
-/// The lead of the parts.
-fn lead_of_parts(parts: []Document, flat: Bool) -> Lead {
-  mut total := 0
-  for part in parts {
-    lead := lead_of(document: part, flat)
-    total += lead.width
-    if lead.ended {
-      return Lead { width: total, ended: true }
-    }
-  }
-  Lead { width: total, ended: false }
-}
-
 /// The width of a document's start, up to the first place its line may
 /// break. A group not yet laid out is taken as broken.
 fn lead_of(document: Document, flat: Bool) -> Lead {
   match document {
     Words(text) => Lead { width: text_width(text), ended: false },
-    Sequence(parts) => lead_of_parts(parts, flat),
+    Sequence(parts) => {
+      mut total := 0
+      for part in parts {
+        lead := lead_of(document: part, flat)
+        total += lead.width
+        if lead.ended {
+          return Lead { width: total, ended: true }
+        }
+      }
+      Lead { width: total, ended: false }
+    },
     Group(inner) => lead_of(document: inner, flat),
     Nested(inner) => lead_of(document: inner, flat),
     Line(text) => if flat {
@@ -546,3 +567,58 @@ test a_group_that_fits_stays_on_one_line {
 law words_render_as_themselves(text: String, width, indentation: Int)
   requires text != "" && !text.contains(COLUMN_MARK)
   holds render(document: Words(text), width, indentation) == text
+
+/// Whether a document breaks only as the printer does: `Line(" ")`, `Line("")` and `WhenBroken(",")`.
+fn breaks_as_printed(_document: Document) -> Bool {
+  match _document {
+    Sequence(parts) => parts.all(part -> breaks_as_printed(part)),
+    Group(inner) => breaks_as_printed(inner),
+    Nested(inner) => breaks_as_printed(inner),
+    Line(text) => text == " " || text == "",
+    WhenBroken(text) => text == ",",
+    _ => true,
+  }
+}
+
+/// The document's words written on one line.
+fn written_flat(_document: Document) -> String {
+  match _document {
+    Words(text) => text,
+    Sequence(parts) => join(parts: [written_flat(part) for part in parts], separator: ""),
+    Group(inner) => written_flat(inner),
+    Nested(inner) => written_flat(inner),
+    Line(text) => text,
+    AtMargin(text) => text,
+    _ => "",
+  }
+}
+
+/// Whether a byte is layout alone: a space, a line break or a column mark.
+fn is_layout(_byte: u8) -> Bool {
+  _byte == 32 || _byte == 10 || _byte == 11
+}
+
+/// The text without its layout: no spaces, line breaks or column marks, and no comma whose next
+/// byte past layout closes a bracket.
+fn without_layout(_text: String) -> String {
+  mut kept := ""
+  for index in 0.._text.byte_len() {
+    byte := _text.byte_at(index)
+    if !is_layout(byte) && !(byte == 44 && closes_after(_text, after: index)) {
+      kept += _text.slice(from: index, to: index + 1)
+    }
+  }
+  kept
+}
+
+/// Whether the first byte after `after` that is not layout is `]`, `)` or `}`.
+fn closes_after(_text: String, after: usize) -> Bool
+  requires after < _text.byte_len() {
+  mut index := after + 1
+  while index < _text.byte_len() && is_layout(_text.byte_at(index))
+    decreases _text.byte_len() - index {
+    index += 1
+  }
+  index < _text.byte_len()
+    && (_text.byte_at(index) == 93 || _text.byte_at(index) == 41 || _text.byte_at(index) == 125)
+}
