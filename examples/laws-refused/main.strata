@@ -1169,6 +1169,7 @@ law get_is_first(_items: []Int, _place: usize)
 law get_at_length_less_one_is_none(_items: []Int)
   requires _items.len() > 0
   holds _items.get(_items.len() - 1) is None
+
 pub type Crate = { pub items: []Int } where !it.items.contains(7)
 
 fn emptied_crate(mut crate: Crate) {
@@ -1200,6 +1201,7 @@ fn after_lowered(given: Int) -> Int {
 law lowered_stays_positive(given: Int)
   requires given > 0
   holds after_lowered(given) > 0
+
 /// A list with one item put in at a place.
 fn put_at(xs: []Int, at: usize, value: Int) -> []Int
   requires at < xs.len() {
@@ -1216,6 +1218,7 @@ law put_reads_everywhere(xs: []Int, at, other: usize, value: Int)
     unfold put_at
     simplify
   }
+
 pub type Gauge = { pub level: Int, pub top: Int } where it.level <= it.top
 
 fn filled(given: Gauge, steps: usize) -> Gauge {
