@@ -49,6 +49,7 @@ word strata_free_in(word heap, word block);
 word strata_pages_start(word flags);
 word strata_heap_start(word near, word outer);
 word strata_heap_end(word heap);
+word strata_remote_frees_taken(word heap);
 word strata_heap_adopt(word taker, word giver);
 word strata_heap_limit(word heap, word words);
 // core.pages' walks over a value (copies, surveys, compactions): a walk record's words at the offsets `WALK_…`,
@@ -484,6 +485,7 @@ word strata_drop(word value);
 
 static void report_memory(void) {
   Heap *heap = &main_heap;
+  strata_remote_frees_taken(heap->pages);
   size_t cells = (size_t)__atomic_load_n(&((word *)*(word *)heap->pages)[REGION_CELLS_LIVE], __ATOMIC_SEQ_CST);
   size_t live_blocks = (size_t)TALLY(heap, LIVE_BLOCKS) + ended_live_blocks + cells, live_words = (size_t)TALLY(heap, LIVE_WORDS) + ended_live_words;
   size_t peak_words = (size_t)TALLY(heap, PEAK_WORDS) > ended_peak_words ? (size_t)TALLY(heap, PEAK_WORDS) : ended_peak_words;
@@ -577,6 +579,7 @@ static void freed_block_used(word value) {
 // still live in a heap that ended as its code wrote (`clean`) was never
 // freed: it is counted with the blocks live at the program's end.
 static void heap_end(Heap *heap, int clean) {
+  if (clean) strata_remote_frees_taken(heap->pages);
   pthread_mutex_lock(&totals_lock);
   if (clean) {
     ended_live_blocks += (size_t)TALLY(heap, LIVE_BLOCKS);
