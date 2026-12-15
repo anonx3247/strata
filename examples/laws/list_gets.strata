@@ -1,0 +1,12 @@
+//! `List.get` read by z3: `Some` of the item where the index is in range, `None` past the end.
+
+law get_in_range_is_item(_items: []Int, _place: usize)
+  requires _place < _items.len()
+  holds _items.get(_place) == Some(_items[_place])
+
+law get_past_end_is_none(_items: []Int, _place: usize)
+  requires _place >= _items.len()
+  holds _items.get(_place) is None
+
+law get_of_pushed(_items: []Int, _value: Int)
+  holds (_items + [_value]).get(_items.len()) == Some(_value)

@@ -1,0 +1,18 @@
+//! A local of a named type keeps that type's `where` at each pass of a loop and after it: every write to it is obliged to keep it.
+
+pub type Tally = { pub count: Int, pub limit: Int } where it.count <= it.limit
+
+fn counted(given: Tally, steps: usize) -> Tally {
+  mut tally := given
+  for _ in 0..steps {
+    if tally.count < tally.limit {
+      tally.count += 1
+    }
+  }
+  tally
+}
+
+law counted_stays_within(given: Tally, steps: usize)
+  holds counted(given, steps).count <= counted(given, steps).limit
+
+fn main() {}

@@ -927,6 +927,81 @@ fn note_range(mut walk: Walk, frame: Frame, term: Int, of: Expression) {
   }
 }
 
+/// The local expression at the root of each place a loop's body writes, assigned or passed to a `mut` parameter, by the local's binder: its type is the local's.
+fn changed_roots(walk: Walk, node: Node, mut found: Dict[Int, Expression]) {
+  match node {
+    StatementNode(Assign { place, .. }) => match root_local_expression(place) {
+      Some(root) => record_root(root, mut found),
+      None => (),
+    },
+    ExpressionNode(expression) => match expression.form {
+      Call { target, arguments } => {
+        for argument in arguments {
+          if takes_mutably(walk, target, parameter: argument.parameter) {
+            match root_local_expression(argument.value) {
+              Some(root) => record_root(root, mut found),
+              None => (),
+            }
+          }
+        }
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    changed_roots(walk, node: child, mut found)
+  }
+}
+
+fn record_root(root: Expression, mut found: Dict[Int, Expression]) {
+  match root.form {
+    Local { binder } => if found.get(binder.to_int()) is None {
+      mut found.insert(key: binder.to_int(), value: root)
+    },
+    _ => (),
+  }
+}
+
+/// Takes, for a value a loop gives a changed local, the facts of the local's type where it is a named one (`named_type_of`).
+fn take_named_type_facts(
+  mut walk: Walk,
+  mut frame: Frame,
+  roots: Dict[Int, Expression],
+  binder, value: Int,
+) {
+  match roots.get(binder) {
+    Some(root) => match named_type_of(walk, place: root) {
+      Some(declared) => take_type_facts(mut walk, mut frame, type_: declared, start: None, value),
+      None => (),
+    },
+    None => (),
+  }
+}
+
+/// The `Local` expression a place starts at, as `root_local` finds its binder.
+fn root_local_expression(_place: Expression) -> Expression? {
+  match _place.form {
+    Local { .. } => _place,
+    FieldAccess { record, .. } => root_local_expression(record),
+    TupleElement { tuple, .. } => root_local_expression(tuple),
+    Call { arguments, .. } => root_local_expression(arguments.first()?.value),
+    _ => None,
+  }
+}
+
+/// The type of a local, where it is a named type declared by a type definition with no type arguments (`world: World`): its `where` reads the value alone. Every write to the local is obliged to keep it, so it holds at each pass of a loop.
+fn named_type_of(walk: Walk, place: Expression) -> Expression? {
+  declared := place.type_?
+  match declared.form {
+    Global { key } => match entry_of(index: walk.logic.index, key) {
+      Some(lower_index.TypeEntry { .. }) => declared,
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// The place written for each local a loop's body assigns, by the local's binder: its type is the local's.
 fn assigned_places(_node: Node, mut found: Dict[Int, Expression]) {
   match _node {
@@ -3633,6 +3708,20 @@ fn eval_call(
       None => (),
     }
   }
+  if Some(definition) == walk.logic.keys.list_get
+    && values.len() == 2
+    && sort_at(walk, term: values[1]) == IntegerSort {
+    match expression.type_ {
+      Some(declared) => {
+        result := sort_of(logic: mut walk.logic, type_: declared)
+        match item_gotten(mut walk, list: values[0], index: values[1], result) {
+          Some(gotten) => return gotten,
+          None => (),
+        }
+      },
+      None => (),
+    }
+  }
   if placed.function.form is (Law { .. }) {
     if law_usable(mut walk, stated_law: name) {
       match (signature.body, layout.body) {
@@ -3980,6 +4069,25 @@ fn guarded(mut walk: Walk, frame: Frame, term: Int) -> Int {
   }
 }
 
+/// The type a statically known callee declares for a `mut` parameter, where it is a named type with no type arguments (`mut solver: Solver`): its `where` reads the value alone, and the callee is obliged to keep it, so it holds of the value after the call.
+fn named_parameter_type(walk: Walk, target: Target, parameter: Id) -> Expression? {
+  definition := match target {
+    Static { definition, .. } => definition,
+    _ => return None,
+  }
+  placed := walk.places.get(key_text(definition, table: walk.logic.index.table))?
+  signature := signature_of(placed.function)?
+  for parameter_ in signature.parameters {
+    if parameter_.id == Some(parameter) && parameter_.mode == Mutable {
+      return match parameter_.type_.form {
+        Global { .. } => parameter_.type_,
+        _ => None,
+      }
+    }
+  }
+  None
+}
+
 /// The local the argument at `place` starts at.
 fn root_of_argument(arguments: []Argument, place: usize) -> Int? {
   match arguments.get(place) {
@@ -4030,6 +4138,13 @@ fn havoc_arguments(
           },
           None => (),
         }
+      }
+      match named_parameter_type(walk, target, parameter: argument.parameter) {
+        Some(declared) => {
+          after := eval(mut walk, mut frame, expression: argument.value, start: None)
+          take_type_facts(mut walk, mut frame, type_: declared, start: None, value: after)
+        },
+        None => (),
       }
       if takes_mutably(walk, target, parameter: argument.parameter, when_unknown: false) {
         oblige_wheres_kept(mut walk, mut frame, place: argument.value, node)
@@ -5749,6 +5864,53 @@ fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
   ) except { return None }
 }
 
+/// `list.get(index)` as a term of the option sort `result`: `Some` of the sequence's item where `0 <= index < len`, else `None`. None when `result` is not an option of the item's sort.
+fn item_gotten(mut walk: Walk, list, index: Int, result: Sort) -> Int? {
+  datatype := match result {
+    DatatypeSort { name } => name,
+    _ => return None,
+  }
+  some := constructor_of(walk, datatype, named: walk.logic.keys.some_member?)?
+  none := atom_constructor(walk, datatype, key: walk.logic.keys.none_atom?)?
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [list],
+  ) except { return None }
+  above := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [zero, index],
+  ) except { return None }
+  below := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Less,
+    arguments: [index, length],
+  ) except { return None }
+  inside := both(mut walk, left: above, right: below)
+  item := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceAt,
+    arguments: [list, index],
+  ) except { return None }
+  present := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Construct { datatype, constructor: some },
+    arguments: [item],
+  ) except { return None }
+  absent := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Construct { datatype, constructor: none },
+    arguments: [],
+  ) except { return None }
+  apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.IfThenElse,
+    arguments: [inside, present, absent],
+  ) except { return None }
+}
+
 /// The buffer of a list (`list_field`), of the integer sort.
 fn list_buffer(mut walk: Walk, mut frame: Frame, record: Expression, whole: Int) -> Int {
   buffer := applied(
@@ -6318,6 +6480,8 @@ fn run_loop(
   changed_locals(walk, node: StatementNode(statement), found: mut changed)
   mut places: Dict[Int, Expression] = Dict {}
   assigned_places(StatementNode(statement), found: mut places)
+  mut roots: Dict[Int, Expression] = Dict {}
+  changed_roots(walk, node: StatementNode(statement), found: mut roots)
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
@@ -6327,6 +6491,7 @@ fn run_loop(
           Some(place) => note_range(mut walk, frame, term: any_pass, of: place),
           None => (),
         }
+        take_named_type_facts(mut walk, mut frame, roots, binder, value: any_pass)
         mut frame.env.insert(key: binder, value: any_pass)
       },
       None => (),
@@ -6473,6 +6638,7 @@ fn run_loop(
           Some(place) => note_range(mut walk, frame, term: after, of: place),
           None => (),
         }
+        take_named_type_facts(mut walk, mut frame, roots, binder, value: after)
         mut frame.env.insert(key: binder, value: after)
       },
       None => (),

@@ -1159,3 +1159,78 @@ fn key_size(_form: Form) -> Int? {
 /// False for a negative key: that returns None.
 law every_key_has_a_size(_key: Int)
   holds key_size(Keyed { key: _key }) is Some(_)
+
+/// False for a list whose item at `_place` differs from its first.
+law get_is_first(_items: []Int, _place: usize)
+  requires _place < _items.len()
+  holds _items.get(_place) == _items.get(0)
+
+/// False at the last place: `get` there is `Some`.
+law get_at_length_less_one_is_none(_items: []Int)
+  requires _items.len() > 0
+  holds _items.get(_items.len() - 1) is None
+
+pub type Crate = { pub items: []Int } where !it.items.contains(7)
+
+fn emptied_crate(mut crate: Crate) {
+  crate.items = []
+}
+
+fn after_emptied(given: Crate) -> Crate {
+  mut crate := given
+  emptied_crate(mut crate)
+  crate
+}
+
+/// False when the crate held an 8: the `where` of `Crate` after the call says nothing of other items.
+law emptied_keeps_eights(given: Crate)
+  requires given.items.contains(8)
+  holds after_emptied(given).items.contains(8)
+
+fn lowered(mut value: Int) {
+  value -= 5
+}
+
+fn after_lowered(given: Int) -> Int {
+  mut value := given
+  lowered(mut value)
+  value
+}
+
+/// False for 1: only a named type's `where` is kept through a `mut` parameter, not the caller's facts.
+law lowered_stays_positive(given: Int)
+  requires given > 0
+  holds after_lowered(given) > 0
+
+/// A list with one item put in at a place.
+fn put_at(xs: []Int, at: usize, value: Int) -> []Int
+  requires at < xs.len() {
+  mut ys := xs
+  ys[at] = value
+  ys
+}
+
+/// False: another place keeps the item it had, not the one put in.
+law put_reads_everywhere(xs: []Int, at, other: usize, value: Int)
+  requires at < xs.len() && other < xs.len()
+  holds put_at(xs, at, value)[other] == value
+  by {
+    unfold put_at
+    simplify
+  }
+
+pub type Gauge = { pub level: Int, pub top: Int } where it.level <= it.top
+
+fn filled(given: Gauge, steps: usize) -> Gauge {
+  mut gauge := given
+  for _ in 0..steps {
+    if gauge.level < gauge.top {
+      gauge.level += 1
+    }
+  }
+  gauge
+}
+
+/// False when the gauge is below its top and a step is taken: the loop's `where` facts bound the level, they don't fix it.
+law filled_keeps_level(given: Gauge, steps: usize)
+  holds filled(given, steps).level == given.level

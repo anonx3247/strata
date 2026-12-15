@@ -1,0 +1,9 @@
+main.counted node 13, integer in range: proven [static] (static pass)
+main.counted node 13, integer in range: proven [static] (static pass)
+main.counted node 25, refinement loop_wheres:main#1: proven [z3] by 1 facts (full query)
+main.counted node 33, ensures: proven [static] (static pass)
+main.counted_stays_within node 6, integer in range: proven [static] (static pass)
+main.counted_stays_within node 10, integer in range: proven [static] (static pass)
+main.counted_stays_within node 12, law: proven [static] (static pass)
+7 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 0
