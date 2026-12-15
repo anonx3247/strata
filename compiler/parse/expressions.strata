@@ -162,19 +162,28 @@ use syntax.written.{
   WrittenCalcStep,
 }
 use syntax.sugar.{
+  desugared,
+  desugared_statement,
+  PropagatedError,
+  PropagatedNone,
+  HandledNone,
+  HandledError,
+  NotEqual,
+  OptionType,
+  ListType,
+  ArrayType,
+  FixedArrayType,
+  ResultType,
+  CompoundAssignment,
+  EndlessLoop,
   expression,
   name,
   name_or_integer,
   core,
   negated,
   operator,
-  not_equal,
   comparison_chain,
-  propagate_error,
-  propagate_none,
-  handle_error,
   handle_error_arms,
-  handle_none,
   fallback_block,
   list_comprehension,
   dict_literal,
@@ -187,18 +196,11 @@ use syntax.sugar.{
   FormatPiece,
   TextPiece,
   ValuePiece,
-  option_type,
-  list_type,
-  array_type,
-  fixed_array_type,
-  result_type,
   unit_type,
   refined,
   grouped_parameters,
   GroupedName,
   pattern,
-  compound_assignment,
-  endless_loop,
   step_proof,
 }
 use syntax.token.{
@@ -394,7 +396,7 @@ pub fn parse_comparison(mut _p: Parser) -> WrittenExpression ! ParseError {
       Some((_, family)) => if family == 4 {
         advance(mut _p)
         right := parse_piped(mut _p)!
-        result = not_equal(position, left: first, right)
+        result = desugared(position, sugar: NotEqual { left: first, right })
       } else {
         mut operands := [first]
         mut operators: []Operator = []
@@ -576,11 +578,17 @@ pub fn parse_postfix(mut p: Parser, mark: ArgumentMark) -> WrittenExpression ! P
       value = parse_member(mut p, position, base: value)!
     } else if at_punctuation(p, mark: MarkNot) && touching(p) {
       advance(mut p)
-      value = propagate_error(position, subject: marked(position, mark: pending, value))
+      value = desugared(
+        position,
+        sugar: PropagatedError { subject: marked(position, mark: pending, value) },
+      )
       pending = Unmarked
     } else if at_punctuation(p, mark: MarkQuestion) && touching(p) {
       advance(mut p)
-      value = propagate_none(position, subject: marked(position, mark: pending, value))
+      value = desugared(
+        position,
+        sugar: PropagatedNone { subject: marked(position, mark: pending, value) },
+      )
       pending = Unmarked
     } else if at_keyword(p, word: KeywordExcept) || at_keyword(p, word: KeywordOr) {
       value = parse_handler(mut p, position, subject: marked(position, mark: pending, value))!
@@ -1230,11 +1238,11 @@ fn parse_list(mut _p: Parser) -> WrittenExpression ! ParseError {
         Some((element, member)) => expression(
           position,
           form: WrittenMember {
-            base: fixed_array_type(position, inner: element, size),
+            base: desugared(position, sugar: FixedArrayType { inner: element, size }),
             name: member,
           },
         ),
-        None => fixed_array_type(position, inner, size),
+        None => desugared(position, sugar: FixedArrayType { inner, size }),
       }
     }
   }
@@ -1269,7 +1277,7 @@ fn member_after_type(_written: WrittenExpression) -> (WrittenExpression, String)
     WrittenBracket { base: generic, items } => match (generic.form, items.get(0), items.get(1)) {
       (WrittenCore { item: CoreArray }, Some(element), Some(size)) => {
         (inner, member) := member_after_type(element)?
-        (fixed_array_type(position: _written.position, inner, size), member)
+        (desugared(position: _written.position, sugar: FixedArrayType { inner, size }), member)
       },
       _ => None,
     },
@@ -1522,15 +1530,15 @@ fn parse_handler(
     } else {
       fallback := parse_block(mut p)!
       if catches {
-        handle_error(position, subject, binder: None, fallback)
+        desugared(position, sugar: HandledError { subject, binder: None, fallback })
       } else {
-        handle_none(position, subject, fallback)
+        desugared(position, sugar: HandledNone { subject, fallback })
       }
     }
   } else if catches && binder_ahead(p) {
     binder := expect_identifier(mut p, what: "a name")!
     fallback := parse_block(mut p)!
-    handle_error(position, subject, binder: binder, fallback)
+    desugared(position, sugar: HandledError { subject, binder: binder, fallback })
   } else {
     mut fallback := subject
     if at_keyword(p, word: KeywordBreak)
@@ -1553,9 +1561,12 @@ fn parse_handler(
       )
     }
     if catches {
-      handle_error(position, subject, binder: None, fallback: fallback_block(fallback))
+      desugared(
+        position,
+        sugar: HandledError { subject, binder: None, fallback: fallback_block(fallback) },
+      )
     } else {
-      handle_none(position, subject, fallback: fallback_block(fallback))
+      desugared(position, sugar: HandledNone { subject, fallback: fallback_block(fallback) })
     }
   }
 }
@@ -1773,7 +1784,7 @@ pub fn parse_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   if at_punctuation(p: _p, mark: MarkNot) {
     advance(mut _p)
     error := parse_sum_type(mut _p)!
-    result_type(position, value, error)
+    desugared(position, sugar: ResultType { value, error })
   } else {
     value
   }
@@ -1802,7 +1813,7 @@ fn parse_list_type(mut _p: Parser) -> WrittenExpression ! ParseError {
     advance(mut _p)
     advance(mut _p)
     inner := parse_list_type(mut _p)!
-    list_type(position, inner)
+    desugared(position, sugar: ListType { inner })
   } else if at_punctuation(p: _p, mark: MarkOpenBracket)
     && punctuation_ahead(p: _p, offset: 1, mark: MarkRange)
     && punctuation_ahead(p: _p, offset: 2, mark: MarkCloseBracket) {
@@ -1810,13 +1821,13 @@ fn parse_list_type(mut _p: Parser) -> WrittenExpression ! ParseError {
     advance(mut _p)
     advance(mut _p)
     inner := parse_list_type(mut _p)!
-    array_type(position, inner)
+    desugared(position, sugar: ArrayType { inner })
   } else if at_punctuation(p: _p, mark: MarkOpenBracket) {
     advance(mut _p)
     size := parse_expression_here(mut _p)!
     _ := expect_punctuation(p: mut _p, mark: MarkCloseBracket)!
     inner := parse_list_type(mut _p)!
-    fixed_array_type(position, inner, size)
+    desugared(position, sugar: FixedArrayType { inner, size })
   } else {
     parse_option_type(mut _p)
   }
@@ -1828,7 +1839,7 @@ fn parse_option_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   mut value := parse_type_atom(mut _p)!
   while at_punctuation(p: _p, mark: MarkQuestion) && touching(_p) {
     advance(mut _p)
-    value = option_type(position, inner: value)
+    value = desugared(position, sugar: OptionType { inner: value })
   }
   if accept_keyword(p: mut _p, word: KeywordWhere) {
     predicate := parse_expression_here(mut _p)!
@@ -2575,7 +2586,7 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
   }
   if accept_keyword(p: mut _p, word: KeywordLoop) {
     body := parse_block(mut _p)!
-    return endless_loop(position, body)
+    return desugared_statement(sugar: EndlessLoop { position, body })
   }
   if accept_keyword(p: mut _p, word: KeywordAssert) {
     condition := parse_expression_here(mut _p)!
@@ -2655,7 +2666,9 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
     pass_punctuation(p: mut _p, mark: assigned)!
     value := parse_expression_here(mut _p)!
     return match compound_operator(assigned) {
-      Some(applied) => compound_assignment(marked: mutable, place, applied, value),
+      Some(applied) => desugared_statement(
+        sugar: CompoundAssignment { marked: mutable, place, applied, value },
+      ),
       None => WrittenAssign { marked: mutable, place, value },
     }
   }
