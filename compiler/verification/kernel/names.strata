@@ -111,7 +111,12 @@ pub type Library = {
   pub constructor_names: [][]String,
   /// For each function, by its library name: the lemmas of its range loops, which `simplify` takes as hypotheses when the goal reads the function.
   pub loop_lemmas: Dict[String, []String],
+  /// The definitions `normalize` has read already, kept so each is read once (`rewrite.with_foldings`).
+  pub foldings: []Folding = [],
 }
+
+/// A definition that may be folded back: the constant, how many arguments its value takes, and its value's body reduced at the head, with those arguments as the innermost variables.
+pub type Folding = { pub constant: usize, pub variables: usize, pub pattern: Term }
 
 /// Why a proof or a definition was refused: the step that failed, the goal it was given, and the reason.
 pub type ProofError = {

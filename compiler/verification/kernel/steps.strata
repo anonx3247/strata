@@ -74,6 +74,8 @@ use verification.kernel.rewrite.{
   normalize_noting,
   normalize_for,
   wanted_heads,
+  Wanted,
+  with_foldings,
   equality_sides,
   abstracted,
   lowered,
@@ -323,9 +325,12 @@ fn by_distinct_booleans(library: Library, goal: Goal, statement: Term) -> Term? 
       return Ok(None)
     },
   }
-  premise := normalize(environment: library.environment, term: domain, fuel: 1000) except error {
-    return Ok(None)
-  }
+  premise := normalize(
+    environment: library.environment,
+    term:        domain,
+    fuel:        1000,
+    known:       library.foldings,
+  ) except error { return Ok(None) }
   (carrier, left, right) := equality_sides(premise) or { return Ok(None) }
   bool := library_term(library, name: "Bool", goal)!
   truth := library_term(library, name: "true", goal)!
@@ -452,7 +457,12 @@ fn hypothesis_parts(library: Library, goal: Goal, statements: []Term?) -> [](Ter
       }
     } else {
       for leaf in leaves {
-        match normalize(environment: library.environment, term: leaf.0, fuel: 1000) {
+        match normalize(
+          environment: library.environment,
+          term:        leaf.0,
+          fuel:        1000,
+          known:       library.foldings,
+        ) {
           Ok(normal) => {
             mut parts.push((normal, leaf.1))
           },
@@ -494,6 +504,7 @@ fn by_same_value(library: Library, goal: Goal) -> Term? {
     environment: library.environment,
     term:        goal.statement,
     fuel:        1000,
+    known:       library.foldings,
   ) except error { return None }
   (_, left, right) := equality_sides(wanted)?
   bool := library.table.get("Bool")?
@@ -512,11 +523,13 @@ fn by_same_value(library: Library, goal: Goal) -> Term? {
       environment: library.environment,
       term:        arguments[0],
       fuel:        1000,
+      known:       library.foldings,
     ) except error { continue }
     second := normalize(
       environment: library.environment,
       term:        arguments[1],
       fuel:        1000,
+      known:       library.foldings,
     ) except error { continue }
     if first == left && second == right {
       return apply(function: gives, arguments: [arguments[0], arguments[1], part.1])
@@ -605,7 +618,12 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
     },
     None => {},
   }
-  match normalize(environment: library.environment, term: goal.statement, fuel: 1000) {
+  match normalize(
+    environment: library.environment,
+    term:        goal.statement,
+    fuel:        1000,
+    known:       library.foldings,
+  ) {
     Ok(wanted) => {
       for leaf in known {
         if leaf.0 == wanted {
@@ -617,6 +635,7 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
           environment: library.environment,
           term:        part.0,
           fuel:        1000,
+          known:       library.foldings,
         ) except error { continue }
         if normal == wanted {
           return part.1
@@ -630,6 +649,7 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
     term:        goal.statement,
     fuel:        1000,
     noting:      goal.context,
+    known:       library.foldings,
   ) except error { return None }
   for position in 0..size {
     stated := statements[position] or continue
@@ -1070,22 +1090,36 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
     MatchEach { subject, steps: each } => split_alike(library, goal, subject, steps: each),
     MatchValue { subject, arms } => {
       resolved := typed(library, goal, step: "match", named: subject)!
-      normal_subject := normalize(environment, term: resolved.0, fuel: 1000) except error {
-        return refused_goal(library, step: "match", goal, error)
-      }
+      normal_subject := normalize(
+        environment,
+        term:  resolved.0,
+        fuel:  1000,
+        known: library.foldings,
+      ) except error { return refused_goal(library, step: "match", goal, error) }
       (subject_head, subject_arguments) := spine(normal_subject)
       normal_goal := normalize_for(
         environment,
         term:   goal.statement,
         fuel:   1000,
-        wanted: wanted_heads([(subject_head, subject_arguments.len().to_int())]),
+        wanted: Wanted {
+          ...wanted_heads([(subject_head, subject_arguments.len().to_int())]),
+          known: library.foldings,
+        },
       ) except error { return refused_goal(library, step: "match", goal, error) }
       opened := weak_head(environment, term: normal_subject, fuel: DEFAULT_FUEL) except error {
         normal_subject
       }
-      unfolded := normalize(environment, term: opened, fuel: 1000) except error { normal_subject }
+      unfolded := normalize(
+        environment,
+        term:  opened,
+        fuel:  1000,
+        known: library.foldings,
+      ) except error { normal_subject }
       forms := [normal_subject, unfolded]
-      wanted := wanted_heads([(subject_head, subject_arguments.len().to_int())])
+      wanted := Wanted {
+        ...wanted_heads([(subject_head, subject_arguments.len().to_int())]),
+        known: library.foldings,
+      }
       mut facts: [](Term, Term) = []
       size := goal.context.len()
       for position in 0..size {
@@ -1347,7 +1381,12 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
   if written.0 != bool {
     return []
   }
-  normal := match normalize(environment: library.environment, term: statement, fuel: 1000) {
+  normal := match normalize(
+    environment: library.environment,
+    term:        statement,
+    fuel:        1000,
+    known:       library.foldings,
+  ) {
     Ok(term) => term,
     Err(_) => {
       return []
@@ -1604,15 +1643,21 @@ fn hypothesis_as_written(goal: Goal, statement: Term) -> Term? {
 
 /// The variable of a hypothesis of `goal` whose normal form is `statement`'s.
 fn hypothesis_proof(library: Library, goal: Goal, statement: Term) -> Term? {
-  wanted := normalize(environment: library.environment, term: statement, fuel: 1000) except error {
-    return None
-  }
+  wanted := normalize(
+    environment: library.environment,
+    term:        statement,
+    fuel:        1000,
+    known:       library.foldings,
+  ) except error { return None }
   size := goal.context.len()
   for position in 0..size {
     stated := lift(term: goal.context[position], amount: size - position, cutoff: 0)
-    normal := normalize(environment: library.environment, term: stated, fuel: 1000) except error {
-      continue
-    }
+    normal := normalize(
+      environment: library.environment,
+      term:        stated,
+      fuel:        1000,
+      known:       library.foldings,
+    ) except error { continue }
     if normal == wanted {
       return Variable(size - 1 - position)
     }
@@ -1632,6 +1677,7 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
     environment: library.environment,
     term:        goal.statement,
     fuel:        1000,
+    known:       library.foldings,
   ) except error { return [] }
   lookups := lookups_of(term: read, find)
   if lookups.len() == 0 {
@@ -1750,6 +1796,7 @@ fn filter_facts(library: Library, goal: Goal) -> [](Term, Term) {
     environment: library.environment,
     term:        goal.statement,
     fuel:        1000,
+    known:       library.foldings,
   ) except error { return [] }
   filters := applications_of(term: read, function: filter, count: 3)
   if filters.len() == 0 {
@@ -2037,7 +2084,12 @@ fn differences(
 /// The proof of an equality of two values made alike, whose integers linear arithmetic proves equal one pair at a time.
 fn alike(library: Library, goal: Goal) -> Term? {
   environment := library.environment
-  mut statement := match normalize(environment, term: goal.statement, fuel: 1000) {
+  mut statement := match normalize(
+    environment,
+    term:  goal.statement,
+    fuel:  1000,
+    known: library.foldings,
+  ) {
     Ok(normal) => normal,
     Err(_) => {
       return None
@@ -2522,6 +2574,7 @@ fn value_split(library: Library, goal: Goal, step: Step) -> Term? {
       environment: library.environment,
       term:        statement,
       fuel:        1000,
+      known:       library.foldings,
     ) except error { statement }
     mut normal_context.push(normal)
     known: Term? = match equality_sides(normal) {
@@ -2564,6 +2617,7 @@ fn value_split(library: Library, goal: Goal, step: Step) -> Term? {
     environment: library.environment,
     term:        goal.statement,
     fuel:        1000,
+    known:       library.foldings,
   ) except error { goal.statement }
   mut in_goal: []Term = []
   deciding_values(term: normal_goal, bool_id, operations, found: mut in_goal)
@@ -3100,6 +3154,7 @@ fn state_generalized_split(
     environment: library.environment,
     term:        goal.statement,
     fuel:        1000,
+    known:       library.foldings,
   ) except error { return refused_goal(library, step: "match", goal, error) }
   match fold_start(term: normal, fold, subject: index, depth: 0) {
     None => split(library, goal, subject, arms),
@@ -3233,9 +3288,15 @@ pub fn proven(
 ) -> (Library, Theorem) ! ProofError {
   statement_ := resolve(library, scope_: [], named: statement)!
   whole := Goal { context: [], names: [], statement: statement_, read: None }
-  proof := introduced(library, goal: whole, binders: binder_names(statement), steps) except error {
-    return ProofError { ...error, step: f"{name}: {error.step}" }
+  reading := with_foldings(library, term: statement_) except error {
+    return refused_goal(library, step: name, goal: whole, error)
   }
+  proof := introduced(
+    library: reading,
+    goal:    whole,
+    binders: binder_names(statement),
+    steps,
+  ) except error { return ProofError { ...error, step: f"{name}: {error.step}" } }
   match prove(environment: library.environment, statement: statement_, proof) {
     Ok(theorem) => {
       library_ := with_constant(
