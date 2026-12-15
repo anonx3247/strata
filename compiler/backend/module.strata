@@ -55,6 +55,7 @@ use backend.llvm.jit.{run_jit, JitInput, LiveJit, started_live_jit, entry_called
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
 pub fn build_llvm(
+  mut region: FrozenRegion,
   packages: []Package,
   runtime_path, output: String,
   left_out: Set[String],
@@ -97,7 +98,14 @@ pub fn build_llvm(
     },
     None => {},
   }
-  lowered := match lower_program(packages, left_out, checks_invariants, release, debug) {
+  lowered := match lower_program(
+    mut region,
+    packages,
+    left_out,
+    checks_invariants,
+    release,
+    debug,
+  ) {
     Ok(found) => found,
     Err(problems) => {
       mut messages: []Report = []
@@ -201,6 +209,7 @@ type JitProgram = { plan: BuildPlan, library: String, tests: []LoweredTest }
 
 /// The program `entry` names of `packages`, lowered for the JIT: against the precompiled library (`precompiled_library`) unless `whole`, `$STRATA_WHOLE_JIT` is set or it does not fit the library's layouts or counts (each such run noted in the file `$STRATA_PRECOMPILED_LOG` names, when set), else whole; counted and planned as `parts` modules.
 fn jit_program(
+  mut region: FrozenRegion,
   packages: []Package,
   left_out: Set[String],
   entry: JitEntry,
@@ -221,6 +230,7 @@ fn jit_program(
   }
   against: (Program, []LoweredTest, Dict[String, LibraryRoutine], String)? = match library {
     Some(found) => match lowered_entry(
+      mut region,
       packages,
       left_out,
       entry,
@@ -251,6 +261,7 @@ fn jit_program(
   (lowered, tests, library_routines, library_path) := match against {
     Some(found) => found,
     None => match lowered_entry(
+      mut region,
       packages,
       left_out,
       entry,
@@ -295,6 +306,7 @@ fn jit_finished(program: Program) -> Program {
 
 /// The program `entry` names, lowered (`lower_program` or `lower_tests`), against `library` when given; with its tests for `Tests`.
 fn lowered_entry(
+  mut region: FrozenRegion,
   packages: []Package,
   left_out: Set[String],
   entry: JitEntry,
@@ -303,6 +315,7 @@ fn lowered_entry(
 ) -> (Program, []LoweredTest) ! []Problem {
   match entry {
     ProgramMain => match lower_program(
+      mut region,
       packages,
       left_out,
       checks_invariants,
@@ -314,6 +327,7 @@ fn lowered_entry(
       Err(problems) => problems,
     },
     Tests { filter, integration_, located } => match lower_tests(
+      mut region,
       packages,
       filter,
       integration_,
@@ -366,7 +380,9 @@ pub fn run_llvm_jit(
   cap disk: Files,
   cap process: Process,
 ) -> Int ! []Report {
+  mut region := frozen()
   planned := jit_program(
+    mut region,
     packages,
     left_out,
     entry: ProgramMain,
@@ -377,20 +393,22 @@ pub fn run_llvm_jit(
     cap disk,
     cap process,
   )!
-  objects := jit_objects(
+  objects_found := jit_objects(
     library: planned.library,
     runtime_path,
     output,
     task_stack,
     cap disk,
     cap process,
-  )!
+  ).copy()
+  own := output + ".jit.o"
+  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process).copy()
+  mut region.close()
+  objects := objects_found!
   archive := match clang_runtime_archive(cap disk, cap process) {
     Ok(found) => found,
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
-  own := output + ".jit.o"
-  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process)
   if unbuilt != "" {
     return Err([Unplaced { message: unbuilt }])
   }
@@ -424,7 +442,9 @@ pub fn build_tests_jit(
   cap disk: Files,
   cap process: Process,
 ) -> CompiledTests ! []Report {
+  mut region := frozen()
   planned := jit_program(
+    mut region,
     packages,
     left_out:          Set {},
     entry:             Tests { filter, integration_, located },
@@ -436,23 +456,26 @@ pub fn build_tests_jit(
     cap process,
   )!
   own := output + ".o"
-  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process)
-  if unbuilt != "" {
-    return Err([Unplaced { message: unbuilt }])
-  }
-  objects := jit_objects(
+  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process).copy()
+  objects_found := jit_objects(
     library: planned.library,
     runtime_path,
     output,
     task_stack,
     cap disk,
     cap process,
-  )!
+  ).copy()
+  tests := planned.tests.copy()
+  mut region.close()
+  if unbuilt != "" {
+    return Err([Unplaced { message: unbuilt }])
+  }
+  objects := objects_found!
   archive := match clang_runtime_archive(cap disk, cap process) {
     Ok(found) => found,
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
-  CompiledTests { own: [own], objects, support_archive: archive, libraries, tests: planned.tests }
+  CompiledTests { own: [own], objects, support_archive: archive, libraries, tests }
 }
 
 /// Runs the test at `position` of `compiled` in this process, linked by LLVM's JIT: its exit code when its program returns, or why it could not run. A test that exits or fails ends this process.
@@ -607,7 +630,7 @@ pub fn precompiled_key(packages: []Package, left_out: Set[String]) -> String {
   hexadecimal(sha256(join(parts: written, separator: "\n").bytes()))
 }
 
-/// The library of `packages` made in `folder` (`precompiled_library`); a problem.
+/// The library of `packages` made in `folder` (`precompiled_library`); a problem. Its index is frozen in a region of its own, closed once the library is written.
 fn made_library(
   packages: []Package,
   left_out: Set[String],
@@ -615,7 +638,22 @@ fn made_library(
   cap disk: Files,
   cap process: Process,
 ) -> () ! String {
-  lowered := match lower_library(packages, left_out) {
+  mut region := frozen()
+  made := made_library_in(mut region, packages, left_out, folder, cap disk, cap process).copy()
+  mut region.close()
+  made
+}
+
+/// `made_library`, its index frozen in `region`.
+fn made_library_in(
+  mut region: FrozenRegion,
+  packages: []Package,
+  left_out: Set[String],
+  folder: String,
+  cap disk: Files,
+  cap process: Process,
+) -> () ! String {
+  lowered := match lower_library(mut region, packages, left_out) {
     Ok(found) => found,
     Err(problems) => {
       messages: []String = [problem.message for problem in problems.take(5)]
@@ -876,8 +914,22 @@ fn program_path_of(output: String) -> String {
 
 /// The program of `packages` (the session's core and std, then the program's own package, whose routines are named apart from every earlier program's) lowered against `session`'s library, added to its JIT with its entry named `entry`, and run (`entry_called`): its exit code; else the problems, as messages.
 pub fn live_run(session: LiveProgram, packages: []Package, entry: String) -> Int ! []Report {
+  mut region := frozen()
+  ran := live_run_in(mut region, session, packages, entry).copy()
+  mut region.close()
+  ran
+}
+
+/// `live_run`, the program's index frozen in `region`.
+fn live_run_in(
+  mut region: FrozenRegion,
+  session: LiveProgram,
+  packages: []Package,
+  entry: String,
+) -> Int ! []Report {
   facts := session.library.facts
   own := match lower_program(
+    mut region,
     packages,
     left_out:          session.left_out,
     checks_invariants: false,

@@ -7485,7 +7485,7 @@ fn closure_copy(mut l: Lowering, mut f: Frame, lambda: String, kinds: []Kind) ->
   word(b: mut f.builder, operation: FunctionAddress(name))
 }
 
-/// The routines with the checks the program needs (SPEC.md 9.7): none at all in a program that may start no task (`may_start_tasks`); else a check at each loop's back edge, and at the entry of a routine only when it lies on a cycle of calls (`on_call_cycles`). Between two checks a task then runs a bounded time: each routine's body without its back edges runs once through, and the routines with no check at their entry call each other without a cycle, so to a bounded depth.
+/// The routines with the checks the program needs (SPEC.md 9.7): none at all in a program that may start no task (`may_start_tasks`), whose `arc` values then stay counted plainly (`plain_arc_seal`); else a check at each loop's back edge, and at the entry of a routine only when it lies on a cycle of calls (`on_call_cycles`). Between two checks a task then runs a bounded time: each routine's body without its back edges runs once through, and the routines with no check at their entry call each other without a cycle, so to a bounded depth.
 fn placed_polls(routines: []Routine, releases: Set[String]) -> []Routine {
   starts_tasks := may_start_tasks(routines, releases)
   cyclic: Set[String] = if starts_tasks {
@@ -7495,7 +7495,9 @@ fn placed_polls(routines: []Routine, releases: Set[String]) -> []Routine {
   }
   mut kept: []Routine = []
   for routine in routines {
-    if !starts_tasks || never_polls(routine.name) {
+    if !starts_tasks && is_arc_seal(routine) {
+      mut kept.push(plain_arc_seal(routine))
+    } else if !starts_tasks || never_polls(routine.name) {
       mut kept.push(without_polls(routine))
     } else if cyclic.contains(routine.name) {
       mut kept.push(routine)
@@ -7727,6 +7729,30 @@ fn without_polls(routine: Routine) -> Routine {
   }
   Routine { ...routine, blocks }
 }
+
+/// Whether `routine` is an instance of `core:memory.arc_sealed`, which takes the value and gives it back.
+fn is_arc_seal(routine: Routine) -> Bool {
+  routine.name.starts_with("core:memory.arc_sealed#") && routine.parameters.len() == 1
+}
+
+/// `arc_sealed`'s instance as "give back the parameter": with no task, no block is counted by two tasks, so a plain count serves (SPEC.md 10.5).
+fn plain_arc_seal(routine: Routine) -> Routine {
+  Routine {
+    ...routine,
+    slots: 0,
+    blocks: [BasicBlock { instructions: [], end: ReturnValue(ValueIndex(0)) }],
+    value_kinds: routine.value_kinds.take(1),
+    slot_kinds: [],
+    slot_types: Dict {},
+    uncounted: Set {},
+    looped_callees: Set {},
+  }
+}
+
+law plain_arcs_without_tasks(routine: Routine)
+  requires is_arc_seal(routine)
+  holds plain_arc_seal(routine).blocks.len() == 1
+    && plain_arc_seal(routine).blocks.all(block -> block.instructions.len() == 0)
 
 /// `routine` without the first call of `strata.poll` in its first block: the check at its entry.
 fn without_entry_poll(routine: Routine) -> Routine {
@@ -15126,8 +15152,9 @@ fn shifted_addresses(_routine: Routine, texts: []usize, integers: usize) -> Rout
   Routine { ..._routine, blocks }
 }
 
-/// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code. `core.build.definitions_hash` gives the packages' hash in a `release` build, and `dev_hash()` in any other (SPEC.md 8.8).
+/// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code. `core.build.definitions_hash` gives the packages' hash in a `release` build, and `dev_hash()` in any other (SPEC.md 8.8). The packages' index is frozen in `region`, which the caller closes once it is done with the program (SPEC.md 10.4).
 pub fn lower_program(
+  mut region: FrozenRegion,
   packages: []Package,
   left_out: Set[String],
   checks_invariants: Bool = false,
@@ -15137,14 +15164,13 @@ pub fn lower_program(
   tagged: Set[Id] = Set {},
   library: LibraryFacts? = None,
 ) -> Program ! []Problem {
-  index := with_made_types(index: build_index(packages))
+  shared_index: Frozen[Index] = region {
+    with_made_types(index: build_index(packages))
+  }
   packages_hash := if release {
     hexadecimal(definitions_hash(packages))
   } else {
     dev_hash()
-  }
-  shared_index: Arc[Index] = arc {
-    index
   }
   lower_indexed(
     index: shared_index,
@@ -15158,7 +15184,7 @@ pub fn lower_program(
       None => boxed,
     },
     tagged: match library {
-      Some(facts) => tagged.union(library_tagged(index, library: facts)),
+      Some(facts) => tagged.union(library_tagged(index: shared_index, library: facts)),
       None => tagged,
     },
     library,
@@ -15212,7 +15238,7 @@ fn dev_hash() -> String {
 
 /// `lower_program` over the index of its packages, frozen: the tasks lowering instances read its definitions without counting or copying them (SPEC.md 10.4). Lowering starts again with more layouts boxed or tagged until an attempt needs none it was not given.
 fn lower_indexed(
-  index: Arc[Index],
+  index: Frozen[Index],
   packages: []Package,
   packages_hash: String,
   left_out: Set[String],
@@ -15254,7 +15280,7 @@ type LoweringAttempt =
 
 /// One attempt of `lower_indexed` with the layouts `boxed` and `tagged`; its state is kept until the process exits when it gives the program (`kept_until_exit`), since freeing it would only cost time.
 fn lowering_attempt(
-  index: Arc[Index],
+  index: Frozen[Index],
   packages: []Package,
   packages_hash: String,
   left_out: Set[String],
@@ -15475,11 +15501,14 @@ pub type LoweredLibrary = {
   pub tagged: Set[String],
 }
 
-/// The library of the packages core and std (`packages`, core first): every function of theirs that takes no type parameter, lowered with what it calls, as one program with no entry, for programs to call (`lower_program` with `library`). Its layouts are its own, settled as a program's are.
-pub fn lower_library(packages: []Package, left_out: Set[String]) -> LoweredLibrary ! []Problem {
-  index := with_made_types(index: build_index(packages))
-  shared_index: Arc[Index] = arc {
-    index
+/// The library of the packages core and std (`packages`, core first): every function of theirs that takes no type parameter, lowered with what it calls, as one program with no entry, for programs to call (`lower_program` with `library`). Its layouts are its own, settled as a program's are. The index is frozen in `region`, as `lower_program`'s is.
+pub fn lower_library(
+  mut region: FrozenRegion,
+  packages: []Package,
+  left_out: Set[String],
+) -> LoweredLibrary ! []Problem {
+  shared_index: Frozen[Index] = region {
+    with_made_types(index: build_index(packages))
   }
   lower_library_indexed(
     index: shared_index,
@@ -15493,7 +15522,7 @@ pub fn lower_library(packages: []Package, left_out: Set[String]) -> LoweredLibra
 
 /// `lower_library` over the index of its packages, frozen; `left_aside` names the functions whose lowering gave a problem, which the library goes without.
 fn lower_library_indexed(
-  index: Arc[Index],
+  index: Frozen[Index],
   packages: []Package,
   left_out, boxed: Set[String],
   tagged: Set[Id],
@@ -15671,9 +15700,14 @@ fn started_lowering(
 
 /// What lowering gives is well formed once counted: the types of the stored tree's values, all words, are the types the mid-level IR's instructions take, and every routine's counts balance.
 law lowering_is_well_formed(_packages: []Package)
-  holds match lower_program(packages: _packages, left_out: Set {}) {
-    Ok(lowered) => well_formed(counted_program(lowered)),
-    Err(_) => true,
+  holds {
+    mut region := frozen()
+    formed := match lower_program(mut region, packages: _packages, left_out: Set {}) {
+      Ok(lowered) => well_formed(counted_program(lowered)),
+      Err(_) => true,
+    }
+    mut region.close()
+    formed
   }
 
 /// A test of the program's own package: its name after its module's, its description, and whether it is an `integration test`.
@@ -15682,8 +15716,9 @@ pub type LoweredTest = { pub name: String, pub description: []String, pub integr
 /// A program of tests, and the tests in the order of their positions.
 pub type TestProgram = { pub program: Program, pub tests: []LoweredTest }
 
-/// The tests of the last package whose names hold `filter`, as a program: given a test's position as its first argument, it runs that test and exits with 0. A failed `assert` panics, so the run ends with another code. A plain test's capabilities are those of `test_capability`; an `integration test`'s are the real ones (`capability_value`), and it is among the tests only with `integration_`: both are fixed when it is lowered. With `library`, lowered against it as `lower_program` is.
+/// The tests of the last package whose names hold `filter`, as a program: given a test's position as its first argument, it runs that test and exits with 0. A failed `assert` panics, so the run ends with another code. A plain test's capabilities are those of `test_capability`; an `integration test`'s are the real ones (`capability_value`), and it is among the tests only with `integration_`: both are fixed when it is lowered. With `library`, lowered against it as `lower_program` is, its index frozen in `region` as `lower_program`'s is.
 pub fn lower_tests(
+  mut region: FrozenRegion,
   packages: []Package,
   filter: String,
   integration_: Bool,
@@ -15692,9 +15727,8 @@ pub fn lower_tests(
   tagged: Set[Id] = Set {},
   library: LibraryFacts? = None,
 ) -> TestProgram ! []Problem {
-  index := with_made_types(index: build_index(packages))
-  shared_index: Arc[Index] = arc {
-    index
+  shared_index: Frozen[Index] = region {
+    with_made_types(index: build_index(packages))
   }
   lower_tests_indexed(
     index: shared_index,
@@ -15707,7 +15741,7 @@ pub fn lower_tests(
       None => boxed,
     },
     tagged: match library {
-      Some(facts) => tagged.union(library_tagged(index: shared_index.held(), library: facts)),
+      Some(facts) => tagged.union(library_tagged(index: shared_index, library: facts)),
       None => tagged,
     },
     library,
@@ -15716,7 +15750,7 @@ pub fn lower_tests(
 
 /// `lower_tests` over the index of its packages, frozen: the tasks lowering instances read its definitions, the tests' among them, without counting or copying them (SPEC.md 10.4).
 fn lower_tests_indexed(
-  index: Arc[Index],
+  index: Frozen[Index],
   packages: []Package,
   filter: String,
   integration_, located: Bool,

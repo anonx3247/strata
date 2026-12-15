@@ -58,6 +58,7 @@ use syntax.program.Package
 
 /// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`; `kept_program` set to the finished program, kept for `exited`. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
 fn build_through_llvm(
+  mut region: FrozenRegion,
   options: Options,
   loaded: LoadedProgram,
   mut kept_program: Program?,
@@ -147,6 +148,7 @@ fn build_through_llvm(
     None => [],
   }
   match build_llvm(
+    mut region,
     packages:     loaded.packages,
     runtime_path: runtime,
     output,
@@ -264,7 +266,13 @@ fn certify(
 /// IR as text, after the pass named (after the last one when none is): the
 /// routines whose names hold `WORDS`, to the file `-o` names or printed. With
 /// `--noalloc`, the names of those routines that make no block (SPEC.md 10.10).
-fn dump_mir(options: Options, loaded: LoadedProgram, cap console: Console, cap disk: Files) -> Int {
+fn dump_mir(
+  mut region: FrozenRegion,
+  options: Options,
+  loaded: LoadedProgram,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
   names := pass_names()
   pass := options.values.get("--after") or { names.last() or "translate" }
   if !names.contains(pass) {
@@ -286,6 +294,7 @@ fn dump_mir(options: Options, loaded: LoadedProgram, cap console: Console, cap d
     )
   }
   translated := match lower_program(
+    mut region,
     packages: loaded.packages,
     left_out,
     checks_invariants: options.flags.contains("--check-invariants"),
@@ -385,7 +394,7 @@ fn runtime_path(options: Options, cap process: Process) -> String {
   }
 }
 
-/// `command` once the runtime is warming: the program loaded, then built; its store entries written while the backend runs.
+/// `command` once the runtime is warming: the program loaded, frozen in a region the build reads it from (SPEC.md 10.4), then built; its store entries written while the backend runs.
 fn built_with_runtime(
   options: Options,
   cap console: Console,
@@ -393,9 +402,34 @@ fn built_with_runtime(
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
-  loaded := load(options, cap disk, cap process) except messages {
-    return not_built(options, messages, cap console)
+  attempt := load(options, cap disk, cap process)
+  mut region := frozen()
+  code := match attempt {
+    Ok(loaded) => built_loaded(
+      mut region,
+      options,
+      loaded,
+      cap console,
+      cap disk,
+      cap process,
+      cap clock,
+    ),
+    Err(messages) => not_built(options, messages, cap console),
   }
+  mut region.close()
+  code
+}
+
+/// `built_with_runtime` once the program is loaded, frozen in `region`.
+fn built_loaded(
+  mut region: FrozenRegion,
+  options: Options,
+  loaded: LoadedProgram,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) -> Int {
   if options.command == "precompile" {
     left_out := proven_checks(
       packages:          loaded.packages,
@@ -413,7 +447,7 @@ fn built_with_runtime(
   }
   if options.command == "dump" {
     if options.flags.contains("--mir") {
-      return dump_mir(options, loaded, cap console, cap disk)
+      return dump_mir(mut region, options, loaded, cap console, cap disk)
     }
     return match disk.write(path: options.output or "stored.txt", text: loaded.packages.debug()) {
       Ok(_) => 0,
@@ -443,13 +477,12 @@ fn built_with_runtime(
   }
   store := store_of(options, cap disk, cap process)
   mut kept_program: Program? = None
-  shared_packages: Arc[[]Package] = arc {
-    loaded.packages
-  }
+  shared_packages := region.freeze(loaded.packages)
   code: Int = {
     scope {
       storing: Task[()] = spawn kept(store: store.copy(), packages: shared_packages, cap disk)
       build_through_llvm(
+        mut region,
         options,
         loaded,
         mut kept_program,
@@ -473,7 +506,7 @@ fn exited[T](code: Int, kept: T, cap process: Process) -> (Int, T) {
 }
 
 /// `keep_new` into `store`, when there is one.
-fn kept(store: Store?, packages: Arc[[]Package], cap disk: Files) {
+fn kept(store: Store?, packages: Frozen[[]Package], cap disk: Files) {
   match store {
     Some(found) => keep_new(store: found, packages: packages, cap disk),
     None => (),

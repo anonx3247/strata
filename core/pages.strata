@@ -1898,11 +1898,6 @@ pub let WALK_MEMO_ON: s64 = 11
 /// The C runtime's message the copy goes into, for the routines of channels' ends.
 pub let WALK_MESSAGE: s64 = 12
 
-/// The frozen blocks copied into an `arc` heap, and their bytes.
-pub let WALK_ARC_BLOCKS: s64 = 13
-
-pub let WALK_ARC_BYTES: s64 = 14
-
 /// The memo: a table of `WALK_MEMO + 1` slots, each a pair of an original block and what it maps to, and the slots used.
 pub let WALK_MEMO: s64 = 15
 
@@ -2096,8 +2091,6 @@ pub fn strata_walk_begin(mode: s64) -> s64 {
     zero_words(address: record, count: WALK_MEMO_ON)
     put(address: record, offset: WALK_MEMO_ON, value: 0)
     put(address: record, offset: WALK_MESSAGE, value: 0)
-    put(address: record, offset: WALK_ARC_BLOCKS, value: 0)
-    put(address: record, offset: WALK_ARC_BYTES, value: 0)
     put(address: record, offset: WALK_OWNED_DEPTH, value: 0)
     put(address: record, offset: WALK_MOVED_WORDS, value: 0)
     put(address: record, offset: WALK_TAKES_OWNED, value: 0)
@@ -2640,8 +2633,8 @@ pub fn strata_owned_left(entered: s64) -> s64 {
   0
 }
 
-/// A step of sealing a value for `arc` (core.memory's `arc_sealed`): each block it holds is counted atomically where it is, its holders kept, and gone into once; a cell, or one counted so already, is not gone into and gets no holder; a static one is left; a frozen one is copied into the `arc` heap.
-fn arc_seal_step(record, value: s64) -> s64 {
+/// A step of sealing a value for `arc` (core.memory's `arc_sealed`): each block it holds is counted atomically where it is, its holders kept, and gone into once; a cell, or one counted so already, is not gone into and gets no holder; a static or frozen one is left, shared (a value holding a frozen one is its region's, SPEC.md 10.5).
+fn arc_seal_step(_record, value: s64) -> s64 {
   header := header_word(value)
   count := header >> 32
   if count == COUNT_CELL || is_arc_count(count) {
@@ -2652,36 +2645,10 @@ fn arc_seal_step(record, value: s64) -> s64 {
     put(address: strata_block_heap(block: value), offset: HEAP_HOLDS_ARC, value: 1)
     return value
   }
-  if count != COUNT_IMMORTAL || in_program_image(value) || header & FROZEN_BIT == 0 {
-    if count != COUNT_IMMORTAL {
-      freed_block_used()
-    }
-    return 0
+  if count != COUNT_IMMORTAL {
+    freed_block_used()
   }
-  place := memo_place(record, from: value)
-  found := get(address: place, offset: 1)
-  if get(address: place, offset: 0) != 0 {
-    header_word_set(block: found, word: header_word(found).wrapping_add(ONE_COUNT))
-    put(address: record, offset: WALK_ANSWER, value: found)
-    return 0
-  }
-  copy := block_copied(pages: get(address: record, offset: WALK_PAGES), block: value)
-  header_word_set(
-    block: copy,
-    word:  COUNT_ARC_ZERO.wrapping_add(1) << 32 | header_word(copy) & LOW_HALF - FROZEN_BIT,
-  )
-  memo_put(record, place, from: value, to: copy)
-  put(
-    address: record,
-    offset:  WALK_ARC_BLOCKS,
-    value:   get(address: record, offset: WALK_ARC_BLOCKS).wrapping_add(1),
-  )
-  put(
-    address: record,
-    offset:  WALK_ARC_BYTES,
-    value:   get(address: record, offset: WALK_ARC_BYTES).wrapping_add(size_of(copy).wrapping_mul(8)),
-  )
-  copy
+  0
 }
 
 /// A step of a survey (`WALK_SURVEY`): a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block is left as it is, as a copy leaves it.

@@ -111,7 +111,9 @@ pub fn command(
     process.variable("STRATA_RUNTIME") or home_path(name: "runtime/runtime.c", cap process)
   }
   settings := disk.read(options.folder + "/strata.toml") except ""
-  match build_llvm(
+  mut region := frozen()
+  rebuilt := build_llvm(
+    mut region,
     packages:     loaded.packages,
     runtime_path: runtime,
     output,
@@ -122,9 +124,10 @@ pub fn command(
     release:           true,
     cap disk,
     cap process,
-  ) {
-    Ok(_) => (),
-    Err(_) => return failed(messages: [options.folder + ": not built again"], cap console),
+  ) is Ok(_)
+  mut region.close()
+  if !rebuilt {
+    return failed(messages: [options.folder + ": not built again"], cap console)
   }
   executable := disk.read_bytes(output) except problem {
     return failed(messages: [output + ": " + problem.message], cap console)

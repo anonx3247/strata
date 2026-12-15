@@ -623,7 +623,7 @@ let THAWING_COPY: s64 = -4
 /// The third word of a heap's three that `strata_heap_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
 let ARC_SEAL: s64 = -2
 
-/// `_value` with every block it reaches counted atomically where it is (SPEC.md 10.5), held once more: what `arc { body }` gives. A block counted so already is not gone into; a frozen one is copied into the running thread's `arc` heap; a heap holding a block counted so gives its pages to an `arc` heap when it ends (`heap_end`).
+/// `_value` with every block it reaches counted atomically where it is (SPEC.md 10.5), held once more: what `arc { body }` gives. A block counted so already is not gone into; a static or frozen one is left, shared; a heap holding a block counted so gives its pages to an `arc` heap when it ends (`heap_end`).
 pub fn arc_sealed[T](_value: T) -> T {
   copy := copy_routine_of(_value)
   if copy == 0 {
@@ -969,6 +969,14 @@ law frozen_parts_borrowed(run: Run, original, part: Block, began: Time)
   requires reaches(run, from: frozen_copy(run, original, at: began), to: part, at: began)
     && freed(run, block: part, at: frozen_end(run, began))
   holds !reachable(run, block: part, at: frozen_end(run, began))
+
+/// SPEC.md 10.5 `arc_with_frozen_parts_inside_region`: an atomically counted block that holds a frozen block is the frozen block's region's: when the region's close frees the frozen block, nothing holds the atomically counted one.
+law arc_with_frozen_parts_inside_region(run: Run, shared, part: Block, began: Time)
+  requires is_atomically_counted(run, block: shared)
+    && points_to(run, from: shared, to: part, at: began)
+    && is_frozen(run, block: part)
+    && freed(run, block: part, at: frozen_end(run, began))
+  holds !reachable(run, block: shared, at: frozen_end(run, began))
 
 /// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Ref`'s block is freed.
 law weak_never_keeps(run: Run, link: WeakLink, at: Time)

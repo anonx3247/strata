@@ -5,7 +5,7 @@ use std.fs.Files
 use std.process.Process
 use std.term.Terminal
 use std.term.style.Paint
-use syntax.program.without_place
+use syntax.program.{without_place, Package, Problem}
 use syntax.lex.is_word_byte
 use storage.files.SourceModule
 use package.planning.dotted
@@ -56,7 +56,15 @@ pub fn command(
     return report_problems(problems: messages, cap console)
   }
   own := loaded.packages.last() or { return 2 }
-  lowered := match lower_program(packages: loaded.packages, left_out: Set {}) {
+  prefix := if options.flags.contains("--all") {
+    ""
+  } else {
+    own.name + ":"
+  }
+  mut region := frozen()
+  advised := advice_of(mut region, packages: loaded.packages, prefix).copy()
+  mut region.close()
+  findings := match advised {
     Ok(found) => found,
     Err(problems) => {
       return report_problems(
@@ -65,18 +73,13 @@ pub fn command(
       )
     },
   }
-  prefix := if options.flags.contains("--all") {
-    ""
-  } else {
-    own.name + ":"
-  }
   texts := match loaded.files.last() {
     Some(files) => files.texts,
     None => [],
   }
   mut placed: []Placed = []
   mut seen: Set[String] = Set {}
-  for finding in advice(program: counted_program(lowered), prefix) {
+  for finding in findings {
     if finding.routine.contains(options.filter) {
       place := place_of(texts, finding)
       key := f"{place.file}:{place.line} {finding.changed_by} " + happening_text(finding.happening)
@@ -109,6 +112,16 @@ pub fn command(
     f"{kept.len()} findings"
   })
   shown(lines, options, cap console, cap process, cap terminal)
+}
+
+/// The findings of `packages`' lowered program whose routines' names start with `prefix` (`advice`), its index frozen in `region`.
+fn advice_of(
+  mut region: FrozenRegion,
+  packages: []Package,
+  prefix: String,
+) -> []Finding ! []Problem {
+  lowered := lower_program(mut region, packages, left_out: Set {})!
+  advice(program: counted_program(lowered), prefix)
 }
 
 /// A finding as lines: its cost, place and what happens, then why, the fix and the line of code.

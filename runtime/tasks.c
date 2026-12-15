@@ -2579,13 +2579,10 @@ word strata_heap_copy(word given, word value, word copy) {
   word *place = (word *)given;
   if (!copy) return value;
   if (place[2] == ARC_SEAL) {
-    // the value sealed for `arc` where it is (core.memory's `arc_sealed`): the heap is the `arc` heap a frozen block is copied into
+    // the value sealed for `arc` where it is (core.memory's `arc_sealed`): frozen and static blocks are left shared
     word record = strata_walk_begin(WALK_ARC_SEAL);
     WALK(record, WALK_PAGES) = place[0];
     word root = ((word (*)(word))copy)(value);
-    if (copies_on) {
-      for (word at = 0; at < WALK(record, WALK_ARC_BLOCKS); at++) copy_note("an `arc` value's frozen block", 0, at == 0 ? (size_t)WALK(record, WALK_ARC_BYTES) : 0, 0);
-    }
     strata_walk_end(record);
     return root;
   }
