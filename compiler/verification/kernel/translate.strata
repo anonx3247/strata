@@ -1649,6 +1649,473 @@ fn with_string_starts_with(library: Library) -> Library ! ProofError {
   )
 }
 
+/// Core's `String` and its operations in the library, each a definition over the string's bytes: `String.bytes`, `String.length` (their count), `String.append` (the bytes of one, then the other's), `String.join` (the parts with a separator between each two), `String.find` (the first place at or past `from` where a part's bytes begin, or -1, as the runtime's `strata_text_find`), `String.contains`, `String.byte_at` (0 past the end, where core's fails) and `String.slice` (the bytes from `from` up to `to`).
+fn string_ready(mut t: Translator) -> NamedTerm ! ProofError {
+  string_key := core_key(index: t.index, name: "core:text.String") or {
+    return unsupported("a text with no `String` in core")
+  }
+  string := named_type(mut t, key: string_key)!
+  if t.library.table.get("String.contains") is Some(_) {
+    return string
+  }
+  if !(t.library.table.get("String.starts_with") is Some(_)) {
+    t.library = with_string_starts_with(library: t.library)!
+  }
+  t.library = with_string_operations(library: t.library)!
+  string
+}
+
+/// The library's model of core's text function `name` called with `count` arguments, or "".
+fn string_model(name: String, count: usize) -> String {
+  if count == 1 && (name == "core:text.byte_len" || name == "core:text.length_of") {
+    "String.length"
+  } else if count == 2 && (name == "core:text.joined_pair" || name == "core:text.add") {
+    "String.append"
+  } else if count == 2 && name == "core:text.join" {
+    "String.join"
+  } else if count == 2 && name == "core:text.contains" {
+    "String.contains"
+  } else if count == 2 && name == "core:text.byte_at" {
+    "String.byte_at"
+  } else if count == 3 && (name == "core:text.slice" || name == "core:text.part") {
+    "String.slice"
+  } else {
+    ""
+  }
+}
+
+/// The definitions of `string_ready`, after `String.starts_with` (whose `List.prefix_integers` `String.find` reads).
+fn with_string_operations(library: Library) -> Library ! ProofError {
+  integers := call(function: "List", arguments: [Name("Integer")])
+  integer := Name("Integer")
+  bool := Name("Bool")
+  string := Name("String")
+  strings := call(function: "List", arguments: [string])
+  bytes_of := (text: NamedTerm) -> call(function: "String.bytes", arguments: [text])
+  mut made := with_definition(
+    library,
+    name:      "String.bytes",
+    statement: implies(condition: string, conclusion: integers),
+    value:     function_of(
+      binders: [("text", string)],
+      body:    call(
+        function:  "String.recursor",
+        arguments: [
+          function_of(binders: [("_", string)], body: integers),
+          function_of(binders: [("bytes", integers)], body: Name("bytes")),
+          Name("text"),
+        ],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.length",
+    statement: implies(condition: string, conclusion: integer),
+    value:     function_of(
+      binders: [("text", string)],
+      body:    call(function: "List.count", arguments: [integer, bytes_of(text: Name("text"))]),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.append",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(condition: string, conclusion: string),
+    ),
+    value:     function_of(
+      binders: [("first", string), ("second", string)],
+      body:    call(
+        function:  "String.of",
+        arguments: [
+          call(
+            function:  "List.append",
+            arguments: [integer, bytes_of(text: Name("first")), bytes_of(text: Name("second"))],
+          ),
+        ],
+      ),
+    ),
+  )!
+  empty_string := call(
+    function:  "String.of",
+    arguments: [call(function: "empty", arguments: [integer])],
+  )
+  made = with_definition(
+    library:   made,
+    name:      "String.join",
+    statement: implies(
+      condition:  strings,
+      conclusion: implies(condition: string, conclusion: string),
+    ),
+    value:     function_of(
+      binders: [("parts", strings), ("separator", string)],
+      body:    call(
+        function:  "List.recursor",
+        arguments: [
+          string,
+          function_of(binders: [("_", strings)], body: string),
+          empty_string,
+          function_of(
+            binders: [("head", string), ("tail", strings), ("joined", string)],
+            body:    call(
+              function:  "List.recursor",
+              arguments: [
+                string,
+                function_of(binders: [("_", strings)], body: string),
+                Name("head"),
+                function_of(
+                  binders: [("next", string), ("rest", strings), ("unused", string)],
+                  body:    call(
+                    function:  "String.append",
+                    arguments: [
+                      Name("head"),
+                      call(
+                        function:  "String.append",
+                        arguments: [Name("separator"), Name("joined")],
+                      ),
+                    ],
+                  ),
+                ),
+                Name("tail"),
+              ],
+            ),
+          ),
+          Name("parts"),
+        ],
+      ),
+    ),
+  )!
+  searching := implies(condition: integer, conclusion: integer)
+  starts_here := (list: NamedTerm) -> call(
+    function:  "Bool.and",
+    arguments: [
+      at_most_value(left: Name("from"), right: Number(0)),
+      call(function: "List.prefix_integers", arguments: [Name("part"), list]),
+    ],
+  )
+  made = with_definition(
+    library:   made,
+    name:      "List.find_integers",
+    statement: implies(
+      condition:  integers,
+      conclusion: implies(condition: integers, conclusion: searching),
+    ),
+    value:     function_of(
+      binders: [("part", integers), ("xs", integers)],
+      body:    call(
+        function:  "List.recursor",
+        arguments: [
+          integer,
+          function_of(binders: [("_", integers)], body: searching),
+          function_of(
+            binders: [("from", integer)],
+            body:    bool_choice(
+              subject: starts_here(list: call(function: "empty", arguments: [integer])),
+              result:  integer,
+              yes:     Number(0),
+              no:      Number(-1),
+            ),
+          ),
+          function_of(
+            binders: [
+              ("head", integer),
+              ("tail", integers),
+              ("later", searching),
+              ("from", integer),
+            ],
+            body:    bool_choice(
+              subject: starts_here(
+                list: call(function: "prepend", arguments: [integer, Name("head"), Name("tail")]),
+              ),
+              result:  integer,
+              yes:     Number(0),
+              no:      bool_choice(
+                subject: at_most_value(
+                  left:  Number(0),
+                  right: call(
+                    function:  "later",
+                    arguments: [plus(left: Name("from"), right: Number(-1))],
+                  ),
+                ),
+                result:  integer,
+                yes:     plus(
+                  left:  call(
+                    function:  "later",
+                    arguments: [plus(left: Name("from"), right: Number(-1))],
+                  ),
+                  right: Number(1),
+                ),
+                no:      Number(-1),
+              ),
+            ),
+          ),
+          Name("xs"),
+        ],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.find",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(
+        condition:  string,
+        conclusion: implies(condition: integer, conclusion: integer),
+      ),
+    ),
+    value:     function_of(
+      binders: [("text", string), ("part", string), ("from", integer)],
+      body:    call(
+        function:  "List.find_integers",
+        arguments: [bytes_of(text: Name("part")), bytes_of(text: Name("text")), Name("from")],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.byte_at",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(condition: integer, conclusion: integer),
+    ),
+    value:     function_of(
+      binders: [("text", string), ("offset", integer)],
+      body:    call(
+        function:  "List.at_or",
+        arguments: [integer, bytes_of(text: Name("text")), Name("offset"), Number(0)],
+      ),
+    ),
+  )!
+  bounded := implies(
+    condition:  integer,
+    conclusion: implies(condition: integer, conclusion: integers),
+  )
+  later_part := call(
+    function:  "later",
+    arguments: [
+      plus(left: Name("from"), right: Number(-1)),
+      plus(left: Name("to"), right: Number(-1)),
+    ],
+  )
+  made = with_definition(
+    library:   made,
+    name:      "List.slice_integers",
+    statement: implies(condition: integers, conclusion: bounded),
+    value:     function_of(
+      binders: [("xs", integers)],
+      body:    call(
+        function:  "List.recursor",
+        arguments: [
+          integer,
+          function_of(binders: [("_", integers)], body: bounded),
+          function_of(
+            binders: [("from", integer), ("to", integer)],
+            body:    call(function: "empty", arguments: [integer]),
+          ),
+          function_of(
+            binders: [
+              ("head", integer),
+              ("tail", integers),
+              ("later", bounded),
+              ("from", integer),
+              ("to", integer),
+            ],
+            body:    bool_choice(
+              subject: at_most_value(left: Name("to"), right: Number(0)),
+              result:  integers,
+              yes:     call(function: "empty", arguments: [integer]),
+              no:      bool_choice(
+                subject: at_most_value(left: Name("from"), right: Number(0)),
+                result:  integers,
+                yes:     call(function: "prepend", arguments: [integer, Name("head"), later_part]),
+                no:      later_part,
+              ),
+            ),
+          ),
+          Name("xs"),
+        ],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.slice",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(
+        condition:  integer,
+        conclusion: implies(condition: integer, conclusion: string),
+      ),
+    ),
+    value:     function_of(
+      binders: [("text", string), ("from", integer), ("to", integer)],
+      body:    call(
+        function:  "String.of",
+        arguments: [
+          call(
+            function:  "List.slice_integers",
+            arguments: [bytes_of(text: Name("text")), Name("from"), Name("to")],
+          ),
+        ],
+      ),
+    ),
+  )!
+  made = with_definition(
+    library:   made,
+    name:      "String.contains",
+    statement: implies(
+      condition:  string,
+      conclusion: implies(condition: string, conclusion: bool),
+    ),
+    value:     function_of(
+      binders: [("text", string), ("part", string)],
+      body:    at_most_value(
+        left:  Number(0),
+        right: call(function: "String.find", arguments: [Name("text"), Name("part"), Number(0)]),
+      ),
+    ),
+  )!
+  with_string_lemmas(library: made)
+}
+
+/// The rewrites `simplify` knows of strings, once the library has them (`string_ready`).
+fn string_rewrites() -> []NamedTerm {
+  [
+    Name("String.of_bytes"),
+    Name("String.length_append"),
+    Name("String.append_empty_left"),
+    Name("String.append_empty_right"),
+    Name("String.contains_empty"),
+  ]
+}
+
+/// The proven laws of `string_rewrites`: a string is made of its bytes (`String.of_bytes`); the length of two strings appended is the sum of their lengths; appending the empty string on either side changes nothing (through `List.append_nothing`, appending the empty list); every string contains the empty one.
+fn with_string_lemmas(library: Library) -> Library ! ProofError {
+  integer := Name("Integer")
+  string := Name("String")
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  nothing := call(function: "empty", arguments: [item])
+  empty_string := call(
+    function:  "String.of",
+    arguments: [call(function: "empty", arguments: [integer])],
+  )
+  appended := (first: NamedTerm, second: NamedTerm) -> call(
+    function:  "String.append",
+    arguments: [first, second],
+  )
+  length := (text: NamedTerm) -> call(function: "String.length", arguments: [text])
+  simplified := (laws: []NamedTerm) -> kernel_steps.Simplify { laws, once_only: false }
+  on_text := (proof: []Step) -> [
+    kernel_steps.Match { subject: "text", arms: [ProofArm { names: ["bytes"], proof }] },
+  ]
+  mut made := proven(
+    library,
+    name:      "List.append_nothing",
+    statement: for_all(
+      binders: [("item", Name("Type")), ("xs", items)],
+      body:    equals(
+        carrier: items,
+        left:    call(function: "List.append", arguments: [item, Name("xs"), nothing]),
+        right:   Name("xs"),
+      ),
+    ),
+    steps:     [
+      kernel_steps.Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [simplified(laws: [])] },
+          ProofArm { names: ["head", "tail", "again"], proof: [simplified(laws: [Name("again")])] },
+        ],
+      },
+    ],
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.of_bytes",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    equals(
+        carrier: string,
+        left:    call(
+          function:  "String.of",
+          arguments: [call(function: "String.bytes", arguments: [Name("text")])],
+        ),
+        right:   Name("text"),
+      ),
+    ),
+    steps:     on_text(proof: [simplified(laws: [])]),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.length_append",
+    statement: for_all(
+      binders: [("first", string), ("second", string)],
+      body:    equals(
+        carrier: integer,
+        left:    length(text: appended(first: Name("first"), second: Name("second"))),
+        right:   plus(left: length(text: Name("first")), right: length(text: Name("second"))),
+      ),
+    ),
+    steps:     [
+      kernel_steps.Unfold { functions: ["String.length", "String.bytes"] },
+      simplified(laws: [Name("List.count_append")]),
+    ],
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.append_empty_left",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    equals(
+        carrier: string,
+        left:    appended(first: empty_string, second: Name("text")),
+        right:   Name("text"),
+      ),
+    ),
+    steps:     on_text(proof: [simplified(laws: [])]),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.append_empty_right",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    equals(
+        carrier: string,
+        left:    appended(first: Name("text"), second: empty_string),
+        right:   Name("text"),
+      ),
+    ),
+    steps:     on_text(proof: [simplified(laws: [Name("List.append_nothing")])]),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.contains_empty",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    equals(
+        carrier: Name("Bool"),
+        left:    call(function: "String.contains", arguments: [Name("text"), empty_string]),
+        right:   Name("true"),
+      ),
+    ),
+    steps:     on_text(
+      proof: [
+        kernel_steps.Match {
+          subject: "bytes",
+          arms: [
+            ProofArm { names: [], proof: [simplified(laws: [])] },
+            ProofArm { names: ["head", "tail", "again"], proof: [simplified(laws: [])] },
+          ],
+        },
+      ],
+    ),
+  )!.0
+  made
+}
+
 /// `String.same` defined: the strings' bytes compared one by one with `Integer.same_value`, through `List.same_integers`.
 fn with_string_same(library: Library, name: String, statement: NamedTerm) -> Library ! ProofError {
   integers := call(function: "List", arguments: [Name("Integer")])
@@ -2245,6 +2712,9 @@ fn known_rewrites(_t: Translator) -> []NamedTerm {
     Name("List.at_or_append_keeps"),
     Name("List.at_or_append_at_count"),
   ]
+  if _t.library.table.get("String.contains_empty") is Some(_) {
+    found += string_rewrites()
+  }
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))
   }
@@ -2388,9 +2858,14 @@ fn is_integer(mut t: Translator, frame: Frame, type_: Expression?) -> Bool {
 }
 
 fn is_list(t: Translator, type_: Expression?) -> Bool {
+  is_named(t, type_, name: "core:collections.List")
+}
+
+/// Whether a type's head is the definition `name`.
+fn is_named(t: Translator, type_: Expression?, name: String) -> Bool {
   match type_ {
     Some(given) => match head_key(given) {
-      Some(head) => qualified(t, key: head) == "core:collections.List",
+      Some(head) => qualified(t, key: head) == name,
       None => false,
     },
     None => false,
@@ -2898,6 +3373,12 @@ fn operation(
     same := same_at(mut t, frame: f, type_: first or arguments[0].value)!
     return Applied { function: same, arguments: operands }
   }
+  if is_named(t, type_: first, name: "core:text.String")
+    && operator == "add"
+    && operands.len() == 2 {
+    _ := string_ready(mut t)!
+    return call(function: "String.append", arguments: operands)
+  }
   if is_list(t, type_: first) && operator == "add" && operands.len() == 2 {
     items := type_arguments(mut t, frame: f, type_)!
     return call(function: "List.append", arguments: items + operands)
@@ -3171,6 +3652,12 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           }
           operands := values(mut t, mut f, arguments)!
           return call(function: "String.starts_with", arguments: operands)
+        }
+        modelled := string_model(name: qualified(t, key: definition), count: arguments.len())
+        if modelled != "" {
+          _ := string_ready(mut t)!
+          operands := values(mut t, mut f, arguments)!
+          return call(function: modelled, arguments: operands)
         }
         if qualified(t, key: definition) == "core:collections.dict" && arguments.len() == 1 {
           return dict_of_pairs(mut t, mut f, type_: e.type_, pairs: arguments[0].value)
