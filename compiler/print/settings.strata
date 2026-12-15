@@ -858,11 +858,7 @@ fn path_below(outer, inner: ModulePath) -> String? {
     || inner.path.take(outer.path.len()) != outer.path {
     return None
   }
-  mut rest := ""
-  for part in inner.path.drop(outer.path.len()) {
-    rest += "." + part
-  }
-  rest
+  join(parts: ["." + part for part in inner.path.drop(outer.path.len())], separator: "")
 }
 
 /// The name a module is used by: the last part of its path.
