@@ -1,0 +1,8 @@
+fn f(rows: List[List[Int]]) -> usize {
+  mut region := frozen()
+  mut inside: List[Frozen[List[List[Int]]]] = []
+  mut inside.push(region.freeze(rows))
+  count := inside.len()
+  mut region.close()
+  count
+}

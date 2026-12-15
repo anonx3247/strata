@@ -93,6 +93,7 @@ pub type State = {
   pub task_serial:       Int,                   // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
   pub current_task:      Int,
   pub lent:              []Lent,
+  pub moved_serial:      Int = 0,               // the spawned calls' arguments moved into their tasks so far in the definition at hand
 }
 
 /// An arena open around the code (SPEC.md 10.3): the binders its inputs name, the `scope` blocks open where it starts, and whether it is the block of an allocator with no heap of its own, sealed as an arena is.
@@ -358,6 +359,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.task_serial = 0
   state.current_task = 0
   state.lent = []
+  state.moved_serial = 0
 }
 
 /// Reports something the language has and this compiler does not build yet.

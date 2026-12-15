@@ -714,7 +714,8 @@ pub fn decision_library() -> Library ! ProofError {
   listed := with_list_functions(divided)!
   counted := with_counting(listed)!
   appended := with_count_append(library: counted)!
-  reversed := with_reverse_append_one(library: appended)!
+  associative := with_append_associative(library: appended)!
+  reversed := with_reverse_append_one(library: associative)!
   with_append_places(library: reversed)
 }
 
@@ -1341,6 +1342,40 @@ fn with_count_append(library: Library) -> Library ! ProofError {
               Fact { name: "next", proof: call(function: "again", arguments: [ys]) },
               Decide(Arithmetic),
             ],
+          },
+        ],
+      },
+    ],
+  )
+}
+
+/// `List.append_associative`: appending is associative, so a list built by pushes is the same however its parts are grouped.
+fn with_append_associative(library: Library) -> Library ! ProofError {
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  appended := (left: NamedTerm, right: NamedTerm) -> call(
+    function:  "List.append",
+    arguments: [item, left, right],
+  )
+  added(
+    library,
+    name:      "List.append_associative",
+    statement: for_all(
+      binders: [("item", Name("Type")), ("xs", items), ("ys", items), ("zs", items)],
+      body:    equals(
+        carrier: items,
+        left:    appended(left: appended(left: Name("xs"), right: Name("ys")), right: Name("zs")),
+        right:   appended(left: Name("xs"), right: appended(left: Name("ys"), right: Name("zs"))),
+      ),
+    ),
+    steps:     [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Compute)] },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [Simplify { laws: [], once_only: false }],
           },
         ],
       },
@@ -2791,6 +2826,7 @@ pub fn range_loop_lemma(
     Name("List.count_append"),
     Name("List.at_or_append_first"),
     Name("List.at_or_append_keeps"),
+    Name("List.append_associative"),
   ]
   attempts: [][]Step = [
     bounds + [Simplify { laws: known_laws, once_only: false }],

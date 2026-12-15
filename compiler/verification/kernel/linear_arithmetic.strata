@@ -2,6 +2,8 @@
 
 use verification.kernel.core.{
   Term,
+  Pi,
+  Lambda,
   Variable,
   Apply,
   Reflexive,
@@ -1197,6 +1199,33 @@ fn is_literal(_term: Term) -> Bool {
 
 /// The proof of `goal`, a linear equality or inequality over the integers that follows from the goal's linear hypotheses.
 pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
+  linear_over(library, goal, most_nodes: None)
+}
+
+/// The nodes `term` has left of `budget`: below zero once it has more than `budget`, without counting further.
+fn nodes_left(term: Term, budget: Int) -> Int {
+  if budget < 0 {
+    return budget
+  }
+  match term {
+    Pi { domain, body } => nodes_left(
+      term:   body,
+      budget: nodes_left(term: domain, budget: budget - 1),
+    ),
+    Lambda { domain, body } => nodes_left(
+      term:   body,
+      budget: nodes_left(term: domain, budget: budget - 1),
+    ),
+    Apply { function, argument } => nodes_left(
+      term:   argument,
+      budget: nodes_left(term: function, budget: budget - 1),
+    ),
+    _ => budget - 1,
+  }
+}
+
+/// `linear`, reading only the hypotheses of at most `most_nodes` nodes as written, when given: a cheaper proof of a goal that small hypotheses settle.
+pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! ProofError {
   environment := library.environment
   tools := tools_of(library, goal)!
   statement := normalize(environment, term: goal.statement, fuel: 1000) except error {
@@ -1206,6 +1235,12 @@ pub fn linear(library: Library, goal: Goal) -> Term ! ProofError {
   mut bounds: []Bound = []
   mut seen_terms := [statement]
   for index in 0..size {
+    match most_nodes {
+      Some(most) => if nodes_left(term: goal.context[index], budget: most) < 0 {
+        continue
+      },
+      None => {},
+    }
     hypothesis := normalize(
       environment,
       term: lift(term: goal.context[index], amount: size - index, cutoff: 0),
