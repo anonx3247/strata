@@ -2572,11 +2572,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       Typed { expression: hole, type_: declared }
     },
     WrittenScope { body } => scope_block(mut state, position, body, expected),
-    WrittenSpawn { supervised_, stack, on, task } => match moved_arguments(
-      mut state,
-      position,
-      task,
-    ) {
+    WrittenSpawn { supervised_, stack, on, task } => match moved_arguments(mut state, task) {
       Some(hoisted) => {
         mark := state.locals.len()
         mut given: []Statement = []
@@ -2602,7 +2598,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       mut statements: []WrittenStatement = []
       mut moved: []WrittenRaceArm = []
       for arm in arms {
-        match moved_arguments(mut state, position: arm.position, task: arm.task) {
+        match moved_arguments(mut state, task: arm.task) {
           Some(hoisted) => {
             statements += hoisted.statements
             mut moved.push(WrittenRaceArm { ...arm, task: hoisted.task })
@@ -9237,7 +9233,7 @@ fn with_given(typed: Typed, given: []Statement) -> Typed {
 let MOVED_IN: String = "moved$"
 
 /// A spawned call's arguments evaluated by the spawner (SPEC.md 9.6): `x.copy()`, or a call given only what crosses tasks, is a fresh value nothing else holds, bound before the `spawn` to a name no program can write and moved into the task. None when the task is no call or has no such argument.
-fn moved_arguments(mut state: State, position: usize, task: WrittenExpression) -> MovedArguments? {
+fn moved_arguments(mut state: State, task: WrittenExpression) -> MovedArguments? {
   (function, arguments) := match task.form {
     WrittenApply { function, arguments } => (function, arguments),
     _ => return None,
@@ -9246,7 +9242,8 @@ fn moved_arguments(mut state: State, position: usize, task: WrittenExpression) -
   mut given: []WrittenArgument = []
   for argument in arguments {
     if is_fresh(mut state, value: argument.value) {
-      name := f"{MOVED_IN}{position}${given.len()}"
+      name := f"{MOVED_IN}{state.moved_serial}"
+      state.moved_serial += 1
       mut statements.push(
         written_statement(
           position: argument.position,
