@@ -1,7 +1,7 @@
 //! Generic laws proven by induction: over an integer, with the type fixed, and over a list of a type parameter that is indexed.
 
 /// The values `at` gives for `row` and each column below `column`.
-fn row_cells[T](row, column: usize, at: (usize, usize) -> T) -> []T
+pub fn row_cells[T](row, column: usize, at: (usize, usize) -> T) -> []T
   decreases column {
   if column <= 0 {
     []
