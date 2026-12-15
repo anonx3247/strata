@@ -3013,7 +3013,14 @@ fn call_items(
           call_type: type_,
         )!
         if generics.len() == actuals.len() {
-          given := generic_arguments(mut t, f, generics, actuals, with_laws: false)!
+          given := generic_arguments(
+            mut t,
+            f,
+            generics,
+            actuals,
+            with_laws:   false,
+            with_values: false,
+          )!
           taken := t.taken.get(key_text(definition, table: t.index.table)) or []
           for position in 0..given.len() {
             if position >= taken.len() || taken[position] {
@@ -7410,8 +7417,7 @@ fn fact_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! Pr
           if !t.integer_recursive.contains(f.own) {
             mut t.integer_recursive.push(f.own)
           }
-          items := law_type_arguments(mut t, f, definition, arguments)!
-          return Applied { function: Name("induction.again"), arguments: items + operands }
+          return Applied { function: Name("induction.again"), arguments: operands }
         }
         _ := law_proven(mut t, key: definition)!
         items := law_type_arguments(mut t, f, definition, arguments)!
@@ -7447,7 +7453,14 @@ fn law_type_arguments(
           result:    None,
           call_type: None,
         )!
-        items = generic_arguments(mut t, f, generics: type_parameters, actuals, with_laws: true)!
+        items = generic_arguments(
+          mut t,
+          f,
+          generics: type_parameters,
+          actuals,
+          with_laws:   true,
+          with_values: true,
+        )!
       },
       _ => {},
     },
@@ -8478,7 +8491,7 @@ fn generic_arguments(
   f: Frame,
   generics: []TypeParameter,
   actuals: []Expression,
-  with_laws: Bool,
+  with_laws, with_values: Bool,
 ) -> []NamedTerm ! ProofError
   requires actuals.len() >= generics.len() {
   mut arguments: []NamedTerm = []
@@ -8512,8 +8525,16 @@ fn generic_arguments(
         },
       }
     }
+    if with_values {
+      mut arguments.push(value_of_type(t, f, type_: one)!)
+    }
   }
   arguments
+}
+
+/// A value of `type_`, for a generic law's value of each type parameter: a closed one, else one made from the parameters in `f`.
+fn value_of_type(t: Translator, f: Frame, type_: NamedTerm) -> NamedTerm ! ProofError {
+  inhabitant(t, type_) except error { parameter_of_type(t, f, type_) or { return error } }
 }
 
 /// The facts a `simplify` by a law over bounds may need. A law over one bound is stated at each impl of the bound: the law at that type, its dictionary given. Any other law brings the laws of every impl of its bounds, each a step that states it.
@@ -8554,12 +8575,18 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
             if type_parameters.len() == 1 && type_parameter.bounds.len() == 1 && target is Some {
               law_name := qualified(t, key)
               fact_name := f"instance.{law_name}.{steps.len()}"
+              value := match inhabitant(t, type_: target or Name("Self")) {
+                Ok(made) => [made],
+                Err(_) => {
+                  continue
+                },
+              }
               mut steps.push(
                 kernel_steps.Fact {
                   name: fact_name,
                   proof: Applied {
                     function: Name(law_name),
-                    arguments: [target or Name("Self")] + met,
+                    arguments: [target or Name("Self")] + met + value,
                   },
                 },
               )
@@ -9072,8 +9099,11 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
           given := dictionary(mut t, name: parameter, bound, with_laws: true)!
           binders += given
         }
+        mut binders.push((f"{parameter}.value", Name(parameter)))
+        mut frame.parameter_types.push((f"{parameter}.value", Name(parameter)))
         frame.next = index + 1
       }
+      mut generic_count := binders.len()
       plain := parameter_binders(mut t, f: mut frame, parameters)!
       binders += plain.filter(binder -> !binder.0.contains(".refined"))
       binders += plain.filter(binder -> binder.0.contains(".refined"))
@@ -9098,6 +9128,9 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
       if mentions(statement, name: MEMORY)
         || binders.any(binder -> mentions(binder.1, name: MEMORY)) {
         binders = [(MEMORY, Name("Memory"))] + binders
+        if generic_count > 0 {
+          generic_count += 1
+        }
       }
       frame.next += 1
       frame.own = text
@@ -9109,7 +9142,15 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
       _ := mut t.busy.pop()
       written := steps!
       result := if t.integer_recursive.contains(text) {
-        by_integer_induction(t, name, parameters: plain, binders, statement, steps: written)!
+        by_integer_induction(
+          t,
+          name,
+          parameters: plain,
+          fixed:      binders.take(generic_count),
+          binders:    binders.drop(generic_count),
+          statement,
+          steps: written,
+        )!
       } else {
         proven(
           library: t.library,
@@ -9126,11 +9167,11 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
   }
 }
 
-/// A law whose written proof calls the law itself at smaller integers, proven by `Integer.strong_induction` over one of its integer parameters: the first one for which the kernel accepts the proof. In the proof, a call of the law is `induction.again`: the law's statement for the call's arguments, given the parameter there is at least 0 and below its value here.
+/// A law whose written proof calls the law itself at smaller integers, proven by `Integer.strong_induction` over one of its integer parameters: the first one for which the kernel accepts the proof. In the proof, a call of the law is `induction.again`: the law's statement for the call's arguments, given the parameter there is at least 0 and below its value here. The `fixed` binders (a generic law's types and their dictionaries) stay the same through the induction, whose motive is then a proposition.
 fn by_integer_induction(
   t: Translator,
   name: String,
-  parameters, binders: [](String, NamedTerm),
+  parameters, fixed, binders: [](String, NamedTerm),
   statement: NamedTerm,
   steps: []Step,
 ) -> (Library, Theorem) ! ProofError {
@@ -9140,7 +9181,7 @@ fn by_integer_induction(
       match proven(
         library: t.library,
         name,
-        statement: for_all(binders, body: statement),
+        statement: for_all(binders: fixed + binders, body: statement),
         steps:     induction_steps(subject: parameter.0, binders, statement, steps),
       ) {
         Ok(result) => {

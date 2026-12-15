@@ -1,0 +1,42 @@
+//! Generic laws proven by induction: over an integer, with the type fixed, and over a list of a type parameter that is indexed.
+
+/// The values `at` gives for `row` and each column below `column`.
+fn row_cells[T](row, column: usize, at: (usize, usize) -> T) -> []T
+  decreases column {
+  if column <= 0 {
+    []
+  } else {
+    row_cells(row, column: column - 1, at) + [at(row, column - 1)]
+  }
+}
+
+/// A row has a value for each column.
+law row_cells_count[T](column, row: usize, at: (usize, usize) -> T)
+  holds row_cells(row, column, at).len() == column
+  by {
+    if column <= 0 {
+      simplify
+    } else {
+      row_cells_count(column: column - 1, row, at)
+      simplify
+      arithmetic
+    }
+  }
+
+/// An element of two lists joined, past the first list, is the second list's element at the rest of the place.
+law appended_at[T: Eq](first, second: []T, offset: usize)
+  requires offset < second.len()
+  holds (first + second)[Int(first.len()) + Int(offset)] == second[offset]
+  by {
+    match first {
+      [] => {
+        simplify
+        arithmetic
+      },
+      [_, ..rest] => {
+        appended_at(first: rest, second, offset)
+        lemma back: 1 + rest.len() + offset - 1 == rest.len() + offset by arithmetic
+        simplify
+      },
+    }
+  }
