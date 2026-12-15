@@ -1,0 +1,160 @@
+//! Results lent by a parameter, inferred: a routine whose result is always one of its parameters or a word read out of one gives its caller no holder of it (`Routine.lends`), as `lent(…)` says by hand. The caller holds the parameter, so the word stays good while it does.
+
+use backend.mir.{
+  ValueIndex,
+  SlotIndex,
+  Program,
+  Routine,
+  Word,
+  Same,
+  Load,
+  ExtractWord,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  CallNamed,
+  Release,
+  Store,
+  Replace,
+  Take,
+  ReturnValue,
+  is_counted,
+  Plain,
+}
+
+/// Whether a routine may lend its result: its counts are the count pass's, it runs in its caller's task, its result is one counted word, and it lets nothing go by hand, writes no memory and takes no word out of it.
+fn may_lend(routine: Routine) -> Bool {
+  if routine.by_hand || routine.lends || routine.task_body || routine.uncounted.len() > 0 {
+    return false
+  }
+  if !(routine.result is Word) || !is_counted(routine.result_kind) {
+    return false
+  }
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      if instruction.operation is (Release { .. }) || instruction.operation is (Store { .. })
+        || instruction.operation is (Replace { .. }) || instruction.operation is (Take(_)) {
+        return false
+      }
+    }
+  }
+  true
+}
+
+/// The values of a routine read out of its parameters, given the routines taken to lend their results: a counted parameter, a value seen as another type from one, a word loaded from one or taken from one's aggregate, a read of a slot written only with such values, and the result of a lending routine given only such values or plain ones.
+pub fn read_out_of_parameters(routine: Routine, lending: Set[String]) -> Set[ValueIndex] {
+  mut slots: Set[SlotIndex] = Set {}
+  for slot in 0..routine.slots {
+    mut slots.insert(SlotIndex(slot))
+  }
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        SwapSlot { slot, .. } => {
+          mut slots.remove(slot)
+        },
+        SlotAddress(slot) => {
+          mut slots.remove(slot)
+        },
+        _ => {},
+      }
+    }
+  }
+  mut values: Set[ValueIndex] = Set {}
+  mut changed := true
+  while changed {
+    changed = false
+    values = Set {}
+    for parameter in 0..routine.parameters.len() {
+      if is_counted(routine.value_kinds.get(parameter) or Plain) {
+        mut values.insert(ValueIndex(parameter))
+      }
+    }
+    mut growing := true
+    while growing {
+      growing = false
+      for block in routine.blocks {
+        for instruction in block.instructions {
+          own := instruction.defines
+          if values.contains(own) {
+            continue
+          }
+          read_out: Bool = match instruction.operation {
+            Same(value) => values.contains(value),
+            Load { address, .. } => values.contains(address),
+            ExtractWord { aggregate, .. } => values.contains(aggregate),
+            ReadSlot(slot) => slots.contains(slot),
+            CallNamed { function, arguments } => lending.contains(function)
+              && arguments.all(argument -> values.contains(argument)
+                || !is_counted(routine.value_kinds.get(argument.value) or Plain)),
+            _ => false,
+          }
+          if read_out {
+            mut values.insert(own)
+            growing = true
+          }
+        }
+      }
+    }
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          WriteSlot { slot, value } => if slots.contains(slot) && !values.contains(value) {
+            mut slots.remove(slot)
+            changed = true
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  values
+}
+
+/// Whether each value a routine returns is read out of its parameters, and it returns at all.
+pub fn lends_a_parameter(routine: Routine, lending: Set[String]) -> Bool {
+  values := read_out_of_parameters(routine, lending)
+  mut returns := false
+  for block in routine.blocks {
+    match block.end {
+      ReturnValue(value) => {
+        if !values.contains(value) {
+          return false
+        }
+        returns = true
+      },
+      _ => {},
+    }
+  }
+  returns
+}
+
+/// The program with each routine that lends a parameter (`lends_a_parameter`) marked as lending its result: the greatest such set, from every routine that may lend down, so a routine lending what it gives back from a call of itself stays in.
+pub fn results_lent(program: Program) -> Program {
+  mut lending: Set[String] = Set {}
+  for routine in program.functions {
+    if may_lend(routine) {
+      mut lending.insert(routine.name)
+    }
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    for routine in program.functions {
+      if lending.contains(routine.name) && !lends_a_parameter(routine, lending) {
+        mut lending.remove(routine.name)
+        changed = true
+      }
+    }
+  }
+  mut lent := program
+  lent.functions = [if lending.contains(routine.name) {
+    mut marked := routine
+    marked.lends = true
+    marked
+  } else {
+    routine
+  } for routine in program.functions]
+  lent
+}

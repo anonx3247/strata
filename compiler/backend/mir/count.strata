@@ -4,6 +4,7 @@
 
 use parallel.spread.spread
 use backend.mir.library.LibraryRoutine
+use backend.mir.lent_results.results_lent
 use backend.mir.parts.{routine_typed_after_counting, routine_counts_spread}
 use backend.mir.control.simplified_routine
 use backend.mir.unwinding.{routine_cleanups, stopping_symbols}
@@ -437,10 +438,11 @@ pub fn counted_program(
   library: Dict[String, LibraryRoutine] = Dict {},
   finishes: Bool = false,
 ) -> Program {
+  lent := results_lent(program: _program)
   counted_with(
-    _program,
+    _program: lent,
     context: CountingContext {
-      results: with_library_results(results: result_kinds(_program), library),
+      results: with_library_results(results: result_kinds(_program: lent), library),
       library,
       finishes,
     },
@@ -2153,6 +2155,10 @@ fn counted_block(
         }
         mut r.instructions.push(instruction)
         if facts.results.get(function) is Some(Counted { .. }) {
+          hold(facts, mut r, value: own)
+        } else if facts.results.get(function) is Some(Plain) && facts.values.contains(own)
+          && arguments.any(argument -> r.is_held(argument)) {
+          _ := add(mut r, gives: Nothing, operation: Dup(own))
           hold(facts, mut r, value: own)
         }
       },
