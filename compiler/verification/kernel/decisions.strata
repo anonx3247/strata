@@ -719,7 +719,8 @@ pub fn decision_library() -> Library ! ProofError {
   associative := with_append_associative(library: appended)!
   emptied := with_append_empty(library: associative)!
   reversed := with_reverse_append_one(library: emptied)!
-  with_append_places(library: reversed)
+  filtered := with_all_filter(library: reversed)!
+  with_append_places(library: filtered)
 }
 
 fn plus(left, right: NamedTerm) -> NamedTerm {
@@ -2321,6 +2322,75 @@ fn with_count_append(library: Library) -> Library ! ProofError {
             proof: [
               Fact { name: "next", proof: call(function: "again", arguments: [ys]) },
               Decide(Arithmetic),
+            ],
+          },
+        ],
+      },
+    ],
+  )
+}
+
+/// `List.all_filter`: what holds for every item of a list holds for every item it keeps.
+fn with_all_filter(library: Library) -> Library ! ProofError {
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  predicate := implies(condition: item, conclusion: bool())
+  every := (list: NamedTerm) -> equals(
+    carrier: bool(),
+    left:    call(function: "List.all", arguments: [item, list, Name("holds_for")]),
+    right:   Name("true"),
+  )
+  kept := (list: NamedTerm) -> call(function: "List.filter", arguments: [item, list, Name("keep")])
+  head_holds := call(function: "holds_for", arguments: [Name("head")])
+  tail_every := call(function: "List.all", arguments: [item, Name("tail"), Name("holds_for")])
+  added(
+    library,
+    name:      "List.all_filter",
+    statement: for_all(
+      binders: [
+        ("item", Name("Type")),
+        ("xs", items),
+        ("keep", predicate),
+        ("holds_for", predicate),
+        ("all_held", every(list: Name("xs"))),
+      ],
+      body:    every(list: kept(list: Name("xs"))),
+    ),
+    steps:     [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [Simplify { laws: [], once_only: false }] },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [
+              Fact {
+                name: "head.holds",
+                proof: call(
+                  function:  "Bool.and_left",
+                  arguments: [head_holds, tail_every, Name("all_held")],
+                ),
+              },
+              Fact {
+                name: "tail.holds",
+                proof: call(
+                  function:  "Bool.and_right",
+                  arguments: [head_holds, tail_every, Name("all_held")],
+                ),
+              },
+              Fact {
+                name: "tail.kept",
+                proof: call(
+                  function:  "again",
+                  arguments: [Name("keep"), Name("holds_for"), Name("tail.holds")],
+                ),
+              },
+              Cases {
+                condition: call(function: "keep", arguments: [Name("head")]),
+                name: "head.kept",
+                holds_proof: [Simplify { laws: [], once_only: false }],
+                fails_proof: [Simplify { laws: [], once_only: false }],
+              },
             ],
           },
         ],

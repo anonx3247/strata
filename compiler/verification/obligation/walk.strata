@@ -3194,27 +3194,10 @@ fn eval_call(
         if is_chunk(walk, expression: arguments[0].value) || is_chunk(walk, expression) {
           return values[0]
         }
-        if primitive == "word_of" && stands_for_one_value(walk, term: values[0]) {
-          read := f"{values[0]} word"
-          match walk.read_once.get(read) {
-            Some(word) => {
-              return word
-            },
-            None => {
-              word := result_unknown(mut walk, frame, expression, node, role: "result of word_of")
-              match expression.type_ {
-                Some(declared) => take_type_facts(
-                  mut walk,
-                  mut frame,
-                  type_: declared,
-                  start: None,
-                  value: word,
-                ),
-                None => (),
-              }
-              mut walk.read_once.insert(key: read, value: word)
-              return word
-            },
+        if primitive == "word_of" {
+          match word_read(mut walk, mut frame, expression, node, value: values[0]) {
+            Some(word) => return word,
+            None => (),
           }
         }
         if primitive == "word_of" && is_list_buffer(walk, expression: arguments[0].value) {
@@ -5859,6 +5842,51 @@ fn field_of_unread(
     None => (),
   }
   value
+}
+
+/// The word of a value read once (`word_of`): one unknown for each value that is one, and the choice of the branches' words for a value chosen between two (`if` joining a `mut` argument after a call with the value before it). None for another value.
+fn word_read(
+  mut walk: Walk,
+  mut frame: Frame,
+  expression: Expression,
+  node: usize?,
+  value: Int,
+) -> Int? {
+  if stands_for_one_value(walk, term: value) {
+    read := f"{value} word"
+    match walk.read_once.get(read) {
+      Some(word) => return word,
+      None => {
+        word := result_unknown(mut walk, frame, expression, node, role: "result of word_of")
+        match expression.type_ {
+          Some(declared) => take_type_facts(
+            mut walk,
+            mut frame,
+            type_: declared,
+            start: None,
+            value: word,
+          ),
+          None => (),
+        }
+        mut walk.read_once.insert(key: read, value: word)
+        return word
+      },
+    }
+  }
+  if !smt_terms.has_term(terms: walk.logic.terms, id: value) {
+    return None
+  }
+  (condition, then, otherwise) := match walk.logic.terms.nodes[value].form {
+    Apply { operator: smt_terms.IfThenElse, arguments } => if arguments.len() == 3 {
+      (arguments[0], arguments[1], arguments[2])
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  then_word := word_read(mut walk, mut frame, expression, node, value: then)?
+  otherwise_word := word_read(mut walk, mut frame, expression, node, value: otherwise)?
+  chosen(mut walk, frame, condition, then: then_word, otherwise: otherwise_word, node)
 }
 
 /// Whether a term is an unknown: it stands for one value of the run, where a term made of others may be made again as another value with the same parts.
