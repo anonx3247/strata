@@ -1295,7 +1295,7 @@ fn with_division(_library: Library) -> Library ! ProofError {
       body:    plus(left: a, right: negated(times(left: b, right: divided))),
     ),
   )!
-  added(
+  library = added(
     library,
     name:      "Integer.division_identity",
     statement: for_all(
@@ -1310,7 +1310,362 @@ fn with_division(_library: Library) -> Library ! ProofError {
       ),
     ),
     steps:     [Unfold { functions: ["Integer.remainder"] }, Decide(Arithmetic)],
+  )!
+  with_remainder_bounds(library)
+}
+
+/// `Integer.counted_quotient`'s recursion at `k` with proof `bound`, for the divisor `m` and the count `n`.
+fn counted_at_round(k, bound: NamedTerm) -> NamedTerm {
+  call(
+    function:  "Integer.recursor",
+    arguments: [
+      function_of(binders: [("_", integer())], body: integer()),
+      Number(0),
+      counted_quotient_step(),
+      k,
+      bound,
+    ],
   )
+}
+
+/// The step of `Integer.counted_quotient`'s recursion: `k + 1` when `(k + 1) * m <= n`, else the quotient below.
+fn counted_quotient_step() -> NamedTerm {
+  function_of(
+    binders: [
+      ("k", integer()),
+      ("k.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
+      ("q", integer()),
+    ],
+    body:    call(
+      function:  "Integer.choose",
+      arguments: [
+        integer(),
+        times(left: plus(left: Name("k"), right: Number(1)), right: Name("m")),
+        Name("n"),
+        plus(left: Name("k"), right: Number(1)),
+        Name("q"),
+      ],
+    ),
+  )
+}
+
+/// For every proof that `at >= 0`, the quotient at round `at` fits: `quotient_fits`.
+fn fits_every_round(at: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: [("bound", call(function: "Integer.less_equal", arguments: [Number(0), at]))],
+    body:    quotient_fits(q: counted_at_round(k: at, bound: Name("bound"))),
+  )
+}
+
+/// `m * q <= n`: the quotient `q` of the count `n` by `m` takes no more than `n`.
+fn quotient_fits(q: NamedTerm) -> NamedTerm {
+  call(function: "Integer.less_equal", arguments: [times(left: Name("m"), right: q), Name("n")])
+}
+
+/// The remainder's lower bound, `0 <= a % b` for `a >= 0` and `b >= 1`: each round of `Integer.counted_quotient` keeps `m * q <= n` (`Integer.counted_quotient_fits`, by induction on the round), so `b * (a / b) <= a`.
+fn with_remainder_bounds(_library: Library) -> Library ! ProofError {
+  k := Name("k")
+  divisor := ("m", integer())
+  count := ("n", integer())
+  held := ("held", call(function: "Integer.less_equal", arguments: [Number(0), Name("n")]))
+  round := ("k", integer())
+  round_bound := ("k.bound", call(function: "Integer.less_equal", arguments: [Number(0), k]))
+  after := plus(left: k, right: Number(1))
+  chosen := call(
+    function:  "Integer.choose",
+    arguments: [integer(), times(left: after, right: Name("m")), Name("n"), after, Name("q")],
+  )
+  mut library := added(
+    library:   _library,
+    name:      "Integer.counted_quotient_step_fits",
+    statement: for_all(
+      binders: [divisor, count, held, round, round_bound, ("q", integer()), ("below", quotient_fits(q: Name("q")))],
+      body:    quotient_fits(q: chosen),
+    ),
+    steps:     [
+      Fact {
+        name: "turned",
+        proof: call(function: "Integer.multiply_commutative", arguments: [after, Name("m")]),
+      },
+      Cases {
+        condition: at_most_value(left: times(left: after, right: Name("m")), right: Name("n")),
+        name: "decided",
+        holds_proof: [
+          Fact {
+            name: "fits",
+            proof: call(
+              function:  "Integer.at_most_value_gives",
+              arguments: [times(left: after, right: Name("m")), Name("n"), Name("decided")],
+            ),
+          },
+          Fact {
+            name: "picked",
+            proof: call(
+              function:  "Integer.choose_at_most",
+              arguments: [integer(), times(left: after, right: Name("m")), Name("n"), after, Name("q"), Name("fits")],
+            ),
+          },
+          Simplify { laws: [Name("picked")], once_only: false },
+          Decide(Arithmetic),
+        ],
+        fails_proof: [
+          Fact {
+            name: "over",
+            proof: call(
+              function:  "Integer.at_most_value_denies",
+              arguments: [times(left: after, right: Name("m")), Name("n"), Name("decided")],
+            ),
+          },
+          Fact {
+            name: "picked",
+            proof: call(
+              function:  "Integer.choose_above",
+              arguments: [integer(), times(left: after, right: Name("m")), Name("n"), after, Name("q"), Name("over")],
+            ),
+          },
+          Simplify { laws: [Name("picked")], once_only: false },
+          Decide(Arithmetic),
+        ],
+      },
+    ],
+  )!
+  library = added(
+    library,
+    name:      "Integer.counted_quotient_start_fits",
+    statement: for_all(binders: [divisor, count, held], body: quotient_fits(q: Number(0))),
+    steps:     [Decide(Arithmetic)],
+  )!
+  library = added(
+    library,
+    name:      "Integer.counted_quotient_round_fits",
+    statement: for_all(
+      binders: [divisor, count, held, round, round_bound, ("again", fits_every_round(at: k)), ("bound", call(function: "Integer.less_equal", arguments: [Number(0), after]))],
+      body:    quotient_fits(q: counted_at_round(k: after, bound: Name("bound"))),
+    ),
+    steps:     [
+      Fact {
+        name: "unfolded",
+        proof: call(
+          function:  "Integer.recursor_step",
+          arguments: [
+            function_of(binders: [("_", integer())], body: integer()),
+            Number(0),
+            counted_quotient_step(),
+            k,
+            Name("k.bound"),
+            Name("bound"),
+          ],
+        ),
+      },
+      Fact {
+        name: "before",
+        proof: call(function: "again", arguments: [Name("k.bound")]),
+      },
+      Fact {
+        name: "stepped",
+        proof: call(
+          function:  "Integer.counted_quotient_step_fits",
+          arguments: [
+            Name("m"),
+            Name("n"),
+            Name("held"),
+            k,
+            Name("k.bound"),
+            counted_at_round(k, bound: Name("k.bound")),
+            Name("before"),
+          ],
+        ),
+      },
+      Simplify { laws: [Name("unfolded")], once_only: true },
+      Decide(Arithmetic),
+    ],
+  )!
+  library = with_definition(
+    library,
+    name:      "Integer.counted_quotient_fits",
+    statement: for_all(binders: [divisor, count, held, round], body: fits_every_round(at: k)),
+    value:     function_of(
+      binders: [divisor, count, held, round, ("start", call(function: "Integer.less_equal", arguments: [Number(0), k]))],
+      body:    call(
+        function:  "Integer.recursor",
+        arguments: [
+          function_of(binders: [("j", integer())], body: fits_every_round(at: Name("j"))),
+          function_of(
+            binders: [("bound", call(function: "Integer.less_equal", arguments: [Number(0), Number(0)]))],
+            body:    call(
+              function:  "Integer.counted_quotient_start_fits",
+              arguments: [Name("m"), Name("n"), Name("held")],
+            ),
+          ),
+          function_of(
+            binders: [
+              ("j", integer()),
+              ("j.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("j")])),
+              ("again", fits_every_round(at: Name("j"))),
+              ("bound", call(function: "Integer.less_equal", arguments: [Number(0), plus(left: Name("j"), right: Number(1))])),
+            ],
+            body:    call(
+              function:  "Integer.counted_quotient_round_fits",
+              arguments: [Name("m"), Name("n"), Name("held"), Name("j"), Name("j.bound"), Name("again"), Name("bound")],
+            ),
+          ),
+          k,
+          Name("start"),
+          Name("start"),
+        ],
+      ),
+    ),
+  )!
+  a := Name("a")
+  b := Name("b")
+  added(
+    library,
+    name:      "Integer.remainder_nonnegative",
+    statement: for_all(
+      binders: [
+        ("a", integer()),
+        ("b", integer()),
+        ("a.bound", call(function: "Integer.less_equal", arguments: [Number(0), a])),
+        ("b.bound", call(function: "Integer.less_equal", arguments: [Number(1), b])),
+      ],
+      body:    call(
+        function:  "Integer.less_equal",
+        arguments: [Number(0), call(function: "Integer.remainder", arguments: [a, b])],
+      ),
+    ),
+    steps:     [
+      Lemma {
+        name: "b.positive",
+        statement: call(function: "Integer.less_equal", arguments: [Number(0), b]),
+        proof: [Decide(Arithmetic)],
+      },
+      Lemma {
+        name: "divided",
+        statement: equals(
+          carrier: integer(),
+          left:    call(function: "Integer.divide", arguments: [a, b]),
+          right:   floor_of(a, m: b),
+        ),
+        proof: [
+          Unfold { functions: ["Integer.divide"] },
+          Fact {
+            name: "picked",
+            proof: call(
+              function:  "Integer.choose_at_most",
+              arguments: [
+                integer(),
+                Number(0),
+                b,
+                floor_of(a, m: b),
+                negated(floor_of(a, m: negated(b))),
+                Name("b.positive"),
+              ],
+            ),
+          },
+        ],
+      },
+      Lemma {
+        name: "floored",
+        statement: equals(carrier: integer(), left: floor_of(a, m: b), right: quotient_of_count(a, b)),
+        proof: [
+          Unfold { functions: ["Integer.floor"] },
+          Fact {
+            name: "picked",
+            proof: call(
+              function:  "Integer.choose_at_most",
+              arguments: [
+                integer(),
+                Number(0),
+                a,
+                quotient_of_count(a, b),
+                plus(
+                  left:  Number(-1),
+                  right: negated(
+                    call(
+                      function:  "Integer.counted_quotient",
+                      arguments: [b, distance(plus(left: a, right: Number(1))), distance_bound(plus(left: a, right: Number(1)))],
+                    ),
+                  ),
+                ),
+                Name("a.bound"),
+              ],
+            ),
+          },
+        ],
+      },
+      Lemma {
+        name: "near",
+        statement: equals(carrier: integer(), left: distance(a), right: a),
+        proof: [
+          Unfold { functions: ["Integer.distance"] },
+          Fact {
+            name: "picked",
+            proof: call(
+              function:  "Integer.choose_at_most",
+              arguments: [integer(), Number(0), a, a, negated(a), Name("a.bound")],
+            ),
+          },
+        ],
+      },
+      Lemma {
+        name: "fits",
+        statement: call(
+          function:  "Integer.less_equal",
+          arguments: [times(left: b, right: quotient_of_count(a, b)), distance(a)],
+        ),
+        proof: [
+          Fact {
+            name: "counted",
+            proof: call(
+              function:  "Integer.counted_quotient_fits",
+              arguments: [b, distance(a), distance_bound(a), distance(a), distance_bound(a)],
+            ),
+          },
+        ],
+      },
+      Lemma {
+        name: "scaled",
+        statement: equals(
+          carrier: integer(),
+          left:    times(left: b, right: call(function: "Integer.divide", arguments: [a, b])),
+          right:   times(left: b, right: quotient_of_count(a, b)),
+        ),
+        proof: [
+          Fact {
+            name: "carried",
+            proof: call(
+              function:  "equal_congruent",
+              arguments: [
+                integer(),
+                integer(),
+                function_of(binders: [("x", integer())], body: times(left: b, right: Name("x"))),
+                call(function: "Integer.divide", arguments: [a, b]),
+                quotient_of_count(a, b),
+                call(
+                  function:  "equal_transitive",
+                  arguments: [
+                    integer(),
+                    call(function: "Integer.divide", arguments: [a, b]),
+                    floor_of(a, m: b),
+                    quotient_of_count(a, b),
+                    Name("divided"),
+                    Name("floored"),
+                  ],
+                ),
+              ],
+            ),
+          },
+        ],
+      },
+      Unfold { functions: ["Integer.remainder"] },
+      Decide(Arithmetic),
+    ],
+  )
+}
+
+/// `Integer.counted_quotient(b, |a|)`, the quotient of `a >= 0` by `b`.
+fn quotient_of_count(a, b: NamedTerm) -> NamedTerm {
+  call(function: "Integer.counted_quotient", arguments: [b, distance(a), distance_bound(a)])
 }
 
 /// `List.count_append`: the count of two lists appended is the sum of their counts.
