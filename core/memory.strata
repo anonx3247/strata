@@ -452,9 +452,6 @@ let MUTEX_SITE_HEAPS: s64 = 12
 /// The word of a `Mutex`'s cell where its heap's three words start.
 let MUTEX_HEAP: s64 = 3
 
-/// The word of a `Mutex`'s cell holding the body a `lock` runs while it runs (the unused second of its heap's three words): what the C runtime lets go of when the task ends there, poisoning the `Mutex` (the C runtime's `MUTEX_BODY`).
-let MUTEX_BODY: s64 = 4
-
 /// The word of a `Mutex`'s cell holding its value's buffer.
 let MUTEX_VALUE: s64 = 6
 
@@ -757,12 +754,10 @@ fn mutex_unlocked(block: s64 where it != 0) {
 /// Runs a body on a locked `Mutex`'s value, in the `Mutex`'s heap: the body copied in (what it captures), its value copied out into the locking task's heap. Each value it makes in between is let go of before it returns, in that heap.
 fn locked_run[T, R](block: s64 where it != 0, body: (mut T) -> R) -> R {
   copied_body := copied_into(value: body, place: block.wrapping_add(MUTEX_HEAP * 8))
-  _ := runtime_store(address: block, offset: MUTEX_BODY, value: word_of(copied_body))
   buffer: Buffer[T] = value_of(runtime_load(address: block, offset: MUTEX_VALUE))
   taken: T = packed_load(buffer, index: 0)
   mut current: T = owned_of(word_of(taken))
   result: R = copied_body(mut current)
-  _ := runtime_store(address: block, offset: MUTEX_BODY, value: 0)
   packed_store(buffer, index: 0, value: current)
   copied_into(value: result, place: block.wrapping_add(MUTEX_LOCKER * 8))
 }

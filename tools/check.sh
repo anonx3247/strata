@@ -201,7 +201,7 @@ example() {
   run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" ${flags[@]+"${flags[@]}"} -o "$out/program" || return 1
   if [ -f "$folder/proven-calls.txt" ]; then
     while IFS= read -r line; do
-      if ! grep -F "$line#" "$out/program.ll" | grep -F 'call ' | grep -qF '$proven"'; then
+      if ! grep -F "$line#" "$out/program.ll" | grep -E 'call |invoke ' | grep -qF '$proven"'; then
         echo "no call of $line goes to its entry without checks"
         return 1
       fi
@@ -305,7 +305,7 @@ release_verifies() {
     echo "the output is not the JSON line alone:"; cat "$scratch/output.txt"; rm -rf "$scratch"; return 1
   fi
   while IFS= read -r line; do
-    if ! grep -F "$line#" "$scratch/program.ll" | grep -F 'call ' | grep -qF '$proven"'; then
+    if ! grep -F "$line#" "$scratch/program.ll" | grep -E 'call |invoke ' | grep -qF '$proven"'; then
       echo "no call of $line goes to its entry without checks"; rm -rf "$scratch"; return 1
     fi
   done < "$folder/proven-calls.txt"

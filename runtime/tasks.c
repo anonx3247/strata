@@ -254,7 +254,7 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 // ---- what there is ----
 
 // core.memory's `Mutex`: the depth word it gives `strata_heap_copy` for a copy made straight into a heap; core.pages'
-// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark; the cell's word of the body its lock runs.
+// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark.
 #define MUTEX_COPY (-1)
 // core.memory's `ARC_SEAL`: the depth word that has `strata_heap_copy` seal a value for `arc` in place.
 #define ARC_SEAL (-2)
@@ -266,7 +266,6 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 #define MUTEX_STATE 1
 #define MUTEX_SENDER 7
 #define MUTEX_POISONED ((word)1 << 62)
-#define MUTEX_BODY 4
 
 typedef struct Task Task;
 typedef struct Carrier Carrier;
@@ -363,7 +362,6 @@ struct Task {
   int stopping;
   int unwound;  // its stop unwound its frames, each landing pad letting go of what the frame held (9.2)
   struct _Unwind_Exception unwinding;
-  word closure;  // the closure its first call runs, until that call returns
   int done, outcome;  // under the run's lock
   int supervised, own_thread, arm;
   int refs;
@@ -2021,9 +2019,6 @@ static void task_end(Task *me, int outcome) {
     if (cell) {
       __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
       end_close((End *)cell[MUTEX_SENDER]);
-      word body = cell[MUTEX_BODY];
-      cell[MUTEX_BODY] = 0;
-      drop_by(body, (word)strata_drop_closure);
     }
     strata_heap_set(n->heap->pages);
   }
