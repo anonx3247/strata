@@ -64,3 +64,31 @@ law all_copied_is_same[T: Copied](items: []T)
 law shelves_copied(shelves: []Shelf)
   holds all_copied(items: shelves) == shelves
   by simplify by all_copied_is_same
+
+/// Zero, by a long way round: `ping` and `pong` call each other, which the kernel does not read.
+fn ping(steps: Int) -> Int {
+  if steps <= 0 {
+    0
+  } else {
+    pong(steps: steps - 1)
+  }
+}
+
+/// `ping` one step later.
+fn pong(steps: Int) -> Int {
+  if steps <= 0 {
+    0
+  } else {
+    ping(steps: steps - 1)
+  }
+}
+
+/// Twice `n`, after `ping`.
+fn doubled(n: Int) -> Int {
+  ping(steps: 0) + n + n
+}
+
+/// A law the kernel cannot read until `ping` no longer calls `pong`: its kept verdict stands on `ping`, which `doubled` calls.
+law doubled_is_sum(n: Int)
+  holds doubled(n) == n + n
+  by simplify
