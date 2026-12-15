@@ -9109,6 +9109,56 @@ fn region_value_read(mut state: State, position: usize, binding: LocalBinding) {
   }
 }
 
+/// The frozen region a value comes from, by the binder of the region's variable: a variable bound to its value, or `region.freeze(x)` (SPEC.md 10.4).
+fn region_of_value(state: State, value: Expression) -> usize? {
+  match value.form {
+    Local { binder } => {
+      for held in state.region_values {
+        if held.binder == binder {
+          return held.region
+        }
+      }
+      None
+    },
+    Call { arguments, .. } => {
+      first := arguments.get(0)?
+      match first.value.form {
+        Local { binder } => {
+          for binding in state.locals {
+            if binding.binder == binder
+              && is_named(
+                subject: top(state, declared: binding.type_),
+                key:     state.core.frozen_region,
+              ) {
+              return binder
+            }
+          }
+          None
+        },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+/// A frozen region's value stored into a receiver declared before the region's variable is refused while the region is open: the receiver outlives the region (SPEC.md 10.4).
+fn region_value_stored_outside(mut state: State, position, receiver: usize, stored: Expression) {
+  region := region_of_value(state, value: stored) or return
+  if receiver < region && !state.closed_regions.contains(region) {
+    for binding in state.locals {
+      if binding.binder == receiver {
+        report(
+          mut state,
+          position,
+          message: f"a frozen region's value can't be stored in `{binding.name}`, made before the region: it would outlive the region (SPEC.md 10.4)",
+        )
+        return
+      }
+    }
+  }
+}
+
 /// `region.close()` on a frozen region's variable: its values can't be read after it.
 fn region_closed(mut state: State, receiver: Typed) {
   match receiver.expression.form {
@@ -10577,6 +10627,22 @@ fn after_call(
             if binding.binder == binder && !binding.narrowing {
               stored_outside(mut state, position, binding)
             }
+          }
+        },
+        _ => (),
+      },
+      None => (),
+    }
+    match values.get(0) {
+      Some(first) => match first.value.form {
+        Local { binder } => {
+          for stored_value in values.drop(1) {
+            region_value_stored_outside(
+              mut state,
+              position,
+              receiver: binder,
+              stored:   stored_value.value,
+            )
           }
         },
         _ => (),
