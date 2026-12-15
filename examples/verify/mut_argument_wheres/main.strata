@@ -1,0 +1,30 @@
+//! A value passed to a `mut` parameter of a named type keeps that type's `where` after the call: the callee is obliged to keep it.
+
+pub type Box = { pub items: []Int, pub flag: Bool, log: []Int } where clean(
+  items: it.items,
+  log:   it.log,
+)
+
+pub fn clean(items, log: []Int) -> Bool {
+  !items.contains(7) && !log.contains(7)
+}
+
+fn logged(mut box: Box, change: Int where it != 7) {
+  mut box.log.push(change)
+}
+
+pub fn set_flag(mut box: Box, value: Bool) {
+  logged(mut box, change: 1)
+  box.flag = value
+}
+
+fn after_logged(given: Box) -> Box {
+  mut box := given
+  logged(mut box, change: 1)
+  box
+}
+
+law logged_keeps_items_clean(box: Box)
+  holds !after_logged(given: box).items.contains(7)
+
+fn main() {}
