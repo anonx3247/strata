@@ -4,6 +4,7 @@ use backend.mir.Program
 use backend.mir.stages.{Stage, TranslatedStage, CountedStage, TranslatedProgram, at_stage}
 use backend.mir.model.{World, Ignored, run, agree}
 use backend.mir.count.counted_program
+use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.parts.spread_aggregate_counts
 use backend.mir.control.simplified_control
 use backend.mir.destinations.destinations_placed
@@ -17,6 +18,7 @@ use backend.mir.panics.panics_merged
 pub fn pass_names() -> []String {
   [
     "translate",
+    "loop_self_tail_calls",
     "insert_counts",
     "spread_aggregate_counts",
     "simplify_control",
@@ -31,7 +33,7 @@ pub fn pass_names() -> []String {
 
 /// The stage of a program after the pass named `pass`.
 pub fn stage_after(pass: String) -> Stage {
-  if pass == "translate" {
+  if pass == "translate" || pass == "loop_self_tail_calls" {
     TranslatedStage
   } else {
     CountedStage
@@ -43,7 +45,11 @@ pub fn program_after(translated: TranslatedProgram, pass: String) -> Program {
   if pass == "translate" {
     return translated
   }
-  counted := counted_program(translated)
+  looped := self_tail_calls_looped(program: translated)
+  if pass == "loop_self_tail_calls" {
+    return looped
+  }
+  counted := counted_program(looped)
   if pass == "insert_counts" {
     return counted
   }
