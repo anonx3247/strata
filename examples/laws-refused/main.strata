@@ -964,3 +964,19 @@ law inserted_unknown_value(known: Dict[String, Int], key: String, value: Int)
   requires known.items().all(entry -> entry.1 > 0)
   holds with_word(known, key, value).items().all(entry -> entry.1 > 0)
   by simplify
+
+/// False: `raise_to` leaves a value at or above `low` unchanged, so `held` is not always `low`.
+law raised_held_is_low(_start: Int)
+  holds {
+    mut held := _start
+    _ := raise_to_refused(mut held, low: 0)
+    held == 0
+  }
+
+fn raise_to_refused(mut _value: Int, low: Int) -> Bool {
+  if _value >= low {
+    return false
+  }
+  _value = low
+  true
+}

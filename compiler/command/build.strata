@@ -41,7 +41,7 @@ use backend.mir.no_block.{noalloc_routines, shown_name}
 use command.verify.verify_packages
 use verification.proven_checks.standing_verdicts_in
 use verification.obligation.walk.walk_with_hashes
-use verification.proof_cache.kind_number
+use verification.proof_cache.{kind_number, decode, prover_version}
 use verification.certificate.{
   Certificate,
   CertifiedProof,
@@ -103,6 +103,11 @@ fn build_through_llvm(
   } else if options.flags.contains("--no-verify") {
     Set {}
   } else {
+    if !options.flags.contains("--json") {
+      for line in stale_proofs(files: loaded.files, cap disk) {
+        console.print_error(f"warning: {line}")
+      }
+    }
     proven_checks(
       packages:          loaded.packages,
       files:             loaded.files,
@@ -497,4 +502,22 @@ fn built(options: Options, output: String, cap console: Console) -> Int {
     console.print("{\"built\": " + json_text(output) + "}")
   }
   0
+}
+
+/// One line for each package whose `strata.proofs` another prover wrote: its verdicts are not read, so the build keeps the checks they prove.
+fn stale_proofs(files: []PackageFiles, cap disk: Files) -> []String {
+  prover := prover_version()
+  mut lines: []String = []
+  for package in files {
+    stored := disk.read_bytes(package.folder + "/strata.proofs") except continue
+    match decode([Int(byte) for byte in stored]) {
+      Ok(cache) => if cache.prover != prover {
+        mut lines.push(
+          f"the proofs of `{package.name}` are from another prover ({cache.prover}, not {prover}): the build keeps the checks they prove; `strata verify` refreshes them",
+        )
+      },
+      Err(_) => {},
+    }
+  }
+  lines
 }
