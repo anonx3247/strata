@@ -874,3 +874,43 @@ fn held_when(given: Int?, wanted: Bool) -> Int {
 law held_when_unwanted(_a: Int)
   holds held_when(given: 5, wanted: false) == 5
   by compute
+
+/// A record with a count and a log of numbers.
+type Log = { open: Int, entries: []Int }
+
+/// Adds `change` to the log when it is open: a push in the function's last place.
+fn logged(mut log: Log, change: Int) {
+  if log.open > 0 {
+    mut log.entries.push(change)
+  }
+}
+
+/// The log opened, then given 4.
+fn opened_log(log: Log) -> Log {
+  mut changed := log
+  changed.open = 1
+  logged(log: mut changed, change: 4)
+  changed
+}
+
+/// Pushes 3 in the function's last place.
+fn pushed_last(mut items: []Int) {
+  mut items.push(3)
+}
+
+/// The count of `items` with one pushed.
+fn pushed_count(items: []Int) -> usize {
+  mut changed := items
+  pushed_last(items: mut changed)
+  changed.len()
+}
+
+/// False: a push in a function's last place changes the list.
+law pushed_last_keeps()
+  holds pushed_count(items: [1, 2]) == 2
+  by compute
+
+/// False: an open log is given the change.
+law opened_log_keeps()
+  holds opened_log(log: Log { open: 0, entries: [1] }).entries == [1]
+  by compute
