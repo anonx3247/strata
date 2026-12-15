@@ -1915,8 +1915,17 @@ pub let WALK_REACHED: s64 = 18
 
 pub let WALK_OWNED: s64 = 21
 
+/// For a copy: how many `Owned` values the walk is inside (SPEC.md 10.7). Each block under one has one holder, the block above it: a run of pages moves into the copy's heap, any other block is copied and given back.
+pub let WALK_OWNED_DEPTH: s64 = 24
+
+/// For a copy: the words moved into the copy's heap with no copy, headers included.
+pub let WALK_MOVED_WORDS: s64 = 25
+
+/// For a copy: 1 when the value is given away (a send, a `spawn`'s captures, a task's end), so that an `Owned` in it is taken from its owner rather than copied.
+pub let WALK_TAKES_OWNED: s64 = 26
+
 /// The words of a walk record's header.
-let WALK_WORDS_USED: s64 = 24
+let WALK_WORDS_USED: s64 = 27
 
 /// How a walk goes: a copy into `WALK_PAGES`; a survey of a value that may go with its heap; a freezing survey (a value frozen in place); a compacting copy; a value sealed for `arc` in place.
 pub let WALK_COPY: s64 = 0
@@ -2073,6 +2082,9 @@ pub fn strata_walk_begin(mode: s64) -> s64 {
     put(address: record, offset: WALK_MESSAGE, value: 0)
     put(address: record, offset: WALK_ARC_BLOCKS, value: 0)
     put(address: record, offset: WALK_ARC_BYTES, value: 0)
+    put(address: record, offset: WALK_OWNED_DEPTH, value: 0)
+    put(address: record, offset: WALK_MOVED_WORDS, value: 0)
+    put(address: record, offset: WALK_TAKES_OWNED, value: 0)
   }
   put(address: record, offset: WALK_OUTER, value: get(address: heap, offset: HEAP_WALK))
   put(address: record, offset: WALK_MODE, value: mode)
@@ -2378,7 +2390,7 @@ pub fn strata_copy_leaf(value: s64) -> s64 {
   strata_copy_found()
 }
 
-/// A block holding no other value, given away by its one owner (an `Owned`, SPEC.md 10.7): copied into the message. A survey fails at it, noting the block last gone into and this one, its word 1 put back when the survey ends.
+/// A block holding no other value, given away by its one owner (an `Owned`, SPEC.md 10.7): moved into the message when it is a run of pages, else copied and given back (`copy_step` under `WALK_OWNED_DEPTH`). A survey fails at it, noting the block last gone into and this one, its word 1 put back when the survey ends.
 pub fn strata_move_leaf(value: s64) -> s64 {
   record := walk_now()
   mode := get(address: record, offset: WALK_MODE)
@@ -2467,6 +2479,40 @@ fn copy_step(record, value: s64) -> s64 {
   if count <= 0 && !is_arc_count(count) && count != COUNT_IMMORTAL {
     freed_block_used()
   }
+  mut pages := get(address: record, offset: WALK_PAGES)
+  if pages == 0 {
+    pages = heap_start(near: running_heap(), outer: 0)
+    put(address: record, offset: WALK_PAGES, value: pages)
+  }
+  under_owned := get(address: record, offset: WALK_OWNED_DEPTH) > 0
+    && count == 1
+    && depth_of(header) == 0
+    && header & PLACED_BIT == 0
+  if under_owned && movable_run(block: value) {
+    words := words_with_header(value, header)
+    run_moved(
+      from: get(address: page_of(block: value), offset: PAGE_OWNER),
+      to:   pages,
+      run:  page_of(block: value),
+      words,
+    )
+    put(
+      address: record,
+      offset:  WALK_MOVED_WORDS,
+      value:   get(address: record, offset: WALK_MOVED_WORDS).wrapping_add(words),
+    )
+    put(
+      address: record,
+      offset:  WALK_BLOCKS,
+      value:   get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
+    )
+    put(
+      address: record,
+      offset:  WALK_WORDS,
+      value:   get(address: record, offset: WALK_WORDS).wrapping_add(words),
+    )
+    return value
+  }
   memo_on := get(address: record, offset: WALK_MEMO_ON) != 0
   mut place: s64 = 0
   if memo_on {
@@ -2482,12 +2528,11 @@ fn copy_step(record, value: s64) -> s64 {
       return 0
     }
   }
-  mut pages := get(address: record, offset: WALK_PAGES)
-  if pages == 0 {
-    pages = heap_start(near: running_heap(), outer: 0)
-    put(address: record, offset: WALK_PAGES, value: pages)
-  }
   copy := block_copied(pages, block: value)
+  // its one holder, under the `Owned`, now holds the copy: the copy routine reads the copy's words from here on
+  if under_owned {
+    free_from(running: running_heap(), block: value)
+  }
   copy_header := header_word(copy)
   if get(address: record, offset: WALK_FROZEN) != 0 {
     header_word_set(block: copy, word: NEVER_COUNTED | copy_header & LOW_HALF | FROZEN_BIT)
@@ -2508,6 +2553,66 @@ fn copy_step(record, value: s64) -> s64 {
     memo_put(record, place, from: value, to: copy)
   }
   copy
+}
+
+/// Whether a block is a run of whole pages of the running task's own heaps, which can change heap with no copy.
+fn movable_run(block: s64 where it > 0) -> Bool {
+  page := page_of(block)
+  class := get(address: page, offset: PAGE_CLASS)
+  owner := get(address: page, offset: PAGE_OWNER)
+  class < 0
+    && class != PACKED_CLASS
+    && owner != 0
+    && get(address: owner, offset: HEAP_DEPTH) == 0
+    && get(address: owner, offset: HEAP_FAMILY) == get(address: running_heap(), offset: HEAP_FAMILY)
+}
+
+/// A run of pages, holding one block of `words` words with its header, taken from heap `from` into heap `to`: its pages, its block and its words change heap, and the two heaps hold as many as before between them.
+fn run_moved(from, to, run, words: s64) {
+  list_remove(heap: from, offset: HEAP_RUNS, page: run)
+  list_push(heap: to, offset: HEAP_RUNS, page: run)
+  put(address: run, offset: PAGE_OWNER, value: to)
+  page_words := run_pages(run).wrapping_mul(PAGE_WORDS)
+  tally_moved(from, to, offset: HEAP_LIVE_BLOCKS, amount: 1)
+  tally_moved(from, to, offset: HEAP_LIVE_WORDS, amount: words)
+  tally_moved(from, to, offset: HEAP_PAGE_WORDS, amount: page_words)
+}
+
+/// `amount` of the tally at `offset` taken from heap `from` and given to heap `to`.
+fn tally_moved(from, to, offset: s64 where it >= 0, amount: s64)
+  ensures get(address: from, offset).wrapping_add(get(address: to, offset))
+    == old get(address: from, offset).wrapping_add(get(address: to, offset))
+    || from == to {
+  put(address: from, offset, value: get(address: from, offset).wrapping_sub(amount))
+  put(address: to, offset, value: get(address: to, offset).wrapping_add(amount))
+}
+
+/// The start of an `Owned` value's copy routine (SPEC.md 10.7): in a copy of a value given away, the walk goes under it, and 1 says the routine is to take the value from its owner once copied; else 0.
+pub fn strata_owned_entered() -> s64 {
+  record := walk_now()
+  if get(address: record, offset: WALK_MODE) != WALK_COPY
+    || get(address: record, offset: WALK_TAKES_OWNED) == 0 {
+    return 0
+  }
+  put(
+    address: record,
+    offset:  WALK_OWNED_DEPTH,
+    value:   get(address: record, offset: WALK_OWNED_DEPTH).wrapping_add(1),
+  )
+  1
+}
+
+/// The end of an `Owned` value's copy routine that `strata_owned_entered` began with `entered`.
+pub fn strata_owned_left(entered: s64) -> s64 {
+  if entered != 0 {
+    record := walk_now()
+    put(
+      address: record,
+      offset:  WALK_OWNED_DEPTH,
+      value:   get(address: record, offset: WALK_OWNED_DEPTH).wrapping_sub(1),
+    )
+  }
+  0
 }
 
 /// A step of sealing a value for `arc` (core.memory's `arc_sealed`): each block it holds is counted atomically where it is, its holders kept, and gone into once; one counted so already is not gone into; a static one is left; a frozen one is copied into the `arc` heap.

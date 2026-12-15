@@ -1,0 +1,44 @@
+//! A deep `Owned` sent to a task (SPEC.md 10.7): a list of `Owned` texts, each block with one holder, so the send takes them from the sender: the texts past 16 KiB move with no copy, the smaller ones are copied and given back.
+
+use std.io.Console
+
+fn buffer(bytes: Int) -> String {
+  mut text := "0123456789abcdef"
+  while text.byte_len().to_int() < bytes {
+    text += text
+  }
+  text
+}
+
+fn sizes(inbox: Receiver[Owned[[]Owned[String]]], outbox: Sender[Int]) {
+  for texts in inbox {
+    mut total := 0
+    for text in texts.held() {
+      total += text.held().byte_len().to_int()
+    }
+    outbox.send(total) except return
+  }
+}
+
+fn main(cap console: Console) {
+  scope {
+    (texts_tx, texts_rx) := channel()
+    (size_tx, size_rx) := channel()
+    spawn sizes(inbox: texts_rx, outbox: size_tx)
+    mut seen := 0
+    for round in 0..20 {
+      texts := owned(
+        [
+          owned(buffer(bytes: 131072 + round - round)),
+          owned("small".copy()),
+          owned(buffer(bytes: 64)),
+          owned(buffer(bytes: 1048576)),
+        ],
+      )
+      texts_tx.send(move texts) except break
+      seen += size_rx.recv() or 0
+    }
+    console.print(f"{seen}")
+    texts_tx.close()
+  }
+}
