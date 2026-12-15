@@ -4069,7 +4069,7 @@ fn settle_as_proven(mut walk: Walk, at: Int) {
   }
 }
 
-/// Whether a term is a field, at any depth, of another: structural recursion on a sum.
+/// Whether a term is a part, at any depth, of another: a field, an item a loop goes through, or an item read at an index (its range is its own obligation).
 fn is_part_of(walk: Walk, part, whole: Int) -> Bool
   decreases part {
   if !smt_terms.has_term(terms: walk.logic.terms, id: part) {
@@ -4083,6 +4083,10 @@ fn is_part_of(walk: Walk, part, whole: Int) -> Bool
     Apply { operator, arguments } => match operator {
       smt_terms.FieldOf { .. } => match arguments.first() {
         Some(inner) => inner == whole || inner < part && is_part_of(walk, part: inner, whole),
+        None => false,
+      },
+      smt_terms.SequenceAt => match arguments.first() {
+        Some(list) => list == whole || 0 <= list < part && is_part_of(walk, part: list, whole),
         None => false,
       },
       _ => false,
