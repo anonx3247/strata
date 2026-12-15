@@ -1,9 +1,7 @@
-// expect: a task that uses it is spawned in a `scope` inside the `frozen` block
-fn f(routes: List[String]) -> Int {
-  scope {
-    frozen (routes) {
-      task := spawn len(routes)
-      0
-    }
-  }
+// expect: is a frozen region's value, and the region is closed here
+fn f(routes: List[String]) -> usize {
+  mut region := frozen()
+  kept := region.freeze(routes)
+  mut region.close()
+  kept.len()
 }
