@@ -408,6 +408,14 @@ pub fn read_call(site: Site, part: Placed) -> Reading? {
         },
         _ => {
           key := named_key(target)?
+          if key == site.core.copied && named.len() == 1 {
+            return Called {
+              callee: NamedCallee("copy"),
+              receiver: named.get(0)?.value,
+              marked: false,
+              arguments: [],
+            }
+          }
           match (signature_of(site, key), named.get(0)) {
             (Some(signature), Some(first)) => if takes_self(signature)
               && first.name == "self"

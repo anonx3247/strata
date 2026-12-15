@@ -20,9 +20,11 @@ fn main(cap console: Console) {
     await task is Err(_)
   }
   console.print(f"a lock after it panics too: {second}")
-  shared := [mutex(1) for _ in 0..2]
+  shared: Arc[[]Mutex[Int]] = arc {
+    [mutex(1) for _ in 0..2]
+  }
   third: Bool = scope {
-    task: Task[Int ! Panic] = supervised spawn shared[0].lock(mut count -> {
+    task: Task[Int ! Panic] = supervised spawn shared.held()[0].lock(mut count -> {
       count += 1
       if count > 1 {
         panic("the body panics")
@@ -32,13 +34,9 @@ fn main(cap console: Console) {
     await task is Err(_)
   }
   fourth: Bool = scope {
-    task: Task[Int ! Panic] = supervised spawn shared[0].lock(
-      mut count -> count,
-    )
+    task: Task[Int ! Panic] = supervised spawn shared.held()[0].lock(mut count -> count)
     await task is Err(_)
   }
-  fifth := shared[1].lock(mut count -> count)
-  console.print(
-    f"in a shared heap: {third}, {fourth}; its other `Mutex` is not poisoned: {fifth}",
-  )
+  fifth := shared.held()[1].lock(mut count -> count)
+  console.print(f"in a shared heap: {third}, {fourth}; its other `Mutex` is not poisoned: {fifth}")
 }

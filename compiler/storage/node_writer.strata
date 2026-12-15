@@ -52,7 +52,6 @@ use syntax.tree.{
   Select,
   Race,
   Allocated,
-  Frozen,
   It,
   Move,
   SelfValue,
@@ -680,28 +679,28 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put(mut writer, value: choices.len())
     },
     Scope { .. } => put_head(mut writer, tag, typed),
-    Spawn { supervised_, stack, on, .. } => put_flagged_head(
-      mut writer,
-      tag,
-      flags: [supervised_, stack is Some(_), on is Some(_)],
-      typed,
-    ),
+    Spawn { given, supervised_, stack, on, .. } => {
+      put_flagged_head(
+        mut writer,
+        tag,
+        flags: [supervised_, stack is Some(_), on is Some(_)],
+        typed,
+      )
+      put(mut writer, value: given.len())
+    },
     Await { .. } => put_head(mut writer, tag, typed),
     Select { arms } => {
       put_head(mut writer, tag, typed)
       put(mut writer, value: arms.len())
     },
-    Race { arms } => {
+    Race { given, arms } => {
       put_head(mut writer, tag, typed)
+      put(mut writer, value: given.len())
       put(mut writer, value: arms.len())
     },
     Mock { .. } => put_head(mut writer, tag, typed),
     Iff { .. } => put_head(mut writer, tag, typed),
     Allocated { inputs, .. } => {
-      put_head(mut writer, tag, typed)
-      put(mut writer, value: inputs.len())
-    },
-    Frozen { inputs, .. } => {
       put_head(mut writer, tag, typed)
       put(mut writer, value: inputs.len())
     },
@@ -757,7 +756,6 @@ pub fn expression_tag(_form: ExpressionForm) -> usize {
     Race { .. } => 55,
     Mock { .. } => 56,
     Iff { .. } => 57,
-    Frozen { .. } => 59,
     Allocated { .. } => 93,
     It => 60,
     SelfValue => 61,

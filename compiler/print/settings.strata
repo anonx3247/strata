@@ -88,10 +88,14 @@ pub type Site = {
   // binders written as a place: the nameless copy of an element passed to a
   // `mut` parameter
   pub written_as: Dict[usize, String],
-  pub tables:     []ModuleTable, // each module read, at its module number
-  pub paths:      []ModulePath,  // each table's path, at its module number
-  pub nearby:     []usize,       // the module numbers of the module printed, the modules it imports and core's modules: where its keys point
+  pub tables:     []ModuleTable,                  // each module read, at its module number
+  pub paths:      []ModulePath,                   // each table's path, at its module number
+  pub nearby:     []usize,                        // the module numbers of the module printed, the modules it imports and core's modules: where its keys point
+  pub inlined:    Dict[usize, Inlined] = Dict {}, // the binders of a spawned call's arguments the spawner evaluates, each printed as its value
 }
+
+/// The value a binder is printed as, and its node's first index.
+pub type Inlined = { pub value: Expression, pub start: usize }
 
 /// A module read, with its definitions found by id.
 pub type ModuleTable = {

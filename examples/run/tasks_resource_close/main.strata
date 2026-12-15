@@ -3,11 +3,12 @@
 use std.io.Console
 
 /// A resource whose close says so on a channel.
-type Notice = { name: String, tx: Sender[String] }
+type Notice = { name: String, tx: Sender[Owned[String]] }
 
 impl Resource for Notice {
   fn close(self) {
-    self.tx.send(f"{self.name} closed") except {}
+    said := owned(f"{self.name} closed")
+    self.tx.send(move said) except {}
     self.tx.close()
   }
 }
@@ -25,32 +26,34 @@ fn spin(_from: Int) -> Int {
 }
 
 fn main(cap console: Console) {
-  numbers := [1, 2, 3]
+  numbers: Arc[[]Int] = arc {
+    [1, 2, 3]
+  }
   (tx, rx) := channel(capacity: 8)
   scope {
     ending: Task[Int] = spawn {
       notice := Notice { name: "at its end", tx }
-      sum := numbers[0] + numbers[1]
+      sum := numbers.held()[0] + numbers.held()[1]
       sum
     }
     console.print(f"a task that ends: {await ending}")
-    console.print(rx.recv() or "nothing")
+    console.print(said(rx, otherwise: "nothing"))
     failing: Task[Int ! Panic] = supervised spawn {
       notice := Notice { name: "by a panic", tx }
-      checked(numbers, index: 5)
+      checked(numbers: numbers.held(), index: 5)
     }
     match await failing {
       Ok(value) => console.print(f"no panic: {value}"),
       Err(failure) => console.print(f"the task panicked: {failure.message}"),
     }
-    console.print(rx.recv() or "nothing")
+    console.print(said(rx, otherwise: "nothing"))
     closing: Task[Int] = spawn {
       notice := Notice { name: "by its holder", tx }
       notice.close()
       0
     }
     console.print(f"a task that closes it itself: {await closing}")
-    console.print(rx.recv() or "nothing")
+    console.print(said(rx, otherwise: "nothing"))
     won: Int = race {
       {
         notice := Notice { name: "by a cancellation", tx }
@@ -59,10 +62,18 @@ fn main(cap console: Console) {
       quick(value: 7) as value => value,
     }
     console.print(f"the race: {won}")
-    console.print(rx.recv() or "nothing")
+    console.print(said(rx, otherwise: "nothing"))
   }
   tx.close()
-  console.print(rx.recv() or "nothing else")
+  console.print(said(rx, otherwise: "nothing else"))
+}
+
+/// The next line `rx` was sent, or `otherwise`.
+fn said(rx: Receiver[Owned[String]], otherwise: String) -> String {
+  match rx.recv() {
+    Some(line) => line.held(),
+    None => otherwise,
+  }
 }
 
 fn quick(value: Int) -> Int {

@@ -50,7 +50,6 @@ use syntax.tree.{
   Fact,
   FieldAccess,
   For,
-  Frozen,
   Function,
   FunctionType,
   Global,
@@ -514,7 +513,8 @@ fn map_expression(expression: Expression, change: (Node) -> Node) -> Expression 
       pattern: through(change, item: pattern),
     },
     Scope { body } => Scope { body: through(change, item: body) },
-    Spawn { supervised_, stack, on, task } => Spawn {
+    Spawn { given, supervised_, stack, on, task } => Spawn {
+      given: through_all(change, items: given),
       supervised_,
       stack: through_optional(change, item: stack),
       on: through_optional(change, item: on),
@@ -525,18 +525,13 @@ fn map_expression(expression: Expression, change: (Node) -> Node) -> Expression 
       changed := through_all(change, items: arms)
       Select { arms: changed }
     },
-    Race { arms } => {
+    Race { given, arms } => {
       changed := through_all(change, items: arms)
-      Race { arms: changed }
+      Race { given: through_all(change, items: given), arms: changed }
     },
     Allocated { allocator, inputs, body } => Allocated {
       allocator: through(change, item: allocator),
       inputs: through_all(change, items: inputs),
-      body: through(change, item: body),
-    },
-    Frozen { inputs, bindings, body } => Frozen {
-      inputs: through_all(change, items: inputs),
-      bindings: through_all(change, items: bindings),
       body: through(change, item: body),
     },
     Move { value } => Move { value: through(change, item: value) },
@@ -997,22 +992,21 @@ fn push_expression_children(_expression: Expression, mut into: []Node) {
       mut into.push(PatternNode(pattern))
     },
     Scope { body } => mut into.push(ExpressionNode(body)),
-    Spawn { stack, on, task, .. } => {
+    Spawn { given, stack, on, task, .. } => {
+      push_nodes(items: given, mut into)
       push_optional(item: stack, mut into)
       push_optional(item: on, mut into)
       mut into.push(ExpressionNode(task))
     },
     Await { tasks } => mut into.push(ExpressionNode(tasks)),
     Select { arms } => push_nodes(items: arms, mut into),
-    Race { arms } => push_nodes(items: arms, mut into),
+    Race { given, arms } => {
+      push_nodes(items: given, mut into)
+      push_nodes(items: arms, mut into)
+    },
     Allocated { allocator, inputs, body } => {
       mut into.push(ExpressionNode(allocator))
       push_nodes(items: inputs, mut into)
-      mut into.push(ExpressionNode(body))
-    },
-    Frozen { inputs, bindings, body } => {
-      push_nodes(items: inputs, mut into)
-      push_nodes(items: bindings, mut into)
       mut into.push(ExpressionNode(body))
     },
     Move { value } => mut into.push(ExpressionNode(value)),

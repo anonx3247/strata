@@ -90,9 +90,7 @@ fn main(cap console: Console) {
     }
   }
   console.print(f"{total}")
-  console.print(
-    f"{named(1) == named(1)} {named(1) == named(2)} {nested(1) == nested(1)}",
-  )
+  console.print(f"{named(1) == named(1)} {named(1) == named(2)} {nested(1) == nested(1)}")
   console.print(f"{named(2)} {nested(5)} {nested(3)} {checked(4)}")
   console.print(f"{named(1).hash() == named(1).hash()}")
   mut seen: Dict[(String, s64?), s64] = Dict {}
@@ -104,15 +102,11 @@ fn main(cap console: Console) {
     mut results.insert(key: checked(number), value: number)
   }
   console.print(f"{seen.len()} {kinds.len()} {results.len()}")
-  console.print(
-    f"{seen.get(("k1", found(1))) or -1} {seen.get(("k1", None)) or -1}",
-  )
+  console.print(f"{seen.get(("k1", found(1))) or -1} {seen.get(("k1", None)) or -1}")
   console.print(
     f"{kinds.contains(Some(None))} {kinds.contains(Some(Some(10)))} {kinds.contains(Some(Some(30)))}",
   )
-  console.print(
-    f"{results.get(Ok(None)) or -1} {results.get(Err("no 5")) or -1}",
-  )
+  console.print(f"{results.get(Ok(None)) or -1} {results.get(Err("no 5")) or -1}")
   scope {
     worker: Task[(String, s64?)] = spawn named(7)
     other: Task[s64??] = spawn nested(6)
@@ -130,8 +124,8 @@ fn main(cap console: Console) {
   scope {
     wanted := found(2)
     numbers: []s64 = [1, 20, 20]
-    counted: Task[usize] = spawn equal_to(numbers, wanted, label: "").len()
-    console.print(f"{await counted}")
+    counted: Task[[]String] = spawn equal_to(numbers: numbers.copy(), wanted, label: "")
+    console.print(f"{(await counted).len()}")
   }
   marks := [(found(1), Mark { at: 1 }), (found(3), Mark { at: 3 })]
   for (value, mark) in marks {

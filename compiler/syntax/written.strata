@@ -94,7 +94,6 @@ pub type WrittenExpressionForm =
     pub inputs:    []WrittenExpression,
     pub body:      WrittenExpression,
   }
-  | WrittenFrozen { pub inputs: []WrittenExpression, pub body: WrittenExpression }
   | WrittenMock { pub mocked: WrittenExpression }
   | WrittenOld { pub value: WrittenExpression }
   | WrittenRecordType { pub fields: []WrittenField, pub open: Bool }

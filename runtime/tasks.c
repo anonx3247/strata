@@ -69,15 +69,11 @@
 //   word strata_copy_found(void)      is the word to use
 //   word strata_copy_leaf(value)      the whole copy of a block that holds no other value
 //   word strata_copy_closure(value)   the whole copy of a closure, by its own copy routine
-//   word strata_share(value, copy, release)   for a capture whose type holds no channel's end and no function:
-//                                     inside a `spawn` its blocks are shared by the scope, not copied (10.5);
-//                                     anywhere else it is `copy(value)`
-//   word strata_move_leaf(value)      for the value of an `Owned` (10.7, to try): the block itself, moved to the
+//   word strata_move_leaf(value)      for the value of an `Owned` (10.7): the block itself, moved to the
 //                                     message with no copy, when it has memory of its own and one holder; else a copy
 //
 // Arenas (10.3) and frozen values (10.4)
 //   word strata_heap_copy(place, value, copy)   the value copied into a heap, held by the caller
-//   word strata_frozen_copy(region, value, copy)   the value copied out of a frozen region, held by the caller
 //   word strata_freeze(value, copy)   copies the value once into a frozen region: the region
 //   word strata_frozen_value(region)  the frozen value: never counted, read by any task
 //   word strata_frozen_end(region, input)  frees the region, or gives a value frozen in place its counts back;
@@ -101,7 +97,7 @@
 //     an unpark only. At 0 the virtual clock moves, or the deadlock is reported.
 //   - A task gives its heap back (`heap_end`) before it is marked done under the run's lock (`task_end`).
 //   - A task's value is copied at its end, unless the value is all its heap holds (`heap_is_value`): then the
-//     heap's memory is the message (`heap_handed`), with no copy, and the awaiter's heap takes it in (`handed_join`).
+//     heap's memory is the message (`heap_handed`), with no copy, and the awaiter's heap takes it in (`adopt`).
 //     A heap whose pages are mostly free is compacted instead: the value is copied into fresh pages as it is
 //     surveyed (`heap_compacted`), and the heap's memory goes back at the task's end.
 //   - A helper thread marks its call done and unparks the task under the task's carrier's lock.
@@ -281,7 +277,7 @@ typedef struct Message {
   Links *first_end, *last_end;
   size_t blocks, words;
   size_t moved;  // the words among them that came with no copy
-  struct Handed *handed;  // a task's heap given with its value (`heap_handed`): its memory, no copy
+  int handed;  // a task's heap given with its value (`heap_handed`): its memory, no copy
 } Message;
 
 enum { SENDER = 1, RECEIVER = 2, REPLY = 3, RESOURCE = 4 };
@@ -335,8 +331,6 @@ typedef struct Region {
   Message message;
   word *thawed;  // for a value frozen in place: pairs of a block and the count it is given back at the region's end
   size_t thawed_count;
-  word *held;  // the frozen blocks words of values leaving the region hold: each one thawed at the end is held once more for each time it is listed
-  size_t held_count, held_room;
   struct Region *outer;
 } Region;
 
@@ -407,23 +401,7 @@ struct Scope {
   word arena_depth;  // the depth of the arena whose block ran when it began (core.pages' HEAP_ARENA), 0 for none
   int race, arms, winner, deadline_arm;
   int64_t deadline;
-  // the count word of the blocks it shares with its tasks (10.5), its own (0 until it shares one); those blocks, each with
-  // the count it had; and the holders its task took or let go of since, by block: only the scope's own task reads or changes these
-  word share_mark;
-  struct SharedBlock *shared, *changes;
-  size_t shared_room, shared_count, changes_room, changes_count;
-  // the values a `spawn` gave to be shared: the scope holds each once more while it is open
-  struct SharedRoot *roots;
-  size_t root_room, root_count;
 };
-
-typedef struct SharedBlock {
-  word block, count;
-} SharedBlock;
-
-typedef struct SharedRoot {
-  word value, release;
-} SharedRoot;
 
 #define KEPT_STACKS 256
 
@@ -1288,127 +1266,6 @@ static void report_copies(void) {
   if (copies_count == 0) fprintf(stderr, "copies: none\n");
 }
 
-// ---- captures shared by the scope (10.5) ----
-// A value a `spawn` captures is not copied when its type holds no channel's
-// end and no function: the scope shares its blocks with its tasks. A shared
-// block's count word is the scope's mark, SHARED or below, its own: a task with
-// no open scope of that mark counts nothing on it, so no two threads count it;
-// the scope's task keeps the count it had in a list, and the holders it takes or
-// lets go of since in a table. The count word is written when the block is
-// marked, before any task can reach it, and when the scope ends, after its tasks
-// have. Nothing changes a shared block where it is (it is not held once), and
-// the scope holds each shared value once more, so none is freed while a task may
-// read it. The scope's end puts the counts back.
-
-// The count words the scopes' shared blocks were given, each scope its own.
-static word share_marks_given;
-
-// Lists a block a walk marked shared by the scope (core.pages' `WALK_MARKED`), with the count it had.
-static void shared_listed(Scope *scope, word block, word count) {
-  if (scope->shared_count == scope->shared_room) {
-    size_t old_room = scope->shared_room;
-    scope->shared_room = old_room ? old_room * 2 : 256;
-    scope->shared = record_grown(scope->shared, old_room * sizeof *scope->shared, scope->shared_room * sizeof *scope->shared);
-    if (!scope->shared) out_of_memory();
-  }
-  scope->shared[scope->shared_count++] = (SharedBlock){block, count};
-}
-
-// The open scope of the running task that shares a block, or NULL: the task is not the one that counts it.
-static Scope *sharing_scope(word block) {
-  Task *me = me_now();
-  word mark = COUNT_OF(block);
-  for (Scope *scope = me ? me->scopes : NULL; scope; scope = scope->outer) {
-    if (scope->share_mark == mark) return scope;
-  }
-  return NULL;
-}
-
-static size_t change_slot(Scope *scope, word block) {
-  size_t at = ((uintptr_t)block >> 3) * 0x9E3779B97F4A7C15ull >> 20 & (scope->changes_room - 1);
-  while (scope->changes[at].block && scope->changes[at].block != block) at = (at + 1) & (scope->changes_room - 1);
-  return at;
-}
-
-// One holder more or fewer of a shared block: counted when the running task is the scope's own, nothing otherwise.
-static void shared_count(word value, word change) {
-  Scope *scope = sharing_scope(value);
-  if (!scope) return;
-  if (scope->changes_count * 2 >= scope->changes_room) {
-    SharedBlock *old = scope->changes;
-    size_t old_room = scope->changes_room;
-    scope->changes_room = old_room ? old_room * 2 : 64;
-    scope->changes = record_taken(scope->changes_room * sizeof *scope->changes);
-    for (size_t at = 0; at < old_room; at++) {
-      if (old[at].block) scope->changes[change_slot(scope, old[at].block)] = old[at];
-    }
-    record_given_back(old, old_room * sizeof *old);
-  }
-  size_t at = change_slot(scope, value);
-  if (!scope->changes[at].block) {
-    scope->changes[at].block = value;
-    scope->changes_count++;
-  }
-  scope->changes[at].count += change;
-}
-
-// The copy routine `routine` of a capture's type run on the capture, whose release routine is `release`: inside a
-// `spawn` the value's blocks are shared by the scope instead; anywhere else it is the copy.
-word strata_share(word value, word routine, word release) {
-  Now *n = now();
-  word record = n->share_scope ? walk_now() : 0;
-  // a cell captured as it is is one more holder of it, which the task lets go of
-  if (!record || WALK(record, WALK_FROZEN) || (is_block(value) && (COUNT_OF(value) == CELL || IS_ARC(COUNT_OF(value))))) return ((word (*)(word))routine)(value);
-  if (WALK(record, WALK_SHARING)) {
-    ((word (*)(word))routine)(value);
-    return value;
-  }
-  int was_shared = !is_block(value) || IS_SHARED(COUNT_OF(value)) || COUNT_OF(value) == IMMORTAL;
-  Scope *scope = n->share_scope;
-  if (!scope->share_mark) scope->share_mark = SHARED - (word)__atomic_fetch_add(&share_marks_given, 1, __ATOMIC_RELAXED);
-  size_t first = scope->shared_count;
-  word marked_before = WALK(record, WALK_MARKED + 2);
-  WALK(record, WALK_SHARING) = 1;
-  WALK(record, WALK_SHARE_MARK) = scope->share_mark;
-  WALK(record, WALK_SHARE_DEPTH) = scope->arena_depth;
-  ((word (*)(word))routine)(value);
-  WALK(record, WALK_SHARING) = 0;
-  word *marked = (word *)WALK(record, WALK_MARKED);
-  for (word at = marked_before; at < WALK(record, WALK_MARKED + 2); at += 2) shared_listed(scope, marked[at], marked[at + 1]);
-  WALK(record, WALK_MARKED + 2) = marked_before;
-  if (!was_shared && scope->shared_count > first) {
-    // the first block marked is the value's own
-    scope->shared[first].count++;
-    if (scope->root_count == scope->root_room) {
-      size_t old_room = scope->root_room;
-      scope->root_room = old_room ? old_room * 2 : 8;
-      scope->roots = record_grown(scope->roots, old_room * sizeof *scope->roots, scope->root_room * sizeof *scope->roots);
-    }
-    scope->roots[scope->root_count++] = (SharedRoot){value, release};
-  }
-  return value;
-}
-
-// A scope's end: its shared blocks get their counts back, and the scope lets go of each value it held for its tasks.
-static void shared_restore(Scope *scope, int let_go) {
-  if (let_go) {
-    for (size_t at = 0; at < scope->shared_count; at++) COUNT_OF(scope->shared[at].block) = (int32_t)scope->shared[at].count;
-    for (size_t at = 0; at < scope->changes_room; at++) {
-      word *block = (word *)scope->changes[at].block;
-      // the scope held each value it shared, and a block it shares holds what it reaches: none was let go of by all
-      if (block) COUNT_OF(block) = COUNT_OF(block) + scope->changes[at].count > 0 ? (int32_t)(COUNT_OF(block) + scope->changes[at].count) : 1;
-    }
-    for (size_t at = 0; at < scope->root_count; at++) drop_by(scope->roots[at].value, scope->roots[at].release);
-  }
-  record_given_back(scope->shared, scope->shared_room * sizeof *scope->shared);
-  record_given_back(scope->changes, scope->changes_room * sizeof *scope->changes);
-  record_given_back(scope->roots, scope->root_room * sizeof *scope->roots);
-  scope->shared = scope->changes = NULL;
-  scope->roots = NULL;
-  scope->shared_room = scope->shared_count = scope->changes_room = scope->changes_count = scope->root_room = scope->root_count = 0;
-  scope->share_mark = 0;
-}
-
 // Writes where the program's own file lies as loaded into the region (core.pages' `REGION_IMAGE_START`, `REGION_IMAGE_END`): a static block lies there, never one a heap made.
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -1439,7 +1296,7 @@ word strata_copy_closure(word value) {
 // ---- a task's value given with its heap (SPEC.md 10.5) ----
 
 // Whether `value` is all `heap` holds: its copy routine `copy`, run to copy nothing, reaches only blocks this heap
-// counts at the depth 0 (or static, frozen and scope-shared ones), no channel's end and no `Owned`, and as many blocks and words
+// counts at the depth 0 (or static and frozen ones), no channel's end and no `Owned`, and as many blocks and words
 // as the heap has live. Then nothing but the value holds a block of the heap, and the heap may go with it: the survey's
 // walk record is left in `*survey` for `heap_handed`, which ends it.
 static int heap_is_value(Heap *heap, word value, word copy, word *survey) {
@@ -1455,28 +1312,9 @@ static int heap_is_value(Heap *heap, word value, word copy, word *survey) {
   return 1;
 }
 
-// What comes with a heap given away besides its pages (which go in the message's `pages`): the scope-shared blocks the value holds, once for each holder.
-typedef struct Handed {
-  word *shared;
-  size_t shared_count;
-} Handed;
-
-// The scope-shared blocks a walk found (core.pages' `WALK_SHARED`), as what comes with a heap given away.
-static Handed *handed_of(word record) {
-  size_t count = (size_t)WALK(record, WALK_SHARED + 2);
-  Handed *handed = record_taken(sizeof *handed + count * sizeof(word));
-  if (count) {
-    handed->shared = (word *)(handed + 1);
-    memcpy(handed->shared, (word *)WALK(record, WALK_SHARED), count * sizeof *handed->shared);
-    handed->shared_count = count;
-  }
-  return handed;
-}
-
 // Takes a heap's pages into a message, which its live blocks and words are counted in; the heap is left with new,
 // empty pages. The survey `record` (`heap_is_value`) ends.
-static Handed *heap_handed(Heap *heap, Message *message, word record) {
-  Handed *handed = handed_of(record);
+static void heap_handed(Heap *heap, Message *message, word record) {
   strata_walk_end(record);
   Now *n = now();
   message->blocks = (size_t)TALLY(heap, LIVE_BLOCKS);
@@ -1484,29 +1322,7 @@ static Handed *heap_handed(Heap *heap, Message *message, word record) {
   message->pages = heap->pages;
   heap->pages = strata_heap_start(heap->pages, 0);
   if (n->heap == heap) strata_heap_set(heap->pages);
-  return handed;
-}
-
-// Whether the running task may take in a heap's pages into `heap`: at the depth 0, and the task counts each scope-shared block the value holds (it owns the scope sharing it).
-static int handed_joinable(Heap *heap, Handed *handed) {
-  if (heap->depth != 0) return 0;
-  for (size_t at = 0; at < handed->shared_count; at++) {
-    if (!sharing_scope(handed->shared[at])) return 0;
-  }
-  return 1;
-}
-
-// Gives back a message's record of the scope-shared blocks its heap holds.
-static void handed_free(Handed *handed) {
-  record_given_back(handed, sizeof *handed + handed->shared_count * sizeof(word));
-}
-
-// The scope-shared blocks a heap given with a message holds, counted by the running task that takes it in.
-static void handed_join(Message *message) {
-  Handed *handed = message->handed;
-  for (size_t at = 0; at < handed->shared_count; at++) shared_count(handed->shared[at], 1);
-  handed_free(handed);
-  message->handed = NULL;
+  message->handed = 1;
 }
 
 // Whether `value` is all `heap` holds, as `heap_is_value` says, found by copying it with its type's routine `copy`
@@ -1525,11 +1341,10 @@ static int heap_compacted(Heap *heap, word value, word copy, Message *message) {
     strata_heap_end(pages);
     return 0;
   }
-  Handed *handed = handed_of(record);
   strata_walk_end(record);
   *message = (Message){0};
   message->root = root;
-  message->handed = handed;
+  message->handed = 1;
   message->pages = pages;
   message->blocks = (size_t)TALLY(heap, LIVE_BLOCKS);
   message->words = (size_t)TALLY(heap, LIVE_WORDS);
@@ -1558,9 +1373,6 @@ static Message copy_walk_message(word record, word value, word copy, const char 
   message.pages = WALK(record, WALK_PAGES);
   message.blocks = (size_t)WALK(record, WALK_BLOCKS);
   message.words = (size_t)WALK(record, WALK_WORDS);
-  // a block a scope shares that the arena's value holds is held once more
-  word *held = (word *)WALK(record, WALK_SHARED_HELD);
-  for (word at = 0; at < WALK(record, WALK_SHARED_HELD + 2); at++) shared_count(held[at], 1);
   strata_walk_end(record);
   if (copies_on && what && message.blocks > 0) copy_note(what, copy, (message.words - message.moved) * 8, message.moved * 8);
   return message;
@@ -1599,7 +1411,7 @@ static Message task_value_message(Task *me, word value) {
   } else if (movable && heap_is_value(me->heap, value, me->result_copy, &survey)) {
     Message message = {0};
     message.root = value;
-    message.handed = heap_handed(me->heap, &message, survey);
+    heap_handed(me->heap, &message, survey);
     if (copies_on) copy_note("the end of a task", me->result_copy, 0, message.words * 8);
     return message;
   }
@@ -1616,7 +1428,6 @@ static void channel_let_go(Channel *channel);
 static word adopt(Message *message) {
   Now *n = now();
   Heap *heap = n->heap;
-  if (message->handed) handed_join(message);
   if (message->pages) strata_heap_adopt(heap->pages, message->pages);
   if (message->first_end) {
     Links *list = &n->task->ends;
@@ -1632,7 +1443,6 @@ static word adopt(Message *message) {
 
 // Lets go of a message nobody took: its channel ends close, its blocks are freed.
 static void message_drop(Message *message) {
-  if (message->handed) handed_free(message->handed);
   // poisoned blocks stay where they are, to be found if they are used
   if (message->pages && !poisoning) strata_heap_end(message->pages);
   for (Links *links = message->first_end; links;) {
@@ -2131,7 +1941,6 @@ static void scope_drain(Task *me, Scope *scope) {
 
 // Frees a scope whose tasks have all ended: a value never taken is dropped, a value taken is let go of.
 static void scope_free(Task *me, Scope *scope) {
-  shared_restore(scope, !me->stopping);
   for (Task *task = scope->tasks; task;) {
     Task *next = task->scope_after;
     if (task->taken) drop_by(task->value, task->result_release);
@@ -2291,8 +2100,7 @@ static void task_stop(Task *me) {
   while (me->regions) {
     Region *region = me->regions;
     me->regions = region->outer;
-    record_given_back(region->thawed, 2 * region->thawed_count * sizeof *region->thawed);
-    record_given_back(region->held, region->held_room * sizeof *region->held);
+    if (region->thawed) record_given_back(region->thawed, 2 * region->thawed_count * sizeof *region->thawed);
     message_drop(&region->message);
     record_given_back(region, sizeof *region);
   }
@@ -2344,10 +2152,7 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   heap_start(task->heap, NULL);
   task->heap_now = task->heap;
   task->ends.before = task->ends.after = &task->ends;
-  Now *sharer = now();
-  sharer->share_scope = scope;
   task->captures = copy_walk_message(copy_walk_begin(1), closure, (word)strata_copy_closure, "`spawn`");
-  sharer->share_scope = NULL;
   task->result_copy = result_copy;
   task->result_release = result_release;
   task->on_panic = on_panic;
@@ -2472,11 +2277,9 @@ word strata_task_await(word given) {
     strata_heap_set(n->heap->pages);
   }
   if (task->outcome == ENDED_WELL) {
-    if (task->result.handed && !handed_joinable(n->heap, task->result.handed)) {
-      // a heap at the depth 0 joins no arena's, and a task that does not own the scope sharing a block counts no holder of it: the value is copied out of the heap
-      Message handed = task->result;
-      task->result = message_of(handed.root, task->result_copy, "`await`");
-      handed_free(handed.handed);
+    if (task->result.handed && n->heap->depth != 0) {
+      // a heap at the depth 0 joins no arena's: the value is copied out of the heap
+      task->result = message_of(task->result.root, task->result_copy, "`await`");
     }
     task->value = adopt(&task->result);
   } else if (task->outcome == PANICKED && task->on_panic) {
@@ -2798,6 +2601,7 @@ static int frozen_in_place(Region *region, word value, word copy) {
 word strata_freeze(word value, word copy) {
   Task *me = me_now();
   Region *region = record_taken(sizeof *region);
+  *region = (Region){0};
   if (!copy) region->message = (Message){.root = value};
   else if (!frozen_in_place(region, value, copy)) {
     word record = copy_walk_begin(1);
@@ -2810,43 +2614,6 @@ word strata_freeze(word value, word copy) {
 }
 
 word strata_frozen_value(word given) { return ((Region *)given)->message.root; }
-
-// A value that leaves a `frozen` block (10.4), copied with the region's blocks it holds, into the running heap: held by the caller.
-// A value built in the block leaves it with no copy when it reaches no block of the region's own copy: each word
-// of it reaching a block this region froze in place holds that block once more from the region's end, and one an
-// outer region froze stays frozen (`frozen_leaves_in_place`, core.memory).
-word strata_frozen_copy(word given, word value, word copy) {
-  Region *region = (Region *)given;
-  if (!copy) return value;
-  if (is_block(value) && !poisoning) {
-    word record = strata_walk_begin(WALK_FREEZE_LEAVE);
-    WALK(record, WALK_LEAVING_PAGES) = region->message.pages;
-    ((word (*)(word))copy)(value);
-    strata_survey_undone(record);
-    word *root = (word *)value;
-    int whole = !WALK(record, WALK_FAILED) && WALK(record, WALK_OWNED + 2) == 0 && (COUNT_OF(root) > 0 || COUNT_OF(root) == IMMORTAL);
-    if (whole) {
-      word *held = (word *)WALK(record, WALK_HELD);
-      for (word at = 0; at < WALK(record, WALK_HELD + 2); at++) {
-        if (region->held_count == region->held_room) {
-          size_t old_room = region->held_room;
-          region->held_room = old_room ? old_room * 2 : 1024;
-          region->held = record_grown(region->held, old_room * sizeof *region->held, region->held_room * sizeof *region->held);
-        }
-        region->held[region->held_count++] = held[at];
-      }
-      strata_walk_end(record);
-      if (COUNT_OF(root) > 0) COUNT_OF(root)++;
-      if (copies_on) copy_note("the end of a `frozen` block", copy, 0, 0);
-      return value;
-    }
-    strata_walk_end(record);
-  }
-  word record = copy_walk_begin(0);
-  WALK(record, WALK_THAW) = 1;
-  Message message = copy_walk_message(record, value, copy, "the end of a `frozen` block");
-  return adopt(&message);
-}
 
 word strata_frozen_end(word given, word input) {
   (void)input;
@@ -2863,12 +2630,7 @@ word strata_frozen_end(word given, word input) {
     HEADER_OF(block) &= ~FROZEN;
     COUNT_OF(block) = (int32_t)region->thawed[2 * at + 1];
   }
-  record_given_back(region->thawed, 2 * region->thawed_count * sizeof *region->thawed);
-  for (size_t at = 0; at < region->held_count; at++) {
-    word block = region->held[at];
-    if (!(HEADER_OF(block) & FROZEN)) COUNT_OF(block)++;
-  }
-  record_given_back(region->held, region->held_room * sizeof *region->held);
+  if (region->thawed) record_given_back(region->thawed, 2 * region->thawed_count * sizeof *region->thawed);
   message_drop(&region->message);
   record_given_back(region, sizeof *region);
   return 0;
