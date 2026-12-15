@@ -62,43 +62,34 @@ pub fn may_unwind(operation: Operation, foreign, stopping, calm: Set[String]) ->
 
 /// The routines of `program` that never stop the running task: the largest set of them none of whose calls may unwind (`may_unwind`) when the set is `calm`. A routine not in the program (a library's) or reached through an address may stop.
 pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[String] {
-  mut all: Set[String] = Set {}
-  for routine in program.functions {
-    mut all.insert(routine.name)
-  }
-  mut callers: Dict[String, []String] = Dict {}
-  mut waiting: []String = []
+  all := set([routine.name for routine in program.functions])
   mut stops: Set[String] = Set {}
+  mut calls: [](String, String) = []
   for routine in program.functions {
     for block in routine.blocks {
       for instruction in block.instructions {
         if may_unwind(operation: instruction.operation, foreign, stopping, calm: all) {
-          if !stops.contains(routine.name) {
-            mut stops.insert(routine.name)
-            mut waiting.push(routine.name)
-          }
+          mut stops.insert(routine.name)
         }
         match instruction.operation {
           CallNamed { function, .. } => if all.contains(function) {
-            mut found := callers.get(function) or []
-            mut found.push(routine.name)
-            mut callers.insert(key: function, value: found)
+            mut calls.push((function, routine.name))
           },
           _ => {},
         }
       }
     }
   }
-  for _ in 0..all.len() {
-    callee := match mut waiting.pop() {
-      Some(name) => name,
-      None => break,
-    }
-    for caller in callers.get(callee) or [] {
-      if !stops.contains(caller) {
+  for _ in 0..program.functions.len() {
+    mut changed := false
+    for (callee, caller) in calls {
+      if stops.contains(callee) && !stops.contains(caller) {
         mut stops.insert(caller)
-        mut waiting.push(caller)
+        changed = true
       }
+    }
+    if !changed {
+      break
     }
   }
   mut calm: Set[String] = Set {}
