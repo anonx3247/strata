@@ -1100,7 +1100,7 @@ fn derived_for(site: Site, id: Id) -> []String {
 /// an import, and an import used nowhere is refused (SPEC.md section 5.2).
 fn unwritten_imports(site: Site, text: String) -> []Id {
   mut unused: []Id = []
-  mut body := ""
+  mut code_lines: []String = []
   mut in_import := false
   for line in text.split("\n") {
     if line.starts_with("use ") {
@@ -1108,9 +1108,11 @@ fn unwritten_imports(site: Site, text: String) -> []Id {
     } else if in_import {
       in_import = line != "}"
     } else {
-      body += code_of(line) + "\n"
+      mut code_lines.push(code_of(line))
+      mut code_lines.push("\n")
     }
   }
+  body := join(parts: code_lines, separator: "")
   for imported in site.module.module.imports {
     match imported {
       Names { names, .. } => {
@@ -1143,7 +1145,7 @@ fn code_of(_line: String) -> String {
     && Int(_line.byte_at(start + 1)) == 47 {
     return ""
   }
-  mut code := ""
+  mut code: []String = []
   mut index: usize = 0
   mut from: usize = 0
   mut in_string := false
@@ -1155,16 +1157,16 @@ fn code_of(_line: String) -> String {
       if in_string {
         from = index
       } else {
-        code += _line.slice(from, to: index)
+        mut code.push(_line.slice(from, to: index))
       }
       in_string = !in_string
     }
     index += 1
   }
   if !in_string {
-    code += _line.slice(from, to: _line.byte_len())
+    mut code.push(_line.slice(from, to: _line.byte_len()))
   }
-  code
+  join(parts: code, separator: "")
 }
 
 /// Whether a text holds a word: the name with no letter, digit or `_`
