@@ -163,7 +163,8 @@ fn selector_of(_arguments: []String) -> String? {
       || argument == "--z3"
       || argument == "--runs"
       || argument == "--workers"
-      || argument == "--case-seconds" {
+      || argument == "--case-seconds"
+      || argument == "--seed" {
       skip = true
     } else if !argument.starts_with("--") {
       return argument
