@@ -5874,7 +5874,6 @@ fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
   ) except { return None }
 }
 
-<<<<<<< HEAD
 /// The index `List.get`, `first` or `last` reads, for a call of one of them on a sequence: its argument, 0, or `len - 1`.
 fn gotten_index(mut walk: Walk, definition: Id, values: []Int) -> Int? {
   list := values.first()?
@@ -5951,7 +5950,6 @@ fn item_gotten(mut walk: Walk, list, index: Int, result: Sort) -> Int? {
     terms:     mut walk.logic.terms,
     operator:  smt_terms.IfThenElse,
     arguments: [inside, present, absent],
-=======
 /// `list.slice(from, to)` as SMT-LIB's sequences say it: `to - from` items from `from`, which `seq.extract` cuts at the length and makes empty when `to <= from`.
 fn sliced(mut walk: Walk, list, from, to: Int) -> Int? {
   count := apply(
@@ -5963,7 +5961,6 @@ fn sliced(mut walk: Walk, list, from, to: Int) -> Int? {
     terms:     mut walk.logic.terms,
     operator:  smt_terms.SequenceExtract,
     arguments: [list, from, count],
->>>>>>> origin/encoder-slice-length
   ) except { return None }
 }
 
