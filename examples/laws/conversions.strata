@@ -1,0 +1,25 @@
+//! Conversions from `Int` to a machine integer type read by the kernel: `Ok` of the value within the type's range, else `Err(OutOfRange)`.
+
+/// A value converted to `s64` and back is the value, when it fits.
+law converted_back(value: Int)
+  holds match s64(value) {
+    Ok(word) => Int(word) == value,
+    Err(_) => true,
+  }
+  by {
+    if value < -9223372036854775808 {
+      simplify
+    } else {
+      if value > 9223372036854775807 {
+        simplify
+      } else {
+        simplify
+      }
+    }
+  }
+
+/// A value past `u8`'s range does not fit.
+law past_range_fails(value: Int)
+  requires value > 255
+  holds u8(value) is Err(_)
+  by simplify
