@@ -852,7 +852,7 @@ fn combined(
   Constraint { form, combination }
 }
 
-/// A combination of the constraints whose form is a negative constant, found by eliminating each atom between the constraints where it counts positively and those where it counts negatively.
+/// A combination of the constraints whose form is a negative constant, found by eliminating each atom between the constraints where it counts positively and those where it counts negatively, and returned as soon as an elimination gives one.
 fn refutation(tools: Tools, atoms: []Term, constraints: []Constraint) -> Constraint? {
   mut current := constraints
   for atom in 0..atoms.len() {
@@ -883,6 +883,11 @@ fn refutation(tools: Tools, atoms: []Term, constraints: []Constraint) -> Constra
         )
       }
     }
+    for constraint in next {
+      if constraint.form.terms.len() == 0 && constraint.form.constant < 0 {
+        return constraint
+      }
+    }
     if next.len() > 400 {
       return None
     }
@@ -894,6 +899,47 @@ fn refutation(tools: Tools, atoms: []Term, constraints: []Constraint) -> Constra
     }
   }
   None
+}
+
+/// The constraints that share an atom with the last one, directly or through others (the transitive closure over shared atoms), and those with no atom. A refutation of these refutes all of `constraints`, since it uses no others.
+fn connected_to_last(constraints: []Constraint) -> []Constraint {
+  if constraints.len() == 0 {
+    return constraints
+  }
+  mut reached := [term.atom for term in constraints[constraints.len() - 1].form.terms]
+  mut kept := [constraint.form.terms.len() == 0 for constraint in constraints]
+  kept[constraints.len() - 1] = true
+  mut growing := true
+  while growing {
+    growing = false
+    for index in 0..constraints.len() {
+      if !kept[index] && shares_atom(form: constraints[index].form, reached) {
+        kept[index] = true
+        growing = true
+        for term in constraints[index].form.terms {
+          if !reached.contains(term.atom) {
+            mut reached.push(term.atom)
+          }
+        }
+      }
+    }
+  }
+  mut connected: []Constraint = []
+  for index in 0..constraints.len() {
+    if kept[index] {
+      mut connected.push(constraints[index])
+    }
+  }
+  connected
+}
+
+fn shares_atom(form: Linear, reached: []usize) -> Bool {
+  for term in form.terms {
+    if reached.contains(term.atom) {
+      return true
+    }
+  }
+  false
 }
 
 fn unit_combination(size, position: usize) -> []Int {
@@ -942,7 +988,16 @@ fn bounded(
       combination: unit_combination(size, position: bounds.len()),
     },
   )
-  match refutation(tools, atoms, constraints) {
+  connected := connected_to_last(constraints)
+  combination := if connected.len() < constraints.len() {
+    match refutation(tools, atoms, constraints: connected) {
+      Some(one) => Some(one),
+      None => refutation(tools, atoms, constraints),
+    }
+  } else {
+    refutation(tools, atoms, constraints)
+  }
+  match combination {
     Some(found) => {
       factor := found.combination[bounds.len()]
       slack := if factor > 0 {
