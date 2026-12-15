@@ -1,0 +1,40 @@
+//! Self tail calls a million deep run as loops: a count with a return, a count as an `if` expression, a walk over a list, and a text built up.
+
+use std.io.Console
+
+fn count_down(n, total: Int) -> Int {
+  if n <= 0 {
+    return total
+  }
+  count_down(n: n - 1, total: total + 1)
+}
+
+fn count_up(n, total: Int) -> Int {
+  if n <= 0 {
+    total
+  } else {
+    count_up(n: n - 1, total: total + 1)
+  }
+}
+
+fn sum_from(values: []Int, at: usize, total: Int) -> Int {
+  match values.get(at) {
+    Some(value) => sum_from(values, at: at + 1, total: total + value),
+    None => total,
+  }
+}
+
+fn last_label(n: Int, label: String) -> String {
+  if n <= 0 {
+    return label
+  }
+  last_label(n: n - 1, label: f"step {n}")
+}
+
+fn main(cap console: Console) {
+  console.print(f"count: {count_down(n: 1000000, total: 0)}")
+  console.print(f"count up: {count_up(n: 1000000, total: 0)}")
+  values := [1 for _ in 0..1000000]
+  console.print(f"sum: {sum_from(values, at: 0, total: 0)}")
+  console.print(f"label: {last_label(n: 1000000, label: "")}")
+}
