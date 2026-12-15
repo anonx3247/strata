@@ -289,6 +289,50 @@ law byte_of_front(front, back: String, index: usize)
   holds (front + back).byte_at(index) == front.byte_at(index)
   by simplify
 
+/// A string's byte at an index is the item of its bytes there.
+law byte_is_item(text: String, index: usize)
+  holds text.byte_at(index) == text.bytes()[index]
+  by simplify
+
+/// The byte at an index, read from the bytes one at a time, else 0.
+fn byte_counted_to(items: []u8, index: Int) -> u8 {
+  match items {
+    [] => 0,
+    [head, ..rest] => if index <= 0 {
+      head
+    } else {
+      byte_counted_to(items: rest, index: index - 1)
+    },
+  }
+}
+
+/// The item of a list of bytes is the one reached by stepping down the index.
+law item_counted(items: []u8, index: usize)
+  requires index < items.len()
+  holds items[index] == byte_counted_to(items, index: index.to_int())
+  by {
+    match items {
+      [] => simplify,
+      [_, ..rest] => {
+        if index == 0 {
+          simplify
+        } else {
+          item_counted(items: rest, index: index - 1)
+          simplify
+        }
+      },
+    }
+  }
+
+/// A string's byte at an index, by a law about the items of lists.
+law byte_counted(text: String, index: usize)
+  requires index < text.byte_len()
+  holds text.byte_at(index) == byte_counted_to(items: text.bytes(), index: index.to_int())
+  by {
+    item_counted(items: text.bytes(), index)
+    simplify
+  }
+
 /// The bytes of two strings appended are the first's bytes, then the second's.
 law bytes_of_append(front, back: String)
   holds (front + back).bytes() == front.bytes() + back.bytes()

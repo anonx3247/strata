@@ -1747,6 +1747,19 @@ fn string_model(name: String, count: usize) -> String {
   }
 }
 
+/// The byte of `text` at `offset`, 0 past the end: the item of its bytes, as `text.bytes()[offset]` is read, so a law about either reads the other.
+fn byte_item_of(text, offset: NamedTerm) -> NamedTerm {
+  call(
+    function:  "List.at_or",
+    arguments: [
+      Name("Integer"),
+      call(function: "String.bytes", arguments: [text]),
+      offset,
+      Number(0),
+    ],
+  )
+}
+
 /// The definitions of `string_ready`, after `String.starts_with` (whose `List.prefix_integers` `String.find` reads).
 fn with_string_operations(library: Library) -> Library ! ProofError {
   integers := call(function: "List", arguments: [Name("Integer")])
@@ -2051,7 +2064,7 @@ fn string_rewrites() -> []NamedTerm {
     Name("String.append_empty_left"),
     Name("String.append_empty_right"),
     Name("String.contains_empty"),
-    Name("String.byte_at_append_front"),
+    Name("String.bytes_item_append_front"),
   ]
 }
 
@@ -2194,7 +2207,7 @@ fn with_string_lemmas(library: Library) -> Library ! ProofError {
   )!.0
   made = proven(
     library:   made,
-    name:      "String.byte_at_append_front",
+    name:      "String.bytes_item_append_front",
     statement: for_all(
       binders: [
         ("first", string),
@@ -2212,29 +2225,26 @@ fn with_string_lemmas(library: Library) -> Library ! ProofError {
       body:    equals(
         carrier: integer,
         left:    call(
-          function:  "String.byte_at",
+          function:  "List.at_or",
           arguments: [
+            integer,
             call(
-              function:  "String.of",
+              function:  "List.append",
               arguments: [
-                call(
-                  function:  "List.append",
-                  arguments: [
-                    integer,
-                    call(function: "String.bytes", arguments: [Name("first")]),
-                    call(function: "String.bytes", arguments: [Name("second")]),
-                  ],
-                ),
+                integer,
+                call(function: "String.bytes", arguments: [Name("first")]),
+                call(function: "String.bytes", arguments: [Name("second")]),
               ],
             ),
             Name("offset"),
+            Number(0),
           ],
         ),
-        right:   call(function: "String.byte_at", arguments: [Name("first"), Name("offset")]),
+        right:   byte_item_of(text: Name("first"), offset: Name("offset")),
       ),
     ),
     steps:     [
-      kernel_steps.Unfold { functions: ["String.byte_at", "String.length"] },
+      kernel_steps.Unfold { functions: ["String.length"] },
       simplified(laws: [Name("List.at_or_append_keeps")]),
     ],
   )!.0
@@ -4046,6 +4056,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         if modelled != "" {
           _ := string_ready(mut t)!
           operands := values(mut t, mut f, arguments)!
+          if modelled == "String.byte_at" {
+            return byte_item_of(text: operands[0], offset: operands[1])
+          }
           return call(function: modelled, arguments: operands)
         }
         if qualified(t, key: definition) == "core:collections.set" && arguments.len() == 1 {
