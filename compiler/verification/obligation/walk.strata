@@ -2389,6 +2389,40 @@ fn joined(
   result
 }
 
+/// The value a place is part of, one step up: the record of a field, the tuple of an element, the collection of an element read by a call.
+fn enclosing_value(place: Expression) -> Expression? {
+  match place.form {
+    FieldAccess { record, .. } => record,
+    TupleElement { tuple, .. } => tuple,
+    Call { arguments, .. } => match arguments.first() {
+      Some(first) => first.value,
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// After a write to `place`, obliges the `where` of each value the place is a part of whose type is a record its definition refines (`refines_own_record`): a change to a part leaves the whole in its type only when the `where` holds again (SPEC.md 8.3). A whole the walk does not follow is any value of its sort, so its `where` is left to the run-time check.
+fn oblige_wheres_kept(mut walk: Walk, mut frame: Frame, place: Expression, node: usize?) {
+  mut part := place
+  while enclosing_value(place: part) is Some(whole) {
+    match whole.type_ {
+      Some(declared) => if refines_own_record(walk, type_: unrefined(declared)) {
+        term := match current_of(mut walk, frame, place: whole) {
+          Some(found) => found,
+          None => {
+            sort := sort_of(logic: mut walk.logic, type_: declared)
+            fresh(mut walk, frame, node, role: "a value changed in part", sort)
+          },
+        }
+        oblige_type(mut walk, frame, reader: frame, type_: declared, start: None, value: term, node)
+      },
+      None => (),
+    }
+    part = whole
+  }
+}
+
 /// The local a place starts at: `xs` for `xs[i].f`.
 fn root_local(_place: Expression) -> Int? {
   match _place.form {
@@ -2403,8 +2437,8 @@ fn root_local(_place: Expression) -> Int? {
   }
 }
 
-/// The mode of a callee's parameter.
-fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
+/// The mode of a callee's parameter; `when_unknown` when the callee's signature is not found.
+fn takes_mutably(walk: Walk, target: Target, parameter: Id, when_unknown: Bool = true) -> Bool {
   match target {
     Static { definition, .. } => match walk.places.get(
       key_text(definition, table: walk.logic.index.table),
@@ -2413,20 +2447,20 @@ fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
         Some(signature) => signature.parameters.any(
           parameter_ -> parameter_.id == Some(parameter) && parameter_.mode == Mutable,
         ),
-        None => true,
+        None => when_unknown,
       },
-      None => true,
+      None => when_unknown,
     },
     Value { function } => match function.type_ {
       Some(declared) => match unrefined(declared).form {
         tree.FunctionType { parameters, .. } => parameters.any(
           parameter_ -> parameter_.mode == Mutable,
         ),
-        _ => true,
+        _ => when_unknown,
       },
-      None => true,
+      None => when_unknown,
     },
-    _ => true,
+    _ => when_unknown,
   }
 }
 
@@ -3298,6 +3332,7 @@ fn eval_call(
             node,
             role: "after 0",
           ) {
+            oblige_wheres_kept(mut walk, mut frame, place: first.value, node)
             return walk.yes
           },
           Err(_) => (),
@@ -3917,6 +3952,9 @@ fn havoc_arguments(
           },
           None => (),
         }
+      }
+      if takes_mutably(walk, target, parameter: argument.parameter, when_unknown: false) {
+        oblige_wheres_kept(mut walk, mut frame, place: argument.value, node)
       }
     }
     place += 1
@@ -5990,6 +6028,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
           None => (),
         },
       }
+      oblige_wheres_kept(mut walk, mut frame, place, node)
     },
     Assert { condition, proof } => {
       goal := eval(mut walk, mut frame, expression: condition, start)

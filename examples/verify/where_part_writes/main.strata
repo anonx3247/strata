@@ -1,0 +1,45 @@
+//! A record's `where` holds again after each write to one of its parts: a field assigned, an element set, a part passed to a `mut` parameter.
+
+/// Whether no item is 7.
+fn heavy(items: []usize) -> Bool {
+  !items.contains(7)
+}
+
+type Bag = { items: []usize } where heavy(items: it.items)
+
+type Span = { low: Int, high: Int } where it.low <= it.high
+
+/// Refused: the push may add a 7.
+fn grow(mut bag: Bag, item: usize) {
+  mut bag.items.push(item)
+}
+
+/// Proven: `high` only goes up.
+fn widen(mut span: Span) {
+  span.high += 1
+}
+
+/// Refuted: `low` may pass `high`.
+fn shift(mut span: Span, step: Int) {
+  span.low += step
+}
+
+/// Refused: element 0 may become 7.
+fn set_first(mut bag: Bag, item: usize) {
+  if bag.items.len() > 0 {
+    bag.items[0] = item
+    ()
+  }
+}
+
+/// Makes the items one 7.
+fn sevens(mut items: []usize) {
+  items = [7]
+}
+
+/// Refused: a part passed to a `mut` parameter may come back with a 7.
+fn spoil(mut bag: Bag) {
+  sevens(items: mut bag.items)
+}
+
+fn main() {}
