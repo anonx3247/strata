@@ -455,7 +455,7 @@ fn function_interface(
           BodyJob {
             method,
             body: written_body,
-            generics: state.generics,
+            generics: settled_generics(context, generics: state.generics),
             self_generic: state.self_generic,
             self_type,
             in_contract: state.in_contract,
@@ -1050,6 +1050,17 @@ fn contracts(
 
 fn boolean(_state: State) -> Type {
   TypeNamed { key: _state.core.bool, arguments: [] }
+}
+
+/// The type parameters in scope with the refinements in their value types settled, as a body reads them.
+fn settled_generics(context: SettleContext, generics: []GenericBinder) -> []GenericBinder {
+  [GenericBinder {
+    ...generic,
+    value_type: match generic.value_type {
+      Some(declared) => settle_type(context, declared),
+      None => None,
+    },
+  } for generic in generics]
 }
 
 /// What settles the nodes made so far, with the type parameters now in scope.
@@ -1839,7 +1850,7 @@ fn law_interface(
           BodyJob {
             method: None,
             body: steps,
-            generics: state.generics,
+            generics: settled_generics(context, generics: state.generics),
             self_generic: false,
             self_type: None,
             in_contract: None,
