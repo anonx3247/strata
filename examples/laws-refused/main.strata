@@ -413,3 +413,18 @@ fn raised_inside(_start: Int) -> Int {
 law raised_inside_unchanged()
   holds raised_inside(-4) == -4
   by simplify
+
+fn lowered_to_one(_start: Int) -> Int {
+  mut n := _start
+  while n > 0
+    invariant n >= 1
+    decreases n {
+    n -= 1
+  }
+  n
+}
+
+law lowered_to_one_wrong(start: Int)
+  requires start >= 1
+  holds lowered_to_one(start) >= 1
+  by unfold lowered_to_one
