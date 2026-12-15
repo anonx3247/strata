@@ -637,6 +637,9 @@ extern c "LLVMPointerTypeInContext" fn llvm_pointer_type_in_context(
   address_space: u32,
 ) -> Ptr
 
+/// Create a vector type that contains a defined type and has a specific number of elements.
+extern c "LLVMVectorType" fn llvm_vector_type(element_type: Ptr, element_count: u32) -> Ptr
+
 /// Create a void type in a context.
 extern c "LLVMVoidTypeInContext" fn llvm_void_type_in_context(_c: Ptr) -> Ptr
 
@@ -737,18 +740,13 @@ extern c "LLVMBuildSelect" fn llvm_build_select(
   name: CString,
 ) -> Ptr
 
-/// The vector type of `count` lanes of `element`.
-extern c "LLVMVectorType" fn llvm_vector_type(element: Ptr, count: u32) -> Ptr
-
-/// The lane `index` of `vector`.
 extern c "LLVMBuildExtractElement" fn llvm_build_extract_element(
-  builder, vector, index: Ptr,
+  argument_0, vec_val, index: Ptr,
   name: CString,
 ) -> Ptr
 
-/// `vector` with `element` in the lane `index`.
 extern c "LLVMBuildInsertElement" fn llvm_build_insert_element(
-  builder, vector, element, index: Ptr,
+  argument_0, vec_val, elt_val, index: Ptr,
   name: CString,
 ) -> Ptr
 
@@ -1247,17 +1245,19 @@ pub fn insert_value(builder: LlvmBuilder, aggregate, value: LlvmValue, index: In
 
 /// `<count x element>`.
 pub fn vector_type(element: LlvmType, count: Int) -> LlvmType {
-  LlvmType { pointer: llvm_vector_type(element: element.pointer, count: u32(count) except 1) }
+  LlvmType {
+    pointer: llvm_vector_type(element_type: element.pointer, element_count: u32(count) except 1),
+  }
 }
 
 /// The lane `index` of `vector`.
 pub fn extract_element(builder: LlvmBuilder, vector, index: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_extract_element(
-      builder: builder.pointer,
-      vector:  vector.pointer,
-      index:   index.pointer,
-      name:    "",
+      argument_0: builder.pointer,
+      vec_val:    vector.pointer,
+      index:      index.pointer,
+      name:       "",
     ),
   }
 }
@@ -1266,11 +1266,11 @@ pub fn extract_element(builder: LlvmBuilder, vector, index: LlvmValue) -> LlvmVa
 pub fn insert_element(builder: LlvmBuilder, vector, element, index: LlvmValue) -> LlvmValue {
   LlvmValue {
     pointer: llvm_build_insert_element(
-      builder: builder.pointer,
-      vector:  vector.pointer,
-      element: element.pointer,
-      index:   index.pointer,
-      name:    "",
+      argument_0: builder.pointer,
+      vec_val:    vector.pointer,
+      elt_val:    element.pointer,
+      index:      index.pointer,
+      name:       "",
     ),
   }
 }
@@ -1442,6 +1442,8 @@ pub contract LLVM: Capability {
   fn llvm_array_type2(self, element_type: Ptr, element_count: u64) -> Ptr
   /// Create an opaque pointer type in a context.
   fn llvm_pointer_type_in_context(self, c: Ptr, address_space: u32) -> Ptr
+  /// Create a vector type that contains a defined type and has a specific number of elements.
+  fn llvm_vector_type(self, element_type: Ptr, element_count: u32) -> Ptr
   /// Create a void type in a context.
   fn llvm_void_type_in_context(self, _c: Ptr) -> Ptr
   /// Obtain the type of a value.
@@ -1487,9 +1489,8 @@ pub contract LLVM: Capability {
   fn llvm_build_i_cmp(self, argument_0: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr
   fn llvm_build_f_cmp(self, argument_0: Ptr, op: s32, lhs, rhs: Ptr, name: CString) -> Ptr
   fn llvm_build_select(self, argument_0, if_, then, else_: Ptr, name: CString) -> Ptr
-  fn llvm_vector_type(self, element: Ptr, count: u32) -> Ptr
-  fn llvm_build_extract_element(self, builder, vector, index: Ptr, name: CString) -> Ptr
-  fn llvm_build_insert_element(self, builder, vector, element, index: Ptr, name: CString) -> Ptr
+  fn llvm_build_extract_element(self, argument_0, vec_val, index: Ptr, name: CString) -> Ptr
+  fn llvm_build_insert_element(self, argument_0, vec_val, elt_val, index: Ptr, name: CString) -> Ptr
   fn llvm_build_extract_value(self, argument_0, agg_val: Ptr, index: u32, name: CString) -> Ptr
   fn llvm_build_insert_value(
     self,
@@ -1621,6 +1622,9 @@ impl LLVM for LinkedLLVM {
   fn llvm_pointer_type_in_context(self, c: Ptr, address_space: u32) -> Ptr {
     llvm_pointer_type_in_context(c, address_space)
   }
+  fn llvm_vector_type(self, element_type: Ptr, element_count: u32) -> Ptr {
+    llvm_vector_type(element_type, element_count)
+  }
   fn llvm_void_type_in_context(self, _c: Ptr) -> Ptr {
     llvm_void_type_in_context(_c)
   }
@@ -1714,14 +1718,15 @@ impl LLVM for LinkedLLVM {
   fn llvm_build_select(self, argument_0, if_, then, else_: Ptr, name: CString) -> Ptr {
     llvm_build_select(argument_0, if_, then, else_, name)
   }
-  fn llvm_vector_type(self, element: Ptr, count: u32) -> Ptr {
-    llvm_vector_type(element, count)
+  fn llvm_build_extract_element(self, argument_0, vec_val, index: Ptr, name: CString) -> Ptr {
+    llvm_build_extract_element(argument_0, vec_val, index, name)
   }
-  fn llvm_build_extract_element(self, builder, vector, index: Ptr, name: CString) -> Ptr {
-    llvm_build_extract_element(builder, vector, index, name)
-  }
-  fn llvm_build_insert_element(self, builder, vector, element, index: Ptr, name: CString) -> Ptr {
-    llvm_build_insert_element(builder, vector, element, index, name)
+  fn llvm_build_insert_element(
+    self,
+    argument_0, vec_val, elt_val, index: Ptr,
+    name: CString,
+  ) -> Ptr {
+    llvm_build_insert_element(argument_0, vec_val, elt_val, index, name)
   }
   fn llvm_build_extract_value(self, argument_0, agg_val: Ptr, index: u32, name: CString) -> Ptr {
     llvm_build_extract_value(argument_0, agg_val, index, name)

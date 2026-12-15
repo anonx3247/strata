@@ -219,6 +219,14 @@ fn word_range() -> Int {
 
 /// The integer constant of `integer` (64 bits or fewer) whose bits are `value`'s modulo 2 to the 64.
 pub fn constant_integer(integer: LlvmType, value: Int) -> LlvmValue {
+  if value >= 0 {
+    match u64(value) {
+      Ok(small) => return LlvmValue {
+        pointer: llvm_const_int(int_ty: integer.pointer, n: small, sign_extend: 0),
+      },
+      Err(_) => {},
+    }
+  }
   remainder := value % word_range()
   low := if remainder < 0 {
     remainder + word_range()
@@ -309,8 +317,8 @@ pub fn constant_array(element: LlvmType, values: []LlvmValue) -> LlvmValue {
 pub type Linkage =
   | ExternalLinkage
   | AvailableExternallyLinkage
-  /// A definition other modules may define the same: the linker keeps one.
-  | LinkOnceOdrLinkage
+  /// A definition other modules may define the same: the linker keeps one. Kept when its own module does not use it, for another module of the program that does.
+  | WeakOdrLinkage
   | InternalLinkage
   | PrivateLinkage
 
@@ -319,7 +327,7 @@ fn linkage_number(linkage: Linkage) -> s32 {
   match linkage {
     ExternalLinkage => 0,
     AvailableExternallyLinkage => 1,
-    LinkOnceOdrLinkage => 3,
+    WeakOdrLinkage => 6,
     InternalLinkage => 8,
     PrivateLinkage => 9,
   }
@@ -517,6 +525,49 @@ pub fn insert_value(
       agg_val: aggregate.pointer,
       elt_val: value.pointer,
       index: u32(index) except 0,
+      name: "",
+    ),
+  }
+}
+
+/// `<count x element>`.
+pub fn vector_type(element: LlvmType, count: Int) -> LlvmType {
+  LlvmType { pointer: llvm_vector_type(element_type: element.pointer, element_count: u32(count) except 1) }
+}
+
+/// The lane `index` of `vector`.
+pub fn extract_element(builder: LlvmBuilder, vector, index: LlvmValue) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_extract_element(
+      argument_0: builder.pointer,
+      vec_val: vector.pointer,
+      index: index.pointer,
+      name: "",
+    ),
+  }
+}
+
+/// `vector` with `element` in the lane `index`.
+pub fn insert_element(builder: LlvmBuilder, vector, element, index: LlvmValue) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_insert_element(
+      argument_0: builder.pointer,
+      vec_val: vector.pointer,
+      elt_val: element.pointer,
+      index: index.pointer,
+      name: "",
+    ),
+  }
+}
+
+/// `condition ? then : otherwise`, lane by lane for vectors.
+pub fn select_value(builder: LlvmBuilder, condition, then, otherwise: LlvmValue) -> LlvmValue {
+  LlvmValue {
+    pointer: llvm_build_select(
+      argument_0: builder.pointer,
+      if_: condition.pointer,
+      then: then.pointer,
+      else_: otherwise.pointer,
       name: "",
     ),
   }
