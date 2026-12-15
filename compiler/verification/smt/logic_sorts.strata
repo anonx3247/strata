@@ -64,6 +64,9 @@ pub type LogicKeys = {
   /// `Ref.snapshot` and `Ref.mutate` (SPEC.md 10.6): a snapshot is the same until the next write.
   pub ref_snapshot: Id?,
   pub ref_mutate:   Id?,
+  /// `Some` and `None`, the members of an option: what a type argument of an option type is given as.
+  pub some_member: Id?,
+  pub none_atom:   Id?,
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
@@ -104,6 +107,8 @@ pub fn find_logic_keys(_index: Index) -> LogicKeys {
     index_contract: core_key(index: _index, name: "core:ops.Index"),
     ref_snapshot: core_key(index: _index, name: "core:memory.Ref.snapshot"),
     ref_mutate: core_key(index: _index, name: "core:memory.Ref.mutate"),
+    some_member: core_key(index: _index, name: "core:types.Some"),
+    none_atom: core_key(index: _index, name: "core:types.None"),
   }
 }
 

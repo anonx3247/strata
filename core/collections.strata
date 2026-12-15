@@ -74,7 +74,10 @@ fn changeable[T](_list: []T) -> Bool {
 }
 
 /// An array (SPEC.md 12.6): `[..]T` (`size` left out) has a length known while running, `[n]T` (`size` is `Some(n)`) exactly `n` elements: its makers `filled_array` and `fixed_of` ensure a block's length is `n`. One block in `Buffer`'s layout: the count of elements written, the length, then the elements packed at their own size (`packed_size`); the word 0 is the array of no elements. A part `a[i..j]` bound to a name is a copy in a block of its own; given to a call it is a view (`range_view_start`). Made and read through the runtime, never as a record.
-pub type Array[T, size: usize?] = { first: T }
+pub type Array[T, size: usize?] = { first: T } where match size {
+  Some(n) => length_of(it) == word_of(n),
+  None => true,
+}
 
 /// An array's block as its elements, lent: what `packed_load` and `packed_store` read and write.
 fn elements_of[T, size: usize?](_array: [size]T) -> Buffer[T] {
@@ -204,7 +207,13 @@ pub fn packed_store[T](buffer: Buffer[T], index: s64, value: T) {
 }
 
 /// An array of `count` elements in a block of its own, not written: each to be stored before it is read.
-fn blank_array[T, size: usize?](count: s64 where 0 <= it < MEMORY_BOUND) -> [size]T
+fn blank_array[T, size: usize?](
+  count: s64 where 0 <= it < MEMORY_BOUND
+    && match size {
+      Some(n) => it == word_of(n),
+      None => true,
+    },
+) -> [size]T
   ensures length_of(it) == count {
   if count == 0 {
     none: [size]T = value_of(0)
@@ -1149,6 +1158,10 @@ impl[T, n: usize] Finite for [n]T {
   }
 }
 
+/// An array `filled_array` makes holds `n` elements: known by `filled_array`'s result, not by its loop.
+law filled_length[T, n: (usize where it.to_int() < MEMORY_BOUND.to_int())](element: T)
+  holds length_of((filled_array(element): [n]T)) == word_of(n)
+
 /// An array of `n` elements holds `n` in its block's length (SPEC.md 12.6).
 law fixed_length[T, n: usize](array: [n]T)
   holds length_of(array) == word_of(n)
@@ -1303,14 +1316,18 @@ fn fixed_store[T, n: usize](mut array: [n]T, index: s64, element: T) {
 }
 
 /// An array of `n` elements of a `[..]T` of `n` elements, sharing its block. The backend gives its own code where the array's elements are held in place: a copy of them.
-fn fixed_of[T, n: usize](array: [..]T) -> ([n]T) where length_of(it) == length_of(array) {
+fn fixed_of[T, n: usize](
+  array: ([..]T) where length_of(it) == word_of(n),
+) -> ([n]T) where length_of(it) == length_of(array) {
   made: [n]T = value_of(word_of(array))
   length_written(array: made, count: length_of(array))
   made
 }
 
 /// An array of `n` elements, each `element`, `n` and `T` from the type expected: where that type is written already (a field, a parameter, an annotated binding), `[n]T.filled` without writing it again. The backend gives its own code where the array's elements are held in place.
-pub fn filled_array[T, n: usize](element: T) -> ([n]T) where length_of(it) == word_of(n) {
+pub fn filled_array[T, n: (usize where it.to_int() < MEMORY_BOUND.to_int())](
+  element: T,
+) -> ([n]T) where length_of(it) == word_of(n) {
   made: [n]T = blank_array(count: word_of(n))
   mut at: s64 = 0
   while at < word_of(n)
@@ -1322,11 +1339,14 @@ pub fn filled_array[T, n: usize](element: T) -> ([n]T) where length_of(it) == wo
   made
 }
 
-impl[T, n: usize] [n]T {
+impl[T, n: (usize where it.to_int() < MEMORY_BOUND.to_int())] [n]T {
   /// An array of `n` elements, each `element` (`filled_elements`), `n` from the type: `[4]s64.filled(element: 0)`.
   pub fn filled(element: T) -> ([n]T) where it.len() == n {
     filled_array(element)
   }
+}
+
+impl[T, n: usize] [n]T {
   /// The element at an index inside the array.
   pub fn element(self, _index: usize where it < n) -> T {
     fixed_load(array: self, index: word_of(_index))
