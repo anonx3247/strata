@@ -498,3 +498,17 @@ fn taken_in_arm(_start: Int, pick: Int?) -> Int {
 law taken_in_arm_always(start: Int, pick: Int?)
   holds taken_in_arm(start, pick) == start - 1
   by simplify
+
+type Chain = | Link { next: Chain } | End
+
+fn counted_links(chain: Chain, extra: Int) -> Int {
+  more := extra + 1
+  match chain {
+    Link { next } => counted_links(chain: next, extra: more),
+    End => more,
+  }
+}
+
+law counted_links_skips_the_end()
+  holds counted_links(chain: Link { next: End }, extra: 0) == 1
+  by simplify
