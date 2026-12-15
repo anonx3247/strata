@@ -1834,6 +1834,79 @@ law nothing_known_sized(names: []String)
 law nothing_known_agrees(names: []String, world: World)
   requires lengths_are_natural(world) && (names.len() == 0 || names[0] == "")
   holds agrees(known: nothing_known(names), world)
+  by {
+    nothing_known_rows_hold(names, world, rows: names.len())
+    unfold agrees, nothing_known
+    simplify
+  }
+
+/// Before any fact, a world with natural lengths is within the difference bound of each pair of names.
+law nothing_known_pair_holds(names: []String, world: World, high, low: usize)
+  requires lengths_are_natural(world)
+    && (names.len() == 0 || names[0] == "")
+    && high < names.len()
+    && low < names.len()
+  holds pair_holds(known: nothing_known(names), world, high, low)
+  by {
+    nothing_known_has_cell(names)
+    nothing_known_bound_cell(names)
+    nothing_known_sized(names)
+    grid_cells_at(
+      rows:    names.len(),
+      columns: names.len(),
+      row:     high,
+      column:  low,
+      at:      (row, column) -> cell(names, row, column),
+    )
+    grid_cells_at(
+      rows:    names.len(),
+      columns: names.len(),
+      row:     high,
+      column:  low,
+      at:      (row, column) -> bound_at(names, row, column),
+    )
+    scaled_at_most(low: Int(high) + 1, high: Int(names.len()), times: Int(names.len()))
+    length_value_natural(world, name: names[high])
+    length_value_natural(world, name: names[low])
+    unfold pair_holds, cell, bound_at, integer_in
+    simplify
+    arithmetic
+  }
+
+/// Before any fact, a world with natural lengths is within the difference bounds of a name and each name before `columns`.
+law nothing_known_row_holds(names: []String, world: World, high, columns: usize)
+  requires lengths_are_natural(world)
+    && (names.len() == 0 || names[0] == "")
+    && high < names.len()
+    && columns <= names.len()
+  holds row_holds(known: nothing_known(names), world, high, columns)
+  by {
+    if columns <= 0 {
+      unfold row_holds
+      simplify
+    } else {
+      nothing_known_row_holds(names, world, high, columns: columns - 1)
+      nothing_known_pair_holds(names, world, high, low: columns - 1)
+      unfold row_holds
+      simplify
+    }
+  }
+
+/// Before any fact, a world with natural lengths is within the difference bounds of each name before `rows` and each name.
+law nothing_known_rows_hold(names: []String, world: World, rows: usize)
+  requires lengths_are_natural(world) && (names.len() == 0 || names[0] == "") && rows <= names.len()
+  holds rows_hold(known: nothing_known(names), world, rows)
+  by {
+    if rows <= 0 {
+      unfold rows_hold
+      simplify
+    } else {
+      nothing_known_rows_hold(names, world, rows: rows - 1)
+      nothing_known_row_holds(names, world, high: rows - 1, columns: names.len())
+      unfold rows_hold
+      simplify
+    }
+  }
 
 /// Whether `nothing_known(names)` bounds the difference of the names at `row` and `column`.
 fn cell(names: []String, row, column: usize) -> Bool {
@@ -2082,24 +2155,48 @@ fn names_placed(known: Known) -> Bool {
   true
 }
 
+/// Whether a world is within `known`'s difference bound for the names at `high` and `low`, when it has one.
+fn pair_holds(known: Known, world: World, high, low: usize) -> Bool
+  requires high < known.names.len() && low < known.names.len() {
+  at := Int(high) * Int(known.names.len()) + Int(low)
+  if at >= Int(known.has.len()) || at >= Int(known.bound.len()) {
+    false
+  } else if known.has[at] {
+    integer_in(world, name: known.names[high]) - integer_in(world, name: known.names[low])
+      <= Int(known.bound[at].most)
+  } else {
+    true
+  }
+}
+
+/// Whether a world is within `known`'s difference bounds from the name at `high` to each name before `columns`.
+fn row_holds(known: Known, world: World, high, columns: usize) -> Bool
+  requires high < known.names.len() && columns <= known.names.len()
+  decreases columns {
+  if columns <= 0 {
+    true
+  } else {
+    row_holds(known, world, high, columns: columns - 1)
+      && pair_holds(known, world, high, low: columns - 1)
+  }
+}
+
+/// Whether a world is within `known`'s difference bounds from each name before `rows` to each name.
+fn rows_hold(known: Known, world: World, rows: usize) -> Bool
+  requires rows <= known.names.len()
+  decreases rows {
+  if rows <= 0 {
+    true
+  } else {
+    rows_hold(known, world, rows: rows - 1)
+      && row_holds(known, world, high: rows - 1, columns: known.names.len())
+  }
+}
+
 /// Whether a world is within everything known: each difference bound, each known form, each flag and each variant.
 fn agrees(known: Known, world: World) -> Bool {
-  count := known.names.len()
-  if count * count > known.bound.len() || count * count > known.has.len() {
-    return false
-  }
-  for high in 0..count {
-    for low in 0..count {
-      if known.has[high * count + low] {
-        difference := integer_in(world, name: known.names[high]) -
-          integer_in(world, name: known.names[low])
-        if difference > Int(known.bound[high * count + low].most) {
-          return false
-        }
-      }
-    }
-  }
-  !known.contradiction
+  rows_hold(known, world, rows: known.names.len())
+    && !known.contradiction
     && known.forms.all(form -> sum_value(names: known.names, form, world) <= 0)
     && known.nonzero.all(form -> sum_value(names: known.names, form, world) != 0)
     && known.flags.items().all(entry -> (world.flags.get(entry.0) or false) == entry.1)
