@@ -2760,6 +2760,15 @@ mut region.close()
   - **A heap holding one** is marked (`HEAP_HOLDS_ARC`): when it ends, its pages go to the running thread's `arc` heap instead of the pools, so its blocks counted atomically outlive it. A heap handed to an awaiter hands the mark on.
   - **Never changed in place.** Its count is never 1, so a change to it copies first, as for a shared block.
   - **Frozen.** Freezing a value that holds an `arc` block copies that block into the frozen region, so the region holds no `arc` block and lets go of none.
+  - **Made for a task** (user, 2026-12-15). A variable bound to an `arc { … }` whose value never reaches a task is refused by `check`: a plain value does the same with plain counts, and `Frozen[T]` (section 10.4) shares one read-only. Its value reaches a task when, in the function that binds it, a `spawn` or a `race` reads it or a name given it, or a call keeps it (section 10.7: it stores, sends, returns or moves it, or gives it to a task), or the function returns, moves or stores it outside its body. Anything else, reading it and giving it to calls that only read it, is refused, with an error naming the variable and the two fixes. An `arc { … }` not bound to a variable (an argument, a field, a result) is not checked.
+
+    ```strata
+    fn main(cap console: Console) {
+      words := arc { [f"word {index}" for index in 0..1000] }  // refused: `words` reaches no task
+      console.print(words.held()[999])
+    }
+    ```
+
   - Measured in `examples/measure/arc_shared` (a list of 1,000,000 texts read by four tasks): sent to each, 4.20 G instructions and 194 MB copied; frozen in place, 2.99 G and 149 MB peak; built in `arc` and sent, 3.03 G, 0 bytes copied and 82 MB peak. The 1.3% over frozen is the lookup of the thread's `arc` heap at each allocation and the atomic count operations.
 - A task's own captures are freed when the task ends; a finished task, when its handle is dropped.
 - `strata run --copies` reports each explicit copy (`.copy()`) and each `send`'s move into the receiver's heap, with its type, size and place.
