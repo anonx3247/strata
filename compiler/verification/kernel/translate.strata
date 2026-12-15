@@ -8577,7 +8577,91 @@ fn truncated_ready(mut t: Translator, remainder: Bool) -> String ! ProofError {
       ),
     ),
   )!
+  if remainder {
+    truncated_remainder_bounds(mut t)!
+  }
   name
+}
+
+/// The library with `Integer.truncated_remainder_nonnegative` and `Integer.truncated_remainder_below`: for `0 <= a` and `1 <= b`, `0 <= a % b` and `a % b + 1 <= b` for a machine integer's `%`, which `simplify` keeps folded. Each is Euclid's bound carried to the choice the definition makes on `0 <= a`, by `Integer.at_most_value_holds`.
+fn truncated_remainder_bounds(mut t: Translator) -> () ! ProofError {
+  a := Name("a")
+  b := Name("b")
+  integer := Name("Integer")
+  boolean := Name("Bool")
+  binders: [](String, NamedTerm) = [
+    ("a", integer),
+    ("b", integer),
+    ("a.bound", at_most(left: Number(0), right: a)),
+    ("b.bound", at_most(left: Number(1), right: b)),
+  ]
+  decided := call(function: "Integer.at_most_value", arguments: [Number(0), a])
+  chosen := (subject: NamedTerm) -> bool_choice(
+    subject,
+    result: integer,
+    yes:    call(function: "Integer.remainder", arguments: [a, b]),
+    no:     call(
+      function:  "Integer.multiply",
+      arguments: [
+        Number(-1),
+        call(
+          function:  "Integer.remainder",
+          arguments: [call(function: "Integer.multiply", arguments: [Number(-1), a]), b],
+        ),
+      ],
+    ),
+  )
+  holds_ := call(
+    function:  "equal_symmetric",
+    arguments: [
+      boolean,
+      decided,
+      Name("true"),
+      call(function: "Integer.at_most_value_holds", arguments: [Number(0), a, Name("a.bound")]),
+    ],
+  )
+  for (name, euclid, bound) in [
+    (
+      "Integer.truncated_remainder_nonnegative",
+      "Integer.remainder_nonnegative",
+      (value: NamedTerm) -> at_most(left: Number(0), right: value),
+    ),
+    (
+      "Integer.truncated_remainder_below",
+      "Integer.remainder_below",
+      (value: NamedTerm) -> at_most(left: plus(left: value, right: Number(1)), right: b),
+    ),
+  ] {
+    t.library = with_definition(
+      library: t.library,
+      name,
+      statement: for_all(
+        binders,
+        body: bound(value: call(function: "Integer.truncated_remainder", arguments: [a, b])),
+      ),
+      value:     function_of(
+        binders,
+        body: call(
+          function:  "Equal.recursor",
+          arguments: [
+            boolean,
+            Name("true"),
+            function_of(
+              binders: [
+                ("c", boolean),
+                ("_", equals(carrier: boolean, left: Name("true"), right: Name("c"))),
+              ],
+              body:    bound(value: chosen(subject: Name("c"))),
+            ),
+            call(function: euclid, arguments: [a, b, Name("a.bound"), Name("b.bound")]),
+            decided,
+            holds_,
+          ],
+        ),
+      ),
+    )!
+  }
+  ()
 }
 
 /// The kernel's function for a primitive of core's `Int` that has one, by the name core declares it with.
