@@ -577,6 +577,47 @@ fn held(items: Set[Int], item: Int) -> Bool {
 /// False: 3 is not among them.
 law two_hold_a_third()
   holds held(items: Set { 1, 2 }, item: 3)
+
+/// Whether `n` is even, through `odd_through_even`.
+fn even_through_odd(n: Int) -> Bool
+  decreases 2 * n + 1 {
+  if n <= 0 {
+    return true
+  }
+  odd_through_even(n: n - 1)
+}
+
+/// Whether `n` is odd, through `even_through_odd`.
+fn odd_through_even(n: Int) -> Bool
+  decreases 2 * n {
+  if n <= 0 {
+    return false
+  }
+  even_through_odd(n: n - 1)
+}
+
+/// False: 4 is even.
+law four_is_odd()
+  holds odd_through_even(n: 4)
+  by compute
+
+/// 0, but its `decreases` is wrong: it does not drop at the call.
+fn counted_down_wrongly(count: Int) -> Int
+  decreases 1 {
+  if count <= 0 {
+    return 0
+  }
+  counted_down_wrongly(count: count - 1)
+}
+
+/// False: the value is 0; with one round the kernel only reaches the value past its rounds.
+law counted_down_wrongly_is_one()
+  holds counted_down_wrongly(count: 5) == 1
+  by compute
+
+/// True, but the wrong measure gives the kernel too few rounds to decide it.
+law counted_down_wrongly_is_zero()
+  holds counted_down_wrongly(count: 5) == 0
   by compute
 
 fn popped_once(_items: []Int) -> Int {

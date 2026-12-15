@@ -1,0 +1,58 @@
+//! Functions that call each other, read by the kernel with rounds as many as their measure.
+
+/// Whether `n` is even, through `odd`.
+fn even(n: Int) -> Bool
+  decreases 2 * n + 1 {
+  if n <= 0 {
+    return true
+  }
+  odd(n: n - 1)
+}
+
+/// Whether `n` is odd, through `even`.
+fn odd(n: Int) -> Bool
+  decreases 2 * n {
+  if n <= 0 {
+    return false
+  }
+  even(n: n - 1)
+}
+
+law four_is_even()
+  holds even(n: 4)
+  by compute
+
+law five_is_odd()
+  holds odd(n: 5)
+  by compute
+
+/// The places from `from` up to `to`, each read through `places_run`.
+fn places(from, to: usize) -> []Int
+  decreases 2 * (to - from) + 1 {
+  mut written: []Int = []
+  mut index := from
+  while index < to
+    invariant from <= index
+    decreases to - index {
+    written += places_run(from: index, to: index + 1)
+    index += 1
+  }
+  written
+}
+
+/// The place `from` alone, then those after it up to `to` through `places`.
+fn places_run(from, to: usize) -> []Int
+  decreases 2 * (to - from) {
+  if from >= to {
+    return []
+  }
+  [from.to_int()] + places(from: from + 1, to)
+}
+
+law places_reflexive(from, to: usize)
+  holds places(from, to) == places(from, to)
+  by simplify
+
+law places_count_natural(from, to: usize)
+  holds places(from, to).len() >= 0
+  by simplify
