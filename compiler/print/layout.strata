@@ -64,63 +64,120 @@ fn aligned(_text: String) -> String {
 }
 
 /// The lines with their columns aligned, as `aligned` says.
-fn aligned_lines(lines: []String) -> []String {
+fn aligned_lines(lines: []String) -> []String
+  decreases (lines.len(), 1) {
   mut written: []String = []
   mut index: usize = 0
-  while index < lines.len() {
-    if !lines[index].contains(COLUMN_MARK) {
+  while index < lines.len()
+    invariant index <= lines.len()
+    decreases lines.len() - index {
+    if lines[index].contains(COLUMN_MARK) {
+      end := run_end(lines, start: index)
+      written += aligned_run(run: lines.slice(from: index, to: end))
+      index = end
+    } else {
       mut written.push(lines[index])
       index += 1
-      continue
     }
-    depth := indentation_of(lines[index])
-    mut members := [index]
-    mut end := index + 1
-    mut inner: []String = []
-    mut pieces: [][]String = [[]]
-    while end < lines.len() {
-      line := lines[end]
-      if indentation_of(line) > depth || closes_item(line, depth) {
-        mut inner.push(line)
-      } else if line.contains(COLUMN_MARK) && indentation_of(line) == depth {
-        mut members.push(end)
-        mut pieces.push(inner)
-        inner = []
-      } else {
-        break
-      }
-      end += 1
+  }
+  written
+}
+
+/// Where the run that starts at `start` ends: the first line after it of less indentation, or of
+/// its indentation and neither marked nor closing an item.
+fn run_end(lines: []String, start: usize) -> usize
+  requires start < lines.len()
+  ensures start < it <= lines.len() {
+  depth := indentation_of(lines[start])
+  mut end := start + 1
+  while end < lines.len() && in_run(line: lines[end], depth)
+    invariant start < end <= lines.len()
+    decreases lines.len() - end {
+    end += 1
+  }
+  end
+}
+
+/// Whether a line stays in a run of lines of indentation `depth`.
+fn in_run(line: String, depth: usize) -> Bool {
+  indentation_of(line) > depth
+    || closes_item(line, depth)
+    || line.contains(COLUMN_MARK) && indentation_of(line) == depth
+}
+
+/// Whether a line starts an item of a run of lines of indentation `depth`.
+fn is_member(line: String, depth: usize) -> Bool {
+  line.contains(COLUMN_MARK) && indentation_of(line) == depth && !closes_item(line, depth)
+}
+
+/// A run's lines aligned: each member padded to the run's column widths, the lines between
+/// members aligned among themselves.
+fn aligned_run(run: ([]String) where it.len() >= 1) -> []String
+  decreases (run.len(), 0) {
+  depth := indentation_of(run[0])
+  widths := column_widths(run, depth)
+  mut written: []String = []
+  mut index: usize = 0
+  while index < run.len()
+    invariant index <= run.len()
+    decreases run.len() - index {
+    if index == 0 || is_member(line: run[index], depth) {
+      mut written.push(padded(line: run[index], widths))
+      next := next_member(run, depth, after: index)
+      written += aligned_lines(lines: run.slice(from: index + 1, to: next))
+      index = next
+    } else {
+      index += 1
     }
-    mut pieces.push(inner)
-    mut widths: []Int = []
-    for row in members {
-      cells := lines[row].split(COLUMN_MARK)
-      for column in 0..cells.len() - 1 {
-        if column == widths.len() {
-          mut widths.push(0)
-        }
-        if text_width(cells[column]) > widths[column] {
-          widths[column] = text_width(cells[column])
-          ()
-        }
-      }
-    }
-    mut place: usize = 0
-    for row in members {
-      cells := lines[row].split(COLUMN_MARK)
-      mut line := ""
+  }
+  written
+}
+
+/// The index of the first member after `after`, else the run's length.
+fn next_member(run: []String, depth, after: usize) -> usize
+  requires after < run.len()
+  ensures after < it <= run.len() {
+  mut index := after + 1
+  while index < run.len() && !is_member(line: run[index], depth)
+    invariant after < index <= run.len()
+    decreases run.len() - index {
+    index += 1
+  }
+  index
+}
+
+/// The widest text before each column mark, over the members of a run.
+fn column_widths(run: []String, depth: usize) -> []Int {
+  mut widths: []Int = []
+  for index in 0..run.len() {
+    if index == 0 || is_member(line: run[index], depth) {
+      cells := run[index].split(COLUMN_MARK)
       for column in 0..cells.len() {
-        line = if column + 1 < cells.len() {
-          line + cells[column] + spaces_of(widths[column] - text_width(cells[column]))
-        } else {
-          line + cells[column]
+        if column + 1 < cells.len() {
+          if column >= widths.len() {
+            mut widths.push(0)
+          }
+          if column < widths.len() && text_width(cells[column]) > widths[column] {
+            widths[column] = text_width(cells[column])
+            ()
+          }
         }
       }
-      mut written.push(line)
-      written += aligned_lines(lines: pieces[place + 1])
-      place += 1
     }
-    index = end
+  }
+  widths
+}
+
+/// A member's line with the text before each mark padded to its column's width.
+fn padded(line: String, widths: []Int) -> String {
+  cells := line.split(COLUMN_MARK)
+  mut written := ""
+  for column in 0..cells.len() {
+    written = if column + 1 < cells.len() && column < widths.len() {
+      written + cells[column] + spaces_of(widths[column] - text_width(cells[column]))
+    } else {
+      written + cells[column]
+    }
   }
   written
 }
@@ -243,9 +300,11 @@ pub fn spaces_of(_count: Int) -> String {
 }
 
 /// The columns a text takes: its code points.
-pub fn text_width(_text: String) -> Int {
+pub fn text_width(_text: String) -> Int where 0 <= it
+  ensures it <= _text.byte_len().to_int() {
   mut count := 0
-  for index in 0.._text.byte_len() {
+  for index in 0.._text.byte_len()
+    invariant 0 <= count <= index.to_int() {
     byte := Int(_text.byte_at(index))
     if byte < 128 || byte >= 192 {
       count += 1
