@@ -1,0 +1,15 @@
+//! A value held from outside when it is frozen is copied into the region: `advise --frozen` names the block held from outside, its way from the value and its holders.
+
+use std.io.Console
+
+type Entry = { name: String, words: []String }
+
+fn main(cap console: Console) {
+  words := [f"word {index}" for index in 0..10]
+  entries := [Entry { name: "first", words }, Entry { name: "second", words: ["other"] }]
+  kept := [words, words]
+  mut region := frozen()
+  shared := region.freeze(entries)
+  console.print(f"entries: {shared.held().len()}, kept: {kept.len()}")
+  mut region.close()
+}

@@ -1927,8 +1927,21 @@ pub let WALK_TAKES_OWNED: s64 = 26
 /// For a copy: 1 for `x.copy()` (core.memory's `copied`), which copies frozen blocks too, so that the copy outlives their region (SPEC.md 10.4).
 pub let WALK_THAWS: s64 = 27
 
+/// For a freezing survey: 1 when it names what it reaches, for `strata_freeze_blamed`'s report (`run --copies`): each block's copy routine in `WALK_ROUTINES`, by its place in `WALK_REACHED`.
+pub let WALK_NAMING: s64 = 28
+
+/// For a freezing survey: the first block it failed at (0 when none); once a naming survey is undone, the block it blames (`blame_found`).
+pub let WALK_BLAMED: s64 = 29
+
+/// The lists of a naming survey: the copy routine of each block it went into (`WALK_ROUTINES`), by its place in `WALK_REACHED`; the blocks outside the value holding the blamed one (`WALK_HOLDERS`); and the way from the blamed block up to the value, pairs of a block's place in `WALK_REACHED` and the index of its word that holds the block below (`WALK_PATH`).
+pub let WALK_ROUTINES: s64 = 30
+
+pub let WALK_HOLDERS: s64 = 33
+
+pub let WALK_PATH: s64 = 36
+
 /// The words of a walk record's header.
-let WALK_WORDS_USED: s64 = 28
+let WALK_WORDS_USED: s64 = 39
 
 /// How a walk goes: a copy into `WALK_PAGES`; a survey of a value that may go with its heap; a freezing survey (a value frozen in place); a compacting copy; a value sealed for `arc` in place.
 pub let WALK_COPY: s64 = 0
@@ -2089,6 +2102,8 @@ pub fn strata_walk_begin(mode: s64) -> s64 {
     put(address: record, offset: WALK_MOVED_WORDS, value: 0)
     put(address: record, offset: WALK_TAKES_OWNED, value: 0)
     put(address: record, offset: WALK_THAWS, value: 0)
+    put(address: record, offset: WALK_NAMING, value: 0)
+    put(address: record, offset: WALK_BLAMED, value: 0)
   }
   put(address: record, offset: WALK_OUTER, value: get(address: heap, offset: HEAP_WALK))
   put(address: record, offset: WALK_MODE, value: mode)
@@ -2121,6 +2136,9 @@ pub fn strata_walk_end(record: s64) -> s64 {
     put(address: record, offset: list + 2, value: 0)
     list += 3
   }
+  put(address: record, offset: WALK_ROUTINES + 2, value: 0)
+  put(address: record, offset: WALK_HOLDERS + 2, value: 0)
+  put(address: record, offset: WALK_PATH + 2, value: 0)
   if get(address: heap, offset: HEAP_SPARE_WALK) == 0 {
     put(address: heap, offset: HEAP_SPARE_WALK, value: record)
   } else {
@@ -2357,8 +2375,8 @@ fn block_copied(pages, block: s64) -> s64 {
   copy
 }
 
-/// The step of every walk at a word `value` the value holds (the copy routines' `strata_copy_start`): the block to go into (a copy, or the block itself for a survey), or 0 when the routine goes no further and takes `strata_copy_found`.
-pub fn strata_copy_start(value: s64) -> s64 {
+/// The step of every walk at a word `value` the value holds (the copy routines' `strata_copy_start`, `routine` the copy routine that calls it, 0 for none of its own): the block to go into (a copy, or the block itself for a survey), or 0 when the routine goes no further and takes `strata_copy_found`.
+pub fn strata_copy_start(value, routine: s64) -> s64 {
   record := walk_now()
   put(address: record, offset: WALK_ANSWER, value)
   if !is_block(value) {
@@ -2377,7 +2395,7 @@ pub fn strata_copy_start(value: s64) -> s64 {
   if mode == WALK_ARC_SEAL {
     return arc_seal_step(record, value)
   }
-  freeze_step(record, value)
+  freeze_step(record, value, routine)
 }
 
 /// The word the last step left: what a routine that went no further gives.
@@ -2387,7 +2405,7 @@ pub fn strata_copy_found() -> s64 {
 
 /// The copy routine of a block holding no counted word: its copy, or what the step found.
 pub fn strata_copy_leaf(value: s64) -> s64 {
-  copy := strata_copy_start(value)
+  copy := strata_copy_start(value, routine: 0)
   if copy != 0 {
     return copy
   }
@@ -2780,8 +2798,12 @@ pub fn strata_compact_undone(record: s64) -> s64 {
   0
 }
 
-/// The end of a survey: its marks taken off the blocks it went into, and each `Owned` block's word 1 put back.
+/// The end of a survey: its marks taken off the blocks it went into, and each `Owned` block's word 1 put back; a naming freezing survey's blame found (`blame_found`).
 pub fn strata_survey_undone(record: s64) -> s64 {
+  if get(address: record, offset: WALK_NAMING) != 0
+    && get(address: record, offset: WALK_MODE) == WALK_FREEZE {
+    blame_found(record)
+  }
   if get(address: record, offset: WALK_MODE) == WALK_SURVEY {
     reached := get(address: record, offset: WALK_REACHED)
     used := get(address: record, offset: WALK_REACHED + 2)
@@ -2809,7 +2831,7 @@ pub fn strata_survey_undone(record: s64) -> s64 {
 }
 
 /// A step of a freezing survey (`WALK_FREEZE`): a block counted at the depth 0 is gone into once, and each reach of it tallied as a holder within the value (`WALK_REACHED` holds triples: the block, its count, its holders within); a static or frozen block is left as it is; any other block fails it.
-fn freeze_step(record, value: s64) -> s64 {
+fn freeze_step(record, value, routine: s64) -> s64 {
   header := header_word(value)
   count := header >> 32
   if count == COUNT_IMMORTAL
@@ -2817,6 +2839,9 @@ fn freeze_step(record, value: s64) -> s64 {
     return 0
   }
   if count <= 0 || depth_of(header) != 0 {
+    if get(address: record, offset: WALK_BLAMED) == 0 {
+      put(address: record, offset: WALK_BLAMED, value)
+    }
     put(address: record, offset: WALK_FAILED, value: 1)
     return 0
   }
@@ -2835,6 +2860,9 @@ fn freeze_step(record, value: s64) -> s64 {
   memo_put(record, place, from: value, to: get(address: record, offset: WALK_BLOCKS))
   list_added(record, list: WALK_REACHED, first: value, second: count, two: true)
   list_pushed(record, list: WALK_REACHED, item: 1)
+  if get(address: record, offset: WALK_NAMING) != 0 {
+    list_pushed(record, list: WALK_ROUTINES, item: routine)
+  }
   put(
     address: record,
     offset:  WALK_BLOCKS,
@@ -2842,4 +2870,160 @@ fn freeze_step(record, value: s64) -> s64 {
   )
   put(address: record, offset: WALK_LAST, value)
   value
+}
+
+/// For a naming freezing survey that failed (SPEC.md 10.4): the block it blames in `WALK_BLAMED` (`freeze_blamed`), the way from it up to the value in `WALK_PATH`, and its holders outside the value in `WALK_HOLDERS`.
+fn blame_found(record: s64) {
+  blamed := freeze_blamed(record)
+  put(address: record, offset: WALK_BLAMED, value: blamed)
+  if blamed == 0 {
+    return
+  }
+  mut below := blamed
+  mut steps: s64 = 0
+  while steps < 32
+    invariant steps >= 0 {
+    parent := holder_within(record, target: below)
+    if parent < 0 {
+      break
+    }
+    list_added(
+      record,
+      list:   WALK_PATH,
+      first:  parent,
+      second: get(address: record, offset: WALK_ANSWER),
+      two:    true,
+    )
+    if parent == 0 {
+      break
+    }
+    below = word_at(
+      address: get(address: record, offset: WALK_REACHED),
+      index:   parent.wrapping_mul(3),
+    )
+    steps += 1
+  }
+  holders_outside(record, target: blamed)
+}
+
+/// The block a failed freezing survey blames for the copy: the first it failed at, else the first counted more often than it is held within the value; 0 when none.
+fn freeze_blamed(record: s64) -> s64 {
+  failed_at := get(address: record, offset: WALK_BLAMED)
+  if failed_at != 0 {
+    return failed_at
+  }
+  reached := get(address: record, offset: WALK_REACHED)
+  blocks := get(address: record, offset: WALK_BLOCKS)
+  mut at: s64 = 0
+  while at < blocks
+    invariant at >= 0 {
+    triple := at.wrapping_mul(3)
+    if word_at(address: reached, index: triple + 1)
+      != word_at(address: reached, index: triple + 2) {
+      return word_at(address: reached, index: triple)
+    }
+    at += 1
+  }
+  0
+}
+
+/// The first block a freezing survey went into that holds `target` among its words, by its place in `WALK_REACHED`, the word's index left in `WALK_ANSWER`; -1 when none.
+fn holder_within(record, target: s64) -> s64 {
+  reached := get(address: record, offset: WALK_REACHED)
+  blocks := get(address: record, offset: WALK_BLOCKS)
+  mut at: s64 = 0
+  while at < blocks
+    invariant at >= 0 {
+    block := word_at(address: reached, index: at.wrapping_mul(3))
+    index := word_index_of(block, target)
+    if index >= 0 {
+      put(address: record, offset: WALK_ANSWER, value: index)
+      return at
+    }
+    at += 1
+  }
+  -1
+}
+
+/// The index of the first word of `block` past its header that is `target`; -1 when none.
+fn word_index_of(block, target: s64) -> s64 {
+  size := size_of(block)
+  mut index: s64 = 0
+  while index < size
+    invariant index >= 0 {
+    if word_at(address: block, index) == target {
+      return index
+    }
+    index += 1
+  }
+  -1
+}
+
+/// The live blocks of the running task's heaps (its own, and the pools, arenas and frozen regions opened in it) that hold `target` among their words and that the survey `record` did not go into, listed in `WALK_HOLDERS`.
+fn holders_outside(record, target: s64) {
+  own := task_heap()
+  mut heap := own
+  while heap != 0 {
+    mut list := HEAP_AVAILABLE
+    while list < HEAP_AVAILABLE + CLASS_COUNT
+      invariant list >= HEAP_AVAILABLE {
+      pages_searched(record, first: get(address: heap, offset: list), target)
+      list += 1
+    }
+    pages_searched(record, first: get(address: heap, offset: HEAP_FULL), target)
+    pages_searched(record, first: get(address: heap, offset: HEAP_RUNS), target)
+    heap = if heap == own {
+      get(address: own, offset: HEAP_POOLS)
+    } else {
+      get(address: heap, offset: HEAP_POOL_NEXT)
+    }
+  }
+}
+
+/// `page_searched` for each page of the list from `first`, linked by `PAGE_NEXT`.
+fn pages_searched(record, first, target: s64) {
+  mut page := first
+  while page != 0 {
+    page_searched(record, page, target)
+    page = get(address: page, offset: PAGE_NEXT)
+  }
+}
+
+/// Lists in `WALK_HOLDERS` each live block of `page` that holds `target` and that the survey did not go into: a small page's slots are a stride apart, a packed page's follow one another, a run holds one block.
+fn page_searched(record, page, target: s64) {
+  class := get(address: page, offset: PAGE_CLASS)
+  first_slot := page.wrapping_add(PAGE_DESCRIPTOR_WORDS.wrapping_mul(8))
+  end := if class < 0 && class != PACKED_CLASS {
+    first_slot.wrapping_add(8)
+  } else {
+    get(address: page, offset: PAGE_BUMP)
+  }
+  mut slot := first_slot
+  while slot < end {
+    total := slot_total(slot)
+    block := slot.wrapping_add(slot_header_words(slot).wrapping_mul(8))
+    if count_of(block) != 0
+      && block != target
+      && word_index_of(block, target) >= 0
+      && !was_reached(record, block) {
+      list_pushed(record, list: WALK_HOLDERS, item: block)
+    }
+    slot = if class == PACKED_CLASS || class < 0 {
+      slot.wrapping_add(total.wrapping_mul(8))
+    } else {
+      slot.wrapping_add(get(address: page, offset: PAGE_STRIDE).wrapping_mul(8))
+    }
+  }
+}
+
+/// Whether the survey `record` went into `block`: its memo holds it.
+fn was_reached(record, block: s64) -> Bool {
+  if get(address: record, offset: WALK_MEMO_ROOM) == 0 {
+    return false
+  }
+  word_at(
+    address: get(address: record, offset: WALK_MEMO),
+    index:   memo_slot(record, from: block).wrapping_mul(2),
+  )
+    == block
 }

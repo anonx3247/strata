@@ -632,7 +632,7 @@ static word reads_frozen(word c) {
 }
 
 static word copy_list(word value) {
-  word copy = strata_copy_start(value);
+  word copy = strata_copy_start(value, (word)copy_list);
   if (!copy) return strata_copy_found();
   for (int at = 0; at < 3; at++) ((word *)copy)[at] = strata_copy_leaf(((word *)copy)[at]);
   return copy;

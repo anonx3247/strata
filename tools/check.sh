@@ -127,7 +127,7 @@ constructors() {
   diff -u "$root/examples/fix/constructors/expected.txt" "$out/fixed.txt"
 }
 
-# `strata advise` on the arena_copies example, as text and as JSON: expected.txt.
+# `strata advise` on the arena_copies example, as text and as JSON: expected.txt; `advise --frozen` on frozen_held_outside: its expected.txt.
 advised() {
   local folder="$root/examples/advise/arena_copies" out="$root/target/advise"
   rm -rf "$out" && mkdir -p "$out" || return 1
@@ -135,7 +135,10 @@ advised() {
     (cd "$root" && run 3000 300 "$next" advise examples/advise/arena_copies --core "$core" --std "$std" 2>&1)
     (cd "$root" && run 3000 300 "$next" advise examples/advise/arena_copies --core "$core" --std "$std" --json 2>&1)
   } > "$out/advised.txt"
-  diff -u "$folder/expected.txt" "$out/advised.txt"
+  diff -u "$folder/expected.txt" "$out/advised.txt" || return 1
+  local frozen="$root/examples/advise/frozen_held_outside"
+  (cd "$root" && run 3000 300 "$next" advise examples/advise/frozen_held_outside --frozen --core "$core" --std "$std" 2>&1) > "$out/frozen.txt"
+  diff -u "$frozen/expected.txt" "$out/frozen.txt"
 }
 
 # `strata verify` on a copy of the fuzz example: its lines, the traces of the
