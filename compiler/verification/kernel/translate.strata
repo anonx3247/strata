@@ -322,8 +322,10 @@ type Frame = {
   subject:         usize?,
   /// In a function that calls itself at its integer minus 1: the name its calls of itself are read as (none where they are refused) and that integer minus 1.
   integer_again: (String, NamedTerm)?,
-  it_name:       String,
-  self_name:     String,
+  /// In a function read with fuel: the name its calls of itself are read as, the value of one less round.
+  fuel_again: String?,
+  it_name:    String,
+  self_name:  String,
   /// `Self` as a type applied to others, in a method of an impl for a collection held with no definition.
   self_applied: NamedTerm?,
   /// Whether the expression read now is in the function's last place, where a `return` gives the function's value.
@@ -367,6 +369,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     own: "",
     subject: None,
     integer_again: None,
+    fuel_again: None,
     it_name: "it",
     self_name: "Self",
     self_applied: None,
@@ -3764,6 +3767,10 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         subject := f.subject or arguments.len()
         if key_text(definition, table: t.index.table) == f.own && f.subject is Some {
           operands := values(mut t, mut f, arguments)!
+          match f.fuel_again {
+            Some(again) => return Applied { function: Name(again), arguments: operands },
+            None => {},
+          }
           match f.integer_again {
             Some(again) => {
               if again.0 == "" {
@@ -7288,6 +7295,47 @@ fn integer_recursive_value(
   }
 }
 
+/// The rounds a function read with fuel may take (`fuel_recursive_value`).
+let FUEL_ROUNDS: Int = 64
+
+/// The value of a function that calls itself in a way no recursor follows: the recursor of the natural number `FUEL_ROUNDS`, where each round reads the body with its calls of itself as the next round. When the rounds run out, the value is `past`, a constant with no value: an equation proven of the function holds of any function `past` stands for, the function itself among them, so `compute` stops there and decides nothing.
+fn fuel_recursive_value(
+  mut t: Translator,
+  mut f: Frame,
+  own, past: String,
+  past_arguments: []NamedTerm,
+  parameters: [](String, NamedTerm),
+  result: NamedTerm,
+  body: Expression,
+) -> NamedTerm ! ProofError {
+  again := "recursion.again"
+  f.own = own
+  f.subject = Some(0)
+  f.fuel_again = Some(again)
+  read := value(mut t, mut f, e: body)
+  f.fuel_again = None
+  step := read!
+  every := for_all(binders: parameters, body: result)
+  Applied {
+    function: call(
+      function:  "Natural.recursor",
+      arguments: [
+        function_of(binders: [("_", Name("Natural"))], body: every),
+        function_of(
+          binders: parameters,
+          body:    Applied { function: Name(past), arguments: past_arguments },
+        ),
+        function_of(
+          binders: [("recursion.count", Name("Natural")), (again, every)],
+          body:    function_of(binders: parameters, body: step),
+        ),
+        call(function: "Integer.to_natural", arguments: [Number(FUEL_ROUNDS)]),
+      ],
+    ),
+    arguments: [Name(parameter.0) for parameter in parameters],
+  }
+}
+
 /// The function's value for each element of a field held as a list of its own type's group: `element`, read with `item` bound to each element, must be the function's call on `item`; it is the field's hypothesis at the call's other arguments.
 fn each_value(
   mut t: Translator,
@@ -9716,7 +9764,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       start_frame := frame
       t.integer_recursion = None
       attempt := if recursive {
-        recursive_value(
+        structural := recursive_value(
           mut t,
           f:               mut frame,
           own:             text,
@@ -9725,6 +9773,31 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
           result:          result_type,
           body:            given,
         )
+        match structural {
+          Ok(_) => structural,
+          Err(_) => {
+            frame = start_frame
+            t.integer_recursion = None
+            past := f"{name_}.past_fuel"
+            _ := inhabitant(t, type_: result_type)!
+            t.library = with_admitted(
+              library:   t.library,
+              oracle:    f"a value of {name_} past the kernel's rounds",
+              name:      past,
+              statement: for_all(binders: binders + plain, body: result_type),
+            )!
+            fuel_recursive_value(
+              mut t,
+              f:   mut frame,
+              own: text,
+              past,
+              past_arguments: [Name(binder.0) for binder in binders + plain],
+              parameters:     plain,
+              result:         result_type,
+              body:           given,
+            )
+          },
+        }
       } else {
         value(mut t, f: mut frame, e: given)
       }
