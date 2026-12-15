@@ -1,6 +1,7 @@
 //! Landing pads of a counted routine (SPEC.md 9.2, unwinding): for each call that may unwind, the holders its frame lets go of when the call does.
 
 use backend.mir.{
+  Program,
   Routine,
   Operation,
   ValueIndex,
@@ -46,13 +47,67 @@ pub fn stopping_symbols() -> Set[String] {
   }
 }
 
-/// Whether a call may unwind: a call through an address, a call of a routine, or a call of a foreign function `stopping` names. `foreign` names the program's foreign functions.
-pub fn may_unwind(operation: Operation, foreign, stopping: Set[String]) -> Bool {
+/// Whether a call may unwind: a call through an address, a call of a routine but those `calm` names, or a call of a foreign function `stopping` names. `foreign` names the program's foreign functions.
+pub fn may_unwind(operation: Operation, foreign, stopping, calm: Set[String]) -> Bool {
   match operation {
     CallAddress { .. } => true,
-    CallNamed { function, .. } => !foreign.contains(function) || stopping.contains(function),
+    CallNamed { function, .. } => if foreign.contains(function) {
+      stopping.contains(function)
+    } else {
+      !calm.contains(function)
+    },
     _ => false,
   }
+}
+
+/// The routines of `program` that never stop the running task: the largest set of them none of whose calls may unwind (`may_unwind`) when the set is `calm`. A routine not in the program (a library's) or reached through an address may stop.
+pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[String] {
+  mut all: Set[String] = Set {}
+  for routine in program.functions {
+    mut all.insert(routine.name)
+  }
+  mut callers: Dict[String, []String] = Dict {}
+  mut waiting: []String = []
+  mut stops: Set[String] = Set {}
+  for routine in program.functions {
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        if may_unwind(operation: instruction.operation, foreign, stopping, calm: all) {
+          if !stops.contains(routine.name) {
+            mut stops.insert(routine.name)
+            mut waiting.push(routine.name)
+          }
+        }
+        match instruction.operation {
+          CallNamed { function, .. } => if all.contains(function) {
+            mut found := callers.get(function) or []
+            mut found.push(routine.name)
+            mut callers.insert(key: function, value: found)
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  for _ in 0..all.len() {
+    callee := match mut waiting.pop() {
+      Some(name) => name,
+      None => break,
+    }
+    for caller in callers.get(callee) or [] {
+      if !stops.contains(caller) {
+        mut stops.insert(caller)
+        mut waiting.push(caller)
+      }
+    }
+  }
+  mut calm: Set[String] = Set {}
+  for name in all.to_list() {
+    if !stops.contains(name) {
+      mut calm.insert(name)
+    }
+  }
+  calm
 }
 
 /// The holders a cleanup drops of one value or slot `held` of kind `kind`: itself, or each counted word of an aggregate of a kind `parts` names.
@@ -70,12 +125,12 @@ fn drops_of(parts: Dict[String, []CountedWord], kind: Kind, held: usize) -> []Cl
   }
 }
 
-/// The cleanup of each call of a counted routine that may unwind and holds something to let go of, by the value the call defines: the holders its block owes after the call but of what the call gives (`credits_step`), and the counted slots that may hold before it. `owning`, `keeping` and `parts` are as `block_balances` and `aggregate_parts` have them.
+/// The cleanup of each call of a counted routine that may unwind (`may_unwind`, with the routines `calm` names never stopping) and holds something to let go of, by the value the call defines: the holders its block owes after the call but of what the call gives (`credits_step`), and the counted slots that may hold before it. `owning`, `keeping` and `parts` are as `block_balances` and `aggregate_parts` have them.
 pub fn routine_cleanups(
   owning: Set[String],
   keeping: Dict[String, Set[ValueIndex]],
   parts: Dict[String, []CountedWord],
-  foreign, stopping: Set[String],
+  foreign, stopping, calm: Set[String],
   routine: Routine,
 ) -> Dict[ValueIndex, Cleanup] {
   mut cleanups: Dict[ValueIndex, Cleanup] = Dict {}
@@ -97,7 +152,7 @@ pub fn routine_cleanups(
       }
       for instruction in block.instructions {
         credits_step(owning, keeping, routine, mut credits, instruction)
-        if may_unwind(operation: instruction.operation, foreign, stopping) {
+        if may_unwind(operation: instruction.operation, foreign, stopping, calm) {
           mut drops: []CleanupDrop = []
           for (value, owed) in credits.items() {
             if value != instruction.defines {
