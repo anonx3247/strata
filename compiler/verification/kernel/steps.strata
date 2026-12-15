@@ -846,7 +846,15 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         }
       },
       Nonlinear => {
-        question := nonlinear_question(library, goal) or {
+        facts := contract_instances(library, goal)
+        widened := Goal {
+          context: goal.context
+            + [lift(term: facts[place].0, amount: place, cutoff: 0) for place in 0..facts.len()],
+          names: goal.names + [f"contract.{place}" for place in 0..facts.len()],
+          statement: lift(term: goal.statement, amount: facts.len(), cutoff: 0),
+          read: None,
+        }
+        question := nonlinear_question(library, goal: widened) or {
           return failed(library, step: "nonlinear", goal, reason: "the goal is not about integers")
         }
         match library.table.get(answer_name(query: question.query)) {
@@ -854,7 +862,8 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
             size := goal.context.len()
             apply(
               function:  answer,
-              arguments: [Variable(size - 1 - position) for position in 0..size],
+              arguments: [Variable(size - 1 - position) for position in 0..size]
+                + [fact.1 for fact in facts],
             )
           },
           None => ProofError {
@@ -2306,6 +2315,119 @@ fn at_last_variables(library: Library, goal: Goal, fact: (Term, Term)) -> (Term,
     return fact
   }
   (statement, proof)
+}
+
+/// The contract lemmas (`F.ensures`, in `Library.loop_lemmas`) at each call of their function in `goal` with no bound variable, each premise proven by arithmetic: their statements, conjunct by conjunct, with their proofs, all in the goal's context. A conjunct is ground: no quantifier reaches the oracle.
+fn contract_instances(library: Library, goal: Goal) -> [](Term, Term) {
+  mut found: [](Term, Term) = []
+  size := goal.context.len()
+  mut terms := [goal.statement]
+  for position in 0..size {
+    mut terms.push(lift(term: goal.context[position], amount: size - position, cutoff: 0))
+  }
+  for (function, lemmas) in library.loop_lemmas.items() {
+    head := match library.table.get(function) {
+      Some(constant) => constant,
+      None => continue,
+    }
+    for named in lemmas {
+      if !named.ends_with(".ensures") {
+        continue
+      }
+      contract_lemma := library.table.get(named) or continue
+      stated := infer(environment: library.environment, context: [], term: contract_lemma, fuel: DEFAULT_FUEL) except {
+        continue
+      }
+      mut calls: [][]Term = []
+      for term in terms {
+        calls_of_head(term, head, depth: 0, found: mut calls)
+      }
+      for arguments in calls {
+        match instance_at(library, goal, contract_lemma, stated, arguments) {
+          Some((statement, proof)) => {
+            for part in conjuncts(library, goal, statement, proof, depth: 8) {
+              if !found.any(known -> known.0 == part.0) {
+                mut found.push(part)
+              }
+            }
+          },
+          None => (),
+        }
+      }
+    }
+  }
+  found
+}
+
+/// The argument lists of the applications of `head` in `term` outside its binders.
+fn calls_of_head(term, head: Term, depth: usize, mut found: [][]Term) {
+  (function, arguments) := spine(term)
+  if function == head && depth == 0 && arguments.len() > 0 && !found.contains(arguments) {
+    mut found.push(arguments)
+  }
+  match term {
+    Pi { domain, body } => {
+      calls_of_head(term: domain, head, depth, mut found)
+      calls_of_head(term: body, head, depth: depth + 1, mut found)
+    },
+    Lambda { domain, body } => {
+      calls_of_head(term: domain, head, depth, mut found)
+      calls_of_head(term: body, head, depth: depth + 1, mut found)
+    },
+    Apply { function: inner, argument } => {
+      calls_of_head(term: inner, head, depth, mut found)
+      calls_of_head(term: argument, head, depth, mut found)
+    },
+    _ => (),
+  }
+}
+
+/// `lemma`, of type `stated`, at `arguments` for its first binders, each premise after them proven by arithmetic in `goal`'s context: its conclusion, beta-reduced, and the proof.
+fn instance_at(
+  library: Library,
+  goal: Goal,
+  contract_lemma, stated: Term,
+  arguments: []Term,
+) -> (Term, Term)? {
+  mut statement := stated
+  mut proof := contract_lemma
+  for argument in arguments {
+    match statement {
+      Pi { body, .. } => {
+        statement = instantiate(body, value: argument, depth: 0)
+        proof = Apply { function: proof, argument }
+      },
+      _ => return None,
+    }
+  }
+  mut going := true
+  while going {
+    match statement {
+      Pi { domain, body } => {
+        premise := linear(library, goal: Goal { ...goal, statement: domain }) except { return None }
+        statement = instantiate(body, value: premise, depth: 0)
+        proof = Apply { function: proof, argument: premise }
+      },
+      _ => {
+        going = false
+      },
+    }
+  }
+  Some((beta_reduced(term: statement), proof))
+}
+
+/// `term` with each application of a lambda reduced, in its arguments too.
+fn beta_reduced(term: Term) -> Term {
+  match term {
+    Apply { function: Lambda { body, .. }, argument } => beta_reduced(
+      term: instantiate(body, value: argument, depth: 0),
+    ),
+    Apply { function, argument } => Apply {
+      function: beta_reduced(term: function),
+      argument: beta_reduced(term: argument),
+    },
+    _ => term,
+  }
 }
 
 /// The lemmas of the range loops of each function the goal reads, as facts named after themselves; none already among the goal's names.
