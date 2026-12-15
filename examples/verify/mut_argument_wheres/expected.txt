@@ -1,0 +1,9 @@
+main.logged node 11, requires can be met: says something (full query)
+main.logged node 14, refinement mut_argument_wheres:main#1: unknown: not encoded (no counterexample: it rests on the call of contains, known by its contract alone) (full query)
+main.set_flag node 8, refinement written in place: proven [static] (static pass)
+main.set_flag node 13, refinement mut_argument_wheres:main#1: proven [z3] by 1 facts (full query)
+main.after_logged node 9, refinement written in place: proven [static] (static pass)
+main.after_logged node 12, ensures: proven [static] (static pass)
+main.logged_keeps_items_clean node 7, law: proven [z3] by 3 facts (full query)
+5 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 1 unknown, 0 failed proofs
+exit 0

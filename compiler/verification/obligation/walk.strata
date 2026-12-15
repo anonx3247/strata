@@ -3980,6 +3980,25 @@ fn guarded(mut walk: Walk, frame: Frame, term: Int) -> Int {
   }
 }
 
+/// The type a statically known callee declares for a `mut` parameter, where it is a named type with no type arguments (`mut solver: Solver`): its `where` reads the value alone, and the callee is obliged to keep it, so it holds of the value after the call.
+fn named_parameter_type(walk: Walk, target: Target, parameter: Id) -> Expression? {
+  definition := match target {
+    Static { definition, .. } => definition,
+    _ => return None,
+  }
+  placed := walk.places.get(key_text(definition, table: walk.logic.index.table))?
+  signature := signature_of(placed.function)?
+  for parameter_ in signature.parameters {
+    if parameter_.id == Some(parameter) && parameter_.mode == Mutable {
+      return match parameter_.type_.form {
+        Global { .. } => parameter_.type_,
+        _ => None,
+      }
+    }
+  }
+  None
+}
+
 /// The local the argument at `place` starts at.
 fn root_of_argument(arguments: []Argument, place: usize) -> Int? {
   match arguments.get(place) {
@@ -4030,6 +4049,13 @@ fn havoc_arguments(
           },
           None => (),
         }
+      }
+      match named_parameter_type(walk, target, parameter: argument.parameter) {
+        Some(declared) => {
+          after := eval(mut walk, mut frame, expression: argument.value, start: None)
+          take_type_facts(mut walk, mut frame, type_: declared, start: None, value: after)
+        },
+        None => (),
       }
       if takes_mutably(walk, target, parameter: argument.parameter, when_unknown: false) {
         oblige_wheres_kept(mut walk, mut frame, place: argument.value, node)
