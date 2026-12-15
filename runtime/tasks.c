@@ -2558,7 +2558,8 @@ word strata_descriptor_wait(word descriptor, word writing, word until) {
 // A value copied into a heap, held by the caller. `given` is three words: the heap's pages, a word for the mode, and the mode:
 // MUTEX_COPY (core.memory's `Mutex`: copied into the heap directly, its ends joining the running task's), ARC_SEAL (sealed
 // for `arc` where it is) or ARENA_LEAVE (core.memory's `arena_left`, SPEC.md 10.3: an arena's value, whose arena heap is the
-// second word, copied into the heap its value goes to; the blocks the arena placed there are counted where they are).
+// second word, copied into the heap its value goes to; the blocks the arena placed there are counted where they are), or
+// THAWING_COPY (core.memory's `copied`: frozen blocks are copied too).
 word strata_heap_copy(word given, word value, word copy) {
   word *place = (word *)given;
   if (!copy) return value;
