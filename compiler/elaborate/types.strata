@@ -93,7 +93,8 @@ pub fn mark(mut solver: Solver) -> usize {
 
 /// Takes back every change made since `to`, and closes that mark.
 pub fn undo(mut solver: Solver, to: usize) {
-  while solver.log.len() > to {
+  while solver.log.len() > to
+    decreases solver.log.len() {
     change := mut solver.log.pop() or break
     match change {
       BindingChange { index, value } => {
@@ -903,7 +904,8 @@ pub fn derives(world: World, declared: Type, contract_key: Id) -> Bool {
 fn padded(core: CoreKeys, items: []Type, length: usize) -> []Type
   ensures it.len() >= items.len() {
   mut whole := items
-  while whole.len() < length {
+  while whole.len() < length
+    decreases length - whole.len() {
     mut whole.push(left_out(core))
   }
   whole
@@ -979,20 +981,8 @@ fn fits_plain(mut solver: Solver, world: World, core: CoreKeys, given, wanted: T
       _ => false,
     },
     TypeTuple { elements } => match wanted {
-      TypeTuple { elements: wanted_elements } => {
-        if elements.len() != wanted_elements.len() {
-          return false
-        }
-        mut index: usize = 0
-        for element in elements {
-          other := wanted_elements.get(index) or element
-          if !fits(mut solver, world, core, actual: element, expected: other) {
-            return false
-          }
-          index += 1
-        }
-        true
-      },
+      TypeTuple { elements: wanted_elements } => elements.len() == wanted_elements.len()
+        && fits_all(mut solver, world, core, actual: elements, expected: wanted_elements),
       _ => false,
     },
     TypeRecord { .. } => match wanted {
@@ -1004,27 +994,10 @@ fn fits_plain(mut solver: Solver, world: World, core: CoreKeys, given, wanted: T
       _ => false,
     },
     TypeFunction { parameters, result } => match wanted {
-      TypeFunction { parameters: wanted_parameters, result: wanted_result } => {
-        if parameters.len() != wanted_parameters.len() {
-          return false
-        }
-        mut index: usize = 0
-        for parameter in parameters {
-          other := wanted_parameters.get(index) or parameter
-          if parameter.mode != other.mode {
-            return false
-          }
-          if parameter.mode == Mutable {
-            if !unify(mut solver, world, core, left: parameter.type_, right: other.type_) {
-              return false
-            }
-          } else if !fits(mut solver, world, core, actual: other.type_, expected: parameter.type_) {
-            return false
-          }
-          index += 1
-        }
-        fits(mut solver, world, core, actual: result, expected: wanted_result)
-      },
+      TypeFunction { parameters: wanted_parameters, result: wanted_result } => parameters.len()
+        == wanted_parameters.len()
+        && parameters_fit(mut solver, world, core, given: parameters, wanted: wanted_parameters)
+        && fits(mut solver, world, core, actual: result, expected: wanted_result),
       _ => false,
     },
     TypeGeneric { index } => match wanted {
@@ -1042,6 +1015,64 @@ fn fits_plain(mut solver: Solver, world: World, core: CoreKeys, given, wanted: T
   }
 }
 
+/// Whether each of `actual` fits the element of `expected` at its place, in
+/// order, stopping at the first that doesn't; past the shorter list, true.
+fn fits_all(mut solver: Solver, world: World, core: CoreKeys, actual, expected: []Type) -> Bool {
+  match actual {
+    [first, ..rest] => match expected {
+      [other, ..others] => fits(mut solver, world, core, actual: first, expected: other)
+        && fits_all(mut solver, world, core, actual: rest, expected: others),
+      _ => true,
+    },
+    _ => true,
+  }
+}
+
+/// Whether a function's `given` parameters take the `wanted` ones, in order,
+/// stopping at the first that doesn't; past the shorter list, true.
+fn parameters_fit(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  given, wanted: []FunctionParameter,
+) -> Bool {
+  match given {
+    [first, ..rest] => match wanted {
+      [other, ..others] => parameter_fits(mut solver, world, core, given: first, wanted: other)
+        && parameters_fit(mut solver, world, core, given: rest, wanted: others),
+      _ => true,
+    },
+    _ => true,
+  }
+}
+
+/// Whether a parameter takes another: the same mode, a `mut` one of the same
+/// type, any other of a supertype.
+fn parameter_fits(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  given, wanted: FunctionParameter,
+) -> Bool {
+  if given.mode != wanted.mode {
+    false
+  } else if given.mode == Mutable {
+    unify(mut solver, world, core, left: given.type_, right: wanted.type_)
+  } else {
+    fits(mut solver, world, core, actual: wanted.type_, expected: given.type_)
+  }
+}
+
+/// One more than the number of supercontracts written on all contracts: a
+/// bound on the contracts a walk up from one type reaches.
+fn supercontract_bound(world: World) -> usize {
+  mut total: usize = 1
+  for info in world.contracts.values() {
+    total += info.supercontracts.len()
+  }
+  total
+}
+
 /// Whether a type implements a contract, by an impl or by being a value of a
 /// contract below it (SPEC.md 6.2 rule 8).
 pub fn implements(
@@ -1056,7 +1087,9 @@ pub fn implements(
     TypeNamed { key, .. } => {
       mut above := [key]
       mut place: usize = 0
-      while place < above.len() {
+      bound := supercontract_bound(world)
+      while place < above.len() && place < bound
+        decreases bound - place {
         match world.contracts.get(above.get(place) or key) {
           Some(info) => {
             for parent in info.supercontracts {
@@ -1081,7 +1114,8 @@ pub fn implements(
         mut at := mark(mut solver)
         mut instantiation: []Type = []
         mut count: usize = 0
-        while count < implementation.generics {
+        while count < implementation.generics
+          decreases implementation.generics - count {
           mut instantiation.push(fresh(mut solver, integer: false))
           count += 1
         }
@@ -1114,7 +1148,8 @@ pub fn implements(
         at = mark(mut solver)
         mut wide_instantiation: []Type = []
         count = 0
-        while count < implementation.generics {
+        while count < implementation.generics
+          decreases implementation.generics - count {
           mut wide_instantiation.push(fresh(mut solver, integer: false))
           count += 1
         }
