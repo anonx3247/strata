@@ -12,7 +12,8 @@
 #     core/ std/               core's and std's module files
 #     runtime/                 the C runtime's source, and it compiled for
 #                              macOS 13 on: runtime.o (an object, for builds)
-#                              and runtime.bc (bitcode, for --release builds)
+#                              and runtime.bc (bitcode, for --release builds),
+#                              runtime-jit.o (thread locals emulated, for the JIT)
 #     llvm/bin/                LLVM's lld (ld64.lld),
 #     llvm/lib/                with the libraries they load (libLLVM, lld's,
 #                              z3's, zstd's), found through @rpath
@@ -142,6 +143,8 @@ cp -RP "$SDK"/usr/lib/*.tbd "$HOME_DIR/sdk/usr/lib/"
 # (the flags of compiler/backend/llvm/link.strata's runtime_object)
 clang -c -O1 -fno-omit-frame-pointer -mmacosx-version-min=13.0 \
   -o "$HOME_DIR/runtime/runtime.o" "$HOME_DIR/runtime/runtime.c"
+clang -c -O1 -fno-omit-frame-pointer -mmacosx-version-min=13.0 -femulated-tls \
+  -o "$HOME_DIR/runtime/runtime-jit.o" "$HOME_DIR/runtime/runtime.c"
 "$LLVM/bin/clang" -c -O1 -fno-omit-frame-pointer -mmacosx-version-min=13.0 -emit-llvm -isysroot "$SDK" \
   -o "$HOME_DIR/runtime/runtime.bc" "$HOME_DIR/runtime/runtime.c"
 
