@@ -15187,7 +15187,7 @@ fn dev_hash() -> String {
   "dev"
 }
 
-/// `lower_program` over the index of its packages, frozen: the tasks lowering instances read its definitions without counting or copying them (SPEC.md 10.4).
+/// `lower_program` over the index of its packages, frozen: the tasks lowering instances read its definitions without counting or copying them (SPEC.md 10.4). Lowering starts again with more layouts boxed or tagged until an attempt needs none it was not given.
 fn lower_indexed(
   index: Arc[Index],
   packages: []Package,
@@ -15198,6 +15198,48 @@ fn lower_indexed(
   tagged: Set[Id],
   library: LibraryFacts?,
 ) -> Program ! []Problem {
+  match lowering_attempt(
+    index,
+    packages,
+    packages_hash,
+    left_out,
+    checks_invariants,
+    debug,
+    boxed,
+    tagged,
+    library,
+  )! {
+    Lowered { program } => program,
+    Again { boxed: more_boxed, tagged: more_tagged } => lower_indexed(
+      index,
+      packages,
+      packages_hash,
+      left_out,
+      checks_invariants,
+      debug,
+      boxed:  more_boxed,
+      tagged: more_tagged,
+      library,
+    ),
+  }
+}
+
+/// What one attempt at lowering gives: the program, or the layouts to lower again with, the attempt's state let go of.
+type LoweringAttempt =
+  | Lowered { program: Program }
+  | Again { boxed: Set[String], tagged: Set[Id] }
+
+/// One attempt of `lower_indexed` with the layouts `boxed` and `tagged`; its state is kept until the process exits when it gives the program (`kept_until_exit`), since freeing it would only cost time.
+fn lowering_attempt(
+  index: Arc[Index],
+  packages: []Package,
+  packages_hash: String,
+  left_out: Set[String],
+  checks_invariants, debug: Bool,
+  boxed: Set[String],
+  tagged: Set[Id],
+  library: LibraryFacts?,
+) -> LoweringAttempt ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   key := match main_key(index: index, packages) {
     Some(found) => found,
@@ -15285,18 +15327,7 @@ fn lower_indexed(
     }
   }
   if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
-    kept_until_exit(l)
-    return lower_indexed(
-      index,
-      packages,
-      packages_hash,
-      left_out,
-      checks_invariants,
-      debug,
-      boxed:  boxed.union(l.confused),
-      tagged: tagged.union(l.needs_tag),
-      library,
-    )
+    return Again { boxed: boxed.union(l.confused), tagged: tagged.union(l.needs_tag) }
   }
   if l.problems.len() > 0 {
     return l.problems
@@ -15307,7 +15338,7 @@ fn lower_indexed(
   }
   program := lowered_program(mut l, entry: "strata$entry")
   kept_until_exit(l)
-  program
+  Lowered { program }
 }
 
 /// The problem lowering against a library gives (`mismatch_prefix`) when `l` needs a layout or a tag of core's or std's that the library, lowered with `boxed` and `tagged`, did not settle on; none when the program fits it.
