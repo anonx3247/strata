@@ -3033,13 +3033,16 @@ fn eval_call(
             operator:  smt_terms.Equal,
             arguments: [term, value],
           ) {
-            Ok(same) => take_fact(
-              mut walk,
-              mut frame,
-              origin: EncodingAxiom { axiom: "a pure call is its body's value" },
-              stamp:  code,
-              term:   same,
-            ),
+            Ok(same) => {
+              mut walk.gaps.remove(term)
+              take_fact(
+                mut walk,
+                mut frame,
+                origin: EncodingAxiom { axiom: "a pure call is its body's value" },
+                stamp:  code,
+                term:   same,
+              )
+            },
             Err(_) => {
               result = value
             },
@@ -3182,7 +3185,15 @@ fn ref_snapshot(
   }
   callee := f"core.Ref.snapshot.{walk.ref_epoch}"
   result := match applied(mut walk, callee, arguments: values, result: sort) {
-    Some(term) => term,
+    Some(term) => {
+      if walk.ref_epoch > 0 {
+        mut walk.gaps.insert(
+          key:   term,
+          value: "a `Ref`'s snapshot after a call that may write it, though it may not",
+        )
+      }
+      term
+    },
     None => result_unknown(mut walk, frame, expression, node, role: "snapshot"),
   }
   match value_type {
