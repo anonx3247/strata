@@ -49,6 +49,7 @@ pub type Operator =
   | SequenceConcat
   | SequenceLength
   | SequenceAt
+  | SequenceExtract
   | SequenceContains
   | Construct { pub datatype: String, pub constructor: String }
   | FieldOf { pub datatype: String, pub constructor: String, pub field: String }
@@ -185,6 +186,7 @@ pub fn operator_text(_operator: Operator) -> String {
     SequenceConcat => "seq.++",
     SequenceLength => "seq.len",
     SequenceAt => "seq.nth",
+    SequenceExtract => "seq.extract",
     SequenceContains => "seq.contains",
     Construct { datatype, constructor } => f"|{datatype}.{constructor}|",
     FieldOf { datatype, constructor, field } => f"|{datatype}.{constructor}.{field}|",
@@ -231,6 +233,7 @@ pub fn operator_key(_operator: Operator) -> String {
     SequenceConcat => "SequenceConcat",
     SequenceLength => "SequenceLength",
     SequenceAt => "SequenceAt",
+    SequenceExtract => "SequenceExtract",
     SequenceContains => "SequenceContains",
     Construct { datatype, constructor } => f"Construct|{datatype}|{constructor}",
     FieldOf { datatype, constructor, field } => f"FieldOf|{datatype}|{constructor}|{field}",
@@ -602,6 +605,20 @@ pub fn result_sort(terms: Terms, operator: Operator, sorts: []Sort) -> Sort ! Te
         SequenceSort { element } => element,
         _ => WrongSort { operator: operator_key(operator), position: 0, found: sorts[0] },
       }
+    },
+    SequenceExtract => {
+      if sorts.len() != 3 {
+        return WrongArgumentCount { operator: operator_key(operator), given: sorts.len() }
+      }
+      if !(sorts[0] is SequenceSort { .. }) {
+        return WrongSort { operator: operator_key(operator), position: 0, found: sorts[0] }
+      }
+      for position in 1..3 {
+        if sorts[position] != IntegerSort {
+          return WrongSort { operator: operator_key(operator), position, found: sorts[position] }
+        }
+      }
+      sorts[0]
     },
     Construct { datatype, constructor } => {
       declared := constructor_named(terms, datatype, constructor)!

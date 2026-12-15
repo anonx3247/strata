@@ -57,6 +57,9 @@ pub type LogicKeys = {
   pub list_len:   Id?,
   pub list_item:  Id?,
   pub list_push:  Id?,
+  /// `List.with_item` and `List.put`: the list with one item set, the others and the length kept.
+  pub list_with_item: Id?,
+  pub list_put:       Id?,
   /// `List.add`: the two lists' items one after the other, as `String.add` is for bytes.
   pub list_add: Id?,
   pub byte_len: Id?,
@@ -107,6 +110,8 @@ pub fn find_logic_keys(_index: Index) -> LogicKeys {
     list_len: core_key(index: _index, name: "core:collections.List.len"),
     list_item: core_key(index: _index, name: "core:collections.List.item"),
     list_push: core_key(index: _index, name: "core:collections.List.push"),
+    list_with_item: core_key(index: _index, name: "core:collections.List.with_item"),
+    list_put: core_key(index: _index, name: "core:collections.List.put"),
     list_add: core_key(index: _index, name: "core:collections.List.add"),
     byte_len: core_key(index: _index, name: "core:text.String.byte_len"),
     text_add: core_key(index: _index, name: "core:text.String.add"),
