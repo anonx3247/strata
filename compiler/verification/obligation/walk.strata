@@ -230,7 +230,7 @@ pub type Walk = {
   pub lanes_read: Dict[String, Int],
   /// The pure functions of the program by key text (SPEC.md 6.9): a call of one known by its contract alone is one function of the logic applied to its arguments, so equal arguments give equal results.
   pub pure_callees: Set[String],
-  /// The functions that call themselves at an integer whose equations `f.zero` and `f.step` the kernel proves, by key text (SPEC.md 8.5): a call of one, outside a callee's body, is its body's value, where its own calls are known by contract.
+  /// The functions that call themselves and are known to end (by their measures, or as ones whose equations `f.zero` and `f.step` the kernel proves), by key text (SPEC.md 8.5): a call of one, outside a callee's body, is its body's value, where its own calls are known by contract.
   pub equations_proven: Set[String],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
@@ -2633,6 +2633,17 @@ pub fn static_callees(_placed: Placed, table: Modules) -> []String {
 /// What a body calls: the functions and trait methods it names (in a call, or as a value), and why one of its callees cannot be known, when one cannot.
 pub type Calls = { pub named: []String, pub unknown: String? }
 
+/// The predicates a type written in place states (`T where …`, at its top and under its bases).
+fn predicates_of(type_: Expression, mut nodes: []Node) {
+  match type_.form {
+    Refinement { base, predicate } => {
+      predicates_of(type_: base, mut nodes)
+      mut nodes.push(ExpressionNode(predicate))
+    },
+    _ => (),
+  }
+}
+
 /// What a placed function's body calls. A function value is known where it is called or passed on only as a lambda written there, a function's name, or a parameter of the function itself (its callers answer for that one).
 pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
   mut calls := Calls { named: [], unknown: None }
@@ -2648,6 +2659,31 @@ pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
       None => (),
     },
     None => (),
+  }
+  calls
+}
+
+/// What a placed function's own facts and obligations call outside its body: in the predicates of its parameters' and result's types, and in its `requires` and `ensures`.
+pub fn stated_calls_of(mut walk: Walk, placed: Placed) -> Calls {
+  mut calls := Calls { named: [], unknown: None }
+  signature := signature_of(placed.function) or { return calls }
+  mut nodes: []Node = []
+  for parameter in signature.parameters {
+    predicates_of(type_: parameter.type_, mut nodes)
+  }
+  match signature.result {
+    Some(result) => predicates_of(type_: result, mut nodes),
+    None => (),
+  }
+  for clause in signature.contracts {
+    match clause.form {
+      Requires { condition } => mut nodes.push(ExpressionNode(condition)),
+      Ensures { condition } => mut nodes.push(ExpressionNode(condition)),
+      Decreases { .. } => (),
+    }
+  }
+  for node in nodes {
+    scan_calls(mut walk, node, own: layout_of(placed).parameters, in_lambda: false, mut calls)
   }
   calls
 }
