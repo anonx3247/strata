@@ -1615,7 +1615,7 @@ fn hypothesis_proof(library: Library, goal: Goal, statement: Term) -> Term? {
   None
 }
 
-/// What `Dict.find_or_all` gives the goal: for each hypothesis that every entry of a list holds, and each `Dict.find` on that list that the goal, outside every binder, reads with a fallback, the key with what is found or else the fallback holds, when simplifying proves that the key with the fallback holds.
+/// What `Dict.find_or_all` and `Dict.find_all` give the goal: for each hypothesis that every entry of a list holds, and each `Dict.find` on that list that the goal, outside every binder, reads with a fallback, the key with what is found or else the fallback holds, when simplifying proves that the key with the fallback holds; where the fallback is `true`, that the key with what is found holds, if found.
 fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
   table := library.table
   every := table.get("List.all") or { return [] }
@@ -1650,6 +1650,34 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
         continue
       }
       gives := same_gives(library, same: looked[2]) or continue
+      if lookup.0 == truth {
+        match table.get("Dict.find_all") {
+          Some(found_all) => {
+            whole := apply(
+              function:  found_all,
+              arguments: [
+                looked[0],
+                looked[1],
+                looked[2],
+                gives,
+                arguments[1],
+                arguments[2],
+                looked[4],
+                Variable(size - 1 - position),
+              ],
+            )
+            conclusion := infer(
+              environment: library.environment,
+              context:     goal.context,
+              term:        whole,
+              fuel:        DEFAULT_FUEL,
+            ) except error { continue }
+            mut found.push((conclusion, whole))
+            continue
+          },
+          None => {},
+        }
+      }
       partial := apply(
         function:  every_found,
         arguments: [
