@@ -120,7 +120,18 @@ use print.layout.{
   Line,
 }
 use print.tokens.{render_number, render_decimal, render_string}
-use syntax.sugar.{IntegerSpelling, integer_spelled}
+use syntax.sugar.{
+  IntegerSpelling,
+  integer_spelled,
+  SugarForm,
+  OptionTypeForm,
+  ListTypeForm,
+  ArrayTypeForm,
+  FixedArrayTypeForm,
+  ResultTypeForm,
+  core_application,
+  core_type_name,
+}
 use print.settings.{
   key_path,
   mentions_kept,
@@ -1205,12 +1216,10 @@ pub fn type_level(site: Site, written: Expression) -> Int where 0 <= it <= 5 {
     FunctionType { .. } => 5,
     SumType { .. } => 3,
     TypeApplication { generic, arguments } => match short_notation(site, generic, arguments) {
-      1 => 1,
-      2 => 2,
-      3 => 4,
-      4 => 2,
-      5 => 2,
-      _ => 0,
+      Some(OptionTypeForm) => 1,
+      Some(ResultTypeForm) => 4,
+      Some(_) => 2,
+      None => 0,
     },
     _ => 0,
   }
@@ -1238,33 +1247,29 @@ pub fn integer_spelled_type(site: Site, generic: Expression, arguments: []Expres
   }
 }
 
-/// The short notation a type application is written in under the reader's
-/// settings: 1 `T?`, 2 `[]T`, 3 `A ! E`, 4 `[..]T`, 0 none.
-fn short_notation(site: Site, generic: Expression, arguments: []Expression) -> Int {
+/// The type sugar of the sugar table a type application is written in under the reader's settings.
+fn short_notation(site: Site, generic: Expression, arguments: []Expression) -> SugarForm? {
   if site.settings.core {
-    0
-  } else if site.settings.short_option
-    && arguments.len() == 1
-    && is_core_global(site, written: generic, name: "Option") {
-    1
-  } else if site.settings.short_list
-    && arguments.len() == 1
-    && is_core_global(site, written: generic, name: "List") {
-    2
-  } else if site.settings.short_list
-    && arguments.len() == 1
-    && is_core_global(site, written: generic, name: "Array") {
-    4
-  } else if site.settings.short_list
-    && arguments.len() == 2
-    && is_core_global(site, written: generic, name: "Array") {
-    5
-  } else if site.settings.short_result
-    && arguments.len() == 2
-    && is_core_global(site, written: generic, name: "Result") {
-    3
-  } else {
-    0
+    return None
+  }
+  for form in [OptionTypeForm, ListTypeForm, ArrayTypeForm, FixedArrayTypeForm, ResultTypeForm] {
+    application := core_application(form)?
+    named := core_type_name(item: application.item)?
+    if is_shortened(site, form)
+      && arguments.len() == application.arity
+      && is_core_global(site, written: generic, name: named) {
+      return form
+    }
+  }
+  None
+}
+
+/// Whether the reader's settings write a type sugar short.
+fn is_shortened(site: Site, form: SugarForm) -> Bool {
+  match form {
+    OptionTypeForm => site.settings.short_option,
+    ResultTypeForm => site.settings.short_result,
+    _ => site.settings.short_list,
   }
 }
 
@@ -1407,19 +1412,19 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
         && !arguments.any(argument -> argument.form is FieldAccess { .. }) {
         short_notation(site, generic, arguments)
       } else {
-        0
+        None
       }
       match (notation, listed_arguments.get(0), listed_arguments.get(1)) {
-        (1, Some(inner), _) => Sequence(
+        (Some(OptionTypeForm), Some(inner), _) => Sequence(
           [type_operand(site, part: inner, place, limit: 1), Words("?")],
         ),
-        (2, Some(inner), _) => Sequence(
+        (Some(ListTypeForm), Some(inner), _) => Sequence(
           [Words("[]"), type_operand(site, part: inner, place, limit: 2)],
         ),
-        (4, Some(inner), _) => Sequence(
+        (Some(ArrayTypeForm), Some(inner), _) => Sequence(
           [Words("[..]"), type_operand(site, part: inner, place, limit: 2)],
         ),
-        (5, Some(inner), Some(count)) => Sequence(
+        (Some(FixedArrayTypeForm), Some(inner), Some(count)) => Sequence(
           [
             Words("["),
             type_argument(site, part: count, place),
@@ -1427,7 +1432,7 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
             type_operand(site, part: inner, place, limit: 2),
           ],
         ),
-        (3, Some(value_type), Some(error_type)) => Sequence(
+        (Some(ResultTypeForm), Some(value_type), Some(error_type)) => Sequence(
           [
             type_operand(site, part: value_type, place, limit: 3),
             Words(" ! "),

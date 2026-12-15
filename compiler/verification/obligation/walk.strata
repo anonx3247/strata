@@ -61,6 +61,7 @@ use syntax.tree.{
   LiteralPattern,
   NamedPattern,
   RecordPattern,
+  ListPattern,
   TuplePattern,
   Requires,
   Ensures,
@@ -195,6 +196,8 @@ pub type Walk = {
   pub non_recursive: Dict[String, Bool],
   /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
   pub items: Dict[Int, Int],
+  /// The list each rest of a list pattern with items before it was taken from: the rest is a shorter part of the list.
+  pub tails: Dict[Int, Int],
   /// Whether a function is in a group of mutually recursive functions, by key text.
   pub in_group: Dict[String, Bool],
   /// The callees a function passes its measured parameters to unchanged, by key text (SPEC.md 8.3).
@@ -364,6 +367,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     stamp: no_hash(),
     non_recursive: Dict {},
     items: Dict {},
+    tails: Dict {},
     in_group: Dict {},
     same_size_callees: Dict {},
     bears_tree: Dict {},
@@ -847,7 +851,7 @@ fn sort_at(walk: Walk, term: Int) -> Sort {
   }
 }
 
-/// An unknown that stands for a node's part in a frame. Each but a parameter and a loop's item in the definition's own code is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
+/// An unknown that stands for a node's part in a frame. Each but a parameter, the rest of a list pattern (its fact says what it is) and a loop's item in the definition's own code is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
 fn fresh(mut walk: Walk, frame: Frame, node: usize?, role: String, sort: Sort) -> Int {
   mut role_ := frame.prefix + role
   if role != "parameter" {
@@ -864,7 +868,7 @@ fn fresh(mut walk: Walk, frame: Frame, node: usize?, role: String, sort: Sort) -
     || role.starts_with("in pass")
     || role.starts_with("after the loop")
     || role == "left the loop"
-  if role == "parameter" || of_an_item && frame.depth == 0 {
+  if role == "parameter" || role == "rest of a list" || of_an_item && frame.depth == 0 {
     return term
   }
   doubt := if of_a_loop && frame.depth == 0 {
@@ -2194,6 +2198,16 @@ fn matches(mut walk: Walk, mut frame: Frame, pattern: Pattern, start: usize?, va
         sort: BooleanSort,
       ),
     },
+    ListPattern { elements, rest } => match sort_at(walk, term: value) {
+      SequenceSort { .. } => list_match(mut walk, mut frame, elements, rest, node, start, value),
+      _ => fresh(
+        mut walk,
+        frame,
+        node,
+        role: "matches: a list pattern of a value that is no sequence",
+        sort: BooleanSort,
+      ),
+    },
     _ => fresh(
       mut walk,
       frame,
@@ -2202,6 +2216,97 @@ fn matches(mut walk: Walk, mut frame: Frame, pattern: Pattern, start: usize?, va
       sort: BooleanSort,
     ),
   }
+}
+
+/// Whether a sequence matches a list pattern: its length is the elements' count, or at least it with a rest; each element matches the item at its place, and the rest matches the items after them, a fresh sequence the value is the elements' items followed by.
+fn list_match(
+  mut walk: Walk,
+  mut frame: Frame,
+  elements: []Pattern,
+  rest: Pattern?,
+  node, start: usize?,
+  value: Int,
+) -> Int {
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [value],
+  ) except zero
+  count := integer(terms: mut walk.logic.terms, value: elements.len().to_int())
+  mut condition := apply(
+    terms:     mut walk.logic.terms,
+    operator:  if rest is Some(_) {
+      smt_terms.GreaterEqual
+    } else {
+      smt_terms.Equal
+    },
+    arguments: [length, count],
+  ) except walk.yes
+  long_enough := condition
+  mut next := start
+  mut prefix: Int? = None
+  mut place := 0
+  for element in elements {
+    index := integer(terms: mut walk.logic.terms, value: place)
+    item := apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.SequenceAt,
+      arguments: [value, index],
+    ) except fresh(mut walk, frame, node, role: "matches: a list pattern's item", sort: BooleanSort)
+    unit := apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.SequenceUnit,
+      arguments: [item],
+    ) except item
+    prefix = match prefix {
+      Some(before) => apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.SequenceConcat,
+        arguments: [before, unit],
+      ) except Some(unit),
+      None => Some(unit),
+    }
+    matched := matches(mut walk, mut frame, pattern: element, start: next, value: item)
+    condition = both(mut walk, left: condition, right: matched)
+    next = past(next, count: size(PatternNode(element)))
+    place += 1
+  }
+  match rest {
+    Some(rest_pattern) => {
+      tail := match prefix {
+        None => value,
+        Some(before) => {
+          rest_sort := sort_at(walk, term: value)
+          tail := fresh(mut walk, frame, node, role: "rest of a list", sort: rest_sort)
+          joined := apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.SequenceConcat,
+            arguments: [before, tail],
+          ) except tail
+          same := apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Equal,
+            arguments: [value, joined],
+          ) except walk.yes
+          made_of := apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Implies,
+            arguments: [long_enough, same],
+          ) except walk.yes
+          origin := origin_at(frame, node)
+          code := frame.code
+          take_fact(mut walk, mut frame, origin, stamp: code, term: made_of)
+          mut walk.tails.insert(key: tail, value)
+          tail
+        },
+      }
+      matched := matches(mut walk, mut frame, pattern: rest_pattern, start: next, value: tail)
+      condition = both(mut walk, left: condition, right: matched)
+    },
+    None => (),
+  }
+  condition
 }
 
 /// Whether the fields of a constructed value match the parts of a record or a tuple pattern.
@@ -2375,7 +2480,7 @@ fn breaks(_node: Node) -> Bool {
 }
 
 /// Whether the nodes at and below `node` hold a `while` or a `for`.
-fn holds_loop(node: Node) -> Bool {
+pub fn holds_loop(node: Node) -> Bool {
   match node {
     StatementNode(statement) => match statement {
       While { .. } => true,
@@ -4096,6 +4201,10 @@ fn is_part_of(walk: Walk, part, whole: Int) -> Bool
     return false
   }
   match walk.items.get(part) {
+    Some(list) => return list == whole || 0 <= list < part && is_part_of(walk, part: list, whole),
+    None => (),
+  }
+  match walk.tails.get(part) {
     Some(list) => return list == whole || 0 <= list < part && is_part_of(walk, part: list, whole),
     None => (),
   }
@@ -7057,6 +7166,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.masks = Dict {}
   walk.lanes_read = Dict {}
   walk.items = Dict {}
+  walk.tails = Dict {}
   walk.self_calls = []
   walk.stated = []
   walk.gaps = Dict {}

@@ -1,0 +1,36 @@
+//! List patterns read by the encoder: the rest after an item is shorter than the list, so a call on it ends.
+
+fn count(_items: []Int) -> Int {
+  match _items {
+    [] => 0,
+    [_, ..rest] => 1 + count(rest),
+  }
+}
+
+fn count_by_length(_items: []Int) -> Int
+  decreases _items {
+  match _items {
+    [] => 0,
+    [_, ..rest] => 1 + count_by_length(rest),
+  }
+}
+
+fn pairs(_items: []Int) -> Int {
+  match _items {
+    [first, second, ..rest] => first + second + pairs(rest),
+    [only] => only,
+    [] => 0,
+  }
+}
+
+fn first_or_zero(_items: []Int) -> Int
+  ensures it == 0 || _items.len() > 0 {
+  match _items {
+    [first, ..] => first,
+    [] => 0,
+  }
+}
+
+law count_three()
+  holds count([1, 2, 3]) == 3
+  by simplify

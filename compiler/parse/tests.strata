@@ -25,10 +25,11 @@ use syntax.written.{
 use syntax.sugar.{
   expression,
   name,
-  propagate_error,
-  propagate_none,
-  handle_error,
-  handle_none,
+  desugared,
+  PropagatedError,
+  PropagatedNone,
+  HandledError,
+  HandledNone,
   dict_literal,
   Entry,
 }
@@ -247,13 +248,21 @@ test handlers_take_one_tight_operand {
 test each_handler_is_its_core_form {
   x := name(position: 0, text: "x")
   d := name(position: 0, text: "d")
-  assert shape("x!") == built(propagate_error(position: 0, subject: x))
-  assert shape("x?") == built(propagate_none(position: 0, subject: x))
+  assert shape("x!") == built(desugared(position: 0, sugar: PropagatedError { subject: x }))
+  assert shape("x?") == built(desugared(position: 0, sugar: PropagatedNone { subject: x }))
   assert shape("x except d")
-    == built(handle_error(position: 0, subject: x, binder: None, fallback: block_of(d)))
+    == built(
+      desugared(
+        position: 0,
+        sugar:    HandledError { subject: x, binder: None, fallback: block_of(d) },
+      ),
+    )
   assert shape("x except e { d }")
-    == built(handle_error(position: 0, subject: x, binder: "e", fallback: block_of(d)))
-  assert shape("x or { d }") == built(handle_none(position: 0, subject: x, fallback: block_of(d)))
+    == built(
+      desugared(position: 0, sugar: HandledError { subject: x, binder: "e", fallback: block_of(d) }),
+    )
+  assert shape("x or { d }")
+    == built(desugared(position: 0, sugar: HandledNone { subject: x, fallback: block_of(d) }))
   assert shape("a != b") == shape("!(a == b)")
 }
 
