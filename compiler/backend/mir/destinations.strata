@@ -25,6 +25,7 @@ use backend.mir.{
   Take,
   Move,
   Unique,
+  HeldOnce,
   CallNamed,
   Counted,
   FunctionAddress,
@@ -439,6 +440,9 @@ fn reached_through(instruction: Instruction, mut reaching: Reaching, mut flows: 
       mut values.push(value)
     },
     Unique { value, copy: _ } => if defined {
+      mut values.push(value)
+    },
+    HeldOnce(value) => if defined {
       mut values.push(value)
     },
     Assemble(parts) => if defined {

@@ -11,7 +11,7 @@ pub type Allocation =
 type Reach = { own: String?, callees: []String }
 
 /// The routines of core's page allocator and of core's allocators that make a block: the roots every allocation reaches.
-fn allocation_root(_name: String) -> Bool {
+pub fn allocation_root(_name: String) -> Bool {
   bare := bare_name(_name)
   _name.starts_with("core:pages.")
     && (bare.starts_with("strata_allocate")

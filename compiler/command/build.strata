@@ -38,6 +38,7 @@ use backend.lower.{lower_program, every_check}
 use backend.mir.passes.{pass_names, program_after}
 use backend.mir.text.program_text
 use backend.mir.no_block.{noalloc_routines, shown_name}
+use backend.mir.uniqueness.unique_tests
 use command.verify.verify_packages
 use verification.proven_checks.standing_verdicts_in
 use verification.obligation.walk.walk_with_hashes
@@ -146,6 +147,7 @@ fn build_through_llvm(
     },
     None => [],
   }
+  infers_unique := (process.variable("STRATA_UNIQUE") or "") != ""
   match build_llvm(
     packages:     loaded.packages,
     runtime_path: runtime,
@@ -165,10 +167,20 @@ fn build_through_llvm(
     },
     debug:          options.flags.contains("--debug"),
     emits_llvm:     options.flags.contains("--emit-llvm"),
+    infers_unique,
     cap disk,
     cap process,
   ) {
     Ok(program) => {
+      if infers_unique {
+        match program {
+          Some(finished) => {
+            (tested, known) := unique_tests(program: finished)
+            console.print_error(f"uniqueness: {known} count tests left out, {tested} kept")
+          },
+          None => {},
+        }
+      }
       kept_program = program
     },
     Err(messages) => return not_built(options, messages, cap console),

@@ -1,57 +1,739 @@
-//! Inferred uniqueness (SPEC.md 10.1, "Unique values"): the values of a counted routine that one place holds from where they are made to where they are given away or dropped, and the routine without the count work those values need not do.
+//! Inferred uniqueness (SPEC.md 10.1, "Unique values, inferred"): the values of a counted routine whose block one place holds wherever the routine reads them, and the program without the count tests those values need not do.
 
-use backend.mir.{ValueIndex, SlotIndex, Program, Routine}
+use backend.mir.{
+  ValueIndex,
+  SlotIndex,
+  Program,
+  Routine,
+  Operation,
+  Terminator,
+  Instruction,
+  BasicBlock,
+  IntegerConstant,
+  Load,
+  Store,
+  Replace,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  Same,
+  Take,
+  Move,
+  Unique,
+  HeldOnce,
+  CallNamed,
+  FunctionAddress,
+  Dup,
+  TakeOut,
+  Retain,
+  Branch,
+  ReturnValue,
+  Plain,
+  is_counted,
+  values_read,
+}
 use backend.mir.stages.CountedProgram
 use backend.mir.model.{World, Followed, run, agree, Stuck}
+use backend.mir.no_block.allocation_root
 
-/// What the analysis knows of a routine from its callers' side: the parameters it keeps only into a unique holder or lends, and whether its result is fresh (made in it and given back held once).
-pub type Summary = {
-  pub lent:          Set[ValueIndex],
-  pub kept_uniquely: Set[ValueIndex],
-  pub fresh_result:  Bool,
+/// What the analysis takes as true of the program's routines while it works them out, from callers' side: the routines whose result is fresh (made in the routine and given back held once), and, by routine, the positions of the parameters that are unique places (the address of a slot or a place whose word is always a unique value).
+pub type Assumptions = { pub fresh: Set[String], pub places: Dict[String, Set[usize]] }
+
+/// What one routine's analysis gives: its unique values and slots, its parameters that stay unique places, whether every value it returns is unique, and each place argument it gives a routine with whether that argument is a unique place.
+pub type Local = {
+  pub unique:          Set[ValueIndex],
+  pub slots:           Set[SlotIndex],
+  pub places:          Set[usize],
+  pub returns_unique:  Bool,
+  pub place_arguments: []PlaceArgument,
 }
 
-/// Why a value made at an allocation site is not unique, for `advise`: the first use, in instruction order, that rules it out.
+/// An argument given to `callee` at `position`, and whether it is a unique place.
+pub type PlaceArgument = { pub callee: String, pub position: usize, pub unique: Bool }
+
+/// Why a `Unique` of a routine still tests its block's count, for `advise`.
 pub type Missed =
-  /// A second holder: a `Dup` or `TakeOut` of it, at `block` and `instruction`.
+  /// The value is held twice: a `Dup`, `TakeOut` or `Retain` of it at `block` and `instruction`.
   | KeptTwice { pub block: usize, pub instruction: usize }
-  /// Given to a place whose block or slot is itself not unique.
-  | StoredShared { pub block: usize, pub instruction: usize }
-  /// Given to `callee`, which keeps `parameter` other than into a unique holder.
-  | KeptBy { pub callee: String, pub parameter: ValueIndex }
-  /// Given to a call through an address (a closure, a contract value): no body to read.
-  | UnknownCallee { pub block: usize, pub instruction: usize }
-  /// Returned by a routine whose result is not fresh to its callers.
-  | ReturnedShared
+  /// The value is read from a slot that is not unique: written with a value that is not, read and kept, or whose address goes where it is not followed.
+  | SharedSlot { pub slot: SlotIndex }
+  /// The value is read through a place (a `mut` parameter) that is not unique: some caller gives a place that is not.
+  | SharedPlace
+  /// The value is the result of `callee`, which does not always give back a fresh block.
+  | NotFresh { pub callee: String }
+  /// The value is not made in the routine: a parameter, or a word read out of a block.
+  | NotMade
+  /// The routine opens an allocator's or an arena's block, or writes its counts by hand: it is left as it is.
+  | LeftAsItIs
 
-/// The routines' summaries, worked out to a fixed point over the call graph: a routine starts with every parameter lent, kept uniquely where `kept_parameters` keeps it, and a fresh result, and loses each fact one of its bodies breaks.
-pub fn summaries(program: CountedProgram) -> Dict[String, Summary] {
-  ?summaries
+/// How a value is used as the address of a place.
+type AddressUse =
+  /// Read at offset 0, giving `result`.
+  | ReadAt { result: ValueIndex }
+  /// Written at offset 0 with `value`, giving the old word as `result` when the write is a `Replace`.
+  | WrittenAt { value: ValueIndex, result: ValueIndex? }
+  /// Given to `callee` at `position`.
+  | PassedTo { callee: String, position: usize }
+  /// Any other use.
+  | Escapes
+
+/// A routine left as it is: one whose counts are written by hand, with an arena's blocks, or that opens an allocator's block (`core.allocator`), whose value may be sealed, frozen or counted atomically where it is.
+pub fn left_as_it_is(_routine: Routine) -> Bool {
+  if _routine.by_hand || _routine.uncounted.len() > 0 {
+    return true
+  }
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, .. } => if function.starts_with("core:allocator.") {
+          return true
+        },
+        FunctionAddress(function) => if function.starts_with("core:allocator.") {
+          return true
+        },
+        _ => {},
+      }
+    }
+  }
+  false
 }
 
-/// The unique values of `routine` given the summaries: each is defined by an allocation (a call whose callee's result is fresh, or a `Unique`), has no `Dup` or `TakeOut` on any path, and on every path is given away at most once, to a unique holder: a block in this set, a slot every write of which is in this set, a parameter its callee keeps uniquely, or the result of a routine whose result is fresh.
-pub fn unique_values(summaries: Dict[String, Summary], routine: Routine) -> Set[ValueIndex] {
-  ?unique_values
+/// The routines whose parameters no caller outside the program's calls by name gives: none whose address is taken, called by a routine with counts by hand, that lends its result, or the entry.
+fn called_only_by_name(_program: Program) -> Set[String] {
+  mut outside: Set[String] = Set {}
+  mut outside.insert(_program.entry)
+  for function in _program.functions {
+    if function.lends {
+      mut outside.insert(function.name)
+    }
+    for block in function.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          FunctionAddress(taken) => {
+            mut outside.insert(taken)
+          },
+          CallNamed { function: called, .. } => if function.by_hand {
+            mut outside.insert(called)
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  mut inside: Set[String] = Set {}
+  for function in _program.functions {
+    if !outside.contains(function.name) {
+      mut inside.insert(function.name)
+    }
+  }
+  inside
 }
 
-/// The slots whose every write is a unique value and whose every read is given on at most once: they hold one holder of a unique value, so a read of one is unique too.
-pub fn unique_slots(summaries: Dict[String, Summary], routine: Routine) -> Set[SlotIndex] {
-  ?unique_slots
+/// The assumptions the analysis starts from, each fact dropped later where a body breaks it: every routine not left as it is gives a fresh result when its result is counted and not lent, and each of its `Plain` parameters is a unique place when only the program's calls by name reach it.
+fn first_assumptions(_program: Program) -> Assumptions {
+  by_name := called_only_by_name(_program)
+  mut fresh: Set[String] = Set {}
+  mut places: Dict[String, Set[usize]] = Dict {}
+  for function in _program.functions {
+    if left_as_it_is(function) {
+      continue
+    }
+    if is_counted(function.result_kind) && !function.lends {
+      mut fresh.insert(function.name)
+    }
+    if by_name.contains(function.name) {
+      mut positions: Set[usize] = Set {}
+      for position in 0..function.parameters.len() {
+        if !is_counted(function.value_kinds.get(position) or Plain) {
+          mut positions.insert(position)
+        }
+      }
+      mut places.insert(key: function.name, value: positions)
+    }
+  }
+  Assumptions { fresh, places }
 }
 
-/// For each value made at an allocation site that is not unique, why (`advise` prints it with the line).
-pub fn missed(summaries: Dict[String, Summary], routine: Routine) -> Dict[ValueIndex, Missed] {
-  ?missed
+/// The routines' assumptions worked out to a fixed point over the program: each round analyses every routine under the last round's assumptions and keeps a routine's fresh result only when each value it returns is unique, and a parameter as a unique place only when the routine's body keeps it one and every call gives it one. Each round only drops facts, so the rounds end.
+pub fn summaries(program: Program) -> Assumptions {
+  mut assumptions := first_assumptions(program)
+  mut changed := true
+  while changed {
+    changed = false
+    mut fresh: Set[String] = Set {}
+    mut places: Dict[String, Set[usize]] = Dict {}
+    mut broken: Dict[String, Set[usize]] = Dict {}
+    for function in program.functions {
+      local := local_analysis(assumptions, routine: function)
+      if assumptions.fresh.contains(function.name) && local.returns_unique {
+        mut fresh.insert(function.name)
+      }
+      mut places.insert(key: function.name, value: local.places)
+      for argument in local.place_arguments {
+        if !argument.unique {
+          mut positions: Set[usize] = broken.get(argument.callee) or { Set {} }
+          mut positions.insert(argument.position)
+          mut broken.insert(key: argument.callee, value: positions)
+        }
+      }
+    }
+    mut kept: Dict[String, Set[usize]] = Dict {}
+    for (name, positions) in places.items() {
+      if !assumptions.places.contains(name) {
+        continue
+      }
+      gone: Set[usize] = broken.get(name) or { Set {} }
+      mut left: Set[usize] = Set {}
+      for position in positions {
+        if !gone.contains(position) {
+          mut left.insert(position)
+        }
+      }
+      mut kept.insert(key: name, value: left)
+    }
+    if fresh.len() != assumptions.fresh.len()
+      || place_count(places: kept) != place_count(places: assumptions.places) {
+      changed = true
+    }
+    assumptions = Assumptions { fresh, places: kept }
+  }
+  assumptions
 }
 
-/// A counted routine without the count work its unique values need not do: a `Unique` of one is the value itself (no `count == 1` test), and a `Drop` of one frees its block with no count test.
-pub fn without_unique_counts(summaries: Dict[String, Summary], routine: Routine) -> Routine {
-  ?without_unique_counts
+/// How many parameter places an assumption holds.
+fn place_count(places: Dict[String, Set[usize]]) -> usize {
+  mut count: usize = 0
+  for (_, positions) in places.items() {
+    count += positions.len()
+  }
+  count
+}
+
+/// Each value's defining operation.
+fn definitions(_routine: Routine) -> Dict[ValueIndex, Operation] {
+  mut defined: Dict[ValueIndex, Operation] = Dict {}
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      mut defined.insert(key: instruction.defines, value: instruction.operation)
+    }
+  }
+  defined
+}
+
+/// The values given a second holder: by a `Dup`, a `TakeOut` of the value, or a `Retain`, each with where it is.
+fn second_holders(_routine: Routine) -> Dict[ValueIndex, (usize, usize)] {
+  mut held: Dict[ValueIndex, (usize, usize)] = Dict {}
+  for block_index in 0.._routine.blocks.len() {
+    instructions := _routine.blocks[block_index].instructions
+    for index in 0..instructions.len() {
+      match instructions[index].operation {
+        Dup(value) => {
+          mut held.insert(key: value, value: (block_index, index))
+        },
+        TakeOut { value, .. } => {
+          mut held.insert(key: value, value: (block_index, index))
+        },
+        Retain(value) => {
+          mut held.insert(key: value, value: (block_index, index))
+        },
+        _ => {},
+      }
+    }
+  }
+  held
+}
+
+/// The value a value is seen as another type from (`Same`, `Take`, `Move`), followed back to the first: values with one source are one block.
+fn source(defined: Dict[ValueIndex, Operation], value: ValueIndex) -> ValueIndex {
+  mut at := value
+  mut steps: usize = 0
+  while steps < defined.len() {
+    match defined.get(at) {
+      Some(Same(from)) => {
+        at = from
+      },
+      Some(Take(from)) => {
+        at = from
+      },
+      Some(Move(from)) => {
+        at = from
+      },
+      _ => return at,
+    }
+    steps += 1
+  }
+  at
+}
+
+/// Each value's uses as the address of a place, from every instruction and block end that reads it.
+fn address_uses(_routine: Routine) -> Dict[ValueIndex, []AddressUse] {
+  mut uses: Dict[ValueIndex, []AddressUse] = Dict {}
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      for (value, use_) in instruction_address_uses(instruction) {
+        mut list := uses.get(value) or []
+        mut list.push(use_)
+        mut uses.insert(key: value, value: list)
+      }
+    }
+    for value in end_reads(block.end) {
+      mut list := uses.get(value) or []
+      mut list.push(Escapes)
+      mut uses.insert(key: value, value: list)
+    }
+  }
+  uses
+}
+
+/// The values a block end reads.
+fn end_reads(_end: Terminator) -> []ValueIndex {
+  match _end {
+    Branch { condition, .. } => [condition],
+    ReturnValue(value) => [value],
+    _ => [],
+  }
+}
+
+/// What one instruction does with each value it reads, as an address.
+fn instruction_address_uses(_instruction: Instruction) -> [](ValueIndex, AddressUse) {
+  given := _instruction.defines
+  match _instruction.operation {
+    Load { address, offset, .. } => if offset == 0 {
+      [(address, ReadAt { result: given })]
+    } else {
+      [(address, Escapes)]
+    },
+    Store { address, offset, value, .. } => if offset == 0 && address != value {
+      [(address, WrittenAt { value, result: None }), (value, Escapes)]
+    } else {
+      [(address, Escapes), (value, Escapes)]
+    },
+    Replace { address, offset, value } => if offset == 0 && address != value {
+      [(address, WrittenAt { value, result: given }), (value, Escapes)]
+    } else {
+      [(address, Escapes), (value, Escapes)]
+    },
+    CallNamed { function, arguments } => {
+      mut found: [](ValueIndex, AddressUse) = []
+      for position in 0..arguments.len() {
+        mut found.push((arguments[position], PassedTo { callee: function, position }))
+      }
+      found
+    },
+    operation => [(value, Escapes) for value in values_read(operation)],
+  }
+}
+
+/// The values made where a block held once can start: a `Unique` or `HeldOnce`, a call of an allocation routine or of a routine with a fresh result, a word read or taken out of a slot or a place, or a value seen as another type.
+fn candidate(operation: Operation) -> Bool {
+  match operation {
+    Unique { .. } => true,
+    HeldOnce(_) => true,
+    CallNamed { .. } => true,
+    ReadSlot(_) => true,
+    SwapSlot { .. } => true,
+    Load { offset, .. } => offset == 0,
+    Replace { offset, .. } => offset == 0,
+    Same(_) => true,
+    Take(_) => true,
+    Move(_) => true,
+    _ => false,
+  }
+}
+
+/// Whether a value is the word 0: what a slot or a place is emptied with.
+fn is_zero(defined: Dict[ValueIndex, Operation], value: ValueIndex) -> Bool {
+  defined.get(value) is Some(IntegerConstant(0))
+}
+
+/// The routine's unique values and slots under `assumptions`, from the largest sets down: each round drops a value whose source is not unique or that is held twice, a slot written with a value that is not unique, read into one, or whose address is used other than as a unique place, and a parameter place the body uses so; until a round drops nothing.
+pub fn local_analysis(assumptions: Assumptions, routine: Routine) -> Local {
+  defined := definitions(routine)
+  twice := second_holders(routine)
+  uses := address_uses(routine)
+  left := left_as_it_is(routine)
+  mut twice_sources: Set[ValueIndex] = Set {}
+  for (value, _) in twice.items() {
+    mut twice_sources.insert(source(defined, value))
+  }
+  mut unique: Set[ValueIndex] = Set {}
+  mut slots: Set[SlotIndex] = Set {}
+  mut places: Set[usize] = Set {}
+  if !left {
+    for (value, operation) in defined.items() {
+      if candidate(operation) && !twice_sources.contains(source(defined, value)) {
+        mut unique.insert(value)
+      }
+    }
+    for slot in 0..routine.slot_kinds.len() {
+      if is_counted(routine.slot_kinds[slot]) {
+        mut slots.insert(SlotIndex(slot))
+      }
+    }
+    places = assumptions.places.get(routine.name) or { Set {} }
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    mut next_slots: Set[SlotIndex] = Set {}
+    for slot in slots {
+      if slot_stays(assumptions, defined, uses, unique, slots, places, routine, slot) {
+        mut next_slots.insert(slot)
+      }
+    }
+    mut next_places: Set[usize] = Set {}
+    for position in places {
+      if place_stays(assumptions, defined, uses, unique, slots, places, address: position) {
+        mut next_places.insert(position)
+      }
+    }
+    mut next_unique: Set[ValueIndex] = Set {}
+    for value in unique {
+      if source_unique(assumptions, defined, unique, slots, places, routine, value) {
+        mut next_unique.insert(value)
+      }
+    }
+    if next_slots.len() != slots.len()
+      || next_places.len() != places.len()
+      || next_unique.len() != unique.len() {
+      changed = true
+    }
+    slots = next_slots
+    places = next_places
+    unique = next_unique
+  }
+  mut returns_unique := !left
+  mut place_arguments: []PlaceArgument = []
+  for block in routine.blocks {
+    match block.end {
+      ReturnValue(value) => if !unique.contains(value) {
+        returns_unique = false
+      },
+      _ => {},
+    }
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, arguments } => {
+          for position in 0..arguments.len() {
+            mut place_arguments.push(
+              PlaceArgument {
+                callee: function,
+                position,
+                unique: !left
+                  && unique_place(defined, slots, places, routine, address: arguments[position]),
+              },
+            )
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  Local { unique, slots, places, returns_unique, place_arguments }
+}
+
+/// Whether `address` is a unique place: the address of a unique slot, or a parameter that is a unique place.
+fn unique_place(
+  defined: Dict[ValueIndex, Operation],
+  slots: Set[SlotIndex],
+  places: Set[usize],
+  routine: Routine,
+  address: ValueIndex,
+) -> Bool {
+  if address.value < routine.parameters.len() {
+    return places.contains(address.value)
+  }
+  match defined.get(address) {
+    Some(SlotAddress(slot)) => slots.contains(slot),
+    _ => false,
+  }
+}
+
+/// Whether each use of `address` keeps a unique place one: a read gives a unique value, a write is of one (or of 0) and the old word it takes is unique, and it is given only to a parameter that is a unique place.
+fn place_stays(
+  assumptions: Assumptions,
+  defined: Dict[ValueIndex, Operation],
+  uses: Dict[ValueIndex, []AddressUse],
+  unique: Set[ValueIndex],
+  slots: Set[SlotIndex],
+  places: Set[usize],
+  address: ValueIndex,
+) -> Bool {
+  for use_ in uses.get(address) or [] {
+    match use_ {
+      ReadAt { result } => if !unique.contains(result) {
+        return false
+      },
+      WrittenAt { value, result } => {
+        if !unique.contains(value) && !is_zero(defined, value) {
+          return false
+        }
+        match result {
+          Some(taken) => if !unique.contains(taken) {
+            return false
+          },
+          None => {},
+        }
+      },
+      PassedTo { callee, position } => if !(assumptions.places.get(callee) or { Set {} }).contains(
+        position,
+      ) {
+        return false
+      },
+      Escapes => return false,
+    }
+  }
+  true
+}
+
+/// Whether a slot stays unique: each value written to it is unique or 0, each value read or taken out of it is unique, and each of its addresses stays a unique place.
+fn slot_stays(
+  assumptions: Assumptions,
+  defined: Dict[ValueIndex, Operation],
+  uses: Dict[ValueIndex, []AddressUse],
+  unique: Set[ValueIndex],
+  slots: Set[SlotIndex],
+  places: Set[usize],
+  routine: Routine,
+  slot: SlotIndex,
+) -> Bool {
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        WriteSlot { slot: written, value } => if written == slot
+          && !unique.contains(value)
+          && !is_zero(defined, value) {
+          return false
+        },
+        SwapSlot { slot: written, value } => if written == slot
+          && (!unique.contains(value) && !is_zero(defined, value)
+            || !unique.contains(instruction.defines)) {
+          return false
+        },
+        ReadSlot(read) => if read == slot && !unique.contains(instruction.defines) {
+          return false
+        },
+        SlotAddress(taken) => if taken == slot
+          && !place_stays(
+            assumptions,
+            defined,
+            uses,
+            unique,
+            slots,
+            places,
+            address: instruction.defines,
+          ) {
+          return false
+        },
+        _ => {},
+      }
+    }
+  }
+  true
+}
+
+/// Whether a value's source keeps it unique: a `Unique` or `HeldOnce` makes a block held once, an allocation routine or a routine with a fresh result gives one, a unique slot or place gives its unique word, and a value seen as another type is unique when what it is seen from is.
+fn source_unique(
+  assumptions: Assumptions,
+  defined: Dict[ValueIndex, Operation],
+  unique: Set[ValueIndex],
+  slots: Set[SlotIndex],
+  places: Set[usize],
+  routine: Routine,
+  value: ValueIndex,
+) -> Bool {
+  match defined.get(value) {
+    Some(Unique { .. }) => true,
+    Some(HeldOnce(_)) => true,
+    Some(CallNamed { function, .. }) => allocation_root(function)
+      || assumptions.fresh.contains(function),
+    Some(ReadSlot(slot)) => slots.contains(slot),
+    Some(SwapSlot { slot, .. }) => slots.contains(slot),
+    Some(Load { address, offset, .. }) => offset == 0
+      && unique_place(defined, slots, places, routine, address),
+    Some(Replace { address, offset, .. }) => offset == 0
+      && unique_place(defined, slots, places, routine, address),
+    Some(Same(from)) => unique.contains(from),
+    Some(Take(from)) => unique.contains(from),
+    Some(Move(from)) => unique.contains(from),
+    _ => false,
+  }
+}
+
+/// The unique values of `routine` under the program's worked-out assumptions.
+pub fn unique_values(summaries: Assumptions, routine: Routine) -> Set[ValueIndex] {
+  local_analysis(assumptions: summaries, routine).unique
+}
+
+/// The unique slots of `routine` under the program's worked-out assumptions.
+pub fn unique_slots(summaries: Assumptions, routine: Routine) -> Set[SlotIndex] {
+  local_analysis(assumptions: summaries, routine).slots
+}
+
+/// For each `Unique` of the routine that keeps its test, why (`advise` prints it with the line).
+pub fn missed(summaries: Assumptions, routine: Routine) -> Dict[ValueIndex, Missed] {
+  mut reasons: Dict[ValueIndex, Missed] = Dict {}
+  if left_as_it_is(routine) {
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        if instruction.operation is (Unique { .. }) {
+          mut reasons.insert(key: instruction.defines, value: LeftAsItIs)
+        }
+      }
+    }
+    return reasons
+  }
+  local := local_analysis(assumptions: summaries, routine)
+  defined := definitions(routine)
+  twice := second_holders(routine)
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        Unique { value, .. } => if !local.unique.contains(value) {
+          mut reasons.insert(
+            key:   instruction.defines,
+            value: why_not_unique(summaries, defined, twice, local, value),
+          )
+        },
+        _ => {},
+      }
+    }
+  }
+  reasons
+}
+
+/// Why `value` is not unique: the first cause found going back from it to its source.
+fn why_not_unique(
+  summaries: Assumptions,
+  defined: Dict[ValueIndex, Operation],
+  twice: Dict[ValueIndex, (usize, usize)],
+  local: Local,
+  value: ValueIndex,
+) -> Missed {
+  for (held, at) in twice.items() {
+    if source(defined, value: held) == source(defined, value) {
+      return KeptTwice { block: at.0, instruction: at.1 }
+    }
+  }
+  match defined.get(source(defined, value)) {
+    Some(ReadSlot(slot)) => SharedSlot { slot },
+    Some(SwapSlot { slot, .. }) => SharedSlot { slot },
+    Some(Load { .. }) => SharedPlace,
+    Some(Replace { .. }) => SharedPlace,
+    Some(CallNamed { function, .. }) => if summaries.fresh.contains(function) {
+      NotMade
+    } else {
+      NotFresh { callee: function }
+    },
+    _ => NotMade,
+  }
+}
+
+/// An instruction without its count test: a `Unique` of a value of `unique` not in `twice` (the values with a source some `Dup`, `TakeOut` or `Retain` gives a second holder) is a `HeldOnce` of it; any other instruction is left as it is.
+pub fn without_test(unique, twice: Set[ValueIndex], instruction: Instruction) -> Instruction
+  ensures same_but_test(before: instruction, after: it)
+  ensures held_once_alone(twice, before: instruction, after: it) {
+  match instruction.operation {
+    Unique { value, .. } => if unique.contains(value) && !twice.contains(value) {
+      mut made := instruction
+      made.operation = HeldOnce(value)
+      made
+    } else {
+      instruction
+    },
+    _ => instruction,
+  }
+}
+
+/// Whether `after` is `before`, or `before` is a `Unique` and `after` a `HeldOnce` of the same value, defining the same value of the same type.
+pub fn same_but_test(before, after: Instruction) -> Bool {
+  if before == after {
+    return true
+  }
+  match (before.operation, after.operation) {
+    (Unique { value, .. }, HeldOnce(kept)) => value == kept
+      && before.defines == after.defines
+      && before.gives == after.gives,
+    _ => false,
+  }
+}
+
+/// Whether a `HeldOnce` the rewrite made (`after`, from a `before` that is no `HeldOnce`) is of a value `twice` does not hold.
+pub fn held_once_alone(twice: Set[ValueIndex], before, after: Instruction) -> Bool {
+  match after.operation {
+    HeldOnce(value) => before.operation is HeldOnce(_) || !twice.contains(value),
+    _ => true,
+  }
+}
+
+/// The values of a routine with the source of a value given a second holder (`Dup`, `TakeOut`, `Retain`): every value seen as another type from it, and it.
+fn held_twice(_routine: Routine, defined: Dict[ValueIndex, Operation]) -> Set[ValueIndex] {
+  mut sources: Set[ValueIndex] = Set {}
+  for (value, _) in second_holders(_routine).items() {
+    mut sources.insert(source(defined, value))
+  }
+  mut twice: Set[ValueIndex] = Set {}
+  for (value, _) in defined.items() {
+    if sources.contains(source(defined, value)) {
+      mut twice.insert(value)
+    }
+  }
+  for position in 0.._routine.parameters.len() {
+    if sources.contains(ValueIndex(position)) {
+      mut twice.insert(ValueIndex(position))
+    }
+  }
+  twice
+}
+
+/// A counted routine without the count tests its unique values need not do: each instruction `without_test`.
+pub fn without_unique_counts(summaries: Assumptions, routine: Routine) -> Routine {
+  unique := unique_values(summaries, routine)
+  if unique.len() == 0 {
+    return routine
+  }
+  defined := definitions(routine)
+  twice := held_twice(routine, defined)
+  mut changed := routine
+  changed.blocks = [BasicBlock {
+    instructions: [without_test(unique, twice, instruction) for instruction in block.instructions],
+    end: block.end,
+  } for block in routine.blocks]
+  changed
 }
 
 /// The counted program with `without_unique_counts` applied to each routine.
-pub fn uniqueness_applied(program: CountedProgram) -> CountedProgram {
-  ?uniqueness_applied
+pub fn uniqueness_applied(program: Program) -> Program {
+  worked := summaries(program)
+  mut applied := program
+  applied.functions = [without_unique_counts(
+    summaries: worked,
+    routine,
+  ) for routine in program.functions]
+  applied
+}
+
+/// How many `Unique`s a program holds, and how many `HeldOnce`s: the count tests left and those the analysis took away, for `STRATA_UNIQUE_REPORT`.
+pub fn unique_tests(program: Program) -> (usize, usize) {
+  mut tested: usize = 0
+  mut known: usize = 0
+  for routine in program.functions {
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          Unique { .. } => {
+            tested += 1
+          },
+          HeldOnce(_) => {
+            known += 1
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  (tested, known)
 }
 
 /// Whether a run that follows the counts, at each instruction of `routine` that reads a value of `values`, finds that value's block held by exactly one place.
@@ -65,7 +747,7 @@ pub fn held_once_at_reads(
   ?held_once_at_reads
 }
 
-/// The lemma the others rest on: a unique value's block has one holder wherever the routine reads it. By induction over the run: the allocation gives one holder; no `Dup` or `TakeOut` of it adds one; a lent callee gives back what it was lent (`parameters_stay_borrowed`); a place it is given to is itself held once, so nothing reads it through a second path.
+/// The lemma the others rest on: a unique value's block has one holder wherever the routine reads it. By induction over the run: an allocation, a `Unique` and a fresh routine give one holder; no `Dup`, `TakeOut` or `Retain` of it or of a value with its source adds one; a unique slot or place only ever holds unique values and gives out no second holder; a lent callee gives back what it was lent (`parameters_stay_borrowed`); no routine left as it is (`left_as_it_is`) makes one.
 law unique_held_once(
   program: CountedProgram,
   world: World,
@@ -82,13 +764,13 @@ law unique_held_once(
   )
   by ?proof_of_unique_held_once
 
-/// No unique value is read after it is freed: the program without the unique values' count work is never stuck where the counted program is not. A `Drop` that frees without a test frees a block of one holder (`unique_held_once`), which is what the tested `Drop` did, and `drops_come_last` puts it after the value's last read.
+/// No unique value is read after it is freed: the program without the unique values' count tests is never stuck where the counted program is not.
 law unique_never_read_freed(program: CountedProgram, world: World, steps: Int where it >= 0)
   requires !(run(program, world, counts: Followed, steps) is Stuck)
   holds !(run(program: uniqueness_applied(program), world, counts: Followed, steps) is Stuck)
   by ?proof_of_unique_never_read_freed
 
-/// In-place writes on a unique value are seen by no other holder: the program without the unique values' count work gives what the counted program gives. A `Unique` of a block of one holder gives the block itself in `run_counted` (`unique_held_once`), so leaving the test out changes no word any run reads.
+/// In-place writes on a unique value are seen by no other holder: the program without the unique values' count tests gives what the counted program gives. A `Unique` of a block of one holder gives the block itself in `run_counted` (`unique_held_once`), which is what a `HeldOnce` gives.
 law unique_writes_invisible(program: CountedProgram, world: World, steps: Int where it >= 0)
   holds agree(
     first:  run(program: uniqueness_applied(program), world, counts: Followed, steps),
@@ -96,9 +778,16 @@ law unique_writes_invisible(program: CountedProgram, world: World, steps: Int wh
   )
   by ?proof_of_unique_writes_invisible
 
-/// The analysis only ever removes count work: what it leaves of a routine is the routine but for `Unique`s made the value itself and `Drop`s made untested frees, so its worst case is today's routine.
+/// The analysis only takes count tests away: a routine with no unique value is left as it was, so the worst case is today's routine.
 law uniqueness_only_removes(program: CountedProgram, routine: Routine)
   requires program.functions.contains(routine)
     && unique_values(summaries: summaries(program), routine).len() == 0
   holds without_unique_counts(summaries: summaries(program), routine) == routine
-  by ?proof_of_uniqueness_only_removes
+
+/// The static invariant `verify` proves for the trial: the rewrite changes an instruction only from a `Unique` to a `HeldOnce` of the same value (`without_test`'s contract, for each instruction `without_unique_counts` maps).
+law rewrite_changes_only_tests(unique, twice: Set[ValueIndex], instruction: Instruction)
+  holds same_but_test(before: instruction, after: without_test(unique, twice, instruction))
+
+/// The static invariant of the trial's soundness: each `HeldOnce` the rewrite makes is of a value with no source a `Dup`, `TakeOut` or `Retain` gives a second holder (`held_twice`).
+law rewrite_never_held_twice(unique, twice: Set[ValueIndex], instruction: Instruction)
+  holds held_once_alone(twice, before: instruction, after: without_test(unique, twice, instruction))

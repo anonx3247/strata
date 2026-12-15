@@ -204,6 +204,8 @@ pub type Operation =
   | Move(ValueIndex)
   /// A block with what `value` holds that is held once: `value` itself when one place holds it, else the copy the routine `copy` makes. It takes the holder `value` was given with.
   | Unique { pub value: ValueIndex, pub copy: String }
+  /// `value` itself, a block known held once where the program is compiled (`backend.mir.uniqueness`): a `Unique` with no test. It takes the holder `value` was given with.
+  | HeldOnce(ValueIndex)
   /// A call of a function or an extern of the program by name.
   | CallNamed { pub function: String, pub arguments: []ValueIndex }
   /// A call of the function at `address`, which takes values of the arguments' types and gives a value of the type the instruction gives.
@@ -618,6 +620,8 @@ fn instruction_fits(
     Unique { value, copy } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word)
       && takes_one_word(signatures, name: copy),
+    HeldOnce(value) => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Word),
     CallNamed { function: function_, arguments } => match signatures.get(function_) {
       Some(signature) => instruction.gives == signature.result
         && all_usable(function, defined, indices: arguments, wanted: signature.parameters)
@@ -977,7 +981,7 @@ pub fn credits_step(
       credit(routine, mut credits, value, change: -1)
       credit(routine, mut credits, value: own, change: 1)
     },
-    Unique { value, .. } => {
+    Unique { value, .. } | HeldOnce(value) => {
       credit(routine, mut credits, value, change: -1)
       credit(routine, mut credits, value: own, change: 1)
     },
@@ -1051,7 +1055,7 @@ fn block_balances(
       WriteSlot { slot, .. } => if is_counted(slot_kind(routine, slot)) && may_hold(held, slot) {
         return false
       },
-      Unique { .. } => {
+      Unique { .. } | HeldOnce(_) => {
         mut unique.insert(own)
       },
       Drop { .. } => {
@@ -1131,6 +1135,7 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
     Take(value) => [value],
     Move(value) => [value],
     Unique { value, .. } => [value],
+    HeldOnce(value) => [value],
     CallNamed { arguments, .. } => arguments,
     CallAddress { address, arguments } => [address] + arguments,
     Dup(value) => [value],
@@ -1168,6 +1173,7 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
     Take(read) => read == value,
     Move(read) => read == value,
     Unique { value: read, .. } => read == value,
+    HeldOnce(read) => read == value,
     CallNamed { arguments, .. } => arguments.contains(value),
     CallAddress { address, arguments } => address == value || arguments.contains(value),
     Dup(read) => read == value,

@@ -118,6 +118,7 @@ use backend.mir.{
   Take,
   Move,
   Unique,
+  HeldOnce,
   CallNamed,
   CallAddress,
   Dup,
@@ -2142,6 +2143,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
     Same(value) => operand(place, values, index: value),
     Take(value) => operand(place, values, index: value),
     Move(value) => operand(place, values, index: value),
+    HeldOnce(value) => operand(place, values, index: value),
     Unique { value, copy } => call_named(
       place,
       name:      copy,
