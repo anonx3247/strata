@@ -1,0 +1,12 @@
+//! An `arc` block given to a function that neither keeps its parameter nor gives it to a task: refused (SPEC.md 10.5).
+
+use core.allocator.arc
+
+/// The number of words, read only.
+fn counted(words: Arc[[]String]) -> usize {
+  words.held().len()
+}
+
+fn main() {
+  _ := counted(words: arc { ["a", "b"] })
+}
