@@ -298,6 +298,11 @@ noalloc fn byte_is(source: String, position: usize, value: u8) -> Bool
 /// are laid out as they come (`layout`). Tokens are read only before
 /// `stop`, a line's start or the end of the text.
 fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize) -> Scan ! LexError
+  ensures laying
+    || match it {
+      Ok(scanned) => in_order_up_to(tokens: scanned.tokens, count: scanned.tokens.len()),
+      Err(_) => true,
+    }
   decreases source.byte_len() - start {
   mut tokens: []Token = []
   mut laid := Layout {
@@ -312,15 +317,15 @@ fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize
   mut depth := 0
   mut module_doc_allowed := true
   mut after_dot := false
+  in_order_none(tokens)
   while position < stop
-    invariant position >= start {
+    invariant position >= start
+    invariant laying || in_order_up_to(tokens, count: tokens.len()) && ends_by(tokens, position) {
     byte := source.byte_at(position)
     if byte == 32 || byte == 9 {
       position += 1
       space = true
-      continue
-    }
-    if byte == 10 || byte == 13 && byte_is(source, position: position + 1, value: 10) {
+    } else if byte == 10 || byte == 13 && byte_is(source, position: position + 1, value: 10) {
       if opening is Some(open) {
         return LexError { position: open, message: "an unclosed interpolation" }
       }
@@ -338,90 +343,95 @@ fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize
       position += size
       space = true
       after_dot = false
-      continue
-    }
-    if opening is Some(open) && byte == 125 && depth == 0 {
-      if tokens.len() == 0 && laid.kept.len() == 0 && laid.pending.len() == 0 {
-        return LexError { position: open, message: "an empty interpolation" }
-      }
-      return Scan { tokens, end: position + 1 }
-    }
-    mut kind := End
-    mut end := position
-    if byte == 102 && byte_is(source, position: position + 1, value: 34) {
-      mut parts: []FormatPart = []
-      mut cursor := position + 2
-      mut closed := false
-      while cursor < source.byte_len()
-        invariant cursor >= position + 2 {
-        run := read_format_text(source, start: position, position: cursor) except error {
-          return within(opening, error)
+    } else {
+      if opening is Some(open) && byte == 125 && depth == 0 {
+        if tokens.len() == 0 && laid.kept.len() == 0 && laid.pending.len() == 0 {
+          return LexError { position: open, message: "an empty interpolation" }
         }
-        if run.end < cursor || run.end >= source.byte_len() {
+        return Scan { tokens, end: position + 1 }
+      }
+      mut kind := End
+      mut end := position
+      if byte == 102 && byte_is(source, position: position + 1, value: 34) {
+        mut parts: []FormatPart = []
+        mut cursor := position + 2
+        mut closed := false
+        while cursor < source.byte_len()
+          invariant cursor >= position + 2 {
+          run := read_format_text(source, start: position, position: cursor) except error {
+            return within(opening, error)
+          }
+          if run.end < cursor || run.end >= source.byte_len() {
+            return within(opening, error: LexError { position, message: unclosed_string() })
+          }
+          if run.text != "" {
+            mut parts.push(FormatText(run.text))
+          }
+          if run.closes {
+            closed = true
+            cursor = run.end + 1
+            break
+          }
+          inner := scan(
+            source,
+            start:   run.end + 1,
+            opening: run.end,
+            laying:  false,
+            stop:    source.byte_len(),
+          )!
+          if inner.end <= run.end {
+            return LexError { position: run.end, message: "an unclosed interpolation" }
+          }
+          mut parts.push(Interpolation(inner.tokens))
+          cursor = inner.end
+        }
+        if !closed {
           return within(opening, error: LexError { position, message: unclosed_string() })
         }
-        if run.text != "" {
-          mut parts.push(FormatText(run.text))
+        kind = FormatStringToken(parts)
+        end = cursor
+      } else {
+        read := read_token(source, position, after_dot) except error {
+          return within(opening, error)
         }
-        if run.closes {
-          closed = true
-          cursor = run.end + 1
-          break
+        kind = read.kind
+        end = read.end
+      }
+      if end <= position {
+        return LexError {
+          position,
+          message: "a character not allowed outside strings and comments",
         }
-        inner := scan(
-          source,
-          start:   run.end + 1,
-          opening: run.end,
-          laying:  false,
-          stop:    source.byte_len(),
-        )!
-        if inner.end <= run.end {
-          return LexError { position: run.end, message: "an unclosed interpolation" }
+      }
+      if is_comment(kind) {
+        if opening != None {
+          return LexError { position, message: "a comment in an interpolation" }
         }
-        mut parts.push(Interpolation(inner.tokens))
-        cursor = inner.end
+        if kind is ModuleDocToken && !module_doc_allowed {
+          return LexError { position, message: "`//!` after the first token" }
+        }
+      } else {
+        module_doc_allowed = false
       }
-      if !closed {
-        return within(opening, error: LexError { position, message: unclosed_string() })
+      if kind == Punctuation(MarkOpenBrace) {
+        if opening is Some(open) && position == open + 1 {
+          return LexError { position: open, message: "`{{` in an f-string" }
+        }
+        depth += 1
       }
-      kind = FormatStringToken(parts)
-      end = cursor
-    } else {
-      read := read_token(source, position, after_dot) except error { return within(opening, error) }
-      kind = read.kind
-      end = read.end
-    }
-    if end <= position {
-      return LexError { position, message: "a character not allowed outside strings and comments" }
-    }
-    if is_comment(kind) {
-      if opening != None {
-        return LexError { position, message: "a comment in an interpolation" }
+      if kind == Punctuation(MarkCloseBrace) {
+        depth -= 1
       }
-      if kind is ModuleDocToken && !module_doc_allowed {
-        return LexError { position, message: "`//!` after the first token" }
-      }
-    } else {
-      module_doc_allowed = false
+      emit(
+        mut tokens,
+        mut laid,
+        token: Token { kind, position, length: end - position, space_before: space },
+        laying,
+      )
+      space = is_comment(kind)
+      after_dot = kind == Punctuation(MarkDot)
+      position = end
     }
-    if kind == Punctuation(MarkOpenBrace) {
-      if opening is Some(open) && position == open + 1 {
-        return LexError { position: open, message: "`{{` in an f-string" }
-      }
-      depth += 1
-    }
-    if kind == Punctuation(MarkCloseBrace) {
-      depth -= 1
-    }
-    emit(
-      mut tokens,
-      mut laid,
-      token: Token { kind, position, length: end - position, space_before: space },
-      laying,
-    )
-    space = is_comment(kind)
-    after_dot = kind == Punctuation(MarkDot)
-    position = end
   }
   if opening is Some(open) {
     return LexError { position: open, message: "an unclosed interpolation" }
@@ -439,13 +449,114 @@ fn scan(source: String, start: usize, opening: usize?, laying: Bool, stop: usize
 }
 
 /// A token scanned, added to `tokens` as it is, or to `laid` when `laying`.
-fn emit(mut tokens: []Token, mut laid: Layout, token: Token, laying: Bool) {
+fn emit(mut tokens: []Token, mut laid: Layout, token: Token, laying: Bool)
+  ensures laying || tokens.len() > 0 && tokens[tokens.len() - 1] == token
+  ensures laying
+    || !in_order_up_to(tokens: old tokens, count: old tokens.len())
+    || !ends_by(tokens: old tokens, position: token.position)
+    || in_order_up_to(tokens, count: tokens.len()) {
   if laying {
     lay(mut laid, token)
   } else {
+    in_order_after(tokens, token)
     mut tokens.push(token)
   }
 }
+
+/// Whether the token at `index` ends by the start of the next, when there is one.
+fn ends_by_next(tokens: []Token, index: usize) -> Bool {
+  index >= tokens.len()
+    || index + 1 >= tokens.len()
+    || ends_before(token: tokens[index], position: tokens[index + 1].position)
+}
+
+/// Whether `token` ends by `position`.
+fn ends_before(token: Token, position: usize) -> Bool {
+  token.length <= position && token.position <= position - token.length
+}
+
+/// Whether each of the first `count` tokens ends by the start of the next.
+fn in_order_up_to(tokens: []Token, count: usize) -> Bool
+  decreases count {
+  if count <= 0 {
+    true
+  } else {
+    in_order_up_to(tokens, count: count - 1) && ends_by_next(tokens, index: count - 1)
+  }
+}
+
+/// Whether the last token, if any, ends by `position`.
+fn ends_by(tokens: []Token, position: usize) -> Bool {
+  tokens.len() == 0 || ends_before(token: tokens[tokens.len() - 1], position)
+}
+
+/// Being in order up to `count` is being in order up to the token before and that token ending by the start of the next.
+law in_order_step(tokens: []Token, count: usize)
+  requires 0 < count
+  holds in_order_up_to(tokens, count)
+    == (in_order_up_to(tokens, count: count - 1) && ends_by_next(tokens, index: count - 1))
+  by simplify
+
+/// Adding a token keeps the order of the tokens before the last.
+law in_order_pushed(tokens: []Token, token: Token, count: usize)
+  requires count < tokens.len()
+  holds in_order_up_to(tokens: tokens + [token], count) == in_order_up_to(tokens, count)
+  by {
+    if count <= 0 {
+      simplify
+    } else {
+      in_order_pushed(tokens, token, count: count - 1)
+      in_order_step(tokens, count)
+      simplify
+    }
+  }
+
+/// No tokens are out of order before the first.
+law in_order_none(tokens: []Token)
+  holds in_order_up_to(tokens, count: 0)
+  by simplify
+
+/// Tokens in order, followed by a token that starts after the last ends, are in order.
+law in_order_after(tokens: []Token, token: Token)
+  holds {
+    in_order_step(tokens: tokens + [token], count: tokens.len() + 1)
+    if tokens.len() == 0 {
+      in_order_none(tokens: tokens + [token])
+    } else {
+      in_order_step(tokens: tokens + [token], count: tokens.len())
+      in_order_pushed(tokens, token, count: tokens.len() - 1)
+      in_order_step(tokens, count: tokens.len())
+    }
+    in_order_up_to(tokens, count: tokens.len()) && ends_by(tokens, position: token.position)
+      ==> in_order_up_to(tokens: tokens + [token], count: tokens.len() + 1)
+  }
+
+/// Tokens in order up to `count` have each token before `count` end by the start of the next.
+law in_order_at(tokens: []Token, count, index: usize)
+  requires index < count
+  holds (in_order_up_to(tokens, count) && !ends_by_next(tokens, index)) == false
+  by {
+    in_order_step(tokens, count)
+    if index + 1 < count {
+      in_order_at(tokens, count: count - 1, index)
+      if in_order_up_to(tokens, count: count - 1) {
+        if ends_by_next(tokens, index) {
+          simplify
+        } else {
+          simplify
+        }
+      } else {
+        simplify
+      }
+    } else {
+      lemma last: count - 1 == index by arithmetic
+      if ends_by_next(tokens, index) {
+        simplify by last
+      } else {
+        simplify by last
+      }
+    }
+  }
 
 /// Reads an f-string's text from `position` up to its closing quote or its
 /// next interpolation. `start` is the f-string's.
@@ -1381,11 +1492,17 @@ pub law spans_slice_back_to_their_text(_text: String, index: usize)
 
 /// Section 1.11: tokens come in the order of the text, and never overlap.
 pub law tokens_in_order(_text: String, index: usize)
-  holds match scan_text(_text) {
-    Ok(scanned) => index + 1 < scanned.tokens.len()
-      ==> scanned.tokens[index].position + scanned.tokens[index].length
-        <= scanned.tokens[index + 1].position,
-    Err(_) => true,
+  holds {
+    if scan_text(_text) is Ok(scanned)
+      && index < scanned.tokens.len()
+      && index + 1 < scanned.tokens.len() {
+      in_order_at(tokens: scanned.tokens, count: scanned.tokens.len(), index)
+    }
+    match scan_text(_text) {
+      Ok(scanned) => index < scanned.tokens.len() && index + 1 < scanned.tokens.len()
+        ==> ends_before(token: scanned.tokens[index], position: scanned.tokens[index + 1].position),
+      Err(_) => true,
+    }
   }
 
 /// Section 1.11: an identifier is never a keyword.
