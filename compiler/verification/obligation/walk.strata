@@ -1110,7 +1110,7 @@ fn same_bits(mut walk: Walk, frame: Frame, value: Int, to_signed: Bool, node: us
 }
 
 /// A binder's term when a callee's body is left: at the first `return` whose condition holds, else at the body's end; None when some exit lacks it or gives another sort.
-fn after_returns(mut walk: Walk, frame: Frame, inside: Frame, binder: Int, node: usize?) -> Int? {
+fn after_returns(mut walk: Walk, frame, inside: Frame, binder: Int, node: usize?) -> Int? {
   mut value := inside.env.get(binder)?
   mut index := inside.returned.len().to_int() - 1
   while index >= 0 {
@@ -1122,7 +1122,7 @@ fn after_returns(mut walk: Walk, frame: Frame, inside: Frame, binder: Int, node:
     value = chosen(mut walk, frame, condition, then: there, otherwise: value, node)
     index -= 1
   }
-  Some(value)
+  value
 }
 
 /// The value that is `then` where `condition` holds and `otherwise` elsewhere.
