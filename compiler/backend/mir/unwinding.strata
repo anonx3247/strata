@@ -1,0 +1,141 @@
+//! Landing pads of a counted routine (SPEC.md 9.2, unwinding): for each call that may unwind, the holders its frame lets go of when the call does.
+
+use backend.mir.{
+  Routine,
+  Operation,
+  ValueIndex,
+  SlotIndex,
+  CountedWord,
+  Cleanup,
+  CleanupDrop,
+  Kind,
+  Counted,
+  CallNamed,
+  CallAddress,
+  is_counted,
+  value_kind,
+  slot_kind,
+  may_hold,
+  held_step,
+  held_at_starts,
+  credits_step,
+}
+
+/// The C functions of the runtime that may stop the running task (a panic, a cancellation, a wait a cancellation ends), by symbol: a call of any other C function never unwinds.
+pub fn stopping_symbols() -> Set[String] {
+  Set {
+    "strata_panic",
+    "strata_fail",
+    "strata_attend",
+    "strata.poll",
+    "strata_blocking_call",
+    "strata_channel_send",
+    "strata_channel_receive",
+    "strata_descriptor_wait",
+    "strata_race_wait",
+    "strata_scope_end",
+    "strata_select_begin",
+    "strata_select_arm",
+    "strata_select_deadline",
+    "strata_select_wait",
+    "strata_task_await",
+    "strata_task_spawn",
+    "strata_task_take",
+    "strata_task_yield",
+    "strata_time_sleep",
+  }
+}
+
+/// Whether a call may unwind: a call through an address, a call of a routine, or a call of a foreign function `stopping` names. `foreign` names the program's foreign functions.
+pub fn may_unwind(operation: Operation, foreign, stopping: Set[String]) -> Bool {
+  match operation {
+    CallAddress { .. } => true,
+    CallNamed { function, .. } => !foreign.contains(function) || stopping.contains(function),
+    _ => false,
+  }
+}
+
+/// The holders a cleanup drops of one value or slot `held` of kind `kind`: itself, or each counted word of an aggregate of a kind `parts` names.
+fn drops_of(parts: Dict[String, []CountedWord], kind: Kind, held: usize) -> []CleanupDrop {
+  match kind {
+    Counted { release } => match parts.get(release) {
+      Some(words) => [CleanupDrop {
+        held,
+        word: word.word,
+        release: word.release,
+      } for word in words],
+      None => [CleanupDrop { held, word: None, release }],
+    },
+    _ => [],
+  }
+}
+
+/// The cleanup of each call of a counted routine that may unwind and holds something to let go of, by the value the call defines: the holders its block owes after the call but of what the call gives (`credits_step`), and the counted slots that may hold before it. `owning`, `keeping` and `parts` are as `block_balances` and `aggregate_parts` have them.
+pub fn routine_cleanups(
+  owning: Set[String],
+  keeping: Dict[String, Set[ValueIndex]],
+  parts: Dict[String, []CountedWord],
+  foreign, stopping: Set[String],
+  routine: Routine,
+) -> Dict[ValueIndex, Cleanup] {
+  mut cleanups: Dict[ValueIndex, Cleanup] = Dict {}
+  if routine.by_hand {
+    return cleanups
+  }
+  starts := held_at_starts(routine)
+  mut index: usize = 0
+  for block in routine.blocks {
+    if !routine.uncounted.contains(index) {
+      mut held: Dict[SlotIndex, Bool] = starts.get(index) or { Dict {} }
+      mut credits: Dict[ValueIndex, Int] = Dict {}
+      if index == 0 {
+        for parameter in routine.kept.to_list() {
+          if is_counted(value_kind(routine, value: parameter)) {
+            mut credits.insert(key: parameter, value: 1)
+          }
+        }
+      }
+      for instruction in block.instructions {
+        credits_step(owning, keeping, routine, mut credits, instruction)
+        if may_unwind(operation: instruction.operation, foreign, stopping) {
+          mut drops: []CleanupDrop = []
+          for (value, owed) in credits.items() {
+            if value != instruction.defines {
+              for _ in 0..owed {
+                drops += drops_of(parts, kind: value_kind(routine, value), held: value.value)
+              }
+            }
+          }
+          mut slots: []CleanupDrop = []
+          for slot in held.keys() {
+            if may_hold(held, slot) {
+              slots += drops_of(parts, kind: slot_kind(routine, slot), held: slot.value)
+            }
+          }
+          if drops.len() > 0 || slots.len() > 0 {
+            mut cleanups.insert(key: instruction.defines, value: Cleanup { drops, slots })
+          }
+        }
+        held_step(routine, mut held, operation: instruction.operation)
+      }
+    }
+    index += 1
+  }
+  cleanups
+}
+
+/// `cleanups` with each value moved where `shift` puts it: the calls they are by, and the values they drop. Slots stay.
+pub fn cleanups_shifted(
+  cleanups: Dict[ValueIndex, Cleanup],
+  shift: (ValueIndex) -> ValueIndex,
+) -> Dict[ValueIndex, Cleanup] {
+  mut moved: Dict[ValueIndex, Cleanup] = Dict {}
+  for (call, cleanup) in cleanups.items() {
+    drops := [CleanupDrop {
+      ...dropped,
+      held: shift(ValueIndex(dropped.held)).value,
+    } for dropped in cleanup.drops]
+    mut moved.insert(key: shift(call), value: Cleanup { drops, slots: cleanup.slots })
+  }
+  moved
+}

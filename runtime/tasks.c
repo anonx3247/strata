@@ -106,6 +106,7 @@
 #include <errno.h>
 #include <sys/mman.h>
 #include <time.h>
+#include <unwind.h>
 #if defined(__APPLE__)
 #include <sys/event.h>
 #else
@@ -253,7 +254,7 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 // ---- what there is ----
 
 // core.memory's `Mutex`: the depth word it gives `strata_heap_copy` for a copy made straight into a heap; core.pages'
-// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark; the cell's word of the body its lock runs.
+// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark.
 #define MUTEX_COPY (-1)
 // core.memory's `ARC_SEAL`: the depth word that has `strata_heap_copy` seal a value for `arc` in place.
 #define ARC_SEAL (-2)
@@ -265,7 +266,6 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 #define MUTEX_STATE 1
 #define MUTEX_SENDER 7
 #define MUTEX_POISONED ((word)1 << 62)
-#define MUTEX_BODY 4
 
 typedef struct Task Task;
 typedef struct Carrier Carrier;
@@ -360,6 +360,8 @@ struct Task {
   int counted;  // it is in a counted wait (under the run's lock)
   int cancel;
   int stopping;
+  int unwound;  // its stop unwound its frames, each landing pad letting go of what the frame held (9.2)
+  struct _Unwind_Exception unwinding;
   int done, outcome;  // under the run's lock
   int supervised, own_thread, arm;
   int refs;
@@ -1093,6 +1095,8 @@ static void stuck_run(void) {
 // ---- checks: time slices and cancellation (9.5, 9.7) ----
 
 static void task_stop(Task *me) __attribute__((noreturn));
+// The program's stop routine of a forced unwind, which the compiler emits and `main` puts here (9.2): past the last frame it calls `strata_panic`, which ends the stop. While it is NULL a stop unwinds nothing.
+_Unwind_Stop_Fn strata_unwind_stop;
 
 static int cancelled(Task *me) { return __atomic_load_n(&me->cancel, __ATOMIC_RELAXED) && !me->stopping; }
 
@@ -2015,9 +2019,6 @@ static void task_end(Task *me, int outcome) {
     if (cell) {
       __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
       end_close((End *)cell[MUTEX_SENDER]);
-      word body = cell[MUTEX_BODY];
-      cell[MUTEX_BODY] = 0;
-      drop_by(body, (word)strata_drop_closure);
     }
     strata_heap_set(n->heap->pages);
   }
@@ -2091,6 +2092,13 @@ static void task_end(Task *me, int outcome) {
 
 // Stops the running task where it is (9.5): the tasks it started are cancelled and waited for, what it holds goes with its heap, its ends close. A task stopped because of a panic below it ends as panicked.
 static void task_stop(Task *me) {
+  if (!me->unwound && strata_unwind_stop) {
+    me->unwound = 1;
+    me->stopping = 1;
+    me->unwinding.exception_class = 0x5354524154410000ull;
+    me->unwinding.exception_cleanup = NULL;
+    _Unwind_ForcedUnwind(&me->unwinding, strata_unwind_stop, me);
+  }
   me->stopping = 1;
   me->selecting = 0;
   for (int at = 0; at < me->arm_count; at++) {
@@ -2367,6 +2375,7 @@ static int task_fault(void *address, void *context) {
 // A panic of the running task. Inside a supervised task it is that task's: the task that panicked stops, and so does the supervised one above it. Anywhere else it ends the program with the message and the calls that led to it, exit code 3.
 static void task_panic(const char *message, size_t length) {
   Task *me = me_now();
+  if (me && me->unwound) task_stop(me);
   Task *supervisor = me ? me->supervisor : NULL;
   if (supervisor && !me->stopping) {
     void *frames[48];

@@ -494,11 +494,13 @@ pub type Chunk = ?primitive
 impl Chunk {
   /// The first index.
   pub fn start(self) -> usize {
-    value_of(word_of(self) / 256)
+    word: usize = value_of(word_of(self))
+    word / 256
   }
   /// How many indices: the lanes on.
   pub fn count(self) -> usize {
-    value_of(word_of(self) % 256)
+    word: usize = value_of(word_of(self))
+    word % 256
   }
   /// One past the last index.
   pub fn end(self) -> usize {

@@ -2300,6 +2300,8 @@ total := scope {
 - When a supervised task panics, every task it started stops at its next cancellation point (section 9.5), and its copies of senders close (section 9.3). Its siblings and the task that started it go on, and `await` gives `Err(panic)`.
 - A panic in a task started by a supervised task, not itself supervised, counts as the supervised task's panic.
 - A stack overflow is a panic of the task that overflowed, like any other, caught by a guard page below its stack.
+- **Unwinding.** A task that stops, on a panic or on cancellation (section 9.5), drops every value its live calls own before it ends: the innermost call first, and in each call the values it still holds at the point it stopped. A value the call already moved out (to a place, a kept parameter, a channel, its result) is not its own and is not dropped there. Then the tasks it started are cancelled and waited for, its ends close, a lock it held is poisoned (section 10.8), and its heap is given back. Dropping only lets go of holders, so a `Mutex` copy or an `arc` value held by a stopped call is released, while the lock it held is still poisoned. A panic that ends the program unwinds nothing. A stack overflow unwinds nothing yet: the frames it overflowed are not walked.
+- Unwinding is built on the platform's unwinder: a call made while its caller holds counted values has a cleanup block that drops them. The path that doesn't panic runs no added instruction.
 
 ### 9.3 Channels
 

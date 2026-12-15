@@ -1,0 +1,27 @@
+//! A panic deep in nested calls of a supervised task unwinds its frames (SPEC.md 9.2): each frame lets go of the list, the text and the `Arc` it holds, so no block is left when the program ends.
+
+use std.io.Console
+
+/// Calls itself `depth` times, each frame holding a list, a text and a copy of `shared`, and panics in the last.
+fn deeper(depth: Int, shared: Arc[[]Int]) -> Int {
+  numbers := [depth, depth + 1, depth + 2]
+  name := f"frame {depth}"
+  held := shared
+  if depth == 0 {
+    panic("the deepest call panics")
+  }
+  below := deeper(depth: depth - 1, shared)
+  below + Int(numbers.len()) + Int(name.byte_len()) + Int(held.held().len())
+}
+
+fn main(cap console: Console) {
+  shared: Arc[[]Int] = arc {
+    [1, 2, 3]
+  }
+  caught: Bool = scope {
+    task: Task[Int ! Panic] = supervised spawn deeper(depth: 5, shared)
+    await task is Err(_)
+  }
+  console.print(f"the panic is caught: {caught}")
+  console.print(f"the shared list is whole: {shared.held().len()}")
+}

@@ -111,7 +111,7 @@ use verification.obligation.walk.{
   code_hash_of,
   current_hash,
   calls_of,
-  lemmas_called,
+  lemmas_reached,
   calls_itself,
   trait_method_calls,
   proof_is_auto,
@@ -602,7 +602,7 @@ fn place_after_laws(
     return
   }
   mut placed_keys.insert(key)
-  for stated_law in lemmas_called(walk, placed: item) {
+  for stated_law in lemmas_reached(walk, placed: item) {
     match by_key.get(stated_law) {
       Some(found) => place_after_laws(walk, by_key, item: found, mut placed_keys, mut ordered),
       None => (),
@@ -630,7 +630,7 @@ fn laws_relied_on(walk: Walk, placed: []Placed, selector: String?) -> Set[String
     key := mut waiting.pop() or break
     match by_key.get(key) {
       Some(item) => {
-        for stated_law in lemmas_called(walk, placed: item) {
+        for stated_law in lemmas_reached(walk, placed: item) {
           if !found.contains(stated_law) {
             mut found.insert(stated_law)
             mut waiting.push(stated_law)
@@ -927,11 +927,17 @@ pub fn verify_packages(
             }
             match found {
               Ok(ready) => {
-                mut working := ready
-                if recursion_equations_proven(t: mut working, key: called.function.id) {
-                  mut walk.equations_proven.insert(callee)
+                match equations_in_time(prover: ready.copy(), key: called.function.id, cap clock) {
+                  Some(asked) => {
+                    if asked.proven {
+                      mut walk.equations_proven.insert(callee)
+                    }
+                    translator = Some(asked.prover)
+                  },
+                  None => {
+                    translator = Some(ready)
+                  },
                 }
-                translator = Some(working)
               },
               Err(_) => (),
             }
@@ -1517,6 +1523,24 @@ pub fn verify_packages(
 
 /// A kernel proof that ended in time: its verdict, the definitions it read, and the translator it left.
 type KernelProof = { verdict: Verdict, reads: []Id, prover: Translator }
+
+/// What asking the kernel for a function's equations gives: whether it proved them, and the translator after it.
+type EquationsAsked = { proven: Bool, prover: Translator }
+
+/// Whether the kernel proves the equations of the function `key`, which calls itself, with the translator after it.
+fn equations_asked(prover: Translator, key: Id) -> EquationsAsked {
+  mut working := prover
+  proven := recursion_equations_proven(t: mut working, key)
+  EquationsAsked { proven, prover: working }
+}
+
+/// `equations_asked` run against `kernel_seconds()`: none when the time ran out.
+fn equations_in_time(prover: Translator, key: Id, cap clock: Clock) -> EquationsAsked? {
+  race {
+    equations_asked(prover: prover.copy(), key) as done => Some(done),
+    clock.after(seconds(kernel_seconds())) => None,
+  }
+}
 
 /// The kernel's proof of the law `key`, or of its assertion at `assert_node`, run against `kernel_seconds()`: none when the time ran out.
 fn proven_in_time(
