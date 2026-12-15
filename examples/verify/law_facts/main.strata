@@ -1,0 +1,45 @@
+/// The sum of the integers from 1 to `n`, none when `n` is not positive.
+fn sum_to(n: Int) -> Int
+  decreases n {
+  if n <= 0 {
+    0
+  } else {
+    n + sum_to(n: n - 1)
+  }
+}
+
+/// The sum reaches its last term, by induction, proven by the kernel.
+law sum_to_at_least(n: Int)
+  requires n >= 0
+  holds sum_to(n) >= n
+  by {
+    if n <= 0 {
+      simplify
+    } else {
+      sum_to_at_least(n: n - 1)
+      simplify
+    }
+  }
+
+/// The sum is at least twice its last term: false at 1, so never proven.
+law sum_to_doubles(n: Int)
+  requires n >= 0
+  holds sum_to(n) >= 2 * n
+
+/// The sum, at least `n` by the law `sum_to_at_least`.
+pub fn sum_at_least(n: Int where it >= 0) -> Int where it >= n {
+  sum_to_at_least(n)
+  sum_to(n)
+}
+
+/// The sum, claimed at least `2 * n` by a law that is not proven: unknown.
+pub fn sum_doubled(n: Int where it >= 0) -> Int where it >= 2 * n {
+  sum_to_doubles(n)
+  sum_to(n)
+}
+
+/// The sum for any `n`: the law's `requires` is not met for a negative one.
+pub fn sum_unchecked(n: Int) -> Int where it >= n {
+  sum_to_at_least(n)
+  sum_to(n)
+}

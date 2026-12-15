@@ -26,8 +26,9 @@ use verification.smt.verdict.{
   KernelTimedOut,
   Kernel,
   Verdict,
+  is_proven,
 }
-use verification.smt.facts.{OriginStamp, origin_stamps}
+use verification.smt.facts.{OriginStamp, Fact, LemmaStated, origin_stamps}
 use verification.proof_cache.{
   ProofCache,
   CachedVerdict,
@@ -110,6 +111,7 @@ use verification.obligation.walk.{
   code_hash_of,
   current_hash,
   calls_of,
+  lemmas_called,
   calls_itself,
   trait_method_calls,
   proof_is_auto,
@@ -533,6 +535,123 @@ fn decided_one(
   )
 }
 
+/// The definitions in an order where each law comes before every definition that calls it; otherwise in their own order.
+fn law_ordered(walk: Walk, placed: []Placed) -> []Placed {
+  table := walk.logic.index.table
+  mut by_key: Dict[String, Placed] = Dict {}
+  for item in placed {
+    mut by_key.insert(key: key_text(item.function.id, table), value: item)
+  }
+  mut ordered: []Placed = []
+  mut placed_keys: Set[String] = Set {}
+  for item in placed {
+    place_after_laws(walk, by_key, item, mut placed_keys, mut ordered)
+  }
+  ordered
+}
+
+/// Adds `item` to `ordered` after the laws it calls that are among `by_key`, each added once.
+fn place_after_laws(
+  walk: Walk,
+  by_key: Dict[String, Placed],
+  item: Placed,
+  mut placed_keys: Set[String],
+  mut ordered: []Placed,
+) {
+  key := key_text(item.function.id, table: walk.logic.index.table)
+  if placed_keys.contains(key) {
+    return
+  }
+  mut placed_keys.insert(key)
+  for stated_law in lemmas_called(walk, placed: item) {
+    match by_key.get(stated_law) {
+      Some(found) => place_after_laws(walk, by_key, item: found, mut placed_keys, mut ordered),
+      None => (),
+    }
+  }
+  mut ordered.push(item)
+}
+
+/// The laws the definitions `selector` asks about call, and those these call, by key text: `verify` decides them too, since a law's statement is a fact only where it is proven.
+fn laws_relied_on(walk: Walk, placed: []Placed, selector: String?) -> Set[String] {
+  mut found: Set[String] = Set {}
+  if selector is None {
+    return found
+  }
+  mut waiting: []String = []
+  mut by_key: Dict[String, Placed] = Dict {}
+  for item in placed {
+    key := key_text(item.function.id, table: walk.logic.index.table)
+    mut by_key.insert(key, value: item)
+    if wanted_by(selector, name: shown_name(walk, placed: item)) {
+      mut waiting.push(key)
+    }
+  }
+  while waiting.len() > 0 {
+    key := mut waiting.pop() or break
+    match by_key.get(key) {
+      Some(item) => {
+        for stated_law in lemmas_called(walk, placed: item) {
+          if !found.contains(stated_law) {
+            mut found.insert(stated_law)
+            mut waiting.push(stated_law)
+          }
+        }
+      },
+      None => (),
+    }
+  }
+  found
+}
+
+/// Whether a law's lines are proven, all but its vacuity checks.
+fn law_proven(lines: []Line) -> Bool {
+  lines.all(line -> is_vacuity_check(line.kind) || is_proven(line.outcome.verdict))
+}
+
+/// The laws whose statements are among `facts`.
+fn lemmas_used(facts: []Fact) -> []String {
+  mut laws: []String = []
+  for fact in facts {
+    match fact.origin {
+      LemmaStated { lemma_key } => if !laws.contains(lemma_key) {
+        mut laws.push(lemma_key)
+      },
+      _ => (),
+    }
+  }
+  laws
+}
+
+/// A proven line stands only when each law in `laws` is proven (by `proven`); otherwise it is unknown, resting on the first law that is not.
+fn resting_on_laws(
+  line: Line,
+  laws: []String,
+  proven: Dict[String, Bool],
+  names: Dict[String, String],
+) -> Line {
+  if !is_proven(line.outcome.verdict) {
+    return line
+  }
+  for stated_law in laws {
+    if !proven.get(stated_law) or false {
+      return Line {
+        ...line,
+        outcome: Outcome {
+          verdict: Unknown {
+            reason: NotEncoded {
+              reason: f"it rests on law {names.get(stated_law) or stated_law}, not proven",
+            },
+          },
+          how: line.outcome.how,
+        },
+        finding: None,
+      }
+    }
+  }
+  line
+}
+
 /// Whether `verify` asks about the definition shown as `name`: every one with no selector; for `MODULE.*`, those inside `MODULE`; else the one the selector names, those whose name ends with it, and those inside it.
 fn wanted_by(selector: String?, name: String) -> Bool {
   match selector {
@@ -659,10 +778,22 @@ pub fn verify_packages(
     console.print_error("strata verify: " + problem)
     return 1
   }
-  placed_ones := provable(walk, package)
+  placed_ones := law_ordered(walk, placed: provable(walk, package))
+  supporting := laws_relied_on(walk, placed: placed_ones, selector)
+  mut proven_laws: Dict[String, Bool] = Dict {}
+  mut law_names: Dict[String, String] = Dict {}
+  for placed in placed_ones {
+    if placed.function.form is (Law { .. }) {
+      mut law_names.insert(
+        key:   key_text(placed.function.id, table),
+        value: shown_name(walk, placed),
+      )
+    }
+  }
   mut roots: []String = []
   for placed in placed_ones {
-    if wanted_by(selector, name: shown_name(walk, placed)) {
+    if wanted_by(selector, name: shown_name(walk, placed))
+      || supporting.contains(key_text(placed.function.id, table)) {
       own_key := key_text(placed.function.id, table)
       for callee in calls_of(mut walk, placed).named {
         if callee != own_key {
@@ -675,8 +806,8 @@ pub fn verify_packages(
   mut pending: []Pending = []
   for placed in placed_ones {
     name := shown_name(walk, placed)
-    wanted := wanted_by(selector, name)
     own_key := key_text(placed.function.id, table)
+    wanted := wanted_by(selector, name) || supporting.contains(own_key)
     if wanted && placed.top.id == placed.function.id {
       match placed.function.form {
         Function { .. } => mut targets.push(
@@ -838,7 +969,24 @@ pub fn verify_packages(
     own_key := item.own_key
     match item.kept {
       Some(as_kept) => {
-        kept := with_the_end(lines: as_kept, callees_end: item.callees_end)
+        mut relied: []String = []
+        for read in match kept_definitions.get(own_key) {
+          Some(found) => found.depends,
+          None => [],
+        } {
+          if read.origin.starts_with("law:") {
+            mut relied.push(read.origin.slice(from: 4, to: read.origin.byte_len()))
+          }
+        }
+        kept := [resting_on_laws(
+          line,
+          laws:   relied,
+          proven: proven_laws,
+          names:  law_names,
+        ) for line in with_the_end(lines: as_kept, callees_end: item.callees_end)]
+        if placed.function.form is (Law { .. }) {
+          mut proven_laws.insert(key: own_key, value: law_proven(lines: kept))
+        }
         if item.callees_end && ends_by_its_lines(as_kept) {
           ended_entries := [CachedVerdict {
             ...entry,
@@ -1007,6 +1155,21 @@ pub fn verify_packages(
         None => mut decided.push(line),
       }
       asked_at += 1
+    }
+    mut resting: []Line = []
+    for line_at in 0..decided.len() {
+      line := decided.get(line_at) or continue
+      used := match stated.get(line_at) {
+        Some(asked) => asked.obligation.facts,
+        None => [],
+      }
+      mut resting.push(
+        resting_on_laws(line, laws: lemmas_used(facts: used), proven: proven_laws, names: law_names),
+      )
+    }
+    decided = resting
+    if placed.function.form is (Law { .. }) {
+      mut proven_laws.insert(key: own_key, value: law_proven(lines: decided))
     }
     timed_out := decided.any(line -> stopped(line.outcome.verdict))
     if keeps {
