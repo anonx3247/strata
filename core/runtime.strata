@@ -368,9 +368,12 @@ pub fn runtime_text_compare(left, right: s64) -> s64 {
 }
 
 extern c fn strata_text_find(text, part: s64, from: s64 where it >= 0) -> s64 where it >= -1
+  assumed ensures it == -1
+    || from <= it && it + strata_text_length(part) <= strata_text_length(text)
 
 /// The offset of the first `part` in `text` at or after `from`, or -1.
-pub fn runtime_text_find(text, part: s64, from: s64 where it >= 0) -> s64 {
+pub fn runtime_text_find(text, part: s64, from: s64 where it >= 0) -> s64
+  ensures it == -1 || from <= it && it + runtime_text_length(part) <= runtime_text_length(text) {
   strata_text_find(text, part, from)
 }
 
