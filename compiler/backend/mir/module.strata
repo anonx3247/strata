@@ -1,5 +1,7 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
+use parallel.spread.spread
+
 /// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), several words held together (a record held in place: the words one after another in memory), a truth bit, SIMD lanes, or nothing.
 pub type ValueType =
   | Word
@@ -1417,20 +1419,29 @@ fn settled_routine(routine: Routine, signatures: Dict[String, Signature]) -> Rou
   settled
 }
 
+/// `settled_routine` of `routine` against `signatures`, at its position in the program (`spread`).
+fn settled_at(signatures: Dict[String, Signature], position: usize, routine: Routine) -> Routine {
+  settled_routine(routine, signatures)
+}
+
 /// A program whose routines are settled (`settled_routine`) until no routine's result changes.
 pub fn settle_types(program: Program) -> Program {
   mut current := program
   mut changed := true
   while changed {
-    signatures := signatures_of(current)
-    mut functions: []Routine = []
+    functions := spread(
+      context: signatures_of(current),
+      items:   current.functions,
+      work:    settled_at,
+    )
     changed = false
-    for function in current.functions {
-      settled := settled_routine(routine: function, signatures)
-      if settled.result != function.result {
-        changed = true
+    for (at, function) in current.functions.enumerate() {
+      match functions.get(at) {
+        Some(settled) => if settled.result != function.result {
+          changed = true
+        },
+        None => {},
       }
-      mut functions.push(settled)
     }
     current.functions = functions
   }

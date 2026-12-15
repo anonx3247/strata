@@ -5,7 +5,8 @@ use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of}
 use stored.identity.identity_of
 use stored.evaluate.{made_type, is_type_function_value}
-use syntax.tree.TypeDefinition
+use syntax.tree.{TypeDefinition, Module}
+use parallel.spread.spread
 
 /// The index with the type each type function applied in the program makes, by the applied type's key: every application written with known arguments, and those in the types it makes.
 pub fn with_made_types(index: Index) -> Index {
@@ -13,12 +14,19 @@ pub fn with_made_types(index: Index) -> Index {
     return index
   }
   mut pending: []Expression = []
-  for module in index.modules.values() {
-    for definition in module.definitions {
-      applications_in(index, node: DefinitionNode(definition), found: mut pending)
-    }
+  for found in spread(context: index, items: index.modules.values(), work: module_applications) {
+    pending += found
   }
   made_from(index, applications: pending)
+}
+
+/// The type functions applied in `module`'s definitions, their arguments known (`applications_in`), in their order.
+fn module_applications(index: Index, position: usize, module: Module) -> []Expression {
+  mut found: []Expression = []
+  for definition in module.definitions {
+    applications_in(index, node: DefinitionNode(definition), mut found)
+  }
+  found
 }
 
 /// The index with the types made by the applications in `pending` and by those in the types they make, each computed once; an application naming a type parameter is skipped.

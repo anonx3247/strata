@@ -108,7 +108,7 @@ use syntax.tree.{
   Old,
   Mock,
 }
-use parallel.spread.spread_fold
+use parallel.spread.{spread, spread_fold}
 use syntax.program.{Package, Problem}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
@@ -2433,18 +2433,26 @@ fn pair_field(l: Lowering, type_: Expression, depth: usize) -> Bool {
 /// Fills the tables lowering reads for the whole program before its waves: `held_words` of each type definition written bare at each depth, deepest first so that each depth reads the one below it, and the layouts of each top-level definition with functions.
 fn fill_tables(mut l: Lowering) {
   mut types: []Id = []
+  mut tops: []Definition = []
+  mut seen: Set[Id] = Set {}
   for (key, entry) in l.index.entries.items() {
     match entry {
       TypeEntry { .. } => {
         mut types.push(key)
       },
       FunctionEntry { home } | ContractMethodEntry { home, .. } | ConstantEntry { home } | ForeignEntry { home, .. } => {
-        top := home.top.id
-        if l.layouts.get(top) is None {
-          mut l.layouts.insert(key: top, value: function_layouts(home.top))
+        if l.layouts.get(home.top.id) is None && !seen.contains(home.top.id) {
+          mut seen.insert(home.top.id)
+          mut tops.push(home.top)
         }
       },
       _ => {},
+    }
+  }
+  for (at, layouts) in spread(context: (), items: tops, work: top_layouts).enumerate() {
+    match tops.get(at) {
+      Some(top) => mut l.layouts.insert(key: top.id, value: layouts),
+      None => {},
     }
   }
   l.held = [Dict {} for _ in 0..inline_depth() + 1]
@@ -2460,6 +2468,11 @@ fn fill_tables(mut l: Lowering) {
     }
     mut l.held.put(index: depth, item: table)
   }
+}
+
+/// `function_layouts` of a top-level definition, at its position (`spread`).
+fn top_layouts(_context: (), _position: usize, top: Definition) -> []FunctionLayout {
+  function_layouts(top)
 }
 
 /// How many counted words a record held in place holds, its records held in place included, looking at most `inline_depth` records deep.
