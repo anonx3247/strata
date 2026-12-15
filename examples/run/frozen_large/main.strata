@@ -1,0 +1,53 @@
+//! A 1 MiB text handed to tasks three ways (SPEC.md 9.6, 10.4, 10.7): as a copy, as an `Owned` moved, and frozen in a region its tasks read. The region's values are let go of before its `close`, which gives the block its count back.
+
+use std.io.Console
+
+fn buffer(bytes: Int) -> String {
+  mut text := "0123456789abcdef"
+  while text.byte_len().to_int() < bytes {
+    text += text
+  }
+  text
+}
+
+fn sizes(inbox: Receiver[Owned[String]], outbox: Sender[Int]) {
+  for text in inbox {
+    outbox.send(text.held().byte_len().to_int()) except return
+  }
+}
+
+fn measured(text: Frozen[String]) -> Int {
+  text.byte_len().to_int()
+}
+
+fn main(cap console: Console) {
+  size := 1048576
+  scope {
+    (text_tx, text_rx) := channel()
+    (size_tx, size_rx) := channel()
+    spawn sizes(inbox: text_rx, outbox: size_tx)
+    text := buffer(bytes: size)
+    copy := owned(text.copy())
+    text_tx.send(move copy) except {}
+    console.print(f"a copy: {size_rx.recv() or 0}")
+    made := owned(buffer(bytes: size))
+    text_tx.send(move made) except {}
+    console.print(f"an Owned moved: {size_rx.recv() or 0}")
+    text_tx.close()
+  }
+  text := buffer(bytes: size)
+  mut region := frozen()
+  shared: Frozen[String] = region {
+    text
+  }
+  mut seen := 0
+  for _ in 0..3 {
+    seen += scope {
+      reader: Task[Int] = spawn measured(text: shared)
+      await reader
+    }
+  }
+  console.print(f"frozen, read by three tasks: {seen}")
+  mut region.close()
+  console.print("closed")
+}

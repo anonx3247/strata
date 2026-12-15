@@ -757,6 +757,19 @@ fn small_literal(l: Lowering, iterable: Expression) -> Bool {
   }
 }
 
+/// Whether a statement's expression is a call given a frozen region, as its `close` is. Its block ends before the call, so that the region's values, which are not used after it (SPEC.md 10.4), are let go of before its memory is (law `region_values_dropped_before_close`).
+fn given_frozen_region(l: Lowering, expression: Expression) -> Bool {
+  match expression.form {
+    Call { target: Static { .. }, arguments } => arguments.any(
+      argument -> same_key(
+        left:  head_key(concrete(l, type_: argument.value.type_)),
+        right: core_key(index: l.index, name: "core:memory.FrozenRegion"),
+      ),
+    ),
+    _ => false,
+  }
+}
+
 /// Whether an expression's type is a range of core's.
 fn ranged(l: Lowering, expression: Expression) -> Bool {
   head_of := head_key(concrete(l, type_: expression.type_))
@@ -11985,6 +11998,10 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       _ := take(mut l)
     },
     Evaluate { value } => {
+      if given_frozen_region(l, expression: value) {
+        after := new_block(mut f.builder)
+        end_block(b: mut f.builder, end: Jump(after), next: after)
+      }
       _ := lower_expression(mut l, mut f, expression: value)
       _ := take(mut l)
     },
