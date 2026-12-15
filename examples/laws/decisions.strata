@@ -150,3 +150,16 @@ fn with_doubles(_items: []Int) -> []Int {
 law with_doubles_of_two(_a: Int)
   holds with_doubles([1, 2]) == [0, 2, 4]
   by compute
+
+fn picked(a, b: Int) -> Int {
+  if a == b {
+    1
+  } else {
+    2
+  }
+}
+
+law picked_when_different(a, b: Int)
+  requires a != b
+  holds picked(a, b) == 2
+  by simplify
