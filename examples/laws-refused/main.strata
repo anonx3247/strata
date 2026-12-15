@@ -1159,3 +1159,13 @@ fn key_size(_form: Form) -> Int? {
 /// False for a negative key: that returns None.
 law every_key_has_a_size(_key: Int)
   holds key_size(Keyed { key: _key }) is Some(_)
+
+/// False for a list whose item at `_place` differs from its first.
+law get_is_first(_items: []Int, _place: usize)
+  requires _place < _items.len()
+  holds _items.get(_place) == _items.get(0)
+
+/// False at the last place: `get` there is `Some`.
+law get_at_length_less_one_is_none(_items: []Int)
+  requires _items.len() > 0
+  holds _items.get(_items.len() - 1) is None

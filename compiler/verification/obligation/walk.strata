@@ -3633,6 +3633,20 @@ fn eval_call(
       None => (),
     }
   }
+  if Some(definition) == walk.logic.keys.list_get
+    && values.len() == 2
+    && sort_at(walk, term: values[1]) == IntegerSort {
+    match expression.type_ {
+      Some(declared) => {
+        result := sort_of(logic: mut walk.logic, type_: declared)
+        match item_gotten(mut walk, list: values[0], index: values[1], result) {
+          Some(gotten) => return gotten,
+          None => (),
+        }
+      },
+      None => (),
+    }
+  }
   if placed.function.form is (Law { .. }) {
     if law_usable(mut walk, stated_law: name) {
       match (signature.body, layout.body) {
@@ -5746,6 +5760,53 @@ fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
     terms:     mut walk.logic.terms,
     operator:  smt_terms.SequenceConcat,
     arguments: [before, unit, after],
+  ) except { return None }
+}
+
+/// `list.get(index)` as a term of the option sort `result`: `Some` of the sequence's item where `0 <= index < len`, else `None`. None when `result` is not an option of the item's sort.
+fn item_gotten(mut walk: Walk, list, index: Int, result: Sort) -> Int? {
+  datatype := match result {
+    DatatypeSort { name } => name,
+    _ => return None,
+  }
+  some := constructor_of(walk, datatype, named: walk.logic.keys.some_member?)?
+  none := atom_constructor(walk, datatype, key: walk.logic.keys.none_atom?)?
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [list],
+  ) except { return None }
+  above := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [zero, index],
+  ) except { return None }
+  below := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Less,
+    arguments: [index, length],
+  ) except { return None }
+  inside := both(mut walk, left: above, right: below)
+  item := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceAt,
+    arguments: [list, index],
+  ) except { return None }
+  present := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Construct { datatype, constructor: some },
+    arguments: [item],
+  ) except { return None }
+  absent := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Construct { datatype, constructor: none },
+    arguments: [],
+  ) except { return None }
+  apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.IfThenElse,
+    arguments: [inside, present, absent],
   ) except { return None }
 }
 
