@@ -288,3 +288,26 @@ law byte_of_front(front, back: String, index: usize)
   requires index < front.byte_len()
   holds (front + back).byte_at(index) == front.byte_at(index)
   by simplify
+
+/// The bytes of two strings appended are the first's bytes, then the second's.
+law bytes_of_append(front, back: String)
+  holds (front + back).bytes() == front.bytes() + back.bytes()
+  by simplify
+
+/// The count of bytes in `items`, one at a time.
+fn bytes_counted(items: []u8) -> Int {
+  match items {
+    [] => 0,
+    [_, ..rest] => 1 + bytes_counted(items: rest),
+  }
+}
+
+/// A string's bytes counted one at a time are never below zero, by a match on its bytes.
+law bytes_counted_natural(text: String)
+  holds bytes_counted(items: text.bytes()) >= 0
+  by {
+    match text.bytes() {
+      [] => simplify,
+      [head, ..rest] => simplify,
+    }
+  }

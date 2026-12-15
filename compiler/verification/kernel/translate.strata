@@ -1736,6 +1736,8 @@ fn string_model(name: String, count: usize) -> String {
     "String.join"
   } else if count == 2 && name == "core:text.contains" {
     "String.contains"
+  } else if count == 1 && name == "core:text.bytes" {
+    "String.bytes"
   } else if count == 2 && name == "core:text.byte_at" {
     "String.byte_at"
   } else if count == 3 && (name == "core:text.slice" || name == "core:text.part") {
