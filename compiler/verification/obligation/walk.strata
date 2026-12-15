@@ -5536,26 +5536,27 @@ fn list_field_set(
 
 /// A record `whole` with its field `field` set to `value`: its datatype's one constructor applied to `value` for that field and to `whole`'s own reads of the others. None when `whole` is of no datatype with one constructor, or the datatype has no such field.
 fn record_with_field(mut walk: Walk, whole: Int, field: String, value: Int) -> Int? {
-  datatype := datatype_at(walk, term: whole)?
-  declaration := datatype_named(terms: walk.logic.terms, name: datatype)?
-  constructor := declaration.constructors.find(
-    constructor_ -> constructor_.name == whole_constructor(),
-  )?
-  if !constructor.fields.any(declared -> declared.name == field) {
+  datatype := datatype_at(walk, term: whole) or { return None }
+  declaration := datatype_named(terms: walk.logic.terms, name: datatype) or { return None }
+  mut fields: []String = []
+  mut found := false
+  for constructor in declaration.constructors {
+    if constructor.name == whole_constructor() {
+      fields = [declared.name for declared in constructor.fields]
+      found = true
+    }
+  }
+  if !found || !fields.contains(field) {
     return None
   }
   mut parts: []Int = []
-  for declared in constructor.fields {
-    if declared.name == field {
+  for name in fields {
+    if name == field {
       mut parts.push(value)
     } else {
       read := apply(
         terms:     mut walk.logic.terms,
-        operator:  smt_terms.FieldOf {
-          datatype,
-          constructor: whole_constructor(),
-          field: declared.name,
-        },
+        operator:  smt_terms.FieldOf { datatype, constructor: whole_constructor(), field: name },
         arguments: [whole],
       ) except { return None }
       mut parts.push(read)
