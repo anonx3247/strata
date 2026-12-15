@@ -967,7 +967,7 @@ law inserted_unknown_value(known: Dict[String, Int], key: String, value: Int)
 
 type Sized = { name: String, size: Int where it != 0 }
 
-/// A sized value's size is not zero, by its type.
+/// A sized value's size is not zero, by its type: the one true law here, which the false ones below call (kernel-check.sh skips it).
 law sized_nonzero(sized: Sized)
   holds sized.size != 0
   by simplify
@@ -976,6 +976,14 @@ law sized_nonzero(sized: Sized)
 law raw_size_nonzero(size: Int)
   holds size != 0
   by sized_nonzero(sized: Sized { name: "", size })
+
+/// False: a value built with a size of zero is not of its type yet, so the law about the type does not apply to it and gives no contradiction.
+law built_zero_contradiction()
+  holds 1 == 2
+  by {
+    sized_nonzero(sized: Sized { name: "", size: 0 })
+    simplify
+  }
 
 /// False: a value built in a proof with a size of zero is not taken for one already of its type; the match reduces before it is generalized.
 law built_size_nonzero()
