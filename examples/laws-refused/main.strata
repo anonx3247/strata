@@ -619,3 +619,34 @@ law counted_down_wrongly_is_one()
 law counted_down_wrongly_is_zero()
   holds counted_down_wrongly(count: 5) == 0
   by compute
+
+fn popped_once(_items: []Int) -> Int {
+  mut items := _items
+  first := mut items.pop()
+  items.len().to_int()
+}
+
+law popped_once_kept()
+  holds popped_once([1, 2]) == 2
+  by simplify
+
+fn popped_first(_items: []Int) -> Int? {
+  mut items := _items
+  mut items.pop()
+}
+
+/// False: `pop` takes the last item.
+law popped_first_is_head()
+  holds popped_first([1, 2]) == Some(1)
+  by simplify
+
+/// False: the pop inside the sum shortens the list to two items.
+law popped_inside_kept()
+  holds popped_inside_kept_sum([4, 5, 6]) == 19
+  by simplify
+
+fn popped_inside_kept_sum(_items: []Int) -> Int {
+  mut items := _items
+  last := (mut items.pop() or 0) + 10
+  last + items.len().to_int()
+}

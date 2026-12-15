@@ -185,3 +185,37 @@ law taken_in_arm_sums(start, more: Int)
 law taken_in_no_arm(start: Int)
   holds taken_in_arm(start, pick: None) == start
   by simplify
+
+fn last_popped(_items: []Int) -> Int? {
+  mut items := _items
+  mut items.pop()
+}
+
+law last_popped_three()
+  holds last_popped([1, 2, 3]) == Some(3)
+  by simplify
+
+law last_popped_none()
+  holds last_popped([]) == None
+  by simplify
+
+fn popped_twice(_items: []Int) -> Int {
+  mut items := _items
+  first := mut items.pop()
+  second := mut items.pop()
+  items.len().to_int()
+}
+
+law popped_twice_count()
+  holds popped_twice([1, 2, 3]) == 1
+  by simplify
+
+fn popped_inside(_items: []Int) -> Int {
+  mut items := _items
+  last := (mut items.pop() or 0) + 10
+  last + items.len().to_int()
+}
+
+law popped_inside_sums()
+  holds popped_inside([4, 5, 6]) == 18
+  by simplify
