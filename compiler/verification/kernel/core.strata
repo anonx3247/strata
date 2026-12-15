@@ -932,6 +932,30 @@ pub fn weak_head(environment: Environment, term: Term, fuel: Int) -> Term ! Kern
   OutOfFuel
 }
 
+/// Whether `left` and `right` apply the same constant to arguments convertible in pairs, so equal by congruence before either is unfolded (lazy unfolding): `false` says only that this shortcut does not apply.
+fn same_arguments_first(environment: Environment, left, right: Term, fuel: Int) -> Bool {
+  (left_head, left_arguments) := spine(left)
+  (right_head, right_arguments) := spine(right)
+  if !(left_head is Constant(_))
+    || left_head != right_head
+    || left_arguments.len() != right_arguments.len()
+    || left_arguments.len() == 0 {
+    return false
+  }
+  for position in 0..left_arguments.len() {
+    same := convertible(
+      environment,
+      left:  left_arguments[position],
+      right: right_arguments[position],
+      fuel,
+    ) except { return false }
+    if !same {
+      return false
+    }
+  }
+  true
+}
+
 /// Whether `left` and `right` are equal by definition: equal after reduction, with a function equal to its eta expansion.
 pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bool ! KernelError {
   if left == right {
@@ -941,6 +965,9 @@ pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bo
     return OutOfFuel
   }
   fuel_ := fuel - 1
+  if same_arguments_first(environment, left, right, fuel: fuel_) {
+    return true
+  }
   left_ := weak_head(environment, term: left, fuel: fuel_)!
   right_ := weak_head(environment, term: right, fuel: fuel_)!
   if left_ == right_ {
