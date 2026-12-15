@@ -253,18 +253,14 @@ pub fn finish(_builder: Builder) -> Routine {
       _ => {},
     }
   }
-  mut value_kinds: []Kind = []
-  if _builder.kinds.len() > 0 {
-    value_kinds = list_with_room(room: _builder.values)
-    for value in 0.._builder.values {
-      mut value_kinds.push(_builder.kinds.get(ValueIndex(value)) or Plain)
-    }
+  mut value_kinds: []Kind = list_with_room(room: values)
+  for value in 0..values {
+    mut value_kinds.push(_builder.kinds.get(ValueIndex(value)) or Plain)
   }
   Routine {
     name: _builder.name,
     parameters,
     result,
-    values,
     slots: _builder.slots,
     blocks,
     value_kinds,

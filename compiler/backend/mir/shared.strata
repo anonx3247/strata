@@ -152,7 +152,7 @@ fn size_of(routine: Routine) -> []usize {
   [
     instruction_count(routine),
     routine.blocks.len(),
-    routine.values,
+    routine.value_kinds.len(),
     routine.slots,
     routine.parameters.len(),
   ]
@@ -264,7 +264,7 @@ fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
   Shape {
     parameters: routine.parameters,
     result: routine.result,
-    values: routine.values,
+    values: routine.value_kinds.len(),
     slots: routine.slots,
     blocks,
     value_kinds: unnamed_kinds(kinds: routine.value_kinds),
@@ -383,11 +383,15 @@ fn shared_body(routine: Routine, routines: Set[String], columns: Columns, name: 
     mut kinds.push(kind)
     at += 1
   }
+  if at == own {
+    for _ in 0..added {
+      mut kinds.push(Plain)
+    }
+  }
   Routine {
     ...routine,
     name,
     parameters: routine.parameters + [Word for _ in 0..added],
-    values: routine.values + added,
     blocks,
     value_kinds: kinds,
   }
@@ -419,15 +423,15 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
   own := routine.parameters.len()
   mut instructions: []Instruction = []
   mut arguments: []ValueIndex = [ValueIndex(at) for at in 0..own]
-  mut next := own
+  mut kinds: []Kind = [routine.value_kinds.get(at) or Plain for at in 0..own]
   for address in addresses {
-    mut instructions.push(
-      Instruction { defines: next, gives: Word, operation: FunctionAddress(address) },
-    )
-    mut arguments.push(ValueIndex(next))
-    next += 1
+    defines := ValueIndex(kinds.len())
+    mut kinds.push(Plain)
+    mut instructions.push(Instruction { defines, gives: Word, operation: FunctionAddress(address) })
+    mut arguments.push(defines)
   }
-  result := ValueIndex(next)
+  result := ValueIndex(kinds.len())
+  mut kinds.push(Plain)
   mut instructions.push(
     Instruction {
       defines: result,
@@ -442,10 +446,9 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
   }
   Routine {
     ...routine,
-    values: next + 1,
     slots: 0,
     blocks: [BasicBlock { instructions, end }],
-    value_kinds: [routine.value_kinds.get(at) or Plain for at in 0..own],
+    value_kinds: kinds,
     slot_kinds: [],
     slot_types: Dict {},
     by_hand: true,
