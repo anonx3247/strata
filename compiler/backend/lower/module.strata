@@ -15164,7 +15164,8 @@ pub fn lower_program(
   tagged: Set[Id] = Set {},
   library: LibraryFacts? = None,
 ) -> Program ! []Problem {
-  shared_index := region.freeze(with_made_types(index: build_index(packages)))
+  index := with_made_types(index: build_index(packages))
+  shared_index := region.freeze(index)
   packages_hash := if release {
     hexadecimal(definitions_hash(packages))
   } else {
@@ -15505,7 +15506,8 @@ pub fn lower_library(
   packages: []Package,
   left_out: Set[String],
 ) -> LoweredLibrary ! []Problem {
-  shared_index := region.freeze(with_made_types(index: build_index(packages)))
+  index := with_made_types(index: build_index(packages))
+  shared_index := region.freeze(index)
   lower_library_indexed(
     index: shared_index,
     packages,
@@ -15723,7 +15725,8 @@ pub fn lower_tests(
   tagged: Set[Id] = Set {},
   library: LibraryFacts? = None,
 ) -> TestProgram ! []Problem {
-  shared_index := region.freeze(with_made_types(index: build_index(packages)))
+  index := with_made_types(index: build_index(packages))
+  shared_index := region.freeze(index)
   lower_tests_indexed(
     index: shared_index,
     packages,
