@@ -219,8 +219,8 @@ fn render_part(
     Words(text) => write_words(progress, text),
     Sequence(parts) => {
       mut current := progress
-      mut index: usize = 0
-      for part in parts {
+      for index in 0..parts.len() {
+        part := parts[index]
         lead := lead_of_rest(parts, index: index + 1, flat)
         after := if lead.ended {
           lead.width
@@ -236,7 +236,6 @@ fn render_part(
           indentation,
           progress: current,
         )
-        index += 1
       }
       current
     },
