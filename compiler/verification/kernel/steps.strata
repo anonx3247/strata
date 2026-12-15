@@ -1534,7 +1534,7 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
   found
 }
 
-/// `term` with the function it applies unfolded, a few times, until it applies `wanted`; `term` when none of those is defined.
+/// `term` with the function it applies unfolded or a lambda it applies reduced, a few times, until it applies `wanted`; `term` when none of those is defined.
 fn opened_to(library: Library, term, wanted: Term) -> Term {
   mut current := term
   for round in 0..4 {
@@ -1542,16 +1542,18 @@ fn opened_to(library: Library, term, wanted: Term) -> Term {
     if head == wanted {
       return current
     }
-    id := match head {
-      Constant(found) => found,
+    mut applied := match head {
+      Constant(id) => {
+        definition := constant_value(environment: library.environment, id) except error {
+          return current
+        }
+        definition or { return current }
+      },
+      Lambda { .. } => head,
       _ => {
         return current
       },
     }
-    definition := constant_value(environment: library.environment, id) except error {
-      return current
-    }
-    mut applied := definition or { return current }
     for argument in arguments {
       applied = match applied {
         Lambda { body, .. } => instantiate(body, value: argument, depth: 0),
