@@ -53,6 +53,9 @@ use elaborate.world.{
   DeriveBound,
   RecordBound,
   SumBound,
+  ImplInfo,
+  Supercontract,
+  FieldInfo,
 }
 use elaborate.builtin_keys.{CoreKeys, integer_type}
 use elaborate.value_arguments.{left_out, is_left_out}
@@ -574,14 +577,13 @@ pub fn fits(mut solver: Solver, world: World, core: CoreKeys, actual, expected: 
         _ => (),
       }
       match flattened_members(world, declared: given) {
-        Some(given_members) => {
-          for member in given_members {
-            if !fits_a_member(mut solver, world, core, given: member, members: wanted_members) {
-              return false
-            }
-          }
-          true
-        },
+        Some(given_members) => each_fits_a_member(
+          mut solver,
+          world,
+          core,
+          given:   given_members,
+          members: wanted_members,
+        ),
         None => fits_a_member(mut solver, world, core, given, members: wanted_members),
       }
     },
@@ -700,21 +702,45 @@ fn fits_arguments(
   if given_all.len() != wanted_all.len() {
     return false
   }
-  variances := variances_of(world, key)
-  mut index: usize = 0
-  for item in given_all {
-    other := wanted_all.get(index) or item
-    held := match variances.get(index) or tree.Invariant {
-      tree.Covariant => fits(mut solver, world, core, actual: item, expected: other),
-      tree.Contravariant => fits(mut solver, world, core, actual: other, expected: item),
-      tree.Invariant => unify(mut solver, world, core, left: item, right: other),
-    }
-    if !held {
-      return false
-    }
-    index += 1
+  arguments_fit(
+    mut solver,
+    world,
+    core,
+    given:     given_all,
+    wanted:    wanted_all,
+    variances: variances_of(world, key),
+  )
+}
+
+/// Whether each of `given` meets the argument of `wanted` at its place by the
+/// variance there (invariant past `variances`), in order, stopping at the
+/// first that doesn't; past the shorter list, true.
+fn arguments_fit(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  given, wanted: []Type,
+  variances: []tree.Variance,
+) -> Bool {
+  match given {
+    [item, ..rest] => match wanted {
+      [other, ..others] => match variances.get(0) or tree.Invariant {
+        tree.Covariant => fits(mut solver, world, core, actual: item, expected: other),
+        tree.Contravariant => fits(mut solver, world, core, actual: other, expected: item),
+        tree.Invariant => unify(mut solver, world, core, left: item, right: other),
+      }
+        && arguments_fit(
+          mut solver,
+          world,
+          core,
+          given:     rest,
+          wanted:    others,
+          variances: variances.drop(1),
+        ),
+      _ => true,
+    },
+    _ => true,
   }
-  true
 }
 
 /// The variance of each type parameter of a type, or of the sum a member was
@@ -783,39 +809,16 @@ pub fn unify(mut solver: Solver, world: World, core: CoreKeys, left, right: Type
       _ => false,
     },
     TypeRecord { fields, open } => match second {
-      TypeRecord { fields: other_fields, open: other_open } => {
-        if open != other_open || fields.len() != other_fields.len() {
-          return false
-        }
-        mut index: usize = 0
-        for field in fields {
-          other := other_fields.get(index) or field
-          if field.name != other.name
-            || !unify(mut solver, world, core, left: field.type_, right: other.type_) {
-            return false
-          }
-          index += 1
-        }
-        true
-      },
+      TypeRecord { fields: other_fields, open: other_open } => open == other_open
+        && fields.len() == other_fields.len()
+        && fields_unify(mut solver, world, core, left: fields, right: other_fields),
       _ => false,
     },
     TypeFunction { parameters, result } => match second {
-      TypeFunction { parameters: other_parameters, result: other_result } => {
-        if parameters.len() != other_parameters.len() {
-          return false
-        }
-        mut index: usize = 0
-        for parameter in parameters {
-          other := other_parameters.get(index) or parameter
-          if parameter.mode != other.mode
-            || !unify(mut solver, world, core, left: parameter.type_, right: other.type_) {
-            return false
-          }
-          index += 1
-        }
-        unify(mut solver, world, core, left: result, right: other_result)
-      },
+      TypeFunction { parameters: other_parameters, result: other_result } => parameters.len()
+        == other_parameters.len()
+        && parameters_unify(mut solver, world, core, left: parameters, right: other_parameters)
+        && unify(mut solver, world, core, left: result, right: other_result),
       _ => false,
     },
     TypeGeneric { index } => match second {
@@ -837,6 +840,46 @@ pub fn unify(mut solver: Solver, world: World, core: CoreKeys, left, right: Type
   }
 }
 
+/// Unifies each field of `left` with the field of `right` at its place: the
+/// same name and type, in order, stopping at the first that fails; past the
+/// shorter list, true.
+fn fields_unify(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  left, right: []RecordField,
+) -> Bool {
+  match left {
+    [field, ..rest] => match right {
+      [other, ..others] => field.name == other.name
+        && unify(mut solver, world, core, left: field.type_, right: other.type_)
+        && fields_unify(mut solver, world, core, left: rest, right: others),
+      _ => true,
+    },
+    _ => true,
+  }
+}
+
+/// Unifies each parameter of `left` with the parameter of `right` at its
+/// place: the same mode and type, in order, stopping at the first that fails;
+/// past the shorter list, true.
+fn parameters_unify(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  left, right: []FunctionParameter,
+) -> Bool {
+  match left {
+    [parameter, ..rest] => match right {
+      [other, ..others] => parameter.mode == other.mode
+        && unify(mut solver, world, core, left: parameter.type_, right: other.type_)
+        && parameters_unify(mut solver, world, core, left: rest, right: others),
+      _ => true,
+    },
+    _ => true,
+  }
+}
+
 /// Whether an impl's type arguments are ones it takes beyond unifying (SPEC.md 6.6, 6.7): a value parameter that is not optional (`PresentBound`) takes a value given, not an optional parameter's argument left out; the type parameter of a `derived impl` (`DeriveBound`) a type that derives its contract, or one not known yet.
 pub fn instance_allowed(
   solver: Solver,
@@ -845,38 +888,32 @@ pub fn instance_allowed(
   bounds: [][]Bound,
   arguments: []Type,
 ) -> Bool {
-  mut index: usize = 0
-  for of_parameter in bounds {
-    match arguments.get(index) {
-      Some(argument) => {
+  match bounds {
+    [of_parameter, ..rest] => match arguments {
+      [argument, ..others] => {
         argument_head := head(solver, world, declared: argument)
-        for bound in of_parameter {
-          match bound {
-            PresentBound => if is_left_out(core, declared: argument_head) {
-              return false
-            },
-            DeriveBound { contract_: derived_contract } => if !derives(
-              world,
-              declared:     argument_head,
-              contract_key: derived_contract,
-            ) {
-              return false
-            },
-            RecordBound { .. } => if !of_kind(world, declared: argument_head, sum: false) {
-              return false
-            },
-            SumBound => if !of_kind(world, declared: argument_head, sum: true) {
-              return false
-            },
-            _ => (),
-          }
-        }
+        of_parameter.all(bound -> bound_allows(world, core, bound, argument: argument_head))
+          && instance_allowed(solver, world, core, bounds: rest, arguments: others)
       },
-      None => (),
-    }
-    index += 1
+      _ => true,
+    },
+    _ => true,
   }
-  true
+}
+
+/// Whether one bound of an impl's parameter takes an argument (its head).
+fn bound_allows(world: World, core: CoreKeys, bound: Bound, argument: Type) -> Bool {
+  match bound {
+    PresentBound => !is_left_out(core, declared: argument),
+    DeriveBound { contract_: derived_contract } => derives(
+      world,
+      declared:     argument,
+      contract_key: derived_contract,
+    ),
+    RecordBound { .. } => of_kind(world, declared: argument, sum: false),
+    SumBound => of_kind(world, declared: argument, sum: true),
+    _ => true,
+  }
 }
 
 /// Whether a named type is of the kind a `Record` or `Sum` bound takes (SPEC.md 6.7): a sum when `sum`, else a record. Any other type is left to unification.
@@ -912,18 +949,20 @@ fn padded(core: CoreKeys, items: []Type, length: usize) -> []Type
 }
 
 fn unify_all(mut solver: Solver, world: World, core: CoreKeys, left, right: []Type) -> Bool {
-  if left.len() != right.len() {
-    return false
+  left.len() == right.len() && unify_each(mut solver, world, core, left, right)
+}
+
+/// Unifies each of `left` with the type of `right` at its place, in order,
+/// stopping at the first that fails; past the shorter list, true.
+fn unify_each(mut solver: Solver, world: World, core: CoreKeys, left, right: []Type) -> Bool {
+  match left {
+    [first, ..rest] => match right {
+      [other, ..others] => unify(mut solver, world, core, left: first, right: other)
+        && unify_each(mut solver, world, core, left: rest, right: others),
+      _ => true,
+    },
+    _ => true,
   }
-  mut index: usize = 0
-  for item in left {
-    other := right.get(index) or item
-    if !unify(mut solver, world, core, left: item, right: other) {
-      return false
-    }
-    index += 1
-  }
-  true
 }
 
 fn is_sum(world: World, declared: Type) -> Bool {
@@ -938,16 +977,47 @@ fn fits_a_member(
   members: []Type,
 ) -> Bool {
   given_head := head(solver, world, declared: given)
-  for member in members {
-    at := mark(mut solver)
-    wanted := head(solver, world, declared: member)
-    if fits_plain(mut solver, world, core, given: given_head, wanted) {
-      commit(mut solver, at)
-      return true
-    }
-    undo(mut solver, to: at)
+  fits_some_member(mut solver, world, core, given: given_head, members)
+}
+
+/// Whether each of `given` fits a member of `members`, in order, stopping at
+/// the first that doesn't.
+fn each_fits_a_member(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  given, members: []Type,
+) -> Bool {
+  match given {
+    [first, ..rest] => fits_a_member(mut solver, world, core, given: first, members)
+      && each_fits_a_member(mut solver, world, core, given: rest, members),
+    _ => true,
   }
-  false
+}
+
+/// Tries `given` against each member in order, each in its own trial: keeps
+/// the first that fits, takes back the others.
+fn fits_some_member(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  given: Type,
+  members: []Type,
+) -> Bool {
+  match members {
+    [member, ..rest] => {
+      at := mark(mut solver)
+      wanted := head(solver, world, declared: member)
+      if fits_plain(mut solver, world, core, given, wanted) {
+        commit(mut solver, at)
+        true
+      } else {
+        undo(mut solver, to: at)
+        fits_some_member(mut solver, world, core, given, members: rest)
+      }
+    },
+    _ => false,
+  }
 }
 
 fn fits_plain(mut solver: Solver, world: World, core: CoreKeys, given, wanted: Type) -> Bool {
@@ -1083,107 +1153,157 @@ pub fn implements(
   wanted: Id,
   wanted_arguments: []Type,
 ) -> Bool {
-  match given {
-    TypeNamed { key, .. } => {
-      mut above := [key]
-      mut place: usize = 0
-      bound := supercontract_bound(world)
-      while place < above.len() && place < bound
-        decreases bound - place {
-        match world.contracts.get(above.get(place) or key) {
-          Some(info) => {
-            for parent in info.supercontracts {
-              if parent.contract_ == wanted {
-                return true
-              }
-              if !above.contains(parent.contract_) {
-                mut above.push(parent.contract_)
-              }
-            }
-          },
-          None => (),
-        }
-        place += 1
-      }
-    },
-    _ => (),
+  below_contract := match given {
+    TypeNamed { key, .. } => reaches_contract(
+      world,
+      wanted,
+      above: [key],
+      place: 0,
+      bound: supercontract_bound(world),
+    ),
+    _ => false,
   }
-  for place in world.impls_of.get(wanted) or [] {
-    match world.impls.get(place) {
-      Some(implementation) => {
-        mut at := mark(mut solver)
-        mut instantiation: []Type = []
-        mut count: usize = 0
-        while count < implementation.generics
-          decreases implementation.generics - count {
-          mut instantiation.push(fresh(mut solver, integer: false))
-          count += 1
-        }
-        if unify(
-          mut solver,
-          world,
-          core,
-          left:  given,
-          right: substitute(declared: implementation.target, arguments: instantiation),
-        )
-          && same_arguments(
-            mut solver,
+  below_contract
+    || some_impl_fits(
+      mut solver,
+      world,
+      core,
+      given,
+      wanted_arguments,
+      places: world.impls_of.get(wanted) or [],
+    )
+}
+
+/// Whether `wanted` is a supercontract of a contract in `above` from `place`
+/// on, walking up breadth first and adding each new parent to `above`.
+fn reaches_contract(world: World, wanted: Id, above: []Id, place, bound: usize) -> Bool
+  decreases bound - place {
+  if place >= bound {
+    false
+  } else {
+    match above.get(place) {
+      Some(current) => match world.contracts.get(current) {
+        Some(info) => info.supercontracts.any(parent -> parent.contract_ == wanted)
+          || reaches_contract(
             world,
-            core,
-            given: implementation.arguments,
-            instantiation,
-            wanted: wanted_arguments,
-          )
-          && instance_allowed(
-            solver,
-            world,
-            core,
-            bounds:    implementation.bounds,
-            arguments: instantiation,
-          ) {
-          commit(mut solver, at)
-          return true
-        }
-        undo(mut solver, to: at)
-        at = mark(mut solver)
-        mut wide_instantiation: []Type = []
-        count = 0
-        while count < implementation.generics
-          decreases implementation.generics - count {
-          mut wide_instantiation.push(fresh(mut solver, integer: false))
-          count += 1
-        }
-        if unify(
-          mut solver,
-          world,
-          core,
-          left:  as_sum(world, declared: given),
-          right: substitute(declared: implementation.target, arguments: wide_instantiation),
-        )
-          && same_arguments(
-            mut solver,
-            world,
-            core,
-            given:         implementation.arguments,
-            instantiation: wide_instantiation,
-            wanted:        wanted_arguments,
-          )
-          && instance_allowed(
-            solver,
-            world,
-            core,
-            bounds:    implementation.bounds,
-            arguments: wide_instantiation,
-          ) {
-          commit(mut solver, at)
-          return true
-        }
-        undo(mut solver, to: at)
+            wanted,
+            above: with_parents(above, parents: info.supercontracts),
+            place: place + 1,
+            bound,
+          ),
+        None => reaches_contract(world, wanted, above, place: place + 1, bound),
       },
-      None => (),
+      None => false,
     }
   }
-  false
+}
+
+/// `above` with each of `parents` not in it yet added at the end, in order.
+fn with_parents(above: []Id, parents: []Supercontract) -> []Id {
+  mut all := above
+  for parent in parents {
+    if !all.contains(parent.contract_) {
+      mut all.push(parent.contract_)
+    }
+  }
+  all
+}
+
+/// Tries the impls at `places` in order: keeps the first that `given` takes
+/// with `wanted_arguments`.
+fn some_impl_fits(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  given: Type,
+  wanted_arguments: []Type,
+  places: []usize,
+) -> Bool {
+  match places {
+    [place, ..rest] => match world.impls.get(place) {
+      Some(implementation) => impl_fits(
+        mut solver,
+        world,
+        core,
+        given,
+        implementation,
+        wanted_arguments,
+        widened: false,
+      )
+        || impl_fits(
+          mut solver,
+          world,
+          core,
+          given,
+          implementation,
+          wanted_arguments,
+          widened: true,
+        )
+        || some_impl_fits(mut solver, world, core, given, wanted_arguments, places: rest),
+      None => some_impl_fits(mut solver, world, core, given, wanted_arguments, places: rest),
+    },
+    _ => false,
+  }
+}
+
+/// One trial of an impl for `given`, or for the sum it is a member of when
+/// `widened`: kept when it fits, taken back when not.
+fn impl_fits(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  given: Type,
+  implementation: ImplInfo,
+  wanted_arguments: []Type,
+  widened: Bool,
+) -> Bool {
+  at := mark(mut solver)
+  instantiation := fresh_variables(mut solver, count: implementation.generics)
+  taken := if widened {
+    as_sum(world, declared: given)
+  } else {
+    given
+  }
+  if unify(
+    mut solver,
+    world,
+    core,
+    left:  taken,
+    right: substitute(declared: implementation.target, arguments: instantiation),
+  )
+    && same_arguments(
+      mut solver,
+      world,
+      core,
+      given: implementation.arguments,
+      instantiation,
+      wanted: wanted_arguments,
+    )
+    && instance_allowed(
+      solver,
+      world,
+      core,
+      bounds:    implementation.bounds,
+      arguments: instantiation,
+    ) {
+    commit(mut solver, at)
+    true
+  } else {
+    undo(mut solver, to: at)
+    false
+  }
+}
+
+/// `count` new type variables, none of them for an integer.
+fn fresh_variables(mut solver: Solver, count: usize) -> []Type {
+  mut made: []Type = []
+  mut left := count
+  while left > 0
+    decreases left {
+    mut made.push(fresh(mut solver, integer: false))
+    left -= 1
+  }
+  made
 }
 
 /// A new type variable. An `integer` one can only become a machine integer
@@ -1200,23 +1320,20 @@ fn same_arguments(
   core: CoreKeys,
   given, instantiation, wanted: []Type,
 ) -> Bool {
-  mut place: usize = 0
-  for argument in given {
-    match wanted.get(place) {
-      Some(other) => if !unify(
+  match given {
+    [argument, ..rest] => match wanted {
+      [other, ..others] => unify(
         mut solver,
         world,
         core,
         left:  substitute(declared: argument, arguments: instantiation),
         right: other,
-      ) {
-        return false
-      },
-      None => (),
-    }
-    place += 1
+      )
+        && same_arguments(mut solver, world, core, given: rest, instantiation, wanted: others),
+      _ => true,
+    },
+    _ => true,
   }
-  true
 }
 
 /// A member type as the sum that declares it, any other type as it is.
@@ -1233,24 +1350,53 @@ fn has_fields(
   fields: []RecordField,
 ) -> Bool {
   match fields_of(world, declared: given) {
-    Some(present) => {
-      for field in fields {
-        mut found := false
-        for candidate in present {
-          if candidate.name == field.name {
-            if !fits(mut solver, world, core, actual: candidate.type_, expected: field.type_) {
-              return false
-            }
-            found = true
-          }
-        }
-        if !found {
-          return false
-        }
-      }
-      true
-    },
+    Some(present) => fields_present(mut solver, world, core, fields, present),
     None => false,
+  }
+}
+
+/// Whether each of `fields` is in `present`, in order, stopping at the first
+/// that isn't.
+fn fields_present(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  fields: []RecordField,
+  present: []FieldInfo,
+) -> Bool {
+  match fields {
+    [field, ..rest] => field_present(
+      mut solver,
+      world,
+      core,
+      field,
+      candidates: present,
+      found:      false,
+    )
+      && fields_present(mut solver, world, core, fields: rest, present),
+    _ => true,
+  }
+}
+
+/// Whether some of `candidates` (or an earlier one, when `found`) is named as
+/// `field`, each so named having a type that fits it, stopping at the first
+/// that doesn't.
+fn field_present(
+  mut solver: Solver,
+  world: World,
+  core: CoreKeys,
+  field: RecordField,
+  candidates: []FieldInfo,
+  found: Bool,
+) -> Bool {
+  match candidates {
+    [candidate, ..rest] => if candidate.name == field.name {
+      fits(mut solver, world, core, actual: candidate.type_, expected: field.type_)
+        && field_present(mut solver, world, core, field, candidates: rest, found: true)
+    } else {
+      field_present(mut solver, world, core, field, candidates: rest, found)
+    },
+    _ => found,
   }
 }
 
