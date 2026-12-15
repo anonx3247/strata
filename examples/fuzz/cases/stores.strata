@@ -1,0 +1,24 @@
+//! A store whose type invariant matches a constructor of `terms`: fuzzing `empty_store` checks it in a module built again with its tests.
+
+use terms.{Term, Leaf}
+
+/// Whether each item is a leaf.
+pub fn all_leaves(items: []Term?, index: usize) -> Bool
+  decreases items.len() - index {
+  if index >= items.len() {
+    true
+  } else {
+    match items.get(index) {
+      Some(Some(Leaf { index: at })) => at == index && all_leaves(items, index: index + 1),
+      _ => Leaf { index } == Leaf { index } && all_leaves(items, index: index + 1),
+    }
+  }
+}
+
+/// A store.
+pub type Store = { pub items: []Term?, count: usize } where all_leaves(items: it.items, index: 0)
+
+/// An empty store.
+pub fn empty_store() -> Store {
+  Store { items: [], count: 0 }
+}

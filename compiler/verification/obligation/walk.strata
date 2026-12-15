@@ -3708,19 +3708,18 @@ fn eval_call(
       None => (),
     }
   }
-  if Some(definition) == walk.logic.keys.list_get
-    && values.len() == 2
-    && sort_at(walk, term: values[1]) == IntegerSort {
-    match expression.type_ {
+  match gotten_index(mut walk, definition, values) {
+    Some(index) => match expression.type_ {
       Some(declared) => {
         result := sort_of(logic: mut walk.logic, type_: declared)
-        match item_gotten(mut walk, list: values[0], index: values[1], result) {
+        match item_gotten(mut walk, list: values[0], index, result) {
           Some(gotten) => return gotten,
           None => (),
         }
       },
       None => (),
-    }
+    },
+    None => (),
   }
   if placed.function.form is (Law { .. }) {
     if law_usable(mut walk, stated_law: name) {
@@ -5862,6 +5861,38 @@ fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
     operator:  smt_terms.SequenceConcat,
     arguments: [before, unit, after],
   ) except { return None }
+}
+
+/// The index `List.get`, `first` or `last` reads, for a call of one of them on a sequence: its argument, 0, or `len - 1`.
+fn gotten_index(mut walk: Walk, definition: Id, values: []Int) -> Int? {
+  list := values.first()?
+  if !(sort_at(walk, term: list) is SequenceSort { .. }) {
+    return None
+  }
+  if Some(definition) == walk.logic.keys.list_get && values.len() == 2 {
+    return if sort_at(walk, term: values[1]) == IntegerSort {
+      values[1]
+    } else {
+      None
+    }
+  }
+  if Some(definition) == walk.logic.keys.list_first && values.len() == 1 {
+    return integer(terms: mut walk.logic.terms, value: 0)
+  }
+  if Some(definition) == walk.logic.keys.list_last && values.len() == 1 {
+    length := apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.SequenceLength,
+      arguments: [list],
+    ) except { return None }
+    one := integer(terms: mut walk.logic.terms, value: 1)
+    return apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.Subtract,
+      arguments: [length, one],
+    ) except { return None }
+  }
+  None
 }
 
 /// `list.get(index)` as a term of the option sort `result`: `Some` of the sequence's item where `0 <= index < len`, else `None`. None when `result` is not an option of the item's sort.

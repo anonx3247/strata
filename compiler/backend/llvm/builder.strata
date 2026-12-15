@@ -1270,6 +1270,11 @@ fn landing_pad(
     personality: unwinding.personality,
   )
   store(builder, value: exception, address: unwinding.exception)
+  for holder in cleanup.dups {
+    if here.contains(holder.held) || holder.held < function.parameters.len() {
+      duplicated_word(place, held: operand(place, values, index: holder.held), holder)
+    }
+  }
   mut holders: []usize = []
   for holder in cleanup.drops {
     if here.contains(holder.held) || holder.held < function.parameters.len() {
@@ -1331,6 +1336,19 @@ fn pad_drop(place: Place, function: Routine, values: []LlvmValue, drop: PadDrop)
     ),
   }
   dropped_word(place, held, holder: drop.holder)
+}
+
+/// One more holder of `held`, or of its word `holder.word` when it has one and `held` is an aggregate: what a holder owed but not yet given at a call that unwinds needs before the pad's drops.
+fn duplicated_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
+  word := match holder.word {
+    Some(at) => if type_of(value: held) != place.types.word {
+      extract_value(builder: place.builder, aggregate: held, index: Int(at))
+    } else {
+      held
+    },
+    None => held,
+  }
+  _ := call_named(place, name: "strata.dup", given: place.types.void, arguments: [word])
 }
 
 /// A drop of the holder `holder` names of `held`: its word `holder.word` when it has one and `held` is an aggregate.
