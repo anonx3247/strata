@@ -72,7 +72,7 @@ pub type Solver = {
   log: []SolverChange,
   /// The marks not yet undone or committed.
   open: usize,
-} where acyclic(solver: it)
+} where acyclic(bindings: it.bindings) && undoes_acyclic(bindings: it.bindings, log: it.log)
 
 /// One change to a solver: in the log, the value it replaced; in a replay,
 /// the value it gave.
@@ -189,7 +189,8 @@ pub fn changes_since(solver: Solver, at: usize) -> []SolverChange {
 
 /// Makes again the changes `changes_since` gave, on the solver as it was at
 /// that mark.
-pub fn replay(mut solver: Solver, changes: []SolverChange) {
+pub fn replay(mut solver: Solver, changes: []SolverChange)
+  requires replays_acyclic(bindings: solver.bindings, changes) {
   for change in changes {
     match change {
       BindingChange { index, value } => set_binding(mut solver, index, value),
@@ -203,13 +204,36 @@ pub fn replay(mut solver: Solver, changes: []SolverChange) {
   }
 }
 
+/// Each state replaying `changes` on `bindings` goes through is `acyclic`,
+/// and each binding change is to a variable there is.
+pub fn replays_acyclic(bindings: []Type?, changes: []SolverChange) -> Bool
+  decreases changes.len() {
+  match changes.first() {
+    None => true,
+    Some(change) => {
+      later: []Type? = match change {
+        BindingChange { index, value } => if index < bindings.len() {
+          bindings.with_item(index, item: value)
+        } else {
+          return false
+        },
+        VariableAdded { .. } => bindings + [None],
+        _ => bindings,
+      }
+      acyclic(bindings: later) && replays_acyclic(bindings: later, changes: changes.drop(1))
+    },
+  }
+}
+
 fn logged(mut solver: Solver, change: SolverChange) {
   if solver.open > 0 {
     mut solver.log.push(change)
   }
 }
 
-fn set_binding(mut solver: Solver, index: usize, value: Type?) {
+fn set_binding(mut solver: Solver, index: usize, value: Type?)
+  requires index < solver.bindings.len()
+    && acyclic(bindings: solver.bindings.with_item(index, item: value)) {
   replaced := solver.bindings.get(index) or None
   logged(mut solver, change: BindingChange { index, value: replaced })
   solver.bindings[index] = value
@@ -401,26 +425,26 @@ pub fn resolve(solver: Solver, declared: Type) -> Type
 /// The depth of `declared` with each bound variable replaced by its type:
 /// a binding adds no depth, a type's parts one. `fuel` is how many bindings
 /// one path may still follow; `None` when a path wants more.
-pub fn resolution_depth(solver: Solver, declared: Type, fuel: usize) -> usize?
+pub fn resolution_depth(bindings: []Type?, declared: Type, fuel: usize) -> usize?
   decreases fuel, declared {
   match declared {
-    TypeVariable { index } => match solver.bindings.get(index) {
+    TypeVariable { index } => match bindings.get(index) {
       Some(Some(bound)) => if fuel == 0 {
         None
       } else {
-        resolution_depth(solver, declared: bound, fuel: fuel - 1)
+        resolution_depth(bindings, declared: bound, fuel: fuel - 1)
       },
       _ => 0,
     },
-    TypeNamed { arguments, .. } => deepest_part(solver, parts: arguments, fuel),
-    TypeRecord { fields, .. } => deepest_field(solver, fields, fuel),
-    TypeTuple { elements } => deepest_part(solver, parts: elements, fuel),
-    TypeSum { members } => deepest_part(solver, parts: members, fuel),
+    TypeNamed { arguments, .. } => deepest_part(bindings, parts: arguments, fuel),
+    TypeRecord { fields, .. } => deepest_field(bindings, fields, fuel),
+    TypeTuple { elements } => deepest_part(bindings, parts: elements, fuel),
+    TypeSum { members } => deepest_part(bindings, parts: members, fuel),
     TypeFunction { parameters, result } => {
-      deepest := deepest_parameter(solver, parameters, fuel)?
-      deepest.max(resolution_depth(solver, declared: result, fuel)?.saturating_add(1))
+      deepest := deepest_parameter(bindings, parameters, fuel)?
+      deepest.max(resolution_depth(bindings, declared: result, fuel)?.saturating_add(1))
     },
-    TypeRefined { base, .. } => resolution_depth(solver, declared: base, fuel)?.saturating_add(1),
+    TypeRefined { base, .. } => resolution_depth(bindings, declared: base, fuel)?.saturating_add(1),
     TypeGeneric { .. } => 0,
     TypeValue { .. } => 0,
     TypeAnyValue => 0,
@@ -428,37 +452,37 @@ pub fn resolution_depth(solver: Solver, declared: Type, fuel: usize) -> usize?
 }
 
 /// One more than the deepest of `parts` by `resolution_depth`; 0 for none.
-fn deepest_part(solver: Solver, parts: []Type, fuel: usize) -> usize?
+fn deepest_part(bindings: []Type?, parts: []Type, fuel: usize) -> usize?
   decreases fuel, parts {
   match parts {
     [] => 0,
     [head, ..rest] => {
-      depth := resolution_depth(solver, declared: head, fuel)?.saturating_add(1)
-      depth.max(deepest_part(solver, parts: rest, fuel)?)
+      depth := resolution_depth(bindings, declared: head, fuel)?.saturating_add(1)
+      depth.max(deepest_part(bindings, parts: rest, fuel)?)
     },
   }
 }
 
 /// One more than the deepest of `fields`' types by `resolution_depth`; 0 for none.
-fn deepest_field(solver: Solver, fields: []RecordField, fuel: usize) -> usize?
+fn deepest_field(bindings: []Type?, fields: []RecordField, fuel: usize) -> usize?
   decreases fuel, fields {
   match fields {
     [] => 0,
     [head, ..rest] => {
-      depth := resolution_depth(solver, declared: head.type_, fuel)?.saturating_add(1)
-      depth.max(deepest_field(solver, fields: rest, fuel)?)
+      depth := resolution_depth(bindings, declared: head.type_, fuel)?.saturating_add(1)
+      depth.max(deepest_field(bindings, fields: rest, fuel)?)
     },
   }
 }
 
 /// One more than the deepest of `parameters`' types by `resolution_depth`; 0 for none.
-fn deepest_parameter(solver: Solver, parameters: []FunctionParameter, fuel: usize) -> usize?
+fn deepest_parameter(bindings: []Type?, parameters: []FunctionParameter, fuel: usize) -> usize?
   decreases fuel, parameters {
   match parameters {
     [] => 0,
     [head, ..rest] => {
-      depth := resolution_depth(solver, declared: head.type_, fuel)?.saturating_add(1)
-      depth.max(deepest_parameter(solver, parameters: rest, fuel)?)
+      depth := resolution_depth(bindings, declared: head.type_, fuel)?.saturating_add(1)
+      depth.max(deepest_parameter(bindings, parameters: rest, fuel)?)
     },
   }
 }
@@ -467,24 +491,24 @@ fn deepest_parameter(solver: Solver, parameters: []FunctionParameter, fuel: usiz
 /// substitution has no cycles (`acyclic`): the measure of every recursion
 /// through `resolve`.
 pub fn resolved_depth(solver: Solver, declared: Type) -> usize {
-  resolution_depth(solver, declared, fuel: solver.bindings.len()) or 0
+  resolution_depth(bindings: solver.bindings, declared, fuel: solver.bindings.len()) or 0
 }
 
 /// How many bindings `resolve` follows from `declared`, in a solver whose
 /// substitution has no cycles (`acyclic`).
 pub fn binding_chain(solver: Solver, declared: Type) -> usize {
-  chain_within(solver, declared, fuel: solver.bindings.len())
+  chain_within(bindings: solver.bindings, declared, fuel: solver.bindings.len())
 }
 
 /// `binding_chain`, following at most `fuel` bindings.
-fn chain_within(solver: Solver, declared: Type, fuel: usize) -> usize where it <= fuel
+fn chain_within(bindings: []Type?, declared: Type, fuel: usize) -> usize where it <= fuel
   decreases fuel {
   match declared {
-    TypeVariable { index } => match solver.bindings.get(index) {
+    TypeVariable { index } => match bindings.get(index) {
       Some(Some(bound)) => if fuel == 0 {
         0
       } else {
-        chain_within(solver, declared: bound, fuel: fuel - 1) + 1
+        chain_within(bindings, declared: bound, fuel: fuel - 1) + 1
       },
       _ => 0,
     },
@@ -495,7 +519,7 @@ fn chain_within(solver: Solver, declared: Type, fuel: usize) -> usize where it <
 /// A bound variable's type follows fewer bindings than the variable, in a
 /// solver with no cycles: what `resolve` ends by.
 law binding_shortens_chain(solver: Solver, index: usize, bound: Type)
-  requires acyclic(solver) && solver.bindings.get(index) == Some(Some(bound))
+  requires acyclic(bindings: solver.bindings) && solver.bindings.get(index) == Some(Some(bound))
   holds binding_chain(solver, declared: bound)
     < binding_chain(solver, declared: TypeVariable { index })
 
@@ -503,39 +527,64 @@ law binding_shortens_chain(solver: Solver, index: usize, bound: Type)
 /// bindings from a variable, through types' parts, never comes back to it,
 /// so no path follows more bindings than there are variables. `bind`
 /// establishes it by the occurs check (`binding_keeps_acyclic`).
-pub fn acyclic(solver: Solver) -> Bool {
-  acyclic_from(solver, index: 0)
+pub fn acyclic(bindings: []Type?) -> Bool {
+  acyclic_from(bindings, index: 0)
 }
 
 /// `acyclic` for the variables from `index` on.
-fn acyclic_from(solver: Solver, index: usize) -> Bool
-  decreases solver.bindings.len() - index {
-  if index >= solver.bindings.len() {
+fn acyclic_from(bindings: []Type?, index: usize) -> Bool
+  decreases bindings.len() - index {
+  if index >= bindings.len() {
     true
   } else {
-    resolution_depth(
-      solver,
-      declared: TypeVariable { index },
-      fuel:     solver.bindings.len(),
-    ) is Some(_)
-      && acyclic_from(solver, index: index + 1)
+    resolution_depth(bindings, declared: TypeVariable { index }, fuel: bindings.len()) is Some(_)
+      && acyclic_from(bindings, index: index + 1)
+  }
+}
+
+/// Each state the log's changes undo back to is `acyclic` (user,
+/// 2026-12-15): undoing the last change gives an acyclic substitution, and
+/// so on down the log, so `undo` keeps the solver acyclic at every step.
+pub fn undoes_acyclic(bindings: []Type?, log: []SolverChange) -> Bool
+  decreases log.len() {
+  match log.last() {
+    None => true,
+    Some(change) => {
+      earlier := undone_bindings(bindings, change)
+      acyclic(bindings: earlier)
+        && undoes_acyclic(bindings: earlier, log: log.slice(from: 0, to: log.len() - 1))
+    },
+  }
+}
+
+/// The substitution with one logged change taken back, as `undo` takes it.
+fn undone_bindings(bindings: []Type?, change: SolverChange) -> []Type? {
+  match change {
+    BindingChange { index, value } => if index < bindings.len() {
+      bindings.with_item(index, item: value)
+    } else {
+      bindings
+    },
+    VariableAdded { .. } => bindings.slice(from: 0, to: bindings.len().saturating_sub(1)),
+    _ => bindings,
   }
 }
 
 /// Binding keeps the substitution free of cycles: the occurs check refuses
 /// a variable inside the type it would be bound to.
 law binding_keeps_acyclic(solver: Solver, core: CoreKeys, index: usize, bound: Type)
-  requires acyclic(solver)
+  requires acyclic(bindings: solver.bindings)
   holds {
     mut changed := solver
     _ := bind(solver: mut changed, core, index, bound)
-    acyclic(solver: changed)
+    acyclic(bindings: changed.bindings)
   }
 
 /// A part of a resolved type is less deep than the type, in a solver with no
 /// cycles: what each recursion through `resolve` ends by.
 law resolved_parts_shallower(solver: Solver, declared, part: Type)
-  requires acyclic(solver) && type_parts(declared: resolve(solver, declared)).contains(part)
+  requires acyclic(bindings: solver.bindings)
+    && type_parts(declared: resolve(solver, declared)).contains(part)
   holds resolved_depth(solver, declared: part) < resolved_depth(solver, declared)
 
 /// The types directly inside a type: arguments, fields' types, elements,

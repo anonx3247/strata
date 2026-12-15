@@ -40,7 +40,9 @@ pub type World = {
   pub unrefined_types: Set[Id],
   /// For each sum looked into that takes no type argument: its members flattened (`flattened_members`).
   pub flattened_sums: Dict[Id, []Type],
-} where refinements_end(types: it.types)
+  /// Whether `types` was checked for refinement and alias loops (`refinements_end`) since it was read.
+  pub types_checked: Bool = false,
+} where !it.types_checked || refinements_end(types: it.types)
 
 /// What a name of a module refers to.
 pub type Entry = { pub key: Id, pub public: Bool, pub kind: EntryKind }

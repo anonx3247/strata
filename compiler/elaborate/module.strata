@@ -59,6 +59,8 @@ use syntax.program.{
   numbers_for,
 }
 use elaborate.world.{
+  refinement_chain,
+  refinements_end,
   World,
   empty_world,
   MemberBound,
@@ -1488,7 +1490,22 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
     }
   }
   index_methods(mut world)
-  world
+  for work in works {
+    for key in world.types.keys() {
+      if key.module_id == work.module_id
+        && refinement_chain(types: world.types, key, fuel: world.types.len()) is None {
+        name := (world.types.get(key) or continue).name
+        mut problems.push(
+          Problem {
+            module: work.path,
+            position: 0,
+            message: f"the type `{name}` is its own alias or refinement, through a loop",
+          },
+        )
+      }
+    }
+  }
+  World { ...world, types_checked: refinements_end(types: world.types) }
 }
 
 /// The id of the method at a place among a contract's or an impl's.
