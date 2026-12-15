@@ -3,7 +3,7 @@ main.widen node 10, refinement where_part_writes:main#3: proven [z3] by 1 facts 
 main.shift node 12, refinement where_part_writes:main#3: refuted [z3] when main.shift#1.parameter = (|record(13=core:numbers#1,14=core:numbers#1).of| (- 2437) 0), main.shift#3.parameter = 2438 (full query)
 main.set_first node 18, refinement written in place: proven [static] (static pass)
 main.set_first node 18, requires of core:collections#559: proven [static] (static pass)
-main.set_first node 23, refinement where_part_writes:main#2: unknown: not encoded (no counterexample: it rests on a form the encoder does not read (choice: branches of different sorts); the call of changeable, known by its contract alone; the call of contains, known by its contract alone) (full query)
+main.set_first node 23, refinement where_part_writes:main#2: unknown: not encoded (no counterexample: it rests on the call of contains, known by its contract alone) (full query)
 main.spoil node 6, refinement where_part_writes:main#2: unknown: not encoded (no counterexample: it rests on the call of contains, known by its contract alone) (full query)
 3 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 3 unknown, 0 failed proofs
 exit 1
