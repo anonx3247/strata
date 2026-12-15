@@ -27,7 +27,8 @@ use runtime.{
 pub type Int = ?primitive
 
 /// The exact rationals: `numerator / denominator` in lowest terms.
-pub type Real = { numerator: Int, denominator: Positive }
+pub type Real = { numerator: Int, denominator: Positive } where gcd(it.numerator, it.denominator)
+  == 1
 
 /// The signed machine integers of width `n`: from -2^(n-1) to 2^(n-1) - 1. `s37` spells `Signed[37]` (SPEC.md 7.3).
 pub type Signed[n: (u8 where 1 <= it <= 128)] = ?primitive
@@ -230,6 +231,12 @@ impl Div for Real {
 
 impl Neg for Real {
   fn neg(self) -> Real {
+    coprime_by_combination(
+      u: -self.numerator,
+      v: self.denominator,
+      x: -common_divisor(a: self.numerator, b: self.denominator).a_coefficient,
+      y: common_divisor(a: self.numerator, b: self.denominator).b_coefficient,
+    )
     Real { numerator: -self.numerator, denominator: self.denominator }
   }
 }
@@ -268,7 +275,18 @@ impl Real {
   }
   /// The distance from 0.
   pub fn abs(self) -> Real {
-    Real { numerator: self.numerator.abs(), denominator: self.denominator }
+    sign := if self.numerator < 0 {
+      -1
+    } else {
+      1
+    }
+    coprime_by_combination(
+      u: sign * self.numerator,
+      v: self.denominator,
+      x: sign * common_divisor(a: self.numerator, b: self.denominator).a_coefficient,
+      y: common_divisor(a: self.numerator, b: self.denominator).b_coefficient,
+    )
+    Real { numerator: sign * self.numerator, denominator: self.denominator }
   }
   /// The numerator and the denominator in lowest terms, the denominator positive.
   pub fn parts(self) -> (Int, Positive) {
@@ -1136,34 +1154,184 @@ law euclidean(a: Int, b: Int where it != 0)
 
 /// The greatest common divisor of two integers: never negative, and 0 only for two zeros.
 pub fn gcd(_a, _b: Int) -> Natural {
-  mut left := _a.abs()
-  mut right := _b.abs()
+  common_divisor(a: _a, b: _b).divisor
+}
+
+/// A common divisor of `a` and `b` with what shows it the greatest: `a` and `b` are its multiples by the quotients, and it is `a` and `b` times the coefficients, added (Bézout).
+pub type CommonDivisor = {
+  pub divisor:       Natural,
+  pub a_quotient:    Int,
+  pub b_quotient:    Int,
+  pub a_coefficient: Int,
+  pub b_coefficient: Int,
+}
+
+/// The greatest common divisor of `a` and `b` by Euclid's algorithm, keeping each remainder's coefficients over `a` and `b`, and `a` and `b` over the last two remainders.
+fn common_divisor(a, b: Int) -> CommonDivisor where 0 <= it.divisor
+  ensures a == it.divisor * it.a_quotient
+    && b == it.divisor * it.b_quotient
+    && it.divisor == a * it.a_coefficient + b * it.b_coefficient {
+  a_sign := if a < 0 {
+    -1
+  } else {
+    1
+  }
+  b_sign := if b < 0 {
+    -1
+  } else {
+    1
+  }
+  mut left := a * a_sign
+  mut right := b * b_sign
+  mut left_a := a_sign
+  mut left_b := 0
+  mut right_a := 0
+  mut right_b := b_sign
+  mut a_left := a_sign
+  mut a_right := 0
+  mut b_left := 0
+  mut b_right := b_sign
   while right != 0
-    invariant left >= 0 && right >= 0
+    invariant left >= 0
+      && right >= 0
+      && left == a * left_a + b * left_b
+      && right == a * right_a + b * right_b
+      && a == left * a_left + right * a_right
+      && b == left * b_left + right * b_right
     decreases right {
+    times := left / right
     rest := left % right
+    next_a := left_a - times * right_a
+    next_b := left_b - times * right_b
+    a_next := times * a_left + a_right
+    b_next := times * b_left + b_right
     left = right
     right = rest
+    left_a = right_a
+    right_a = next_a
+    left_b = right_b
+    right_b = next_b
+    a_right = a_left
+    a_left = a_next
+    b_right = b_left
+    b_left = b_next
   }
-  left
+  CommonDivisor {
+    divisor: left,
+    a_quotient: a_left,
+    b_quotient: b_left,
+    a_coefficient: left_a,
+    b_coefficient: left_b,
+  }
 }
 
 /// The rational `numerator / denominator`, in lowest terms.
 pub fn ratio(numerator: Int, denominator: NonZero) -> Real
   ensures it.numerator * denominator == numerator * it.denominator {
-  common := gcd(numerator, denominator)
-  if denominator < 0 {
-    Real { numerator: -numerator / common, denominator: -denominator / common }
+  common := common_divisor(a: numerator, b: denominator)
+  divisor := common.divisor
+  (top, bottom) := (common.a_quotient, common.b_quotient)
+  (x, y) := (common.a_coefficient, common.b_coefficient)
+  assert divisor > 0
+  assert numerator * x + denominator * y == divisor * (top * x + bottom * y)
+  assert top * x + bottom * y == 1
+  sign := if denominator < 0 {
+    -1
   } else {
-    Real { numerator: numerator / common, denominator: denominator / common }
+    1
   }
+  assert sign * bottom > 0
+  (made_top, made_bottom) := (sign * top, sign * bottom)
+  coprime_by_combination(u: made_top, v: made_bottom, x: sign * x, y: sign * y)
+  Real { numerator: made_top, denominator: made_bottom }
 }
+
+/// Two integers some combination of which is 1 have no common divisor but 1.
+law coprime_by_combination(u, v, x, y: Int)
+  requires u * x + v * y == 1
+  holds gcd(u, v) == 1
+  by {
+    lemma bound: common_divisor(a: u, b: v).divisor >= 0 by nonlinear
+    lemma product: common_divisor(a: u, b: v).divisor
+      * (common_divisor(a: u, b: v).a_quotient * x + common_divisor(a: u, b: v).b_quotient * y)
+      == 1 by nonlinear
+    unfold gcd
+    unit_factor(
+      factor: common_divisor(a: u, b: v).divisor,
+      other:  common_divisor(a: u, b: v).a_quotient * x + common_divisor(a: u, b: v).b_quotient * y,
+    )
+  }
+
+/// Two numbers in lowest terms whose cross products are equal are equal.
+law equal_by_cross(left, right: Real)
+  requires left.numerator * right.denominator == right.numerator * left.denominator
+  holds left == right
+  by {
+    divides_by_cross(
+      top:          left.numerator,
+      bottom:       left.denominator,
+      other_top:    right.numerator,
+      other_bottom: right.denominator,
+    )
+    divides_by_cross(
+      top:          right.numerator,
+      bottom:       right.denominator,
+      other_top:    left.numerator,
+      other_bottom: left.denominator,
+    )
+    mutual_multiples(
+      first:        left.denominator,
+      second:       right.denominator,
+      first_times:  right.numerator
+        * common_divisor(a: left.numerator, b: left.denominator).a_coefficient
+        + right.denominator * common_divisor(a: left.numerator, b: left.denominator).b_coefficient,
+      second_times: left.numerator
+        * common_divisor(a: right.numerator, b: right.denominator).a_coefficient
+        + left.denominator * common_divisor(a: right.numerator, b: right.denominator).b_coefficient,
+    )
+    lemma bottoms: left.denominator == right.denominator by nonlinear
+    lemma tops: left.numerator == right.numerator by nonlinear
+    match left {
+      { numerator, denominator } => {
+        match right {
+          { numerator: other_numerator, denominator: other_denominator } => {
+            simplify once by tops
+            simplify once by bottoms
+          },
+        }
+      },
+    }
+  }
+
+/// For `top / bottom` in lowest terms and a fraction with the same cross products, `bottom` divides the other's bottom, by Bézout's coefficients of `top` and `bottom`.
+law divides_by_cross(top, bottom, other_top, other_bottom: Int)
+  requires gcd(top, bottom) == 1 && top * other_bottom == other_top * bottom
+  holds other_bottom
+    == bottom
+      * (other_top * common_divisor(a: top, b: bottom).a_coefficient
+        + other_bottom * common_divisor(a: top, b: bottom).b_coefficient)
+  by nonlinear
+
+/// Two positive integers each a multiple of the other are equal.
+law mutual_multiples(first, second, first_times, second_times: Int)
+  requires first > 0
+    && second > 0
+    && second == first * first_times
+    && first == second * second_times
+  holds first == second
+  by nonlinear
+
+/// A factor of 1 that isn't negative is 1.
+law unit_factor(factor, other: Int)
+  requires factor >= 0 && factor * other == 1
+  holds factor == 1
+  by nonlinear
 
 /// The rational a decimal literal writes: `digits * 10 ** exponent`, the digits as their decimal text. The backend calls it for a literal of type `Real`.
 pub fn real_of_decimal(digits: String, exponent: Int) -> Real {
   whole := digits.parse_int() or 0
   if exponent >= 0 {
-    Real { numerator: whole * 10 ** exponent, denominator: 1 }
+    ratio(numerator: whole * 10 ** exponent, denominator: 1)
   } else {
     ratio(numerator: whole, denominator: 10 ** -exponent)
   }
@@ -1174,7 +1342,7 @@ impl Pow[Int, Real] for Real {
   fn pow(self, other: Int) -> Real
     requires other >= 0 || self.numerator != 0 {
     if other >= 0 {
-      Real { numerator: self.numerator ** other, denominator: self.denominator ** other }
+      ratio(numerator: self.numerator ** other, denominator: self.denominator ** other)
     } else {
       ratio(numerator: self.denominator ** -other, denominator: self.numerator ** -other)
     }
@@ -1225,7 +1393,7 @@ impl Display for Real {
 
 /// An integer as a rational.
 pub fn whole[T: Integer](_value: T) -> Real {
-  Real { numerator: _value.to_int(), denominator: 1 }
+  ratio(numerator: _value.to_int(), denominator: 1)
 }
 
 /// A `Real` is held in lowest terms, so equal numbers are equal values.
