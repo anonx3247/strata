@@ -648,14 +648,11 @@ pub fn without_test(unique, twice: Set[ValueIndex], instruction: Instruction) ->
 
 /// Whether `after` is `before`, or `before` is a `Unique` and `after` a `HeldOnce` of the same value, defining the same value of the same type.
 pub fn same_but_test(before, after: Instruction) -> Bool {
-  if before == after {
-    return true
-  }
   match (before.operation, after.operation) {
     (Unique { value, .. }, HeldOnce(kept)) => value == kept
       && before.defines == after.defines
       && before.gives == after.gives,
-    _ => false,
+    _ => before == after,
   }
 }
 
