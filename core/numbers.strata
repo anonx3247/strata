@@ -27,7 +27,8 @@ use runtime.{
 pub type Int = ?primitive
 
 /// The exact rationals: `numerator / denominator` in lowest terms.
-pub type Real = { numerator: Int, denominator: Positive } where gcd(it.numerator, it.denominator) == 1
+pub type Real = { numerator: Int, denominator: Positive } where gcd(it.numerator, it.denominator)
+  == 1
 
 /// The signed machine integers of width `n`: from -2^(n-1) to 2^(n-1) - 1. `s37` spells `Signed[37]` (SPEC.md 7.3).
 pub type Signed[n: (u8 where 1 <= it <= 128)] = ?primitive
@@ -1158,15 +1159,15 @@ pub fn gcd(_a, _b: Int) -> Natural {
 
 /// A common divisor of `a` and `b` with what shows it the greatest: `a` and `b` are its multiples by the quotients, and it is `a` and `b` times the coefficients, added (Bézout).
 pub type CommonDivisor = {
-  pub divisor: Natural,
-  pub a_quotient: Int,
-  pub b_quotient: Int,
+  pub divisor:       Natural,
+  pub a_quotient:    Int,
+  pub b_quotient:    Int,
   pub a_coefficient: Int,
   pub b_coefficient: Int,
 }
 
 /// The greatest common divisor of `a` and `b` by Euclid's algorithm, keeping each remainder's coefficients over `a` and `b`, and `a` and `b` over the last two remainders.
-fn common_divisor(a, b: Int) -> CommonDivisor
+fn common_divisor(a, b: Int) -> CommonDivisor where 0 <= it.divisor
   ensures a == it.divisor * it.a_quotient
     && b == it.divisor * it.b_quotient
     && it.divisor == a * it.a_coefficient + b * it.b_coefficient {
@@ -1250,10 +1251,11 @@ law coprime_by_combination(u, v, x, y: Int)
   requires u * x + v * y == 1
   holds gcd(u, v) == 1
   by {
-    lemma combined: u * x + v * y
-      == common_divisor(a: u, b: v).divisor
-        * (common_divisor(a: u, b: v).a_quotient * x + common_divisor(a: u, b: v).b_quotient * y)
-      by nonlinear
+    lemma bound: common_divisor(a: u, b: v).divisor >= 0 by nonlinear
+    lemma product: common_divisor(a: u, b: v).divisor
+      * (common_divisor(a: u, b: v).a_quotient * x + common_divisor(a: u, b: v).b_quotient * y)
+      == 1 by nonlinear
+    unfold gcd
     unit_factor(
       factor: common_divisor(a: u, b: v).divisor,
       other:  common_divisor(a: u, b: v).a_quotient * x + common_divisor(a: u, b: v).b_quotient * y,
@@ -1280,12 +1282,25 @@ law equal_by_cross(left, right: Real)
     mutual_multiples(
       first:        left.denominator,
       second:       right.denominator,
-      first_times:  right.numerator * common_divisor(a: left.numerator, b: left.denominator).a_coefficient
+      first_times:  right.numerator
+        * common_divisor(a: left.numerator, b: left.denominator).a_coefficient
         + right.denominator * common_divisor(a: left.numerator, b: left.denominator).b_coefficient,
-      second_times: left.numerator * common_divisor(a: right.numerator, b: right.denominator).a_coefficient
+      second_times: left.numerator
+        * common_divisor(a: right.numerator, b: right.denominator).a_coefficient
         + left.denominator * common_divisor(a: right.numerator, b: right.denominator).b_coefficient,
     )
-    nonlinear
+    lemma bottoms: left.denominator == right.denominator by nonlinear
+    lemma tops: left.numerator == right.numerator by nonlinear
+    match left {
+      { numerator, denominator } => {
+        match right {
+          { numerator: other_numerator, denominator: other_denominator } => {
+            simplify once by tops
+            simplify once by bottoms
+          },
+        }
+      },
+    }
   }
 
 /// For `top / bottom` in lowest terms and a fraction with the same cross products, `bottom` divides the other's bottom, by Bézout's coefficients of `top` and `bottom`.
@@ -1299,7 +1314,10 @@ law divides_by_cross(top, bottom, other_top, other_bottom: Int)
 
 /// Two positive integers each a multiple of the other are equal.
 law mutual_multiples(first, second, first_times, second_times: Int)
-  requires first > 0 && second > 0 && second == first * first_times && first == second * second_times
+  requires first > 0
+    && second > 0
+    && second == first * first_times
+    && first == second * second_times
   holds first == second
   by nonlinear
 

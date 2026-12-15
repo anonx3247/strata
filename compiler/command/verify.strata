@@ -957,8 +957,8 @@ pub fn verify_packages(
         mut equations_asked.insert(callee)
         match walk.places.get(callee) {
           Some(called) => if calls_itself(mut walk, key: callee) {
-            found: Translator ! ProofError = match translator {
-              Some(kept) => kept,
+            found := match translator {
+              Some(kept) => Ok(kept),
               None => translator_for(packages),
             }
             match found {
@@ -1181,7 +1181,11 @@ pub fn verify_packages(
         }
         used_kernel = true
         found: Translator ! ProofError = match translator {
-          Some(kept) => kept,
+          Some(kept) => if kept.contracts_proven == contracts_proven {
+            kept
+          } else {
+            translator_for(packages)
+          },
           None => translator_for(packages),
         }
         match found {
@@ -1611,7 +1615,13 @@ fn proven_in_time(
   cap clock: Clock,
 ) -> KernelProof? {
   race {
-    kernel_proof(prover: prover.copy(), key, assert_node, solver: solver.copy(), cap process) as done => Some(done),
+    kernel_proof(
+      prover: prover.copy(),
+      key,
+      assert_node,
+      solver: solver.copy(),
+      cap process,
+    ) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
   }
 }

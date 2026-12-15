@@ -62,6 +62,7 @@ use verification.kernel.names.{
 }
 use verification.kernel.rewrite.{
   Rewrite,
+  normalize_fully,
   simplified,
   rewritten,
   rewrite_with,
@@ -846,12 +847,21 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         }
       },
       Nonlinear => {
-        facts := contract_instances(library, goal)
+        open_goal := Goal {
+          ...goal,
+          context: [opened(library, term: hypothesis) for hypothesis in goal.context],
+          statement: opened(library, term: goal.statement),
+          read: None,
+        }
+        facts := contract_instances(library, goal: open_goal)
         widened := Goal {
-          context: goal.context
-            + [lift(term: facts[place].0, amount: place, cutoff: 0) for place in 0..facts.len()],
+          context: open_goal.context
+            + [opened(
+              library,
+              term: lift(term: facts[place].0, amount: place, cutoff: 0),
+            ) for place in 0..facts.len()],
           names: goal.names + [f"contract.{place}" for place in 0..facts.len()],
-          statement: lift(term: goal.statement, amount: facts.len(), cutoff: 0),
+          statement: lift(term: open_goal.statement, amount: facts.len(), cutoff: 0),
           read: None,
         }
         question := nonlinear_question(library, goal: widened) or {
@@ -2317,6 +2327,11 @@ fn at_last_variables(library: Library, goal: Goal, fact: (Term, Term)) -> (Term,
   (statement, proof)
 }
 
+/// `term` in full normal form, every definition it reads opened and none folded back, so that the oracle sees one term where the goal, its hypotheses and the contract facts name a value two ways; `term` itself when normalizing fails.
+fn opened(library: Library, term: Term) -> Term {
+  normalize_fully(environment: library.environment, term, fuel: 1000) except { return term }
+}
+
 /// The contract lemmas (`F.ensures`, in `Library.loop_lemmas`) at each call of their function in `goal` with no bound variable, each premise proven by arithmetic: their statements, conjunct by conjunct, with their proofs, all in the goal's context. A conjunct is ground: no quantifier reaches the oracle.
 fn contract_instances(library: Library, goal: Goal) -> [](Term, Term) {
   mut found: [](Term, Term) = []
@@ -2335,9 +2350,12 @@ fn contract_instances(library: Library, goal: Goal) -> [](Term, Term) {
         continue
       }
       contract_lemma := library.table.get(named) or continue
-      stated := infer(environment: library.environment, context: [], term: contract_lemma, fuel: DEFAULT_FUEL) except {
-        continue
-      }
+      stated := infer(
+        environment: library.environment,
+        context:     [],
+        term:        contract_lemma,
+        fuel:        DEFAULT_FUEL,
+      ) except continue
       mut calls: [][]Term = []
       for term in terms {
         calls_of_head(term, head, depth: 0, found: mut calls)
@@ -2413,7 +2431,7 @@ fn instance_at(
       },
     }
   }
-  Some((beta_reduced(term: statement), proof))
+  (beta_reduced(term: statement), proof)
 }
 
 /// `term` with each application of a lambda reduced, in its arguments too.
