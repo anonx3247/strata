@@ -339,13 +339,20 @@ fn sum_minus(left, right: Sum) -> Sum {
 
 /// A form's value in a world, its places read through `names`.
 fn sum_value(names: []String, form: Sum, world: World) -> Int {
-  mut total := Int(form.constant)
-  for slot in form.slots {
-    if slot.place < names.len() {
-      total += Int(slot.coefficient) * integer_in(world, name: names[slot.place])
-    }
+  Int(form.constant) + slots_value(names, slots: form.slots, world)
+}
+
+/// The value of slots in a world, their places read through `names`; a place past the names counts nothing.
+fn slots_value(names: []String, slots: []Slot, world: World) -> Int {
+  match slots {
+    [] => 0,
+    [head, ..rest] => if head.place < names.len() {
+      Int(head.coefficient) * integer_in(world, name: names[head.place])
+        + slots_value(names, slots: rest, world)
+    } else {
+      slots_value(names, slots: rest, world)
+    },
   }
-  total
 }
 
 /// The largest magnitudes among a formula's numbers: its coefficients and its constants.
@@ -411,15 +418,34 @@ fn word_of(_value: Int) -> s128? {
 
 /// A linear form over the places of its variables, or None when one has no place or a number does not fit a machine word.
 fn sum_of(places: Dict[String, usize], form: Linear) -> Sum? {
-  mut slots: []Slot = []
-  for part in form.parts {
-    coefficient := word_of(part.coefficient)?
-    if coefficient == 0 {
-      return None
-    }
-    mut slots.push(Slot { place: places.get(part.variable)?, coefficient })
+  match slots_of(places, parts: form.parts) {
+    Some(slots) => match word_of(form.constant) {
+      Some(constant) => Sum { constant, slots },
+      None => None,
+    },
+    None => None,
   }
-  Sum { constant: word_of(form.constant)?, slots }
+}
+
+/// Parts over the places of their variables, or None when one has no place or a coefficient does not fit a machine word.
+fn slots_of(places: Dict[String, usize], parts: []Part) -> ([]Slot)? {
+  match parts {
+    [] => Some([]),
+    [head, ..rest] => match word_of(head.coefficient) {
+      Some(coefficient) => if coefficient == 0 {
+        None
+      } else {
+        match places.get(head.variable) {
+          Some(place) => match slots_of(places, parts: rest) {
+            Some(later) => [Slot { place, coefficient }] + later,
+            None => None,
+          },
+          None => None,
+        }
+      },
+      None => None,
+    },
+  }
 }
 
 /// A formula with each integer variable by its place; a form with a variable that has no place says nothing.
@@ -2747,5 +2773,95 @@ law length_value_natural(world: World, name: String)
       simplify
     } else {
       simplify
+    }
+  }
+
+/// A word read back.
+law word_back(value: Int)
+  holds match word_of(value) {
+    Some(word) => Int(word) == value,
+    None => true,
+  }
+  by {
+    unfold word_of
+    if value < -170141183460469231731687303715884105728 {
+      simplify
+    } else {
+      if value > 170141183460469231731687303715884105727 {
+        simplify
+      } else {
+        simplify
+      }
+    }
+  }
+
+/// Slots made from parts have the parts' value, where each place holds its name.
+law slots_of_value(
+  places: Dict[String, usize],
+  names: []String,
+  parts: []Part,
+  constant: Int,
+  world: World,
+)
+  requires places.items().all(entry -> entry.1 < names.len() && names[entry.1] == entry.0)
+  holds match slots_of(places, parts) {
+    Some(slots) => constant + slots_value(names, slots, world)
+      == value_in(form: Linear { constant, parts }, world),
+    None => true,
+  }
+  by {
+    match parts {
+      [] => {
+        unfold slots_of, slots_value
+        simplify
+      },
+      [head, ..rest] => {
+        slots_of_value(
+          places,
+          names,
+          parts:    rest,
+          constant: constant + head.coefficient * integer_in(world, name: head.variable),
+          world,
+        )
+        word_back(value: head.coefficient)
+        lemma found: match places.get(head.variable) {
+          Some(place) => place < names.len() && names[place] == head.variable,
+          None => true,
+        } by simplify
+        unfold slots_of
+        match word_of(head.coefficient) {
+          Some(coefficient) => {
+            match places.get(head.variable) {
+              Some(place) => {
+                match slots_of(places, parts: rest) {
+                  Some(later) => {
+                    lemma stepped: value_in(form: Linear { constant, parts: [head] + rest }, world)
+                      == value_in(
+                        form: Linear {
+                          constant: constant
+                            + head.coefficient * integer_in(world, name: head.variable),
+                          parts: rest,
+                        },
+                        world,
+                      ) by simplify
+                    if head.coefficient < 0 {
+                      simplify
+                    } else {
+                      if head.coefficient > 0 {
+                        simplify
+                      } else {
+                        simplify
+                      }
+                    }
+                  },
+                  None => simplify,
+                }
+              },
+              None => simplify,
+            }
+          },
+          None => simplify,
+        }
+      },
     }
   }
