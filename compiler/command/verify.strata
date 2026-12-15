@@ -258,15 +258,15 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
   lines
 }
 
-/// Whether a function ends, and everything it calls: by `facts`, its own termination lines are proven, and each call ends. A call back to a function being asked about (a cycle of calls) ends when every function on the cycle has termination lines, all proven: those include, for each call within the cycle's group, that it comes nearer the group's end by the group's shared measure (SPEC.md 8.3). A function `facts` lacks (an extern, a primitive, one with no place) ends. What is found is kept in `ends`.
+/// Whether a function ends, and everything it calls: by `facts`, its own termination lines are proven, and each call ends. Each function newly found to end wholly is pushed on `ended_now`. A call back to a function being asked about (a cycle of calls) ends when every function on the cycle has termination lines, all proven: those include, for each call within the cycle's group, that it comes nearer the group's end by the group's shared measure (SPEC.md 8.3). A function `facts` lacks (an extern, a primitive, one with no place) ends. What is found is kept in `ends`.
 fn ends_wholly(
   facts: Dict[String, EndFacts],
   mut ends: Dict[String, Bool],
   key: String,
-  mut asking: []String,
+  mut asking, ended_now: []String,
 ) -> Bool {
   mut assumed_from := asking.len() + 1
-  ends_within(facts, mut ends, key, mut asking, mut assumed_from)
+  ends_within(facts, mut ends, key, mut asking, mut assumed_from, mut ended_now)
 }
 
 /// `ends_wholly` for `key` with `asking` on the way to it. A cycle closed by a call back to `asking[i]` is taken to end (when its functions are all measured) on the assumption that `asking[i]` does: `assumed_from` is lowered to the lowest such `i`, and a function whose answer rests on an assumption made below its own place is not kept in `ends`, as it holds only if that assumption does.
@@ -276,6 +276,7 @@ fn ends_within(
   key: String,
   mut asking: []String,
   mut assumed_from: usize,
+  mut ended_now: []String,
 ) -> Bool {
   match ends.get(key) {
     Some(known) => return known,
@@ -305,13 +306,16 @@ fn ends_within(
   for callee in found.callees {
     if whole
       && callee != key
-      && !ends_within(facts, mut ends, key: callee, mut asking, mut assumed_from) {
+      && !ends_within(facts, mut ends, key: callee, mut asking, mut assumed_from, mut ended_now) {
       whole = false
     }
   }
   _ := mut asking.pop()
   if !whole || assumed_from >= depth {
     mut ends.insert(key, value: whole)
+    if whole {
+      mut ended_now.push(key)
+    }
   }
   if assumed_from >= depth {
     assumed_from = depth + 1
@@ -910,13 +914,15 @@ pub fn verify_packages(
     if wanted {
       for callee in calls_of(mut walk, placed).named + stated_calls_of(mut walk, placed).named {
         mut asking := [own_key]
+        mut ended_now: []String = []
         if callee != own_key {
-          if ends_wholly(facts, ends: mut ended, key: callee, mut asking) {
-            if calls_itself(mut walk, key: callee) {
-              mut walk.equations_proven.insert(callee)
-            }
-          } else {
+          if !ends_wholly(facts, ends: mut ended, key: callee, mut asking, mut ended_now) {
             callees_end = false
+          }
+        }
+        for ending in ended_now {
+          if calls_itself(mut walk, key: ending) {
+            mut walk.equations_proven.insert(ending)
           }
         }
       }

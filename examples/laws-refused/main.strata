@@ -1234,3 +1234,21 @@ fn filled(given: Gauge, steps: usize) -> Gauge {
 /// False when the gauge is below its top and a step is taken: the loop's `where` facts bound the level, they don't fix it.
 law filled_keeps_level(given: Gauge, steps: usize)
   holds filled(given, steps).level == given.level
+
+/// Whether `n` is odd, by counting down two at a time.
+fn odd_counted(_n: usize) -> Bool
+  decreases _n {
+  if _n < 2 {
+    return _n == 1
+  }
+  odd_counted(_n - 2)
+}
+
+/// Whether `n` is a positive odd number.
+fn positive_odd(_n: usize) -> Bool {
+  _n > 0 && odd_counted(_n)
+}
+
+/// False: 1 is positive and odd.
+law one_is_not_positive_odd()
+  holds !positive_odd(1)
