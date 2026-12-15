@@ -312,6 +312,7 @@ use elaborate.state.{
   LambdaGiven,
   OwnedTake,
   PendingCapture,
+  PendingOwned,
   RegionValue,
   LockBody,
   Lent,
@@ -464,6 +465,11 @@ pub fn finish_types(mut _state: State) -> []Type {
     }
   }
   _state.pending_captures = []
+  for pending in _state.pending_owned {
+    contents := settled(solver: _state.solver, declared: pending.contents)
+    owned_contents(state: mut _state, position: pending.position, declared: contents)
+  }
+  _state.pending_owned = []
   mut place: usize = 0
   for deferred in _state.deferred {
     if place >= _state.targets.len() {
@@ -3813,7 +3819,9 @@ fn call_function(
           state.lambda_holds = false
           match target {
             Static { definition, .. } => if definition == state.core.make_owned {
-              owned_contents(mut state, position: argument.position, declared: typed_argument.type_)
+              mut state.pending_owned.push(
+                PendingOwned { position: argument.position, contents: typed_argument.type_ },
+              )
               owned_taken(mut state, position: argument.position, value: argument.value)
             },
             _ => (),
