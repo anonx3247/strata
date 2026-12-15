@@ -530,21 +530,56 @@ fn nothing_known(_names: []String) -> Known {
   mut has: []Bool = []
   mut places: Dict[String, usize] = Dict {}
   for row in 0.._names.len()
-    invariant Int(bound.len()) == Int(row) * Int(_names.len())
-      && has == grid_cells(names: _names, rows: row) {
+    invariant bound
+      == grid_cells(
+        rows:    row,
+        columns: _names.len(),
+        at:      (grid_row, grid_column) -> bound_at(names: _names, row: grid_row, column: grid_column),
+      )
+      && has
+        == grid_cells(
+          rows:    row,
+          columns: _names.len(),
+          at:      (grid_row, grid_column) -> cell(names: _names, row: grid_row, column: grid_column),
+        ) {
     mut places.insert(key: _names[row], value: row)
     for column in 0.._names.len()
-      invariant Int(bound.len()) == Int(row) * Int(_names.len()) + Int(column)
-        && has == grid_cells(names: _names, rows: row) + row_cells(names: _names, row, column) {
-      below_words := column == 0 && row != 0 && is_length(_names[row])
-      mut bound.push(Limit {
-        most: if below_words {
-          18446744073709551615
-        } else {
-          0
-        },
-      })
-      mut has.push(row == column || row == 0 && is_length(_names[column]) || below_words)
+      invariant bound
+        == grid_cells(
+          rows:    row,
+          columns: _names.len(),
+          at:      (grid_row, grid_column) -> bound_at(
+            names:  _names,
+            row:    grid_row,
+            column: grid_column,
+          ),
+        )
+          + row_cells(
+            row,
+            column,
+            at: (grid_row, grid_column) -> bound_at(
+              names:  _names,
+              row:    grid_row,
+              column: grid_column,
+            ),
+          )
+        && has
+          == grid_cells(
+            rows:    row,
+            columns: _names.len(),
+            at:      (grid_row, grid_column) -> cell(names: _names, row: grid_row, column: grid_column),
+          )
+            + row_cells(
+              row,
+              column,
+              at: (grid_row, grid_column) -> cell(
+                names:  _names,
+                row:    grid_row,
+                column: grid_column,
+              ),
+            ) {
+      mut bound.push(bound_at(names: _names, row, column))
+      mut has.push(cell(names: _names, row, column))
     }
   }
   Known {
@@ -1779,9 +1814,20 @@ law nothing_known_sized(names: []String)
   holds nothing_known(names).bound.len() == names.len() * names.len()
     && nothing_known(names).has.len() == names.len() * names.len()
   by {
-    grid_cells_count(names, rows: names.len())
-    unfold nothing_known
+    nothing_known_bound_cell(names)
+    nothing_known_has_cell(names)
+    grid_cells_count(
+      rows:    names.len(),
+      columns: names.len(),
+      at:      (row, column) -> bound_at(names, row, column),
+    )
+    grid_cells_count(
+      rows:    names.len(),
+      columns: names.len(),
+      at:      (row, column) -> cell(names, row, column),
+    )
     simplify
+    arithmetic
   }
 
 /// Before any fact, every world with natural lengths is within what is known, when the first name is `""`, the one that stands for zero.
@@ -1790,104 +1836,107 @@ law nothing_known_agrees(names: []String, world: World)
   holds agrees(known: nothing_known(names), world)
 
 /// Whether `nothing_known(names)` bounds the difference of the names at `row` and `column`.
-fn cell(names: []String, row, column: usize) -> Bool
-  requires row < names.len() && column < names.len() {
-  row == column
-    || row == 0 && is_length(names[column])
-    || column == 0 && row != 0 && is_length(names[row])
+fn cell(names: []String, row, column: usize) -> Bool {
+  row < names.len()
+    && column < names.len()
+    && (row == column
+      || row == 0 && is_length(names[column])
+      || column == 0 && row != 0 && is_length(names[row]))
 }
 
-/// The cells of `row` in `nothing_known(names)`, up to `column`.
-fn row_cells(names: []String, row, column: usize) -> []Bool
-  requires row < names.len() && column <= names.len()
+/// The bound `nothing_known(names)` keeps for the difference of the names at `row` and `column`: below 2^64 for a length above zero, else zero.
+fn bound_at(names: []String, row, column: usize) -> Limit {
+  if column == 0 && row != 0 && row < names.len() && is_length(names[row]) {
+    Limit { most: 18446744073709551615 }
+  } else {
+    Limit { most: 0 }
+  }
+}
+
+/// The values `at` gives for `row` and each column below `column`.
+fn row_cells[T](row, column: usize, at: (usize, usize) -> T) -> []T
   decreases column {
   if column <= 0 {
     []
   } else {
-    row_cells(names, row, column: column - 1) + [cell(names, row, column: column - 1)]
+    row_cells(row, column: column - 1, at) + [at(row, column - 1)]
   }
 }
 
-law row_cells_count(column: usize, names: []String, row: usize)
-  requires row < names.len() && column <= names.len()
-  holds row_cells(names, row, column).len() == column
+law row_cells_count[T](column, row: usize, at: (usize, usize) -> T)
+  holds row_cells(row, column, at).len() == column
   by {
     if column <= 0 {
       simplify
     } else {
-      row_cells_count(column: column - 1, names, row)
+      row_cells_count(column: column - 1, row, at)
       simplify
+      arithmetic
     }
   }
 
-/// The last of a row's cells up to `column` is the cell at `column - 1`.
-law row_cells_last(names: []String, row, column, place: usize)
-  requires row < names.len() && column <= names.len() && 0 < column && column - 1 == place
-  holds row_cells(names, row, column)[place] == cell(names, row, column: place)
+/// The last of a row's values up to `column` is the value at `column - 1`.
+law row_cells_last[T: Eq](row, column, place: usize, at: (usize, usize) -> T)
+  requires 0 < column && column - 1 == place
+  holds row_cells(row, column, at)[place] == at(row, place)
   by {
-    row_cells_count(column: column - 1, names, row)
+    row_cells_count(column: column - 1, row, at)
     simplify
   }
 
-/// A row's cells up to `column` keep the cells before `column - 1`.
-law row_cells_keep(names: []String, row, column, place: usize)
-  requires row < names.len() && column <= names.len() && place + 1 < column
-  holds row_cells(names, row, column)[place] == row_cells(names, row, column: column - 1)[place]
+/// A row's values up to `column` keep the values before `column - 1`.
+law row_cells_keep[T: Eq](row, column, place: usize, at: (usize, usize) -> T)
+  requires place + 1 < column
+  holds row_cells(row, column, at)[place] == row_cells(row, column: column - 1, at)[place]
   by {
-    row_cells_count(column: column - 1, names, row)
+    row_cells_count(column: column - 1, row, at)
     simplify
   }
 
-/// A row's cell before `column - 1` is the cell at its place when it is so up to `column - 1`.
-law row_cells_before(names: []String, row, column, place: usize)
-  requires row < names.len()
-    && column <= names.len()
-    && place + 1 < column
-    && row_cells(names, row, column: column - 1)[place] == cell(names, row, column: place)
-  holds row_cells(names, row, column)[place] == cell(names, row, column: place)
+/// A row's value before `column - 1` is the value at its place when it is so up to `column - 1`.
+law row_cells_before[T: Eq](row, column, place: usize, at: (usize, usize) -> T)
+  requires place + 1 < column && row_cells(row, column: column - 1, at)[place] == at(row, place)
+  holds row_cells(row, column, at)[place] == at(row, place)
   by {
-    row_cells_keep(names, row, column, place)
+    row_cells_keep(row, column, place, at)
     simplify
   }
 
-/// Each of a row's cells up to `column` is the cell at its place.
-law row_cells_at(column: usize, names: []String, row, place: usize)
-  requires row < names.len() && column <= names.len() && place < column
-  holds row_cells(names, row, column)[place] == cell(names, row, column: place)
+/// Each of a row's values up to `column` is the value at its place.
+law row_cells_at[T: Eq](column, row, place: usize, at: (usize, usize) -> T)
+  requires place < column
+  holds row_cells(row, column, at)[place] == at(row, place)
   by {
     if place + 1 < column {
-      row_cells_at(column: column - 1, names, row, place)
-      row_cells_before(names, row, column, place)
+      row_cells_at(column: column - 1, row, place, at)
+      row_cells_before(row, column, place, at)
     } else {
       lemma last: column - 1 == place by arithmetic
-      row_cells_last(names, row, column, place)
+      row_cells_last(row, column, place, at)
     }
   }
 
-/// The cells of `nothing_known(names)`'s first `rows` rows, row by row.
-fn grid_cells(names: []String, rows: usize) -> []Bool
-  requires rows <= names.len()
+/// The values `at` gives for the first `rows` rows of `columns` columns, row by row.
+fn grid_cells[T](rows, columns: usize, at: (usize, usize) -> T) -> []T
   decreases rows {
   if rows <= 0 {
     []
   } else {
-    grid_cells(names, rows: rows - 1) + row_cells(names, row: rows - 1, column: names.len())
+    grid_cells(rows: rows - 1, columns, at) + row_cells(row: rows - 1, column: columns, at)
   }
 }
 
-law grid_cells_count(names: []String, rows: usize)
-  requires rows <= names.len() && names.len() <= 18446744073709551615
-  holds Int(grid_cells(names, rows).len()) == Int(rows) * Int(names.len())
+law grid_cells_count[T](rows, columns: usize, at: (usize, usize) -> T)
+  holds Int(grid_cells(rows, columns, at).len()) == Int(rows) * Int(columns)
   by {
     if rows <= 0 {
-      product_natural(left: Int(rows), right: Int(names.len()))
-      scaled_at_most(low: Int(rows), high: 0, times: Int(names.len()))
+      product_natural(left: Int(rows), right: Int(columns))
+      scaled_at_most(low: Int(rows), high: 0, times: Int(columns))
       simplify
       arithmetic
     } else {
-      grid_cells_count(names, rows: rows - 1)
-      lemma below: rows - 1 < names.len() by arithmetic
-      row_cells_count(column: names.len(), names, row: rows - 1)
+      grid_cells_count(rows: rows - 1, columns, at)
+      row_cells_count(column: columns, row: rows - 1, at)
       simplify
       arithmetic
     }
@@ -1907,7 +1956,7 @@ law scaled_at_most(low, high, times: Int)
   }
 
 /// An element of two lists joined, past the first list, is the second list's element at the rest of the place.
-law appended_at(first, second: []Bool, offset: usize)
+law appended_at[T: Eq](first, second: []T, offset: usize)
   requires offset < second.len()
   holds (first + second)[Int(first.len()) + Int(offset)] == second[offset]
   by {
@@ -1924,95 +1973,96 @@ law appended_at(first, second: []Bool, offset: usize)
     }
   }
 
-/// The grid's cells keep those of the rows before its last.
-law grid_cells_keep(names: []String, rows: usize, place: Int)
-  requires rows <= names.len()
-    && names.len() <= 18446744073709551615
-    && 0 < rows
-    && 0 <= place
-    && place < (Int(rows) - 1) * Int(names.len())
-  holds grid_cells(names, rows)[place] == grid_cells(names, rows: rows - 1)[place]
+/// The grid's values keep those of the rows before its last.
+law grid_cells_keep[T: Eq](rows, columns: usize, place: Int, at: (usize, usize) -> T)
+  requires 0 < rows && 0 <= place && place < (Int(rows) - 1) * Int(columns)
+  holds grid_cells(rows, columns, at)[place] == grid_cells(rows: rows - 1, columns, at)[place]
   by {
-    grid_cells_count(names, rows: rows - 1)
+    grid_cells_count(rows: rows - 1, columns, at)
     simplify
   }
 
-/// The grid's cells past the rows before its last are that row's cells.
-law grid_cells_joined(names: []String, rows, row, column: usize, place: Int)
-  requires rows <= names.len()
-    && names.len() <= 18446744073709551615
-    && 0 < rows
+/// The grid's values past the rows before its last are that row's values.
+law grid_cells_joined[T: Eq](rows, columns, row, column: usize, place: Int, at: (usize, usize) -> T)
+  requires 0 < rows
     && rows - 1 == row
-    && column < names.len()
-    && place == Int(grid_cells(names, rows: rows - 1).len()) + Int(column)
-  holds grid_cells(names, rows)[place] == cell(names, row, column)
+    && column < columns
+    && place == Int(grid_cells(rows: rows - 1, columns, at).len()) + Int(column)
+  holds grid_cells(rows, columns, at)[place] == at(row, column)
   by {
-    row_cells_count(column: names.len(), names, row)
+    row_cells_count(column: columns, row, at)
     appended_at(
-      first:  grid_cells(names, rows: row),
-      second: row_cells(names, row, column: names.len()),
+      first:  grid_cells(rows: row, columns, at),
+      second: row_cells(row, column: columns, at),
       offset: column,
     )
-    row_cells_at(column: names.len(), names, row, place: column)
+    row_cells_at(column: columns, row, place: column, at)
     simplify
   }
 
-/// The grid's cells in its last row are that row's cells.
-law grid_cells_last(names: []String, rows, row, column: usize)
-  requires rows <= names.len()
-    && names.len() <= 18446744073709551615
-    && 0 < rows
-    && rows - 1 == row
-    && column < names.len()
-  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
-    == cell(names, row, column)
+/// The grid's values in its last row are that row's values.
+law grid_cells_last[T: Eq](rows, columns, row, column: usize, at: (usize, usize) -> T)
+  requires 0 < rows && rows - 1 == row && column < columns
+  holds grid_cells(rows, columns, at)[Int(row) * Int(columns) + Int(column)] == at(row, column)
   by {
-    grid_cells_count(names, rows: rows - 1)
-    scaled_at_most(low: Int(row), high: Int(rows) - 1, times: Int(names.len()))
-    scaled_at_most(low: Int(rows) - 1, high: Int(row), times: Int(names.len()))
-    lemma index: Int(row) * Int(names.len()) + Int(column)
-      == Int(grid_cells(names, rows: rows - 1).len()) + Int(column) by arithmetic
-    grid_cells_joined(names, rows, row, column, place: Int(row) * Int(names.len()) + Int(column))
+    grid_cells_count(rows: rows - 1, columns, at)
+    scaled_at_most(low: Int(row), high: Int(rows) - 1, times: Int(columns))
+    scaled_at_most(low: Int(rows) - 1, high: Int(row), times: Int(columns))
+    lemma index: Int(row) * Int(columns) + Int(column)
+      == Int(grid_cells(rows: rows - 1, columns, at).len()) + Int(column) by arithmetic
+    grid_cells_joined(rows, columns, row, column, place: Int(row) * Int(columns) + Int(column), at)
   }
 
-/// A grid cell before its last row is the cell at its row and column when it is so in the rows before the last.
-law grid_cells_before(names: []String, rows, row, column: usize)
-  requires rows <= names.len()
-    && names.len() <= 18446744073709551615
-    && row + 1 < rows
-    && column < names.len()
-    && grid_cells(names, rows: rows - 1)[Int(row) * Int(names.len()) + Int(column)]
-      == cell(names, row, column)
-  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
-    == cell(names, row, column)
+/// A grid value before its last row is the value at its row and column when it is so in the rows before the last.
+law grid_cells_before[T: Eq](rows, columns, row, column: usize, at: (usize, usize) -> T)
+  requires row + 1 < rows
+    && column < columns
+    && grid_cells(rows: rows - 1, columns, at)[Int(row) * Int(columns) + Int(column)]
+      == at(row, column)
+  holds grid_cells(rows, columns, at)[Int(row) * Int(columns) + Int(column)] == at(row, column)
   by {
-    scaled_at_most(low: Int(row) + 1, high: Int(rows) - 1, times: Int(names.len()))
-    grid_cells_keep(names, rows, place: Int(row) * Int(names.len()) + Int(column))
+    scaled_at_most(low: Int(row) + 1, high: Int(rows) - 1, times: Int(columns))
+    grid_cells_keep(rows, columns, place: Int(row) * Int(columns) + Int(column), at)
     simplify
   }
 
-/// Each of the grid's cells is the cell at its row and column.
-law grid_cells_at(names: []String, rows, row, column: usize)
-  requires rows <= names.len()
-    && names.len() <= 18446744073709551615
-    && row < rows
-    && column < names.len()
-  holds grid_cells(names, rows)[Int(row) * Int(names.len()) + Int(column)]
-    == cell(names, row, column)
+/// Each of the grid's values is the value at its row and column.
+law grid_cells_at[T: Eq](rows, columns, row, column: usize, at: (usize, usize) -> T)
+  requires row < rows && column < columns
+  holds grid_cells(rows, columns, at)[Int(row) * Int(columns) + Int(column)] == at(row, column)
   by {
     if row + 1 < rows {
-      grid_cells_at(names, rows: rows - 1, row, column)
-      grid_cells_before(names, rows, row, column)
+      grid_cells_at(rows: rows - 1, columns, row, column, at)
+      grid_cells_before(rows, columns, row, column, at)
     } else {
       lemma last: rows - 1 == row by arithmetic
-      grid_cells_last(names, rows, row, column)
+      grid_cells_last(rows, columns, row, column, at)
     }
   }
 
 /// Before any fact, the flag of each pair of names is the grid's cell for it.
 law nothing_known_has_cell(names: []String)
   requires names.len() <= 18446744073709551615
-  holds nothing_known(names).has == grid_cells(names, rows: names.len())
+  holds nothing_known(names).has
+    == grid_cells(
+      rows:    names.len(),
+      columns: names.len(),
+      at:      (row, column) -> cell(names, row, column),
+    )
+  by {
+    unfold nothing_known
+    simplify
+  }
+
+/// Before any fact, the bound of each pair of names is the grid's bound for it.
+law nothing_known_bound_cell(names: []String)
+  requires names.len() <= 18446744073709551615
+  holds nothing_known(names).bound
+    == grid_cells(
+      rows:    names.len(),
+      columns: names.len(),
+      at:      (row, column) -> bound_at(names, row, column),
+    )
   by {
     unfold nothing_known
     simplify
