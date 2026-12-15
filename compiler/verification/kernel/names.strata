@@ -240,7 +240,7 @@ pub fn resolve(library: Library, scope_: []String, named: NamedTerm) -> Term ! P
           }
         },
       }
-      mut result := Recursor { inductive: id, level: 0 }
+      mut result := Recursor { inductive: id, level: motive_level(motive) }
       mut remaining := infer(
         environment: library.environment,
         context:     [],
@@ -758,5 +758,18 @@ pub fn with_inductive_group(
       goal:    [member.0 for member in members].first() or "",
       error,
     ),
+  }
+}
+
+/// The universe level of the recursor a `MatchOn` with `motive` takes: 1 for a motive whose value is a proposition, `Type`; else 0.
+fn motive_level(motive: NamedTerm) -> usize {
+  match motive {
+    FunctionOf { body, .. } => motive_level(motive: body),
+    Name(name) => if name == "Type" {
+      1
+    } else {
+      0
+    },
+    _ => 0,
   }
 }
