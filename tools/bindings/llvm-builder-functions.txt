@@ -46,6 +46,9 @@ LLVMBuildBinOp
 LLVMBuildICmp
 LLVMBuildFCmp
 LLVMBuildCast
+LLVMVectorType
+LLVMBuildExtractElement
+LLVMBuildInsertElement
 LLVMBuildInsertValue
 LLVMBuildExtractValue
 LLVMBuildSelect
