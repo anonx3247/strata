@@ -596,3 +596,22 @@ fn odd_through_even(n: Int) -> Bool
 law four_is_odd()
   holds odd_through_even(n: 4)
   by compute
+
+/// 0, but its `decreases` is wrong: it does not drop at the call.
+fn counted_down_wrongly(count: Int) -> Int
+  decreases 1 {
+  if count <= 0 {
+    return 0
+  }
+  counted_down_wrongly(count: count - 1)
+}
+
+/// False: the value is 0; with one round the kernel only reaches the value past its rounds.
+law counted_down_wrongly_is_one()
+  holds counted_down_wrongly(count: 5) == 1
+  by compute
+
+/// True, but the wrong measure gives the kernel too few rounds to decide it.
+law counted_down_wrongly_is_zero()
+  holds counted_down_wrongly(count: 5) == 0
+  by compute
