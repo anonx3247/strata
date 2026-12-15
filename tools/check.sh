@@ -706,7 +706,7 @@ for part in $parts; do
   case $part in
     check)
       step "core, std and compiler are in canonical form" in_form
-      step "the prover's hash is that of compiler/verification" prover_hash
+      step "the prover hash is current" prover_hash
       step "check core and std" run 4000 300 "$next" check "$root/examples/run/hello" --core "$core" --std "$std"
       for package in compiler; do
         step "check $package" run "$cap" 600 "$next" check "$root/$package" --core "$core" --std "$std"
