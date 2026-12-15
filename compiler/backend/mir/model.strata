@@ -91,7 +91,6 @@ use backend.mir.{
   SubtractOverflows,
   MultiplyOverflows,
 }
-use backend.mir.stages.CountedProgram
 
 /// A block of the model's memory: its 64-bit words, how many places hold it (`held_for_the_run` for a block the program holds for its whole run), and whether it was freed.
 pub type ModelBlock = { pub words: []Int, pub holders: Int, pub freed: Bool }
@@ -99,13 +98,38 @@ pub type ModelBlock = { pub words: []Int, pub holders: Int, pub freed: Bool }
 /// The model's memory: each block by its address. An address is given to one block and never to another, so a run that frees blocks and a run that frees none give the same addresses. Addresses count bytes, and blocks are `block_spacing` bytes apart, so the address of a byte inside a block names its block.
 pub type Memory = { pub blocks: Dict[Int, ModelBlock], pub next_address: Int }
 
-/// What a call of a foreign function does: it gives its words (none for a call that gives nothing), with the memory it left and the lines it said to the world outside, or it stops the program.
+/// What a call of a foreign function does: it gives its words (none for a call that gives nothing), with the blocks it made or changed and the lines it said to the world outside, or it stops the program.
 pub type Reply =
-  | Answered { pub memory: Memory, pub values: []Int, pub said: []String }
+  | Answered { pub changed: Dict[Int, ModelBlock], pub values: []Int, pub said: []String }
   | Halted { pub message: String }
 
-/// The foreign functions of a run, by name, on the arguments and the memory of the call: the runtime's C routines, the world outside them, and what the model leaves to the machine: float arithmetic (`float.<operator>`, `float.rounded.<format>`, `llvm.<function>.f64`, `float.from32`, `float.to32`) and vector operations (`vector.<operator>`).
-pub type World = { pub call: (String, []Int, Memory) -> Reply }
+/// One call of a foreign function, by its name and its argument words, and the world's reply to it.
+pub type Answer = { pub name: String, pub arguments: []Int, pub reply: Reply }
+
+/// The foreign functions of a run, as data: the reply to each call the world answers. They are the runtime's C routines, the world outside them, and what the model leaves to the machine: float arithmetic (`float.<operator>`, `float.rounded.<format>`, `llvm.<function>.f64`, `float.from32`, `float.to32`) and vector operations (`vector.<operator>`). A call the world has no answer for ends the run as `Unfinished`: the run is not judged past it.
+pub type World = { pub answers: []Answer }
+
+/// The world's reply to the call of `name` on `arguments`: its first answer for them.
+pub fn reply_to(world: World, name: String, arguments: []Int) -> Reply? {
+  for answer in world.answers {
+    if answer.name == name && answer.arguments == arguments {
+      return answer.reply
+    }
+  }
+  None
+}
+
+/// A memory with the blocks a reply changed put in.
+pub fn with_changes(memory: Memory, changed: Dict[Int, ModelBlock]) -> Memory {
+  mut changed_memory := memory
+  for (address, block) in changed.items() {
+    mut changed_memory.blocks.insert(key: address, value: block)
+    if address >= changed_memory.next_address {
+      changed_memory.next_address = block_of(address) + block_spacing()
+    }
+  }
+  changed_memory
+}
 
 /// Whether a run follows the counts.
 pub type Counts =
@@ -366,7 +390,12 @@ pub fn function_at(program: Program, address: Int) -> String? {
 
 /// The routine of the program named `name`.
 pub fn routine_named(program: Program, name: String) -> Routine? {
-  program.functions.find(routine -> routine.name == name)
+  for routine in program.functions {
+    if routine.name == name {
+      return routine
+    }
+  }
+  None
 }
 
 /// The words of the slots of a routine, laid out one after another by their types.
@@ -421,11 +450,12 @@ pub fn called(
         return Ended { outcome: Stuck { why: f"no routine or foreign function {name}" } }
       }
       flat := [word for argument in arguments for word in argument]
-      match world.call(name, flat, machine.memory) {
-        Halted { message } => Ended { outcome: Stopped { message, said: machine.said } },
-        Answered { memory, values, said } => {
+      match reply_to(world, name, arguments: flat) {
+        None => Ended { outcome: Unfinished },
+        Some(Halted { message }) => Ended { outcome: Stopped { message, said: machine.said } },
+        Some(Answered { changed, values, said }) => {
           mut going := machine
-          going.memory = memory
+          going.memory = with_changes(memory: machine.memory, changed)
           going.said = machine.said + said
           returned_to(machine: going, returned, words: values)
         },
@@ -628,11 +658,12 @@ pub fn asked(
   arguments: []Int,
   defines: ValueIndex,
 ) -> Step {
-  match world.call(name, arguments, machine.memory) {
-    Halted { message } => Ended { outcome: Stopped { message, said: machine.said } },
-    Answered { memory, values, said } => {
+  match reply_to(world, name, arguments) {
+    None => Ended { outcome: Unfinished },
+    Some(Halted { message }) => Ended { outcome: Stopped { message, said: machine.said } },
+    Some(Answered { changed, values, said }) => {
       mut going := machine
-      going.memory = memory
+      going.memory = with_changes(memory: machine.memory, changed)
       going.said = machine.said + said
       defined(machine: going, defines, words: values)
     },
@@ -805,9 +836,12 @@ pub fn run_instruction(
       (at, byte) := place_of(address: base, offset, width: memory_width, held: Word)
       block := live_block(memory: machine.memory, counts, address: at) or { return bad_memory }
       stored := match memory_width {
-        Float32 => match world.call("float.to32", words, machine.memory) {
-          Answered { values, .. } => values.first() or 0,
-          Halted { message } => return Ended { outcome: Stopped { message, said: machine.said } },
+        Float32 => match reply_to(world, name: "float.to32", arguments: words) {
+          None => return Ended { outcome: Unfinished },
+          Some(Answered { values, .. }) => values.first() or 0,
+          Some(Halted { message }) => return Ended {
+            outcome: Stopped { message, said: machine.said },
+          },
         },
         _ => joined(words),
       }
@@ -1164,17 +1198,3 @@ pub fn run(program: Program, world: World, counts: Counts, steps: Int where it >
 pub fn agree(first, second: Outcome) -> Bool {
   first is Unfinished || second is Unfinished || first == second
 }
-
-/// A run that follows the counts never reads or writes a freed block (SPEC.md 10.8, `no_dangling`, for a counted program).
-law counted_never_stuck_on_freed(program: CountedProgram, world: World, steps: Int where it >= 0)
-  requires !(run(program, world, counts: Ignored, steps) is Stuck)
-  holds !(run(program, world, counts: Followed, steps) is Stuck)
-  by ?proof_of_counted_never_stuck_on_freed
-
-/// Counts change no result (SPEC.md 10.8, `memory_invisible`, for a counted program): the run that follows them and the run that ignores them agree.
-law counts_are_invisible(program: CountedProgram, world: World, steps: Int where it >= 0)
-  holds agree(
-    first:  run(program, world, counts: Followed, steps),
-    second: run(program, world, counts: Ignored, steps),
-  )
-  by ?proof_of_counts_are_invisible

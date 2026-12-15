@@ -3,6 +3,8 @@
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use parallel.spread.spread
+use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
+use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
 use backend.mir.parts.{routine_typed_after_counting, routine_counts_spread}
 use backend.mir.control.simplified_routine
@@ -3153,3 +3155,21 @@ fn holders_read_after(uses: UseIndex, stop: Place, reached: []Bool, holders: Hol
   }
   count
 }
+
+/// A run of what counting gives, following the counts, never reads or writes a freed block (SPEC.md 10.8, `no_dangling`): it is stuck only where the run ignoring them is.
+law counted_never_stuck_on_freed(
+  translated: TranslatedProgram,
+  world: World,
+  steps: Int where it >= 0,
+)
+  requires !(run(program: counted_program(translated), world, counts: Ignored, steps) is Stuck)
+  holds !(run(program: counted_program(translated), world, counts: Followed, steps) is Stuck)
+  by ?proof_of_counted_never_stuck_on_freed
+
+/// Counts change no result (SPEC.md 10.8, `memory_invisible`): of what counting gives, the run that follows them and the run that ignores them agree.
+law counts_are_invisible(translated: TranslatedProgram, world: World, steps: Int where it >= 0)
+  holds agree(
+    first:  run(program: counted_program(translated), world, counts: Followed, steps),
+    second: run(program: counted_program(translated), world, counts: Ignored, steps),
+  )
+  by ?proof_of_counts_are_invisible
