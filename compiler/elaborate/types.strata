@@ -435,14 +435,18 @@ pub fn resolution_depth(solver: Solver, declared: Type, fuel: usize) -> usize?
 /// One more than the deepest of `parts` by `resolution_depth`; 0 for none.
 fn deepest_part(solver: Solver, parts: []Type, fuel: usize) -> usize?
   decreases fuel, parts {
-  mut deepest: usize = 0
-  for part in parts {
-    depth := resolution_depth(solver, declared: part, fuel)?
-    if depth + 1 > deepest {
-      deepest = depth + 1
-    }
+  match parts {
+    [] => 0,
+    [head, ..rest] => {
+      depth := resolution_depth(solver, declared: head, fuel)? + 1
+      rest_depth := deepest_part(solver, parts: rest, fuel)?
+      if depth > rest_depth {
+        depth
+      } else {
+        rest_depth
+      }
+    },
   }
-  deepest
 }
 
 /// The depth of `declared` once resolved all through, in a solver whose
@@ -486,16 +490,22 @@ law binding_shortens_chain(solver: Solver, index: usize, bound: Type)
 /// so no path follows more bindings than there are variables. `bind`
 /// establishes it by the occurs check (`binding_keeps_acyclic`).
 pub fn acyclic(solver: Solver) -> Bool {
-  for index in 0..solver.bindings.len() {
-    if resolution_depth(
+  acyclic_from(solver, index: 0)
+}
+
+/// `acyclic` for the variables from `index` on.
+fn acyclic_from(solver: Solver, index: usize) -> Bool
+  decreases solver.bindings.len() - index {
+  if index >= solver.bindings.len() {
+    true
+  } else {
+    resolution_depth(
       solver,
       declared: TypeVariable { index },
       fuel:     solver.bindings.len(),
-    ) is None {
-      return false
-    }
+    ) is Some(_)
+      && acyclic_from(solver, index: index + 1)
   }
-  true
 }
 
 /// Binding keeps the substitution free of cycles: the occurs check refuses
