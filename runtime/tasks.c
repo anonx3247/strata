@@ -74,7 +74,7 @@
 //
 // Arenas (10.3) and frozen values (10.4)
 //   word strata_heap_copy(place, value, copy)   the value copied into a heap, held by the caller
-//   word strata_freeze(value, copy)   copies the value once into a frozen region: the region
+//   word strata_freeze(value, copy, heap) copies the value once into a frozen region: the region
 //   word strata_frozen_value(region)  the frozen value: never counted, read by any task
 //   word strata_frozen_end(region, input)  frees the region, or gives a value frozen in place its counts back;
 //                                     the input, which the routine held until here, is let go of after it
@@ -2606,10 +2606,11 @@ word strata_heap_copy(word given, word value, word copy) {
 
 // Freezes a value where it is when every holder of each block it reaches is within it (`frozen_in_place`, core.memory):
 // its blocks are never counted until the region's end gives their counts back; else it is copied into the region.
-static int frozen_in_place(Region *region, word value, word copy) {
+static int frozen_in_place(Region *region, word value, word copy, word heap) {
   if (!is_block(value) || poisoning) return 0;
   word record = strata_walk_begin(WALK_FREEZE);
   WALK(record, WALK_NAMING) = copies_on;
+  WALK(record, WALK_PAGES) = heap;
   ((word (*)(word))copy)(value);
   strata_survey_undone(record);
   word *reached = (word *)WALK(record, WALK_REACHED);
@@ -2683,12 +2684,12 @@ static int frozen_in_place(Region *region, word value, word copy) {
   return 1;
 }
 
-word strata_freeze(word value, word copy) {
+word strata_freeze(word value, word copy, word heap) {
   Task *me = me_now();
   Region *region = record_taken(sizeof *region);
   *region = (Region){0};
   if (!copy) region->message = (Message){.root = value};
-  else if (!frozen_in_place(region, value, copy)) {
+  else if (!frozen_in_place(region, value, copy, heap)) {
     word record = copy_walk_begin(1, 0);
     WALK(record, WALK_FROZEN) = 1;
     region->message = copy_walk_message(record, value, copy, "`frozen`");

@@ -1,0 +1,11 @@
+//! Conversion in the kernel: two calls of one function at arguments that differ are equal when its body does not read them.
+
+/// Zero, whatever it is given.
+fn ignores(_value: Int) -> Int {
+  0
+}
+
+/// Comparing the arguments of the two calls fails; unfolding the calls proves the law.
+law ignored_arguments_agree(a, b: Int)
+  holds ignores(a) == ignores(b)
+  by compute

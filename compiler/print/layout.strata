@@ -62,24 +62,69 @@ fn aligned(_text: String) -> String
     return _text
   }
   lines := pieces(_text, separator: 10)
-  join(parts: aligned_lines(lines, from: 0, to: lines.len()), separator: "\n")
+  padded_lines(_text, widths: lines_widths(lines, from: 0, to: lines.len()))
 }
 
-/// The lines from `from` up to `to` with their columns aligned, as `aligned` says.
-fn aligned_lines(lines: []String, from, to: usize) -> []String
+/// The lines of the text, the k-th padded to its widths in `widths`.
+fn padded_lines(_text: String, widths: [][]Int) -> String {
+  mut parts: []String = []
+  mut from: usize = 0
+  mut bound := _text.byte_len() + 1
+  while bound > 0
+    invariant from <= _text.byte_len() && (bound == 0 || _text.byte_len() - from < bound)
+    decreases bound {
+    end := separator_from(_text, separator: 10, from)
+    line := padded(line: _text.slice(from, to: end), widths: widths_at(widths, index: parts.len()))
+    mut parts.push(line)
+    if end < _text.byte_len() {
+      from = end + 1
+      bound -= 1
+    } else {
+      bound = 0
+    }
+  }
+  join(parts, separator: "\n")
+}
+
+/// The widths at `index`, else none.
+fn widths_at(widths: [][]Int, index: usize) -> []Int {
+  if index < widths.len() {
+    widths[index]
+  } else {
+    []
+  }
+}
+
+/// The first byte `separator` at or past `from`, else the text's length.
+fn separator_from(_text: String, separator: u8, from: usize) -> usize
+  requires from <= _text.byte_len()
+  ensures from <= it <= _text.byte_len()
+    && (it == _text.byte_len() || _text.byte_at(it) == separator) {
+  mut index := from
+  while index < _text.byte_len() && _text.byte_at(index) != separator
+    invariant from <= index <= _text.byte_len()
+    decreases _text.byte_len() - index {
+    index += 1
+  }
+  index
+}
+
+/// The column widths of each line from `from` up to `to`, as `aligned` pads it: none for a line
+/// outside a run.
+fn lines_widths(lines: []String, from, to: usize) -> [][]Int
   requires from <= to <= lines.len()
   decreases 2 * (to - from) + 1 {
-  mut written: []String = []
+  mut written: [][]Int = []
   mut index := from
   while index < to
     invariant from <= index <= to
     decreases to - index {
     if lines[index].contains(COLUMN_MARK) {
       end := run_end(lines, start: index, to)
-      written += aligned_run(lines, from: index, to: end)
+      written += run_widths(lines, from: index, to: end)
       index = end
     } else {
-      mut written.push(lines[index])
+      mut written.push([])
       index += 1
     }
   }
@@ -113,22 +158,22 @@ fn is_member(line: String, depth: usize) -> Bool {
   line.contains(COLUMN_MARK) && indentation_of(line) == depth && !closes_item(line, depth)
 }
 
-/// The run of lines from `from` up to `to` aligned: each member padded to the run's column
-/// widths, the lines between members aligned among themselves.
-fn aligned_run(lines: []String, from, to: usize) -> []String
+/// The column widths of each line of the run from `from` up to `to`: each member's the run's, the
+/// lines between members aligned among themselves.
+fn run_widths(lines: []String, from, to: usize) -> [][]Int
   requires from < to <= lines.len()
   decreases 2 * (to - from) {
   depth := indentation_of(lines[from])
   widths := column_widths(lines, from, to, depth)
-  mut written: []String = []
+  mut written: [][]Int = []
   mut index := from
   while index < to
     invariant from <= index <= to
     decreases to - index {
     if index == from || is_member(line: lines[index], depth) {
-      mut written.push(padded(line: lines[index], widths))
+      mut written.push(widths)
       next := next_member(lines, depth, after: index, to)
-      written += aligned_lines(lines, from: index + 1, to: next)
+      written += lines_widths(lines, from: index + 1, to: next)
       index = next
     } else {
       index += 1
@@ -173,18 +218,62 @@ fn column_widths(lines: []String, from, to, depth: usize) -> []Int
   widths
 }
 
-/// A member's line with the text before each mark padded to its column's width.
-fn padded(line: String, widths: []Int) -> String {
-  cells := pieces(line, separator: 11)
-  mut written := ""
-  for column in 0..cells.len() {
-    written = if column + 1 < cells.len() && column < widths.len() {
-      written + cells[column] + spaces_of(widths[column] - text_width(cells[column]))
-    } else {
-      written + cells[column]
-    }
+/// The spaces that pad a cell to its column's width in `widths`, none past them.
+fn room_after(cell: String, widths: []Int, column: usize) -> String {
+  if column < widths.len() {
+    spaces_of(widths[column] - text_width(cell))
+  } else {
+    ""
   }
-  written
+}
+
+/// A line with the text before each column mark padded to its column's width in `widths`.
+fn padded(line: String, widths: []Int) -> String {
+  if !line.contains(COLUMN_MARK) {
+    return line
+  }
+  padded_cells(
+    line,
+    widths,
+    from:    0,
+    end:     separator_from(line, separator: 11, from: 0),
+    column:  0,
+    written: "",
+    bound:   line.byte_len() + 1,
+  )
+}
+
+/// `written`, then the cells of a line from byte `from` on, the `column`-th first, each before a
+/// mark padded to its column's width; `end` is where the first cell ends, `bound` is above the
+/// bytes left.
+fn padded_cells(
+  line: String,
+  widths: []Int,
+  from, end, column: usize,
+  written: String,
+  bound: usize,
+) -> String
+  requires from <= line.byte_len()
+    && column <= from
+    && separator_from(line, separator: 11, from) == end
+  decreases bound {
+  if bound <= 0 {
+    written
+  } else if end < line.byte_len() {
+    padded_cells(
+      line,
+      widths,
+      from:    end + 1,
+      end:     separator_from(line, separator: 11, from: end + 1),
+      column:  column + 1,
+      written: written
+        + line.slice(from, to: end)
+        + room_after(cell: line.slice(from, to: end), widths, column),
+      bound:   bound - 1,
+    )
+  } else {
+    written + line.slice(from, to: end)
+  }
 }
 
 /// Whether a line at a run's indentation only closes the item above it: `]`, `)` or `}` first.
@@ -215,35 +304,22 @@ fn render_part(
   trailing, width, indentation: Int,
   progress: Progress,
 ) -> Progress
-  decreases document
   ensures match document {
     Words(text) => text == "" || progress.owed is Some(_) || it.text == progress.text + text,
     _ => true,
   } {
   match document {
     Words(text) => write_words(progress, text),
-    Sequence(parts) => {
-      mut current := progress
-      leads := leads_after(parts, flat)
-      for index in 0..parts.len() {
-        lead := leads[parts.len() - 1 - index]
-        after := if lead.ended {
-          lead.width
-        } else {
-          lead.width + trailing
-        }
-        current = render_part(
-          document: parts[index],
-          depth,
-          flat,
-          trailing: after,
-          width,
-          indentation,
-          progress: current,
-        )
-      }
-      current
-    },
+    Sequence(parts) => render_parts(
+      parts,
+      leads: leads_after(parts, flat).reversed(),
+      depth,
+      flat,
+      trailing,
+      width,
+      indentation,
+      progress,
+    ),
     Group(inner) => {
       fits := flat
         || match flat_width(inner) {
@@ -285,6 +361,50 @@ fn render_part(
   }
 }
 
+/// Parts written in turn after `progress`; `leads` holds, in step with them, the lead of what
+/// follows each part.
+fn render_parts(
+  parts: []Document,
+  leads: []Lead,
+  depth: Int,
+  flat: Bool,
+  trailing, width, indentation: Int,
+  progress: Progress,
+) -> Progress {
+  match parts {
+    [] => progress,
+    [head, ..rest] => match leads {
+      [] => progress,
+      [lead, ..leads_rest] => {
+        after := if lead.ended {
+          lead.width
+        } else {
+          lead.width + trailing
+        }
+        written := render_part(
+          document: head,
+          depth,
+          flat,
+          trailing: after,
+          width,
+          indentation,
+          progress,
+        )
+        render_parts(
+          parts: rest,
+          leads: leads_rest,
+          depth,
+          flat,
+          trailing,
+          width,
+          indentation,
+          progress: written,
+        )
+      },
+    },
+  }
+}
+
 /// Words written on the current line, after the line break owed.
 fn write_words(progress: Progress, text: String) -> Progress
   ensures text == "" || progress.owed is Some(_) || it.text == progress.text + text {
@@ -321,12 +441,13 @@ fn pieces(_text: String, separator: u8) -> []String {
 }
 
 /// That many spaces.
-pub fn spaces_of(_count: Int) -> String {
-  mut written := ""
-  for step in 0.._count {
-    written += " "
+pub fn spaces_of(_count: Int) -> String
+  decreases _count {
+  if _count <= 0 {
+    ""
+  } else {
+    " " + spaces_of(_count - 1)
   }
-  written
 }
 
 /// The columns a text takes: its code points.
@@ -596,28 +717,207 @@ fn is_layout(_byte: u8) -> Bool {
 
 /// The text without its layout: no spaces, line breaks or column marks, and no comma whose next
 /// byte past layout and commas closes a bracket.
-fn without_layout(_text: String) -> String {
-  mut kept := ""
-  for index in 0.._text.byte_len() {
-    byte := _text.byte_at(index)
-    if !is_layout(byte) && !(byte == 44 && closes_after(_text, after: index)) {
-      kept += _text.slice(from: index, to: index + 1)
-    }
-  }
-  kept
+fn without_layout(_text: String) -> []u8 {
+  closing_commas_dropped(layout_dropped(_text.bytes()))
 }
 
-/// Whether the first byte after `after` that is neither layout nor a comma is `]`, `)` or `}`.
-fn closes_after(_text: String, after: usize) -> Bool
-  requires after < _text.byte_len() {
-  mut index := after + 1
-  while index < _text.byte_len() && (is_layout(_text.byte_at(index)) || _text.byte_at(index) == 44)
-    decreases _text.byte_len() - index {
-    index += 1
+/// The bytes that are not layout.
+fn layout_dropped(_bytes: []u8) -> []u8 {
+  match _bytes {
+    [] => [],
+    [head, ..rest] => if is_layout(head) {
+      layout_dropped(rest)
+    } else {
+      [head] + layout_dropped(rest)
+    },
   }
-  index < _text.byte_len()
-    && (_text.byte_at(index) == 93 || _text.byte_at(index) == 41 || _text.byte_at(index) == 125)
 }
+
+/// The bytes without each comma whose next byte past commas is `]`, `)` or `}`.
+fn closing_commas_dropped(_bytes: []u8) -> []u8 {
+  match _bytes {
+    [] => [],
+    [head, ..rest] => if head == 44 && closes_next(rest) {
+      closing_commas_dropped(rest)
+    } else {
+      [head] + closing_commas_dropped(rest)
+    },
+  }
+}
+
+/// Whether the first byte that is not a comma is `]`, `)` or `}`.
+fn closes_next(_bytes: []u8) -> Bool {
+  match _bytes {
+    [] => false,
+    [head, ..rest] => if head == 44 {
+      closes_next(rest)
+    } else {
+      head == 93 || head == 41 || head == 125
+    },
+  }
+}
+
+/// Dropping layout from bytes appended drops it from each side.
+law layout_dropped_splits(front, back: []u8)
+  holds layout_dropped(front + back) == layout_dropped(front) + layout_dropped(back)
+  by {
+    match front {
+      [] => simplify,
+      [head, ..rest] => {
+        layout_dropped_splits(front: rest, back)
+        simplify
+      },
+    }
+  }
+
+/// Dropping layout from texts appended drops it from each side.
+law layout_dropped_splits_texts(front, back: String)
+  holds layout_dropped((front + back).bytes())
+    == layout_dropped(front.bytes()) + layout_dropped(back.bytes())
+  by {
+    layout_dropped_splits(front: front.bytes(), back: back.bytes())
+    simplify
+  }
+
+/// Two slices that meet are the slice over both.
+law slices_meet(text: String, a, b, c: usize)
+  requires a <= b <= c <= text.byte_len()
+  holds text.slice(from: a, to: b).bytes() + text.slice(from: b, to: c).bytes()
+    == text.slice(from: a, to: c).bytes()
+  by simplify
+
+/// A slice one byte long holds the byte there.
+law slice_of_one(text: String, index: usize)
+  requires index < text.byte_len()
+  holds text.slice(from: index, to: index + 1).bytes() == [text.byte_at(index)]
+  by simplify
+
+/// A byte of layout alone is dropped.
+law layout_byte_dropped(byte: u8)
+  requires is_layout(byte)
+  holds layout_dropped([byte]) == []
+  by simplify
+
+/// A slice one byte long of layout is dropped.
+law layout_slice_dropped(text: String, at: usize)
+  requires at < text.byte_len() && is_layout(text.byte_at(at))
+  holds layout_dropped(text.slice(from: at, to: at + 1).bytes()) == []
+  by {
+    slice_of_one(text, index: at)
+    layout_byte_dropped(byte: text.byte_at(at))
+    simplify
+  }
+
+/// Bytes that are all layout, put between two parts, change nothing once layout is dropped.
+law layout_between(front, middle, back: []u8)
+  requires layout_dropped(middle) == []
+  holds layout_dropped(front) + layout_dropped(back) == layout_dropped(front + (middle + back))
+  by {
+    layout_dropped_splits(front, back: middle + back)
+    layout_dropped_splits(front: middle, back)
+    simplify
+  }
+
+/// The two sides of a byte of layout in a slice, layout dropped, are the slice's.
+law layout_byte_joins(text: String, from, at: usize)
+  requires from <= at < text.byte_len() && is_layout(text.byte_at(at))
+  holds layout_dropped(text.slice(from, to: at).bytes())
+    + layout_dropped(text.slice(from: at + 1, to: text.byte_len()).bytes())
+    == layout_dropped(text.slice(from, to: text.byte_len()).bytes())
+  by {
+    layout_slice_dropped(text, at)
+    layout_between(
+      front:  text.slice(from, to: at).bytes(),
+      middle: text.slice(from: at, to: at + 1).bytes(),
+      back:   text.slice(from: at + 1, to: text.byte_len()).bytes(),
+    )
+    slices_meet(text, a: at, b: at + 1, c: text.byte_len())
+    slices_meet(text, a: from, b: at, c: text.byte_len())
+    simplify
+  }
+
+/// Spaces are layout.
+law spaces_are_layout(count: Int)
+  requires count >= 0
+  holds layout_dropped(spaces_of(count).bytes()) == []
+  by {
+    if count <= 0 {
+      simplify
+    } else {
+      spaces_are_layout(count: count - 1)
+      layout_dropped_splits_texts(front: " ", back: spaces_of(count - 1))
+      simplify
+    }
+  }
+
+/// Any count of spaces is layout.
+law spaces_dropped(count: Int)
+  holds layout_dropped(spaces_of(count).bytes()) == []
+  by {
+    if count <= 0 {
+      simplify
+    } else {
+      spaces_are_layout(count)
+      simplify
+    }
+  }
+
+/// A cell before a mark: padded, then the cells after it.
+law padded_cells_step(
+  line: String,
+  widths: []Int,
+  from, end, column: usize,
+  written: String,
+  bound: usize,
+)
+  requires from <= line.byte_len()
+    && column <= from
+    && separator_from(line, separator: 11, from) == end
+    && bound > 0
+    && end < line.byte_len()
+  holds padded_cells(line, widths, from, end, column, written, bound)
+    == padded_cells(
+      line,
+      widths,
+      from:    end + 1,
+      end:     separator_from(line, separator: 11, from: end + 1),
+      column:  column + 1,
+      written: written
+        + line.slice(from, to: end)
+        + room_after(cell: line.slice(from, to: end), widths, column),
+      bound:   bound - 1,
+    )
+  by simplify
+
+/// The last cell: as it is.
+law padded_cells_last(
+  line: String,
+  widths: []Int,
+  from, end, column: usize,
+  written: String,
+  bound: usize,
+)
+  requires from <= line.byte_len()
+    && column <= from
+    && separator_from(line, separator: 11, from) == end
+    && bound > 0
+    && end >= line.byte_len()
+  holds padded_cells(line, widths, from, end, column, written, bound)
+    == written + line.slice(from, to: end)
+  by simplify
+
+/// Padding a line's cells changes only layout.
+/// The room after a cell is layout.
+law room_dropped(cell: String, widths: []Int, column: usize)
+  holds layout_dropped(room_after(cell, widths, column).bytes()) == []
+  by {
+    if column < widths.len() {
+      spaces_dropped(count: widths[column] - text_width(cell))
+      simplify
+    } else {
+      simplify
+    }
+  }
 
 /// Where a document sits for `lists_close`.
 type Place =

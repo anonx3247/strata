@@ -192,3 +192,56 @@ law sorted_from_known(_items: []Int, count: Int, more: Bool)
 law square_is_not_negative(x: Int)
   holds x * x >= 0
   by nonlinear
+
+/// The held value, else 0, by a `match` that returns from one arm.
+fn held_or_zero(given: Int?) -> Int {
+  match given {
+    Some(value) => return value,
+    _ => (),
+  }
+  0
+}
+
+law held_or_zero_held(_a: Int)
+  holds held_or_zero(given: 4) == 4
+  by compute
+
+law held_or_zero_is_or(given: Int?)
+  holds held_or_zero(given) == (given or 0)
+  by simplify
+
+/// `limit` when the held value is above it, else 0: a guard inside a match arm.
+fn capped_or_zero(given: Int?, limit: Int) -> Int {
+  match given {
+    Some(value) => if value > limit {
+      return limit
+    },
+    _ => (),
+  }
+  0
+}
+
+law capped_or_zero_above(limit: Int)
+  holds capped_or_zero(given: limit + 1, limit) == limit
+  by simplify
+
+law capped_or_zero_at(limit: Int)
+  holds capped_or_zero(given: limit, limit) == 0
+  by simplify
+
+/// The held value when `wanted`, else 1: a match guard inside an `if` guard.
+fn held_when(given: Int?, wanted: Bool) -> Int {
+  if wanted {
+    match given {
+      Some(value) => return value,
+      None => (),
+    }
+  }
+  1
+}
+
+law held_when_cases(_a: Int)
+  holds held_when(given: 5, wanted: true) == 5
+    && held_when(given: 5, wanted: false) == 1
+    && held_when(given: None, wanted: true) == 1
+  by compute

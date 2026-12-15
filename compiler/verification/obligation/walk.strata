@@ -54,6 +54,7 @@ use syntax.tree.{
   While,
   For,
   Assert,
+  Lemma,
   Evaluate,
   Debug,
   Wildcard,
@@ -2488,6 +2489,18 @@ pub fn holds_loop(node: Node) -> Bool {
       _ => children(node).any(child -> holds_loop(node: child)),
     },
     _ => children(node).any(child -> holds_loop(node: child)),
+  }
+}
+
+/// Whether the nodes at and below `node` hold an `assert` or a `lemma`: a step of a proof written in a function's body.
+pub fn holds_proof_step(node: Node) -> Bool {
+  match node {
+    StatementNode(statement) => match statement {
+      Assert { .. } => true,
+      Lemma { .. } => true,
+      _ => children(node).any(child -> holds_proof_step(node: child)),
+    },
+    _ => children(node).any(child -> holds_proof_step(node: child)),
   }
 }
 

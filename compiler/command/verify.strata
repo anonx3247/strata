@@ -113,6 +113,7 @@ use verification.obligation.walk.{
   Walk,
   Placed,
   holds_loop,
+  holds_proof_step,
   start_walk,
   walk_function,
   provable,
@@ -228,7 +229,8 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
             }
           }
           match body {
-            Some(given) => if holds_loop(node: ExpressionNode(given))
+            Some(given) => if (holds_loop(node: ExpressionNode(given))
+              || holds_proof_step(node: ExpressionNode(given)))
               && contracts.any(clause -> clause.form is Ensures) {
               mut lines.push(
                 f"{name}: its `ensures`, which the kernel takes on the ladder's proof of them when the ladder proves all of it",
@@ -675,10 +677,11 @@ fn laws_relied_on(mut walk: Walk, placed: []Placed, selector: String?) -> Set[St
   found
 }
 
-/// Whether the function `placed` has a loop in its body and states an `ensures`: the kernel knows it by that contract once the ladder proves all of it.
+/// Whether the function `placed` states an `ensures` and has a loop or a written proof step in its body: the kernel knows it by that contract once the ladder proves all of it.
 fn known_by_contract(placed: Placed) -> Bool {
   match placed.function.form {
-    Function { body: Some(given), contracts, .. } => holds_loop(node: ExpressionNode(given))
+    Function { body: Some(given), contracts, .. } => (holds_loop(node: ExpressionNode(given))
+      || holds_proof_step(node: ExpressionNode(given)))
       && contracts.any(clause -> clause.form is Ensures),
     _ => false,
   }
@@ -1599,9 +1602,9 @@ pub fn verify_packages(
 /// A kernel proof that ended in time: its verdict, the definitions it read, and the translator it left.
 type KernelProof = { verdict: Verdict, reads: []Id, prover: Translator }
 
-/// Whether the kernel may know the function `placed` by its contract: its body holds a loop, it states an `ensures`, and the ladder proved every obligation of it but the checks that its contracts say something, termination included.
+/// Whether the kernel may know the function `placed` by its contract: its body holds a loop or a proof step, or it has termination checks (it calls itself), it states an `ensures`, and the ladder proved every obligation of it but the checks that its contracts say something, termination included.
 fn contract_proven(placed: Placed, lines: []Line) -> Bool {
-  known_by_contract(placed)
+  (known_by_contract(placed) || lines.any(line -> line.kind == Terminates))
     && lines.any(line -> line.kind == EnsuresAtReturn)
     && lines.all(line -> is_vacuity_check(line.kind) || line.outcome.verdict is Proven { .. })
 }

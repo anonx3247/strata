@@ -446,6 +446,8 @@ type Frame = {
   lent_back: []LentField = [],
   /// The type of the value each pattern's slot holds, where it is known: a test of a member whose type is written bare (`x is Some`) reads its tag through it (`sum_tag`).
   subject_types: Dict[SlotIndex, Expression] = Dict {},
+  /// The types of the values the routine's `lent(…)`s give, as written there.
+  lent_types: []Expression = [],
   /// Whether the routine's parameters are values of a record held inline (`inline_record`): a generated routine of the record's type reads its fields from the values, and its tag is the record's own.
   parameters_inline: Bool = false,
   /// How many loops that may run without bound are around the code (SPEC.md 10.8), and the blocks made inside one, as ranges from the first to past the last.
@@ -930,6 +932,23 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
     }
   }
   Plain
+}
+
+/// Whether a result of `type_` holds a word lent inside a new block: some `lent(…)` gives a value of another type, and `type_` is a sum whose members are held in blocks, not as their payload's pointer. A routine whose result is `lent(…)` gives its caller no holder, so such a block would be let go before the caller reads it.
+fn lent_into_a_block(mut l: Lowering, type_: Expression, lent_types: []Expression) -> Bool {
+  bare := without_names(index: l.index, type_)
+  whole := identity_of(bare)
+  if lent_types.all(
+    lent_type -> identity_of(without_names(index: l.index, type_: lent_type)) == whole,
+  ) {
+    return false
+  }
+  mut shapes: []MemberShape = []
+  member_shapes(l, type_: bare, found: mut shapes)
+  if pointer_member(mut l, shapes) is Some(_) {
+    return false
+  }
+  shapes.any(shape -> in_block(shape))
 }
 
 /// Whether a member's values are blocks.
@@ -7492,7 +7511,7 @@ fn closure_copy(mut l: Lowering, mut f: Frame, lambda: String, kinds: []Kind) ->
   word(b: mut f.builder, operation: FunctionAddress(name))
 }
 
-/// The routines with the checks the program needs (SPEC.md 9.7): none at all in a program that may start no task (`may_start_tasks`); else a check at each loop's back edge, and at the entry of a routine only when it lies on a cycle of calls (`on_call_cycles`). Between two checks a task then runs a bounded time: each routine's body without its back edges runs once through, and the routines with no check at their entry call each other without a cycle, so to a bounded depth.
+/// The routines with the checks the program needs (SPEC.md 9.7): none at all in a program that may start no task (`may_start_tasks`), whose `arc` values then stay counted plainly (`plain_arc_seal`); else a check at each loop's back edge, and at the entry of a routine only when it lies on a cycle of calls (`on_call_cycles`). Between two checks a task then runs a bounded time: each routine's body without its back edges runs once through, and the routines with no check at their entry call each other without a cycle, so to a bounded depth.
 fn placed_polls(routines: []Routine, releases: Set[String]) -> []Routine {
   starts_tasks := may_start_tasks(routines, releases)
   cyclic: Set[String] = if starts_tasks {
@@ -7502,7 +7521,9 @@ fn placed_polls(routines: []Routine, releases: Set[String]) -> []Routine {
   }
   mut kept: []Routine = []
   for routine in routines {
-    if !starts_tasks || never_polls(routine.name) {
+    if !starts_tasks && is_arc_seal(routine) {
+      mut kept.push(plain_arc_seal(routine))
+    } else if !starts_tasks || never_polls(routine.name) {
       mut kept.push(without_polls(routine))
     } else if cyclic.contains(routine.name) {
       mut kept.push(routine)
@@ -7685,6 +7706,7 @@ fn allocator_requested(mut l: Lowering) {
     "strata_heap_start",
     "strata_heap_end",
     "strata_heap_adopt",
+    "strata_remote_frees_taken",
     "strata_heap_limit",
     "strata_allocate_result",
     "strata_staging_start",
@@ -7734,6 +7756,30 @@ fn without_polls(routine: Routine) -> Routine {
   }
   Routine { ...routine, blocks }
 }
+
+/// Whether `routine` is an instance of `core:memory.arc_sealed`, which takes the value and gives it back.
+fn is_arc_seal(routine: Routine) -> Bool {
+  routine.name.starts_with("core:memory.arc_sealed#") && routine.parameters.len() == 1
+}
+
+/// `arc_sealed`'s instance as "give back the parameter": with no task, no block is counted by two tasks, so a plain count serves (SPEC.md 10.5).
+fn plain_arc_seal(routine: Routine) -> Routine {
+  Routine {
+    ...routine,
+    slots: 0,
+    blocks: [BasicBlock { instructions: [], end: ReturnValue(ValueIndex(0)) }],
+    value_kinds: routine.value_kinds.take(1),
+    slot_kinds: [],
+    slot_types: Dict {},
+    uncounted: Set {},
+    looped_callees: Set {},
+  }
+}
+
+law plain_arcs_without_tasks(routine: Routine)
+  requires is_arc_seal(routine)
+  holds plain_arc_seal(routine).blocks.len() == 1
+    && plain_arc_seal(routine).blocks.all(block -> block.instructions.len() == 0)
 
 /// `routine` without the first call of `strata.poll` in its first block: the check at its entry.
 fn without_entry_poll(routine: Routine) -> Routine {
@@ -10109,6 +10155,9 @@ fn lower_count_operation(
     constant(b: mut f.builder, value: 0)
   } else if name == "lent" {
     f.builder.lends = true
+    for argument in arguments {
+      mut f.lent_types.push(concrete(l, type_: argument.value.type_))
+    }
     word(b: mut f.builder, operation: Same(value))
   } else if name == "held_once" {
     routine := core_routine(mut l, name: "core:pages.held_once_word", arguments: [])
@@ -13670,6 +13719,14 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       Some(body) => {
         l.next = layout.body
         result := lower_expression(mut l, mut f, expression: body)
+        result_type := concrete(l, type_: interface.result)
+        if f.builder.lends
+          && lent_into_a_block(mut l, type_: result_type, lent_types: f.lent_types) {
+          report(
+            mut l,
+            message: "`lent(…)` inside a result that is a new block: the block holds what it lends, so the routine gives its caller a block that is let go; give the value as it is",
+          )
+        }
         finish_frame(mut l, mut f, value: result)
       },
       None => match instance.home.top.form {

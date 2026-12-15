@@ -197,7 +197,7 @@ pub type JitEntry =
   | Tests { pub filter: String, pub integration_: Bool, pub located: Bool }
 
 /// A program lowered and planned for the JIT: `library` the object of the precompiled library it calls, "" when it was lowered whole; `tests` the tests of a `Tests` entry, in the order of their positions.
-type JitProgram = { plan: BuildPlan, library: String, tests: []LoweredTest }
+type JitProgram = { plan: BuildPlan, library: []String, tests: []LoweredTest }
 
 /// The program `entry` names of `packages`, lowered for the JIT: against the precompiled library (`precompiled_library`) unless `whole`, `$STRATA_WHOLE_JIT` is set or it does not fit the library's layouts or counts (each such run noted in the file `$STRATA_PRECOMPILED_LOG` names, when set), else whole; counted and planned as `parts` modules.
 fn jit_program(
@@ -219,7 +219,7 @@ fn jit_program(
       },
     }
   }
-  against: (Program, []LoweredTest, Dict[String, LibraryRoutine], String)? = match library {
+  against: (Program, []LoweredTest, Dict[String, LibraryRoutine], []String)? = match library {
     Some(found) => match lowered_entry(
       packages,
       left_out,
@@ -231,7 +231,7 @@ fn jit_program(
       Ok((own, tests)) => {
         lowered := with_library_layouts(program: own, library: found.facts)
         match library_misuse(lowered, library: found.facts.routines) {
-          None => (lowered, tests, found.facts.routines, found.object),
+          None => (lowered, tests, found.facts.routines, found.objects),
           Some(reason) => {
             noted_whole(reason, cap disk, cap process)
             None
@@ -248,7 +248,7 @@ fn jit_program(
     },
     None => None,
   }
-  (lowered, tests, library_routines, library_path) := match against {
+  (lowered, tests, library_routines, library_objects) := match against {
     Some(found) => found,
     None => match lowered_entry(
       packages,
@@ -258,14 +258,14 @@ fn jit_program(
       debug,
       library: None,
     ) {
-      Ok((found, tests)) => (found, tests, Dict {}, ""),
+      Ok((found, tests)) => (found, tests, Dict {}, []),
       Err(problems) => return reports_of(problems),
     },
   }
   counted := finished_program(
     lowered,
     library:    library_routines,
-    checks_mir: checks_mir && library_path == "",
+    checks_mir: checks_mir && library_objects.len() == 0,
   ) except problems { return problems }
   parts := match usize(carrier_count()) {
     Ok(count) => count,
@@ -274,7 +274,7 @@ fn jit_program(
   finished := jit_finished(program: counted)
   plan := build_plan(
     match library {
-      Some(found) => if library_path == "" {
+      Some(found) => if library_objects.len() == 0 {
         finished
       } else {
         with_library_declared(program: finished, library: found.facts)
@@ -282,9 +282,9 @@ fn jit_program(
       None => finished,
     },
     parts,
-    shares_instances: library_path != "",
+    shares_instances: library_objects.len() > 0,
   )
-  JitProgram { plan, library: library_path, tests }
+  JitProgram { plan, library: library_objects, tests }
 }
 
 /// A counted program after the passes the JIT runs: those `build` runs before LLVM (destinations, allocator blocks, `Mutex` heaps), then the merges `build --release` runs.
@@ -328,7 +328,8 @@ fn lowered_entry(
 
 /// The objects every JIT run of a program adds after its own code: the precompiled library's when `library` names one, then the runtime's (`runtime_object`, compiled to `output`'s place when not cached).
 fn jit_objects(
-  library, runtime_path, output: String,
+  library: []String,
+  runtime_path, output: String,
   task_stack: Int,
   cap disk: Files,
   cap process: Process,
@@ -345,11 +346,7 @@ fn jit_objects(
     Ok(made) => made,
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
-  if library == "" {
-    Ok([runtime])
-  } else {
-    Ok([library, runtime])
-  }
+  library + [runtime]
 }
 
 /// Runs the program of `packages` as `build_llvm` would build it, but compiled as the JIT compiles code into the object `output.jit.o` and linked and run in this process by LLVM's JIT (`run_jit`), which names its routines in a trace, with no executable: `arguments` are its own, `output` names its runtime object where there is no cache. Core and std come precompiled (`jit_program`) unless `debug` or `checks_invariants` changes their code. `libraries` are loaded as dynamic libraries (`with_libraries`). Gives its exit code when it returns from `main` (a program that exits ends this process with its code), else the problems, as messages.
@@ -390,11 +387,11 @@ pub fn run_llvm_jit(
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
   own := output + ".jit.o"
-  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process)
-  if unbuilt != "" {
-    return Err([Unplaced { message: unbuilt }])
+  own_objects := match library_object(plan: planned.plan, output: own) {
+    Ok(made) => made,
+    Err(unbuilt) => return Err([Unplaced { message: unbuilt }]),
   }
-  input := JitInput { parts: [], own: [own], objects, support_archive: archive, libraries }
+  input := JitInput { parts: [], own: own_objects, objects, support_archive: archive, libraries }
   match run_jit(input, arguments) {
     Ok(code) => code,
     Err(problem) => Err([Unplaced { message: problem }]),
@@ -436,9 +433,9 @@ pub fn build_tests_jit(
     cap process,
   )!
   own := output + ".o"
-  unbuilt := library_object(plan: planned.plan, output: own, cap disk, cap process)
-  if unbuilt != "" {
-    return Err([Unplaced { message: unbuilt }])
+  own_objects := match library_object(plan: planned.plan, output: own) {
+    Ok(made) => made,
+    Err(unbuilt) => return Err([Unplaced { message: unbuilt }]),
   }
   objects := jit_objects(
     library: planned.library,
@@ -452,7 +449,13 @@ pub fn build_tests_jit(
     Ok(found) => found,
     Err(problem) => return Err([Unplaced { message: problem }]),
   }
-  CompiledTests { own: [own], objects, support_archive: archive, libraries, tests: planned.tests }
+  CompiledTests {
+    own: own_objects,
+    objects,
+    support_archive: archive,
+    libraries,
+    tests: planned.tests,
+  }
 }
 
 /// Runs the test at `position` of `compiled` in this process, linked by LLVM's JIT: its exit code when its program returns, or why it could not run. A test that exits or fails ends this process.
@@ -550,7 +553,7 @@ fn noted_whole(reason: String, cap disk: Files, cap process: Process) {
 }
 
 /// Core and std compiled once, apart from any program, for `run --jit`: the relocatable object `library.o`, and the facts a program lowered against it needs (`LibraryFacts`, read from the files `symbols` and `layouts`, whose formats `backend.mir.library` gives).
-pub type PrecompiledLibrary = { pub object: String, pub facts: LibraryFacts }
+pub type PrecompiledLibrary = { pub objects: []String, pub facts: LibraryFacts }
 
 /// The precompiled library of the packages core and std of `packages`, from the folder `~/.cache/strata/precompiled/KEY/` (`precompiled_key`), made there first when it is not: lowered (`lower_library`), counted, compiled at `-O0` with fast instruction selection as the JIT compiles a program, and written to a folder of its own then renamed. `left_out`'s checks of core's and std's functions are left out of it.
 pub fn precompiled_library(
@@ -570,14 +573,8 @@ pub fn precompiled_library(
   folder := home
     + "/.cache/strata/precompiled/"
     + precompiled_key(packages: library_packages, left_out: library_left_out)
-  if !disk.exists(folder + "/library.o") {
-    made_library(
-      packages: library_packages,
-      left_out: library_left_out,
-      folder,
-      cap disk,
-      cap process,
-    )!
+  if !disk.exists(folder + "/objects") {
+    made_library(packages: library_packages, left_out: library_left_out, folder, cap disk)!
   }
   symbols := disk.read(folder + "/symbols") except problem {
     return "precompiled: " + problem.message
@@ -585,11 +582,15 @@ pub fn precompiled_library(
   layouts := disk.read(folder + "/layouts") except problem {
     return "precompiled: " + problem.message
   }
+  listed := disk.read(folder + "/objects") except problem {
+    return "precompiled: " + problem.message
+  }
+  objects := [folder + "/" + name for name in listed.split("\n") where name != ""]
   facts := match library_facts(symbols, layouts) {
     Ok(found) => found,
     Err(problem) => return "precompiled: " + folder + ": " + problem,
   }
-  PrecompiledLibrary { object: folder + "/library.o", facts }
+  PrecompiledLibrary { objects, facts }
 }
 
 /// The key of a precompiled library: the SHA-256, in hexadecimal, of what its code depends on: core's and std's store keys (the hash of their files and their dependencies' keys; their `definitions_hash` when read from no store), the running compiler's identity, how it is compiled, and the checks left out of it.
@@ -613,7 +614,6 @@ fn made_library(
   left_out: Set[String],
   folder: String,
   cap disk: Files,
-  cap process: Process,
 ) -> () ! String {
   lowered := match lower_library(packages, left_out) {
     Ok(found) => found,
@@ -630,9 +630,13 @@ fn made_library(
   plan := build_plan(counted, parts, weak_externs: true)
   partial := folder + ".partial"
   _ := disk.make_folder(partial)
-  problem := library_object(plan, output: partial + "/library.o", cap disk, cap process)
-  if problem != "" {
-    return "precompiled: " + problem
+  made := match library_object(plan, output: partial + "/library") {
+    Ok(paths) => paths,
+    Err(problem) => return "precompiled: " + problem,
+  }
+  names := [path.slice(from: partial.byte_len() + 1, to: path.byte_len()) for path in made]
+  disk.write(path: partial + "/objects", text: join(parts: names, separator: "\n")) except written {
+    return "precompiled: " + written.message
   }
   disk.write(path: partial + "/symbols", text: symbols_text(program: counted)) except written {
     return "precompiled: " + written.message
@@ -642,7 +646,7 @@ fn made_library(
     text: layouts_text(boxed: lowered.boxed, tagged: lowered.tagged, program: counted),
   ) except written { return "precompiled: " + written.message }
   disk.rename(from: partial, to: folder) except renamed {
-    if !disk.exists(folder + "/library.o") {
+    if !disk.exists(folder + "/objects") {
       return "precompiled: " + renamed.message
     }
   }
@@ -861,7 +865,7 @@ pub fn live_program(
   )!
   archive := clang_runtime_archive(cap disk, cap process)!
   live := started_live_jit(
-    objects:         [library.object, runtime],
+    objects:         library.objects + [runtime],
     support_archive: archive,
     libraries:       [],
     name:            program_path_of(output),

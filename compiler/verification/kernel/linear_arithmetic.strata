@@ -55,6 +55,8 @@ type Tools = {
   add_both:           Term,
   rewritten:          Term,
   equal_gives:        Term,
+  /// `String.length`, `List.count` and `String.bytes`, once the library has strings.
+  string_counts: (Term, Term, Term)?,
 }
 
 /// A hypothesis `left <= right` with its proof.
@@ -85,6 +87,14 @@ fn tools_of(library: Library, goal: Goal) -> Tools ! ProofError {
   add_both := tool(library, name: "Integer.less_equal_add_both", goal)!
   rewritten := tool(library, name: "Integer.less_equal_rewritten", goal)!
   equal_gives := tool(library, name: "Integer.equal_gives_less_equal", goal)!
+  string_counts := match (
+    library.table.get("String.length"),
+    library.table.get("List.count"),
+    library.table.get("String.bytes"),
+  ) {
+    (Some(length), Some(count), Some(bytes)) => Some((length, count, bytes)),
+    _ => None,
+  }
   Tools {
     symmetric,
     transitive,
@@ -100,6 +110,7 @@ fn tools_of(library: Library, goal: Goal) -> Tools ! ProofError {
     add_both,
     rewritten,
     equal_gives,
+    string_counts,
   }
 }
 
@@ -298,21 +309,33 @@ fn scaled(tools: Tools, atoms: []Term, factor: Int, form: Linear) -> (Linear, Te
   )
 }
 
+/// `term` as an atom: a string's length is the count of its bytes (`String.length`'s definition), so the two are one atom.
+fn atom_spelled(tools: Tools, term: Term) -> Term {
+  (length, count, bytes) := tools.string_counts or { return term }
+  (head, arguments) := spine(term)
+  if head == length && arguments.len() == 1 {
+    apply(function: count, arguments: [Integer, apply(function: bytes, arguments)])
+  } else {
+    term
+  }
+}
+
 /// The form of an atom: once itself.
 fn atom_form(tools: Tools, term: Term, mut atoms: []Term) -> (Linear, Term) {
+  spelled := atom_spelled(tools, term)
   mut found: usize? = None
   for index in 0..atoms.len() {
-    if atoms[index] == term {
+    if atoms[index] == spelled {
       found = Some(index)
     }
   }
   position := found or {
-    mut atoms.push(term)
+    mut atoms.push(spelled)
     atoms.len() - 1
   }
   (
     Linear { terms: [LinearTerm { atom: position, coefficient: 1 }], constant: 0 },
-    apply(function: tools.as_term, arguments: [term]),
+    apply(function: tools.as_term, arguments: [spelled]),
   )
 }
 

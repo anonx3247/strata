@@ -1,4 +1,5 @@
 tasks: 4
 bytes: 988890
 the last word: word 99999
+lists: 2
 frozen: 988890

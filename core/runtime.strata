@@ -760,11 +760,11 @@ pub fn runtime_heap_copy(place: s64 where it != 0, value, copy: s64) -> s64 {
   strata_heap_copy(place, value, copy)
 }
 
-extern c fn strata_freeze(value, copy: s64) -> s64 where it != 0
+extern c fn strata_freeze(value, copy, heap: s64) -> s64 where it != 0
 
 /// Copies a value once into a frozen region, a block reached twice once (10.4): the region.
 pub fn runtime_freeze(value, copy: s64) -> s64 {
-  strata_freeze(value, copy)
+  strata_freeze(value, copy, heap: 0)
 }
 
 extern c fn strata_frozen_value(_region: s64 where it != 0) -> s64

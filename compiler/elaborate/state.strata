@@ -84,12 +84,15 @@ pub type State = {
   pub holding_names:     []usize = [],
   pub lambda_givens:     []LambdaGiven = [],
   pub owned_takes:       []OwnedTake = [],
+  pub arc_givens:        []ArcGiven = [],       // the `arc { … }` given to calls' parameters: each is refused once the callee is found to neither keep it nor give it to a task (SPEC.md 10.5)
+  pub arc_bounds:        []ArcBound = [],       // the variables bound to an `arc { … }`: each is refused once its value is found to reach no task (SPEC.md 10.5)
   pub pending_captures:  []PendingCapture = [], // the variables `owned(...)` takes: each is refused once another holder of its value is found (SPEC.md 10.7)
   pub pending_owned:     []PendingOwned = [],
   pub region_values:     []RegionValue = [],    // the variables bound to a frozen region's values, and the regions closed so far, each with where (SPEC.md 10.4)
   pub closed_regions:    []usize = [],
   pub region_reads:      []usize = [],          // the regions read so far, and the variables assigned or given as `mut`, for `region_parts_kept`
   pub written_binders:   []usize = [],
+  pub region_tasks:      []RegionTask = [],     // the regions tasks were given parts of, by the depth of the `scope` they run in (SPEC.md 10.4)
   pub parts_given:       []PartGiven = [],      // parts of frozen regions given to calls, refused where the callee keeps them (SPEC.md 10.4)
   pub spawning_names:    []usize = [],
   pub argument_name:     Bool = false,
@@ -113,6 +116,9 @@ pub type LockBody = { pub position: usize, pub calls: []Id, pub form: String, pu
 /// A variable bound to a value of the frozen region bound at `region` (SPEC.md 10.4): used only before the region closes.
 pub type RegionValue = { pub binder: usize, pub region: usize }
 
+/// A frozen region a task was given a part of, and the depth of the `scope` the task runs in: the region can't close before that `scope` ends.
+pub type RegionTask = { pub region: usize, pub scopes: Int }
+
 /// A lambda that captures a value that can't cross tasks, given to a parameter of a function known by its key: refused when that function gives the parameter to a task (SPEC.md 9.6).
 pub type LambdaGiven = {
   pub callee:         Id,
@@ -130,6 +136,18 @@ pub type OwnedTake = {
   pub position:   usize,
   pub name:       String,
 }
+
+/// An `arc { … }` given to a parameter of a function known by its key: refused when that function neither keeps the parameter nor gives it to a task (SPEC.md 10.5).
+pub type ArcGiven = {
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
+  pub parameter_name: String,
+}
+
+/// A variable bound to an `arc { … }` in the function known by its key: refused when its value reaches no task.
+pub type ArcBound = { pub definition: Id, pub binder: usize, pub position: usize, pub name: String }
 
 /// A part of a frozen region's value given to a static callee's parameter, `argument` the variable holding it (SPEC.md 10.4).
 pub type PartGiven = {
@@ -368,6 +386,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.closed_regions = []
   state.region_reads = []
   state.written_binders = []
+  state.region_tasks = []
   state.parts_given = []
   state.lambda_holds = false
   state.holding_names = []

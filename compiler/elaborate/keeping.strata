@@ -25,6 +25,8 @@ use syntax.tree.{
   Return,
   Scope,
   Spawn,
+  Race,
+  Allocated,
   Move,
   Bind,
   Assign,
@@ -43,24 +45,27 @@ use elaborate.world.{
   TypeFunction,
   TypeRefined,
   TypeGeneric,
+  RecordShape,
 }
 
 /// The functions of a package and its dependencies, by key, each with the top-level definition it is in; and what is found so far.
 pub type Keeping = {
-  pub world:       World,
-  pub homes:       Dict[Id, Definition],
-  pub numbered:    Dict[Id, []Node],
-  pub owners:      Dict[Id, []usize?],
-  pub found:       Dict[Id, Bool],
-  pub found_tasks: Dict[Id, Bool] = Dict {},
-  pub judging:     Set[Id],
-  pub retaining:   Set[Id], // core's `runtime.retain` and `collections.item_store`: holders of their arguments, written by hand
+  pub world:        World,
+  pub homes:        Dict[Id, Definition],
+  pub numbered:     Dict[Id, []Node],
+  pub owners:       Dict[Id, []usize?],
+  pub found:        Dict[Id, Bool],
+  pub found_tasks:  Dict[Id, Bool] = Dict {},
+  pub judging:      Set[Id],
+  pub read_through: Set[Id] = Set {}, // core's `held` methods and the `value` fields of `Frozen`, `Arc` and `Owned`: a value read through its wrapper (SPEC.md 10.4, 10.5, 10.7)
+  pub retaining:    Set[Id],          // core's `runtime.retain`, `collections.item_store` and the channels' `send`: holders of their arguments, written by hand
 }
 
 /// The functions these packages define, none judged yet.
 pub fn keeping_of(world: World, packages: []Package) -> Keeping {
   mut homes: Dict[Id, Definition] = Dict {}
   mut retaining: Set[Id] = Set {}
+  mut read_through: Set[Id] = Set {}
   for package in packages {
     for module in package.modules {
       for definition in module.module.definitions {
@@ -69,6 +74,24 @@ pub fn keeping_of(world: World, packages: []Package) -> Keeping {
           && (module.path.path == ["runtime"] && name == Some("retain")
             || module.path.path == ["collections"] && name == Some("item_store")) {
           mut retaining.insert(definition.id)
+        }
+        wrapping := module.path.package == "core"
+          && (module.path.path == ["allocator"] && (name == Some("Frozen") || name == Some("Arc"))
+            || module.path.path == ["memory"] && name == Some("Owned"))
+        if wrapping {
+          match world.types.get(definition.id) {
+            Some(info) => match info.shape {
+              RecordShape { fields } => {
+                for field in fields {
+                  if field.name == "value" {
+                    mut read_through.insert(field.key)
+                  }
+                }
+              },
+              _ => (),
+            },
+            None => (),
+          }
         }
         match definition.form {
           Function { .. } => mut homes.insert(key: definition.id, value: definition),
@@ -81,6 +104,16 @@ pub fn keeping_of(world: World, packages: []Package) -> Keeping {
           Impl { methods, .. } => {
             for method in methods {
               mut homes.insert(key: method.id, value: definition)
+              if module.path.package == "core"
+                && module.path.path == ["channel"]
+                && module.module.names.get(method.id) == Some("send") {
+                mut retaining.insert(method.id)
+              }
+              if module.path.package == "core"
+                && (module.path.path == ["allocator"] || module.path.path == ["memory"])
+                && module.module.names.get(method.id) == Some("held") {
+                mut read_through.insert(method.id)
+              }
             }
           },
           _ => (),
@@ -95,6 +128,7 @@ pub fn keeping_of(world: World, packages: []Package) -> Keeping {
     owners: Dict {},
     found: Dict {},
     judging: Set {},
+    read_through,
     retaining,
   }
 }
@@ -373,7 +407,7 @@ fn body_keeps(
         Call { target, arguments } => {
           mut place: usize = 0
           for argument in arguments {
-            if has_carrier(carriers, value: argument.value)
+            if holds_part(keeping, carriers, value: argument.value)
               && call_keeps(mut keeping, target, place, parameter: argument.parameter) {
               return true
             }
@@ -473,6 +507,7 @@ fn has_carrier(carriers: Set[usize], value: Expression) -> Bool {
       || has_carrier(carriers, value: otherwise),
     Match { arms, .. } => arms.any(arm -> has_carrier(carriers, value: arm.body)),
     Scope { body } => has_carrier(carriers, value: body),
+    Allocated { body, .. } => has_carrier(carriers, value: body),
     Lambda { body, .. } => mentions(carriers, node: ExpressionNode(body)),
     _ => false,
   }
@@ -490,4 +525,92 @@ fn mentions(carriers: Set[usize], node: Node) -> Bool {
     _ => (),
   }
   children(node).any(child -> mentions(carriers, node: child))
+}
+
+/// Whether the value of the variable bound at `binder` in the function `function` reaches a task (SPEC.md 10.5): a `spawn` or a `race` reads a name given it, a call keeps it, or the function returns, moves or stores it outside its body. A function with no stored definition counts as giving it.
+pub fn reaches_task(mut keeping: Keeping, function: Id, binder: usize) -> Bool {
+  home := keeping.homes.get(function) or { return true }
+  ordered := numbered(mut keeping, home)
+  if ordered.len() == 0 {
+    return true
+  }
+  first: usize = 0
+  last := ordered.len() - 1
+  carriers := carriers_of(ordered, binder, first, last)
+  for at in first..last + 1 {
+    match ordered.get(at) {
+      Some(ExpressionNode(expression)) => match expression.form {
+        Spawn { .. } => if mentions(carriers, node: ExpressionNode(expression)) {
+          return true
+        },
+        Race { .. } => if mentions(carriers, node: ExpressionNode(expression)) {
+          return true
+        },
+        Return { value } => if has_carrier(carriers, value) {
+          return true
+        },
+        Move { value } => if has_carrier(carriers, value) {
+          return true
+        },
+        Call { target, arguments } => {
+          mut place: usize = 0
+          for argument in arguments {
+            if holds_part(keeping, carriers, value: argument.value)
+              && (call_keeps(mut keeping, target, place, parameter: argument.parameter)
+                || call_gives_to_task(mut keeping, target, parameter: argument.parameter)) {
+              return true
+            }
+            place += 1
+          }
+        },
+        _ => (),
+      },
+      Some(StatementNode(Assign { place, value })) => if has_carrier(carriers, value)
+        && root(place) is None {
+        return true
+      },
+      _ => (),
+    }
+  }
+  bodies_give(ordered, carriers)
+}
+
+/// Whether a function body of the definition's nodes ends in a carrier, so returns it.
+fn bodies_give(ordered: []Node, carriers: Set[usize]) -> Bool {
+  for node in ordered {
+    match node {
+      DefinitionNode(found) => match found.form {
+        Function { body: Some(body), .. } => if has_carrier(carriers, value: body) {
+          return true
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  false
+}
+
+/// Whether a call gives the argument for `parameter` to a task: a static callee by its body; any other is not known and gives nothing.
+fn call_gives_to_task(mut keeping: Keeping, target: Target, parameter: Id) -> Bool {
+  match target {
+    Static { definition, .. } => gives_to_task(mut keeping, function: definition, parameter),
+    _ => false,
+  }
+}
+
+/// Whether a value is, or holds, one of the carriers, or the value read through one's wrapper: its `value` field, or core's `held` of it, as an `Arc[T]` is lent as its `T` (SPEC.md 10.4, 10.5, 10.7).
+fn holds_part(keeping: Keeping, carriers: Set[usize], value: Expression) -> Bool {
+  match value.form {
+    FieldAccess { record, field } => keeping.read_through.contains(field)
+      && holds_part(keeping, carriers, value: record),
+    Call { target: Static { definition, .. }, arguments } => keeping.read_through.contains(
+      definition,
+    )
+      && match arguments.get(0) {
+        Some(receiver) => holds_part(keeping, carriers, value: receiver.value),
+        None => false,
+      },
+    _ => has_carrier(carriers, value),
+  }
 }

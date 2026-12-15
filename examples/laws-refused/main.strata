@@ -536,7 +536,9 @@ law taken_in_arm_always(start: Int, pick: Int?)
   holds taken_in_arm(start, pick) == start - 1
   by simplify
 
-type Chain = | Link { next: Chain } | End
+type Chain =
+  | Link { next: Chain }
+  | End
 
 fn counted_links(chain: Chain, extra: Int) -> Int {
   more := extra + 1
@@ -567,6 +569,39 @@ law stepped_down_far_is_one()
 /// True, but past the kernel's rounds: it decides nothing there.
 law stepped_down_far_is_zero()
   holds stepped_down(count: 1000) == 0
+  by compute
+
+/// 0, counting in `steps` each step: `stepped_counting` and `stepped_across` call each other.
+fn stepped_counting(mut steps: Int, count: Int) -> Int {
+  if count <= 0 {
+    0
+  } else {
+    steps += 1
+    stepped_across(mut steps, count: count - 1)
+  }
+}
+
+/// `stepped_counting` one step lower, counting the step in `steps`.
+fn stepped_across(mut steps: Int, count: Int) -> Int {
+  steps += 1
+  stepped_counting(mut steps, count: count - 1)
+}
+
+/// The steps `stepped_counting` takes from `count`.
+fn steps_counted(count: Int) -> Int {
+  mut steps := 0
+  _ := stepped_counting(mut steps, count)
+  steps
+}
+
+/// False: from 4 it takes 4 steps.
+law steps_counted_wrong()
+  holds steps_counted(count: 4) == 5
+  by compute
+
+/// True, but past the kernel's rounds: the steps left there are no value the kernel knows.
+law steps_counted_far()
+  holds steps_counted(count: 1000) == 1000
   by compute
 
 /// Whether `items` holds `item`.
@@ -650,3 +685,232 @@ fn popped_inside_kept_sum(_items: []Int) -> Int {
   last := (mut items.pop() or 0) + 10
   last + items.len().to_int()
 }
+
+/// False: at the front's length the byte is the back's first one.
+law byte_of_front_at_end(front, back: String, index: usize)
+  requires index <= front.byte_len()
+  holds (front + back).byte_at(index) == front.byte_at(index)
+  by simplify
+
+/// The first byte `separator` at or past `from`, else the text's length.
+fn next_separator(text: String, separator: u8, from: usize) -> usize
+  requires from <= text.byte_len()
+  ensures it >= from && it <= text.byte_len()
+  decreases text.byte_len() - from {
+  if from == text.byte_len() {
+    from
+  } else if text.byte_at(from) == separator {
+    from
+  } else {
+    next_separator(text, separator, from: from + 1)
+  }
+}
+
+/// False: the separator may be at `from` itself.
+law next_separator_past(text: String, from: usize)
+  requires from <= text.byte_len()
+  holds next_separator(text, separator: 10, from) > from
+  by simplify
+
+/// False: a list's second item is not its first.
+law item_second_is_first(items: []u8)
+  requires items.len() > 1
+  holds items.item(1) == items[0]
+  by simplify
+
+/// The byte at an index, read from the bytes one at a time, one too far.
+fn byte_counted_past(items: []u8, index: usize) -> u8 {
+  match items {
+    [] => 0,
+    [head, ..rest] => if index == 0 {
+      match rest {
+        [] => head,
+        [next, ..] => next,
+      }
+    } else {
+      byte_counted_past(items: rest, index: index - 1)
+    },
+  }
+}
+
+/// False: the byte one further on is not the byte at the index.
+law byte_counted_one_too_far(text: String, index: usize)
+  holds text.byte_at(index) == byte_counted_past(items: text.bytes(), index)
+  by simplify
+
+/// False: a string's byte is not the item of its bytes one further on.
+law byte_is_next_item(text: String, index: usize)
+  holds text.byte_at(index) == text.bytes()[index + 1]
+  by simplify
+
+/// False: slices with a byte between them are the slice over both.
+law slices_apart(text: String, a, b, c: usize)
+  requires a <= b < c <= text.byte_len()
+  holds text.slice(from: a, to: b).bytes() + text.slice(from: b + 1, to: c).bytes()
+    == text.slice(from: a, to: c).bytes()
+  by simplify
+
+/// False: a slice one byte long holds the byte one further on.
+law slice_of_one_next(text: String, index: usize)
+  requires index + 1 < text.byte_len()
+  holds text.slice(from: index, to: index + 1).bytes() == [text.byte_at(index + 1)]
+  by simplify
+
+/// The count of bytes in `items`, one at a time.
+fn bytes_counted(items: []u8) -> Int {
+  match items {
+    [] => 0,
+    [_, ..rest] => 1 + bytes_counted(items: rest),
+  }
+}
+
+/// False: a string with a byte has a count of 1 or more.
+law bytes_counted_zero(text: String)
+  holds bytes_counted(items: text.bytes()) == 0
+  by {
+    match text.bytes() {
+      [] => simplify,
+      [head, ..rest] => simplify,
+    }
+  }
+
+/// The held value, else 0, by a `match` that returns from one arm.
+fn held_or_zero(given: Int?) -> Int {
+  match given {
+    Some(value) => return value,
+    _ => (),
+  }
+  0
+}
+
+/// False: the returning arm's value is the held one.
+law held_or_zero_skips_return(given: Int?)
+  holds held_or_zero(given) == 0
+  by simplify
+
+/// False: the empty arm goes on to the rest of the block.
+law held_or_zero_none_returns(_a: Int)
+  holds held_or_zero(given: None) == 4
+  by compute
+
+type Tally = { open: Int, log: []Int, pair: Pair }
+
+type Pair = { left: Int, right: Int }
+
+/// Sets the pair's left part to 7.
+fn leftward(_tally: Tally) -> Tally {
+  mut tally := _tally
+  tally.pair.left = 7
+  tally
+}
+
+/// False: the assignment changes the left part, not the right.
+law leftward_sets_right(_a: Int)
+  holds leftward(Tally { open: 0, log: [], pair: Pair { left: 1, right: 2 } }).pair.right == 7
+  by compute
+
+/// The sum of the items, popped one at a time.
+fn drained(_items: []Int) -> Int {
+  mut items := _items
+  mut total := 0
+  while items.len() > 0
+    decreases items.len() {
+    item := mut items.pop() or break
+    total += item
+  }
+  total
+}
+
+/// False: the pops shorten the list, so the loop ends with the sum.
+law drained_is_zero(_a: Int)
+  holds drained([1, 2, 3]) == 0
+  by compute
+
+/// False: a field passed as a `mut` argument takes the value the call leaves.
+law kept_part_unchanged(_a: Int)
+  holds cleared_part(Tally { open: 0, log: [], pair: Pair { left: 5, right: 6 } }).pair.left == 5
+  by compute
+
+/// Sets the pair's left part to 0.
+fn cleared(mut pair: Pair) {
+  pair.left = 0
+}
+
+/// The tally with its pair's left part cleared.
+fn cleared_part(_tally: Tally) -> Tally {
+  mut tally := _tally
+  cleared(pair: mut tally.pair)
+  tally
+}
+
+/// `limit` when the held value is above it, else 0: a guard inside a match arm.
+fn capped_or_zero(given: Int?, limit: Int) -> Int {
+  match given {
+    Some(value) => if value > limit {
+      return limit
+    },
+    _ => (),
+  }
+  0
+}
+
+/// False: at the limit the guard does not return.
+law capped_or_zero_at_returns(limit: Int)
+  holds capped_or_zero(given: limit, limit) == limit
+  by simplify
+
+/// The held value when `wanted`, else 1: a match guard inside an `if` guard.
+fn held_when(given: Int?, wanted: Bool) -> Int {
+  if wanted {
+    match given {
+      Some(value) => return value,
+      None => (),
+    }
+  }
+  1
+}
+
+/// False: when not wanted the rest of the block gives 1.
+law held_when_unwanted(_a: Int)
+  holds held_when(given: 5, wanted: false) == 5
+  by compute
+
+/// A record with a count and a log of numbers.
+type Log = { open: Int, entries: []Int }
+
+/// Adds `change` to the log when it is open: a push in the function's last place.
+fn logged(mut log: Log, change: Int) {
+  if log.open > 0 {
+    mut log.entries.push(change)
+  }
+}
+
+/// The log opened, then given 4.
+fn opened_log(log: Log) -> Log {
+  mut changed := log
+  changed.open = 1
+  logged(log: mut changed, change: 4)
+  changed
+}
+
+/// Pushes 3 in the function's last place.
+fn pushed_last(mut items: []Int) {
+  mut items.push(3)
+}
+
+/// The count of `items` with one pushed.
+fn pushed_count(items: []Int) -> usize {
+  mut changed := items
+  pushed_last(items: mut changed)
+  changed.len()
+}
+
+/// False: a push in a function's last place changes the list.
+law pushed_last_keeps()
+  holds pushed_count(items: [1, 2]) == 2
+  by compute
+
+/// False: an open log is given the change.
+law opened_log_keeps()
+  holds opened_log(log: Log { open: 0, entries: [1] }).entries == [1]
+  by compute

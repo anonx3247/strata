@@ -281,7 +281,7 @@ pub type Translator = {
   named: Dict[String, Bool]?,
   /// How each function uses memory, by its key text: 0 not at all, 1 it reads it, 2 it writes it (`memory_use`).
   memory_uses: Dict[String, Int],
-  /// The functions known by their contract, by key text: a function with a loop whose `ensures` and termination the ladder proved. The kernel takes it as a function of which it knows only its `ensures`, on the word of the oracle `the ladder's proof of F's ensures`.
+  /// The functions known by their contract, by key text: a function with a loop or one that calls itself, whose `ensures` and termination the ladder proved. The kernel takes one with a loop as a function of which it knows only its `ensures`, and one that calls itself as its definition and its `ensures` (`ensures_known`), on the word of the oracle `the ladder's proof of F's ensures`.
   pub contracts_proven: Set[String],
 }
 
@@ -328,6 +328,8 @@ type Frame = {
   integer_again: (String, NamedTerm)?,
   /// In a function read with fuel: the name its calls of itself are read as, the value of one less round.
   fuel_again: String?,
+  /// In a function with `mut` parameters read with fuel: the name the values its `mut` arguments end with after a call of itself are read as, one less round.
+  fuel_after: String?,
   it_name:    String,
   self_name:  String,
   /// `Self` as a type applied to others, in a method of an impl for a collection held with no definition.
@@ -374,6 +376,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     subject: None,
     integer_again: None,
     fuel_again: None,
+    fuel_after: None,
     it_name: "it",
     self_name: "Self",
     self_applied: None,
@@ -1733,6 +1736,8 @@ fn string_model(name: String, count: usize) -> String {
     "String.join"
   } else if count == 2 && name == "core:text.contains" {
     "String.contains"
+  } else if count == 1 && name == "core:text.bytes" {
+    "String.bytes"
   } else if count == 2 && name == "core:text.byte_at" {
     "String.byte_at"
   } else if count == 3 && (name == "core:text.slice" || name == "core:text.part") {
@@ -1740,6 +1745,19 @@ fn string_model(name: String, count: usize) -> String {
   } else {
     ""
   }
+}
+
+/// The byte of `text` at `offset`, 0 past the end: the item of its bytes, as `text.bytes()[offset]` is read, so a law about either reads the other.
+fn byte_item_of(text, offset: NamedTerm) -> NamedTerm {
+  call(
+    function:  "List.at_or",
+    arguments: [
+      Name("Integer"),
+      call(function: "String.bytes", arguments: [text]),
+      offset,
+      Number(0),
+    ],
+  )
 }
 
 /// The definitions of `string_ready`, after `String.starts_with` (whose `List.prefix_integers` `String.find` reads).
@@ -2046,6 +2064,9 @@ fn string_rewrites() -> []NamedTerm {
     Name("String.append_empty_left"),
     Name("String.append_empty_right"),
     Name("String.contains_empty"),
+    Name("String.bytes_item_append_front"),
+    Name("List.slice_integers_meet"),
+    Name("List.slice_integers_one"),
   ]
 }
 
@@ -2184,6 +2205,392 @@ fn with_string_lemmas(library: Library) -> Library ! ProofError {
     steps:     [
       kernel_steps.Unfold { functions: ["String.length"] },
       kernel_steps.Decide(kernel_steps.Arithmetic),
+    ],
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.bytes_item_append_front",
+    statement: for_all(
+      binders: [
+        ("first", string),
+        ("second", string),
+        ("offset", integer),
+        ("low", call(function: "Integer.less_equal", arguments: [Number(0), Name("offset")])),
+        (
+          "high",
+          call(
+            function:  "Integer.less_equal",
+            arguments: [plus(left: Name("offset"), right: Number(1)), length(text: Name("first"))],
+          ),
+        ),
+      ],
+      body:    equals(
+        carrier: integer,
+        left:    call(
+          function:  "List.at_or",
+          arguments: [
+            integer,
+            call(
+              function:  "List.append",
+              arguments: [
+                integer,
+                call(function: "String.bytes", arguments: [Name("first")]),
+                call(function: "String.bytes", arguments: [Name("second")]),
+              ],
+            ),
+            Name("offset"),
+            Number(0),
+          ],
+        ),
+        right:   byte_item_of(text: Name("first"), offset: Name("offset")),
+      ),
+    ),
+    steps:     [
+      kernel_steps.Unfold { functions: ["String.length"] },
+      simplified(laws: [Name("List.at_or_append_keeps")]),
+    ],
+  )!.0
+  with_slice_lemmas(library: made)
+}
+
+/// The steps that split on `value <= 0` as a `Bool`: `below` with the hypothesis `name.low` (`value <= 0`), `above` with `name.high` (`1 <= value`).
+fn split_at_zero(value: NamedTerm, name: String, below, above: []Step) -> []Step {
+  [
+    Cases {
+      condition: at_most_value(left: value, right: Number(0)),
+      name,
+      holds_proof: [
+        kernel_steps.Fact {
+          name: f"{name}.low",
+          proof: call(
+            function:  "Integer.at_most_value_gives",
+            arguments: [value, Number(0), Name(name)],
+          ),
+        },
+      ]
+        + below,
+      fails_proof: [
+        kernel_steps.Fact {
+          name: f"{name}.high",
+          proof: call(
+            function:  "Integer.at_most_value_denies",
+            arguments: [value, Number(0), Name(name)],
+          ),
+        },
+      ]
+        + above,
+    },
+  ]
+}
+
+/// The proven laws of `List.slice_integers`: a slice ending at or below 0 is empty (`List.slice_integers_empty`); slices from any two places at or below 0 are the same (`List.slice_integers_from_below`); two adjacent slices appended are the slice over both (`List.slice_integers_meet`); and a slice one long is the item there (`List.slice_integers_one`).
+fn with_slice_lemmas(library: Library) -> Library ! ProofError {
+  integer := Name("Integer")
+  integers := call(function: "List", arguments: [integer])
+  nothing := call(function: "empty", arguments: [integer])
+  sliced := (list: NamedTerm, from: NamedTerm, to: NamedTerm) -> call(
+    function:  "List.slice_integers",
+    arguments: [list, from, to],
+  )
+  lower := (value: NamedTerm) -> plus(left: value, right: Number(-1))
+  simplified := (laws: []NamedTerm) -> kernel_steps.Simplify { laws, once_only: false }
+  contradiction := [kernel_steps.Decide(kernel_steps.Arithmetic)]
+  by_arithmetic := (name: String, statement: NamedTerm) -> kernel_steps.Lemma {
+    name,
+    statement,
+    proof: contradiction,
+  }
+  on_list := (prepended: []Step) -> [
+    kernel_steps.Match {
+      subject: "xs",
+      arms: [
+        ProofArm { names: [], proof: [simplified(laws: [])] },
+        ProofArm { names: ["head", "tail", "again"], proof: prepended },
+      ],
+    },
+  ]
+  mut made := proven(
+    library,
+    name:      "List.slice_integers_empty",
+    statement: for_all(
+      binders: [
+        ("xs", integers),
+        ("from", integer),
+        ("to", integer),
+        ("ends", at_most(left: Name("to"), right: Number(0))),
+      ],
+      body:    equals(
+        carrier: integers,
+        left:    sliced(list: Name("xs"), from: Name("from"), to: Name("to")),
+        right:   nothing,
+      ),
+    ),
+    steps:     on_list(
+      prepended: split_at_zero(
+        value: Name("to"),
+        name:  "ended",
+        below: [simplified(laws: [])],
+        above: contradiction,
+      ),
+    ),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "List.slice_integers_from_below",
+    statement: for_all(
+      binders: [
+        ("xs", integers),
+        ("first", integer),
+        ("second", integer),
+        ("to", integer),
+        ("first_low", at_most(left: Name("first"), right: Number(0))),
+        ("second_low", at_most(left: Name("second"), right: Number(0))),
+      ],
+      body:    equals(
+        carrier: integers,
+        left:    sliced(list: Name("xs"), from: Name("first"), to: Name("to")),
+        right:   sliced(list: Name("xs"), from: Name("second"), to: Name("to")),
+      ),
+    ),
+    steps:     on_list(
+      prepended: split_at_zero(
+        value: Name("to"),
+        name:  "ended",
+        below: [simplified(laws: [])],
+        above: split_at_zero(
+          value: Name("first"),
+          name:  "first_taken",
+          below: split_at_zero(
+            value: Name("second"),
+            name:  "second_taken",
+            below: [
+              by_arithmetic(
+                name:      "first_lower",
+                statement: at_most(left: lower(value: Name("first")), right: Number(0)),
+              ),
+              by_arithmetic(
+                name:      "second_lower",
+                statement: at_most(left: lower(value: Name("second")), right: Number(0)),
+              ),
+              kernel_steps.Fact {
+                name: "kept",
+                proof: call(
+                  function:  "again",
+                  arguments: [
+                    lower(value: Name("first")),
+                    lower(value: Name("second")),
+                    lower(value: Name("to")),
+                    Name("first_lower"),
+                    Name("second_lower"),
+                  ],
+                ),
+              },
+              simplified(laws: [Name("kept")]),
+            ],
+            above: contradiction,
+          ),
+          above: contradiction,
+        ),
+      ),
+    ),
+  )!.0
+  three: [](String, NamedTerm) = [("xs", integers), ("a", integer), ("b", integer), ("c", integer)]
+  made = proven(
+    library:   made,
+    name:      "List.slice_integers_meet",
+    statement: for_all(
+      binders: three
+        + [
+          ("ab", at_most(left: Name("a"), right: Name("b"))),
+          ("bc", at_most(left: Name("b"), right: Name("c"))),
+        ],
+      body:    equals(
+        carrier: integers,
+        left:    call(
+          function:  "List.append",
+          arguments: [
+            integer,
+            sliced(list: Name("xs"), from: Name("a"), to: Name("b")),
+            sliced(list: Name("xs"), from: Name("b"), to: Name("c")),
+          ],
+        ),
+        right:   sliced(list: Name("xs"), from: Name("a"), to: Name("c")),
+      ),
+    ),
+    steps:     on_list(
+      prepended: split_at_zero(
+        value: Name("b"),
+        name:  "b_ended",
+        below: split_at_zero(
+          value: Name("c"),
+          name:  "c_ended",
+          below: [simplified(laws: [])],
+          above: split_at_zero(
+            value: Name("a"),
+            name:  "a_taken",
+            below: [
+              by_arithmetic(
+                name:      "a_lower",
+                statement: at_most(left: lower(value: Name("a")), right: Number(0)),
+              ),
+              by_arithmetic(
+                name:      "b_lower",
+                statement: at_most(left: lower(value: Name("b")), right: Number(0)),
+              ),
+              kernel_steps.Fact {
+                name: "kept",
+                proof: call(
+                  function:  "List.slice_integers_from_below",
+                  arguments: [
+                    Name("tail"),
+                    lower(value: Name("a")),
+                    lower(value: Name("b")),
+                    lower(value: Name("c")),
+                    Name("a_lower"),
+                    Name("b_lower"),
+                  ],
+                ),
+              },
+              simplified(laws: [Name("kept")]),
+            ],
+            above: contradiction,
+          ),
+        ),
+        above: split_at_zero(
+          value: Name("c"),
+          name:  "c_ended",
+          below: contradiction,
+          above: [
+            by_arithmetic(
+              name:      "ab_lower",
+              statement: at_most(left: lower(value: Name("a")), right: lower(value: Name("b"))),
+            ),
+            by_arithmetic(
+              name:      "bc_lower",
+              statement: at_most(left: lower(value: Name("b")), right: lower(value: Name("c"))),
+            ),
+            kernel_steps.Fact {
+              name: "kept",
+              proof: call(
+                function:  "again",
+                arguments: [
+                  lower(value: Name("a")),
+                  lower(value: Name("b")),
+                  lower(value: Name("c")),
+                  Name("ab_lower"),
+                  Name("bc_lower"),
+                ],
+              ),
+            },
+          ]
+            + split_at_zero(
+              value: Name("a"),
+              name:  "a_taken",
+              below: [simplified(laws: [Name("kept")])],
+              above: [simplified(laws: [Name("kept")])],
+            ),
+        ),
+      ),
+    ),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "List.slice_integers_one",
+    statement: for_all(
+      binders: [
+        ("xs", integers),
+        ("place", integer),
+        ("low", at_most(left: Number(0), right: Name("place"))),
+        (
+          "high",
+          at_most(
+            left:  plus(left: Name("place"), right: Number(1)),
+            right: call(function: "List.count", arguments: [integer, Name("xs")]),
+          ),
+        ),
+      ],
+      body:    equals(
+        carrier: integers,
+        left:    sliced(
+          list: Name("xs"),
+          from: Name("place"),
+          to:   plus(left: Name("place"), right: Number(1)),
+        ),
+        right:   call(
+          function:  "prepend",
+          arguments: [
+            integer,
+            call(
+              function:  "List.at_or",
+              arguments: [integer, Name("xs"), Name("place"), Number(0)],
+            ),
+            nothing,
+          ],
+        ),
+      ),
+    ),
+    steps:     [
+      kernel_steps.Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: contradiction },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: split_at_zero(
+              value: Name("place"),
+              name:  "first",
+              below: [
+                by_arithmetic(
+                  name:      "zero",
+                  statement: equals(carrier: integer, left: Name("place"), right: Number(0)),
+                ),
+                kernel_steps.Fact {
+                  name: "rest",
+                  proof: call(
+                    function:  "List.slice_integers_empty",
+                    arguments: [
+                      Name("tail"),
+                      Number(-1),
+                      Number(0),
+                      call(function: "Integer.less_equal_reflexive", arguments: [Number(0)]),
+                    ],
+                  ),
+                },
+                simplified(laws: [Name("rest")]),
+              ],
+              above: [
+                by_arithmetic(
+                  name:      "lower_low",
+                  statement: at_most(left: Number(0), right: lower(value: Name("place"))),
+                ),
+                by_arithmetic(
+                  name:      "lower_high",
+                  statement: at_most(
+                    left:  plus(left: lower(value: Name("place")), right: Number(1)),
+                    right: call(function: "List.count", arguments: [integer, Name("tail")]),
+                  ),
+                ),
+                by_arithmetic(
+                  name:      "shifted",
+                  statement: equals(
+                    carrier: integer,
+                    left:    lower(value: plus(left: Name("place"), right: Number(1))),
+                    right:   plus(left: lower(value: Name("place")), right: Number(1)),
+                  ),
+                ),
+                kernel_steps.Fact {
+                  name: "kept",
+                  proof: call(
+                    function:  "again",
+                    arguments: [lower(value: Name("place")), Name("lower_low"), Name("lower_high")],
+                  ),
+                },
+                simplified(laws: [Name("shifted"), Name("kept")]),
+              ],
+            ),
+          },
+        ],
+      },
     ],
   )!.0
   made
@@ -3096,6 +3503,10 @@ fn calls(node: Node, key: String, table: Modules) -> Bool {
 fn value(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofError {
   end := f.next + size(ExpressionNode(e)).to_int()
   was := f.may_return
+  if was && is_push_call(t, e) {
+    f.next = end
+    return Name("trivial")
+  }
   f.may_return = was && is_tail_form(e)
   was_ahead := f.may_go_ahead
   f.may_go_ahead = was_ahead && runs_parts_once(e)
@@ -3244,8 +3655,16 @@ fn changing_call(
     && arguments.len() == 1 {
     return list_pop(mut t, mut f, given: arguments[0].value, type_)
   }
-  name := function_added(mut t, key: definition)!
+  fuel_member := f.fuel_after is Some(_)
+    && (key_text(definition, table: t.index.table) == f.own
+      || reaches_function(t, key: definition, target: f.own))
+  name := if fuel_member {
+    ""
+  } else {
+    function_added(mut t, key: definition)!
+  }
   mut changed: []Changed = []
+  mut places: []Expression = []
   if use_ == 2 {
     mut changed.push(memory_changed())
   }
@@ -3253,31 +3672,38 @@ fn changing_call(
     if position >= arguments.len() {
       return unsupported("a call that leaves out a `mut` argument")
     }
-    given := unmoved(arguments[position].value)
-    match given.form {
-      Local { binder } => {
-        domain := type_term(mut t, frame: f, type_: given.type_ or given)!
-        mut changed.push(
-          Changed {
-            binder: binder.to_int(),
-            name: bound_name(frame: f, binder: binder.to_int()),
-            domain,
-          },
-        )
-      },
-      _ => {
-        return unsupported("a `mut` argument that is no variable")
-      },
+    one := rooted_change(mut t, f, place: arguments[position].value)!
+    if changed.any(known -> known.binder == one.binder) {
+      return unsupported("two `mut` arguments in one variable")
     }
+    mut changed.push(one)
+    mut places.push(arguments[position].value)
+  }
+  if fuel_member {
+    if key_text(definition, table: t.index.table) == f.own {
+      operands := values(mut t, mut f, arguments)!
+      again_after := Applied { function: Name(f.fuel_after or ""), arguments: operands }
+      after := rooted_after(mut t, mut f, places, changed, after: again_after)!
+      return Ok((
+        Applied { function: Name(f.fuel_again or ""), arguments: operands },
+        after,
+        changed,
+      ))
+    }
+    (made, after) := member_read(mut t, mut f, key: definition, arguments, changing: true)!
+    return (made, rooted_after(mut t, mut f, places, changed, after)!, changed)
   }
   items := call_items(mut t, f, definition, arguments, type_)!
   operands := values(mut t, mut f, arguments)!
   memory := memory_operands(use_)
-  (
-    Applied { function: Name(name), arguments: items + memory + operands },
-    Applied { function: Name(after_name(name)), arguments: items + memory + operands },
+  after := rooted_after(
+    mut t,
+    mut f,
+    places,
     changed,
-  )
+    after: Applied { function: Name(after_name(name)), arguments: items + memory + operands },
+  )!
+  (Applied { function: Name(name), arguments: items + memory + operands }, after, changed)
 }
 
 /// Core's `pop` of a list variable, `given`, as its model: on the list reversed, `None` and the list itself when it is empty, else `Some` of its first item and the rest reversed back.
@@ -3288,12 +3714,7 @@ fn list_pop(
   type_: Expression?,
 ) -> (NamedTerm, NamedTerm, []Changed) ! ProofError {
   place := unmoved(given)
-  binder := match place.form {
-    Local { binder } => binder.to_int(),
-    _ => {
-      return unsupported("a `pop` of a list that is no variable")
-    },
-  }
+  root := rooted_change(mut t, f, place)!
   listed := place.type_
   items := type_arguments(mut t, frame: f, type_: listed)!
   domain := type_term(mut t, frame: f, type_: listed or place)!
@@ -3349,7 +3770,7 @@ fn list_pop(
       },
     ],
   }
-  (made, after, [Changed { binder, name: bound_name(frame: f, binder), domain }])
+  (made, updated_root(mut t, mut f, place, new: after)!, [root])
 }
 
 /// A value as the word that holds it, or a word as the value it holds: the integer itself for an integer type. Another value's word is `Runtime.word_of`, declared, of which nothing is known (a function into the integers, so declaring it proves nothing false); a word as a value of another type is refused, as such a function could make a value of an empty type.
@@ -3609,6 +4030,27 @@ fn after_name(name: String) -> String {
   name + ".after"
 }
 
+/// Whether `operation` reads an operator on these arguments itself: integer arithmetic and order, `<`, `>` and `==` on any type, `+` on strings and lists. Any other operator is a call of its impl.
+fn is_built_in_operation(
+  mut t: Translator,
+  frame: Frame,
+  operator: String,
+  arguments: []Argument,
+) -> Bool {
+  first := if arguments.len() > 0 {
+    arguments[0].value.type_
+  } else {
+    None
+  }
+  is_integer(mut t, frame, type_: first)
+    || operator == "lt"
+    || operator == "gt"
+    || operator == "eq"
+    || operator == "add"
+      && (is_named(t, type_: first, name: "core:text.String") || is_list(t, type_: first))
+}
+
+/// An operator's value: integer arithmetic and order as the kernel's, `<`, `>` and `==` by the type's order and equality, `+` on strings and lists as appending.
 fn operation(
   mut t: Translator,
   mut f: Frame,
@@ -3931,7 +4373,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           Some(written) => operator_of(t, key: written),
           None => "",
         }
-        if operator != "" {
+        if operator != "" && is_built_in_operation(mut t, frame: f, operator, arguments) {
           return operation(mut t, mut f, operator, arguments, type_: e.type_)
         }
         if qualified(t, key: definition) == "core:collections.len"
@@ -3963,6 +4405,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         if modelled != "" {
           _ := string_ready(mut t)!
           operands := values(mut t, mut f, arguments)!
+          if modelled == "String.byte_at" {
+            return byte_item_of(text: operands[0], offset: operands[1])
+          }
           return call(function: modelled, arguments: operands)
         }
         if qualified(t, key: definition) == "core:collections.set" && arguments.len() == 1 {
@@ -3981,7 +4426,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           return dict_call(mut t, mut f, method: dict, arguments)
         }
         if arguments.len() == 2
-          && is_list_index(mut t, f, key: definition, arguments, method: "at") {
+          && (is_list_index(mut t, f, key: definition, arguments, method: "at")
+            || is_list_index(mut t, f, key: definition, arguments, method: "item")) {
           items := type_arguments(mut t, frame: f, type_: arguments[0].value.type_)!
           operands := values(mut t, mut f, arguments)!
           fallback := inhabitant(t, type_: items[0]) except error {
@@ -3994,7 +4440,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           return list_call(mut t, mut f, method, arguments, type_: e.type_)
         }
         subject := f.subject or arguments.len()
-        if key_text(definition, table: t.index.table) == f.own && f.subject is Some {
+        if key_text(definition, table: t.index.table) == f.own
+          && f.subject is Some
+          && f.fuel_after is None {
           operands := values(mut t, mut f, arguments)!
           match f.fuel_again {
             Some(again) => return Applied { function: Name(again), arguments: operands },
@@ -4655,6 +5103,9 @@ fn block_value(
           return unsupported("a guard that is no `if`")
         },
       }
+      if !is_plain_guard(guarded) {
+        return guard_block_value(mut t, mut f, statements, place, entries, guarded, result, type_)
+      }
       was := f.may_return
       f.may_return = true
       attempt := value(mut t, mut f, e: guarded)
@@ -4845,13 +5296,120 @@ fn returning_bind_value(
   wrapped(entries, inner, whole)
 }
 
-/// Whether a statement is a guard: `if c { …; return x }` with no `else`.
+/// A block whose statement `place` is a guard other than a plain `if`: each place where the guard ends in a `return` gives its value, each empty place gives the rest of the block.
+fn guard_block_value(
+  mut t: Translator,
+  mut f: Frame,
+  statements: []Statement,
+  place: usize,
+  entries: []Entry,
+  guarded, result, type_: Expression,
+) -> NamedTerm ! ProofError {
+  start := f.next
+  returned := type_term(mut t, frame: f, type_)!
+  f.next = start + size(StatementNode(statements[place])).to_int()
+  rest := block_value(
+    mut t,
+    mut f,
+    statements: statements.slice(from: place + 1, to: statements.len()),
+    result,
+    type_,
+  )!
+  after := f.next
+  f.next = start
+  inner := guard_value(mut t, mut f, e: guarded, rest, returned)!
+  f.next = after
+  whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+    returned
+  } else {
+    Name("True")
+  }
+  wrapped(entries, inner, whole)
+}
+
+/// A guard form as a value of the function's result type `returned`: a `return` gives its value, an empty place gives `rest`, an `if` or `match` chooses between its branches read the same way. The frame moves past the expression's nodes.
+fn guard_value(
+  mut t: Translator,
+  mut f: Frame,
+  e: Expression,
+  rest, returned: NamedTerm,
+) -> NamedTerm ! ProofError {
+  end := f.next + size(ExpressionNode(e)).to_int()
+  read: NamedTerm = if ends_in_return(e) {
+    outer := f.may_return
+    f.may_return = true
+    attempt := value(mut t, mut f, e)
+    f.may_return = outer
+    attempt!
+  } else if is_nothing(e) {
+    rest
+  } else {
+    match e.form {
+      Block { result: last, .. } => guard_value(mut t, mut f, e: last, rest, returned)!,
+      If { condition, then, otherwise } => {
+        tested := value(mut t, mut f, e: condition)!
+        yes := guard_value(mut t, mut f, e: then, rest, returned)!
+        no := guard_value(mut t, mut f, e: otherwise, rest, returned)!
+        bool_choice(subject: tested, result: returned, yes, no)
+      },
+      Match { subject, arms, .. } => {
+        matched := value(mut t, mut f, e: subject)!
+        matched_type := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+        info := type_info(mut t, frame: f, type_: subject.type_)!
+        items := type_arguments(mut t, frame: f, type_: subject.type_)!
+        read_arms := arms_of(
+          mut t,
+          mut f,
+          info,
+          arms,
+          others: [],
+          mode:   ArmGuard { rest, returned },
+        )!
+        MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: items,
+          motive: function_of(binders: [("_", matched_type)], body: returned),
+          subject: matched,
+          arms: read_arms,
+        }
+      },
+      _ => {
+        return unsupported("a guard of another form")
+      },
+    }
+  }
+  f.next = end
+  read
+}
+
+/// Whether a statement is a guard: an expression that holds a `return` and is a guard form.
 fn is_guard(_statement: Statement) -> Bool {
   match _statement {
-    Evaluate { value: tested } => match tested.form {
-      If { then, otherwise, .. } => ends_in_return(then) && is_nothing(otherwise),
-      _ => false,
-    },
+    Evaluate { value: tested } => is_guard_form(tested)
+      && holds_return(node: ExpressionNode(tested)),
+    _ => false,
+  }
+}
+
+/// Whether an expression is a guard form: empty, ending in a `return`, or an `if` or unnamed `match` (no arm conditions) whose branches are guard forms.
+fn is_guard_form(_expression: Expression) -> Bool {
+  if ends_in_return(_expression) || is_nothing(_expression) {
+    return true
+  }
+  match _expression.form {
+    If { then, otherwise, .. } => is_guard_form(then) && is_guard_form(otherwise),
+    Match { arms, name, .. } => name is None
+      && arms.all(arm -> arm.condition is None && is_guard_form(arm.body)),
+    Block { statements, result } => statements.len() == 0 && is_guard_form(result),
+    _ => false,
+  }
+}
+
+/// Whether a guard is `if c { …; return x }` with no `else`.
+fn is_plain_guard(_expression: Expression) -> Bool {
+  match _expression.form {
+    If { then, otherwise, .. } => ends_in_return(then) && is_nothing(otherwise),
     _ => false,
   }
 }
@@ -4861,6 +5419,31 @@ fn ends_in_return(_expression: Expression) -> Bool {
   match _expression.form {
     Return { .. } => true,
     Block { result, .. } => ends_in_return(result),
+    _ => false,
+  }
+}
+
+/// Whether an expression ends in a `break`, `continue` or `return`, alone or as a block's result.
+fn ends_in_escape(_expression: Expression) -> Bool {
+  match _expression.form {
+    Break { .. } | Continue | Return { .. } => true,
+    Block { result, .. } => ends_in_escape(result),
+    _ => false,
+  }
+}
+
+/// Whether a statement binds a name to a `match` whose arms each leave the loop's step or hold no escape.
+fn is_leaving_bind(_statement: Statement, f: Frame) -> Bool {
+  match _statement {
+    Bind { pattern, value: given } => pattern.form is Binding { .. }
+      && match given.form {
+        Match { arms, name, .. } => name is None
+          && arms.all(
+            arm -> arm.condition is None
+              && (ends_in_escape(arm.body) || !escapes(f, statement: Evaluate { value: arm.body })),
+          ),
+        _ => false,
+      },
     _ => false,
   }
 }
@@ -4876,6 +5459,15 @@ fn is_nothing(_expression: Expression) -> Bool {
 
 /// A variable a statement changes: its binder's node, its name and its type.
 type Changed = { binder: Int, name: String, domain: NamedTerm }
+
+/// Whether `e` calls core's `push` on a list.
+fn is_push_call(t: Translator, e: Expression) -> Bool {
+  match e.form {
+    Call { target: Static { definition, .. }, arguments } => is_push(t, key: definition)
+      && arguments.len() == 2,
+    _ => false,
+  }
+}
 
 /// Whether a key is core's `push` on a list.
 fn is_push(t: Translator, key: Id) -> Bool {
@@ -5008,6 +5600,120 @@ fn constructed(environment: Environment, start: Term, fields: usize, depth: Int)
   built
 }
 
+/// The variable a place is part of: the place itself, or the variable under its fields.
+fn place_root(place: Expression) -> Expression? {
+  match unmoved(place).form {
+    Local { .. } => unmoved(place),
+    FieldAccess { record, .. } => place_root(place: record),
+    _ => None,
+  }
+}
+
+/// The variable a changed place is part of, as a changed variable.
+fn rooted_change(mut t: Translator, f: Frame, place: Expression) -> Changed ! ProofError {
+  root := place_root(place) or {
+    return unsupported("a change to a place that is no variable or field of one")
+  }
+  binder := match root.form {
+    Local { binder } => binder.to_int(),
+    _ => {
+      return unsupported("a change to a place that is no variable or field of one")
+    },
+  }
+  domain := type_term(mut t, frame: f, type_: root.type_ or root)!
+  Changed { binder, name: bound_name(frame: f, binder), domain }
+}
+
+/// The variable under `place` after `place` takes the value `new`: each field on the way rebuilt as a record update.
+fn updated_root(
+  mut t: Translator,
+  mut f: Frame,
+  place: Expression,
+  new: NamedTerm,
+) -> NamedTerm ! ProofError {
+  match unmoved(place).form {
+    Local { .. } => new,
+    FieldAccess { record, field } => {
+      kept := f.next
+      attempt := value(mut t, mut f, e: record)
+      f.next = kept
+      previous := attempt!
+      info := type_info(mut t, frame: f, type_: record.type_)!
+      if info.constructors.len() != 1 {
+        return unsupported("an assignment to a field of a sum")
+      }
+      constructor := info.constructors[0]
+      items := type_arguments(mut t, frame: f, type_: record.type_)!
+      domain := type_term(mut t, frame: f, type_: record.type_ or record)!
+      wanted := field_name(t, field)
+      conversions_ready(mut t, constructor, read: true)!
+      conversions_ready(mut t, constructor, read: false)!
+      mut names: []String = []
+      mut parts: []NamedTerm = []
+      for position in 0..constructor.fields.len() {
+        mut names.push(f"field{position}")
+        mut parts.push(if constructor.fields[position] == wanted {
+          inward(constructor, position: position.to_int(), term: new)
+        } else {
+          Name(f"field{position}")
+        })
+      }
+      rebuilt := MatchOn {
+        others: [],
+        inductive: info.name,
+        parameters: items,
+        motive: function_of(binders: [("_", domain)], body: domain),
+        subject: previous,
+        arms: [NamedArm { names, body: call(function: constructor.name, arguments: items + parts) }],
+      }
+      updated_root(mut t, mut f, place: record, new: rebuilt)
+    },
+    _ => unsupported("a change to a place that is no variable or field of one"),
+  }
+}
+
+/// A changing call's after value with each changed place that is a field put back into its variable: `places` are the call's changed places, in the order of `after`'s parts.
+fn rooted_after(
+  mut t: Translator,
+  mut f: Frame,
+  places: []Expression,
+  changed: []Changed,
+  after: NamedTerm,
+) -> NamedTerm ! ProofError {
+  if places.all(place -> unmoved(place).form is Local { .. }) {
+    return after
+  }
+  if places.len() != changed.len() {
+    return unsupported("a call that changes memory and a field")
+  }
+  if places.len() == 1 {
+    return updated_root(mut t, mut f, place: places[0], new: after)
+  }
+  info := tuple_info(mut t, count: changed.len().to_int())!
+  state := together(mut t, changed)!
+  names: []String = [f"changed.{position}" for position in 0..changed.len()]
+  mut parts: []NamedTerm = []
+  for position in 0..places.len() {
+    mut parts.push(updated_root(mut t, mut f, place: places[position], new: Name(names[position]))!)
+  }
+  MatchOn {
+    others: [],
+    inductive: info.name,
+    parameters: [one.domain for one in changed],
+    motive: function_of(binders: [("_", state.1)], body: state.1),
+    subject: after,
+    arms: [
+      NamedArm {
+        names,
+        body: call(
+          function:  info.constructors[0].name,
+          arguments: [one.domain for one in changed] + parts,
+        ),
+      },
+    ],
+  }
+}
+
 fn note_changed(
   mut t: Translator,
   f: Frame,
@@ -5015,22 +5721,11 @@ fn note_changed(
   before: Int,
   mut found: []Changed,
 ) -> () ! ProofError {
-  match place.form {
-    Local { binder } => {
-      if binder.to_int() < before && !found.any(known -> known.binder == binder.to_int()) {
-        domain := type_term(mut t, frame: f, type_: place.type_ or place)!
-        mut found.push(
-          Changed {
-            binder: binder.to_int(),
-            name: bound_name(frame: f, binder: binder.to_int()),
-            domain,
-          },
-        )
-      }
-      ()
-    },
-    _ => unsupported("an assignment to part of a value"),
+  one := rooted_change(mut t, f, place)!
+  if one.binder < before && !found.any(known -> known.binder == one.binder) {
+    mut found.push(one)
   }
+  ()
 }
 
 /// The variables declared before the node `before` that an expression in a statement's place changes: those it assigns, and the lists it pushes onto.
@@ -5067,7 +5762,8 @@ fn changed_by(
       changed_by(mut t, f, e: then, before, mut found)!
       changed_by(mut t, f, e: otherwise, before, mut found)
     },
-    Match { arms, .. } => {
+    Match { subject, arms, .. } => {
+      changed_by(mut t, f, e: subject, before, mut found)!
       for arm in arms {
         changed_by(mut t, f, e: arm.body, before, mut found)!
       }
@@ -5211,6 +5907,74 @@ fn after_block(
           split = position
         }
       }
+      if split < statements.len() && is_leaving_bind(statements[split], f) {
+        entries := entries_of(mut t, mut f, statements: statements.take(split), result: last)!
+        (given, domain_type) := match statements[split] {
+          Bind { pattern, value: given } => (given, pattern.type_ or { given.type_ or given }),
+          _ => {
+            return unsupported("a binding that leaves a loop's step")
+          },
+        }
+        start := f.next
+        name := local_name(frame: f, index: start)
+        mut f.binders.insert(key: start, value: name)
+        domain := type_term(mut t, frame: f, type_: domain_type)!
+        f.next = start + size(StatementNode(statements[split])).to_int()
+        mut rest_entries := entries_of(
+          mut t,
+          mut f,
+          statements: statements.drop(split + 1),
+          result:     last,
+        )!
+        more := effect_of(mut t, mut f, e: last)!
+        rest_entries += more
+        rest := function_of(
+          binders: [(name, domain)],
+          body:    wrapped(entries: rest_entries, inner: state.0, whole: state.1),
+        )
+        f.next = start + 1
+        (subject, arms) := match given.form {
+          Match { subject, arms, .. } => (subject, arms),
+          _ => {
+            return unsupported("a binding that leaves a loop's step")
+          },
+        }
+        matched_type := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+        subject_end := f.next + size(ExpressionNode(subject)).to_int()
+        mut leading: []Entry = []
+        matched: NamedTerm = match changing_target(mut t, e: subject) {
+          Some((definition, arguments)) => {
+            (made, after_change, moved) := changing_call(
+              mut t,
+              mut f,
+              definition,
+              arguments,
+              type_: subject.type_,
+            )!
+            subject_name := f"{name}.subject"
+            mut leading.push(
+              Entry { name: subject_name, domain: matched_type, term: made, parts: None },
+            )
+            leading += rebound(mut t, changed: moved, term: after_change)!
+            Name(subject_name)
+          },
+          None => value(mut t, mut f, e: subject)!,
+        }
+        f.next = subject_end
+        info := type_info(mut t, frame: f, type_: subject.type_)!
+        items := type_arguments(mut t, frame: f, type_: subject.type_)!
+        read := arms_of(mut t, mut f, info, arms, others: [], mode: ArmLeave { rest, changed })!
+        inner := MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: items,
+          motive: function_of(binders: [("_", matched_type)], body: state.1),
+          subject: matched,
+          arms: read,
+        }
+        f.next = end
+        return wrapped(entries: entries + leading, inner, whole: state.1)
+      }
       if split + 1 < statements.len() || split < statements.len() && !is_nothing(last) {
         mut entries := entries_of(
           mut t,
@@ -5265,6 +6029,10 @@ fn effect_inside(
   start: Int,
 ) -> []Entry ! ProofError {
   match e.form {
+    Block { statements, result } => {
+      inner := entries_of(mut t, mut f, statements, result)!
+      inner + effect_of(mut t, mut f, e: result)!
+    },
     Tuple { elements } => if elements.len() == 0
       || f.discards_result && quiet(mut t, f, e, start)! {
       Ok([])
@@ -5273,6 +6041,9 @@ fn effect_inside(
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
+        if is_law(t, key: definition) {
+          return Ok([])
+        }
         if dict_method(mut t, f, key: definition, arguments) == "insert" {
           domain := Applied {
             function: Name("core:collections.Dict"),
@@ -5296,21 +6067,19 @@ fn effect_inside(
         if is_list_put(mut t, f, key: definition, arguments) {
           listed := arguments[0].value.type_
           items := type_arguments(mut t, frame: f, type_: listed)!
-          domain := type_term(mut t, frame: f, type_: listed or arguments[0].value)!
+          root := rooted_change(mut t, f, place: arguments[0].value)!
+          at := f.next
           operands := values(mut t, mut f, arguments)!
-          return match operands[0] {
-            Name(name) => Ok(
-              [
-                Entry {
-                  name,
-                  domain,
-                  term: call(function: "List.with_at", arguments: items + operands),
-                  parts: None,
-                },
-              ],
-            ),
-            _ => unsupported("an assignment to an item of a list that is no variable"),
-          }
+          after := f.next
+          f.next = at
+          term := updated_root(
+            mut t,
+            mut f,
+            place: arguments[0].value,
+            new:   call(function: "List.with_at", arguments: items + operands),
+          )!
+          f.next = after
+          return Ok([Entry { name: root.name, domain: root.domain, term, parts: None }])
         }
         if !is_push(t, key: definition)
           && (mutable_positions(t, key: definition).len() > 0
@@ -5326,31 +6095,25 @@ fn effect_inside(
         }
         listed := arguments[0].value.type_
         items := type_arguments(mut t, frame: f, type_: listed)!
-        domain := type_term(mut t, frame: f, type_: listed or arguments[0].value)!
+        root := rooted_change(mut t, f, place: arguments[0].value)!
+        at := f.next
         operands := values(mut t, mut f, arguments)!
-        match operands[0] {
-          Name(name) => Ok(
-            [
-              Entry {
-                name,
-                domain,
-                term: call(
-                  function:  "List.append",
-                  arguments: items
-                    + [
-                      operands[0],
-                      call(
-                        function:  "prepend",
-                        arguments: items + [operands[1], call(function: "empty", arguments: items)],
-                      ),
-                    ],
-                ),
-                parts: None,
-              },
+        after := f.next
+        f.next = at
+        appended := call(
+          function:  "List.append",
+          arguments: items
+            + [
+              operands[0],
+              call(
+                function:  "prepend",
+                arguments: items + [operands[1], call(function: "empty", arguments: items)],
+              ),
             ],
-          ),
-          _ => unsupported("a push onto a list that is no variable"),
-        }
+        )
+        term := updated_root(mut t, mut f, place: arguments[0].value, new: appended)!
+        f.next = after
+        Ok([Entry { name: root.name, domain: root.domain, term, parts: None }])
       },
       _ => if f.discards_result && quiet(mut t, f, e, start)! {
         Ok([])
@@ -5422,7 +6185,9 @@ fn effect_inside(
     },
     Return { value: given } => {
       returned := f.loop_returns or {
-        return unsupported("a `return` inside a loop out of a function's last place")
+        return unsupported(
+          "a `return` in a statement that is no guard (`if c { return x }`, or a `match` whose arms return or are empty) and no loop read with its returns",
+        )
       }
       option := option_parts(mut t)!
       term := value(mut t, mut f, e: given)!
@@ -6425,23 +7190,16 @@ fn entries_of(
             )
           },
         },
-        Assign { place, value: given } => match place.form {
-          Local { binder } => {
-            domain := type_term(mut t, frame: f, type_: place.type_ or place)!
-            f.next += 1
-            one := value_ahead(mut t, mut f, e: given, mut entries)!
-            mut entries.push(
-              Entry {
-                name: bound_name(frame: f, binder: binder.to_int()),
-                domain,
-                term: one,
-                parts: None,
-              },
-            )
-          },
-          _ => {
-            return unsupported("an assignment to part of a value")
-          },
+        Assign { place, value: given } => {
+          root := rooted_change(mut t, f, place)!
+          at := f.next
+          f.next += size(ExpressionNode(place)).to_int()
+          one := value_ahead(mut t, mut f, e: given, mut entries)!
+          after := f.next
+          f.next = at
+          term := updated_root(mut t, mut f, place, new: one)!
+          f.next = after
+          mut entries.push(Entry { name: root.name, domain: root.domain, term, parts: None })
         },
         Evaluate { value: inner } => {
           more := effect_of(mut t, mut f, e: inner)!
@@ -6458,6 +7216,7 @@ fn entries_of(
           more := repeat_of(mut t, mut f, condition, invariants, measures, body, start)!
           entries += more
         },
+        Assert { .. } | Fact { .. } | Lemma { .. } | Simplify { .. } | Unfold { .. } | Calc { .. } | Decide { .. } => (),
         _ => {
           return unsupported(
             "a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,",
@@ -7225,12 +7984,14 @@ fn arm_names(mut f: Frame, constructor: ConstructorInfo, shape: Shape) -> []Stri
   names
 }
 
-/// What a match's arms are read as: values, the variables they change, each value paired with the variables it changes (`branch_ahead`), or values the rest of a block takes (an arm that ends in a `return` gives the returned value).
+/// What a match's arms are read as: values, the variables they change, each value paired with the variables it changes (`branch_ahead`), values the rest of a block takes (an arm that ends in a `return` gives the returned value), or values the rest of a loop's step takes (an arm that leaves the step gives the variables `changed` as it leaves them).
 type ArmMode =
   | ArmValue
   | ArmEffect { changed: []Changed }
   | ArmAhead { changed: []Changed, result: NamedTerm }
   | ArmContinue { rest: NamedTerm }
+  | ArmLeave { rest: NamedTerm, changed: []Changed }
+  | ArmGuard { rest: NamedTerm, returned: NamedTerm }
 
 /// A match's arms as values, one per constructor in the type's order; an arm for every value fills the constructors left. `others` are rebound around each arm's value (a recursive function's other parameters).
 fn arms_of(
@@ -7274,6 +8035,12 @@ fn arms_of(
         changed,
         result,
       )!,
+      ArmGuard { rest, returned } => guard_value(mut t, mut f, e: arm.body, rest, returned)!,
+      ArmLeave { rest, changed } => if ends_in_escape(arm.body) {
+        after_block(mut t, mut f, body: arm.body, changed)!
+      } else {
+        Applied { function: rest, arguments: [value(mut t, mut f, e: arm.body)!] }
+      },
       ArmContinue { rest } => if ends_in_return(arm.body) {
         outer := f.may_return
         f.may_return = true
@@ -7572,6 +8339,140 @@ fn fuel_recursive_value(
   }
 }
 
+/// The value of a function with `mut` parameters (`changes`) that calls itself, read with fuel, and the values those parameters end with: the recursor of the natural number `rounds` over pairs of two functions, the value and the after values, where each round reads the body with its calls of itself as the previous round's pair. Past the rounds both are admitted constants with no value, `NAME.past_fuel` and `NAME.past_fuel_after`, which `compute` does not open.
+fn fuel_changing_value(
+  mut t: Translator,
+  mut f: Frame,
+  own, name: String,
+  rounds: NamedTerm,
+  binders, parameters: [](String, NamedTerm),
+  result: NamedTerm,
+  body: Expression,
+  changes: []Changed,
+) -> (NamedTerm, NamedTerm) ! ProofError {
+  start := f
+  state := together(mut t, changed: changes)!
+  past := f"{name}.past_fuel"
+  past_after := f"{name}.past_fuel_after"
+  _ := inhabitant(t, type_: result)!
+  _ := inhabitant(t, type_: state.1)!
+  t.library = with_admitted(
+    library:   t.library,
+    oracle:    f"a value of {name} past the kernel's rounds",
+    name:      past,
+    statement: for_all(binders: binders + parameters, body: result),
+  )!
+  t.library = with_admitted(
+    library:   t.library,
+    oracle:    f"the values {name} leaves its `mut` arguments past the kernel's rounds",
+    name:      past_after,
+    statement: for_all(binders: binders + parameters, body: state.1),
+  )!
+  past_arguments := [Name(binder.0) for binder in binders + parameters]
+  again := "recursion.again"
+  again_after := "recursion.again_after"
+  f.own = own
+  f.subject = Some(0)
+  f.fuel_again = Some(again)
+  f.fuel_after = Some(again_after)
+  read := value(mut t, mut f, e: body)
+  mut after_frame := start
+  after_frame.own = own
+  after_frame.subject = Some(0)
+  after_frame.fuel_again = Some(again)
+  after_frame.fuel_after = Some(again_after)
+  after_read: NamedTerm ! ProofError = if read is Ok(_) {
+    after_value(mut t, f: after_frame, body, changed: changes, result)
+  } else {
+    Name("trivial")
+  }
+  f.fuel_again = None
+  f.fuel_after = None
+  step := read!
+  step_after := after_read!
+  every := for_all(binders: parameters, body: result)
+  every_after := for_all(binders: parameters, body: state.1)
+  pair := tuple_info(mut t, count: 2)!
+  both := Applied { function: Name(pair.name), arguments: [every, every_after] }
+  made := pair.constructors[0].name
+  recursed := call(
+    function:  "Natural.recursor",
+    arguments: [
+      function_of(binders: [("_", Name("Natural"))], body: both),
+      call(
+        function:  made,
+        arguments: [
+          every,
+          every_after,
+          function_of(
+            binders: parameters,
+            body:    Applied { function: Name(past), arguments: past_arguments },
+          ),
+          function_of(
+            binders: parameters,
+            body:    Applied { function: Name(past_after), arguments: past_arguments },
+          ),
+        ],
+      ),
+      function_of(
+        binders: [("recursion.count", Name("Natural")), ("recursion.pair", both)],
+        body:    wrapped(
+          entries: [
+            Entry {
+              name: "_",
+              domain: both,
+              term: Name("recursion.pair"),
+              parts: (pair, [every, every_after], [again, again_after]),
+            },
+          ],
+          inner:   call(
+            function:  made,
+            arguments: [
+              every,
+              every_after,
+              function_of(binders: parameters, body: step),
+              function_of(binders: parameters, body: step_after),
+            ],
+          ),
+          whole:   both,
+        ),
+      ),
+      call(function: "Integer.to_natural", arguments: [rounds]),
+    ],
+  )
+  arguments := [Name(parameter.0) for parameter in parameters]
+  (
+    pair_part(pair, both, whole: recursed, picked: "recursion.value", arguments, domain: result),
+    pair_part(pair, both, whole: recursed, picked: "recursion.after", arguments, domain: state.1),
+  )
+}
+
+/// `picked`, one of the two functions of the pair `whole` (of type `both`), applied to `arguments`.
+fn pair_part(
+  pair: TypeInfo,
+  both, whole: NamedTerm,
+  picked: String,
+  arguments: []NamedTerm,
+  domain: NamedTerm,
+) -> NamedTerm {
+  parts := match both {
+    Applied { arguments: types, .. } => types,
+    _ => [],
+  }
+  wrapped(
+    entries: [
+      Entry {
+        name: "_",
+        domain: both,
+        term: whole,
+        parts: (pair, parts, ["recursion.value", "recursion.after"]),
+      },
+    ],
+    inner:   Applied { function: Name(picked), arguments },
+    whole:   domain,
+  )
+}
+
 /// Whether the function `key` calls the function with the key text `target`, at once or through other functions.
 fn reaches_function(t: Translator, key: Id, target: String) -> Bool {
   mut seen := [key_text(key, table: t.index.table)]
@@ -7592,13 +8493,24 @@ fn reaches_function(t: Translator, key: Id, target: String) -> Bool {
   false
 }
 
-/// The call of a function `key` that calls back the function `f.own` read with fuel, in a round of it: the callee's body, read in place with its calls of `f.own` as the round's next one. Only a function with no type parameters, no parameter it changes and no memory; one already being read in place is refused, so each cycle of calls passes through `f.own`.
+/// The call of a function `key` that calls back the function `f.own` read with fuel, in a round of it: the callee's body, read in place with its calls of `f.own` as the round's next one.
 fn member_inlined(
   mut t: Translator,
   mut f: Frame,
   key: Id,
   arguments: []Argument,
 ) -> NamedTerm ! ProofError {
+  member_read(mut t, mut f, key, arguments, changing: false)!.0
+}
+
+/// A call of a function `key` that calls back the function `f.own` read with fuel, in a round of it: the callee's body read in place, its value and, when `changing`, the values its `mut` arguments end with. Only a function with no type parameters and no memory, whose `mut` parameters are read only when `changing`; one already being read in place is refused, so each cycle of calls passes through `f.own`.
+fn member_read(
+  mut t: Translator,
+  mut f: Frame,
+  key: Id,
+  arguments: []Argument,
+  changing: Bool,
+) -> (NamedTerm, NamedTerm) ! ProofError {
   text := key_text(key, table: t.index.table)
   name := qualified(t, key)
   if t.busy.contains(text) {
@@ -7629,7 +8541,8 @@ fn member_inlined(
       f"`{name}`, which has type parameters and calls back a function read with fuel,",
     )
   }
-  if mutable_places(parameters: shape.parameters).len() > 0 || memory_use(mut t, key) > 0 {
+  mutable := mutable_places(parameters: shape.parameters)
+  if mutable.len() > 0 && !changing || memory_use(mut t, key) > 0 {
     return unsupported(
       f"`{name}`, which changes a parameter or memory and calls back a function read with fuel,",
     )
@@ -7652,13 +8565,37 @@ fn member_inlined(
   frame.own = f.own
   frame.subject = f.subject
   frame.fuel_again = f.fuel_again
+  frame.fuel_after = f.fuel_after
+  start_frame := frame
   mut t.busy.push(text)
   read := value(mut t, f: mut frame, e: given)
+  after_read: NamedTerm ! ProofError = if changing && read is Ok(_) {
+    result := type_term(mut t, frame: start_frame, type_: shape.result)
+    match result {
+      Ok(result_type) => after_value(
+        mut t,
+        f:       start_frame,
+        body:    given,
+        changed: [Changed {
+          binder: layout.parameters[position].to_int(),
+          name: plain[position].0,
+          domain: plain[position].1,
+        } for position in mutable],
+        result:  result_type,
+      ),
+      Err(error) => error,
+    }
+  } else {
+    Name("trivial")
+  }
   _ := mut t.busy.pop()
-  Applied { function: function_of(binders: plain, body: read!), arguments: operands }
+  (
+    Applied { function: function_of(binders: plain, body: read!), arguments: operands },
+    Applied { function: function_of(binders: plain, body: after_read!), arguments: operands },
+  )
 }
 
-/// The rounds of a function read with fuel: its single `decreases` measure plus one, else `FUEL_ROUNDS`.
+/// The rounds of a function read with fuel: its single `decreases` measure plus one when that is an integer, else `FUEL_ROUNDS`.
 fn measured_rounds(
   mut t: Translator,
   frame: Frame,
@@ -7672,7 +8609,10 @@ fn measured_rounds(
         scratch.next = contract_nodes[position]
         match value(mut t, f: mut scratch, e: measures[0]) {
           Ok(measure) => {
-            return plus(left: measure, right: Number(1))
+            counted := type_term(mut t, frame: scratch, type_: measures[0].type_ or measures[0])
+            if counted is Ok(Name("Integer")) {
+              return plus(left: measure, right: Number(1))
+            }
           },
           Err(_) => {},
         }
@@ -9963,13 +10903,40 @@ fn contract_known(
   contract_nodes: []Int,
   result_written: Expression,
 ) -> String ! ProofError {
-  oracle := f"the ladder's proof of {name}'s ensures"
   t.library = with_admitted(
     library: t.library,
-    oracle,
+    oracle:  f"the ladder's proof of {name}'s ensures",
     name,
     statement: for_all(binders: plain, body: result),
   )!
+  ensures_known(
+    mut t,
+    mut f,
+    name,
+    parameters,
+    plain,
+    result,
+    contracts,
+    contract_nodes,
+    result_written,
+  )!
+  mut t.functions.insert(key: text, value: name)
+  name
+}
+
+/// The lemma `name.ensures` of the function `name`, whose contract the ladder proved: for parameters meeting their refinements and the `requires`, the result meets its type's refinements and each `ensures`, on the word of the oracle `the ladder's proof of NAME's ensures`. It joins `name`'s facts in `Library.loop_lemmas`.
+fn ensures_known(
+  mut t: Translator,
+  mut f: Frame,
+  name: String,
+  parameters: []Parameter,
+  plain: [](String, NamedTerm),
+  result: NamedTerm,
+  contracts: []Clause,
+  contract_nodes: []Int,
+  result_written: Expression,
+) -> () ! ProofError {
+  oracle := f"the ladder's proof of {name}'s ensures"
   mut binders := plain
   for position in 0..parameters.len() {
     refined := conjuncts_of(
@@ -10019,9 +10986,9 @@ fn contract_known(
     name:      ensures_name,
     statement: for_all(binders, body: all_hold(terms: ensured)),
   )!
-  mut t.library.loop_lemmas.insert(key: name, value: [ensures_name])
-  mut t.functions.insert(key: text, value: name)
-  name
+  known := t.library.loop_lemmas.get(name) or []
+  mut t.library.loop_lemmas.insert(key: name, value: known + [ensures_name])
+  ()
 }
 
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, contract, impl and law its statement and proof reach. Empty for a law not proven here.
@@ -10144,9 +11111,6 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       use_ := memory_use(mut t, key)
       recursive := calls(node: ExpressionNode(given), key: text, table: t.index.table)
         || reaches_function(t, key, target: text)
-      if mutable.len() > 0 && recursive {
-        return unsupported(f"`{name}`, which calls itself and changes a parameter,")
-      }
       if use_ > 0 && recursive {
         return unsupported(f"`{name}`, which calls itself and uses memory,")
       }
@@ -10196,7 +11160,34 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       frame.may_return = true
       start_frame := frame
       t.integer_recursion = None
-      attempt := if recursive {
+      mut fuel_after: NamedTerm? = None
+      attempt: NamedTerm ! ProofError = if recursive && changes.len() > 0 {
+        rounds := measured_rounds(
+          mut t,
+          frame:          start_frame,
+          contracts:      shape.contracts,
+          contract_nodes: [node.to_int() for node in layout.contracts],
+        )
+        read := fuel_changing_value(
+          mut t,
+          f:    mut frame,
+          own:  text,
+          name: name_,
+          rounds,
+          binders,
+          parameters: plain,
+          result:     result_type,
+          body:       given,
+          changes,
+        )
+        match read {
+          Ok(both) => {
+            fuel_after = Some(both.1)
+            both.0
+          },
+          Err(error) => error,
+        }
+      } else if recursive {
         structural := recursive_value(
           mut t,
           f:               mut frame,
@@ -10247,7 +11238,9 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       recursion := t.integer_recursion
       t.integer_recursion = None
       t.loop_lemmas = []
-      after_attempt: NamedTerm ! ProofError = if changes.len() > 0 && attempt is Ok(_) {
+      after_attempt: NamedTerm ! ProofError = if fuel_after is Some(after) {
+        after
+      } else if changes.len() > 0 && attempt is Ok(_) {
         after_value(mut t, f: start_frame, body: given, changed: changes, result: result_type)
       } else {
         Name("trivial")
@@ -10328,6 +11321,24 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       }
       if lemmas.len() > 0 {
         mut t.library.loop_lemmas.insert(key: name_, value: lemmas)
+      }
+      if calls(node: ExpressionNode(given), key: text, table: t.index.table)
+        && t.contracts_proven.contains(text)
+        && changes.len() == 0
+        && generics.len() == 0
+        && used.len() == 0 {
+        mut contract_frame := start_frame
+        ensures_known(
+          mut t,
+          f:    mut contract_frame,
+          name: name_,
+          parameters,
+          plain,
+          result:         result_type,
+          contracts:      shape.contracts,
+          contract_nodes: [node.to_int() for node in layout.contracts],
+          result_written: result,
+        )!
       }
       mut t.functions.insert(key: text, value: name_)
       name_

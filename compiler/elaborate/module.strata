@@ -127,7 +127,7 @@ use elaborate.state.{
   to_upper_camel,
 }
 use elaborate.declare.{Declared, interface, whole, bodies}
-use elaborate.keeping.{keeping_of, keeps, gives_to_task, other_holder}
+use elaborate.keeping.{keeping_of, keeps, gives_to_task, other_holder, reaches_task}
 use elaborate.purity.waiting_functions
 use elaborate.constants.constant_problems
 use stored.index.build_index
@@ -357,6 +357,8 @@ fn kept_lends(
     work -> work.state.owned_lends.len() == 0
       && work.state.lambda_givens.len() == 0
       && work.state.owned_takes.len() == 0
+      && work.state.arc_bounds.len() == 0
+      && work.state.arc_givens.len() == 0
       && work.state.parts_given.len() == 0,
   ) {
     return []
@@ -408,6 +410,29 @@ fn kept_lends(
           },
         ),
         None => (),
+      }
+    }
+    for given in work.state.arc_givens {
+      if !keeps(mut keeping, function: given.callee, parameter: given.parameter)
+        && !gives_to_task(mut keeping, function: given.callee, parameter: given.parameter) {
+        mut problems.push(
+          Problem {
+            module: work.path,
+            position: given.position,
+            message: f"`{given.callee_name}` neither keeps its parameter `{given.parameter_name}` nor gives it to a task, so this `arc` block's value reaches no task: an `Arc[T]` is counted atomically to be shared between tasks; give a plain value, or freeze it (`Frozen[T]`) to share it read-only (SPEC.md 10.5)",
+          },
+        )
+      }
+    }
+    for bound in work.state.arc_bounds {
+      if !reaches_task(mut keeping, function: bound.definition, binder: bound.binder) {
+        mut problems.push(
+          Problem {
+            module: work.path,
+            position: bound.position,
+            message: f"`{bound.name}` is built in an `arc` block, and its value reaches no task: an `Arc[T]` is counted atomically to be shared between tasks; build a plain value, or freeze it (`Frozen[T]`) to share it read-only (SPEC.md 10.5)",
+          },
+        )
       }
     }
     for given in work.state.lambda_givens {

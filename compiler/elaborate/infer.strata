@@ -312,9 +312,12 @@ use elaborate.state.{
   PartGiven,
   LambdaGiven,
   OwnedTake,
+  ArcBound,
+  ArcGiven,
   PendingCapture,
   PendingOwned,
   RegionValue,
+  RegionTask,
   LockBody,
   Lent,
   require_no_leading_underscore,
@@ -2573,25 +2576,11 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       Typed { expression: hole, type_: declared }
     },
     WrittenScope { body } => scope_block(mut state, position, body, expected),
-    WrittenSpawn { supervised_, stack, on, task } => match moved_arguments(mut state, task) {
-      Some(hoisted) => {
-        mark := state.locals.len()
-        mut given: []Statement = []
-        for statement in hoisted.statements {
-          mut given.push(statement_node(mut state, written: statement))
-        }
-        typed := spawned(
-          mut state,
-          position,
-          is_supervised: supervised_,
-          stack,
-          on,
-          task: hoisted.task,
-        )
-        leave_scope(mut state, count: mark)
-        with_given(typed, given)
-      },
-      None => spawned(mut state, position, is_supervised: supervised_, stack, on, task),
+    WrittenSpawn { supervised_, stack, on, task } => {
+      reads_before := state.region_reads.len()
+      spawn_typed := spawn_expression(mut state, position, supervised_, stack, on, task)
+      region_captured(mut state, reads_before)
+      spawn_typed
     },
     WrittenAwait { tasks } => awaited(mut state, position, tasks),
     WrittenSelect { arms } => selected(mut state, position, arms, expected),
@@ -3828,6 +3817,9 @@ fn call_function(
           if holding {
             lambda_given(mut state, position: argument.position, info, target, parameter)
           }
+          if holds_arc_block(state, expression: typed_argument.expression) {
+            arc_given(mut state, position: argument.position, info, target, parameter)
+          }
           lent := lent_inner(mut state, actual: typed_argument.type_, expected: declared)
           state.argument_lambda = false
           state.argument_name = false
@@ -4310,6 +4302,9 @@ fn check_mark(
           }
           arena_writes(mut state, position, binding)
           mut state.written_binders.push(binding.binder)
+          if is_named(subject: top(state, declared: binding.type_), key: state.core.frozen_region) {
+            mut state.region_reads.push(binding.binder)
+          }
           binding.binder
         },
         None => {
@@ -5603,7 +5598,7 @@ fn method_call(
     return failed(mut state, position)
   }
   if name == "close" {
-    region_closed(mut state, receiver)
+    region_closed(mut state, position, receiver)
   }
   if name == "send" {
     mut state.sends.push(PendingSend { position, receiver: receiver.type_ })
@@ -6857,6 +6852,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         }
       }
       region_valued(mut state, value, locals_before)
+      arc_bound(mut state, position: pattern.position, expression: typed.expression, locals_before)
       if named && state.lambda_holds {
         for binding in state.locals.drop(locals_before) {
           mut state.holding_names.push(binding.binder)
@@ -8951,6 +8947,7 @@ fn scope_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
+  state.region_tasks = [held for held in state.region_tasks where held.scopes < state.scopes]
   state.scopes -= 1
   mut still_lent: []Lent = []
   for entry in state.lent {
@@ -9236,13 +9233,20 @@ fn holds_no_block(state: State, declared: Type) -> Bool {
   }
 }
 
-/// `region.close()` on a frozen region's variable: its values can't be read after it.
-fn region_closed(mut state: State, receiver: Typed) {
+/// `region.close()` on a frozen region's variable: its values can't be read after it, and a task given a part of it must have ended.
+fn region_closed(mut state: State, position: usize, receiver: Typed) {
   match receiver.expression.form {
     Local { binder } => if is_named(
       subject: top(state, declared: receiver.type_),
       key:     state.core.frozen_region,
     ) {
+      if state.region_tasks.any(held -> held.region == binder) {
+        report(
+          mut state,
+          position,
+          message: "a task given a frozen region's value or a part of one may still run here: close the region after the `scope` that awaits the task (SPEC.md 10.4)",
+        )
+      }
       mut state.closed_regions.push(binder)
     },
     _ => (),
@@ -9462,6 +9466,28 @@ fn lambda_given(
   }
 }
 
+/// An `arc { … }` given to a call's parameter: refused once the callee is known to neither keep that parameter nor give it to a task (`ArcGiven`, SPEC.md 10.5); a callee not known by its key is taken to keep it.
+fn arc_given(
+  mut state: State,
+  position: usize,
+  info: FunctionInfo,
+  target: Target,
+  parameter: ParameterInfo,
+) {
+  match target {
+    Static { definition, .. } => mut state.arc_givens.push(
+      ArcGiven {
+        callee: definition,
+        parameter: parameter.key,
+        position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+      },
+    ),
+    _ => (),
+  }
+}
+
 /// Whether a value of a type may cross tasks (SPEC.md 9.6): plain data (numbers, `Int` of any size included, `Bool`, `Vector`, `Mask`, records, tuples and sums of them), a function value (a lambda capturing what can't cross is refused where it is given to a task: `holding_names`, `LambdaGiven`), a `Frozen`, an `Arc`, an `Owned`, an `Atomic`, a `Mutex`, a channel's end, a `Reply`, a task's handle, or a capability.
 fn crosses_tasks(mut state: State, declared: Type) -> Bool {
   mut seen: []Id = []
@@ -9549,6 +9575,43 @@ fn crosses_seen(mut state: State, declared: Type, mut seen: []Id) -> Bool {
     _ => (),
   }
   crossing
+}
+
+/// `spawn task`, `supervised spawn task` (SPEC.md 9.1): its arguments that are moved bound first, then the task started.
+fn spawn_expression(
+  mut state: State,
+  position: usize,
+  supervised_: Bool,
+  stack, on: WrittenExpression?,
+  task: WrittenExpression,
+) -> Typed {
+  match moved_arguments(mut state, task) {
+    Some(hoisted) => {
+      mark := state.locals.len()
+      mut given: []Statement = []
+      for statement in hoisted.statements {
+        mut given.push(statement_node(mut state, written: statement))
+      }
+      typed := spawned(
+        mut state,
+        position,
+        is_supervised: supervised_,
+        stack,
+        on,
+        task: hoisted.task,
+      )
+      leave_scope(mut state, count: mark)
+      with_given(typed, given)
+    },
+    None => spawned(mut state, position, is_supervised: supervised_, stack, on, task),
+  }
+}
+
+/// A task given a frozen region's value or a part of one (an `arc` value holding frozen blocks among them) is the region's until the `scope` it runs in ends: each region the spawn read is noted with the depth of that `scope` (SPEC.md 10.4, 10.5).
+fn region_captured(mut state: State, reads_before: usize) {
+  for region in state.region_reads.drop(reads_before) {
+    mut state.region_tasks.push(RegionTask { region, scopes: state.scopes })
+  }
 }
 
 /// `spawn e`, `supervised spawn(stack: s, on: p) e` (SPEC.md 9.1, 9.2): the task's handle, a `Task[T]`, or a `Task[Result[T, Panic]]` for a supervised one.
@@ -10073,6 +10136,64 @@ fn allocator_block(
   match wrapper {
     Some(key) => wrapped(mut state, position, key, inner: declared, value: allocated),
     None => Typed { expression: allocated, type_: declared },
+  }
+}
+
+/// A variable bound alone to an `arc { … }`, or to a literal holding one, is noted, to be refused once its value is found to reach no task (`ArcBound`, SPEC.md 10.5); an `arc { … }` whose value is thrown away is refused here.
+fn arc_bound(mut state: State, position: usize, expression: Expression, locals_before: usize) {
+  if !holds_arc_block(state, expression) {
+    return
+  }
+  if state.locals.len() == locals_before {
+    report(
+      mut state,
+      position,
+      message: "an `arc` block's value is thrown away here: an `Arc[T]` is counted atomically to be shared between tasks; build a plain value, or freeze it (`Frozen[T]`) to share it read-only (SPEC.md 10.5)",
+    )
+    return
+  }
+  bound: []LocalBinding = state.locals.drop(locals_before)
+  if bound.len() != 1 {
+    return
+  }
+  for binding in bound {
+    mut state.arc_bounds.push(
+      ArcBound {
+        definition: state.definition,
+        binder: binding.binder,
+        position,
+        name: binding.name,
+      },
+    )
+  }
+}
+
+/// Whether a value is an `arc { … }`, or a record, tuple, list or sum literal holding one as a whole part.
+fn holds_arc_block(state: State, expression: Expression) -> Bool {
+  match expression.form {
+    Construct { named, value } => named == state.core.arc_value && made_by_arc_block(expression)
+      || holds_arc_block(state, expression: value),
+    RecordLiteral { fields, .. } => fields.any(
+      field -> holds_arc_block(state, expression: field.value),
+    ),
+    Tuple { elements } => elements.any(element -> holds_arc_block(state, expression: element)),
+    ListLiteral { elements } => elements.any(
+      element -> holds_arc_block(state, expression: element),
+    ),
+    _ => false,
+  }
+}
+
+/// Whether an `Arc` wrapper holds an allocator's block: an `arc { … }`, not an `Arc` built by core.
+fn made_by_arc_block(expression: Expression) -> Bool {
+  match expression.form {
+    Construct { value: literal, .. } => match literal.form {
+      RecordLiteral { fields, .. } => fields.any(
+        field -> field.value.form is tree.Allocated { .. },
+      ),
+      _ => false,
+    },
+    _ => false,
   }
 }
 

@@ -282,3 +282,115 @@ law sum_to_at_least(n: Int)
       simplify
     }
   }
+
+/// A byte of a string's front part is the same byte after more is appended.
+law byte_of_front(front, back: String, index: usize)
+  requires index < front.byte_len()
+  holds (front + back).byte_at(index) == front.byte_at(index)
+  by simplify
+
+/// The first byte `separator` at or past `from`, else the text's length.
+fn next_separator(text: String, separator: u8, from: usize) -> usize
+  requires from <= text.byte_len()
+  ensures it >= from && it <= text.byte_len()
+  decreases text.byte_len() - from {
+  if from == text.byte_len() {
+    from
+  } else if text.byte_at(from) == separator {
+    from
+  } else {
+    next_separator(text, separator, from: from + 1)
+  }
+}
+
+/// A function that calls itself is known by its proven `ensures` too.
+law next_separator_at_least(text: String, from: usize)
+  requires from <= text.byte_len()
+  holds next_separator(text, separator: 10, from) >= from
+  by simplify
+
+/// A list's `item` is its item at the index.
+law item_is_index(items: []u8, index: usize)
+  requires index < items.len()
+  holds items.item(index) == items[index]
+  by simplify
+
+/// A string's byte at an index is the item of its bytes there.
+law byte_is_item(text: String, index: usize)
+  holds text.byte_at(index) == text.bytes()[index]
+  by simplify
+
+/// The byte at an index, read from the bytes one at a time, else 0.
+fn byte_counted_to(items: []u8, index: Int) -> u8 {
+  match items {
+    [] => 0,
+    [head, ..rest] => if index <= 0 {
+      head
+    } else {
+      byte_counted_to(items: rest, index: index - 1)
+    },
+  }
+}
+
+/// The item of a list of bytes is the one reached by stepping down the index.
+law item_counted(items: []u8, index: usize)
+  requires index < items.len()
+  holds items[index] == byte_counted_to(items, index: index.to_int())
+  by {
+    match items {
+      [] => simplify,
+      [_, ..rest] => {
+        if index == 0 {
+          simplify
+        } else {
+          item_counted(items: rest, index: index - 1)
+          simplify
+        }
+      },
+    }
+  }
+
+/// A string's byte at an index, by a law about the items of lists.
+law byte_counted(text: String, index: usize)
+  requires index < text.byte_len()
+  holds text.byte_at(index) == byte_counted_to(items: text.bytes(), index: index.to_int())
+  by {
+    item_counted(items: text.bytes(), index)
+    simplify
+  }
+
+/// The bytes of two strings appended are the first's bytes, then the second's.
+law bytes_of_append(front, back: String)
+  holds (front + back).bytes() == front.bytes() + back.bytes()
+  by simplify
+
+/// Two slices that meet are the slice over both.
+law slices_meet(text: String, a, b, c: usize)
+  requires a <= b <= c <= text.byte_len()
+  holds text.slice(from: a, to: b).bytes() + text.slice(from: b, to: c).bytes()
+    == text.slice(from: a, to: c).bytes()
+  by simplify
+
+/// A slice one byte long holds the byte there.
+law slice_of_one(text: String, index: usize)
+  requires index < text.byte_len()
+  holds text.slice(from: index, to: index + 1).bytes() == [text.byte_at(index)]
+  by simplify
+
+/// The count of bytes in `items`, one at a time.
+fn bytes_counted(items: []u8) -> Int {
+  match items {
+    [] => 0,
+    [_, ..rest] => 1 + bytes_counted(items: rest),
+  }
+}
+
+/// A string's bytes counted one at a time are never below zero, by a match on its bytes.
+law bytes_counted_natural(text: String)
+  holds bytes_counted(items: text.bytes()) >= 0
+  by {
+    match text.bytes() {
+      [] => simplify,
+      [head, ..rest] => simplify,
+    }
+  }
