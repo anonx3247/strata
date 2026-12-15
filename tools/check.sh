@@ -277,6 +277,16 @@ first_build() {
 
 # release_unused: a program with a member of a sum used nowhere builds with a
 # warning, and `build --release` refuses it, naming the member (SPEC.md R4).
+release_tarball() {
+  local log
+  log=$(mktemp) || return 1
+  if (cd "$root" && tools/release.sh && tools/release-check.sh) > "$log" 2>&1; then
+    rm -f "$log"
+  else
+    tail -20 "$log"; rm -f "$log"; return 1
+  fi
+}
+
 release_unused() {
   local scratch
   scratch=$(mktemp -d) || return 1
@@ -775,7 +785,8 @@ for part in $parts; do
       step "build --release --certify writes a certificate" release_certifies
       step "check-certificate accepts it, and refuses it with a byte changed" release_checks_certificate
       step "check-certificate replays the solver on the listed facts alone" release_replays_facts
-      step "check-certificate replays a dependency's proofs, invariants checked" release_replays_dependency ;;
+      step "check-certificate replays a dependency's proofs, invariants checked" release_replays_dependency
+      step "the release tarball works with no developer tools on the PATH" release_tarball ;;
     *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage, reproducible, release)"; exit 2 ;;
   esac
 done

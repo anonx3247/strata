@@ -405,7 +405,7 @@ fn built_with_runtime(
     )
     return match precompiled_library(packages: loaded.packages, left_out, cap disk, cap process) {
       Ok(library) => {
-        print_lines(output: library.object, cap console)
+        print_lines(output: join(parts: library.objects, separator: "\n"), cap console)
         0
       },
       Err(problem) => failed(messages: [problem], cap console),
