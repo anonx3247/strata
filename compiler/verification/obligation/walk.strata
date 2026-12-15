@@ -2682,14 +2682,31 @@ fn law_hash(mut walk: Walk, stated_law: String) -> String {
   code
 }
 
-/// The laws a definition calls by name, anywhere in it, each once.
-pub fn lemmas_called(walk: Walk, placed: Placed) -> []String {
-  mut callees: []String = []
-  called(node: DefinitionNode(placed.function), found: mut callees, table: walk.logic.index.table)
-  callees.filter(callee -> match walk.places.get(callee) {
-    Some(found) => found.function.form is Law { .. },
-    None => false,
-  })
+/// The laws a definition calls by name, and those the functions it calls reach, through functions only: a law's own laws are its own to reach. Each once.
+pub fn lemmas_reached(walk: Walk, placed: Placed) -> []String {
+  table := walk.logic.index.table
+  mut laws: []String = []
+  mut seen: Set[String] = Set {}
+  mut waiting := [placed]
+  while waiting.len() > 0 {
+    current := mut waiting.pop() or break
+    mut callees: []String = []
+    called(node: DefinitionNode(current.function), found: mut callees, table)
+    for callee in callees {
+      if !seen.contains(callee) {
+        mut seen.insert(callee)
+        match walk.places.get(callee) {
+          Some(found) => if found.function.form is (Law { .. }) {
+            mut laws.push(callee)
+          } else {
+            mut waiting.push(found)
+          },
+          None => (),
+        }
+      }
+    }
+  }
+  laws
 }
 
 /// Whether a proof may read a function's body: it is non-recursive (SPEC.md 8.3), so its body has no `while` loop and no call leads back to it. A call in the body is known by its callee's contract, or by its callee's body under this same rule, so the function ends wherever its callees do.
