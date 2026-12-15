@@ -111,7 +111,7 @@ use verification.obligation.walk.{
   code_hash_of,
   current_hash,
   calls_of,
-  lemmas_called,
+  lemmas_reached,
   calls_itself,
   trait_method_calls,
   proof_is_auto,
@@ -602,7 +602,7 @@ fn place_after_laws(
     return
   }
   mut placed_keys.insert(key)
-  for stated_law in lemmas_called(walk, placed: item) {
+  for stated_law in lemmas_reached(walk, placed: item) {
     match by_key.get(stated_law) {
       Some(found) => place_after_laws(walk, by_key, item: found, mut placed_keys, mut ordered),
       None => (),
@@ -630,7 +630,7 @@ fn laws_relied_on(walk: Walk, placed: []Placed, selector: String?) -> Set[String
     key := mut waiting.pop() or break
     match by_key.get(key) {
       Some(item) => {
-        for stated_law in lemmas_called(walk, placed: item) {
+        for stated_law in lemmas_reached(walk, placed: item) {
           if !found.contains(stated_law) {
             mut found.insert(stated_law)
             mut waiting.push(stated_law)
