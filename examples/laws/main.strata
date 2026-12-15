@@ -282,3 +282,9 @@ law sum_to_at_least(n: Int)
       simplify
     }
   }
+
+/// A byte of a string's front part is the same byte after more is appended.
+law byte_of_front(front, back: String, index: usize)
+  requires index < front.byte_len()
+  holds (front + back).byte_at(index) == front.byte_at(index)
+  by simplify

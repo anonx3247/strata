@@ -685,3 +685,9 @@ fn popped_inside_kept_sum(_items: []Int) -> Int {
   last := (mut items.pop() or 0) + 10
   last + items.len().to_int()
 }
+
+/// False: at the front's length the byte is the back's first one.
+law byte_of_front_at_end(front, back: String, index: usize)
+  requires index <= front.byte_len()
+  holds (front + back).byte_at(index) == front.byte_at(index)
+  by simplify

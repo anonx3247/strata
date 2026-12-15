@@ -2049,6 +2049,7 @@ fn string_rewrites() -> []NamedTerm {
     Name("String.append_empty_left"),
     Name("String.append_empty_right"),
     Name("String.contains_empty"),
+    Name("String.byte_at_append_front"),
   ]
 }
 
@@ -2187,6 +2188,52 @@ fn with_string_lemmas(library: Library) -> Library ! ProofError {
     steps:     [
       kernel_steps.Unfold { functions: ["String.length"] },
       kernel_steps.Decide(kernel_steps.Arithmetic),
+    ],
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.byte_at_append_front",
+    statement: for_all(
+      binders: [
+        ("first", string),
+        ("second", string),
+        ("offset", integer),
+        ("low", call(function: "Integer.less_equal", arguments: [Number(0), Name("offset")])),
+        (
+          "high",
+          call(
+            function:  "Integer.less_equal",
+            arguments: [plus(left: Name("offset"), right: Number(1)), length(text: Name("first"))],
+          ),
+        ),
+      ],
+      body:    equals(
+        carrier: integer,
+        left:    call(
+          function:  "String.byte_at",
+          arguments: [
+            call(
+              function:  "String.of",
+              arguments: [
+                call(
+                  function:  "List.append",
+                  arguments: [
+                    integer,
+                    call(function: "String.bytes", arguments: [Name("first")]),
+                    call(function: "String.bytes", arguments: [Name("second")]),
+                  ],
+                ),
+              ],
+            ),
+            Name("offset"),
+          ],
+        ),
+        right:   call(function: "String.byte_at", arguments: [Name("first"), Name("offset")]),
+      ),
+    ),
+    steps:     [
+      kernel_steps.Unfold { functions: ["String.byte_at", "String.length"] },
+      simplified(laws: [Name("List.at_or_append_keeps")]),
     ],
   )!.0
   made
@@ -7877,7 +7924,7 @@ fn member_read(
   )
 }
 
-/// The rounds of a function read with fuel: its single `decreases` measure plus one, else `FUEL_ROUNDS`.
+/// The rounds of a function read with fuel: its single `decreases` measure plus one when that is an integer, else `FUEL_ROUNDS`.
 fn measured_rounds(
   mut t: Translator,
   frame: Frame,
@@ -7891,7 +7938,10 @@ fn measured_rounds(
         scratch.next = contract_nodes[position]
         match value(mut t, f: mut scratch, e: measures[0]) {
           Ok(measure) => {
-            return plus(left: measure, right: Number(1))
+            counted := type_term(mut t, frame: scratch, type_: measures[0].type_ or measures[0])
+            if counted is Ok(Name("Integer")) {
+              return plus(left: measure, right: Number(1))
+            }
           },
           Err(_) => {},
         }
