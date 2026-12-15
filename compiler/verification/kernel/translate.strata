@@ -3158,6 +3158,10 @@ fn calls(node: Node, key: String, table: Modules) -> Bool {
 fn value(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofError {
   end := f.next + size(ExpressionNode(e)).to_int()
   was := f.may_return
+  if was && is_push_call(t, e) {
+    f.next = end
+    return Name("trivial")
+  }
   f.may_return = was && is_tail_form(e)
   was_ahead := f.may_go_ahead
   f.may_go_ahead = was_ahead && runs_parts_once(e)
@@ -5110,6 +5114,15 @@ fn is_nothing(_expression: Expression) -> Bool {
 
 /// A variable a statement changes: its binder's node, its name and its type.
 type Changed = { binder: Int, name: String, domain: NamedTerm }
+
+/// Whether `e` calls core's `push` on a list.
+fn is_push_call(t: Translator, e: Expression) -> Bool {
+  match e.form {
+    Call { target: Static { definition, .. }, arguments } => is_push(t, key: definition)
+      && arguments.len() == 2,
+    _ => false,
+  }
+}
 
 /// Whether a key is core's `push` on a list.
 fn is_push(t: Translator, key: Id) -> Bool {
