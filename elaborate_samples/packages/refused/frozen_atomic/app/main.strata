@@ -2,7 +2,7 @@
 
 fn main() {
   counter: Atomic[s64] = atomic(0)
-  seen: s64 = frozen (counter) {
-    counter.load()
-  }
+  mut region := frozen()
+  seen := region { counter }
+  mut region.close()
 }

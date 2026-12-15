@@ -1,0 +1,34 @@
+/// A tree of words.
+pub type Outline =
+  | Word(String)
+  | Wrapped(Outline)
+  | Several([]Outline)
+
+/// The number of words: each call takes a payload, or an item of a payload's list.
+pub fn words(outline: Outline) -> Int
+  decreases outline {
+  match outline {
+    Word(_) => 1,
+    Wrapped(inner) => words(outline: inner),
+    Several(parts) => {
+      mut total := 0
+      for part in parts {
+        total += words(outline: part)
+      }
+      total
+    },
+  }
+}
+
+/// Never ends for a wrapped outline: the call gives a larger outline.
+pub fn grows(outline: Outline) -> Int
+  decreases outline {
+  match outline {
+    Wrapped(_) => grows(outline: Wrapped(outline)),
+    _ => 0,
+  }
+}
+
+fn main() {
+  _ := words(outline: Word("a"))
+}

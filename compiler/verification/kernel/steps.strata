@@ -105,6 +105,8 @@ pub type Step =
   | Match { pub subject: String, pub arms: []ProofArm }
   /// Takes the value `subject` apart as `Match` does a variable: the goal is first stated for every value in its place.
   | MatchValue { pub subject: NamedTerm, pub arms: []ProofArm }
+  /// Takes the variable `subject` apart as `Match` does, with `steps` in every arm.
+  | MatchEach { pub subject: String, pub steps: []Step }
 
 /// One arm of a `Match`: names for the constructor's fields, then for its induction hypotheses, and the arm's proof.
 pub type ProofArm = { pub names: []String, pub proof: []Step }
@@ -803,6 +805,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       },
     },
     Match { subject, arms } => state_generalized_split(library, goal, subject, arms),
+    MatchEach { subject, steps: each } => split_alike(library, goal, subject, steps: each),
     MatchValue { subject, arms } => {
       resolved := typed(library, goal, step: "match", named: subject)!
       normal_subject := normalize(environment, term: resolved.0, fuel: 1000) except error {
