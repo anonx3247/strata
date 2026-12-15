@@ -1,0 +1,17 @@
+// expect: a task given a frozen region's value or a part of one may still run here
+fn length_of(names: Arc[List[String]]) -> usize {
+  names.len()
+}
+
+fn f(names: List[String]) -> usize {
+  mut region := frozen()
+  shared := region.freeze(names)
+  together := arc {
+    shared.held()
+  }
+  scope {
+    task: Task[usize] = spawn length_of(names: together)
+    mut region.close()
+    await task
+  }
+}

@@ -1880,7 +1880,7 @@ pub let WALK_WORDS: s64 = 5
 /// The block the survey went into last.
 pub let WALK_LAST: s64 = 6
 
-/// The heap the copies go into: a message's (made at the first copy when 0), a compaction's or an `arc` heap.
+/// The heap the copies go into: a message's (made at the first copy when 0), a compaction's or an `arc` heap; for a freezing survey, the frozen region's own heap (0 for none).
 pub let WALK_PAGES: s64 = 7
 
 /// 1 when the copies are frozen blocks (`frozen`'s copy).
@@ -2684,7 +2684,7 @@ fn arc_seal_step(record, value: s64) -> s64 {
   copy
 }
 
-/// A step of a survey (`WALK_SURVEY`): a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block is left as it is, as a copy leaves it.
+/// A step of a survey (`WALK_SURVEY`): a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block, or a never-counted block of another heap (a frozen region's part, `result_region_parts_stay`), is left as it is.
 fn survey_step(record, value: s64) -> s64 {
   header := header_word(value)
   count := header >> 32
@@ -2692,7 +2692,10 @@ fn survey_step(record, value: s64) -> s64 {
   if count == COUNT_CELL || is_arc_count(count) {
     return 0
   }
-  if count == COUNT_IMMORTAL && (in_program_image(value) || depth_of(header) == 0) {
+  if count == COUNT_IMMORTAL
+    && (in_program_image(value)
+      || depth_of(header) == 0
+      || strata_block_heap(block: value) != running_heap()) {
     return 0
   }
   if count <= 0 || depth_of(header) != 0 {
@@ -2743,7 +2746,7 @@ fn walked(record, value, header: s64) {
   put(address: record, offset: WALK_LAST, value)
 }
 
-/// A step of a compacting copy (`WALK_COMPACT`), which surveys as it goes: a block of the heap at the depth 0 is copied once into `WALK_PAGES`, and gone into; a block reached again is held once more by its copy. Each block gone into is listed with its header word (`WALK_REACHED`), which is the address of its copy until the walk is undone or given up.
+/// A step of a compacting copy (`WALK_COMPACT`), which surveys as it goes: a never-counted block of another heap (a frozen region's part) is left as it is; a block of the heap at the depth 0 is copied once into `WALK_PAGES`, and gone into; a block reached again is held once more by its copy. Each block gone into is listed with its header word (`WALK_REACHED`), which is the address of its copy until the walk is undone or given up.
 fn compact_step(record, value: s64) -> s64 {
   header := header_word(value)
   count := header >> 32
@@ -2751,6 +2754,9 @@ fn compact_step(record, value: s64) -> s64 {
     return 0
   }
   if count == COUNT_IMMORTAL && (in_program_image(value) || depth_of(header) == 0) {
+    return 0
+  }
+  if count == COUNT_IMMORTAL && strata_block_heap(block: value) != running_heap() {
     return 0
   }
   if header & SIZE_FIELD == FORWARDED_SIZE {
@@ -2830,10 +2836,14 @@ pub fn strata_survey_undone(record: s64) -> s64 {
   0
 }
 
-/// A step of a freezing survey (`WALK_FREEZE`): a block counted at the depth 0 is gone into once, and each reach of it tallied as a holder within the value (`WALK_REACHED` holds triples: the block, its count, its holders within); a static or frozen block is left as it is; any other block fails it.
+/// A step of a freezing survey (`WALK_FREEZE`): a block counted at the depth 0 is gone into once, and each reach of it tallied as a holder within the value (`WALK_REACHED` holds triples: the block, its count, its holders within); a static or frozen block, and a block of the region's own heap (`WALK_PAGES`: `region { body }`'s), are left as they are; any other block fails it.
 fn freeze_step(record, value, routine: s64) -> s64 {
   header := header_word(value)
   count := header >> 32
+  region_heap := get(address: record, offset: WALK_PAGES)
+  if count == COUNT_IMMORTAL && region_heap != 0 && strata_block_heap(block: value) == region_heap {
+    return 0
+  }
   if count == COUNT_IMMORTAL
     && (in_program_image(value) || depth_of(header) == 0 && header & PLACED_BIT == 0) {
     return 0

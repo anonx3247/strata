@@ -2065,6 +2065,8 @@ fn string_rewrites() -> []NamedTerm {
     Name("String.append_empty_right"),
     Name("String.contains_empty"),
     Name("String.bytes_item_append_front"),
+    Name("List.slice_integers_meet"),
+    Name("List.slice_integers_one"),
   ]
 }
 
@@ -2246,6 +2248,349 @@ fn with_string_lemmas(library: Library) -> Library ! ProofError {
     steps:     [
       kernel_steps.Unfold { functions: ["String.length"] },
       simplified(laws: [Name("List.at_or_append_keeps")]),
+    ],
+  )!.0
+  with_slice_lemmas(library: made)
+}
+
+/// The steps that split on `value <= 0` as a `Bool`: `below` with the hypothesis `name.low` (`value <= 0`), `above` with `name.high` (`1 <= value`).
+fn split_at_zero(value: NamedTerm, name: String, below, above: []Step) -> []Step {
+  [
+    Cases {
+      condition: at_most_value(left: value, right: Number(0)),
+      name,
+      holds_proof: [
+        kernel_steps.Fact {
+          name: f"{name}.low",
+          proof: call(
+            function:  "Integer.at_most_value_gives",
+            arguments: [value, Number(0), Name(name)],
+          ),
+        },
+      ]
+        + below,
+      fails_proof: [
+        kernel_steps.Fact {
+          name: f"{name}.high",
+          proof: call(
+            function:  "Integer.at_most_value_denies",
+            arguments: [value, Number(0), Name(name)],
+          ),
+        },
+      ]
+        + above,
+    },
+  ]
+}
+
+/// The proven laws of `List.slice_integers`: a slice ending at or below 0 is empty (`List.slice_integers_empty`); slices from any two places at or below 0 are the same (`List.slice_integers_from_below`); two adjacent slices appended are the slice over both (`List.slice_integers_meet`); and a slice one long is the item there (`List.slice_integers_one`).
+fn with_slice_lemmas(library: Library) -> Library ! ProofError {
+  integer := Name("Integer")
+  integers := call(function: "List", arguments: [integer])
+  nothing := call(function: "empty", arguments: [integer])
+  sliced := (list: NamedTerm, from: NamedTerm, to: NamedTerm) -> call(
+    function:  "List.slice_integers",
+    arguments: [list, from, to],
+  )
+  lower := (value: NamedTerm) -> plus(left: value, right: Number(-1))
+  simplified := (laws: []NamedTerm) -> kernel_steps.Simplify { laws, once_only: false }
+  contradiction := [kernel_steps.Decide(kernel_steps.Arithmetic)]
+  by_arithmetic := (name: String, statement: NamedTerm) -> kernel_steps.Lemma {
+    name,
+    statement,
+    proof: contradiction,
+  }
+  on_list := (prepended: []Step) -> [
+    kernel_steps.Match {
+      subject: "xs",
+      arms: [
+        ProofArm { names: [], proof: [simplified(laws: [])] },
+        ProofArm { names: ["head", "tail", "again"], proof: prepended },
+      ],
+    },
+  ]
+  mut made := proven(
+    library,
+    name:      "List.slice_integers_empty",
+    statement: for_all(
+      binders: [
+        ("xs", integers),
+        ("from", integer),
+        ("to", integer),
+        ("ends", at_most(left: Name("to"), right: Number(0))),
+      ],
+      body:    equals(
+        carrier: integers,
+        left:    sliced(list: Name("xs"), from: Name("from"), to: Name("to")),
+        right:   nothing,
+      ),
+    ),
+    steps:     on_list(
+      prepended: split_at_zero(
+        value: Name("to"),
+        name:  "ended",
+        below: [simplified(laws: [])],
+        above: contradiction,
+      ),
+    ),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "List.slice_integers_from_below",
+    statement: for_all(
+      binders: [
+        ("xs", integers),
+        ("first", integer),
+        ("second", integer),
+        ("to", integer),
+        ("first_low", at_most(left: Name("first"), right: Number(0))),
+        ("second_low", at_most(left: Name("second"), right: Number(0))),
+      ],
+      body:    equals(
+        carrier: integers,
+        left:    sliced(list: Name("xs"), from: Name("first"), to: Name("to")),
+        right:   sliced(list: Name("xs"), from: Name("second"), to: Name("to")),
+      ),
+    ),
+    steps:     on_list(
+      prepended: split_at_zero(
+        value: Name("to"),
+        name:  "ended",
+        below: [simplified(laws: [])],
+        above: split_at_zero(
+          value: Name("first"),
+          name:  "first_taken",
+          below: split_at_zero(
+            value: Name("second"),
+            name:  "second_taken",
+            below: [
+              by_arithmetic(
+                name:      "first_lower",
+                statement: at_most(left: lower(value: Name("first")), right: Number(0)),
+              ),
+              by_arithmetic(
+                name:      "second_lower",
+                statement: at_most(left: lower(value: Name("second")), right: Number(0)),
+              ),
+              kernel_steps.Fact {
+                name: "kept",
+                proof: call(
+                  function:  "again",
+                  arguments: [
+                    lower(value: Name("first")),
+                    lower(value: Name("second")),
+                    lower(value: Name("to")),
+                    Name("first_lower"),
+                    Name("second_lower"),
+                  ],
+                ),
+              },
+              simplified(laws: [Name("kept")]),
+            ],
+            above: contradiction,
+          ),
+          above: contradiction,
+        ),
+      ),
+    ),
+  )!.0
+  three: [](String, NamedTerm) = [("xs", integers), ("a", integer), ("b", integer), ("c", integer)]
+  made = proven(
+    library:   made,
+    name:      "List.slice_integers_meet",
+    statement: for_all(
+      binders: three
+        + [
+          ("ab", at_most(left: Name("a"), right: Name("b"))),
+          ("bc", at_most(left: Name("b"), right: Name("c"))),
+        ],
+      body:    equals(
+        carrier: integers,
+        left:    call(
+          function:  "List.append",
+          arguments: [
+            integer,
+            sliced(list: Name("xs"), from: Name("a"), to: Name("b")),
+            sliced(list: Name("xs"), from: Name("b"), to: Name("c")),
+          ],
+        ),
+        right:   sliced(list: Name("xs"), from: Name("a"), to: Name("c")),
+      ),
+    ),
+    steps:     on_list(
+      prepended: split_at_zero(
+        value: Name("b"),
+        name:  "b_ended",
+        below: split_at_zero(
+          value: Name("c"),
+          name:  "c_ended",
+          below: [simplified(laws: [])],
+          above: split_at_zero(
+            value: Name("a"),
+            name:  "a_taken",
+            below: [
+              by_arithmetic(
+                name:      "a_lower",
+                statement: at_most(left: lower(value: Name("a")), right: Number(0)),
+              ),
+              by_arithmetic(
+                name:      "b_lower",
+                statement: at_most(left: lower(value: Name("b")), right: Number(0)),
+              ),
+              kernel_steps.Fact {
+                name: "kept",
+                proof: call(
+                  function:  "List.slice_integers_from_below",
+                  arguments: [
+                    Name("tail"),
+                    lower(value: Name("a")),
+                    lower(value: Name("b")),
+                    lower(value: Name("c")),
+                    Name("a_lower"),
+                    Name("b_lower"),
+                  ],
+                ),
+              },
+              simplified(laws: [Name("kept")]),
+            ],
+            above: contradiction,
+          ),
+        ),
+        above: split_at_zero(
+          value: Name("c"),
+          name:  "c_ended",
+          below: contradiction,
+          above: [
+            by_arithmetic(
+              name:      "ab_lower",
+              statement: at_most(left: lower(value: Name("a")), right: lower(value: Name("b"))),
+            ),
+            by_arithmetic(
+              name:      "bc_lower",
+              statement: at_most(left: lower(value: Name("b")), right: lower(value: Name("c"))),
+            ),
+            kernel_steps.Fact {
+              name: "kept",
+              proof: call(
+                function:  "again",
+                arguments: [
+                  lower(value: Name("a")),
+                  lower(value: Name("b")),
+                  lower(value: Name("c")),
+                  Name("ab_lower"),
+                  Name("bc_lower"),
+                ],
+              ),
+            },
+          ]
+            + split_at_zero(
+              value: Name("a"),
+              name:  "a_taken",
+              below: [simplified(laws: [Name("kept")])],
+              above: [simplified(laws: [Name("kept")])],
+            ),
+        ),
+      ),
+    ),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "List.slice_integers_one",
+    statement: for_all(
+      binders: [
+        ("xs", integers),
+        ("place", integer),
+        ("low", at_most(left: Number(0), right: Name("place"))),
+        (
+          "high",
+          at_most(
+            left:  plus(left: Name("place"), right: Number(1)),
+            right: call(function: "List.count", arguments: [integer, Name("xs")]),
+          ),
+        ),
+      ],
+      body:    equals(
+        carrier: integers,
+        left:    sliced(
+          list: Name("xs"),
+          from: Name("place"),
+          to:   plus(left: Name("place"), right: Number(1)),
+        ),
+        right:   call(
+          function:  "prepend",
+          arguments: [
+            integer,
+            call(
+              function:  "List.at_or",
+              arguments: [integer, Name("xs"), Name("place"), Number(0)],
+            ),
+            nothing,
+          ],
+        ),
+      ),
+    ),
+    steps:     [
+      kernel_steps.Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: contradiction },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: split_at_zero(
+              value: Name("place"),
+              name:  "first",
+              below: [
+                by_arithmetic(
+                  name:      "zero",
+                  statement: equals(carrier: integer, left: Name("place"), right: Number(0)),
+                ),
+                kernel_steps.Fact {
+                  name: "rest",
+                  proof: call(
+                    function:  "List.slice_integers_empty",
+                    arguments: [
+                      Name("tail"),
+                      Number(-1),
+                      Number(0),
+                      call(function: "Integer.less_equal_reflexive", arguments: [Number(0)]),
+                    ],
+                  ),
+                },
+                simplified(laws: [Name("rest")]),
+              ],
+              above: [
+                by_arithmetic(
+                  name:      "lower_low",
+                  statement: at_most(left: Number(0), right: lower(value: Name("place"))),
+                ),
+                by_arithmetic(
+                  name:      "lower_high",
+                  statement: at_most(
+                    left:  plus(left: lower(value: Name("place")), right: Number(1)),
+                    right: call(function: "List.count", arguments: [integer, Name("tail")]),
+                  ),
+                ),
+                by_arithmetic(
+                  name:      "shifted",
+                  statement: equals(
+                    carrier: integer,
+                    left:    lower(value: plus(left: Name("place"), right: Number(1))),
+                    right:   plus(left: lower(value: Name("place")), right: Number(1)),
+                  ),
+                ),
+                kernel_steps.Fact {
+                  name: "kept",
+                  proof: call(
+                    function:  "again",
+                    arguments: [lower(value: Name("place")), Name("lower_low"), Name("lower_high")],
+                  ),
+                },
+                simplified(laws: [Name("shifted"), Name("kept")]),
+              ],
+            ),
+          },
+        ],
+      },
     ],
   )!.0
   made
