@@ -2615,15 +2615,11 @@ pub fn strata_owned_left(entered: s64) -> s64 {
   0
 }
 
-/// A step of sealing a value for `arc` (core.memory's `arc_sealed`): each block it holds is counted atomically where it is, its holders kept, and gone into once; one counted so already is not gone into; a static one is left; a frozen one is copied into the `arc` heap.
+/// A step of sealing a value for `arc` (core.memory's `arc_sealed`): each block it holds is counted atomically where it is, its holders kept, and gone into once; a cell, or one counted so already, is not gone into and gets no holder; a static one is left; a frozen one is copied into the `arc` heap.
 fn arc_seal_step(record, value: s64) -> s64 {
   header := header_word(value)
   count := header >> 32
-  if count == COUNT_CELL {
-    _ := runtime_atomic_add(address: value, offset: CELL_HOLDERS, amount: 1)
-    return 0
-  }
-  if is_arc_count(count) {
+  if count == COUNT_CELL || is_arc_count(count) {
     return 0
   }
   if count > 0 {
