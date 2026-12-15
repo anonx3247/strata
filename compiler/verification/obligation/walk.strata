@@ -1293,9 +1293,14 @@ pub fn code_hash_of(mut walk: Walk, placed: Placed) -> String {
 /// The hash a thing a proof read has now: a callee's interface hash for `contract:KEY`, its code hash for `body:KEY`, a type definition's code hash for `type:KEY`, a top-level definition's code hash for `definition:KEY`. `gone_hash()` when the thing is gone.
 pub fn current_hash(mut walk: Walk, origin: String) -> String {
   if origin.starts_with("contract:") {
-    match walk.places.get(origin.slice(from: 9, to: origin.byte_len())) {
-      Some(placed) => hashes_of(mut walk, module: placed.module, top: placed.top).0,
-      None => no_hash(),
+    key := origin.slice(from: 9, to: origin.byte_len())
+    match walk.places.get(key) {
+      Some(placed) => purity_stamped(
+        walk,
+        key,
+        interface: hashes_of(mut walk, module: placed.module, top: placed.top).0,
+      ),
+      None => purity_stamped(walk, key, interface: no_hash()),
     }
   } else if origin.starts_with("body:") {
     match walk.places.get(origin.slice(from: 5, to: origin.byte_len())) {
@@ -1337,16 +1342,21 @@ fn interface_stamp(mut walk: Walk, key: String) -> String {
     },
     None => no_hash(),
   }
-  text = if walk.pure_callees.contains(key) {
-    hexadecimal(sha256((text + " pure").bytes())).slice(from: 0, to: 32)
-  } else {
-    text
-  }
+  text = purity_stamped(walk, key, interface: text)
   mut walk.depends.insert(key: "contract:" + key, value: text)
   if !walk.relied_on.contains(key) {
     mut walk.relied_on.push(key)
   }
   text
+}
+
+/// A callee's interface hash as a stamp: another hash when the callee is pure.
+fn purity_stamped(walk: Walk, key, interface: String) -> String {
+  if walk.pure_callees.contains(key) {
+    hexadecimal(sha256((interface + " pure").bytes())).slice(from: 0, to: 32)
+  } else {
+    interface
+  }
 }
 
 /// A frame for reading part of another definition at a call or a type: no binder yet, the caller's guard, no obligation stated.
