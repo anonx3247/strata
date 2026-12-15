@@ -459,7 +459,8 @@ fn table_of[T](keys: []T, room: s64 where it >= 0 && it <= 9223372036854775805) 
 }
 
 /// The place of `key` among `keys` through their table, or -1.
-fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
+fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64
+  ensures it < 0 || it < count_of(keys) && same_value(left: keys.item(value_of(it)), right: key) {
   table := word_of(slots)
   if table == 0 {
     return -1
