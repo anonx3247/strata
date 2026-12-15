@@ -110,10 +110,6 @@
         "named": true
       },
       {
-        "type": "frozen_expression",
-        "named": true
-      },
-      {
         "type": "handler_expression",
         "named": true
       },
@@ -358,10 +354,6 @@
         },
         {
           "type": "field_expression",
-          "named": true
-        },
-        {
-          "type": "frozen_expression",
           "named": true
         },
         {
@@ -653,10 +645,6 @@
         },
         {
           "type": "field_expression",
-          "named": true
-        },
-        {
-          "type": "frozen_expression",
           "named": true
         },
         {
@@ -1106,10 +1094,6 @@
           },
           {
             "type": "field_expression",
-            "named": true
-          },
-          {
-            "type": "frozen_expression",
             "named": true
           },
           {
@@ -1932,10 +1916,6 @@
             "named": true
           },
           {
-            "type": "frozen_expression",
-            "named": true
-          },
-          {
             "type": "handler_expression",
             "named": true
           },
@@ -2348,25 +2328,6 @@
     }
   },
   {
-    "type": "frozen_expression",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "block",
-          "named": true
-        },
-        {
-          "type": "identifier",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "function_definition",
     "named": true,
     "fields": {
@@ -2712,10 +2673,6 @@
             "named": true
           },
           {
-            "type": "frozen_expression",
-            "named": true
-          },
-          {
             "type": "handler_arms",
             "named": true
           },
@@ -2891,10 +2848,6 @@
           },
           {
             "type": "field_expression",
-            "named": true
-          },
-          {
-            "type": "frozen_expression",
             "named": true
           },
           {
@@ -4828,10 +4781,6 @@
           "named": true
         },
         {
-          "type": "frozen_expression",
-          "named": true
-        },
-        {
           "type": "handler_expression",
           "named": true
         },
@@ -5626,10 +5575,6 @@
   },
   {
     "type": "for",
-    "named": false
-  },
-  {
-    "type": "frozen",
     "named": false
   },
   {

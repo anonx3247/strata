@@ -137,7 +137,7 @@
         },
         {
           "name": "keyword.control.task.strata",
-          "match": "\\b(spawn|await|scope|supervised|select|race|arena|frozen)\\b"
+          "match": "\\b(spawn|await|scope|supervised|select|race|arena)\\b"
         },
         {
           "name": "keyword.other.contract.strata",

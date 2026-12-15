@@ -250,9 +250,7 @@ fn memory(big: Table) -> s64 {
   mut scratch := arena()
   result := scratch (big) {
     scratch := build(big)
-    frozen (scratch) {
-      total(scratch)
-    }
+    total(scratch)
   }
   mut scratch.close()
   result

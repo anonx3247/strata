@@ -7,6 +7,13 @@ use print.print_module
 use syntax.lex.lex
 use parse.parse_module
 use elaborate.elaborate_package
+use syntax.tree.Definition
+use syntax.program.PackageModule
+use syntax.walk.{Node, ExpressionNode, size}
+use print.settings.{definition_scope, module_scope, nodes_in_order}
+use print.sugar_readers.{Placed, PlainForm, read}
+use print.expressions.{expression, anywhere}
+use print.layout.render
 
 /// The text of each module of a stored package, in order.
 pub fn printed_texts(package: Package, dependencies: []Package, settings: Settings) -> []String {
@@ -128,22 +135,71 @@ pub fn chosen_sugar(
   dependencies: []Package,
   path: ModulePath,
   definition: Id,
-  node: Int,
+  node: usize,
   settings: Settings,
 ) -> String? {
-  ?chosen_sugar
+  program := dependencies + [package]
+  module := module_at(package, path)?
+  found := definition_at(module, id: definition)?
+  site := definition_scope(site: module_scope(module, program, settings), definition: found)
+  match nodes_in_order(found).get(node) {
+    Some(ExpressionNode(written)) => {
+      part := Placed { written, start: node + 1 - size(ExpressionNode(written)) }
+      match read(site, part, chained: true) {
+        PlainForm => None,
+        _ => render(
+          document:    expression(site, part, place: anywhere()),
+          width:       settings.width,
+          indentation: settings.indentation,
+        ),
+      }
+    },
+    _ => None,
+  }
 }
 
-/// Whether a text, read where the node at an index of a definition stands, parsed, desugared and elaborated there, is that node.
+/// The module of a package at a path.
+fn module_at(package: Package, path: ModulePath) -> PackageModule? {
+  for module in package.modules {
+    if module.path == path {
+      return module
+    }
+  }
+  None
+}
+
+/// The top-level definition of a module with an id.
+fn definition_at(module: PackageModule, id: Id) -> Definition? {
+  for definition in module.module.definitions {
+    if definition.id == id {
+      return definition
+    }
+  }
+  None
+}
+
+/// The node at an index of a definition of a package.
+fn node_at(package: Package, path: ModulePath, definition: Id, node: usize) -> Node? {
+  found := definition_at(module: module_at(package, path)?, id: definition)?
+  nodes_in_order(found).get(node)
+}
+
+/// Whether the package printed with `text` where the node at an index of a definition stands, read and elaborated again, has that node there.
+/// The printer writes `chosen_sugar` at that place, so `text` is what the printed module holds there.
 pub fn reads_as_node(
   package: Package,
+  folders: WrittenPackage,
   dependencies: []Package,
   path: ModulePath,
   definition: Id,
-  node: Int,
-  text: String,
+  node: usize,
+  settings: Settings,
 ) -> Bool {
-  ?reads_as_node
+  match read_back(package, folders, dependencies, settings) {
+    Ok(again) => node_at(package: again, path, definition, node)
+      == node_at(package, path, definition, node),
+    Err(_) => false,
+  }
 }
 
 /// SPEC.md 2.11 `sugar_choice`: the printer chooses a sugar only where reading it back gives the same node.
@@ -153,13 +209,21 @@ law sugar_choice(
   stored: Package,
   path: ModulePath,
   definition: Id,
-  node: Int,
+  node: usize,
   settings: Settings,
-  text: String,
 )
   requires elaborate_package(written, dependencies) == Ok(stored)
-    && chosen_sugar(package: stored, dependencies, path, definition, node, settings) == Some(text)
-  holds reads_as_node(package: stored, dependencies, path, definition, node, text)
+    && !settings.core
+    && chosen_sugar(package: stored, dependencies, path, definition, node, settings) is Some(_)
+  holds reads_as_node(
+    package: stored,
+    folders: written,
+    dependencies,
+    path,
+    definition,
+    node,
+    settings,
+  )
 
 /// SPEC.md 2.11 `stored_round_trip`: printing a stored package and reading the text back gives the same stored package, under every setting but `core`.
 law stored_round_trip(

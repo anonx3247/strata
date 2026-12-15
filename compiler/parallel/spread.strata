@@ -7,7 +7,7 @@ pub fn spread[C, T, R](context: C, items: []T, work: (C, usize, T) -> R) -> []R 
   results
 }
 
-/// The results of `spread`, each given to `combine` with `into` in the items' order as soon as it and every result before it are in: the root task combines while the carriers still work. `context` and `items` are shared with the tasks, not copied (SPEC.md 10.5); each run is a task of its own, started as a carrier comes free, and its results come to the root task as the run ends, with the run's heap and no copy when they are all it holds (SPEC.md 10.5).
+/// The results of `spread`, each given to `combine` with `into` in the items' order as soon as it and every result before it are in: the root task combines while the carriers still work. `context` and `items` are counted atomically where they are (`arc`, SPEC.md 10.5), once: the tasks hold them with no copy, and a later spread over them walks them no more; each run is a task of its own, started as a carrier comes free, and its results come to the root task as the run ends, with the run's heap and no copy when they are all it holds (SPEC.md 10.5).
 pub fn spread_fold[C, T, R, A](
   context: C,
   items: []T,
@@ -19,9 +19,15 @@ pub fn spread_fold[C, T, R, A](
     Ok(carried) => carried,
     Err(_) => 1,
   }
+  shared_context: Arc[C] = arc {
+    context
+  }
+  shared_items: Arc[[]T] = arc {
+    items
+  }
   queued_fold(
-    context,
-    items,
+    context: shared_context,
+    items:   shared_items,
     work,
     mut into,
     combine,
@@ -46,8 +52,8 @@ fn runs_a_worker() -> usize {
 
 /// `spread_fold` over runs of `length` items, each a task, at most `workers` of them running at once.
 fn queued_fold[C, T, R, A](
-  context: C,
-  items: []T,
+  context: Arc[C],
+  items: Arc[[]T],
   work: (C, usize, T) -> R,
   mut into: A,
   combine: (mut A, R) -> (),
@@ -71,7 +77,15 @@ fn queued_fold[C, T, R, A](
     workers
   }
   if tasks < 2 {
-    folded_run(context, items, from: 0, to: count, work, mut into, combine)
+    folded_run(
+      context: context.held(),
+      items:   items.held(),
+      from:    0,
+      to:      count,
+      work,
+      mut into,
+      combine,
+    )
     return
   }
   scope {
@@ -123,28 +137,15 @@ pub fn run_queue(capacity: Natural) -> (Sender[usize], Receiver[usize]) {
 }
 
 /// The channel the workers send each run's results back on.
-pub fn runs_done[R](capacity: Natural) -> (Sender[RunDone[R]], Receiver[RunDone[R]]) {
+pub fn runs_done[R](capacity: Natural) -> (Sender[Arc[RunDone[R]]], Receiver[Arc[RunDone[R]]]) {
   channel(capacity)
 }
-
-/// `body` given `shared` and `context`, inside a scope that shares `shared` with a task of its own (SPEC.md 10.5): each `spread` in `body` finds `shared` shared already and walks it no more, where each would walk it again in a scope of its own. Nothing changes `shared` where it is while `body` runs.
-pub fn shared_across[S, C, R](shared: S, context: C, body: (S, C) -> R) -> R {
-  scope {
-    holder: Task[()] = spawn held(shared)
-    result: R = body(shared, context)
-    await holder
-    result
-  }
-}
-
-/// A task that holds a value and does nothing with it: while it may run, its scope shares the value.
-fn held[S](_value: S) {}
 
 /// A run's results, as a worker sends them back.
 pub type RunDone[R] = { pub run: usize, pub results: []R }
 
 /// The results of runs `0` up to `runs` as they arrive on `done`, joined in the runs' order: a run's results come before the next run's, whichever ended first.
-pub fn results_in_order[R](done: Receiver[RunDone[R]], runs: usize) -> []R {
+pub fn results_in_order[R](done: Receiver[Arc[RunDone[R]]], runs: usize) -> []R {
   mut waiting: Dict[usize, []R] = Dict {}
   mut joined: []R = []
   mut next: usize = 0
@@ -156,7 +157,7 @@ pub fn results_in_order[R](done: Receiver[RunDone[R]], runs: usize) -> []R {
         next += 1
       },
       None => match done.recv() {
-        Some(arrived) => mut waiting.insert(key: arrived.run, value: arrived.results),
+        Some(arrived) => mut waiting.insert(key: arrived.held().run, value: arrived.held().results),
         None => {
           next = runs
         },
@@ -168,15 +169,15 @@ pub fn results_in_order[R](done: Receiver[RunDone[R]], runs: usize) -> []R {
 
 /// A run's task: `work` over the run's items, then the run's number sent on `finished`; its value is the run's results, which come to the root task with the task's heap when they are all it holds (SPEC.md 10.5).
 fn ran[C, T, R](
-  context: C,
-  items: []T,
+  context: Arc[C],
+  items: Arc[[]T],
   work: (C, usize, T) -> R,
   finished: Sender[usize],
   run, step: usize,
 ) -> []R {
   from := run.saturating_mul(step)
   to := from.saturating_add(step).min(items.len())
-  results := run_of(context, items, from, to, work)
+  results := run_of(context: context.held(), items: items.held(), from, to, work)
   _ := finished.send(run)
   results
 }
@@ -235,7 +236,19 @@ law queued_fold_is_sequential[C, T, R, A: Eq](
 )
   holds {
     mut queued := start
-    queued_fold(context, items, work, into: mut queued, combine, workers, length)
+    queued_fold(
+      context: arc {
+        context
+      },
+      items:   arc {
+        items
+      },
+      work,
+      into: mut queued,
+      combine,
+      workers,
+      length,
+    )
     mut sequential := start
     folded_run(context, items, from: 0, to: items.len(), work, into: mut sequential, combine)
     queued == sequential

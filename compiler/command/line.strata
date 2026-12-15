@@ -762,6 +762,8 @@ type Command =
     seed: String?,
     /// Read and keep no proofs in strata.proofs.
     no_cache: Bool,
+    /// Print the prover's hash: the hash of the code hashes of the definitions of `verification` (run on `compiler`).
+    prover_hash: Bool,
     /// Results as JSON, one object a line.
     json: Bool,
     /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
@@ -1311,10 +1313,11 @@ pub fn around_and_read(
   cap process: Process,
 ) -> (Around ! []Report, Parsed ! []Report) {
   scope {
+    store := store_of(options, cap disk, cap process)
     reading: Task[Parsed ! []Report] = spawn read_current(
-      folder: options.folder,
+      folder: options.folder.copy(),
       name:   None,
-      store:  store_of(options, cap disk, cap process),
+      store:  store.copy(),
       cap disk,
     )
     around := load_around(options, lazy, cap disk, cap process)

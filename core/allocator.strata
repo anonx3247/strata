@@ -271,16 +271,42 @@ pub fn arena_left(scratch: Arena, value, copy, before, held: s64) -> s64 {
 /// An allocator whose `allocate` gives counted blocks of a heap of its own, freed into it through their page wherever their last holder lets go (SPEC.md 10.3). An allocator without one gives raw memory: its blocks are never counted, and are given back by its `free` when the block they were made in ends.
 pub contract OwnHeap {}
 
+/// A value frozen in a region (SPEC.md 10.4): never counted, never changed, read by any task. It reads through as its `T`.
+pub type Frozen[T] = { value: T }
+
+/// A value counted atomically, made by `arc { body }` (SPEC.md 10.5): any task may hold it. It reads through as its `T`.
+pub type Arc[T] = { value: T }
+
+impl[T] Frozen[T] {
+  /// The frozen value, as its `T`.
+  pub fn held(self) -> T {
+    self.value
+  }
+}
+
+impl[T] Arc[T] {
+  /// The value counted atomically, as its `T`.
+  pub fn held(self) -> T {
+    self.value
+  }
+}
+
+/// A type whose values cross tasks (SPEC.md 9.6): met by each type the crossing check accepts, never by an impl. A type parameter bound by it may be sent, captured by a task or given to one.
+pub contract Crosses {}
+
+/// An allocator whose block gives its value frozen (SPEC.md 10.4): the value is frozen in place at the block's end, `Frozen[T]`.
+pub contract FreezingHeap {}
+
 /// An allocator whose block gives its value counted atomically (SPEC.md 10.5): at the block's end every block the value reaches is counted atomically where it is (`arc_sealed`).
 pub contract AtomicHeap {}
 
 /// The global atomically counted allocator (SPEC.md 10.5): `arc { body }` builds a value any task may hold, in the running thread's heap of `arc`.
-pub type Arc = { heap: s64 }
+pub type ArcAllocator = { heap: s64 }
 
-/// The `Arc`: `arc { body }`.
-pub let arc: Arc = Arc { heap: 0 }
+/// The atomically counted allocator: `arc { body }`.
+pub let arc: ArcAllocator = ArcAllocator { heap: 0 }
 
-impl Allocator for Arc {
+impl Allocator for ArcAllocator {
   fn counting(self) -> Counting {
     Atomic
   }
@@ -297,9 +323,9 @@ impl Allocator for Arc {
     requires self.live() == 0 {}
 }
 
-impl OwnHeap for Arc
+impl OwnHeap for ArcAllocator
 
-impl AtomicHeap for Arc
+impl AtomicHeap for ArcAllocator
 
 /// Makes `allocator` the one the running code allocates with (`allocator { body }`, SPEC.md 10.3), with `closure_dropper` the address of its `drop_closure_under` (0 for an allocator with a heap of its own), and gives the word of the one it was, 0 for none.
 pub fn allocator_entered[A: Allocator](allocator: A, closure_dropper: s64) -> s64 {

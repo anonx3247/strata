@@ -102,7 +102,7 @@ use stored.numbers.{IntegerKind, integer_kind}
 use storage.interim_hashes.interim_stamp
 use storage.hashes.{entry_hashes, key_names}
 use storage.file_layout.Hash
-use bytes.sha256.hexadecimal
+use bytes.sha256.{hexadecimal, sha256}
 use verification.smt.terms.{
   Sort,
   IntegerSort,
@@ -1236,15 +1236,20 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
   }
 }
 
-/// The interface hash of a callee, as hex; the callee's contract becomes something the definition being walked depends on.
+/// The interface hash of a callee, as hex, another hash when the callee is pure (a pure callee is one function of the logic, so a change of purity changes the stamp); the callee's contract becomes something the definition being walked depends on.
 fn interface_stamp(mut walk: Walk, key: String) -> String {
-  text := match walk.places.get(key) {
+  mut text := match walk.places.get(key) {
     Some(placed) => if walk.hashing {
       hashes_of(mut walk, module: placed.module, top: placed.top).0
     } else {
       no_hash()
     },
     None => no_hash(),
+  }
+  text = if walk.pure_callees.contains(key) {
+    hexadecimal(sha256((text + " pure").bytes())).slice(from: 0, to: 32)
+  } else {
+    text
   }
   mut walk.depends.insert(key: "contract:" + key, value: text)
   if !walk.relied_on.contains(key) {

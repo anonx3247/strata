@@ -65,7 +65,7 @@ law mirror_twice[T](_tree: Tree[T])
 
 ## What a proof buys
 
-Verdicts are kept in the package's `strata.proofs`, each found for a definition's code hash and stamp under one prover's version: a definition that didn't change isn't proven again. `strata build` leaves out every run-time check proven there; `--no-verify` keeps them all. `build --release` runs `verify` first.
+Verdicts are kept in the package's `strata.proofs`, each found for a definition's code hash and stamp under one prover (the hash of its definitions' code hashes); the file is committed. A definition that didn't change isn't proven again. `strata build` leaves out every run-time check proven there; `--no-verify` keeps them all. `build --release` runs `verify` first.
 
 `build --release --certify` writes `EXE.certificate`: the proofs, tied to the executable's hash. `strata check-certificate FOLDER NAME.certificate` builds the package again, compares, and replays each proof.
 

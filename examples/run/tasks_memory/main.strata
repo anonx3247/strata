@@ -57,17 +57,20 @@ fn main(cap console: Console) {
   mut ending.close()
   console.print(f"an arena's value: {last[0]} and {last[1]}")
   words := ["frozen", "values", "are", "read", "by", "any", "task"]
-  counts: []Int = frozen (words) {
-    scope {
-      tasks: []Task[Int] = [(spawn longest(words, at_least: size)) for size in [
-        3,
-        4,
-        5,
-        6,
-      ]]
-      await tasks
-    }
+  mut region := frozen()
+  frozen_words: Frozen[[]String] = region {
+    words
   }
+  counts: []Int = scope {
+    tasks: []Task[Int] = [(spawn longest(words: frozen_words, at_least: size)) for size in [
+      3,
+      4,
+      5,
+      6,
+    ]]
+    await tasks
+  }
+  mut region.close()
   console.print(
     f"words of 3, 4, 5 and 6 bytes or more: {counts[0]} {counts[1]} {counts[2]} {counts[3]}",
   )

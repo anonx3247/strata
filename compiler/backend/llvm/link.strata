@@ -128,6 +128,9 @@ pub fn link(
     if cache != "" {
       _ := disk.make_folder(cache)
     }
+    shared_plan: Arc[BuildPlan] = arc {
+      plan
+    }
     problems: []String = scope {
       mut handles: []Task[String] = []
       mut at: usize = 0
@@ -139,29 +142,31 @@ pub fn link(
           always_on_passes()
         }
         position := at
-        mut handles.push(spawn part_object(
-          plan,
-          position,
-          object_path: path + ".o",
-          passes,
-          generation: CodeGeneration {
-            level: if optimized {
-              2
-            } else if optimizes_code || part_optimized(plan, position) {
-              1
-            } else {
-              0
-            },
-            fast_selection: !optimized,
-          },
-          dump_path:  if emits_llvm {
-            path
-          } else {
-            ""
-          },
-          cache,
-          cap disk,
-        ))
+        level: s32 = if optimized {
+          2
+        } else if optimizes_code || part_optimized(plan, position) {
+          1
+        } else {
+          0
+        }
+        dump_path := if emits_llvm {
+          path
+        } else {
+          ""
+        }
+        object_path := path + ".o"
+        mut handles.push(
+          spawn part_object(
+            plan: shared_plan,
+            position,
+            object_path: object_path.copy(),
+            passes:      passes.copy(),
+            generation:  CodeGeneration { level, fast_selection: !optimized },
+            dump_path:   dump_path.copy(),
+            cache:       cache.copy(),
+            cap disk,
+          ),
+        )
         at += 1
       }
       await handles
@@ -199,14 +204,14 @@ pub fn link(
 
 /// Compiles the part `position` of `plan` to the object `object_path` as `module_object` does, through `passes` at `generation`; a problem, or "". The object is copied from the folder `cache` when it holds one under the part's key (`part_key`), and copied there once compiled; with no `cache`, or a `dump_path` to write the module to, it is compiled alone.
 fn part_object(
-  plan: BuildPlan,
+  plan: Arc[BuildPlan],
   position: usize,
   object_path, passes: String,
   generation: CodeGeneration,
   dump_path, cache: String,
   cap disk: Files,
 ) -> String {
-  part := module_plan(plan, position)
+  part := module_plan(plan: plan, position)
   if cache == "" || dump_path != "" {
     return module_object(part, bitcode_path: "", object_path, passes, generation, dump_path)
   }
@@ -447,19 +452,24 @@ pub fn library_object(
   prepare_in_process(inline_limit: inline_limit())
   count := plan.parts.max(1)
   paths: []String = [f"{output}.part{at}.o" for at in 0..count]
+  shared_plan: Arc[BuildPlan] = arc {
+    plan
+  }
   problems: []String = scope {
     mut handles: []Task[String] = []
     for at in 0..count {
       optimized := plan.allocator_last && at + 1 == count
+      object_path := paths.get(at) or ""
+      passes := if optimized {
+        "default<O2>"
+      } else {
+        always_on_passes()
+      }
       mut handles.push(spawn module_object(
-        part:         module_plan(plan, position: at),
+        part:         module_plan(plan: shared_plan, position: at),
         bitcode_path: "",
-        object_path:  paths.get(at) or "",
-        passes:       if optimized {
-          "default<O2>"
-        } else {
-          always_on_passes()
-        },
+        object_path:  object_path.copy(),
+        passes:       passes.copy(),
         generation:   CodeGeneration {
           level: if optimized {
             2

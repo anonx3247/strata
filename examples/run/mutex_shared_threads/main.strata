@@ -4,7 +4,7 @@ use std.io.Console
 use std.process.Process
 
 /// `rounds` bodies on `cells`, alternating between them, each growing the list by a few items and dropping it past 64.
-fn churned(cells: []Mutex[[]s64], first, rounds: s64) -> usize {
+fn churned(cells: Arc[[]Mutex[[]s64]], first, rounds: s64) -> usize {
   mut total: usize = 0
   for round in 0..rounds {
     which: usize = if (first + round) % 2 == 0 {
@@ -12,7 +12,7 @@ fn churned(cells: []Mutex[[]s64], first, rounds: s64) -> usize {
     } else {
       1
     }
-    total += cells[which].lock(mut values -> {
+    total += cells.held()[which].lock(mut values -> {
       for item in 0..3 {
         mut values.push(round + item)
       }
@@ -26,7 +26,9 @@ fn churned(cells: []Mutex[[]s64], first, rounds: s64) -> usize {
 }
 
 fn main(cap console: Console, cap process: Process) {
-  cells: []Mutex[[]s64] = [mutex([]) for _ in 0..process.arguments().len() + 2]
+  cells: Arc[[]Mutex[[]s64]] = arc {
+    [mutex([]) for _ in 0..process.arguments().len() + 2]
+  }
   done: usize = scope {
     tasks: []Task[usize] = [
       spawn churned(cells, first: 0, rounds: 200000),
@@ -41,7 +43,7 @@ fn main(cap console: Console, cap process: Process) {
     }
     count
   }
-  first := cells[0].lock(mut values -> values.len())
-  second := cells[1].lock(mut values -> values.len())
+  first := cells.held()[0].lock(mut values -> values.len())
+  second := cells.held()[1].lock(mut values -> values.len())
   console.print(f"{done} tasks done, {first <= 66 && second <= 66}")
 }

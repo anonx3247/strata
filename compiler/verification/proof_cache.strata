@@ -9,6 +9,7 @@ use syntax.tree.{Modules, path_of}
 use stored.index.{key_text, module_text}
 use storage.hashes.key_names
 use verification.smt.solver.default_budget
+use verification.prover_hash.prover_hash
 
 /// The verdict kinds a cache keeps, in the order of their numbers in the file.
 pub type CachedKind =
@@ -66,9 +67,9 @@ pub type Lookup =
 /// Bytes being read, and the offset reached.
 type Reader = { bytes: []Int, at: usize }
 
-/// The version of this prover with the solver's budget: a cache made by another, or under another budget, is not read.
+/// The prover's identity: the hash of its own modules and the solver's budget. A cache made by another prover, or under another budget, is not read; a change to the compiler outside the prover keeps every verdict.
 pub fn prover_version() -> String {
-  f"next-prover 7, budget {default_budget()}"
+  f"prover {prover_hash()}, budget {default_budget()}"
 }
 
 /// A cache with no verdict.
@@ -365,6 +366,16 @@ pub fn entry_for(cache: ProofCache, definition: String, node: usize, part: Int) 
   )
 }
 
+/// The verdict kept for the `holds` of the law `key` (its key as the cache holds it: `read_run_cache` gives this run's), with the rung that gave it (1 static, 2 the solver, 3 the kernel). It stands only for the code hash and stamp it records: a caller compares them with the law's now before trusting it.
+pub fn law_verdict(cache: ProofCache, key: String) -> CachedVerdict? {
+  cache.verdicts.find(cached -> cached.definition == key && cached.what == law_holds_code())
+}
+
+/// The number `kind_code` gives a law's `holds`.
+fn law_holds_code() -> Int {
+  6
+}
+
 /// What the cache gives for an obligation of a definition with this code hash and stamp, whose facts come from `origins`.
 pub fn look_up(
   cache: ProofCache,
@@ -516,13 +527,18 @@ pub fn read_cache(folder, prover: String, cap disk: Files) -> ProofCache {
   }
 }
 
-/// Writes a package's proof cache beside its `strata.toml`.
+/// Writes a package's proof cache beside its `strata.toml`: to a file beside it first, then renamed over it, so a run stopped while writing leaves the last whole file.
 pub fn write_cache(folder: String, cache: ProofCache, cap disk: Files) -> () ! String {
   mut bytes: []u8 = []
   for byte in encode(cache) {
     mut bytes.push(u8(byte) except 0)
   }
-  match disk.write_bytes(path: folder + "/strata.proofs", contents: bytes) {
+  writing := folder + "/strata.proofs.writing"
+  match disk.write_bytes(path: writing, contents: bytes) {
+    Ok(_) => (),
+    Err(problem) => return problem.message,
+  }
+  match disk.rename(from: writing, to: folder + "/strata.proofs") {
     Ok(_) => (),
     Err(problem) => problem.message,
   }

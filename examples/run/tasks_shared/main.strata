@@ -1,4 +1,4 @@
-//! Captures shared by the scope (SPEC.md 10.5): four tasks read one list of 100000 numbers and two a record that holds texts, both bound before the scope, and no task gets a copy; a value bound inside the scope is copied. The scope's own task goes on using the values meanwhile: a change makes its variable hold a new value, and the tasks still read the one they were given.
+//! Values shared with tasks through `arc` (SPEC.md 9.6, 10.5): four tasks read one list of 100000 numbers and two a record that holds texts, both built in `arc`, and no task gets a copy; a list given with `.copy()` is a copy the task holds alone. The scope's own task goes on using the values meanwhile: a change makes its variable hold a new value, and the tasks still read the one they were given.
 
 use std.io.Console
 
@@ -23,22 +23,24 @@ fn main(cap console: Console) {
   for number in 0..100000 {
     mut numbers.push(number)
   }
-  settings := Settings { name: "task", words: ["shared", "by", "the", "scope"] }
-  shared := numbers
+  settings: Arc[Settings] = arc {
+    Settings { name: "task", words: ["shared", "by", "the", "scope"] }
+  }
+  shared: Arc[[]Int] = arc {
+    numbers
+  }
   totals: []Int = scope {
     mut tasks: []Task[Int] = []
     for from in [0, 1, 2, 3] {
       mut tasks.push(spawn sum(shared, from))
     }
-    first: Task[String] = spawn described(settings, number: 1)
-    second: Task[String] = spawn described(settings, number: 2)
+    first: Task[String] = spawn described(settings: settings, number: 1)
+    second: Task[String] = spawn described(settings: settings, number: 2)
     mut numbers.push(1000000)
     inside := [7, 8, 9]
-    copied: Task[Int] = spawn sum(inside, from: 0)
+    copied: Task[Int] = spawn sum(inside.copy(), from: 0)
     console.print(f"{await first}; {await second}")
-    console.print(
-      f"a list made inside the scope is copied for its task: {await copied}",
-    )
+    console.print(f"a list made inside the scope is copied for its task: {await copied}")
     await tasks
   }
   console.print(

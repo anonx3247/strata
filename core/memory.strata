@@ -1,6 +1,7 @@
 //! Ownership asked for (SPEC.md 10.7, to try; 12.9), and the laws of memory (10.8) over `run_model`: stated. The runtime keeps them by giving each task a heap of its own, a value that crosses as blocks copied for the task that takes it, and frozen blocks a count that is never changed; the examples run with every freed block poisoned and no block left at the end.
 
 use runtime.{
+  runtime_panic,
   word_of,
   value_of,
   owned_of,
@@ -39,7 +40,14 @@ use pages.{
   HEAP_FAMILY,
   HEAP_MUTEX_CELL,
   heap_end,
+  heap_start,
+  pool_linked,
+  allocate_in,
+  free_from,
+  running_heap,
+  HEAP_COUNTING,
 }
+use allocator.{Allocator, Counting, OwnHeap, FreezingHeap, Frozen}
 use channel.{Sender, Receiver}
 use numbers.{MachineInteger, int_word}
 use collections.{Buffer, packed_size, packed_load, packed_store}
@@ -60,6 +68,10 @@ use run_model.{
   is_frozen,
   is_static,
   is_cell,
+  is_owned,
+  given_to_task,
+  is_atomically_counted,
+  is_closure,
   mutex_of,
   holds_lock,
   MutexLock,
@@ -71,8 +83,6 @@ use run_model.{
   held_only_within,
   frozen_end,
   count_at,
-  frozen_leave,
-  reaches_frozen_copy,
 }
 
 /// A value with one owner and no count: never copied, only moved with `move`.
@@ -89,6 +99,90 @@ impl[T] Owned[T] {
     self.value
   }
 }
+
+/// A frozen region (SPEC.md 10.4): `region { body }` builds its value in the region's heap and freezes it there; `region.freeze(x)` freezes a value made elsewhere. Its values live until it closes. `links` is a block of one word, the first of the region's links, each a block of three words: a region of the runtime's, a closure holding the original of the value frozen in it, and the next link.
+pub type FrozenRegion = { heap: s64, links: s64 }
+
+/// A new frozen region, inside the running task's heap.
+pub fn frozen() -> FrozenRegion {
+  running := running_heap()
+  if running == 0 {
+    _ := runtime_panic(word_of("a frozen region with no heap"))
+  }
+  heap := heap_start(near: running, outer: running)
+  _ := runtime_store(address: heap, offset: HEAP_COUNTING, value: COUNTED_PLAIN)
+  pool_linked(task_heap: runtime_load(address: running, offset: HEAP_FAMILY), pool: heap)
+  links := runtime_allocate(1)
+  _ := runtime_store(address: links, offset: 0, value: 0)
+  FrozenRegion { heap, links }
+}
+
+extern c fn strata_freeze(value, copy: s64) -> s64
+
+extern c fn strata_frozen_value(region: s64) -> s64
+
+extern c fn strata_frozen_end(region, input: s64) -> s64
+
+impl FrozenRegion {
+  /// `_value` frozen in the region, as `region { _value }` gives it.
+  pub fn freeze[T](self, _value: T) -> Frozen[T] {
+    self {
+      _value
+    }
+  }
+}
+
+/// The value of `region { body }`: the body's value frozen where it is when it is held only within itself, else copied into a region of the runtime's; never counted from then until the region closes, which gives the original its counts back and lets go of it (SPEC.md 10.4).
+pub fn frozen_sealed[T](_value: T, region: FrozenRegion) -> T {
+  made := strata_freeze(value: word_of(_value), copy: copy_routine_of(_value))
+  original := () -> {
+    _ := _value
+  }
+  retain(original)
+  link := runtime_allocate(3)
+  _ := runtime_store(address: link, offset: 0, value: made)
+  _ := runtime_store(address: link, offset: 1, value: word_of(original))
+  _ := runtime_store(
+    address: link,
+    offset:  2,
+    value:   runtime_load(address: region.links, offset: 0),
+  )
+  _ := runtime_store(address: region.links, offset: 0, value: link)
+  value_of(strata_frozen_value(region: made))
+}
+
+impl Allocator for FrozenRegion {
+  fn counting(self) -> Counting {
+    Plain
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    allocate_in(heap: self.heap, words, packed: false)
+  }
+  fn free(mut self, block: s64 where it > 16) {
+    free_from(running: self.heap, block)
+  }
+  fn live(self) -> s64 where it >= 0 {
+    0
+  }
+  fn close(mut self)
+    requires self.live() == 0 {
+    mut link := runtime_load(address: self.links, offset: 0)
+    while link != 0 {
+      _ := strata_frozen_end(region: runtime_load(address: link, offset: 0), input: 0)
+      dropped: () -> () = owned_of(runtime_load(address: link, offset: 1))
+      _ := dropped
+      next := runtime_load(address: link, offset: 2)
+      _ := runtime_free(link)
+      link = next
+    }
+    _ := runtime_free(self.links)
+    heap_end(heap: self.heap)
+  }
+}
+
+impl OwnHeap for FrozenRegion
+
+impl FreezingHeap for FrozenRegion
 
 /// One value several places of one task share and change (SPEC.md 10.6): a handle to a block of whether a `snapshot` or `mutate` of it is running (`IDLE` when none is), the address of the link block its `Weak`s share (0 until one is made), and the value, in a buffer of one element.
 pub type Ref[T] = { state: s64, link: s64, cell: Buffer[T] }
@@ -500,6 +594,17 @@ fn copied_into[V](value: V, place: s64 where it != 0) -> V {
   owned_of(runtime_heap_copy(place, value: word_of(value), copy))
 }
 
+/// `x.copy()` of a type with no `copy` of its own (SPEC.md 9.6): a deep copy in the running heap, held once, each block it reaches copied once however often it is reached. `strata run --copies` reports it.
+pub fn copied[T](_value: T) -> T {
+  place := runtime_allocate(3)
+  _ := runtime_store(address: place, offset: 0, value: running_heap())
+  _ := runtime_store(address: place, offset: 1, value: 0)
+  _ := runtime_store(address: place, offset: 2, value: 0)
+  made := copied_into(value: _value, place)
+  _ := runtime_free(place)
+  made
+}
+
 /// The third word of a heap's three that `strata_heap_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
 let ARC_SEAL: s64 = -2
 
@@ -799,10 +904,50 @@ law arena_counts_nothing(run: Run, region: ArenaId, made: Block, at: Time)
   requires inside(run, block: made, arena_: region)
   holds !count_changed(run, block: made, at)
 
+/// Owned is deep (SPEC.md 10.7): a counted block an `Owned` block reaches has one holder, within the value, so moving it to a task hands over the whole value.
+law owned_is_deep(run: Run, owner, inner: Block, at: Time)
+  requires is_owned(run, block: owner)
+    && reaches(run, from: owner, to: inner, at)
+    && !is_frozen(run, block: inner)
+    && !is_static(run, block: inner)
+    && !is_cell(run, block: inner)
+  holds count_at(run, block: inner, at) == 1
+
+/// A function value given to a task captures only what crosses (SPEC.md 9.6): each block it points to is frozen, static, a cell, counted atomically, an `Owned`'s, or another such function value.
+law function_value_crosses(run: Run, closure, captured: Block, at: Time)
+  requires is_closure(run, block: closure)
+    && given_to_task(run, block: closure, at)
+    && points_to(run, from: closure, to: captured, at)
+  holds is_frozen(run, block: captured)
+    || is_static(run, block: captured)
+    || is_cell(run, block: captured)
+    || is_atomically_counted(run, block: captured)
+    || is_owned(run, block: captured)
+    || is_closure(run, block: captured)
+
+/// A spawned call's argument the spawner evaluated to a fresh value (`x.copy()`, or a call given only what crosses) moves into the task (SPEC.md 9.6): each block it reaches is held once, by the task.
+law spawned_argument_moves(run: Run, argument, inner: Block, at: Time)
+  requires given_to_task(run, block: argument, at)
+    && reaches(run, from: argument, to: inner, at)
+    && !is_frozen(run, block: inner)
+    && !is_static(run, block: inner)
+    && !is_cell(run, block: inner)
+    && !is_atomically_counted(run, block: inner)
+  holds count_at(run, block: inner, at) == 1
+
+/// `x.copy()` is the same value as `x` (SPEC.md 9.6).
+law copy_is_same[T: Eq](value: T)
+  holds value.copy() == value
+
 /// Frozen blocks reach only frozen and static blocks.
 law frozen_closed(run: Run, shared, target: Block, at: Time)
   requires is_frozen(run, block: shared) && points_to(run, from: shared, to: target, at)
   holds is_frozen(run, block: target) || is_static(run, block: target)
+
+/// SPEC.md 10.4 `region_values_dropped_before_close`: a frozen region's values are let go of before its `close`, so a frozen block its close frees is held by nothing.
+law region_values_dropped_before_close(run: Run, value: Block, at: Time)
+  requires is_frozen(run, block: value) && freed(run, block: value, at)
+  holds !reachable(run, block: value, at)
 
 /// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Ref`'s block is freed.
 law weak_never_keeps(run: Run, link: WeakLink, at: Time)
@@ -814,26 +959,21 @@ law frozen_in_place(run: Run, original: Block, at: Time)
   requires held_only_within(run, block: original, at)
   holds frozen_copy(run, original, at) == original
 
-/// A value frozen in place is counted again from the end of its `frozen` block, with the counts it had when frozen.
+/// A value frozen in place is counted again from the close of its frozen region, with the counts it had when frozen.
 law frozen_in_place_thaws(run: Run, original: Block, at: Time)
   requires held_only_within(run, block: original, at)
   holds count_at(run, block: original, at: frozen_end(run, began: at))
     == count_at(run, block: original, at)
-
-/// A value leaving a `frozen` block with no block of the region's copy leaves with no copy: each of its words reaching a block frozen in place holds it from the block's end.
-law frozen_leaves_in_place(run: Run, left: Block, at: Time)
-  requires !reaches_frozen_copy(run, block: left, at)
-  holds frozen_leave(run, left, at) == left
 
 /// SPEC.md 10.8 `freezing_keeps_values`: freezing keeps the value, and its size.
 law freezing_keeps_values[T: Eq](value: T, run: Run, original: Block, at: Time)
   holds words_reached(run, block: frozen_copy(run, original, at), at)
     == words_reached(run, block: original, at)
     && {
-      kept := value
-      frozen (kept) {
-        kept == value
-      }
+      mut region := frozen()
+      kept := region.freeze(value).held() == value
+      mut region.close()
+      kept
     }
 
 /// The counts an arena's inputs had before its block began (SPEC.md 10.3), in a block given back by `arena_inputs_restore`: how many words are used, the room, and the buffer of pairs (a block, its count).

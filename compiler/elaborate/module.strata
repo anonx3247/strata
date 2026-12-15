@@ -127,11 +127,11 @@ use elaborate.state.{
   to_upper_camel,
 }
 use elaborate.declare.{Declared, interface, whole, bodies}
-use elaborate.keeping.{keeping_of, keeps}
+use elaborate.keeping.{keeping_of, keeps, gives_to_task, other_holder}
 use elaborate.purity.waiting_functions
 use elaborate.constants.constant_problems
 use stored.index.build_index
-use parallel.spread.{spread, shared_across}
+use parallel.spread.spread
 
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.
@@ -271,9 +271,9 @@ pub fn elaborate_package(
     mut writtens.push(work.written)
     mut bare.push(Work { ...work, written: no_module() })
   }
-  passed: Passed = shared_across(
-    shared:  writtens,
-    context: Passes {
+  passed := passes(
+    writtens,
+    given: Passes {
       works: bare,
       opening,
       base,
@@ -282,7 +282,6 @@ pub fn elaborate_package(
       dependencies,
       package_name: written.name,
     },
-    body:    passes,
   )
   for found in passed.problems {
     mut problems.push(found)
@@ -347,14 +346,18 @@ pub fn elaborate_package(
   Package { name: written.name, modules }
 }
 
-/// The calls that lend an `Owned` variable, with no `move`, to a parameter its callee keeps (SPEC.md 10.7), each as a problem.
+/// The calls that lend an `Owned` variable, with no `move`, to a parameter its callee keeps (SPEC.md 10.7), and that give a lambda capturing what can't cross tasks to a parameter its callee gives to a task (SPEC.md 9.6), each as a problem.
 fn kept_lends(
   world: World,
   dependencies: []Package,
   package_name: String,
   works: []Work,
 ) -> []Problem {
-  if works.all(work -> work.state.owned_lends.len() == 0) {
+  if works.all(
+    work -> work.state.owned_lends.len() == 0
+      && work.state.lambda_givens.len() == 0
+      && work.state.owned_takes.len() == 0,
+  ) {
     return []
   }
   mut own: []PackageModule = []
@@ -374,6 +377,34 @@ fn kept_lends(
             module: work.path,
             position: lend.position,
             message: f"`{lend.callee_name}` keeps its parameter `{lend.parameter_name}` (it stores, sends, returns or moves it): write `move {lend.argument}` to give `{lend.argument}` away",
+          },
+        )
+      }
+    }
+    for taken in work.state.owned_takes {
+      match other_holder(
+        mut keeping,
+        function: taken.definition,
+        taker:    taken.taker,
+        binder:   taken.binder,
+      ) {
+        Some(holder) => mut problems.push(
+          Problem {
+            module: work.path,
+            position: taken.position,
+            message: f"`owned({taken.name})` takes a value with one holder, and {holder} holds `{taken.name}`'s too: write `owned({taken.name}.copy())` (SPEC.md 10.7)",
+          },
+        ),
+        None => (),
+      }
+    }
+    for given in work.state.lambda_givens {
+      if gives_to_task(mut keeping, function: given.callee, parameter: given.parameter) {
+        mut problems.push(
+          Problem {
+            module: work.path,
+            position: given.position,
+            message: f"`{given.callee_name}` gives its parameter `{given.parameter_name}` to a task, and this lambda captures a value that can't cross tasks: give it a `.copy()`, a `Frozen[T]`, an `Arc[T]`, a `Mutex` or an actor instead (SPEC.md 9.6)",
           },
         )
       }
@@ -442,8 +473,9 @@ type Passed = {
 
 /// The passes over a package's modules, each spread over them: interfaces
 /// declared, their expressions elaborated, then their bodies; `writtens`
-/// holds each module's written tree at its position, shared once with the
-/// tasks of every pass.
+/// holds each module's written tree at its position. A package that may apply
+/// a type function has its own types indexed first: from its bodies finished
+/// when it defines one, else from its declarations alone.
 fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
   base := given.base
   is_core := given.is_core
@@ -461,12 +493,17 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
   }
   record_capability_types(mut first_world, capability: core.capability)
   mut second := declare_all(works: first, writtens, seen: first_world, core, expressions: true)
-  if defines_type_function(world: first_world, package: package_name)
-    || applies_type_functions(world: first_world) {
+  defines := defines_type_function(world: first_world, package: package_name)
+  if defines || applies_type_functions(world: first_world) {
     mut unread_early: []Problem = []
     early_world := read_works(base, works: second, problems: mut unread_early)
     mut early: []PackageModule = []
-    for finished_early in finish_all(works: second, writtens, seen: early_world, core) {
+    early_works := if defines {
+      finish_all(works: second, writtens, seen: early_world, core)
+    } else {
+      second
+    }
+    for finished_early in early_works {
       mut early.push(
         PackageModule {
           path: finished_early.path,
