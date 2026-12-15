@@ -239,11 +239,9 @@ pub type Routine = {
   pub name:       String,
   pub parameters: []ValueType,
   pub result:     ValueType,
-  /// How many values the function has: its parameters and what its instructions define.
-  pub values: usize,
-  pub slots:  usize,
-  pub blocks: []BasicBlock,
-  /// The kind of each value, by its index. A value past the list's end is `Plain`.
+  pub slots:      usize,
+  pub blocks:     []BasicBlock,
+  /// The kind of each value, by its index: one for each of its parameters and each value its instructions define.
   pub value_kinds: []Kind,
   /// The kind of each slot. A counted slot holds one count of the block its word is the address of.
   pub slot_kinds: []Kind,
@@ -848,7 +846,7 @@ fn fits_among(program: Program, signatures: Dict[String, Signature], function: R
         return false
       }
       if own.value < function.parameters.len()
-        || own.value >= function.values
+        || own.value >= function.value_kinds.len()
         || taken.contains(own) {
         return false
       }

@@ -10,6 +10,7 @@ use backend.mir.{
   CallNamed,
   FunctionAddress,
   IntegerConstant,
+  Plain,
 }
 
 /// The prefix of the instances of core's `mutex`, and of `mutex_at`, which takes the site.
@@ -195,8 +196,8 @@ fn routine_placed(
         CallNamed { function, arguments } => match makers.get(function) {
           Some(taker) => if whole || routine.looped_callees.contains(function) {
             site += 1
-            number := ValueIndex(placed.values)
-            placed.values += 1
+            number := ValueIndex(placed.value_kinds.len())
+            mut placed.value_kinds.push(Plain)
             mut instructions.push(
               Instruction {
                 defines: number,
