@@ -69,3 +69,32 @@ fn bumped_in_loop(_count: Int) -> Int {
 law bumped_in_loop_four()
   holds bumped_in_loop(4) == 6
   by simplify
+
+fn taken(mut counter: Int) -> Int {
+  before := counter
+  counter -= 1
+  before
+}
+
+fn taken_twice_inside(_start: Int) -> Int {
+  mut counter := _start
+  first := taken(mut counter) + 1
+  first + counter
+}
+
+law taken_twice_inside_doubles(start: Int)
+  holds taken_twice_inside(start) == 2 * start
+  by simplify
+
+fn taken_inside_loop(_rounds: Int) -> Int {
+  mut counter := 10
+  mut total := 0
+  for i in 0.._rounds {
+    total += taken(mut counter) * 2
+  }
+  total + counter
+}
+
+law taken_inside_loop_two()
+  holds taken_inside_loop(2) == 46
+  by simplify
