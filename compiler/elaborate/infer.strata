@@ -312,6 +312,7 @@ use elaborate.state.{
   LambdaGiven,
   OwnedTake,
   PendingCapture,
+  PendingOwned,
   RegionValue,
   LockBody,
   Lent,
@@ -464,6 +465,11 @@ pub fn finish_types(mut _state: State) -> []Type {
     }
   }
   _state.pending_captures = []
+  for pending in _state.pending_owned {
+    contents := settled(solver: _state.solver, declared: pending.contents)
+    owned_contents(state: mut _state, position: pending.position, declared: contents)
+  }
+  _state.pending_owned = []
   mut place: usize = 0
   for deferred in _state.deferred {
     if place >= _state.targets.len() {
@@ -3813,7 +3819,9 @@ fn call_function(
           state.lambda_holds = false
           match target {
             Static { definition, .. } => if definition == state.core.make_owned {
-              owned_contents(mut state, position: argument.position, declared: typed_argument.type_)
+              mut state.pending_owned.push(
+                PendingOwned { position: argument.position, contents: typed_argument.type_ },
+              )
               owned_taken(mut state, position: argument.position, value: argument.value)
             },
             _ => (),
@@ -9924,8 +9932,8 @@ fn allocator_block(
       Some(why) => report(mut state, position, message: f"an allocator's block can't give {why}"),
       None => (),
     }
-    if wrapper == Some(state.core.frozen_value) && holds_cell(state, declared) {
-      report(mut state, position, message: FROZEN_CELL)
+    if wrapper == Some(state.core.frozen_value) {
+      unfreezable_refused(mut state, position, declared)
     }
   }
   allocated := make(
@@ -9984,14 +9992,29 @@ fn holds_cell(state: State, declared: Type) -> Bool {
     || type_holds(state, declared, key: state.core.mutex)
 }
 
-/// A call giving a `Frozen[T]` whose `T` holds an `Atomic` or a `Mutex` is refused (SPEC.md 10.8), as `region.freeze(x)` with `x` holding one.
+/// A call giving a `Frozen[T]` whose `T` can't be frozen is refused (SPEC.md 10.4, 10.8), as `region.freeze(x)` with `x` holding a cell, a channel's end or a task's handle.
 fn frozen_cell_refused(mut state: State, position: usize, declared: Type) {
   match top(state, declared) {
-    TypeNamed { key, arguments } => if key == state.core.frozen_value
-      && arguments.any(argument -> holds_cell(state, declared: argument)) {
-      report(mut state, position, message: FROZEN_CELL)
+    TypeNamed { key, arguments } => if key == state.core.frozen_value {
+      for argument in arguments {
+        unfreezable_refused(mut state, position, declared: argument)
+      }
     },
     _ => (),
+  }
+}
+
+/// A value of type `declared` being frozen is refused when it holds a cell (SPEC.md 10.8), a channel's end or a task's handle (SPEC.md 10.4).
+fn unfreezable_refused(mut state: State, position: usize, declared: Type) {
+  if holds_cell(state, declared) {
+    report(mut state, position, message: FROZEN_CELL)
+  }
+  if holds_end_or_handle(state, declared) {
+    report(
+      mut state,
+      position,
+      message: "a value that holds a channel's end or a task's handle can't be frozen: it is one task's (SPEC.md 10.4)",
+    )
   }
 }
 

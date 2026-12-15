@@ -10,30 +10,30 @@ fn sum(_numbers: List[Int]) -> Int {
 
 fn both(left, right: List[Int]) -> Int {
   scope {
-    first: Task[Int] = spawn sum(left)
-    second: Task[Int] = spawn sum(right)
+    first: Task[Int] = spawn sum(left.copy())
+    second: Task[Int] = spawn sum(right.copy())
     await first + await second
   }
 }
 
 fn all(parts: List[List[Int]]) -> List[Int] {
   scope {
-    tasks: List[Task[Int]] = [(spawn sum(part)) for part in parts]
+    tasks: List[Task[Int]] = [(spawn sum(part.copy())) for part in parts]
     await tasks
   }
 }
 
 fn pair(left, right: List[Int]) -> (Int, Int) {
   scope {
-    first: Task[Int] = spawn(stack: mebibytes(1), on: Here) sum(left)
-    second: Task[Int] = spawn(on: Carrier(1)) sum(right)
+    first: Task[Int] = spawn(stack: mebibytes(1), on: Here) sum(left.copy())
+    second: Task[Int] = spawn(on: Carrier(1)) sum(right.copy())
     await (first, second)
   }
 }
 
 fn guarded(numbers: List[Int]) -> Int {
   scope {
-    task: Task[Result[Int, Panic]] = supervised spawn sum(numbers)
+    task: Task[Result[Int, Panic]] = supervised spawn sum(numbers.copy())
     match await task {
       Ok(total) => total,
       Err(failure) => failure.message.byte_len().to_int(),
@@ -42,13 +42,15 @@ fn guarded(numbers: List[Int]) -> Int {
 }
 
 fn early(numbers: List[Int]) -> Int {
+  empty := numbers.len() == 0
+  head := numbers.first()
   scope {
     task: Task[Option[Int]] = spawn Some(
       {
-        if numbers.len() == 0 {
+        if empty {
           return Some(0)
         }
-        first := numbers.first()?
+        first := head?
         first + 1
       },
     )
@@ -60,8 +62,9 @@ fn produce(urls: List[String]) -> Int {
   (tx, rx) := channel()
   scope {
     for url in urls {
+      size := url.byte_len().to_int()
       spawn {
-        tx.send(url.byte_len().to_int()) except return
+        tx.send(size) except return
       }
     }
     tx.close()
@@ -104,8 +107,8 @@ fn choose(
 
 fn fastest(primary, mirror: List[Int], timeout: Deadline) -> Int {
   race {
-    sum(primary) as total => total,
-    supervised sum(mirror) as attempt => attempt except 0,
+    sum(primary.copy()) as total => total,
+    supervised sum(mirror.copy()) as attempt => attempt except 0,
     timeout => -1,
   }
 }
@@ -125,13 +128,15 @@ fn in_arena(requests: List[List[Int]]) -> Int {
 }
 
 fn shared_routes(routes: List[String], connections: List[Int]) -> Int {
-  frozen (routes) {
-    scope {
-      tasks: List[Task[Int]] = [(spawn connection
-        + routes.len().to_int()) for connection in connections]
-      sum(await tasks)
-    }
+  mut region := frozen()
+  shared := region.freeze(routes.copy())
+  total := scope {
+    tasks: List[Task[Int]] = [(spawn connection
+      + shared.len().to_int()) for connection in connections]
+    sum(await tasks)
   }
+  mut region.close()
+  total
 }
 
 contract Ledger: Capability {
