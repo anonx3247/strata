@@ -924,3 +924,19 @@ law pushed_last_keeps()
 law opened_log_keeps()
   holds opened_log(log: Log { open: 0, entries: [1] }).entries == [1]
   by compute
+
+/// `total` plus `count`, through a binding in the step.
+fn counted_up(total, count: Int) -> Int
+  decreases count {
+  if count <= 0 {
+    total
+  } else {
+    more := total + 1
+    counted_up(total: more, count: count - 1)
+  }
+}
+
+/// False: one step adds one.
+law counted_up_keeps(total: Int)
+  holds counted_up(total, count: 1) == total
+  by compute
