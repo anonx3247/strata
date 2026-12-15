@@ -447,3 +447,41 @@ fn taken_inside_if(_start: Int) -> Int {
 law taken_inside_if_unchanged()
   holds taken_inside_if(3) == 3
   by simplify
+
+fn taken_on_one_path(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  first := if early {
+    take_one(mut counter)
+  } else {
+    0
+  }
+  first + counter
+}
+
+law taken_on_one_path_always(start: Int, early: Bool)
+  holds taken_on_one_path(start, early) == 2 * start - 1
+  by simplify
+
+fn taken_right_of_and(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  more := early && take_one(mut counter) > 0
+  counter
+}
+
+law taken_right_of_and_always(start: Int, early: Bool)
+  holds taken_right_of_and(start, early) == start - 1
+  by simplify
+
+fn taken_then_read_in_branch(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  first := if early {
+    take_one(mut counter) + counter
+  } else {
+    0
+  }
+  first
+}
+
+law taken_then_read_in_branch_old(start: Int)
+  holds taken_then_read_in_branch(start, early: true) == 2 * start
+  by simplify
