@@ -7,6 +7,7 @@ use backend.llvm.in_process.{
   c_strings,
   disposed_strings,
   file_buffer,
+  parsed_module,
   target_machine,
   taken_error,
 }
@@ -98,7 +99,9 @@ fn called_at(address: Ptr, first, second: Int) -> Int {
 
 /// What the JIT is given: the plans of the program's LLVM modules, the objects it is linked with (a precompiled library, then the runtime's object compiled with emulated thread-locals), the archive that defines `___emutls_get_address`, and the C libraries the program links, as `[native]` writes them (`z`, a folder `/usr/lib/` to look in, or a library's path).
 pub type JitInput = {
-  pub parts:           []ModulePlan,
+  pub parts: []ModulePlan,
+  /// The objects of the program's own code: added first, and their routines named in a trace (`named_routines`).
+  pub own:             []String,
   pub objects:         []String,
   pub support_archive: String,
   pub libraries:       []String,
@@ -229,7 +232,185 @@ fn added_object(jit: Ptr, path: String) -> String {
   }
 }
 
-/// The program of `input` compiled by a JIT and its `main` called with `arguments` (the program's name first) as C's `argc` and `argv`: the code it returns, when the program returns from `main` rather than exiting; or why it could not run.
+extern c "LLVMCreateBinary" fn created_binary(buffer, context: Ptr, mut message: Ptr) -> Ptr
+
+extern c "LLVMObjectFileCopySymbolIterator" fn symbol_iterator(_binary: Ptr) -> Ptr
+
+extern c "LLVMObjectFileIsSymbolIteratorAtEnd" fn symbols_ended(binary, iterator: Ptr) -> s32
+
+extern c "LLVMMoveToNextSymbol" fn next_symbol(_iterator: Ptr)
+
+extern c "LLVMGetSymbolName" fn symbol_name(_iterator: Ptr) -> Ptr
+
+extern c "LLVMGetSymbolSize" fn symbol_size(_iterator: Ptr) -> u64
+
+extern c "LLVMDisposeSymbolIterator" fn dispose_symbol_iterator(_iterator: Ptr)
+
+/// Copies `from`'s numbers into the C memory `to`, which holds at least `count` bytes; gives `to`'s address.
+extern c "memcpy" fn copied_numbers(to: Ptr, from: [..]u64, count: usize) -> u64
+  requires count == from.len() * 8
+
+/// A routine the JIT placed: its first byte, how many bytes it holds, and its name as C reads it.
+type PlacedRoutine = { start: Ptr, size: u64, name: Ptr }
+
+/// The module that gives the runtime the names of the JIT's routines: its `dladdr`, which the runtime names a trace's frames with, answers for an address in a routine of the table `named_routines` fills with the routine nearest below it (an object file's symbol sizes reach to the next symbol, which the JIT may place elsewhere), and finds no routine for any other address: a trace holds the program's calls and none of the compiler's that run it.
+fn routine_names_module() -> String {
+  lines := [
+    "@strata_routine_count = global i64 0",
+    "@strata_routine_starts = global ptr null",
+    "@strata_routine_sizes = global ptr null",
+    "@strata_routine_names = global ptr null",
+    "define i32 @dladdr(ptr %address, ptr %info) {",
+    "entry:",
+    "  %count = load i64, ptr @strata_routine_count",
+    "  %starts = load ptr, ptr @strata_routine_starts",
+    "  %sizes = load ptr, ptr @strata_routine_sizes",
+    "  %names = load ptr, ptr @strata_routine_names",
+    "  %at = ptrtoint ptr %address to i64",
+    "  br label %test",
+    "test:",
+    "  %index = phi i64 [ 0, %entry ], [ %next, %step ]",
+    "  %best = phi i64 [ -1, %entry ], [ %kept, %step ]",
+    "  %best_start = phi i64 [ 0, %entry ], [ %kept_start, %step ]",
+    "  %more = icmp ult i64 %index, %count",
+    "  br i1 %more, label %look, label %done",
+    "look:",
+    "  %start_slot = getelementptr i64, ptr %starts, i64 %index",
+    "  %start = load i64, ptr %start_slot",
+    "  %size_slot = getelementptr i64, ptr %sizes, i64 %index",
+    "  %size = load i64, ptr %size_slot",
+    "  %offset = sub i64 %at, %start",
+    "  %inside = icmp ult i64 %offset, %size",
+    "  %nearer = icmp uge i64 %start, %best_start",
+    "  %better = and i1 %inside, %nearer",
+    "  %kept = select i1 %better, i64 %index, i64 %best",
+    "  %kept_start = select i1 %better, i64 %start, i64 %best_start",
+    "  br label %step",
+    "step:",
+    "  %next = add i64 %index, 1",
+    "  br label %test",
+    "done:",
+    "  %none = icmp eq i64 %best, -1",
+    "  br i1 %none, label %other, label %found",
+    "found:",
+    "  %name_slot = getelementptr ptr, ptr %names, i64 %best",
+    "  %name = load ptr, ptr %name_slot",
+    "  store ptr null, ptr %info",
+    "  %base_slot = getelementptr i8, ptr %info, i64 8",
+    "  store ptr null, ptr %base_slot",
+    "  %symbol_slot = getelementptr i8, ptr %info, i64 16",
+    "  store ptr %name, ptr %symbol_slot",
+    "  %start_pointer = inttoptr i64 %best_start to ptr",
+    "  %address_slot = getelementptr i8, ptr %info, i64 24",
+    "  store ptr %start_pointer, ptr %address_slot",
+    "  ret i32 1",
+    "other:",
+    "  ret i32 0",
+    "}",
+  ]
+  join(parts: lines, separator: "\n") + "\n"
+}
+
+/// The module `routine_names_module` added to `jit`'s main library before the objects whose calls to `dladdr` it answers; a problem, or "".
+fn added_routine_names(jit: Ptr) -> String {
+  context := context_create()
+  module := parsed_module(
+    context,
+    text: routine_names_module(),
+    name: "routine names",
+  ) except problem { return problem }
+  shared := thread_safe_context(context)
+  problem := taken_error(
+    add_module(jit, library: main_library(jit), module: thread_safe_module(module, context: shared)),
+  )
+  dispose_thread_safe_context(shared)
+  problem
+}
+
+/// The routines of the object files `objects` that `jit` placed, each found by its symbol, of more than 0 bytes, that the JIT defines: a symbol it does not define, as a local one, is left out.
+fn placed_routines(jit: Ptr, objects: []String) -> []PlacedRoutine {
+  mut placed: []PlacedRoutine = []
+  context := context_create()
+  for path in objects {
+    buffer := file_buffer(path) except continue
+    mut message := null_pointer()
+    binary := created_binary(buffer, context, mut message)
+    if binary == null_pointer() {
+      continue
+    }
+    iterator := symbol_iterator(binary)
+    while symbols_ended(binary, iterator) == 0 {
+      size := symbol_size(iterator)
+      if size > 0 {
+        written := c_string_result(symbol_name(iterator)) except ""
+        name := if written.starts_with("_") {
+          written.slice(from: 1, to: written.byte_len())
+        } else {
+          written
+        }
+        if name != "" {
+          mut address := null_pointer()
+          if taken_error(look_up(jit, mut address, name)) == "" {
+            mut placed.push(
+              PlacedRoutine {
+                start: address,
+                size,
+                name: c_strings(texts: [name]).get(0) or null_pointer(),
+              },
+            )
+          }
+        }
+      }
+      next_symbol(iterator)
+    }
+    dispose_symbol_iterator(iterator)
+  }
+  placed
+}
+
+/// `routines` written into the table of `routine_names_module` in `jit`, for its `dladdr`; a problem, or "".
+fn named_routines(jit: Ptr, routines: []PlacedRoutine) -> String {
+  count := routines.len()
+  starts := zeroed_memory(count: count.max(1), size: 8)
+  sizes := zeroed_memory(count: count.max(1), size: 8)
+  names := zeroed_memory(count: count.max(1), size: 8)
+  _ := copied_words(
+    to:    starts,
+    from:  [routine.start for routine in routines].to_array(),
+    count: count * 8,
+  )
+  _ := copied_numbers(
+    to:    sizes,
+    from:  [routine.size for routine in routines].to_array(),
+    count: count * 8,
+  )
+  _ := copied_words(
+    to:    names,
+    from:  [routine.name for routine in routines].to_array(),
+    count: count * 8,
+  )
+  for (global, table) in [
+    ("strata_routine_starts", starts),
+    ("strata_routine_sizes", sizes),
+    ("strata_routine_names", names),
+  ] {
+    mut address := null_pointer()
+    found := taken_error(look_up(jit, mut address, name: global))
+    if found != "" {
+      return "jit: " + global + ": " + found
+    }
+    _ := copied_words(to: address, from: [table].to_array(), count: 8)
+  }
+  mut address := null_pointer()
+  found := taken_error(look_up(jit, mut address, name: "strata_routine_count"))
+  if found != "" {
+    return "jit: strata_routine_count: " + found
+  }
+  _ := copied_numbers(to: address, from: [u64(count)].to_array(), count: 8)
+  ""
+}
+
+/// The program of `input` compiled by a JIT, its routines named for the runtime's traces (`named_routines`), and its `main` called with `arguments` (the program's name first) as C's `argc` and `argv`: the code it returns, when the program returns from `main` rather than exiting; or why it could not run.
 pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
   prepare_jit()
   jit := made_jit(
@@ -240,6 +421,10 @@ pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
   if linked != "" {
     return linked
   }
+  naming := added_routine_names(jit)
+  if naming != "" {
+    return "jit: routine names: " + naming
+  }
   mut at := 0
   for part in input.parts {
     problem := added_part(jit, part, name: f"part {at}")
@@ -248,11 +433,15 @@ pub fn run_jit(input: JitInput, arguments: []String) -> Int ! String {
     }
     at += 1
   }
-  for object in input.objects {
+  for object in input.own + input.objects {
     problem := added_object(jit, path: object)
     if problem != "" {
       return problem
     }
+  }
+  named := named_routines(jit, routines: placed_routines(jit, objects: input.own))
+  if named != "" {
+    return named
   }
   mut address := null_pointer()
   found := taken_error(look_up(jit, mut address, name: "main"))

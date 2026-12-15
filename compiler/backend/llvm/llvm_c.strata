@@ -1069,8 +1069,8 @@ pub fn constant_array(element: LlvmType, values: []LlvmValue) -> LlvmValue {
 pub type Linkage =
   | ExternalLinkage
   | AvailableExternallyLinkage
-  /// A definition other modules may define the same: the linker keeps one.
-  | LinkOnceOdrLinkage
+  /// A definition other modules may define the same: the linker keeps one. Kept when its own module does not use it, for another module of the program that does.
+  | WeakOdrLinkage
   | InternalLinkage
   | PrivateLinkage
 
@@ -1079,7 +1079,7 @@ fn linkage_number(linkage: Linkage) -> s32 {
   match linkage {
     ExternalLinkage => 0,
     AvailableExternallyLinkage => 1,
-    LinkOnceOdrLinkage => 3,
+    WeakOdrLinkage => 6,
     InternalLinkage => 8,
     PrivateLinkage => 9,
   }
