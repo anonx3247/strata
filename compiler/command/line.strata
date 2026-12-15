@@ -1313,10 +1313,11 @@ pub fn around_and_read(
   cap process: Process,
 ) -> (Around ! []Report, Parsed ! []Report) {
   scope {
+    store := store_of(options, cap disk, cap process)
     reading: Task[Parsed ! []Report] = spawn read_current(
-      folder: options.folder,
+      folder: options.folder.copy(),
       name:   None,
-      store:  store_of(options, cap disk, cap process),
+      store:  store.copy(),
       cap disk,
     )
     around := load_around(options, lazy, cap disk, cap process)

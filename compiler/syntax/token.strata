@@ -99,7 +99,6 @@ pub type KeywordName =
   | KeywordSelect
   | KeywordRace
   | KeywordSupervised
-  | KeywordFrozen
   | KeywordRequires
   | KeywordEnsures
   | KeywordHolds
@@ -224,7 +223,6 @@ pub noalloc fn keyword_text(_word: KeywordName) -> String {
     KeywordSelect => "select",
     KeywordRace => "race",
     KeywordSupervised => "supervised",
-    KeywordFrozen => "frozen",
     KeywordRequires => "requires",
     KeywordEnsures => "ensures",
     KeywordHolds => "holds",
@@ -615,12 +613,6 @@ pub fn keyword_of(source: String, start, end: usize) -> KeywordName? {
     }
     if span_is(text: source, start, end, expected: "except") {
       return KeywordExcept
-    }
-    return None
-  }
-  if size == 6 && first == 102 {
-    if span_is(text: source, start, end, expected: "frozen") {
-      return KeywordFrozen
     }
     return None
   }

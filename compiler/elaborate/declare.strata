@@ -153,7 +153,6 @@ use elaborate.infer.{
   is_capability,
   under_capability,
   close_unknowns,
-  type_holds,
 }
 use elaborate.settle.{SettleContext, settle_node, settle_type}
 use elaborate.value_arguments.without_left_out
@@ -1348,13 +1347,6 @@ fn field_node(mut state: State, field: WrittenField, id: Id) -> Field {
       mut state,
       position: field.position,
       message:  f"`{field.name}` is a capability: a named record can't hold one (capabilities are held in parameters and variables)",
-    )
-  }
-  if state.expressions && type_holds(state, declared: typed.type_, key: state.core.owned) {
-    not_built(
-      mut state,
-      position: field.position,
-      what:     f"`{field.name}` holds an `Owned`, which goes only into a type declared owned (how a type is declared owned is not settled)",
     )
   }
   if state.expressions

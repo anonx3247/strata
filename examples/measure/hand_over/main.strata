@@ -10,9 +10,9 @@ fn buffer(bytes: Int) -> String {
   text
 }
 
-fn copied(inbox: Receiver[String], outbox: Sender[Int]) {
+fn copied_in(inbox: Receiver[Owned[String]], outbox: Sender[Int]) {
   for text in inbox {
-    outbox.send(text.byte_len().to_int()) except return
+    outbox.send(text.held().byte_len().to_int()) except return
   }
 }
 
@@ -22,7 +22,7 @@ fn owned_taken(inbox: Receiver[Owned[String]], outbox: Sender[Int]) {
   }
 }
 
-fn measured(text: String) -> Int {
+fn measured(text: Frozen[String]) -> Int {
   text.byte_len().to_int()
 }
 
@@ -32,12 +32,13 @@ fn main(cap console: Console, cap clock: Clock) {
     scope {
       (text_tx, text_rx) := channel()
       (size_tx, size_rx) := channel()
-      spawn copied(inbox: text_rx, outbox: size_tx)
+      spawn copied_in(inbox: text_rx, outbox: size_tx)
       text := buffer(bytes: size)
       start := clock.now()
       mut seen := 0
       for _ in 0..rounds {
-        text_tx.send(text) except break
+        one := owned(text.copy())
+        text_tx.send(move one) except break
         seen += size_rx.recv() or 0
       }
       console.print(f"{size} bytes as a copy: {(clock.now() - start) / 200} ns a hand-over ({seen / rounds})")
@@ -61,16 +62,16 @@ fn main(cap console: Console, cap clock: Clock) {
     }
     text := buffer(bytes: size)
     start := clock.now()
-    seen := frozen (text) {
-      mut total := 0
-      for _ in 0..rounds {
-        total += scope {
-          reader := spawn measured(text: text)
-          await reader
-        }
+    mut region := frozen()
+    shared := region { text }
+    mut seen := 0
+    for _ in 0..rounds {
+      seen += scope {
+        reader := spawn measured(text: shared)
+        await reader
       }
-      total
     }
+    mut region.close()
     console.print(f"{size} bytes frozen once, then read by a task: {(clock.now() - start) / 200} ns a hand-over, the freeze and a spawn each included ({seen / rounds})")
   }
 }

@@ -28,21 +28,21 @@ fn waits_below(numbers: []Int) -> Int {
 }
 
 fn main(cap console: Console) {
-  numbers := [1, 2, 3]
+  numbers: Arc[[]Int] = arc {
+    [1, 2, 3]
+  }
   scope {
-    failing: Task[Int ! Panic] = supervised spawn checked(numbers, index: 5)
-    below: Task[Int ! Panic] = supervised spawn waits_below(numbers)
-    fine: Task[Int ! Panic] = supervised spawn sum(numbers)
-    sibling: Task[Int] = spawn sum(numbers)
+    failing: Task[Int ! Panic] = supervised spawn checked(numbers: numbers, index: 5)
+    below: Task[Int ! Panic] = supervised spawn waits_below(numbers: numbers)
+    fine: Task[Int ! Panic] = supervised spawn sum(numbers: numbers)
+    sibling: Task[Int] = spawn sum(numbers: numbers)
     match await failing {
       Ok(value) => console.print(f"no panic: {value}"),
       Err(failure) => console.print(f"the task panicked: {failure.message}"),
     }
     match await below {
       Ok(value) => console.print(f"no panic: {value}"),
-      Err(failure) => console.print(
-        f"a task with a task below it panicked: {failure.message}",
-      ),
+      Err(failure) => console.print(f"a task with a task below it panicked: {failure.message}"),
     }
     match await fine {
       Ok(value) => console.print(f"a supervised task that ends well: {value}"),

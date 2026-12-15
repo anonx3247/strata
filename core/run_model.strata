@@ -248,6 +248,26 @@ pub fn is_frozen(run: Run, block: Block) -> Bool {
   ?primitive
 }
 
+/// Whether a block is given to another task at a time: captured by a `spawn` or sent (SPEC.md 9.6).
+pub fn given_to_task(run: Run, block: Block, at: Time) -> Bool {
+  ?primitive
+}
+
+/// Whether a block is counted atomically, an `Arc`'s (SPEC.md 10.5).
+pub fn is_atomically_counted(run: Run, block: Block) -> Bool {
+  ?primitive
+}
+
+/// Whether a block is a closure's: a function value with what it captured.
+pub fn is_closure(run: Run, block: Block) -> Bool {
+  ?primitive
+}
+
+/// Whether a block is an `Owned` value's (SPEC.md 10.7).
+pub fn is_owned(run: Run, block: Block) -> Bool {
+  ?primitive
+}
+
 /// Whether a block is a cell: an `Atomic`'s or a `Mutex`'s, counted by any thread with atomic adds (SPEC.md 10.8).
 pub fn is_cell(run: Run, block: Block) -> Bool {
   ?primitive
@@ -301,7 +321,7 @@ pub fn link_address(run: Run, link: WeakLink, at: Time) -> s64 {
   ?primitive
 }
 
-/// The block a `frozen` at a time copies a block to.
+/// The block freezing at a time copies a block to: the block itself when frozen in place.
 pub fn frozen_copy(run: Run, original: Block, at: Time) -> Block {
   ?primitive
 }
@@ -311,17 +331,7 @@ pub fn held_only_within(run: Run, block: Block, at: Time) -> Bool {
   ?primitive
 }
 
-/// The block a value given at a time as a `frozen` block's result leaves the block as: the value itself, or its copy.
-pub fn frozen_leave(run: Run, left: Block, at: Time) -> Block {
-  ?primitive
-}
-
-/// Whether a block reaches at a time a block of the copy that the innermost `frozen` block open then made: one its end frees.
-pub fn reaches_frozen_copy(run: Run, block: Block, at: Time) -> Bool {
-  ?primitive
-}
-
-/// The time a `frozen` block that began at a time ends.
+/// The time a frozen region that froze a value at a time closes.
 pub fn frozen_end(run: Run, began: Time) -> Time {
   ?primitive
 }

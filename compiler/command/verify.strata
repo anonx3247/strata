@@ -454,6 +454,9 @@ fn decide_queued(
     }
     return decided
   }
+  shared_asked: Arc[[]Asked] = arc {
+    asked
+  }
   scope {
     (queue, taken) := run_queue(capacity: Int(count + tasks))
     (finished, done) := runs_done(capacity: Int(count))
@@ -465,7 +468,13 @@ fn decide_queued(
     }
     queue.close()
     for _ in 0..tasks {
-      spawn decided_from_queue(settings, asked, taken, finished, cap process)
+      spawn decided_from_queue(
+        settings: settings.copy(),
+        asked:    shared_asked,
+        taken,
+        finished,
+        cap process,
+      )
     }
     finished.close()
     results_in_order(done, runs: count)
@@ -475,9 +484,9 @@ fn decide_queued(
 /// A worker of `decide_queued`: takes positions from `taken` until one past the last, and sends the lines of each to `finished`.
 fn decided_from_queue(
   settings: Settings where it.budget > 0,
-  asked: []Asked,
+  asked: Arc[[]Asked],
   taken: Receiver[usize],
-  finished: Sender[RunDone[[]Line]],
+  finished: Sender[Arc[RunDone[[]Line]]],
   cap process: Process,
 ) {
   mut going := true
@@ -485,9 +494,10 @@ fn decided_from_queue(
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          _ := finished.send(
-            RunDone { run: at, results: [decided_one(settings, item, cap process)] },
-          )
+          lines := [decided_one(settings, item, cap process)]
+          _ := finished.send(arc {
+            RunDone { run: at, results: lines }
+          })
         },
         None => {
           going = false
@@ -1284,7 +1294,7 @@ fn proven_in_time(
   cap clock: Clock,
 ) -> KernelProof? {
   race {
-    kernel_proof(prover, key, assert_node) as done => Some(done),
+    kernel_proof(prover: prover.copy(), key, assert_node) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
   }
 }

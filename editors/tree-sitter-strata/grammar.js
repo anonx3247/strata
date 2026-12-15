@@ -751,7 +751,6 @@ module.exports = grammar({
         $.select_expression,
         $.race_expression,
         $.arena_expression,
-        $.frozen_expression,
         $.mock_expression,
         $.array_type_expression,
         alias(choice('Dict', 'Set'), $.identifier),
@@ -891,9 +890,6 @@ module.exports = grammar({
         optional(seq(field('size', $.identifier), $._postfix)),
         $.block,
       ),
-
-    frozen_expression: ($) =>
-      seq('frozen', optional(seq(choice('(', $._call_lparen), commaSep($.identifier), ')')), $.block),
 
     mock_expression: ($) => prec.right(seq('mock', $._type)),
 

@@ -19,11 +19,13 @@ fn filled(cell: Mutex[[]s64], count: s64) -> s64 {
 
 fn main(cap console: Console, cap process: Process) {
   count: s64 = 100000
-  cells: []Mutex[[]s64] = [mutex([]) for _ in 0..process.arguments().len() + 2]
+  cells: Arc[[]Mutex[[]s64]] = arc {
+    [mutex([]) for _ in 0..process.arguments().len() + 2]
+  }
   sums: []s64 = scope {
     tasks: []Task[s64] = [
-      spawn filled(cell: cells[0], count),
-      spawn filled(cell: cells[1], count),
+      spawn filled(cell: cells.held()[0], count),
+      spawn filled(cell: cells.held()[1], count),
     ]
     [await task for task in tasks]
   }

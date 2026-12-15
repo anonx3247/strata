@@ -52,7 +52,7 @@ use backend.mir.destinations.values_reaching
 /// The extern an allocator's block starts with: its argument is the address of the allocator type's allocation routine.
 pub let UNDER_BEGIN: String = "strata_under_begin"
 
-/// The extern an allocator's block ends with: its argument is the block's value, whose blocks the routine making it allocates outside the allocator.
+/// The extern an allocator's block ends with, always given one word: the block's value, whose blocks the routine making it allocates outside the allocator; 0 under an allocator with a heap of its own, whose value stays in it.
 pub let UNDER_END: String = "strata_under_end"
 
 /// The allocation each allocation under the allocator is changed into.

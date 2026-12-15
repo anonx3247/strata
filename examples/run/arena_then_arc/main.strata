@@ -1,0 +1,16 @@
+//! An arena's block, then an `arc` block, in one function (SPEC.md 10.3, 10.5): each allocator's block ends with the same marker, given one word.
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  mut ending := arena()
+  last: []Int = ending {
+    [1, 2]
+  }
+  mut ending.close()
+  words := ["a"]
+  shared: Arc[[]String] = arc {
+    words
+  }
+  console.print(f"{last[0]} {shared.held().len()}")
+}
