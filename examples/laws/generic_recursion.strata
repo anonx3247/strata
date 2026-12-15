@@ -1,7 +1,7 @@
 //! Generic laws proven by induction: over an integer, with the type fixed, and over a list of a type parameter that is indexed.
 
 /// The values `at` gives for `row` and each column below `column`.
-fn row_cells[T](row, column: usize, at: (usize, usize) -> T) -> []T
+pub fn row_cells[T](row, column: usize, at: (usize, usize) -> T) -> []T
   decreases column {
   if column <= 0 {
     []
@@ -40,3 +40,30 @@ law appended_at[T: Eq](first, second: []T, offset: usize)
       },
     }
   }
+
+/// A chain of links, for functions that call themselves after other statements.
+type Chain = | Link { next: Chain } | End
+
+fn last_link(chain: Chain) -> Chain {
+  start := chain
+  match start {
+    Link { next } => last_link(chain: next),
+    End => start,
+  }
+}
+
+law last_link_of_end()
+  holds last_link(chain: End) == End
+  by simplify
+
+fn counted_links(chain: Chain, extra: Int) -> Int {
+  more := extra + 1
+  match chain {
+    Link { next } => counted_links(chain: next, extra: more),
+    End => more,
+  }
+}
+
+law counted_links_two()
+  holds counted_links(chain: Link { next: End }, extra: 0) == 2
+  by simplify

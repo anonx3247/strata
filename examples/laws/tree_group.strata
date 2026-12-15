@@ -1,0 +1,19 @@
+//! A group of two functions over a tree and the list a node holds: each call is on an item or the rest of the list, or a field of the tree, so the group ends with no `decreases`.
+
+type Tree =
+  | Leaf(Int)
+  | Node([]Tree)
+
+fn tree_ok(_tree: Tree) -> Bool {
+  match _tree {
+    Leaf(value) => value > 0,
+    Node(children) => all_ok(children),
+  }
+}
+
+fn all_ok(_trees: []Tree) -> Bool {
+  match _trees {
+    [] => true,
+    [head, ..rest] => tree_ok(head) && all_ok(rest),
+  }
+}

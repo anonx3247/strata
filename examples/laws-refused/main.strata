@@ -356,7 +356,10 @@ law built_small_field(x: Int)
   holds Holder { small: x + 1, other: 0 }.small < 10
 
 /// Three shades; the law below names only two of them.
-type Shade = | Red | Green | Blue
+type Shade =
+  | Red
+  | Green
+  | Blue
 
 /// 1 for red, 2 for green, 3 for any other shade.
 fn shade_rank(shade: Shade) -> Int {
@@ -446,4 +449,108 @@ fn taken_inside_if(_start: Int) -> Int {
 
 law taken_inside_if_unchanged()
   holds taken_inside_if(3) == 3
+  by simplify
+
+/// The values `at` gives below `count`, in order.
+fn values_below(count: usize, at: (usize) -> Bool) -> []Bool
+  decreases count {
+  if count <= 0 {
+    []
+  } else {
+    values_below(count: count - 1, at) + [at(count - 1)]
+  }
+}
+
+/// False invariants: on entry the list holds one value too few, and each pass pushes another value than the invariant names.
+fn evens(count: usize) -> []Bool {
+  mut found: []Bool = []
+  for place in 0..count
+    invariant found == values_below(count: place + 1, at: value -> value % 2 == 0) {
+    mut found.push(place % 2 == 1)
+  }
+  found
+}
+
+type Pile =
+  | Top(Int)
+  | Heap([]Pile)
+
+/// Whether the first part, all the way down, is a positive leaf.
+fn first_positive(_pile: Pile) -> Bool {
+  match _pile {
+    Top(value) => value > 0,
+    Heap(parts) => match parts {
+      [] => false,
+      [head, ..rest] => first_positive(head),
+    },
+  }
+}
+
+/// A false law over a call on a list pattern's head: the second part is not the first.
+law first_is_second()
+  holds first_positive(Heap([Top(0), Top(1)]))
+
+fn taken_on_one_path(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  first := if early {
+    take_one(mut counter)
+  } else {
+    0
+  }
+  first + counter
+}
+
+law taken_on_one_path_always(start: Int, early: Bool)
+  holds taken_on_one_path(start, early) == 2 * start - 1
+  by simplify
+
+fn taken_right_of_and(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  more := early && take_one(mut counter) > 0
+  counter
+}
+
+law taken_right_of_and_always(start: Int, early: Bool)
+  holds taken_right_of_and(start, early) == start - 1
+  by simplify
+
+fn taken_then_read_in_branch(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  first := if early {
+    take_one(mut counter) + counter
+  } else {
+    0
+  }
+  first
+}
+
+law taken_then_read_in_branch_old(start: Int)
+  holds taken_then_read_in_branch(start, early: true) == 2 * start
+  by simplify
+
+fn taken_in_arm(_start: Int, pick: Int?) -> Int {
+  mut counter := _start
+  first := match pick {
+    Some(more) => take_one(mut counter) + more,
+    None => 0,
+  }
+  counter
+}
+
+law taken_in_arm_always(start: Int, pick: Int?)
+  holds taken_in_arm(start, pick) == start - 1
+  by simplify
+
+type Chain = | Link { next: Chain } | End
+
+fn counted_links(chain: Chain, extra: Int) -> Int {
+  more := extra + 1
+  match chain {
+    Link { next } => counted_links(chain: next, extra: more),
+    End => more,
+  }
+}
+
+law counted_links_skips_the_end()
+  holds counted_links(chain: Link { next: End }, extra: 0) == 1
   by simplify

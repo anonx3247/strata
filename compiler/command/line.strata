@@ -380,6 +380,8 @@ type Command =
     no_pager: Bool,
     /// Results as JSON, one object a line.
     json: Bool,
+    /// Run the program and name each frozen value it copied rather than froze in place, the block held from outside it and where.
+    frozen: Bool,
     /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
     core: String?,
     /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).

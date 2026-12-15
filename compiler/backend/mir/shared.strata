@@ -158,10 +158,13 @@ fn size_of(routine: Routine) -> []usize {
   ]
 }
 
-/// Whether a routine may share a body (`shareable`) and has enough instructions that sharing it can make fewer: an instance takes at least 3.
+/// Whether a routine may share a body (`shareable`) and is larger than `INLINED_SIZE`: a smaller one is left for LLVM to inline at its calls, which it does not do through a shared body.
 fn may_share(routine: Routine) -> Bool {
-  shareable(routine) && instruction_count(routine) > 8
+  shareable(routine) && instruction_count(routine) > INLINED_SIZE
 }
+
+/// The most instructions a routine may have and still be kept out of a shared body, so that its calls may be inlined.
+let INLINED_SIZE: usize = 32
 
 /// Whether a routine may share a body: not an allocator's copy of a generic (`|given:`), nor a placed copy (`|placed`), which call their allocator's routines directly; not the page allocator's, which may not call through an address.
 fn shareable(routine: Routine) -> Bool {

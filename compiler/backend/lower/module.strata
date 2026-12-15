@@ -5768,7 +5768,15 @@ fn write_back_lent(mut l: Lowering, mut f: Frame, first: usize) {
 /// The address of a place's word, for a callee that changes the place. A narrow field is copied to a slot whose address is lent, and written back after the call (`write_back_lent`).
 fn place_address(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
   match place_word(mut l, mut f, place) {
-    InSlot { slot } => word(b: mut f.builder, operation: SlotAddress(slot)),
+    InSlot { slot } => {
+      kind := kind_read(mut l, type_: place.type_)
+      if kind is Counted {
+        // a read of the slot with its kind, which the counting pass gives the slot (`facts.slots`)
+        held := word(b: mut f.builder, operation: ReadSlot(slot))
+        set_kind(b: mut f.builder, value: held, kind)
+      }
+      word(b: mut f.builder, operation: SlotAddress(slot))
+    },
     AtAddress { address, offset } => if offset == 0 {
       address
     } else {
@@ -14476,7 +14484,8 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
     return_frame(mut l, mut f)
     return
   }
-  made := foreign_call(mut l, mut f, symbol: "strata_copy_start", arguments: [0])
+  routine_address := word(b: mut f.builder, operation: FunctionAddress(instance.name))
+  made := foreign_call(mut l, mut f, symbol: "strata_copy_start", arguments: [0, routine_address])
   copy := kept(mut f, value: made)
   bit := truth(b: mut f.builder, word: made)
   work := new_block(mut f.builder)
