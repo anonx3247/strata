@@ -9923,6 +9923,13 @@ fn allocator_block(
       Some(why) => report(mut state, position, message: f"an allocator's block can't give {why}"),
       None => (),
     }
+    if wrapper == Some(state.core.frozen_value) && holds_cell(state, declared) {
+      report(
+        mut state,
+        position,
+        message: "a value that holds an `Atomic` or a `Mutex` can't be frozen: a frozen region's blocks are not counted, so the cell's holder would never be let go of (SPEC.md 10.8)",
+      )
+    }
   }
   allocated := make(
     mut state,
