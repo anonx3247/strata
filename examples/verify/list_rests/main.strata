@@ -1,0 +1,46 @@
+//! Termination by list patterns: a call on the rest after an item, or on an item, ends; a call on the whole list again, or on a node rebuilt from it, finds no measure.
+
+type Tree =
+  | Leaf(Int)
+  | Node([]Tree)
+
+fn count(_items: []Int) -> Int {
+  match _items {
+    [] => 0,
+    [_, ..rest] => 1 + count(rest),
+  }
+}
+
+fn again(_items: []Int) -> Int {
+  match _items {
+    [..rest] => again(rest),
+  }
+}
+
+fn tree_ok(_tree: Tree) -> Bool {
+  match _tree {
+    Leaf(value) => value > 0,
+    Node(children) => all_ok(children),
+  }
+}
+
+fn all_ok(_trees: []Tree) -> Bool {
+  match _trees {
+    [] => true,
+    [head, ..rest] => tree_ok(head) && all_ok(rest),
+  }
+}
+
+fn tree_back(_tree: Tree) -> Bool {
+  match _tree {
+    Leaf(value) => value > 0,
+    Node(children) => all_back(children),
+  }
+}
+
+fn all_back(_trees: []Tree) -> Bool {
+  match _trees {
+    [] => true,
+    [_, ..] => tree_back(Node(_trees)),
+  }
+}
