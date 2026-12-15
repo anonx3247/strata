@@ -1336,9 +1336,12 @@ fn nodes_left(term: Term, budget: Int) -> Int {
 pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! ProofError {
   environment := library.environment
   tools := tools_of(library, goal)!
-  statement := normalize(environment, term: goal.statement, fuel: 1000) except error {
-    return refused_goal(library, step: "arithmetic", goal, error)
-  }
+  statement := normalize(
+    environment,
+    term:  goal.statement,
+    fuel:  1000,
+    known: library.foldings,
+  ) except error { return refused_goal(library, step: "arithmetic", goal, error) }
   size := goal.context.len()
   statements := hypothesis_statements(library, goal)
   mut bounds: []Bound = []
