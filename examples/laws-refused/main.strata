@@ -1139,3 +1139,23 @@ law item_written_keeps_list(_items: []Int, _place: usize, _value: Int)
 law item_written_fills_list(_items: []Int, _place: usize, _value: Int)
   requires _place < _items.len() && _place + 1 < _items.len()
   holds item_written(_items, _place, _value)[_place + 1] == _value
+
+type Form =
+  | Keyed { key: Int }
+  | Plain
+
+fn key_size(_form: Form) -> Int? {
+  match _form {
+    Keyed { key } => {
+      if key < 0 {
+        return None
+      }
+      key * 2
+    },
+    _ => None,
+  }
+}
+
+/// False for a negative key: that returns None.
+law every_key_has_a_size(_key: Int)
+  holds key_size(Keyed { key: _key }) is Some(_)
