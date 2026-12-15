@@ -4248,12 +4248,34 @@ fn path_from(walk: Walk, part: Int, roots: []Int) -> (usize, []String)?
     },
     None => (),
   }
+  match walk.tails.get(part) {
+    Some(list) => return if 0 <= list < part {
+      match path_from(walk, part: list, roots) {
+        Some((root, steps)) => (root, steps + ["rest"]),
+        None => None,
+      }
+    } else {
+      None
+    },
+    None => (),
+  }
   match walk.logic.terms.nodes[part].form {
     Apply { operator, arguments } => match operator {
       smt_terms.FieldOf { constructor, field, .. } => match arguments.first() {
         Some(inner) => if 0 <= inner < part {
           match path_from(walk, part: inner, roots) {
             Some((root, steps)) => (root, steps + [f"{constructor}.{field}"]),
+            None => None,
+          }
+        } else {
+          None
+        },
+        None => None,
+      },
+      smt_terms.SequenceAt => match arguments.first() {
+        Some(list) => if 0 <= list < part {
+          match path_from(walk, part: list, roots) {
+            Some((root, steps)) => (root, steps + [""]),
             None => None,
           }
         } else {
