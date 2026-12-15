@@ -1,0 +1,9 @@
+main.count node 15, termination: proven [static] (static pass)
+main.again node 10, termination: unknown: not encoded (no measure was found: write a `decreases`) (not asked)
+main.tree_ok node 14, termination: proven [static] (static pass)
+main.all_ok node 14, termination: proven [static] (static pass)
+main.all_ok node 16, termination: proven [static] (static pass)
+main.tree_back node 14, termination: proven [static] (static pass)
+main.all_back node 15, termination: unknown: not encoded (`tree_back` calls back here: the sizes of the parameters with parts do not go down) (not asked)
+5 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 2 unknown, 0 failed proofs
+exit 0
