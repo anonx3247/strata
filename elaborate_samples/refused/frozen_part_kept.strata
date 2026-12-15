@@ -1,0 +1,15 @@
+// expect: `kept` holds a frozen region's value or a part of one, and the region is closed here
+fn first_of(names: Frozen[List[String]]) -> String {
+  names.get(0) or ""
+}
+
+fn f(names: List[String]) -> usize {
+  mut region := frozen()
+  shared := region.freeze(names)
+  kept := scope {
+    reader: Task[String] = spawn first_of(names: shared)
+    await reader
+  }
+  mut region.close()
+  kept.byte_len()
+}
