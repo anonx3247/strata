@@ -46,8 +46,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
-- [ ] **A frozen region's value stored in a value that outlives the region is accepted.** `mut outside: List[Frozen[List[List[Int]]]] = []`, `mut region := frozen()`, `mut outside.push(region.freeze(rows))`, `mut region.close()`, `outside.len()` checks ("ok"). SPEC.md 10.4 (Lifetime) says `check` refuses it. Using the value after `close` or returning it is refused ("is a frozen region's value, and the region is closed here"), but storing it into an outer value is not. The refused sample `frozen_stored_outside` was removed with this entry: it still used the old `frozen (x) { … }` form.
-  Where: compiler elaborate (frozen-value lifetime). Confidence: sure (reproduced 2026-12-15).
+- [ ] **A frozen value reached through a field, or made by `region { … }`, stored in a value made before its region is accepted.** #1539 refuses the store only when the stored value is a variable bound to the region's value or a direct `region.freeze(x)` call (`region_value_stored_outside`, `region_of_value`). A field of a region's value (`mut outside.push(held.rows)`) or a value built in `region { … }` stored into an outer receiver while the region is open is not traced. SPEC.md 10.4 says `check` refuses it.
+  Where: compiler elaborate (`region_of_value` in infer.strata). Confidence: likely (from reading the code, not reproduced).
 
 - [ ] **`xs.sorted()` is accepted when the element type has no `Ord`.** `distinct type Index = usize` / `fn earlier(items: []Index) -> []Index { items.sorted() }` checks ("ok"), then `build` fails in the backend: "no impl of `Ord` gives `lt` for the type …, in strata$less<…>". `first < second` on two `Index` is refused correctly ("no impl of `Ord` takes `Index` and `Index`"); the gap is `List.sorted`, which has no bound on `T` (its doc: "bounds are not built yet") and which lowering turns into `sorted_by` with `<`. By SPEC §6.6 a distinct type has no `Ord`, so the checker should refuse the call. Needs bounds on a method of a generic type (`fn sorted(self) -> []T where T: Ord`), or the checker requiring `Ord` on `T` at a `sorted` call. Seen in #1488 (`mir` `kept: Set[ValueIndex]` sorted).
   Where: compiler elaborate (method bounds), core/collections.strata `List.sorted`. Confidence: sure (reproduced with the shared seed, 2026-12-14).
@@ -93,5 +93,3 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: core/pages.strata `allocate_in`. Source: pages-refuted PR. Confidence: sure.
 - [ ] **`Ref.snapshot` and `Ref.mutate` can panic during the `Ref`'s own `mutate`.** verify refutes "panic unreachable" (memory.impl#72.snapshot node 33, mutate node 50) with a `Ref` whose state word is BUSY. This is the documented reentrancy panic: no contract can rule it out, so it stays a run-time panic until it becomes a Result or a static rule.
   Where: core/memory.strata `Ref`. Source: pages-refuted PR. Confidence: sure.
-
-- **The prover's sample test fails one check** (`verification.samples.the_provers_parts_pass_on_sample_terms`, `strata test compiler --integration`): "an `ensures` is proven outright only where termination is" fails, on main before #1447 too (it was `verify --samples`, which nothing ran).
