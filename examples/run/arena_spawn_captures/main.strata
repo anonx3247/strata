@@ -1,4 +1,4 @@
-//! Tasks spawned inside an arena (SPEC.md 10.3) that capture values the arena made: each task reads them while the arena runs, and the arena's value is what the tasks gave.
+//! Tasks spawned inside an arena (SPEC.md 10.3, 9.6) given copies of values the arena made (`.copy()`): each task holds its copy alone, and the arena's value is what the tasks gave.
 
 use std.io.Console
 
@@ -19,8 +19,8 @@ fn spread(rounds: Int) -> Int {
     total += scratch (now) {
       words := [f"word {now}", f"other {now}", "plain"]
       scope {
-        first: Task[Int] = spawn summed(words, from: 0)
-        second: Task[Int] = spawn summed(words, from: 1)
+        first: Task[Int] = spawn summed(words: words.copy(), from: 0)
+        second: Task[Int] = spawn summed(words: words.copy(), from: 1)
         await first + await second
       }
     }

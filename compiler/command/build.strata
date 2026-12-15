@@ -346,17 +346,15 @@ pub fn command(
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
-  frozen (options) {
-    scope {
-      warming: Task[()] = spawn warmed_runtime(options, cap disk, cap process)
-      built_with_runtime(
-        options: with_store(options, cap disk, cap process),
-        cap console,
-        cap disk,
-        cap process,
-        cap clock,
-      )
-    }
+  scope {
+    warming: Task[()] = spawn warmed_runtime(options: options.copy(), cap disk, cap process)
+    built_with_runtime(
+      options: with_store(options, cap disk, cap process),
+      cap console,
+      cap disk,
+      cap process,
+      cap clock,
+    )
   }
 }
 
@@ -445,9 +443,12 @@ fn built_with_runtime(
   }
   store := store_of(options, cap disk, cap process)
   mut kept_program: Program? = None
-  code: Int = frozen (loaded) {
+  shared_packages: Arc[[]Package] = arc {
+    loaded.packages
+  }
+  code: Int = {
     scope {
-      storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
+      storing: Task[()] = spawn kept(store: store.copy(), packages: shared_packages, cap disk)
       build_through_llvm(
         options,
         loaded,
@@ -472,9 +473,9 @@ fn exited[T](code: Int, kept: T, cap process: Process) -> (Int, T) {
 }
 
 /// `keep_new` into `store`, when there is one.
-fn kept(store: Store?, packages: []Package, cap disk: Files) {
+fn kept(store: Store?, packages: Arc[[]Package], cap disk: Files) {
   match store {
-    Some(found) => keep_new(store: found, packages, cap disk),
+    Some(found) => keep_new(store: found, packages: packages, cap disk),
     None => (),
   }
 }

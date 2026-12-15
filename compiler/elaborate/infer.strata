@@ -137,7 +137,6 @@ use syntax.written.{
   WrittenAwait,
   WrittenSelect,
   WrittenRace,
-  WrittenFrozen,
   WrittenAllocated,
   WrittenMock,
   WrittenOld,
@@ -306,11 +305,14 @@ use elaborate.patterns.{
   reachable,
 }
 use elaborate.state.{
-  FrozenName,
   GenericBinder,
   OpenArena,
   Linear,
   OwnedLend,
+  LambdaGiven,
+  OwnedTake,
+  PendingCapture,
+  RegionValue,
   LockBody,
   Lent,
   require_no_leading_underscore,
@@ -454,6 +456,14 @@ pub fn finish_types(mut _state: State) -> []Type {
     sent_identity(state: mut _state, position: pending.position, receiver)
   }
   _state.sends = []
+  for pending in _state.pending_captures {
+    captured := settled(solver: _state.solver, declared: pending.type_)
+    if !crosses_tasks(state: mut _state, declared: captured) {
+      message := f"a task can't capture `{pending.name}`, a `{show(state: _state, declared: captured)}`: {NOT_CROSSING}"
+      report(state: mut _state, position: pending.position, message)
+    }
+  }
+  _state.pending_captures = []
   mut place: usize = 0
   for deferred in _state.deferred {
     if place >= _state.targets.len() {
@@ -732,8 +742,11 @@ fn meets(mut state: State, declared: Type, bound: world.Bound, depth: Int) -> Bo
       TypeGeneric { index } => bound_contracts(mut state, index).any(
         through -> through.contract_ == implemented,
       ),
-      TypeFunction { .. } => false,
+      TypeFunction { .. } => implemented == state.core.crosses,
       _ => {
+        if implemented == state.core.crosses {
+          return crosses_tasks(mut state, declared: subject)
+        }
         if implemented == state.core.display_text.contract_
           || implemented == state.core.debug_text.contract_ {
           return true
@@ -2453,10 +2466,6 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
           message: "`return` can't leave an arena: the arena's value is its body's (SPEC.md 10.3)",
         )
       }
-      match value {
-        Some(given) => frozen_stays(mut state, written: given, how: "be returned"),
-        None => (),
-      }
       duties_at_return(mut state, position, value)
       match value {
         Some(given) => owned_copied(mut state, value: given),
@@ -2557,17 +2566,53 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       Typed { expression: hole, type_: declared }
     },
     WrittenScope { body } => scope_block(mut state, position, body, expected),
-    WrittenSpawn { supervised_, stack, on, task } => spawned(
+    WrittenSpawn { supervised_, stack, on, task } => match moved_arguments(
       mut state,
       position,
-      is_supervised: supervised_,
-      stack,
-      on,
       task,
-    ),
+    ) {
+      Some(hoisted) => {
+        mark := state.locals.len()
+        mut given: []Statement = []
+        for statement in hoisted.statements {
+          mut given.push(statement_node(mut state, written: statement))
+        }
+        typed := spawned(
+          mut state,
+          position,
+          is_supervised: supervised_,
+          stack,
+          on,
+          task: hoisted.task,
+        )
+        leave_scope(mut state, count: mark)
+        with_given(typed, given)
+      },
+      None => spawned(mut state, position, is_supervised: supervised_, stack, on, task),
+    },
     WrittenAwait { tasks } => awaited(mut state, position, tasks),
     WrittenSelect { arms } => selected(mut state, position, arms, expected),
-    WrittenRace { arms } => raced(mut state, position, arms, expected),
+    WrittenRace { arms } => {
+      mut statements: []WrittenStatement = []
+      mut moved: []WrittenRaceArm = []
+      for arm in arms {
+        match moved_arguments(mut state, position: arm.position, task: arm.task) {
+          Some(hoisted) => {
+            statements += hoisted.statements
+            mut moved.push(WrittenRaceArm { ...arm, task: hoisted.task })
+          },
+          None => mut moved.push(arm),
+        }
+      }
+      mark := state.locals.len()
+      mut given: []Statement = []
+      for statement in statements {
+        mut given.push(statement_node(mut state, written: statement))
+      }
+      typed := raced(mut state, position, arms: moved, expected)
+      leave_scope(mut state, count: mark)
+      with_given(typed, given)
+    },
     WrittenAllocated { allocator, inputs, body } => allocator_block(
       mut state,
       position,
@@ -2576,7 +2621,6 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       body,
       expected,
     ),
-    WrittenFrozen { inputs, body } => frozen_block(mut state, position, inputs, body, expected),
     WrittenMock { mocked } => {
       if !state.in_test {
         report(mut state, position, message: "`mock` is written in a test")
@@ -2649,7 +2693,14 @@ fn local_value(mut state: State, position: usize, binding: LocalBinding) -> Type
   if binding.task < state.task_depth {
     captured_by_task(mut state, position, binding)
   }
+  if binding.depth < state.lambda_depth
+    && binding.depth < state.capture_floor
+    && (state.holding_names.contains(binding.binder)
+      || !crosses_tasks(mut state, declared: binding.type_)) {
+    state.capture_floor = binding.depth
+  }
   arena_reads(mut state, position, binding)
+  region_value_read(mut state, position, binding)
   if binding.capability {
     capability_used(mut state, position, binding)
   }
@@ -3121,8 +3172,37 @@ fn field_access(mut state: State, position: usize, subject: Typed, name: String)
       message: f"`{name}` is ghost state: contracts and laws read it, code does not",
     )
   }
+  match through_value(mut state, position, subject) {
+    Some(inner) => return field_access(mut state, position, subject: inner, name),
+    None => (),
+  }
   message := f"`{show(state, declared: subject.type_)}` has no field `{name}`"
   refuse(mut state, position, message)
+}
+
+/// The `T` inside a wrapper that reads through (`Owned`, `Frozen`, `Arc`, SPEC.md 10.4, 10.5, 10.7), read from `subject`: None when `subject` is none of them.
+fn through_value(mut state: State, position: usize, subject: Typed) -> Typed? {
+  if !reads_through(state, declared: subject.type_) {
+    return None
+  }
+  inner := match top(state, declared: subject.type_) {
+    TypeNamed { arguments, .. } => arguments.get(0)?,
+    _ => return None,
+  }
+  for field in fields_of(world: state.world, declared: top(state, declared: subject.type_)) or [] {
+    if field.name == "value" {
+      return Typed {
+        expression: make(
+          mut state,
+          position,
+          declared: inner,
+          form:     FieldAccess { record: subject.expression, field: field.key },
+        ),
+        type_: inner,
+      }
+    }
+  }
+  None
 }
 
 fn distinct_underlying(state: State, wanted: Type) -> Underlying? {
@@ -3720,7 +3800,27 @@ fn call_function(
           }
           state.argument_lambda = argument.value.form is WrittenLambda { .. }
           state.argument_name = argument.value.form is WrittenName { .. }
+          state.lambda_holds = false
           typed_argument := infer(mut state, written: argument.value, expected: declared)
+          holding := state.lambda_holds && argument.value.form is WrittenLambda { .. }
+            || match argument.value.form {
+              WrittenName { name } => match find_local(state, name) {
+                Some(found) => state.holding_names.contains(found.binder),
+                None => false,
+              },
+              _ => false,
+            }
+          state.lambda_holds = false
+          match target {
+            Static { definition, .. } => if definition == state.core.make_owned {
+              owned_contents(mut state, position: argument.position, declared: typed_argument.type_)
+              owned_taken(mut state, position: argument.position, value: argument.value)
+            },
+            _ => (),
+          }
+          if holding {
+            lambda_given(mut state, position: argument.position, info, target, parameter)
+          }
           lent := lent_inner(mut state, actual: typed_argument.type_, expected: declared)
           state.argument_lambda = false
           state.argument_name = false
@@ -3855,6 +3955,13 @@ fn call_function(
     place += 1
   }
   result := substitute(declared: info.result, arguments: instantiation)
+  match target {
+    Static { definition, .. } => if definition == state.core.make_channel
+      || definition == state.core.make_reply_channel {
+      mut state.sends.push(PendingSend { position, receiver: result })
+    },
+    _ => (),
+  }
   after_call(mut state, position, info, instantiation, target, receiver, values)
   Typed {
     expression: make(
@@ -5485,6 +5592,9 @@ fn method_call(
   if is_never(state, declared: receiver.type_) {
     return failed(mut state, position)
   }
+  if name == "close" {
+    region_closed(mut state, receiver)
+  }
   if name == "send" {
     mut state.sends.push(PendingSend { position, receiver: receiver.type_ })
   }
@@ -5592,6 +5702,25 @@ fn method_call(
     }
     return called
   }
+  if name == "copy" && arguments.len() == 0 && only is None {
+    match state.world.functions.get(state.core.copied) {
+      Some(info) => {
+        instantiation := fresh_types(mut state, count: info.generics)
+        copied := state.core.copied
+        return call_function(
+          mut state,
+          position,
+          info,
+          instantiation,
+          target:   Static { definition: copied, written_as: None },
+          receiver: receiver,
+          call_mark,
+          arguments,
+        )
+      },
+      None => (),
+    }
+  }
   match top(state, declared: receiver.type_) {
     TypeGeneric { .. } => {
       message_2 := f"`{show(state, declared: receiver.type_)}` is a type parameter with no bound that has a method `{name}`"
@@ -5604,6 +5733,18 @@ fn method_call(
       callee := field_access(mut state, position, subject: receiver, name)
       return call_value(mut state, position, callee, arguments)
     },
+    None => (),
+  }
+  match through_value(mut state, position, subject: receiver) {
+    Some(inner) => return method_call(
+      mut state,
+      position,
+      receiver: inner,
+      name,
+      only,
+      call_mark,
+      arguments,
+    ),
     None => (),
   }
   message_3 := f"`{show(state, declared: receiver.type_)}` has no method `{name}`"
@@ -6254,6 +6395,8 @@ fn lambda(
   saved_lambda_scopes := state.lambda_scopes
   saved_lambda_spawns := state.lambda_spawns
   outer_depth := state.lambda_depth
+  saved_floor := state.capture_floor
+  state.capture_floor = 1000000
   state.argument_lambda = false
   state.lambda_scopes = state.scopes
   state.lambda_spawns = false
@@ -6368,6 +6511,12 @@ fn lambda(
     )
   }
   state.lambda_spawned = spawns_outward
+  state.lambda_holds = state.capture_floor <= outer_depth
+  state.capture_floor = if saved_floor < state.capture_floor {
+    saved_floor
+  } else {
+    state.capture_floor
+  }
   state.lambda_scopes = saved_lambda_scopes
   state.lambda_spawns = saved_lambda_spawns
     || spawns_outward && outer_depth > 0 && saved_lambda_scopes == state.scopes
@@ -6649,6 +6798,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         && !mutable
       state.named_lambda = named
       state.lambda_spawned = false
+      state.lambda_holds = false
       typed := match pattern.annotation {
         Some(annotation) => {
           declared := annotation_type(mut state, written: annotation)
@@ -6693,7 +6843,14 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
           mut state.spawning_names.push(binding.binder)
         }
       }
+      region_valued(mut state, value, locals_before)
+      if named && state.lambda_holds {
+        for binding in state.locals.drop(locals_before) {
+          mut state.holding_names.push(binding.binder)
+        }
+      }
       state.lambda_spawned = false
+      state.lambda_holds = false
       Bind { pattern: bound, value: typed.expression }
     },
     WrittenAssign { marked, place, value } => assignment(mut state, position, marked, place, value),
@@ -7699,7 +7856,6 @@ fn assignment(
       }
       stored_outside(mut state, position, binding)
       arena_writes(mut state, position, binding)
-      frozen_stored_outside(mut state, target: binding, value)
     },
     None => report(
       mut state,
@@ -8833,7 +8989,7 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   typed
 }
 
-/// A variable a task's body uses from outside it (SPEC.md 9.1, 9.6, 10.4): never a `mut` one, never a task's handle, and a frozen name only when the task ends inside the name's block.
+/// A variable a task's body uses from outside it (SPEC.md 9.1, 9.6, 10.4): never a `mut` one, never a task's handle.
 fn captured_by_task(mut state: State, position: usize, binding: LocalBinding) {
   if binding.mutable {
     report(
@@ -8865,16 +9021,397 @@ fn captured_by_task(mut state: State, position: usize, binding: LocalBinding) {
       position,
       message: f"a task can't capture `{binding.name}`, which holds a `Ref` or a `Weak`: they are one task's (SPEC.md 10.6); state several tasks change is an actor's, a `Mutex`'s or an `Atomic`'s",
     )
+  } else if binding.name.starts_with(MOVED_IN) {} else if state.holding_names.contains(
+    binding.binder,
+  ) {
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, a lambda that captures a value that can't cross tasks: {NOT_CROSSING}",
+    )
+  } else if captured_type is (TypeVariable { .. }) {
+    mut state.pending_captures.push(
+      PendingCapture { position, name: binding.name, type_: binding.type_ },
+    )
+  } else if !crosses_tasks(mut state, declared: binding.type_) {
+    shown := show(state, declared: binding.type_)
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, a `{shown}`: {NOT_CROSSING}",
+    )
   }
-  for name in state.frozen_names {
-    if name.binder == binding.binder && name.scopes >= state.scopes {
+}
+
+/// The fixes an error names for a value that can't cross tasks (SPEC.md 9.6).
+let NOT_CROSSING: String = "a value holding blocks never crosses tasks implicitly; give a `.copy()`, freeze it (`Frozen[T]`), build it with `arc { … }` (`Arc[T]`), put it behind a `Mutex`, or keep it in an actor (SPEC.md 9.6)"
+
+/// The frozen region a value is made in, by the binder of its variable: `region { body }` or `region.freeze(x)` (SPEC.md 10.4).
+fn region_of(state: State, value: WrittenExpression) -> usize? {
+  base := match value.form {
+    WrittenAllocated { allocator, .. } => allocator,
+    WrittenApply { function, .. } => match function.form {
+      WrittenMember { base, name } => if name == "freeze" {
+        base
+      } else {
+        return None
+      },
+      _ => return None,
+    },
+    WrittenMember { base, name } => if name == "value" {
+      return region_of(state, value: base)
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  match base.form {
+    WrittenName { name } => {
+      found := find_local(state, name)?
+      if is_named(subject: top(state, declared: found.type_), key: state.core.frozen_region) {
+        found.binder
+      } else {
+        None
+      }
+    },
+    _ => None,
+  }
+}
+
+/// Notes the variables a binding just made from a frozen region's value: each is the region's until it closes.
+fn region_valued(mut state: State, value: WrittenExpression, locals_before: usize) {
+  region := region_of(state, value) or return
+  for binding in state.locals.drop(locals_before) {
+    mut state.region_values.push(RegionValue { binder: binding.binder, region })
+  }
+}
+
+/// A read of a frozen region's value after the region closed is refused: its memory is gone (SPEC.md 10.4).
+fn region_value_read(mut state: State, position: usize, binding: LocalBinding) {
+  for held in state.region_values {
+    if held.binder == binding.binder && state.closed_regions.contains(held.region) {
       report(
         mut state,
         position,
-        message: f"`{binding.name}` is frozen: a task that uses it is spawned in a `scope` inside the `frozen` block, so that it ends before the block does",
+        message: f"`{binding.name}` is a frozen region's value, and the region is closed here: use it before `close` (SPEC.md 10.4)",
       )
+      return
     }
   }
+}
+
+/// `region.close()` on a frozen region's variable: its values can't be read after it.
+fn region_closed(mut state: State, receiver: Typed) {
+  match receiver.expression.form {
+    Local { binder } => if is_named(
+      subject: top(state, declared: receiver.type_),
+      key:     state.core.frozen_region,
+    ) {
+      mut state.closed_regions.push(binder)
+    },
+    _ => (),
+  }
+}
+
+/// Owned is deep (SPEC.md 10.7, law `owned_is_deep`): what an `Owned` holds is plain, crosses tasks, or is `Owned` itself, but for the one block of a `String`, a list or an array whose items are so. Then no block inside it has a holder outside it.
+fn owned_contents(mut state: State, position: usize, declared: Type) {
+  whole := top(state, declared)
+  inner: []Type = match whole {
+    TypeNamed { key, arguments } => if key == state.core.string {
+      []
+    } else if key == state.core.list || key == state.core.array {
+      arguments.take(1)
+    } else {
+      [whole]
+    },
+    _ => [whole],
+  }
+  for part in inner {
+    if !owned_part(mut state, declared: part) {
+      shown := show(state, declared: part)
+      report(
+        mut state,
+        position,
+        message: f"an `Owned` holds only what is plain, crosses tasks, or is `Owned` itself, so that nothing inside it has another holder (SPEC.md 10.7): `{shown}` holds blocks; make each such part `Owned`",
+      )
+      return
+    }
+  }
+}
+
+/// `owned(x)` of a variable: `x` is given up there, so a later use is refused, and the value must have no other holder, found once the package is elaborated (`OwnedTake`, SPEC.md 10.7). A fresh value (a call's result, a literal, `x.copy()`) has none.
+fn owned_taken(mut state: State, position: usize, value: WrittenExpression) {
+  match value.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => {
+        if binding.depth < state.lambda_depth || binding.task < state.task_depth {
+          report(
+            mut state,
+            position,
+            message: f"`owned({name})` takes a value with one holder, and the variable `{name}` is captured here: write `owned({name}.copy())`",
+          )
+          return
+        }
+        mut state.owned_takes.push(
+          OwnedTake {
+            definition: state.definition,
+            taker: state.core.make_owned,
+            binder: binding.binder,
+            position,
+            name,
+          },
+        )
+        mut state.linear.push(
+          Linear {
+            binder: binding.binder,
+            name,
+            duty: false,
+            gone: position,
+            loops: state.loops,
+            local: 0,
+          },
+        )
+      },
+      None => (),
+    },
+    _ => (),
+  }
+}
+
+/// Whether a part of an `Owned`'s value can have no holder outside it: it crosses tasks, or is made of `Owned` values and such parts.
+fn owned_part(mut state: State, declared: Type) -> Bool {
+  if crosses_tasks(mut state, declared) {
+    return true
+  }
+  whole := top(state, declared)
+  match whole {
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        if !owned_part(mut state, declared: field.type_) {
+          return false
+        }
+      }
+      true
+    },
+    TypeTuple { elements } => {
+      for element in elements {
+        if !owned_part(mut state, declared: element) {
+          return false
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
+/// A `spawn` or a `race` with the binds of the arguments its spawner evaluates (`moved_arguments`).
+fn with_given(typed: Typed, given: []Statement) -> Typed {
+  if given.len() == 0 {
+    return typed
+  }
+  form := match typed.expression.form {
+    tree.Spawn { supervised_, stack, on, task, .. } => tree.Spawn {
+      given,
+      supervised_,
+      stack,
+      on,
+      task,
+    },
+    tree.Race { arms, .. } => tree.Race { given, arms },
+    other => other,
+  }
+  Typed { ...typed, expression: Expression { ...typed.expression, form } }
+}
+
+/// The prefix of the name of a spawned call's argument the spawner evaluates and moves into the task (`moved_arguments`).
+let MOVED_IN: String = "moved$"
+
+/// A spawned call's arguments evaluated by the spawner (SPEC.md 9.6): `x.copy()`, or a call given only what crosses tasks, is a fresh value nothing else holds, bound before the `spawn` to a name no program can write and moved into the task. None when the task is no call or has no such argument.
+fn moved_arguments(mut state: State, position: usize, task: WrittenExpression) -> MovedArguments? {
+  (function, arguments) := match task.form {
+    WrittenApply { function, arguments } => (function, arguments),
+    _ => return None,
+  }
+  mut statements: []WrittenStatement = []
+  mut given: []WrittenArgument = []
+  for argument in arguments {
+    if is_fresh(mut state, value: argument.value) {
+      name := f"{MOVED_IN}{position}${given.len()}"
+      mut statements.push(
+        written_statement(
+          position: argument.position,
+          form:     WrittenBind {
+            pattern: written_binding(position: argument.position, given: name, mutable: false),
+            value: argument.value,
+          },
+        ),
+      )
+      mut given.push(
+        WrittenArgument {
+          ...argument,
+          value: written_name(position: argument.position, given: name),
+        },
+      )
+    } else {
+      mut given.push(argument)
+    }
+  }
+  if statements.len() == 0 {
+    return None
+  }
+  MovedArguments {
+    statements,
+    task: WrittenExpression { ...task, form: WrittenApply { function, arguments: given } },
+  }
+}
+
+/// A spawned call's moved arguments bound before it, and the call reading them.
+type MovedArguments = { statements: []WrittenStatement, task: WrittenExpression }
+
+/// Whether an expression gives a fresh value nothing else holds: `x.copy()`, or a call given only literals and variables whose values cross tasks.
+fn is_fresh(mut state: State, value: WrittenExpression) -> Bool {
+  match value.form {
+    WrittenApply { function, arguments } => match function.form {
+      WrittenMember { name, .. } => if name == "copy" && arguments.len() == 0 {
+        true
+      } else {
+        fresh_arguments(mut state, arguments)
+      },
+      _ => fresh_arguments(mut state, arguments),
+    },
+    _ => false,
+  }
+}
+
+/// Whether a call's arguments are each a literal or a variable whose value crosses tasks.
+fn fresh_arguments(mut state: State, arguments: []WrittenArgument) -> Bool {
+  for argument in arguments {
+    match argument.value.form {
+      WrittenInteger { .. } => (),
+      WrittenDecimal { .. } => (),
+      WrittenText { .. } => (),
+      WrittenName { name } => match find_local(state, name) {
+        Some(found) => if !crosses_tasks(mut state, declared: found.type_) {
+          return false
+        },
+        None => return false,
+      },
+      _ => return false,
+    }
+  }
+  true
+}
+
+/// A lambda that captures a value that can't cross tasks, given to a call's parameter: refused once the callee is known to give that parameter to a task (`LambdaGiven`); a callee not known by its key gives nothing here.
+fn lambda_given(
+  mut state: State,
+  position: usize,
+  info: FunctionInfo,
+  target: Target,
+  parameter: ParameterInfo,
+) {
+  match target {
+    Static { definition, .. } => mut state.lambda_givens.push(
+      LambdaGiven {
+        callee: definition,
+        parameter: parameter.key,
+        position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+      },
+    ),
+    _ => (),
+  }
+}
+
+/// Whether a value of a type may cross tasks (SPEC.md 9.6): plain data (numbers, `Int` of any size included, `Bool`, `Vector`, `Mask`, records, tuples and sums of them), a function value (a lambda capturing what can't cross is refused where it is given to a task: `holding_names`, `LambdaGiven`), a `Frozen`, an `Arc`, an `Owned`, an `Atomic`, a `Mutex`, a channel's end, a `Reply`, a task's handle, or a capability.
+fn crosses_tasks(mut state: State, declared: Type) -> Bool {
+  mut seen: []Id = []
+  crosses_seen(mut state, declared, mut seen)
+}
+
+/// `crosses_tasks`, with the named types being looked into around it: a type reached again within itself holds itself, so blocks.
+fn crosses_seen(mut state: State, declared: Type, mut seen: []Id) -> Bool {
+  whole := top(state, declared)
+  if is_number(core: state.core, declared: whole) || is_capability(mut state, declared: whole) {
+    return true
+  }
+  core := state.core
+  parts := match whole {
+    TypeNamed { key, arguments } => {
+      if [
+        core.frozen_value,
+        core.arc_value,
+        core.owned,
+        core.atomic,
+        core.mutex,
+        core.sender,
+        core.receiver,
+        core.reply,
+        core.task,
+        core.bool,
+        core.vector,
+        core.mask,
+      ].contains(key) {
+        return true
+      }
+      if key == core.list || key == core.array || seen.contains(key) {
+        return false
+      }
+      mut seen.push(key)
+      match state.world.members.get(key) {
+        Some(member) => match member.payload {
+          TuplePayload { elements } => [substitute(
+            declared: element,
+            arguments,
+          ) for element in elements],
+          WrapperPayload { inner } => [substitute(declared: inner, arguments)],
+          RecordPayload { fields } => [substitute(
+            declared: field.type_,
+            arguments,
+          ) for field in fields],
+          AtomPayload => [],
+        },
+        None => match fields_of(world: state.world, declared: whole) {
+          Some(fields) => [field.type_ for field in fields],
+          None => match tuple_types(state, declared: whole) {
+            Some(elements) => elements,
+            None => match flattened_members(world: state.world, declared: whole) {
+              Some(members) => members,
+              None => {
+                _ := mut seen.pop()
+                return false
+              },
+            },
+          },
+        },
+      }
+    },
+    TypeRecord { fields, .. } => [field.type_ for field in fields],
+    TypeTuple { elements } => elements,
+    TypeSum { members } => members,
+    TypeRefined { base, .. } => [base],
+    TypeFunction { .. } => return true,
+    TypeGeneric { index } => {
+      crosses := state.core.crosses
+      return bound_contracts(mut state, index).any(through -> through.contract_ == crosses)
+    },
+    _ => return false,
+  }
+  mut crossing := true
+  for part in parts {
+    if crossing && !crosses_seen(mut state, declared: part, mut seen) {
+      crossing = false
+    }
+  }
+  match whole {
+    TypeNamed { .. } => {
+      _ := mut seen.pop()
+    },
+    _ => (),
+  }
+  crossing
 }
 
 /// `spawn e`, `supervised spawn(stack: s, on: p) e` (SPEC.md 9.1, 9.2): the task's handle, a `Task[T]`, or a `Task[Result[T, Panic]]` for a supervised one.
@@ -9130,13 +9667,25 @@ fn holds_outside_mutex(state: State, declared: Type, key: Id) -> Bool {
   holds_key(state, declared, key, mut seen, opaque: [state.core.mutex])
 }
 
-/// A `send` on a channel's end or a `Reply` whose values hold a `Ref` or a `Weak` is refused: they are one task's (SPEC.md 10.6).
+/// A `send` on a channel's end or a `Reply` whose values hold a `Ref` or a `Weak` is refused: they are one task's (SPEC.md 10.6); so is one whose values can't cross tasks (SPEC.md 9.6).
 fn sent_identity(mut state: State, position: usize, receiver: Type) {
   match top(state, declared: receiver) {
+    TypeTuple { elements } => {
+      for element in elements {
+        sent_identity(mut state, position, receiver: element)
+      }
+    },
     TypeNamed { key, arguments } => if (key == state.core.sender || key == state.core.reply)
       && arguments.any(argument -> holds_identity(state, declared: argument)) {
       message_8 := f"a `{show(state, declared: receiver)}` sends values holding a `Ref` or a `Weak`, which can't cross tasks (SPEC.md 10.6)"
       report(mut state, position, message: message_8)
+    } else if key == state.core.sender || key == state.core.reply {
+      for argument in arguments {
+        if !crosses_tasks(mut state, declared: argument) {
+          message_10 := f"a `{show(state, declared: receiver)}` sends a `{show(state, declared: argument)}` to another task: {NOT_CROSSING}; an `Owned[T]` moves with `move x`"
+          report(mut state, position, message: message_10)
+        }
+      }
     },
     _ => (),
   }
@@ -9266,6 +9815,22 @@ fn allocator_block(
   sealed_heap_contract := state.core.sealed_heap
   own_heap := implements(mut state, declared: given_type, contract_: own_heap_contract)
   arena_heap := implements(mut state, declared: given_type, contract_: sealed_heap_contract)
+  atomic_heap_contract := state.core.atomic_heap
+  freezing_heap_contract := state.core.freezing_heap
+  wrapper: Id? = if implements(mut state, declared: given_type, contract_: atomic_heap_contract) {
+    state.core.arc_value
+  } else if implements(mut state, declared: given_type, contract_: freezing_heap_contract) {
+    state.core.frozen_value
+  } else {
+    None
+  }
+  wanted := match wrapper {
+    Some(key) => match expected {
+      Some(outer) => read_through_inner(state, declared: outer, key),
+      None => None,
+    },
+    None => expected,
+  }
   if own_heap && !arena_heap && is_made_for_block(allocator) {
     report(
       mut state,
@@ -9321,16 +9886,16 @@ fn allocator_block(
       allocator: !arena_heap,
     })
   }
-  typed := infer(mut state, written: body, expected)
+  typed := infer(mut state, written: body, expected: wanted)
   if sealed {
     state.arenas = state.arenas.take(state.arenas.len() - 1)
   }
   state.loops = saved_loops
-  value := match expected {
-    Some(wanted) => coerce(mut state, typed, expected: wanted, position: body.position),
+  value := match wanted {
+    Some(inner) => coerce(mut state, typed, expected: inner, position: body.position),
     None => typed.expression,
   }
-  declared := expected or typed.type_
+  declared := wanted or typed.type_
   if arena_heap {
     if refused_under(state, counted: false, declared) is Some(_)
       || makes_cell(state, node: walk.ExpressionNode(value)) {
@@ -9359,14 +9924,53 @@ fn allocator_block(
       None => (),
     }
   }
+  allocated := make(
+    mut state,
+    position,
+    declared,
+    form: tree.Allocated { allocator: given.expression, inputs: read, body: value },
+  )
+  match wrapper {
+    Some(key) => wrapped(mut state, position, key, inner: declared, value: allocated),
+    None => Typed { expression: allocated, type_: declared },
+  }
+}
+
+/// The `T` of a read-through wrapper `key[T]` (`Frozen`, `Arc`, SPEC.md 10.4, 10.5), when `declared` is one.
+fn read_through_inner(state: State, declared: Type, key: Id) -> Type? {
+  match top(state, declared) {
+    TypeNamed { key: named, arguments } => if named == key {
+      arguments.get(0)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// `value`, of type `inner`, in the read-through wrapper `key` (`Frozen`, `Arc`): `key { value }`, one word held in place.
+fn wrapped(mut state: State, position: usize, key: Id, inner: Type, value: Expression) -> Typed {
+  own := TypeNamed { key, arguments: [inner] }
+  mut fields: []FieldValue = []
+  for field in fields_of(world: state.world, declared: own) or [] {
+    if field.name == "value" {
+      mut fields.push(FieldValue { field: field.key, value })
+    }
+  }
+  literal_node := make(
+    mut state,
+    position,
+    declared: own,
+    form:     RecordLiteral { base: None, fields },
+  )
   Typed {
     expression: make(
       mut state,
       position,
-      declared,
-      form: tree.Allocated { allocator: given.expression, inputs: read, body: value },
+      declared: own,
+      form:     Construct { named: key, value: literal_node },
     ),
-    type_: declared,
+    type_: own,
   }
 }
 
@@ -9481,117 +10085,6 @@ fn carries(written: WrittenExpression, name: String) -> Bool {
   }
 }
 
-/// Reports a frozen name that an expression would take out of its block (SPEC.md 10.4).
-fn frozen_stays(mut state: State, written: WrittenExpression, how: String) {
-  for name in state.frozen_names {
-    for binding in state.locals {
-      if binding.binder == name.binder
-        && !binding.narrowing
-        && carries(written, name: binding.name) {
-        report(
-          mut state,
-          position: written.position,
-          message:  f"`{binding.name}` is frozen: it can't leave its `frozen` block, and here it would {how}",
-        )
-      }
-    }
-  }
-}
-
-/// `frozen e as name { body }` (SPEC.md 10.4): the body with `name` bound to a frozen copy of `e`'s value, which any task may read and nothing takes out of the block.
-fn frozen_block(
-  mut state: State,
-  position: usize,
-  inputs: []WrittenExpression,
-  body: WrittenExpression,
-  expected: Type?,
-) -> Typed {
-  mut values: []Expression = []
-  mut names: []String = []
-  mut frozen_types: []Type = []
-  for input in inputs {
-    given := infer(mut state, written: input, expected: None)
-    if holds_cell(state, declared: given.type_) {
-      report(
-        mut state,
-        position: input.position,
-        message:  "a value that holds an `Atomic` or a `Mutex` can't be frozen: a frozen value is not counted, so its cell would never be let go of (SPEC.md 10.8)",
-      )
-    } else if holds_end_or_handle(state, declared: given.type_) {
-      report(
-        mut state,
-        position: input.position,
-        message:  "a value that holds a channel's end or a task's handle can't be frozen",
-      )
-    }
-    match input.form {
-      WrittenName { name } => mut names.push(name),
-      _ => mut names.push(""),
-    }
-    mut values.push(given.expression)
-    mut frozen_types.push(given.type_)
-  }
-  mark := state.locals.len()
-  frozen_before := state.frozen_names.len()
-  mut bindings: []Pattern = []
-  mut index: usize = 0
-  for name in names {
-    frozen_type := match frozen_types.get(index) {
-      Some(found) => found,
-      None => variable(mut state),
-    }
-    made := make_pattern(
-      mut state,
-      position,
-      declared: frozen_type,
-      form:     Binding { mutable: false },
-    )
-    bind_local(
-      mut state,
-      position,
-      name,
-      binder:     made.index,
-      declared:   frozen_type,
-      mutable:    false,
-      capability: false,
-      freezing:   true,
-    )
-    if is_written_name(name) {
-      name_node(mut state, index: made.index, name)
-    }
-    binder := made.index
-    mut state.frozen_names.push(FrozenName { binder, scopes: state.scopes })
-    mut bindings.push(made.pattern)
-    index += 1
-  }
-  typed := infer(mut state, written: body, expected)
-  body_ := match expected {
-    Some(wanted) => coerce(mut state, typed, expected: wanted, position: body.position),
-    None => typed.expression,
-  }
-  declared := expected or typed.type_
-  for name in names {
-    if carries(written: body, name) {
-      report(
-        mut state,
-        position: body.position,
-        message:  f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value",
-      )
-    }
-  }
-  leave_scope(mut state, count: mark)
-  state.frozen_names = state.frozen_names.take(frozen_before)
-  Typed {
-    expression: make(
-      mut state,
-      position,
-      declared,
-      form: tree.Frozen { inputs: values, bindings, body: body_ },
-    ),
-    type_: declared,
-  }
-}
-
 /// Whether a value of a type carries the duty to close it (SPEC.md 9.3, 10.3): it holds a `Sender`, or its type implements `Resource` or `Allocator`. A `Reply` and a `Mutex` carry none, nor does what holds a `Sender` only inside one.
 fn has_duty(mut state: State, declared: Type) -> Bool {
   subject := top(state, declared)
@@ -9681,6 +10174,16 @@ pub fn hold_replies(mut state: State, locals_before: usize) {
 fn is_owned(state: State, declared: Type) -> Bool {
   match top(state, declared) {
     TypeNamed { key, .. } => key == state.core.owned,
+    _ => false,
+  }
+}
+
+/// Whether a type is a wrapper that reads through to its `T`: `Owned`, `Frozen` or `Arc` (SPEC.md 10.4, 10.5, 10.7).
+fn reads_through(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, .. } => key == state.core.owned
+      || key == state.core.frozen_value
+      || key == state.core.arc_value,
     _ => false,
   }
 }
@@ -9889,9 +10392,9 @@ fn owned_entry(state: State, binder: usize) -> Linear? {
   None
 }
 
-/// The `T` an `Owned[T]` argument is lent as, where the parameter expects a `T` and no `Owned` (SPEC.md 10.7): None when the argument is no `Owned`, or fits as it is.
+/// The `T` an `Owned[T]`, `Frozen[T]` or `Arc[T]` argument is lent as, where the parameter expects a `T` and not the wrapper (SPEC.md 10.4, 10.5, 10.7): None when the argument is none of them, or fits as it is.
 fn lent_inner(mut state: State, actual, expected: Type) -> Type? {
-  if !is_owned(state, declared: actual) {
+  if !reads_through(state, declared: actual) {
     return None
   }
   if would_fit(mut state, actual, expected) {
@@ -10816,29 +11319,6 @@ fn refuse_literal_of_capability(mut state: State, named: Id, position: usize) {
       mut state,
       position,
       message: f"`{name}` is a capability, and a program makes none: one comes from a `cap` parameter, from a capability's method, or from a `mock` in a test",
-    )
-  }
-}
-
-/// A frozen value can't be stored in a variable bound outside its `frozen` block (SPEC.md 10.4).
-fn frozen_stored_outside(mut state: State, target: LocalBinding, value: WrittenExpression) {
-  mut after_target := false
-  mut leaving: []String = []
-  for binding in state.locals {
-    if binding.binder == target.binder {
-      after_target = true
-    } else if after_target
-      && !binding.narrowing
-      && state.frozen_names.any(name -> name.binder == binding.binder)
-      && carries(written: value, name: binding.name) {
-      mut leaving.push(binding.name)
-    }
-  }
-  for name in leaving {
-    report(
-      mut state,
-      position: value.position,
-      message:  f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be stored in `{target.name}`, made outside the block",
     )
   }
 }

@@ -28,7 +28,7 @@ fn main(cap console: Console) {
     mut parts.push(numbers)
   }
   totals: []Int = scope {
-    tasks: []Task[Int] = [(spawn sum(part)) for part in parts]
+    tasks: []Task[Int] = [(spawn sum(part.copy())) for part in parts]
     await tasks
   }
   console.print(f"the sum of 0 to 799, in 8 tasks: {sum(totals)}")
@@ -36,16 +36,14 @@ fn main(cap console: Console) {
     mut handles: []Task[Int] = []
     for place in 0..carrier_count() {
       numbers := parts[place % 8]
-      mut handles.push(spawn(on: Carrier(place)) sum(numbers))
+      mut handles.push(spawn(on: Carrier(place)) sum(numbers.copy()))
     }
     (await handles).len().to_int() == carrier_count()
   }
   console.print(f"a task on each carrier: {placed}")
   pair: (Int, Int) = scope {
     here: Task[Int] = spawn(on: Here) sum([1, 2, 3])
-    own: Task[Int] = spawn(stack: mebibytes(64), on: OwnThread) depth(
-      levels: 200000,
-    )
+    own: Task[Int] = spawn(stack: mebibytes(64), on: OwnThread) depth(levels: 200000)
     await (here, own)
   }
   console.print(

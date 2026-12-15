@@ -42,7 +42,6 @@ use syntax.tree.{
   Select,
   Race,
   Allocated,
-  Frozen,
   It,
   Move,
   SelfValue,
@@ -129,6 +128,7 @@ use print.settings.{
   writing_as,
   Settings,
   Site,
+  Inlined,
   closed_type,
   is_closed,
   generics_in,
@@ -552,7 +552,14 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     Integer { value } => Words(render_number(value)),
     Decimal { digits, exponent } => Words(render_decimal(digits, exponent)),
     Text { value } => Words(string_form(site, value)),
-    Local { binder } => Words(binder_name(site, index: binder)),
+    Local { binder } => match site.inlined.get(binder) {
+      Some(value) => expression(
+        site,
+        part: placed(written: value.value, start: value.start),
+        place,
+      ),
+      None => Words(binder_name(site, index: binder)),
+    },
     Global { key } => Words(global_text(site, key)),
     SelfType => Words("Self"),
     It => Words(
@@ -572,6 +579,17 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       content := placed(written: value, start: part.start)
       if of_known_member(value) && !site.settings.core {
         return expression(site, part: content, place)
+      }
+      match value.form {
+        RecordLiteral { base: None, fields: [only] } => match only.value.form {
+          Allocated { .. } => return expression(
+            site,
+            part: placed(written: only.value, start: part.start),
+            place,
+          ),
+          _ => (),
+        },
+        _ => (),
       }
       match value.form {
         RecordLiteral { base, fields } => Sequence(
@@ -836,9 +854,10 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         ),
       ],
     ),
-    Spawn { supervised_, stack, on, task } => {
+    Spawn { given: moved, supervised_, stack, on, task } => {
       mut options: []Document = []
-      mut next := part.start
+      (given_site, next_given) := with_inlined(site, given: moved, start: part.start)
+      mut next := next_given
       match stack {
         Some(given) => {
           mut options.push(
@@ -879,7 +898,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       }
       mut parts.push(Words(" "))
       spawned_task := operand(
-        site,
+        site:  given_site,
         part:  placed(written: task, start: next),
         place: Place { ...place, argument: false, untyped: true, expected: None },
         limit: 18,
@@ -929,9 +948,10 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       }
       Sequence([Words("select "), braced_lines(lines)])
     },
-    Race { arms } => {
+    Race { given: moved, arms } => {
       mut lines: []Document = []
-      mut next := part.start
+      (given_site, next_given) := with_inlined(site, given: moved, start: part.start)
+      mut next := next_given
       for arm in arms {
         mut line: []Document = []
         if arm.supervised_ {
@@ -939,7 +959,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         }
         mut line.push(
           operand(
-            site,
+            site:  given_site,
             part:  placed(written: arm.task, start: next),
             place: of_operand(inside(place)),
             limit: 17,
@@ -1000,44 +1020,6 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         ),
       ],
     ),
-    Frozen { inputs, bindings, body } => {
-      mut bound: usize = 0
-      for binding in bindings {
-        bound += pattern_size(binding)
-      }
-      Sequence(
-        [
-          Words("frozen "),
-          if inputs.len() == 0 {
-            Words("")
-          } else {
-            Sequence(
-              [
-                listed(
-                  opening: "(",
-                  items:   [input_name(
-                    site,
-                    part:  input,
-                    place: inside(place),
-                  ) for input in placed_in_order(items: inputs, start: part.start)],
-                  closing: ")",
-                ),
-                Words(" "),
-              ],
-            )
-          },
-          block_form(
-            site,
-            part:  placed(
-              written: body,
-              start:   part.start + expressions_size(written: inputs) + bound,
-            ),
-            place: inside(place),
-            lined: true,
-          ),
-        ],
-      )
-    },
     Move { value } => Sequence(
       [
         Words("move "),
@@ -2135,11 +2117,11 @@ fn is_owned_lent(site: Site, written: Expression) -> Bool {
   }
 }
 
-/// Whether a read of a field is an `Owned` lent as its value (SPEC.md 10.7): the field `value` of core's `memory`, read outside that module, where no text can name it.
+/// Whether a field is the `value` of a wrapper that reads through as its `T` (`Owned`, `Frozen`, `Arc`), read outside its module: written as the wrapper itself.
 fn lends_owned(site: Site, field: Id) -> Bool {
   path := key_path(site, key: field)
   path.package == "core"
-    && path.path == ["memory"]
+    && (path.path == ["memory"] || path.path == ["allocator"])
     && site.module.path != path
     && name_of_key(site, key: field) == "value"
 }
@@ -2315,6 +2297,23 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
 }
 
 /// A statement: its comments above it, then its written form.
+/// `site` with the binders `given` binds, whose nodes start at `start`, printed as their values; and the index past them.
+fn with_inlined(site: Site, given: []Statement, start: usize) -> (Site, usize) {
+  mut inlined := site.inlined
+  mut next := start
+  for statement in given {
+    match statement {
+      Bind { pattern, value } => mut inlined.insert(
+        key:   next + pattern_size(pattern) - 1,
+        value: Inlined { value, start: next + pattern_size(pattern) },
+      ),
+      _ => (),
+    }
+    next += statement_size(statement)
+  }
+  (Site { ...site, inlined }, next)
+}
+
 pub fn statement_form(site: Site, statement: Statement, start: usize, place: Place) -> Document {
   comments := comment_lines(comments_of(site, index: start + statement_size(statement) - 1))
   Sequence(comments + [bare_statement(site, statement, start, place)])
@@ -4225,7 +4224,7 @@ pub fn law_proof_steps(part: Placed) -> Placed {
   }
 }
 
-/// A name an arena reads or a `frozen` block freezes, written as the name alone, with no type.
+/// A name an allocator's block reads, written as the name alone, with no type.
 fn input_name(site: Site, part: Placed, place: Place) -> Document {
   match part.written.form {
     Local { binder } => Words(binder_name(site, index: binder)),

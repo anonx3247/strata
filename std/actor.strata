@@ -9,18 +9,18 @@ pub type Actor[R] = { requests: Sender[R] }
 pub type Server[S, R] = { requests: Receiver[R], state: S, update: (S, R) -> S }
 
 /// An actor's two parts, its handle and its server, whose state starts at `initial`.
-pub fn actor[S, R](initial: S, update: (S, R) -> S) -> (Actor[R], Server[S, R]) {
+pub fn actor[S, R: Crosses](initial: S, update: (S, R) -> S) -> (Actor[R], Server[S, R]) {
   (sender, receiver) := channel()
   (Actor { requests: sender }, Server { requests: receiver, state: initial, update })
 }
 
-impl[R] Actor[R] {
+impl[R: Crosses] Actor[R] {
   /// Waits until the server takes the request. `Err(NoReceiver)` once the server has ended.
   pub fn send(self, _request: R) -> () ! NoReceiver {
     self.requests.send(_request)
   }
   /// Sends the request `request` builds around a `Reply`, and waits for the answer. `None` once the server has ended, or when it drops the `Reply` unanswered.
-  pub fn ask[T](self, _request: (Reply[T]) -> R) -> T? {
+  pub fn ask[T: Crosses](self, _request: (Reply[T]) -> R) -> T? {
     (reply, answer) := reply_channel()
     self.requests.send(_request(reply)) except { return None }
     answer.recv()
