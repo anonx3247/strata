@@ -1584,6 +1584,9 @@ fn named_refinement_claims(
           mut walk.refining.push(name)
           found := type_claims(mut walk, frame: mut inner, type_: value_, start: start_, value)
           walk.refining = walk.refining.filter(refined -> refined != name)
+          for fact in inner.facts {
+            mut frame.facts.push(fact)
+          }
           for claim in found {
             mut claims.push((
               if claim.2 {
@@ -1896,7 +1899,9 @@ fn oblige_type(
 ) {
   mut reader_ := reader
   held_where_made := passed && refines_own_record(walk, type_: unrefined(type_))
-  for claim in type_claims(mut walk, frame: mut reader_, type_, start, value) {
+  claims := type_claims(mut walk, frame: mut reader_, type_, start, value)
+  read := with_facts_read(frame, before: reader, after: reader_)
+  for claim in claims {
     if held_where_made && claim.0 is TypeRefinement {
       continue
     }
@@ -1910,8 +1915,19 @@ fn oblige_type(
         },
       }
     }
-    oblige(mut walk, frame, kind, node, goal: claim.1, blocked: None)
+    oblige(mut walk, frame: read, kind, node, goal: claim.1, blocked: None)
   }
+}
+
+/// `frame` with the facts `after` took beyond those of `before`: what reading a type's claims learned (a callee's body, a pure call's value), kept for the obligations on those claims.
+fn with_facts_read(frame, before, after: Frame) -> Frame {
+  mut facts := frame.facts
+  mut index := before.facts.len()
+  while index < after.facts.len() {
+    mut facts.push(after.facts[index])
+    index += 1
+  }
+  Frame { ...frame, facts }
 }
 
 /// The datatype a term's sort names, when it names one.
@@ -7244,19 +7260,21 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
   match signature.result {
     Some(declared) => {
       mut reader := Frame { ...frame, emit: false }
-      for claim in type_claims(
+      claims := type_claims(
         mut walk,
         frame: mut reader,
         type_: declared,
         start: layout.result,
         value,
-      ) {
+      )
+      read := with_facts_read(frame, before: frame, after: reader)
+      for claim in claims {
         kind: ObligationKind = if claim.2 {
           IntegerInRange
         } else {
           EnsuresAtReturn
         }
-        oblige(mut walk, frame, kind, node, goal: claim.1, blocked: None)
+        oblige(mut walk, frame: read, kind, node, goal: claim.1, blocked: None)
       }
     },
     None => (),
