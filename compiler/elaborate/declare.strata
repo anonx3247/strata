@@ -1083,6 +1083,7 @@ fn settle_context(mut _state: State) -> SettleContext {
     binders,
     self_generic: _state.self_generic,
     targets: _state.targets,
+    settling: [],
   }
 }
 
