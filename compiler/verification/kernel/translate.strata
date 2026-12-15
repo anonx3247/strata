@@ -245,6 +245,8 @@ pub type Translator = {
   integer_recursive: []String,
   /// The lemmas of the range loops read so far in the function being made now.
   loop_lemmas: []String,
+  /// Whether `while` loops get no lemma: the law being proven is proven by `compute` alone, which never reads one.
+  while_lemmas_skipped: Bool,
   /// The variables each loop lemma is for, by the lemma's name.
   loop_lemma_variables: Dict[String, []String],
   /// Why the kernel refused each range loop lemma or invariant it refused, in the function being made now.
@@ -422,6 +424,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     read_for: Dict {},
     integer_recursive: [],
     loop_lemmas: [],
+    while_lemmas_skipped: false,
     loop_lemma_variables: Dict {},
     loop_refusals: [],
     loop_refusals_of: Dict {},
@@ -5194,7 +5197,7 @@ fn repeat_of(
       whole:   step_type,
     ),
   )
-  if invariants_read && invariant_terms.len() > 0 {
+  if invariants_read && invariant_terms.len() > 0 && !t.while_lemmas_skipped {
     read_while_lemma(
       mut t,
       f,
@@ -5203,8 +5206,8 @@ fn repeat_of(
         + [ExpressionNode(body)],
       before: start,
       changed,
-      state:  state.1,
-      kept:   function_of(
+      state: state.1,
+      kept:  function_of(
         binders: [("repeat.state", state.1)],
         body:    wrapped(
           entries: taken_apart,
@@ -5213,7 +5216,7 @@ fn repeat_of(
         ),
       ),
       step,
-      tested:  function_of(
+      tested: function_of(
         binders: [("repeat.state", state.1)],
         body:    wrapped(entries: taken_apart, inner: tested, whole: Name("Bool")),
       ),
@@ -7016,7 +7019,7 @@ pub fn restricted_to(t: Translator, key: Id) -> Translator {
   if t.named is Some {
     return t
   }
-  Translator { ...t, named: names_reached(t, key) }
+  Translator { ...t, while_lemmas_skipped: computed_only(t, key), named: names_reached(t, key) }
 }
 
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
@@ -7024,6 +7027,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
   if t.named is None {
     mut restricted := t
     restricted.named = Some(names_reached(t, key))
+    restricted.while_lemmas_skipped = computed_only(t, key)
     match law_proven(t: mut restricted, key) {
       Ok(theorem) => {
         t.read_for = restricted.read_for
@@ -8454,4 +8458,17 @@ fn bounded_statement(
     binders: binders + [("induction.at", at_most(left: Name(subject), right: limit))],
     body:    statement,
   )
+}
+
+/// Whether the law `key` is proven by `compute` alone.
+fn computed_only(t: Translator, key: Id) -> Bool {
+  found := top_definition(t, key) or { return false }
+  match found.1.form {
+    Law { proof: Some(written), .. } => match written.form {
+      Block { statements, .. } => statements.len() == 1
+        && statements[0] is Decide { procedure: Compute },
+      _ => false,
+    },
+    _ => false,
+  }
 }

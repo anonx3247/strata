@@ -735,7 +735,13 @@ fn with_evaluated_applied(
         carrier: result,
         left:    call(
           function:  "Integer.recursor",
-          arguments: [constant, call(function: "f", arguments: [Number(0)]), steps_on, Name("m"), Name("p")],
+          arguments: [
+            constant,
+            call(function: "f", arguments: [Number(0)]),
+            steps_on,
+            Name("m"),
+            Name("p"),
+          ],
         ),
         right:   call(function: "f", arguments: [Name("m")]),
       ),
@@ -756,7 +762,13 @@ fn with_evaluated_applied(
         carrier: result,
         left:    call(
           function:  "Integer.recursor",
-          arguments: [constant, call(function: "f", arguments: [Number(0)]), steps_on, Name("n"), Name("p")],
+          arguments: [
+            constant,
+            call(function: "f", arguments: [Number(0)]),
+            steps_on,
+            Name("n"),
+            Name("p"),
+          ],
         ),
         right:   call(function: "f", arguments: [Name("n")]),
       ),
@@ -768,7 +780,9 @@ fn with_evaluated_applied(
         arguments: [
           counts_at,
           function_of(
-            binders: [("r", call(function: "Integer.less_equal", arguments: [Number(0), Number(0)]))],
+            binders: [
+              ("r", call(function: "Integer.less_equal", arguments: [Number(0), Number(0)])),
+            ],
             body:    call(
               function:  "Reflexive",
               arguments: [result, call(function: "f", arguments: [Number(0)])],
@@ -842,9 +856,9 @@ fn with_evaluated_applied(
           c,
           upward,
           downward,
-          chooses:  "Integer.choose_at_most",
-          decision: "Integer.at_most_value_gives",
-          sign:     function_of(binders: [("count", integer())], body: Name("count")),
+          chooses:     "Integer.choose_at_most",
+          decision:    "Integer.at_most_value_gives",
+          sign:        function_of(binders: [("count", integer())], body: Name("count")),
           distance_is: a,
         ),
         fails_proof: evaluated_side(
@@ -853,9 +867,9 @@ fn with_evaluated_applied(
           c,
           upward,
           downward,
-          chooses:  "Integer.choose_above",
-          decision: "Integer.at_most_value_denies",
-          sign:     function_of(binders: [("count", integer())], body: negated(Name("count"))),
+          chooses:     "Integer.choose_above",
+          decision:    "Integer.at_most_value_denies",
+          sign:        function_of(binders: [("count", integer())], body: negated(Name("count"))),
           distance_is: negated(a),
         ),
       },
@@ -876,7 +890,10 @@ fn evaluated_side(
     },
     Fact {
       name: "chosen",
-      proof: call(function: chooses, arguments: [result, Number(0), a, upward, downward, Name("bound")]),
+      proof: call(
+        function:  chooses,
+        arguments: [result, Number(0), a, upward, downward, Name("bound")],
+      ),
     },
     Lemma {
       name: "distance",
@@ -899,7 +916,10 @@ fn evaluated_side(
           result,
           function_of(
             binders: [("count", integer())],
-            body:    Applied { function: c, arguments: [Applied { function: sign, arguments: [Name("count")] }] },
+            body:    Applied {
+              function: c,
+              arguments: [Applied { function: sign, arguments: [Name("count")] }],
+            },
           ),
           distance(a),
           distance_bound(a),
@@ -913,7 +933,6 @@ fn evaluated_side(
     },
     Simplify { laws: [], once_only: false },
   ]
-
 }
 
 /// Euclid's division of integers, as core's `/` and `%` on `Int`: `Integer.distance`, `Integer.evaluated_into` (a continuation given an integer's value, read once, as a count up from 0 with its sign), `Integer.counted_quotient` (the quotient of a count: the greatest `k <= n` with `k * m <= n`, by recursion on `k` down from `n`, each round reading the one below once), `Integer.floor`, `Integer.divide` and `Integer.remainder`, with the division identity `a == b * (a / b) + a % b`.
@@ -983,32 +1002,7 @@ fn with_division(_library: Library) -> Library ! ProofError {
       },
     ],
   )!
-  continuation := ("continue", implies(condition: integer(), conclusion: Name("result")))
-  counted_into := function_of(
-    binders: [("signed", unary)],
-    body:    call(
-      function:  "Integer.recursor",
-      arguments: [
-        function_of(binders: [("_", integer())], body: Name("result")),
-        call(function: "continue", arguments: [Number(0)]),
-        function_of(
-          binders: [
-            ("k", integer()),
-            ("k.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
-            ("_", Name("result")),
-          ],
-          body:    call(
-            function:  "continue",
-            arguments: [
-              call(function: "signed", arguments: [plus(left: Name("k"), right: Number(1))]),
-            ],
-          ),
-        ),
-        distance(a),
-        distance_bound(a),
-      ],
-    ),
-  )
+  (continuation, counted_into) := evaluated_parts()
   library = with_definition(
     library,
     name:      "Integer.evaluated_into",
@@ -1036,7 +1030,6 @@ fn with_division(_library: Library) -> Library ! ProofError {
       ),
     ),
   )!
-  library = with_evaluated_applied(library, continuation, counted_into)!
   library = with_definition(
     library,
     name:      "Integer.counted_quotient",
@@ -1952,7 +1945,6 @@ fn with_range_invariant(_library: Library) -> Library ! ProofError {
     ],
   )!
   library = with_never_stopped(library, loop_step)!
-  library = with_repeat_invariant(library, loop_step)!
   with_natural_counts(library)
 }
 
@@ -2105,7 +2097,10 @@ fn with_repeat_invariant(library: Library, loop_step: usize) -> Library ! ProofE
     (
       "passes",
       for_all(
-        binders: [("current", state), ("held", Applied { function: kept, arguments: [Name("current")] })],
+        binders: [
+          ("current", state),
+          ("held", Applied { function: kept, arguments: [Name("current")] }),
+        ],
         body:    either_end_keeps(
           loop_step,
           state,
@@ -2125,11 +2120,17 @@ fn with_repeat_invariant(library: Library, loop_step: usize) -> Library ! ProofE
   ends_holding := function_of(
     binders: [("rounds", natural)],
     body:    for_all(
-      binders: [("start", state), ("held", Applied { function: kept, arguments: [Name("start")] })],
+      binders: [
+        ("start", state),
+        ("held", Applied { function: kept, arguments: [Name("start")] }),
+      ],
       body:    Applied {
         function: kept,
         arguments: [
-          ended_state(state, Applied { function: repeated, arguments: [Name("rounds"), Name("start")] }),
+          ended_state(
+            state,
+            Applied { function: repeated, arguments: [Name("rounds"), Name("start")] },
+          ),
         ],
       },
     ),
@@ -2172,7 +2173,10 @@ fn with_repeat_invariant(library: Library, loop_step: usize) -> Library ! ProofE
       ("again", Applied { function: ends_holding, arguments: [Name("previous")] }),
     ],
     body:    function_of(
-      binders: [("start", state), ("held", Applied { function: kept, arguments: [Name("start")] })],
+      binders: [
+        ("start", state),
+        ("held", Applied { function: kept, arguments: [Name("start")] }),
+      ],
       body:    call(
         function:  "LoopStep.recursor",
         arguments: [
@@ -2180,11 +2184,17 @@ fn with_repeat_invariant(library: Library, loop_step: usize) -> Library ! ProofE
           state,
           taken_on,
           function_of(
-            binders: [("next", state), ("next_holds", Applied { function: kept, arguments: [Name("next")] })],
+            binders: [
+              ("next", state),
+              ("next_holds", Applied { function: kept, arguments: [Name("next")] }),
+            ],
             body:    call(function: "again", arguments: [Name("next"), Name("next_holds")]),
           ),
           function_of(
-            binders: [("result", state), ("stop_holds", Applied { function: kept, arguments: [Name("result")] })],
+            binders: [
+              ("result", state),
+              ("stop_holds", Applied { function: kept, arguments: [Name("result")] }),
+            ],
             body:    Name("stop_holds"),
           ),
           call(function: "step", arguments: [Name("start")]),
@@ -2207,7 +2217,10 @@ fn with_repeat_invariant(library: Library, loop_step: usize) -> Library ! ProofE
         arguments: [
           ends_holding,
           function_of(
-            binders: [("start", state), ("held", Applied { function: kept, arguments: [Name("start")] })],
+            binders: [
+              ("start", state),
+              ("held", Applied { function: kept, arguments: [Name("start")] }),
+            ],
             body:    Name("held"),
           ),
           successor_case,
@@ -2218,6 +2231,55 @@ fn with_repeat_invariant(library: Library, loop_step: usize) -> Library ! ProofE
   )
 }
 
+/// The continuation binder of `Integer.evaluated_into` and its count of `a` into that continuation, for a sign `signed`.
+fn evaluated_parts() -> ((String, NamedTerm), NamedTerm) {
+  a := Name("a")
+  unary := implies(condition: integer(), conclusion: integer())
+  continuation := ("continue", implies(condition: integer(), conclusion: Name("result")))
+  counted_into := function_of(
+    binders: [("signed", unary)],
+    body:    call(
+      function:  "Integer.recursor",
+      arguments: [
+        function_of(binders: [("_", integer())], body: Name("result")),
+        call(function: "continue", arguments: [Number(0)]),
+        function_of(
+          binders: [
+            ("k", integer()),
+            ("k.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
+            ("_", Name("result")),
+          ],
+          body:    call(
+            function:  "continue",
+            arguments: [
+              call(function: "signed", arguments: [plus(left: Name("k"), right: Number(1))]),
+            ],
+          ),
+        ),
+        distance(a),
+        distance_bound(a),
+      ],
+    ),
+  )
+  (continuation, counted_into)
+}
+
+/// The library with the laws only a `while` loop's lemma needs (`Integer.recursor_counts`, `Integer.evaluated_into_applied`, `repeat_invariant`), unless it has them: proven only for a law that reads such a loop, as they cost about as much as the rest of the library.
+pub fn with_while_laws(library: Library) -> Library ! ProofError {
+  if library.table.get("repeat_invariant") is Some {
+    return library
+  }
+  loop_step := match library.table.get("LoopStep") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return ProofError { step: "library", goal: "", reason: "the base library has no `LoopStep`" }
+    },
+  }
+  (continuation, counted_into) := evaluated_parts()
+  evaluated := with_evaluated_applied(library, continuation, counted_into)!
+  with_repeat_invariant(library: evaluated, loop_step)
+}
+
 /// The lemma of one `while` loop over the state `state`, `name`, for every value of `free`: the invariant `kept` at the start gives it at the state the loop ends in, after any number of rounds of `step`. Its premise, that each round keeps the invariant, is proven first as `name.passes`, by cases on the loop's condition `tested` of a state, `simplify` and arithmetic, with the lemmas of the loops inside it, `inner`; a round it cannot prove refuses the lemma.
 pub fn while_loop_lemma(
   library: Library,
@@ -2226,7 +2288,8 @@ pub fn while_loop_lemma(
   state, kept, step, tested: NamedTerm,
   inner: []NamedTerm,
 ) -> Library ! ProofError {
-  loop_step := match library.table.get("LoopStep") {
+  whole := with_while_laws(library)!
+  loop_step := match whole.table.get("LoopStep") {
     Some(Inductive(id)) => id,
     _ => {
       return ProofError { step: "library", goal: "", reason: "the base library has no `LoopStep`" }
@@ -2235,10 +2298,7 @@ pub fn while_loop_lemma(
   current := Name("loop.current")
   pass_statement := for_all(
     binders: free
-      + [
-        ("loop.current", state),
-        ("loop.held", Applied { function: kept, arguments: [current] }),
-      ],
+      + [("loop.current", state), ("loop.held", Applied { function: kept, arguments: [current] })],
     body:    either_end_keeps(
       loop_step,
       state,
@@ -2266,8 +2326,8 @@ pub fn while_loop_lemma(
       bounds
         + [
           Cases {
-            condition:   Applied { function: tested, arguments: [current] },
-            name:        "loop.tested",
+            condition: Applied { function: tested, arguments: [current] },
+            name: "loop.tested",
             holds_proof: proof,
             fails_proof: proof,
           },
@@ -2277,7 +2337,12 @@ pub fn while_loop_lemma(
   mut known: Library? = None
   mut refusal := ProofError { step: "a loop's round", goal: name, reason: "" }
   for attempt in attempts {
-    match proven(library, name: name + ".passes", statement: pass_statement, steps: attempt) {
+    match proven(
+      library:   whole,
+      name:      name + ".passes",
+      statement: pass_statement,
+      steps:     attempt,
+    ) {
       Ok(result) => {
         known = Some(result.0)
         break
