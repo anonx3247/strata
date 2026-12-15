@@ -274,7 +274,11 @@ noalloc fn text_start(_source: String) -> usize {
 }
 
 /// The byte at a position, when it is inside the text.
-noalloc fn byte_in(source: String, position: usize) -> u8? {
+noalloc fn byte_in(source: String, position: usize) -> u8?
+  ensures match it {
+    Some(byte) => position < source.byte_len() && byte == source.byte_at(position),
+    None => position >= source.byte_len(),
+  } {
   if position < source.byte_len() {
     source.byte_at(position)
   } else {
@@ -284,7 +288,7 @@ noalloc fn byte_in(source: String, position: usize) -> u8? {
 
 /// Whether the byte at a position is inside the text and has a value.
 noalloc fn byte_is(source: String, position: usize, value: u8) -> Bool
-  ensures !it || position < source.byte_len() {
+  ensures it == (position < source.byte_len() && source.byte_at(position) == value) {
   position < source.byte_len() && source.byte_at(position) == value
 }
 
@@ -606,7 +610,15 @@ fn continuation_value(source: String, position: usize) -> Int {
 }
 
 /// The bytes of a UTF-8 sequence, given its first byte from 194 to 244.
-fn sequence_size(_first: Int) -> usize {
+fn sequence_size(_first: Int) -> usize
+  ensures it
+    == if _first < 224 {
+      2
+    } else if _first < 240 {
+      3
+    } else {
+      4
+    } {
   if _first < 224 {
     2
   } else if _first < 240 {

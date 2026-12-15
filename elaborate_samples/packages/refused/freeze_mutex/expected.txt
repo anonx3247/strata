@@ -1,0 +1,1 @@
+a value that holds an `Atomic` or a `Mutex` can't be frozen

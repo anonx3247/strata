@@ -59,8 +59,9 @@ fn each_gets_a_copy(urls: List[String]) -> Int {
   (tx, rx) := channel()
   scope {
     for url in urls {
+      size := url.byte_len().to_int()
       spawn {
-        tx.send(url.byte_len().to_int()) except return
+        tx.send(size) except return
       }
     }
     tx.close()

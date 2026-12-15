@@ -1,4 +1,4 @@
-// expect: only in a `derived impl`
+// expect: a field's value is read with `f.get(record)` in a `derived impl`
 type Point = { x: s64 }
 
 fn first(point: Point) -> s64 {
