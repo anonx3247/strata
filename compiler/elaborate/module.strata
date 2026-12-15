@@ -443,7 +443,9 @@ type Passed = {
 /// The passes over a package's modules, each spread over them: interfaces
 /// declared, their expressions elaborated, then their bodies; `writtens`
 /// holds each module's written tree at its position, shared once with the
-/// tasks of every pass.
+/// tasks of every pass. A package that may apply a type function has its own
+/// types indexed first: from its bodies finished when it defines one, else
+/// from its declarations alone.
 fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
   base := given.base
   is_core := given.is_core
@@ -461,12 +463,17 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
   }
   record_capability_types(mut first_world, capability: core.capability)
   mut second := declare_all(works: first, writtens, seen: first_world, core, expressions: true)
-  if defines_type_function(world: first_world, package: package_name)
-    || applies_type_functions(world: first_world) {
+  defines := defines_type_function(world: first_world, package: package_name)
+  if defines || applies_type_functions(world: first_world) {
     mut unread_early: []Problem = []
     early_world := read_works(base, works: second, problems: mut unread_early)
     mut early: []PackageModule = []
-    for finished_early in finish_all(works: second, writtens, seen: early_world, core) {
+    early_works := if defines {
+      finish_all(works: second, writtens, seen: early_world, core)
+    } else {
+      second
+    }
+    for finished_early in early_works {
       mut early.push(
         PackageModule {
           path: finished_early.path,
