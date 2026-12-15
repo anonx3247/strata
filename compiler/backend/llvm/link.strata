@@ -361,9 +361,14 @@ pub fn runtime_sources(runtime_path: String, cap disk: Files) -> []u8 ! String {
   source
 }
 
-/// The runtime a release ships compiled beside its source `runtime_path`, as an object (`extension` `.o`) or bitcode (`.bc`), for programs with the default task stack: `runtime.o` or `runtime.bc` in its folder.
-fn precompiled_runtime(runtime_path, extension: String) -> String {
-  beside(program: runtime_path, name: "runtime" + extension)
+/// The runtime a release ships compiled beside its source `runtime_path`, as an object (`extension` `.o`) or bitcode (`.bc`), for programs with the default task stack: `runtime.o` or `runtime.bc` in its folder, or `runtime-jit.o` with `emulated_thread_locals`.
+fn precompiled_runtime(runtime_path, extension: String, emulated_thread_locals: Bool) -> String {
+  jit := if emulated_thread_locals {
+    "-jit"
+  } else {
+    ""
+  }
+  beside(program: runtime_path, name: "runtime" + jit + extension)
 }
 
 /// The runtime as a release ships it compiled (`precompiled_runtime`) when there is one, `task_stack` is 0 and `emulated_thread_locals` is off, else compiled to an object by `clang`, or to bitcode by the clang `bitcode_with` names (a release build's, with the SDK `xcrun` names), from the cache folder `$HOME/.cache/strata-runtime` when it holds one for the same sources (`runtime_sources`) and flags, else compiled there (or beside `output` with no `HOME`). An object is written under a name of its own, then renamed into place, so that builds at the same time never read one half written.
@@ -381,8 +386,8 @@ pub fn runtime_object(
   } else {
     ".o"
   }
-  precompiled := precompiled_runtime(runtime_path, extension)
-  if task_stack == 0 && !emulated_thread_locals && disk.exists(precompiled) {
+  precompiled := precompiled_runtime(runtime_path, extension, emulated_thread_locals)
+  if task_stack == 0 && disk.exists(precompiled) {
     return Ok(precompiled)
   }
   mut arguments := ["-c", "-O1", "-fno-omit-frame-pointer"]
@@ -442,13 +447,8 @@ pub fn runtime_object(
   }
 }
 
-/// The modules of `plan` compiled at the same time, as `link` compiles a build's parts, and joined by `ld -r` into the one relocatable object `output`; a problem, or "".
-pub fn library_object(
-  plan: BuildPlan,
-  output: String,
-  cap disk: Files,
-  cap process: Process,
-) -> String {
+/// The modules of `plan` compiled at the same time, as `link` compiles a build's parts, into the objects `output.part0.o`, `output.part1.o`, …; their paths, or a problem.
+pub fn library_object(plan: BuildPlan, output: String) -> []String ! String {
   prepare_in_process(inline_limit: inline_limit())
   count := plan.parts.max(1)
   paths: []String = [f"{output}.part{at}.o" for at in 0..count]
@@ -487,16 +487,5 @@ pub fn library_object(
       return problem
     }
   }
-  joined := match process.run(program: "ld", arguments: ["-r", "-o", output] + paths, input: "") {
-    Ok(finished) => if finished.code == 0 {
-      ""
-    } else {
-      "ld -r: " + finished.errors
-    },
-    Err(problem) => "ld -r: " + problem.message,
-  }
-  for path in paths {
-    _ := disk.remove(path)
-  }
-  joined
+  paths
 }

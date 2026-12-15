@@ -4762,6 +4762,12 @@ fn block_value(
           return unsupported("a guard that is no `if`")
         },
       }
+      match guarded.form {
+        Match { .. } => {
+          return match_guard_value(mut t, mut f, statements, place, entries, guarded, result, type_)
+        },
+        _ => {},
+      }
       was := f.may_return
       f.may_return = true
       attempt := value(mut t, mut f, e: guarded)
@@ -4952,11 +4958,67 @@ fn returning_bind_value(
   wrapped(entries, inner, whole)
 }
 
-/// Whether a statement is a guard: `if c { …; return x }` with no `else`.
+/// A block whose statement `place` is a guard `match`: an arm that ends in a `return` gives its value, an empty arm gives the rest of the block.
+fn match_guard_value(
+  mut t: Translator,
+  mut f: Frame,
+  statements: []Statement,
+  place: usize,
+  entries: []Entry,
+  guarded, result, type_: Expression,
+) -> NamedTerm ! ProofError {
+  (subject, arms) := match guarded.form {
+    Match { subject, arms, .. } => (subject, arms),
+    _ => {
+      return unsupported("a guard that is no `if` or `match`")
+    },
+  }
+  start := f.next
+  unit := type_term(mut t, frame: f, type_: guarded.type_ or guarded)!
+  returned := type_term(mut t, frame: f, type_)!
+  f.next = start + size(StatementNode(statements[place])).to_int()
+  rest_value := block_value(
+    mut t,
+    mut f,
+    statements: statements.slice(from: place + 1, to: statements.len()),
+    result,
+    type_,
+  )!
+  after := f.next
+  rest := function_of(binders: [("_", unit)], body: rest_value)
+  f.next = start
+  matched := value(mut t, mut f, e: subject)!
+  matched_type := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+  info := type_info(mut t, frame: f, type_: subject.type_)!
+  items := type_arguments(mut t, frame: f, type_: subject.type_)!
+  read := arms_of(mut t, mut f, info, arms, others: [], mode: ArmContinue { rest })!
+  f.next = after
+  inner := MatchOn {
+    others: [],
+    inductive: info.name,
+    parameters: items,
+    motive: function_of(binders: [("_", matched_type)], body: returned),
+    subject: matched,
+    arms: read,
+  }
+  whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+    returned
+  } else {
+    Name("True")
+  }
+  wrapped(entries, inner, whole)
+}
+
+/// Whether a statement is a guard: `if c { …; return x }` with no `else`, or a `match` whose arms each end in a `return` or are empty, at least one returning.
 fn is_guard(_statement: Statement) -> Bool {
   match _statement {
     Evaluate { value: tested } => match tested.form {
       If { then, otherwise, .. } => ends_in_return(then) && is_nothing(otherwise),
+      Match { arms, name, .. } => name is None
+        && arms.any(arm -> ends_in_return(arm.body))
+        && arms.all(
+          arm -> arm.condition is None && (ends_in_return(arm.body) || is_nothing(arm.body)),
+        ),
       _ => false,
     },
     _ => false,
@@ -5532,7 +5594,9 @@ fn effect_inside(
     },
     Return { value: given } => {
       returned := f.loop_returns or {
-        return unsupported("a `return` inside a loop out of a function's last place")
+        return unsupported(
+          "a `return` in a statement that is no guard (`if c { return x }`, or a `match` whose arms return or are empty) and no loop read with its returns",
+        )
       }
       option := option_parts(mut t)!
       term := value(mut t, mut f, e: given)!

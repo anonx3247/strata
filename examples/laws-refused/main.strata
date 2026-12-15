@@ -734,3 +734,22 @@ law bytes_counted_zero(text: String)
       [head, ..rest] => simplify,
     }
   }
+
+/// The held value, else 0, by a `match` that returns from one arm.
+fn held_or_zero(given: Int?) -> Int {
+  match given {
+    Some(value) => return value,
+    _ => (),
+  }
+  0
+}
+
+/// False: the returning arm's value is the held one.
+law held_or_zero_skips_return(given: Int?)
+  holds held_or_zero(given) == 0
+  by simplify
+
+/// False: the empty arm goes on to the rest of the block.
+law held_or_zero_none_returns(_a: Int)
+  holds held_or_zero(given: None) == 4
+  by compute
