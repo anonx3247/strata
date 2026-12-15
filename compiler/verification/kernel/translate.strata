@@ -3240,6 +3240,10 @@ fn changing_call(
       [memory_changed()],
     ))
   }
+  if Some(definition) == core_key(index: t.index, name: "core:collections.List.pop")
+    && arguments.len() == 1 {
+    return list_pop(mut t, mut f, given: arguments[0].value, type_)
+  }
   name := function_added(mut t, key: definition)!
   mut changed: []Changed = []
   if use_ == 2 {
@@ -3274,6 +3278,78 @@ fn changing_call(
     Applied { function: Name(after_name(name)), arguments: items + memory + operands },
     changed,
   )
+}
+
+/// Core's `pop` of a list variable, `given`, as its model: on the list reversed, `None` and the list itself when it is empty, else `Some` of its first item and the rest reversed back.
+fn list_pop(
+  mut t: Translator,
+  mut f: Frame,
+  given: Expression,
+  type_: Expression?,
+) -> (NamedTerm, NamedTerm, []Changed) ! ProofError {
+  place := unmoved(given)
+  binder := match place.form {
+    Local { binder } => binder.to_int(),
+    _ => {
+      return unsupported("a `pop` of a list that is no variable")
+    },
+  }
+  listed := place.type_
+  items := type_arguments(mut t, frame: f, type_: listed)!
+  domain := type_term(mut t, frame: f, type_: listed or place)!
+  from := type_info(mut t, frame: f, type_: listed)!
+  into := type_info(mut t, frame: f, type_)!
+  result := type_term(mut t, frame: f, type_: type_ or place)!
+  into_items := type_arguments(mut t, frame: f, type_)!
+  mut some: usize? = None
+  mut none: usize? = None
+  for position in 0..into.constructors.len() {
+    if into.constructors[position].fields.len() == 1 {
+      some = Some(position)
+    } else {
+      none = Some(position)
+    }
+  }
+  found := constructor_of(info: into, position: some or into.constructors.len())!
+  missing := constructor_of(info: into, position: none or into.constructors.len())!
+  taken := constructor_of(info: from, position: 1)!
+  mut names := ["pop.head", "pop.rest"]
+  for recursive in taken.recursive {
+    if recursive {
+      mut names.push("_")
+    }
+  }
+  list := value(mut t, mut f, e: given)!
+  reversed := call(function: "List.reverse", arguments: items + [list])
+  made := MatchOn {
+    others: [],
+    inductive: from.name,
+    parameters: items,
+    motive: function_of(binders: [("_", domain)], body: result),
+    subject: reversed,
+    arms: [
+      NamedArm { names: [], body: call(function: missing.name, arguments: into_items) },
+      NamedArm {
+        names,
+        body: call(function: found.name, arguments: into_items + [Name("pop.head")]),
+      },
+    ],
+  }
+  after := MatchOn {
+    others: [],
+    inductive: from.name,
+    parameters: items,
+    motive: function_of(binders: [("_", domain)], body: domain),
+    subject: reversed,
+    arms: [
+      NamedArm { names: [], body: list },
+      NamedArm {
+        names,
+        body: call(function: "List.reverse", arguments: items + [Name("pop.rest")]),
+      },
+    ],
+  }
+  (made, after, [Changed { binder, name: bound_name(frame: f, binder), domain }])
 }
 
 /// A value as the word that holds it, or a word as the value it holds: the integer itself for an integer type. Another value's word is `Runtime.word_of`, declared, of which nothing is known (a function into the integers, so declaring it proves nothing false); a word as a value of another type is refused, as such a function could make a value of an empty type.
