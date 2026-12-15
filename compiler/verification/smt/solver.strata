@@ -324,7 +324,7 @@ pub fn unknown_names(terms: Terms, assertions: []Assertion) -> []String {
   names
 }
 
-/// Asks the solver at `solver` whether the assertions can all hold, in a process of its own, within `budget` resource units. A model keeps the values of the unknowns only.
+/// Asks the solver at `solver` whether the assertions can all hold, in a process of its own, within `budget` resource units. A model keeps the values of the unknowns only. When the solver gives up before the budget is spent, the query is asked once more with relevancy off, within what is left: with named assertions, z3's sequence theory can grow a length bound until it cancels before arithmetic finds a short conflict.
 pub fn ask(
   solver: String,
   terms: Terms,
@@ -333,6 +333,56 @@ pub fn ask(
   cap process: Process,
 ) -> SolverAnswer {
   text := query_text(terms, assertions)
+  first := asked_once(solver, terms, assertions, text, budget, options: [], cap process)
+  match first {
+    Undecided { units, .. } => if units < budget {
+      match asked_once(
+        solver,
+        terms,
+        assertions,
+        text,
+        budget:  budget - units,
+        options: ["smt.relevancy=0"],
+        cap process,
+      ) {
+        Unsatisfiable { core, units: more } => Unsatisfiable {
+          core,
+          units: spent_in_both(first: units, second: more, budget),
+        },
+        Satisfiable { model, units: more } => Satisfiable {
+          model,
+          units: spent_in_both(first: units, second: more, budget),
+        },
+        _ => first,
+      }
+    } else {
+      first
+    },
+    _ => first,
+  }
+}
+
+/// The units two runs spent, at most `budget`.
+fn spent_in_both(first, second, budget: u64) -> u64
+  requires first < budget
+  ensures it <= budget {
+  if second < budget - first {
+    first + second
+  } else {
+    budget
+  }
+}
+
+/// One run of the solver at `solver` on the query `text`, within `budget` resource units, with the further command-line `options`.
+fn asked_once(
+  solver: String,
+  terms: Terms,
+  assertions: []Assertion,
+  text: String,
+  budget: u64 where it > 0,
+  options: []String,
+  cap process: Process,
+) -> SolverAnswer {
   match process.run(
     program:   solver,
     arguments: [
@@ -341,7 +391,8 @@ pub fn ask(
       f"rlimit={budget}",
       f"-T:{crash_guard_seconds()}",
       f"-memory:{memory_limit()}",
-    ],
+    ]
+      + options,
     input:     text,
   ) {
     Ok(finished) => {
