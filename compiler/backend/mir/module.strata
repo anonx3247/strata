@@ -1429,7 +1429,7 @@ pub fn settle_types(program: Program) -> Program {
   mut current := program
   mut changed := true
   while changed {
-    functions := spread(
+    functions: []Routine = spread(
       context: signatures_of(current),
       items:   current.functions,
       work:    settled_at,
