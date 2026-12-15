@@ -9015,7 +9015,7 @@ fn proposition_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTe
   }
 }
 
-/// The refinements of the fields of `record`, the record type of the type `key`, about the value named `name`: each field's, about that field's projection.
+/// The refinements of the fields of `record`, the record type of the type `key`, about the value named `name`: each field's, about that field's projection. Each is also admitted for every value of the type as `TYPE.FIELD.refined.N`, on the word of the compiler's refinement checks, which `steps.field_refinement_met` applies to variables only.
 fn field_refinements(
   mut t: Translator,
   f: Frame,
@@ -9066,10 +9066,26 @@ fn field_refinements(
       )!
       mut t.functions.insert(key: projection, value: projection)
     }
-    for one in inner {
+    for index in 0..inner.len() {
+      refined := f"{projection}.refined.{index}"
+      if !t.functions.contains(refined) {
+        t.library = with_admitted(
+          library:   t.library,
+          oracle:    f"the compiler's refinement checks of {info.name}",
+          name:      refined,
+          statement: for_all(
+            binders: [("value", domain)],
+            body:    Applied {
+              function: function_of(binders: [("field.value", result)], body: inner[index]),
+              arguments: [call(function: projection, arguments: [Name("value")])],
+            },
+          ),
+        )!
+        mut t.functions.insert(key: refined, value: refined)
+      }
       mut found.push(
         Applied {
-          function: function_of(binders: [("field.value", result)], body: one),
+          function: function_of(binders: [("field.value", result)], body: inner[index]),
           arguments: [call(function: projection, arguments: [Name(name)])],
         },
       )

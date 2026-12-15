@@ -1,0 +1,24 @@
+/// Laws that read a refined field of a value already of its type, wherever the value came from.
+
+type Step = { name: String, size: Int where it != 0 }
+
+/// A step's size is not zero, by its type.
+law size_nonzero(step: Step)
+  holds step.size != 0
+  by simplify
+
+/// The first step of a list has a size that is not zero: a list element is already of its type.
+law first_size_nonzero(steps: []Step)
+  holds match steps {
+    [first, ..] => first.size != 0,
+    [] => true,
+  }
+  by {
+    match steps {
+      [] => simplify,
+      [first, ..rest] => {
+        size_nonzero(step: first)
+        simplify
+      },
+    }
+  }
