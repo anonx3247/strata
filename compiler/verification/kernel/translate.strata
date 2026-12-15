@@ -148,6 +148,7 @@ use verification.kernel.core.{
   DEFAULT_FUEL,
 }
 use verification.kernel.names.{
+  OracleQuestion,
   NamedTerm,
   Name,
   Number,
@@ -251,6 +252,8 @@ pub type Translator = {
   unequal: []String,
   /// The definitions read for what is being translated now.
   reading: []Id,
+  /// The question to Z3 the last failed proof waited on, if it waited on one.
+  pub question: OracleQuestion? = None,
   /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
   read_for: Dict[String, []Id],
   /// For each law and assert the kernel refused, by `law:NAME` or `assert:KEY:NODE`: the definitions read before it was refused, which a kept refusal stands on.
@@ -8151,6 +8154,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
       },
       Err(error) => if error.step != "translate" {
         t.read_when_refused = restricted.read_when_refused
+        t.question = error.question
         return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
       },
     }
@@ -8160,6 +8164,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
+      t.question = error.question
       FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
   }
@@ -8344,6 +8349,7 @@ pub fn prove_assert_with(mut t: Translator, key: Id, node: usize) -> Verdict {
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
+      t.question = error.question
       FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
   }
