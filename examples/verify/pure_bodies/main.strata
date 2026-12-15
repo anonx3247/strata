@@ -1,0 +1,38 @@
+//! A pure call is one function of the logic, its body's value a fact about it; a function that grows a list is pure. A parameter's fields reached through records take their types' facts once.
+
+/// A record with a sized field.
+type Box = { position: usize, inner: Int }
+
+/// The numbers below `n`, grown in a loop: pure, read by its contract alone.
+fn counted(n: Int) -> []Int {
+  mut made: []Int = []
+  mut at := 0
+  while at < n
+    decreases n - at {
+    mut made.push(at)
+    at += 1
+  }
+  made
+}
+
+/// The length of `counted(n)`.
+fn length_of(n: Int) -> usize {
+  counted(n).len()
+}
+
+/// `length_of`, one call further.
+fn measured(n: Int) -> usize {
+  length_of(n)
+}
+
+/// Proven: two reads of one body agree, though `counted` is unknown inside them.
+fn agreed(n: Int) -> Bool where it {
+  measured(n) == measured(n)
+}
+
+/// Refuted: `inner` may be 0, a counterexample that gives `position` a value of its type.
+fn positive(box: Box) -> Bool where it {
+  box.inner > 0
+}
+
+fn main() {}

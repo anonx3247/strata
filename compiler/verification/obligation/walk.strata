@@ -526,6 +526,82 @@ fn holds_refined_parts(walk: Walk, node: Node, mut seen: []String) -> Bool {
   false
 }
 
+/// The fields of a record type, each with the type `type_`'s arguments give it; None for a type that isn't a record.
+fn record_fields(walk: Walk, type_: Expression) -> ([](Id, Expression))? {
+  key := head_key(unrefined(type_))?
+  definition := type_definition_of(index: walk.logic.index, key)?
+  shape := match definition.form {
+    TypeDefinition { value, .. } => unrefined(value),
+    _ => return None,
+  }
+  match shape.form {
+    tree.RecordType { fields, .. } => {
+      mut typed: [](Id, Expression) = []
+      for field in fields {
+        mut typed.push(
+          (field.id, declared_field_type(walk, whole: type_, named: key, field: field.id)?),
+        )
+      }
+      typed
+    },
+    _ => None,
+  }
+}
+
+/// Whether a parameter's type has a refined or sized part that `state_record_parts` does not state: one inside a member, an element or a tuple, not reached through records' fields alone.
+fn parts_left_unstated(walk: Walk, type_: Expression, mut seen: []String) -> Bool {
+  match record_fields(walk, type_) {
+    Some(fields) => {
+      for field in fields {
+        if parts_left_unstated(walk, type_: field.1, mut seen) {
+          return true
+        }
+      }
+      false
+    },
+    None => holds_refined_parts(walk, node: ExpressionNode(below_top(walk, type_)), mut seen),
+  }
+}
+
+/// States, for a parameter, what the type of each field reachable through records' fields alone says of it, once, where the code might read it only later or never (SPEC.md 8.3): a record type is followed once on each path (`followed`).
+fn state_record_parts(
+  mut walk: Walk,
+  mut frame: Frame,
+  type_: Expression,
+  value: Int,
+  mut followed: []String,
+) {
+  fields := record_fields(walk, type_) or return
+  key := head_key(unrefined(type_)) or return
+  name := key_text(key, table: walk.logic.index.table)
+  if followed.contains(name) {
+    return
+  }
+  datatype := datatype_at(walk, term: value) or return
+  if !has_constructor(walk, datatype, constructor: whole_constructor()) {
+    return
+  }
+  mut followed.push(name)
+  for field in fields {
+    match apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.FieldOf {
+        datatype,
+        constructor: whole_constructor(),
+        field: f"{field.0}",
+      },
+      arguments: [value],
+    ) {
+      Ok(read) => {
+        take_type_facts(mut walk, mut frame, type_: field.1, start: None, value: read)
+        state_record_parts(mut walk, mut frame, type_: field.1, value: read, mut followed)
+      },
+      Err(_) => (),
+    }
+  }
+  _ := mut followed.pop()
+}
+
 /// Whether a part of a type is refined or sized itself, or has such a part.
 fn part_is_refined(walk: Walk, node: Node, mut seen: []String) -> Bool {
   match node {
@@ -3206,6 +3282,7 @@ fn eval_call(
     call_role
   }
   mut result := result_unknown(mut walk, frame, expression, node, role: shown_role)
+  mut applied_term: Int? = None
   pure_callee := match placed.function.form {
     Extern { pure_: pure_extern, .. } => pure_extern,
     _ => by_contract || walk.pure_callees.contains(name),
@@ -3220,6 +3297,7 @@ fn eval_call(
       Some(term) => {
         mut walk.gaps.insert(key: term, value: f"the {shown_role}, known by its contract alone")
         result = term
+        applied_term = Some(term)
       },
       None => (),
     }
@@ -3269,7 +3347,30 @@ fn eval_call(
         index -= 1
       }
       if sort_at(walk, term: value) == sort_at(walk, term: result) {
-        result = value
+        match applied_term {
+          Some(term) => match apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Equal,
+            arguments: [term, value],
+          ) {
+            Ok(same) => {
+              mut walk.gaps.remove(term)
+              take_fact(
+                mut walk,
+                mut frame,
+                origin: EncodingAxiom { axiom: "a pure call is its body's value" },
+                stamp:  code,
+                term:   same,
+              )
+            },
+            Err(_) => {
+              result = value
+            },
+          },
+          None => {
+            result = value
+          },
+        }
       }
       for fact in inside.facts {
         mut frame.facts.push(fact)
@@ -3404,7 +3505,15 @@ fn ref_snapshot(
   }
   callee := f"core.Ref.snapshot.{walk.ref_epoch}"
   result := match applied(mut walk, callee, arguments: values, result: sort) {
-    Some(term) => term,
+    Some(term) => {
+      if walk.ref_epoch > 0 {
+        mut walk.gaps.insert(
+          key:   term,
+          value: "a `Ref`'s snapshot after a call that may write it, though it may not",
+        )
+      }
+      term
+    },
     None => result_unknown(mut walk, frame, expression, node, role: "snapshot"),
   }
   match value_type {
@@ -6766,11 +6875,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
         sort,
       )
       mut seen: []String = []
-      if holds_refined_parts(
-        walk,
-        node: ExpressionNode(below_top(walk, type_: parameter.type_)),
-        mut seen,
-      ) {
+      if parts_left_unstated(walk, type_: own_type(placed, type_: parameter.type_), mut seen) {
         mut walk.gaps.insert(
           key:   value,
           value: "a parameter with refined or sized parts, known only where the code reads them",
@@ -6822,6 +6927,14 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
           if frame.facts.len() > count && parameter.type_.form is (Refinement { .. }) {
             constrained = true
           }
+          mut followed: []String = []
+          state_record_parts(
+            mut walk,
+            mut frame,
+            type_: own_type(placed, type_: parameter.type_),
+            value,
+            mut followed,
+          )
         },
         None => (),
       }
