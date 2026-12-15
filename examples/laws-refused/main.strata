@@ -985,4 +985,75 @@ fn raise_to_refused(mut _value: Int, low: Int) -> Bool {
 law fitting_value_fails(value: Int)
   requires 0 <= value <= 255
   holds u8(value) is Err(_)
+
+/// False: a bound may equal the size, whatever the bounds on other numbers.
+law bound_below_size(first, second, third, fourth, fifth, sixth, bound, size: Int)
+  requires first <= second + 2
+    && first <= third + 3
+    && first <= fourth + 4
+    && first <= fifth + 5
+    && first <= sixth + 6
+    && second <= first + 2
+    && second <= third + 4
+    && second <= fourth + 5
+    && second <= fifth + 6
+    && second <= sixth + 7
+    && third <= first + 3
+    && third <= second + 4
+    && third <= fourth + 6
+    && third <= fifth + 7
+    && third <= sixth + 8
+    && fourth <= first + 4
+    && fourth <= second + 5
+    && fourth <= third + 6
+    && fourth <= fifth + 8
+    && fourth <= sixth + 9
+    && fifth <= first + 5
+    && fifth <= second + 6
+    && fifth <= third + 7
+    && fifth <= fourth + 8
+    && fifth <= sixth + 10
+    && sixth <= first + 6
+    && sixth <= second + 7
+    && sixth <= third + 8
+    && sixth <= fourth + 9
+    && sixth <= fifth + 10
+    && bound <= size
+  holds bound < size
+  by simplify
+
+/// False: a bound may equal the size, whatever the bounds tied to it.
+law tied_bound_below_size(first, second, third, fourth, fifth, bound, size: Int)
+  requires first <= second + 2
+    && first <= third + 3
+    && first <= fourth + 4
+    && first <= fifth + 5
+    && first <= bound + 6
+    && second <= first + 2
+    && second <= third + 4
+    && second <= fourth + 5
+    && second <= fifth + 6
+    && second <= bound + 7
+    && third <= first + 3
+    && third <= second + 4
+    && third <= fourth + 6
+    && third <= fifth + 7
+    && third <= bound + 8
+    && fourth <= first + 4
+    && fourth <= second + 5
+    && fourth <= third + 6
+    && fourth <= fifth + 8
+    && fourth <= bound + 9
+    && fifth <= first + 5
+    && fifth <= second + 6
+    && fifth <= third + 7
+    && fifth <= fourth + 8
+    && fifth <= bound + 10
+    && bound <= first + 6
+    && bound <= second + 7
+    && bound <= third + 8
+    && bound <= fourth + 9
+    && bound <= fifth + 10
+    && bound <= size
+  holds bound < size
   by simplify
