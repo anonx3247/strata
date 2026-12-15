@@ -1,0 +1,5 @@
+main.words node 14, termination: proven [static] (static pass)
+main.words node 26, termination: proven [static] (static pass)
+main.grows node 11, termination: refuted [static] when main.grows#1.parameter = 6 (static pass)
+2 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1
