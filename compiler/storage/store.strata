@@ -20,7 +20,7 @@ pub type FileText = { pub file: String, pub text: String }
 pub fn read_files(folder: String, name: String?, cap disk: Files) -> PackageFiles ! String {
   package := name_of(folder, name, cap disk)!
   settle_journal(folder, cap disk)!
-  mut files := PackageFiles { name: package, folder, texts: [] }
+  mut files := PackageFiles { name: package, folder: folder.copy(), texts: [] }
   read_folder(folder, inside: [], depth: 16, texts: true, mut files, cap disk)!
   files
 }
