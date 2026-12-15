@@ -4754,11 +4754,8 @@ fn block_value(
           return unsupported("a guard that is no `if`")
         },
       }
-      match guarded.form {
-        Match { .. } => {
-          return match_guard_value(mut t, mut f, statements, place, entries, guarded, result, type_)
-        },
-        _ => {},
+      if !is_plain_guard(guarded) {
+        return guard_block_value(mut t, mut f, statements, place, entries, guarded, result, type_)
       }
       was := f.may_return
       f.may_return = true
@@ -4950,8 +4947,8 @@ fn returning_bind_value(
   wrapped(entries, inner, whole)
 }
 
-/// A block whose statement `place` is a guard `match`: an arm that ends in a `return` gives its value, an empty arm gives the rest of the block.
-fn match_guard_value(
+/// A block whose statement `place` is a guard other than a plain `if`: each place where the guard ends in a `return` gives its value, each empty place gives the rest of the block.
+fn guard_block_value(
   mut t: Translator,
   mut f: Frame,
   statements: []Statement,
@@ -4959,17 +4956,10 @@ fn match_guard_value(
   entries: []Entry,
   guarded, result, type_: Expression,
 ) -> NamedTerm ! ProofError {
-  (subject, arms) := match guarded.form {
-    Match { subject, arms, .. } => (subject, arms),
-    _ => {
-      return unsupported("a guard that is no `if` or `match`")
-    },
-  }
   start := f.next
-  unit := type_term(mut t, frame: f, type_: guarded.type_ or guarded)!
   returned := type_term(mut t, frame: f, type_)!
   f.next = start + size(StatementNode(statements[place])).to_int()
-  rest_value := block_value(
+  rest := block_value(
     mut t,
     mut f,
     statements: statements.slice(from: place + 1, to: statements.len()),
@@ -4977,22 +4967,9 @@ fn match_guard_value(
     type_,
   )!
   after := f.next
-  rest := function_of(binders: [("_", unit)], body: rest_value)
   f.next = start
-  matched := value(mut t, mut f, e: subject)!
-  matched_type := type_term(mut t, frame: f, type_: subject.type_ or subject)!
-  info := type_info(mut t, frame: f, type_: subject.type_)!
-  items := type_arguments(mut t, frame: f, type_: subject.type_)!
-  read := arms_of(mut t, mut f, info, arms, others: [], mode: ArmContinue { rest })!
+  inner := guard_value(mut t, mut f, e: guarded, rest, returned)!
   f.next = after
-  inner := MatchOn {
-    others: [],
-    inductive: info.name,
-    parameters: items,
-    motive: function_of(binders: [("_", matched_type)], body: returned),
-    subject: matched,
-    arms: read,
-  }
   whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
     returned
   } else {
@@ -5001,18 +4978,89 @@ fn match_guard_value(
   wrapped(entries, inner, whole)
 }
 
-/// Whether a statement is a guard: `if c { …; return x }` with no `else`, or a `match` whose arms each end in a `return` or are empty, at least one returning.
+/// A guard form as a value of the function's result type `returned`: a `return` gives its value, an empty place gives `rest`, an `if` or `match` chooses between its branches read the same way. The frame moves past the expression's nodes.
+fn guard_value(
+  mut t: Translator,
+  mut f: Frame,
+  e: Expression,
+  rest, returned: NamedTerm,
+) -> NamedTerm ! ProofError {
+  end := f.next + size(ExpressionNode(e)).to_int()
+  read: NamedTerm = if ends_in_return(e) {
+    outer := f.may_return
+    f.may_return = true
+    attempt := value(mut t, mut f, e)
+    f.may_return = outer
+    attempt!
+  } else if is_nothing(e) {
+    rest
+  } else {
+    match e.form {
+      Block { result: last, .. } => guard_value(mut t, mut f, e: last, rest, returned)!,
+      If { condition, then, otherwise } => {
+        tested := value(mut t, mut f, e: condition)!
+        yes := guard_value(mut t, mut f, e: then, rest, returned)!
+        no := guard_value(mut t, mut f, e: otherwise, rest, returned)!
+        bool_choice(subject: tested, result: returned, yes, no)
+      },
+      Match { subject, arms, .. } => {
+        matched := value(mut t, mut f, e: subject)!
+        matched_type := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+        info := type_info(mut t, frame: f, type_: subject.type_)!
+        items := type_arguments(mut t, frame: f, type_: subject.type_)!
+        read_arms := arms_of(
+          mut t,
+          mut f,
+          info,
+          arms,
+          others: [],
+          mode:   ArmGuard { rest, returned },
+        )!
+        MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: items,
+          motive: function_of(binders: [("_", matched_type)], body: returned),
+          subject: matched,
+          arms: read_arms,
+        }
+      },
+      _ => {
+        return unsupported("a guard of another form")
+      },
+    }
+  }
+  f.next = end
+  read
+}
+
+/// Whether a statement is a guard: an expression that holds a `return` and is a guard form.
 fn is_guard(_statement: Statement) -> Bool {
   match _statement {
-    Evaluate { value: tested } => match tested.form {
-      If { then, otherwise, .. } => ends_in_return(then) && is_nothing(otherwise),
-      Match { arms, name, .. } => name is None
-        && arms.any(arm -> ends_in_return(arm.body))
-        && arms.all(
-          arm -> arm.condition is None && (ends_in_return(arm.body) || is_nothing(arm.body)),
-        ),
-      _ => false,
-    },
+    Evaluate { value: tested } => is_guard_form(tested)
+      && holds_return(node: ExpressionNode(tested)),
+    _ => false,
+  }
+}
+
+/// Whether an expression is a guard form: empty, ending in a `return`, or an `if` or unnamed `match` (no arm conditions) whose branches are guard forms.
+fn is_guard_form(_expression: Expression) -> Bool {
+  if ends_in_return(_expression) || is_nothing(_expression) {
+    return true
+  }
+  match _expression.form {
+    If { then, otherwise, .. } => is_guard_form(then) && is_guard_form(otherwise),
+    Match { arms, name, .. } => name is None
+      && arms.all(arm -> arm.condition is None && is_guard_form(arm.body)),
+    Block { statements, result } => statements.len() == 0 && is_guard_form(result),
+    _ => false,
+  }
+}
+
+/// Whether a guard is `if c { …; return x }` with no `else`.
+fn is_plain_guard(_expression: Expression) -> Bool {
+  match _expression.form {
+    If { then, otherwise, .. } => ends_in_return(then) && is_nothing(otherwise),
     _ => false,
   }
 }
@@ -7585,6 +7633,7 @@ type ArmMode =
   | ArmAhead { changed: []Changed, result: NamedTerm }
   | ArmContinue { rest: NamedTerm }
   | ArmLeave { rest: NamedTerm, changed: []Changed }
+  | ArmGuard { rest: NamedTerm, returned: NamedTerm }
 
 /// A match's arms as values, one per constructor in the type's order; an arm for every value fills the constructors left. `others` are rebound around each arm's value (a recursive function's other parameters).
 fn arms_of(
@@ -7628,6 +7677,7 @@ fn arms_of(
         changed,
         result,
       )!,
+      ArmGuard { rest, returned } => guard_value(mut t, mut f, e: arm.body, rest, returned)!,
       ArmLeave { rest, changed } => if ends_in_escape(arm.body) {
         after_block(mut t, mut f, body: arm.body, changed)!
       } else {
