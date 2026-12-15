@@ -215,35 +215,22 @@ fn render_part(
   trailing, width, indentation: Int,
   progress: Progress,
 ) -> Progress
-  decreases document
   ensures match document {
     Words(text) => text == "" || progress.owed is Some(_) || it.text == progress.text + text,
     _ => true,
   } {
   match document {
     Words(text) => write_words(progress, text),
-    Sequence(parts) => {
-      mut current := progress
-      leads := leads_after(parts, flat)
-      for index in 0..parts.len() {
-        lead := leads[parts.len() - 1 - index]
-        after := if lead.ended {
-          lead.width
-        } else {
-          lead.width + trailing
-        }
-        current = render_part(
-          document: parts[index],
-          depth,
-          flat,
-          trailing: after,
-          width,
-          indentation,
-          progress: current,
-        )
-      }
-      current
-    },
+    Sequence(parts) => render_parts(
+      parts,
+      leads: leads_after(parts, flat).reversed(),
+      depth,
+      flat,
+      trailing,
+      width,
+      indentation,
+      progress,
+    ),
     Group(inner) => {
       fits := flat
         || match flat_width(inner) {
@@ -281,6 +268,50 @@ fn render_part(
     AtMargin(text) => {
       line := write_words(progress: Progress { text: progress.text, column: 0, owed: 0 }, text)
       Progress { text: line.text, column: 0, owed: depth * indentation }
+    },
+  }
+}
+
+/// Parts written in turn after `progress`; `leads` holds, in step with them, the lead of what
+/// follows each part.
+fn render_parts(
+  parts: []Document,
+  leads: []Lead,
+  depth: Int,
+  flat: Bool,
+  trailing, width, indentation: Int,
+  progress: Progress,
+) -> Progress {
+  match parts {
+    [] => progress,
+    [head, ..rest] => match leads {
+      [] => progress,
+      [lead, ..leads_rest] => {
+        after := if lead.ended {
+          lead.width
+        } else {
+          lead.width + trailing
+        }
+        written := render_part(
+          document: head,
+          depth,
+          flat,
+          trailing: after,
+          width,
+          indentation,
+          progress,
+        )
+        render_parts(
+          parts: rest,
+          leads: leads_rest,
+          depth,
+          flat,
+          trailing,
+          width,
+          indentation,
+          progress: written,
+        )
+      },
     },
   }
 }
