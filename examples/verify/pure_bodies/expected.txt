@@ -1,0 +1,7 @@
+main.counted node 29, termination: proven [static] (static pass)
+main.length_of node 7, integer in range: proven [static] (static pass)
+main.measured node 6, integer in range: proven [static] (static pass)
+main.agreed node 11, ensures: proven [static] (static pass)
+main.positive node 10, ensures: refuted [z3] when main.positive#1.parameter = (|pure_bodies:main#1.of| 0 (- 21238)) (full query)
+4 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1

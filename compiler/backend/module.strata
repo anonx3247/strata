@@ -271,9 +271,7 @@ fn jit_program(
     Ok(count) => count,
     Err(_) => 1,
   }
-  finished := panics_merged(
-    program: bodies_shared(program: alike_merged(program: counted), hot: name -> false),
-  )
+  finished := jit_finished(program: counted)
   plan := build_plan(
     match library {
       Some(found) => if library_path == "" {
@@ -287,6 +285,12 @@ fn jit_program(
     shares_instances: library_path != "",
   )
   JitProgram { plan, library: library_path, tests }
+}
+
+/// A counted program after the passes the JIT runs: those `build` runs before LLVM (destinations, allocator blocks, `Mutex` heaps), then the merges `build --release` runs.
+fn jit_finished(program: Program) -> Program {
+  placed := mutexes_placed(program: allocations_under(program: destinations_placed(program)))
+  panics_merged(program: bodies_shared(program: alike_merged(program: placed), hot: name -> false))
 }
 
 /// The program `entry` names, lowered (`lower_program` or `lower_tests`), against `library` when given; with its tests for `Tests`.
@@ -890,9 +894,7 @@ pub fn live_run(session: LiveProgram, packages: []Package, entry: String) -> Int
     None => {},
   }
   counted := finished_program(lowered, library: facts.routines) except problems { return problems }
-  finished := panics_merged(
-    program: bodies_shared(program: alike_merged(program: counted), hot: name -> false),
-  )
+  finished := jit_finished(program: counted)
   plan := build_plan(
     with_library_declared(program: entry_renamed(program: finished, entry), library: facts),
     parts:            0,

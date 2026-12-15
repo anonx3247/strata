@@ -66,9 +66,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Core and verify
 
-- [ ] **a law's walk inlines a callee whose body has a loop instead of using its proven result refinement.** `law fixed_length[T, n: usize](element: T) holds length_of((filled_array(element): [n]T)) == word_of(n)` stays unknown ("a form the encoder does not read (local: a local bound where the walk does not reach)"), though `filled_array` returns `([n]T) where length_of(it) == word_of(n)`, proven. The walk goes into `filled_array`'s body, whose loop it cannot follow, and does not fall back to the callee's contract. The same happens for `to_fixed_array`'s call of `to_array` ("a loop in a callee's body").
-  Where: compiler/verification/obligation/walk.strata, the call path (`frame.depth < 2` inlining). Source: arrays-one-block (#1443). Confidence: sure (reproduced with the compiler of #1443, 2026-12-14).
-
 - [ ] **the kernel times out on `loops.halving_eight`.** `strata verify examples/laws` gives `loops.halving_eight: unknown (timed out): the kernel was stopped after 30 s`, on main as built by the seed (2026-12-14), so `tools/check.sh kernel` fails. `halving_nine` on the same function is proven. Where: the kernel's evaluation of a `while` with a `break` (`repeat_of`). Confidence: sure.
 
 - [ ] **the kernel refuses a call that changes a `mut` argument inside a larger expression, and a function that calls itself and changes a parameter.** `y := 1 + f(mut x)` and `while g(mut x) { … }` are refused ("a call that changes an argument inside an expression"); a recursive function with a `mut` parameter is refused. A call in a statement's place, bound by `v := f(mut x)`, or in a function's last place is read (#1478). Where: compiler/verification/kernel/translate.strata (`changing_call`, `function_made`). Confidence: sure.

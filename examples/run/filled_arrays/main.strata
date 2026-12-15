@@ -5,8 +5,8 @@ use std.io.Console
 /// A row of four cells, its cells held inside the record.
 type Row = { cells: [4]s64, label: s64 }
 
-/// An array of `n` copies of `element`, `n` from the caller's type.
-fn copies[T, n: usize](element: T) -> [n]T {
+/// An array of `n` copies of `element`, `n` from the caller's type: below 1000, a bound `filled` needs.
+fn copies[T, n: usize where it < 1000](element: T) -> [n]T {
   [n]T.filled(element)
 }
 
