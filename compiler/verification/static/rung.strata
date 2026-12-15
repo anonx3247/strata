@@ -526,16 +526,15 @@ fn placed_holds(names: []String, formula: Placed, world: World) -> Bool? {
 
 /// What is known before any fact: each variable differs from itself by zero, and each length is a `usize`: at least zero and below 2^64.
 fn nothing_known(_names: []String) -> Known {
-  count := _names.len()
   mut bound: []Limit = []
   mut has: []Bool = []
   mut places: Dict[String, usize] = Dict {}
-  for row in 0..count
-    invariant Int(bound.len()) == Int(row) * Int(count)
+  for row in 0.._names.len()
+    invariant Int(bound.len()) == Int(row) * Int(_names.len())
       && has == grid_cells(names: _names, rows: row) {
     mut places.insert(key: _names[row], value: row)
-    for column in 0..count
-      invariant Int(bound.len()) == Int(row) * Int(count) + Int(column)
+    for column in 0.._names.len()
+      invariant Int(bound.len()) == Int(row) * Int(_names.len()) + Int(column)
         && has == grid_cells(names: _names, rows: row) + row_cells(names: _names, row, column) {
       below_words := column == 0 && row != 0 && is_length(_names[row])
       mut bound.push(Limit {
@@ -1776,9 +1775,11 @@ law proves_is_sound(known: Known, goal: Formula, world: World)
 
 /// What is known before any fact has a bound and a flag for each pair of names.
 law nothing_known_sized(names: []String)
+  requires names.len() <= 18446744073709551615
   holds nothing_known(names).bound.len() == names.len() * names.len()
     && nothing_known(names).has.len() == names.len() * names.len()
   by {
+    grid_cells_count(names, rows: names.len())
     unfold nothing_known
     simplify
   }
