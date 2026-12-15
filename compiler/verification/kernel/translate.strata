@@ -328,6 +328,8 @@ type Frame = {
   integer_again: (String, NamedTerm)?,
   /// In a function read with fuel: the name its calls of itself are read as, the value of one less round.
   fuel_again: String?,
+  /// In a function with `mut` parameters read with fuel: the name the values its `mut` arguments end with after a call of itself are read as, one less round.
+  fuel_after: String?,
   it_name:    String,
   self_name:  String,
   /// `Self` as a type applied to others, in a method of an impl for a collection held with no definition.
@@ -374,6 +376,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     subject: None,
     integer_again: None,
     fuel_again: None,
+    fuel_after: None,
     it_name: "it",
     self_name: "Self",
     self_applied: None,
@@ -3244,7 +3247,14 @@ fn changing_call(
     && arguments.len() == 1 {
     return list_pop(mut t, mut f, given: arguments[0].value, type_)
   }
-  name := function_added(mut t, key: definition)!
+  fuel_member := f.fuel_after is Some(_)
+    && (key_text(definition, table: t.index.table) == f.own
+      || reaches_function(t, key: definition, target: f.own))
+  name := if fuel_member {
+    ""
+  } else {
+    function_added(mut t, key: definition)!
+  }
   mut changed: []Changed = []
   if use_ == 2 {
     mut changed.push(memory_changed())
@@ -3269,6 +3279,18 @@ fn changing_call(
         return unsupported("a `mut` argument that is no variable")
       },
     }
+  }
+  if fuel_member {
+    if key_text(definition, table: t.index.table) == f.own {
+      operands := values(mut t, mut f, arguments)!
+      return Ok((
+        Applied { function: Name(f.fuel_again or ""), arguments: operands },
+        Applied { function: Name(f.fuel_after or ""), arguments: operands },
+        changed,
+      ))
+    }
+    (made, after) := member_read(mut t, mut f, key: definition, arguments, changing: true)!
+    return (made, after, changed)
   }
   items := call_items(mut t, f, definition, arguments, type_)!
   operands := values(mut t, mut f, arguments)!
@@ -3994,7 +4016,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           return list_call(mut t, mut f, method, arguments, type_: e.type_)
         }
         subject := f.subject or arguments.len()
-        if key_text(definition, table: t.index.table) == f.own && f.subject is Some {
+        if key_text(definition, table: t.index.table) == f.own
+          && f.subject is Some
+          && f.fuel_after is None {
           operands := values(mut t, mut f, arguments)!
           match f.fuel_again {
             Some(again) => return Applied { function: Name(again), arguments: operands },
@@ -7572,6 +7596,140 @@ fn fuel_recursive_value(
   }
 }
 
+/// The value of a function with `mut` parameters (`changes`) that calls itself, read with fuel, and the values those parameters end with: the recursor of the natural number `rounds` over pairs of two functions, the value and the after values, where each round reads the body with its calls of itself as the previous round's pair. Past the rounds both are admitted constants with no value, `NAME.past_fuel` and `NAME.past_fuel_after`, which `compute` does not open.
+fn fuel_changing_value(
+  mut t: Translator,
+  mut f: Frame,
+  own, name: String,
+  rounds: NamedTerm,
+  binders, parameters: [](String, NamedTerm),
+  result: NamedTerm,
+  body: Expression,
+  changes: []Changed,
+) -> (NamedTerm, NamedTerm) ! ProofError {
+  start := f
+  state := together(mut t, changed: changes)!
+  past := f"{name}.past_fuel"
+  past_after := f"{name}.past_fuel_after"
+  _ := inhabitant(t, type_: result)!
+  _ := inhabitant(t, type_: state.1)!
+  t.library = with_admitted(
+    library:   t.library,
+    oracle:    f"a value of {name} past the kernel's rounds",
+    name:      past,
+    statement: for_all(binders: binders + parameters, body: result),
+  )!
+  t.library = with_admitted(
+    library:   t.library,
+    oracle:    f"the values {name} leaves its `mut` arguments past the kernel's rounds",
+    name:      past_after,
+    statement: for_all(binders: binders + parameters, body: state.1),
+  )!
+  past_arguments := [Name(binder.0) for binder in binders + parameters]
+  again := "recursion.again"
+  again_after := "recursion.again_after"
+  f.own = own
+  f.subject = Some(0)
+  f.fuel_again = Some(again)
+  f.fuel_after = Some(again_after)
+  read := value(mut t, mut f, e: body)
+  mut after_frame := start
+  after_frame.own = own
+  after_frame.subject = Some(0)
+  after_frame.fuel_again = Some(again)
+  after_frame.fuel_after = Some(again_after)
+  after_read: NamedTerm ! ProofError = if read is Ok(_) {
+    after_value(mut t, f: after_frame, body, changed: changes, result)
+  } else {
+    Name("trivial")
+  }
+  f.fuel_again = None
+  f.fuel_after = None
+  step := read!
+  step_after := after_read!
+  every := for_all(binders: parameters, body: result)
+  every_after := for_all(binders: parameters, body: state.1)
+  pair := tuple_info(mut t, count: 2)!
+  both := Applied { function: Name(pair.name), arguments: [every, every_after] }
+  made := pair.constructors[0].name
+  recursed := call(
+    function:  "Natural.recursor",
+    arguments: [
+      function_of(binders: [("_", Name("Natural"))], body: both),
+      call(
+        function:  made,
+        arguments: [
+          every,
+          every_after,
+          function_of(
+            binders: parameters,
+            body:    Applied { function: Name(past), arguments: past_arguments },
+          ),
+          function_of(
+            binders: parameters,
+            body:    Applied { function: Name(past_after), arguments: past_arguments },
+          ),
+        ],
+      ),
+      function_of(
+        binders: [("recursion.count", Name("Natural")), ("recursion.pair", both)],
+        body:    wrapped(
+          entries: [
+            Entry {
+              name: "_",
+              domain: both,
+              term: Name("recursion.pair"),
+              parts: (pair, [every, every_after], [again, again_after]),
+            },
+          ],
+          inner:   call(
+            function:  made,
+            arguments: [
+              every,
+              every_after,
+              function_of(binders: parameters, body: step),
+              function_of(binders: parameters, body: step_after),
+            ],
+          ),
+          whole:   both,
+        ),
+      ),
+      call(function: "Integer.to_natural", arguments: [rounds]),
+    ],
+  )
+  arguments := [Name(parameter.0) for parameter in parameters]
+  (
+    pair_part(pair, both, whole: recursed, picked: "recursion.value", arguments, domain: result),
+    pair_part(pair, both, whole: recursed, picked: "recursion.after", arguments, domain: state.1),
+  )
+}
+
+/// `picked`, one of the two functions of the pair `whole` (of type `both`), applied to `arguments`.
+fn pair_part(
+  pair: TypeInfo,
+  both, whole: NamedTerm,
+  picked: String,
+  arguments: []NamedTerm,
+  domain: NamedTerm,
+) -> NamedTerm {
+  parts := match both {
+    Applied { arguments: types, .. } => types,
+    _ => [],
+  }
+  wrapped(
+    entries: [
+      Entry {
+        name: "_",
+        domain: both,
+        term: whole,
+        parts: (pair, parts, ["recursion.value", "recursion.after"]),
+      },
+    ],
+    inner:   Applied { function: Name(picked), arguments },
+    whole:   domain,
+  )
+}
+
 /// Whether the function `key` calls the function with the key text `target`, at once or through other functions.
 fn reaches_function(t: Translator, key: Id, target: String) -> Bool {
   mut seen := [key_text(key, table: t.index.table)]
@@ -7592,13 +7750,24 @@ fn reaches_function(t: Translator, key: Id, target: String) -> Bool {
   false
 }
 
-/// The call of a function `key` that calls back the function `f.own` read with fuel, in a round of it: the callee's body, read in place with its calls of `f.own` as the round's next one. Only a function with no type parameters, no parameter it changes and no memory; one already being read in place is refused, so each cycle of calls passes through `f.own`.
+/// The call of a function `key` that calls back the function `f.own` read with fuel, in a round of it: the callee's body, read in place with its calls of `f.own` as the round's next one.
 fn member_inlined(
   mut t: Translator,
   mut f: Frame,
   key: Id,
   arguments: []Argument,
 ) -> NamedTerm ! ProofError {
+  member_read(mut t, mut f, key, arguments, changing: false)!.0
+}
+
+/// A call of a function `key` that calls back the function `f.own` read with fuel, in a round of it: the callee's body read in place, its value and, when `changing`, the values its `mut` arguments end with. Only a function with no type parameters and no memory, whose `mut` parameters are read only when `changing`; one already being read in place is refused, so each cycle of calls passes through `f.own`.
+fn member_read(
+  mut t: Translator,
+  mut f: Frame,
+  key: Id,
+  arguments: []Argument,
+  changing: Bool,
+) -> (NamedTerm, NamedTerm) ! ProofError {
   text := key_text(key, table: t.index.table)
   name := qualified(t, key)
   if t.busy.contains(text) {
@@ -7629,7 +7798,8 @@ fn member_inlined(
       f"`{name}`, which has type parameters and calls back a function read with fuel,",
     )
   }
-  if mutable_places(parameters: shape.parameters).len() > 0 || memory_use(mut t, key) > 0 {
+  mutable := mutable_places(parameters: shape.parameters)
+  if mutable.len() > 0 && !changing || memory_use(mut t, key) > 0 {
     return unsupported(
       f"`{name}`, which changes a parameter or memory and calls back a function read with fuel,",
     )
@@ -7652,10 +7822,34 @@ fn member_inlined(
   frame.own = f.own
   frame.subject = f.subject
   frame.fuel_again = f.fuel_again
+  frame.fuel_after = f.fuel_after
+  start_frame := frame
   mut t.busy.push(text)
   read := value(mut t, f: mut frame, e: given)
+  after_read: NamedTerm ! ProofError = if changing && read is Ok(_) {
+    result := type_term(mut t, frame: start_frame, type_: shape.result)
+    match result {
+      Ok(result_type) => after_value(
+        mut t,
+        f:       start_frame,
+        body:    given,
+        changed: [Changed {
+          binder: layout.parameters[position].to_int(),
+          name: plain[position].0,
+          domain: plain[position].1,
+        } for position in mutable],
+        result:  result_type,
+      ),
+      Err(error) => error,
+    }
+  } else {
+    Name("trivial")
+  }
   _ := mut t.busy.pop()
-  Applied { function: function_of(binders: plain, body: read!), arguments: operands }
+  (
+    Applied { function: function_of(binders: plain, body: read!), arguments: operands },
+    Applied { function: function_of(binders: plain, body: after_read!), arguments: operands },
+  )
 }
 
 /// The rounds of a function read with fuel: its single `decreases` measure plus one, else `FUEL_ROUNDS`.
@@ -10144,9 +10338,6 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       use_ := memory_use(mut t, key)
       recursive := calls(node: ExpressionNode(given), key: text, table: t.index.table)
         || reaches_function(t, key, target: text)
-      if mutable.len() > 0 && recursive {
-        return unsupported(f"`{name}`, which calls itself and changes a parameter,")
-      }
       if use_ > 0 && recursive {
         return unsupported(f"`{name}`, which calls itself and uses memory,")
       }
@@ -10196,7 +10387,34 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       frame.may_return = true
       start_frame := frame
       t.integer_recursion = None
-      attempt := if recursive {
+      mut fuel_after: NamedTerm? = None
+      attempt: NamedTerm ! ProofError = if recursive && changes.len() > 0 {
+        rounds := measured_rounds(
+          mut t,
+          frame:          start_frame,
+          contracts:      shape.contracts,
+          contract_nodes: [node.to_int() for node in layout.contracts],
+        )
+        read := fuel_changing_value(
+          mut t,
+          f:    mut frame,
+          own:  text,
+          name: name_,
+          rounds,
+          binders,
+          parameters: plain,
+          result:     result_type,
+          body:       given,
+          changes,
+        )
+        match read {
+          Ok(both) => {
+            fuel_after = Some(both.1)
+            both.0
+          },
+          Err(error) => error,
+        }
+      } else if recursive {
         structural := recursive_value(
           mut t,
           f:               mut frame,
@@ -10247,7 +10465,9 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       recursion := t.integer_recursion
       t.integer_recursion = None
       t.loop_lemmas = []
-      after_attempt: NamedTerm ! ProofError = if changes.len() > 0 && attempt is Ok(_) {
+      after_attempt: NamedTerm ! ProofError = if fuel_after is Some(after) {
+        after
+      } else if changes.len() > 0 && attempt is Ok(_) {
         after_value(mut t, f: start_frame, body: given, changed: changes, result: result_type)
       } else {
         Name("trivial")
