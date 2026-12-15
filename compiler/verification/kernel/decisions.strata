@@ -2181,26 +2181,307 @@ fn none_matched(_folded: NamedTerm) -> NamedTerm {
 
 /// `kept` of the state `folded` goes on or stops with.
 fn either_end_holds(_loop_step: usize, _folded: NamedTerm) -> NamedTerm {
+  either_end_keeps(_loop_step, state: Name("state"), kept: Name("kept"), folded: _folded)
+}
+
+/// `kept` of the state that `folded`, a step of a loop over `state` that stops with its state, goes on or stops with.
+fn either_end_keeps(_loop_step: usize, state, kept, folded: NamedTerm) -> NamedTerm {
   Applied {
     function: Exactly(Recursor { inductive: _loop_step, level: 1 }),
     arguments: [
-      Name("state"),
-      Name("state"),
+      state,
+      state,
       function_of(
-        binders: [("_", call(function: "LoopStep", arguments: [Name("state"), Name("state")]))],
+        binders: [("_", call(function: "LoopStep", arguments: [state, state]))],
         body:    Name("Type"),
       ),
       function_of(
-        binders: [("end", Name("state"))],
-        body:    call(function: "kept", arguments: [Name("end")]),
+        binders: [("loop.end", state)],
+        body:    Applied { function: kept, arguments: [Name("loop.end")] },
       ),
       function_of(
-        binders: [("end", Name("state"))],
-        body:    call(function: "kept", arguments: [Name("end")]),
+        binders: [("loop.end", state)],
+        body:    Applied { function: kept, arguments: [Name("loop.end")] },
       ),
-      _folded,
+      folded,
     ],
   }
+}
+
+/// The library with `repeat_invariant`: an invariant `kept` that every round of a `repeat_until` keeps, whether it goes on or stops, holds of the state the loop ends in, after any number of rounds.
+fn with_repeat_invariant(library: Library, loop_step: usize) -> Library ! ProofError {
+  state := Name("state")
+  step_type := call(function: "LoopStep", arguments: [state, state])
+  kept := Name("kept")
+  natural := Name("Natural")
+  binders: [](String, NamedTerm) = [
+    ("state", Name("Type")),
+    ("kept", implies(condition: state, conclusion: Name("Type"))),
+    ("step", implies(condition: state, conclusion: step_type)),
+    (
+      "passes",
+      for_all(
+        binders: [
+          ("current", state),
+          ("held", Applied { function: kept, arguments: [Name("current")] }),
+        ],
+        body:    either_end_keeps(
+          loop_step,
+          state,
+          kept,
+          folded: call(function: "step", arguments: [Name("current")]),
+        ),
+      ),
+    ),
+  ]
+  repeated := function_of(
+    binders: [("rounds", natural), ("start", state)],
+    body:    call(
+      function:  "repeat_until",
+      arguments: [state, state, Name("rounds"), Name("start"), Name("step")],
+    ),
+  )
+  ends_holding := function_of(
+    binders: [("rounds", natural)],
+    body:    for_all(
+      binders: [
+        ("start", state),
+        ("held", Applied { function: kept, arguments: [Name("start")] }),
+      ],
+      body:    Applied {
+        function: kept,
+        arguments: [
+          ended_state(
+            state,
+            Applied { function: repeated, arguments: [Name("rounds"), Name("start")] },
+          ),
+        ],
+      },
+    ),
+  )
+  stop := function_of(
+    binders: [("result", state)],
+    body:    call(function: "Stop", arguments: [state, state, Name("result")]),
+  )
+  taken_on := function_of(
+    binders: [("taken", step_type)],
+    body:    implies(
+      condition:  either_end_keeps(loop_step, state, kept, folded: Name("taken")),
+      conclusion: Applied {
+        function: kept,
+        arguments: [
+          ended_state(
+            state,
+            call(
+              function:  "LoopStep.recursor",
+              arguments: [
+                state,
+                state,
+                function_of(binders: [("_", step_type)], body: step_type),
+                function_of(
+                  binders: [("next", state)],
+                  body:    Applied { function: repeated, arguments: [Name("previous"), Name("next")] },
+                ),
+                stop,
+                Name("taken"),
+              ],
+            ),
+          ),
+        ],
+      },
+    ),
+  )
+  successor_case := function_of(
+    binders: [
+      ("previous", natural),
+      ("again", Applied { function: ends_holding, arguments: [Name("previous")] }),
+    ],
+    body:    function_of(
+      binders: [
+        ("start", state),
+        ("held", Applied { function: kept, arguments: [Name("start")] }),
+      ],
+      body:    call(
+        function:  "LoopStep.recursor",
+        arguments: [
+          state,
+          state,
+          taken_on,
+          function_of(
+            binders: [
+              ("next", state),
+              ("next_holds", Applied { function: kept, arguments: [Name("next")] }),
+            ],
+            body:    call(function: "again", arguments: [Name("next"), Name("next_holds")]),
+          ),
+          function_of(
+            binders: [
+              ("result", state),
+              ("stop_holds", Applied { function: kept, arguments: [Name("result")] }),
+            ],
+            body:    Name("stop_holds"),
+          ),
+          call(function: "step", arguments: [Name("start")]),
+          call(function: "passes", arguments: [Name("start"), Name("held")]),
+        ],
+      ),
+    ),
+  )
+  with_definition(
+    library,
+    name:      "repeat_invariant",
+    statement: for_all(
+      binders: binders + [("rounds", natural)],
+      body:    Applied { function: ends_holding, arguments: [Name("rounds")] },
+    ),
+    value:     function_of(
+      binders: binders + [("rounds", natural)],
+      body:    call(
+        function:  "Natural.recursor",
+        arguments: [
+          ends_holding,
+          function_of(
+            binders: [
+              ("start", state),
+              ("held", Applied { function: kept, arguments: [Name("start")] }),
+            ],
+            body:    Name("held"),
+          ),
+          successor_case,
+          Name("rounds"),
+        ],
+      ),
+    ),
+  )
+}
+
+/// The library with `repeat_invariant`, which only a `while` loop's lemma needs, unless it has it: proven only for a law that reads such a loop.
+pub fn with_while_laws(library: Library) -> Library ! ProofError {
+  if library.table.get("repeat_invariant") is Some {
+    return library
+  }
+  loop_step := match library.table.get("LoopStep") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return ProofError { step: "library", goal: "", reason: "the base library has no `LoopStep`" }
+    },
+  }
+  with_repeat_invariant(library, loop_step)
+}
+
+/// The lemma of one `while` loop over the state `state`, `name`, for every value of `free`: the invariant `kept` at the start gives it at the state the loop ends in, after any number of rounds of `step`. Its premise, that each round keeps the invariant, is proven first as `name.passes`, by cases on the loop's condition `tested` of a state, `simplify` and arithmetic, with the lemmas of the loops inside it, `inner`; a round it cannot prove refuses the lemma.
+pub fn while_loop_lemma(
+  library: Library,
+  name: String,
+  free: [](String, NamedTerm),
+  state, kept, step, tested: NamedTerm,
+  inner: []NamedTerm,
+) -> Library ! ProofError {
+  whole := with_while_laws(library)!
+  loop_step := match whole.table.get("LoopStep") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return ProofError { step: "library", goal: "", reason: "the base library has no `LoopStep`" }
+    },
+  }
+  current := Name("loop.current")
+  pass_statement := for_all(
+    binders: free
+      + [("loop.current", state), ("loop.held", Applied { function: kept, arguments: [current] })],
+    body:    either_end_keeps(
+      loop_step,
+      state,
+      kept,
+      folded: Applied { function: step, arguments: [current] },
+    ),
+  )
+  mut bounds: []Step = []
+  for place in 0..inner.len() {
+    mut bounds.push(Fact { name: f"loop.inner.{place}", proof: inner[place] })
+  }
+  known_laws := [
+    Name("List.count_append"),
+    Name("List.at_or_append_first"),
+    Name("List.at_or_append_keeps"),
+    Name("Integer.evaluated_into_gives"),
+  ]
+  either_way: [][]Step = [
+    [Simplify { laws: known_laws, once_only: false }],
+    [Simplify { laws: known_laws, once_only: false }, Decide(Arithmetic)],
+  ]
+  mut attempts: [][]Step = []
+  for proof in either_way {
+    mut attempts.push(
+      bounds
+        + [
+          Cases {
+            condition: Applied { function: tested, arguments: [current] },
+            name: "loop.tested",
+            holds_proof: proof,
+            fails_proof: proof,
+          },
+        ],
+    )
+  }
+  mut known: Library? = None
+  mut refusal := ProofError { step: "a loop's round", goal: name, reason: "" }
+  for attempt in attempts {
+    match proven(
+      library:   whole,
+      name:      name + ".passes",
+      statement: pass_statement,
+      steps:     attempt,
+    ) {
+      Ok(result) => {
+        known = Some(result.0)
+        break
+      },
+      Err(error) => if refusal.reason == "" {
+        refusal = error
+      },
+    }
+  }
+  passed := known or { return refusal }
+  binders: [](String, NamedTerm) = free
+    + [
+      ("loop.rounds", Name("Natural")),
+      ("loop.start", state),
+      ("loop.holds", Applied { function: kept, arguments: [Name("loop.start")] }),
+    ]
+  with_definition(
+    library: passed,
+    name,
+    statement: for_all(
+      binders,
+      body: Applied {
+        function: kept,
+        arguments: [
+          ended_state(
+            state,
+            call(
+              function:  "repeat_until",
+              arguments: [state, state, Name("loop.rounds"), Name("loop.start"), step],
+            ),
+          ),
+        ],
+      },
+    ),
+    value:     function_of(
+      binders,
+      body: call(
+        function:  "repeat_invariant",
+        arguments: [
+          state,
+          kept,
+          step,
+          call(function: name + ".passes", arguments: [Name(binder.0) for binder in free]),
+          Name("loop.rounds"),
+          Name("loop.start"),
+          Name("loop.holds"),
+        ],
+      ),
+    ),
+  )
 }
 
 /// The state a loop of `state` that stops with its state ends in: the state it goes on or stops with.
