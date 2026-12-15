@@ -394,6 +394,7 @@ fn shared_body(routine: Routine, routines: Set[String], columns: Columns, name: 
     parameters: routine.parameters + [Word for _ in 0..added],
     blocks,
     value_kinds: kinds,
+    cleanups: Dict {},
   }
 }
 

@@ -6,12 +6,14 @@ use parallel.spread.spread
 use backend.mir.library.LibraryRoutine
 use backend.mir.parts.{routine_typed_after_counting, routine_counts_spread}
 use backend.mir.control.simplified_routine
+use backend.mir.unwinding.{routine_cleanups, stopping_symbols}
 use backend.mir.{
   CountedWord,
   Whole,
   BlockIndex,
   ValueIndex,
   SlotIndex,
+  Cleanup,
   parameter_places,
   Program,
   Routine,
@@ -455,7 +457,9 @@ type CountingContext = {
 /// A counted routine without the `Dup`s that only pass a value along (`without_passed_along`), with its aggregates' counts spread over their words (`routine_counts_spread`) and its control simplified (`simplified_routine`). The pairs go after counting: the balance `counts_balance` checks is of each value's own holders, which a pair's removal leaves to the block's first holder.
 pub fn finished_routine(parts: Dict[String, []CountedWord], routine: Routine) -> Routine {
   mut passed := routine
-  passed.blocks = without_passed_along(blocks: routine.blocks, uncounted: routine.uncounted)
+  along := without_passed_along(blocks: routine.blocks, uncounted: routine.uncounted)
+  passed.blocks = along.blocks
+  passed.cleanups = cleanups_without(cleanups: routine.cleanups, holders: along.holders)
   simplified_routine(routine: routine_counts_spread(parts, routine: passed))
 }
 
@@ -500,6 +504,9 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     keeping: keeping_of(_program, results, library: context.library),
     parts: _program.aggregate_parts,
     finishes: context.finishes,
+    owning: owning_of(results),
+    foreign: set([foreign.name for foreign in _program.externs]),
+    stopping: stopping_of(_program),
   }
   Program {
     functions: spread(context: counting, items: _program.functions, work: counted_at),
@@ -519,14 +526,56 @@ type Counting = {
   keeping:  Dict[String, Set[ValueIndex]],
   parts:    Dict[String, []CountedWord],
   finishes: Bool,
+  /// The routines whose result the caller holds.
+  owning: Set[String],
+  /// The names of the program's foreign functions, and those that may stop the running task (`stopping_symbols`).
+  foreign:  Set[String],
+  stopping: Set[String],
+}
+
+/// The routines whose result kind `results` gives counted.
+fn owning_of(results: Dict[String, Kind]) -> Set[String] {
+  mut owning: Set[String] = Set {}
+  for (name, kind) in results.items() {
+    if is_counted(kind) {
+      mut owning.insert(name)
+    }
+  }
+  owning
+}
+
+/// The foreign functions of a program that may stop the running task: those whose C symbol `stopping_symbols` names.
+fn stopping_of(_program: Program) -> Set[String] {
+  symbols := stopping_symbols()
+  mut stopping: Set[String] = Set {}
+  for foreign in _program.externs {
+    symbol := match foreign.crossing {
+      Some(crossing) => crossing.symbol,
+      None => foreign.name,
+    }
+    if symbols.contains(symbol) {
+      mut stopping.insert(foreign.name)
+    }
+  }
+  stopping
 }
 
 /// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
 fn counted_at(counting: Counting, position: usize, function: Routine) -> Routine {
-  typed := routine_typed_after_counting(
-    parts:   counting.parts,
-    routine: counted(results: counting.results, keeping: counting.keeping, routine: function),
+  mut counted_routine := counted(
+    results: counting.results,
+    keeping: counting.keeping,
+    routine: function,
   )
+  counted_routine.cleanups = routine_cleanups(
+    owning:   counting.owning,
+    keeping:  counting.keeping,
+    parts:    counting.parts,
+    foreign:  counting.foreign,
+    stopping: counting.stopping,
+    routine:  counted_routine,
+  )
+  typed := routine_typed_after_counting(parts: counting.parts, routine: counted_routine)
   if counting.finishes {
     finished_routine(parts: counting.parts, routine: typed)
   } else {
@@ -2707,10 +2756,33 @@ fn slot_writes(blocks: []BasicBlock) -> []usize {
   writes
 }
 
+/// Blocks without some pairs of a `Dup` and the `Drop`s that balance it, and the values and slots that held the holders the pairs made.
+type PassedAlong = { blocks: []BasicBlock, holders: Holders }
+
+/// `cleanups` without a drop of any of `holders`: a pair `without_passed_along` took out leaves one holder fewer between its `Dup` and its `Drop`, so a landing pad there lets go of none of them.
+fn cleanups_without(
+  cleanups: Dict[ValueIndex, Cleanup],
+  holders: Holders,
+) -> Dict[ValueIndex, Cleanup] {
+  if holders.values.len() == 0 && holders.slots.len() == 0 {
+    return cleanups
+  }
+  mut kept: Dict[ValueIndex, Cleanup] = Dict {}
+  for (call, cleanup) in cleanups.items() {
+    drops := cleanup.drops.filter(dropped -> !holders.values.contains(ValueIndex(dropped.held)))
+    slots := cleanup.slots.filter(dropped -> !holders.slots.contains(SlotIndex(dropped.held)))
+    if drops.len() > 0 || slots.len() > 0 {
+      mut kept.insert(key: call, value: Cleanup { drops, slots })
+    }
+  }
+  kept
+}
+
 /// Blocks without the `Dup`s that only pass a value along (`passed_along`), each with the `Drop`s that balance it.
-fn without_passed_along(blocks: []BasicBlock, uncounted: Set[usize]) -> []BasicBlock {
+fn without_passed_along(blocks: []BasicBlock, uncounted: Set[usize]) -> PassedAlong {
+  mut holders := Holders { values: Set {}, slots: Set {} }
   if !blocks.any(basic -> basic.instructions.any(instruction -> instruction.operation is Dup)) {
-    return blocks
+    return PassedAlong { blocks, holders }
   }
   mut found := pair_index(blocks)
   mut left: []Walk = []
@@ -2722,6 +2794,13 @@ fn without_passed_along(blocks: []BasicBlock, uncounted: Set[usize]) -> []BasicB
         && !found.removed.contains(place_key(Place { block, index })) {
         walked := passed_along(blocks, found, block, at: index, value)
         if walked.pair.len() > 0 {
+          mut holders.values.insert(value)
+          for held in walked.holders.values {
+            mut holders.values.insert(held)
+          }
+          for slot in walked.holders.slots {
+            mut holders.slots.insert(slot)
+          }
           for place in walked.pair {
             mut found.removed.insert(place_key(place))
           }
@@ -2747,13 +2826,21 @@ fn without_passed_along(blocks: []BasicBlock, uncounted: Set[usize]) -> []BasicB
     uses := use_index(blocks, slots, values)
     for walked in left {
       pair := slot_drops(blocks, uncounted, mut found, uses, walked)
+      if pair.len() > 0 {
+        for held in walked.holders.values {
+          mut holders.values.insert(held)
+        }
+        for slot in walked.holders.slots {
+          mut holders.slots.insert(slot)
+        }
+      }
       for place in pair {
         mut found.removed.insert(place_key(place))
       }
     }
   }
   if found.removed.len() == 0 {
-    return blocks
+    return PassedAlong { blocks, holders }
   }
   mut result: []BasicBlock = list_with_room(room: blocks.len())
   block = 0
@@ -2769,12 +2856,12 @@ fn without_passed_along(blocks: []BasicBlock, uncounted: Set[usize]) -> []BasicB
     mut result.push(BasicBlock { instructions, end: basic.end })
     block += 1
   }
-  result
+  PassedAlong { blocks: result, holders }
 }
 
 /// The pairs `without_passed_along` leaves none of: a routine whose `Dup`s each give a holder kept past the statement.
 pub fn passes_nothing_along(_routine: Routine) -> Bool {
-  kept := without_passed_along(blocks: _routine.blocks, uncounted: _routine.uncounted)
+  kept := without_passed_along(blocks: _routine.blocks, uncounted: _routine.uncounted).blocks
   [basic.instructions.len() for basic in kept]
     == [basic.instructions.len() for basic in _routine.blocks]
 }

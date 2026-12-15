@@ -265,7 +265,15 @@ pub type Routine = {
   pub shared: Bool = false,
   /// Whether the routine is a spawned task's body: it runs in a task of its own, under no allocator, so a block under an allocator that names it keeps it as it is (SPEC.md 10.3).
   pub task_body: Bool = false,
+  /// What each call's landing pad lets go of when the callee unwinds (SPEC.md 9.2), by the value the call defines. A call absent from it has no pad.
+  pub cleanups: Dict[ValueIndex, Cleanup] = Dict {},
 }
+
+/// What a landing pad lets go of: one holder for each of `drops`, of a value, and for each of `slots`, of what a counted slot holds.
+pub type Cleanup = { pub drops: []CleanupDrop, pub slots: []CleanupDrop }
+
+/// One holder a landing pad drops: of the value or slot `held`, or of its word `word` when it is an aggregate, released by `release`.
+pub type CleanupDrop = { pub held: usize, pub word: usize?, pub release: String }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.
 pub type ForeignFunction = {
@@ -875,7 +883,7 @@ pub fn successors(_end: Terminator) -> []BlockIndex {
 }
 
 /// What one instruction does to the slots that may hold a value: a counted value written to a counted slot is held, a plain one leaves the slot holding nothing, and a slot whose address is taken may be given a value by whoever has the address.
-fn held_step(routine: Routine, mut held: Dict[SlotIndex, Bool], operation: Operation) {
+pub fn held_step(routine: Routine, mut held: Dict[SlotIndex, Bool], operation: Operation) {
   match operation {
     WriteSlot { slot, value } => {
       if is_counted(slot_kind(routine, slot)) && is_counted(value_kind(routine, value)) {
@@ -900,7 +908,7 @@ fn held_step(routine: Routine, mut held: Dict[SlotIndex, Bool], operation: Opera
 }
 
 /// The slots of a routine that may hold a value where each block starts: those a path to the block gave a counted value and did not take it out of again, and those whose address a path took.
-fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
+pub fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
   mut starts: []Dict[SlotIndex, Bool] = []
   for _ in _routine.blocks {
     mut starts.push(Dict {})
@@ -942,6 +950,62 @@ fn credit(routine: Routine, mut credits: Dict[ValueIndex, Int], value: ValueInde
   }
 }
 
+/// What one instruction does to the holders a block owes of each counted value (`block_balances` says which).
+pub fn credits_step(
+  owning: Set[String],
+  keeping: Dict[String, Set[ValueIndex]],
+  routine: Routine,
+  mut credits: Dict[ValueIndex, Int],
+  instruction: Instruction,
+) {
+  own := instruction.defines
+  match instruction.operation {
+    Store { value, .. } => credit(routine, mut credits, value, change: -1),
+    Replace { value, .. } => {
+      credit(routine, mut credits, value, change: -1)
+      credit(routine, mut credits, value: own, change: 1)
+    },
+    WriteSlot { slot, value } => if is_counted(slot_kind(routine, slot)) {
+      credit(routine, mut credits, value, change: -1)
+    },
+    SwapSlot { slot, value } => if is_counted(slot_kind(routine, slot)) {
+      credit(routine, mut credits, value, change: -1)
+      credit(routine, mut credits, value: own, change: 1)
+    },
+    Take(_) => credit(routine, mut credits, value: own, change: 1),
+    Move(value) => {
+      credit(routine, mut credits, value, change: -1)
+      credit(routine, mut credits, value: own, change: 1)
+    },
+    Unique { value, .. } => {
+      credit(routine, mut credits, value, change: -1)
+      credit(routine, mut credits, value: own, change: 1)
+    },
+    CallNamed { function, arguments } => {
+      if owning.contains(function) {
+        credit(routine, mut credits, value: own, change: 1)
+      }
+      match keeping.get(function) {
+        Some(kept) => {
+          mut position: usize = 0
+          for argument in arguments {
+            if kept.contains(ValueIndex(position)) {
+              credit(routine, mut credits, value: argument, change: -1)
+            }
+            position += 1
+          }
+        },
+        None => {},
+      }
+    },
+    CallAddress { .. } => credit(routine, mut credits, value: own, change: 1),
+    Dup(value) => credit(routine, mut credits, value, change: 1),
+    TakeOut { value, .. } => credit(routine, mut credits, value, change: 1),
+    Drop { value, .. } => credit(routine, mut credits, value, change: -1),
+    _ => {},
+  }
+}
+
 /// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block (a `PartAddress` may also be on a parameter's place, `parameter_places`, on a slot's address, or on another such `PartAddress`), a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
 fn block_balances(
   owning: Set[String],
@@ -967,13 +1031,8 @@ fn block_balances(
       return false
     }
     match instruction.operation {
-      Store { value, .. } => credit(routine, mut credits, value, change: -1),
-      Replace { address, offset, value } => {
-        if offset != 0 && !unique.contains(address) {
-          return false
-        }
-        credit(routine, mut credits, value, change: -1)
-        credit(routine, mut credits, value: own, change: 1)
+      Replace { address, offset, .. } => if offset != 0 && !unique.contains(address) {
+        return false
       },
       PartAddress { block: block_, .. } => {
         if !unique.contains(block_) {
@@ -989,56 +1048,18 @@ fn block_balances(
       SlotAddress(_) => {
         mut unique.insert(own)
       },
-      WriteSlot { slot, value } => {
-        if is_counted(slot_kind(routine, slot)) {
-          if may_hold(held, slot) {
-            return false
-          }
-          credit(routine, mut credits, value, change: -1)
-        }
+      WriteSlot { slot, .. } => if is_counted(slot_kind(routine, slot)) && may_hold(held, slot) {
+        return false
       },
-      SwapSlot { slot, value } => {
-        if is_counted(slot_kind(routine, slot)) {
-          credit(routine, mut credits, value, change: -1)
-          credit(routine, mut credits, value: own, change: 1)
-        }
-      },
-      Take(_) => credit(routine, mut credits, value: own, change: 1),
-      Move(value) => {
-        credit(routine, mut credits, value, change: -1)
-        credit(routine, mut credits, value: own, change: 1)
-      },
-      Unique { value, .. } => {
-        credit(routine, mut credits, value, change: -1)
-        credit(routine, mut credits, value: own, change: 1)
+      Unique { .. } => {
         mut unique.insert(own)
       },
-      CallNamed { function, arguments } => {
-        if owning.contains(function) {
-          credit(routine, mut credits, value: own, change: 1)
-        }
-        match keeping.get(function) {
-          Some(kept) => {
-            mut position: usize = 0
-            for argument in arguments {
-              if kept.contains(ValueIndex(position)) {
-                credit(routine, mut credits, value: argument, change: -1)
-              }
-              position += 1
-            }
-          },
-          None => {},
-        }
-      },
-      CallAddress { .. } => credit(routine, mut credits, value: own, change: 1),
-      Dup(value) => credit(routine, mut credits, value, change: 1),
-      TakeOut { value, .. } => credit(routine, mut credits, value, change: 1),
-      Drop { value, .. } => {
+      Drop { .. } => {
         dropping = true
-        credit(routine, mut credits, value, change: -1)
       },
       _ => {},
     }
+    credits_step(owning, keeping, routine, mut credits, instruction)
     held_step(routine, mut held, operation: instruction.operation)
   }
   mut returns := false

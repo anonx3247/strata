@@ -837,6 +837,32 @@ extern c "LLVMBuildCall2" fn llvm_build_call2(
 ) -> Ptr
   requires Int(count) == Int(arguments.len())
 
+/// An `invoke` of `function`, of the type `function_type`, with `arguments`: on a return it goes on at `then`, on an unwind at `catch`.
+extern c "LLVMBuildInvoke2" fn llvm_build_invoke2(
+  builder, function_type, function: Ptr,
+  arguments: [..]Ptr,
+  count: u32,
+  then, catch: Ptr,
+  name: CString,
+) -> Ptr
+  requires Int(count) == Int(arguments.len())
+
+/// A `landingpad` of the type `type_`, with room for `clauses` clauses, under the personality `personality`.
+extern c "LLVMBuildLandingPad" fn llvm_build_landing_pad(
+  builder, type_, personality: Ptr,
+  clauses: u32,
+  name: CString,
+) -> Ptr
+
+/// Marks a `landingpad` a cleanup when `cleanup` is not 0.
+extern c "LLVMSetCleanup" fn llvm_set_cleanup(landing_pad: Ptr, cleanup: s32)
+
+/// A `resume` of the unwinding `exception`.
+extern c "LLVMBuildResume" fn llvm_build_resume(builder, exception: Ptr) -> Ptr
+
+/// Gives `function` the personality routine `personality`.
+extern c "LLVMSetPersonalityFn" fn llvm_set_personality_fn(function, personality: Ptr)
+
 /// An `LLVMContextRef`: the types and constants of the modules built in it; used by one task at a time.
 pub type LlvmContext = { pub pointer: Ptr }
 
@@ -1103,6 +1129,11 @@ pub fn constant_global(
     llvm_set_alignment(v: global, bytes: u32(alignment) except 8)
   }
   LlvmValue { pointer: global }
+}
+
+/// A global of the type `type_` another module defines, named `name`.
+pub fn external_global(module: LlvmModule, name: String, type_: LlvmType) -> LlvmValue {
+  LlvmValue { pointer: llvm_add_global(m: module.pointer, ty: type_.pointer, name) }
 }
 
 /// The function `name` of `module` with the type `type_`, declared when it isn't there.
@@ -1401,6 +1432,59 @@ pub fn unreachable(builder: LlvmBuilder) {
   _ := llvm_build_unreachable(builder.pointer)
 }
 
+/// An `invoke` of `function`, of the function type `type_`, with `arguments`, going on at `then` and unwinding to `catch`.
+pub fn invoke(
+  builder: LlvmBuilder,
+  type_: LlvmType,
+  function: LlvmValue,
+  arguments: []LlvmValue,
+  then, catch: LlvmBlock,
+) -> LlvmValue {
+  pointers := pointers_of(handles: arguments, pointer: handle -> handle.pointer)
+  match u32(pointers.len()) {
+    Ok(count) => LlvmValue {
+      pointer: llvm_build_invoke2(
+        builder:       builder.pointer,
+        function_type: type_.pointer,
+        function:      function.pointer,
+        arguments:     pointers.to_array(),
+        count,
+        then:  then.pointer,
+        catch: catch.pointer,
+        name:  "",
+      ),
+    },
+    Err(_) => LlvmValue { pointer: null_pointer() },
+  }
+}
+
+/// A cleanup `landingpad` of the type `type_` under `personality`.
+pub fn cleanup_landing_pad(
+  builder: LlvmBuilder,
+  type_: LlvmType,
+  personality: LlvmValue,
+) -> LlvmValue {
+  pad := llvm_build_landing_pad(
+    builder:     builder.pointer,
+    type_:       type_.pointer,
+    personality: personality.pointer,
+    clauses:     0,
+    name:        "",
+  )
+  llvm_set_cleanup(landing_pad: pad, cleanup: 1)
+  LlvmValue { pointer: pad }
+}
+
+/// A `resume` of `exception`.
+pub fn resume(builder: LlvmBuilder, exception: LlvmValue) {
+  _ := llvm_build_resume(builder: builder.pointer, exception: exception.pointer)
+}
+
+/// Gives `function` the personality routine `personality`.
+pub fn set_personality(function, personality: LlvmValue) {
+  llvm_set_personality_fn(function: function.pointer, personality: personality.pointer)
+}
+
 /// The library LLVM, a capability (SPEC.md 11.2): its functions are its methods.
 pub contract LLVM: Capability {
   fn llvm_dispose_message(self, _message: Ptr)
@@ -1551,6 +1635,24 @@ pub contract LLVM: Capability {
     name: CString,
   ) -> Ptr
     requires Int(count) == Int(arguments.len())
+  fn llvm_build_invoke2(
+    self,
+    builder, function_type, function: Ptr,
+    arguments: [..]Ptr,
+    count: u32,
+    then, catch: Ptr,
+    name: CString,
+  ) -> Ptr
+    requires Int(count) == Int(arguments.len())
+  fn llvm_build_landing_pad(
+    self,
+    builder, type_, personality: Ptr,
+    clauses: u32,
+    name: CString,
+  ) -> Ptr
+  fn llvm_set_cleanup(self, landing_pad: Ptr, cleanup: s32)
+  fn llvm_build_resume(self, builder, exception: Ptr) -> Ptr
+  fn llvm_set_personality_fn(self, function, personality: Ptr)
 }
 
 /// The library LLVM as the program links it, which the runtime gives `main`.
@@ -1809,5 +1911,33 @@ impl LLVM for LinkedLLVM {
   ) -> Ptr
     requires Int(count) == Int(arguments.len()) {
     llvm_build_call2(builder, function_type, function, arguments, count, name)
+  }
+  fn llvm_build_invoke2(
+    self,
+    builder, function_type, function: Ptr,
+    arguments: [..]Ptr,
+    count: u32,
+    then, catch: Ptr,
+    name: CString,
+  ) -> Ptr
+    requires Int(count) == Int(arguments.len()) {
+    llvm_build_invoke2(builder, function_type, function, arguments, count, then, catch, name)
+  }
+  fn llvm_build_landing_pad(
+    self,
+    builder, type_, personality: Ptr,
+    clauses: u32,
+    name: CString,
+  ) -> Ptr {
+    llvm_build_landing_pad(builder, type_, personality, clauses, name)
+  }
+  fn llvm_set_cleanup(self, landing_pad: Ptr, cleanup: s32) {
+    llvm_set_cleanup(landing_pad, cleanup)
+  }
+  fn llvm_build_resume(self, builder, exception: Ptr) -> Ptr {
+    llvm_build_resume(builder, exception)
+  }
+  fn llvm_set_personality_fn(self, function, personality: Ptr) {
+    llvm_set_personality_fn(function, personality)
   }
 }
