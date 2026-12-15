@@ -1602,9 +1602,9 @@ pub fn verify_packages(
 /// A kernel proof that ended in time: its verdict, the definitions it read, and the translator it left.
 type KernelProof = { verdict: Verdict, reads: []Id, prover: Translator }
 
-/// Whether the kernel may know the function `placed` by its contract: its body holds a loop or a proof step, it states an `ensures`, and the ladder proved every obligation of it but the checks that its contracts say something, termination included.
+/// Whether the kernel may know the function `placed` by its contract: its body holds a loop or a proof step, or it has termination checks (it calls itself), it states an `ensures`, and the ladder proved every obligation of it but the checks that its contracts say something, termination included.
 fn contract_proven(placed: Placed, lines: []Line) -> Bool {
-  known_by_contract(placed)
+  (known_by_contract(placed) || lines.any(line -> line.kind == Terminates))
     && lines.any(line -> line.kind == EnsuresAtReturn)
     && lines.all(line -> is_vacuity_check(line.kind) || line.outcome.verdict is Proven { .. })
 }

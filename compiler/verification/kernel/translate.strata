@@ -281,7 +281,7 @@ pub type Translator = {
   named: Dict[String, Bool]?,
   /// How each function uses memory, by its key text: 0 not at all, 1 it reads it, 2 it writes it (`memory_use`).
   memory_uses: Dict[String, Int],
-  /// The functions known by their contract, by key text: a function with a loop whose `ensures` and termination the ladder proved. The kernel takes it as a function of which it knows only its `ensures`, on the word of the oracle `the ladder's proof of F's ensures`.
+  /// The functions known by their contract, by key text: a function with a loop or one that calls itself, whose `ensures` and termination the ladder proved. The kernel takes one with a loop as a function of which it knows only its `ensures`, and one that calls itself as its definition and its `ensures` (`ensures_known`), on the word of the oracle `the ladder's proof of F's ensures`.
   pub contracts_proven: Set[String],
 }
 
@@ -10312,13 +10312,40 @@ fn contract_known(
   contract_nodes: []Int,
   result_written: Expression,
 ) -> String ! ProofError {
-  oracle := f"the ladder's proof of {name}'s ensures"
   t.library = with_admitted(
     library: t.library,
-    oracle,
+    oracle:  f"the ladder's proof of {name}'s ensures",
     name,
     statement: for_all(binders: plain, body: result),
   )!
+  ensures_known(
+    mut t,
+    mut f,
+    name,
+    parameters,
+    plain,
+    result,
+    contracts,
+    contract_nodes,
+    result_written,
+  )!
+  mut t.functions.insert(key: text, value: name)
+  name
+}
+
+/// The lemma `name.ensures` of the function `name`, whose contract the ladder proved: for parameters meeting their refinements and the `requires`, the result meets its type's refinements and each `ensures`, on the word of the oracle `the ladder's proof of NAME's ensures`. It joins `name`'s facts in `Library.loop_lemmas`.
+fn ensures_known(
+  mut t: Translator,
+  mut f: Frame,
+  name: String,
+  parameters: []Parameter,
+  plain: [](String, NamedTerm),
+  result: NamedTerm,
+  contracts: []Clause,
+  contract_nodes: []Int,
+  result_written: Expression,
+) -> () ! ProofError {
+  oracle := f"the ladder's proof of {name}'s ensures"
   mut binders := plain
   for position in 0..parameters.len() {
     refined := conjuncts_of(
@@ -10368,9 +10395,9 @@ fn contract_known(
     name:      ensures_name,
     statement: for_all(binders, body: all_hold(terms: ensured)),
   )!
-  mut t.library.loop_lemmas.insert(key: name, value: [ensures_name])
-  mut t.functions.insert(key: text, value: name)
-  name
+  known := t.library.loop_lemmas.get(name) or []
+  mut t.library.loop_lemmas.insert(key: name, value: known + [ensures_name])
+  ()
 }
 
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, contract, impl and law its statement and proof reach. Empty for a law not proven here.
@@ -10703,6 +10730,24 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       }
       if lemmas.len() > 0 {
         mut t.library.loop_lemmas.insert(key: name_, value: lemmas)
+      }
+      if calls(node: ExpressionNode(given), key: text, table: t.index.table)
+        && t.contracts_proven.contains(text)
+        && changes.len() == 0
+        && generics.len() == 0
+        && used.len() == 0 {
+        mut contract_frame := start_frame
+        ensures_known(
+          mut t,
+          f:    mut contract_frame,
+          name: name_,
+          parameters,
+          plain,
+          result:         result_type,
+          contracts:      shape.contracts,
+          contract_nodes: [node.to_int() for node in layout.contracts],
+          result_written: result,
+        )!
       }
       mut t.functions.insert(key: text, value: name_)
       name_
