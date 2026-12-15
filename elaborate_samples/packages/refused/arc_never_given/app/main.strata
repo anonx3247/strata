@@ -1,0 +1,8 @@
+//! A variable bound to an `arc` block whose value reaches no task: refused (SPEC.md 10.5).
+
+use core.allocator.arc
+
+fn main() {
+  words := arc { ["a", "b"] }
+  _ := words.held().len()
+}
