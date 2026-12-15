@@ -39,3 +39,22 @@ pub fn steps_down(count: Int) -> Int {
 law steps_down_from_four()
   holds steps_down(count: 4) == 4
   by compute
+
+/// Whether every number from `index` on is above zero.
+fn positive_from(numbers: []Int, index: usize) -> Bool
+  decreases numbers.len() - index {
+  if index >= numbers.len() {
+    true
+  } else {
+    numbers[index] > 0 && positive_from(numbers, index: index + 1)
+  }
+}
+
+/// Read by z3: `positive_from` ends by its measure, so a call of it is its body once over.
+law nothing_is_positive_from_zero()
+  holds positive_from(numbers: [], index: 0)
+
+/// Read by z3 in a result's `where`: no numbers are all positive.
+fn no_numbers() -> ([]Int) where positive_from(numbers: it, index: 0) {
+  []
+}

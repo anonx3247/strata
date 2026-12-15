@@ -980,3 +980,12 @@ fn raise_to_refused(mut _value: Int, low: Int) -> Bool {
   _value = low
   true
 }
+
+/// Never ends: no measure, so a call of it is not its body.
+fn flipped(value: Int) -> Bool {
+  !flipped(value)
+}
+
+/// Not proven: read as its body, `flipped` would contradict itself and prove anything.
+law flipped_settles()
+  holds flipped(value: 0) && !flipped(value: 0)
