@@ -13,6 +13,7 @@ use backend.mir.{
   Counted,
   CallNamed,
   CallAddress,
+  FunctionAddress,
   is_counted,
   value_kind,
   slot_kind,
@@ -46,6 +47,110 @@ pub fn stopping_symbols() -> Set[String] {
     "strata_time_sleep",
   }
 }
+
+/// The C functions of `stopping_symbols` that only panic: a task is never cancelled in them (SPEC.md 9.5).
+pub fn panicking_symbols() -> Set[String] {
+  Set { "strata_panic", "strata_fail" }
+}
+
+/// What a program's calls may unwind: its foreign functions (`foreign`), those that may stop the running task (`stopping`) and those it may be cancelled in (`cancelling`); its routines that never stop it (`calm`) and those it is never cancelled in (`uncancelled`); and the routines a supervised task may run (`reached_by_supervised`, `supervised_reach`).
+pub type Unwinds = {
+  pub foreign:               Set[String],
+  pub stopping:              Set[String],
+  pub cancelling:            Set[String],
+  pub calm:                  Set[String],
+  pub uncancelled:           Set[String],
+  pub reached_by_supervised: Set[String],
+}
+
+/// The foreign functions of `program` whose C symbol `symbols` names.
+fn foreign_named(program: Program, symbols: Set[String]) -> Set[String] {
+  mut named: Set[String] = Set {}
+  for foreign in program.externs {
+    symbol := match foreign.crossing {
+      Some(crossing) => crossing.symbol,
+      None => foreign.name,
+    }
+    if symbols.contains(symbol) {
+      mut named.insert(foreign.name)
+    }
+  }
+  named
+}
+
+/// The `Unwinds` of `program`.
+pub fn program_unwinds(program: Program) -> Unwinds {
+  foreign := set([function.name for function in program.externs])
+  stopping := foreign_named(program, symbols: stopping_symbols())
+  cancelling := stopping.difference(foreign_named(program, symbols: panicking_symbols()))
+  Unwinds {
+    foreign,
+    stopping,
+    cancelling,
+    calm: calm_routines(program, foreign, stopping),
+    uncancelled: calm_routines(program, foreign, stopping: cancelling),
+    reached_by_supervised: supervised_reach(program),
+  }
+}
+
+/// The routines a supervised task may run: from the bodies of supervised tasks (every routine, with `every_task_supervised`), each routine one of them calls or takes the address of (a task it starts counts as supervised, SPEC.md 9.2), and, once one of them calls through an address, every routine whose address the program takes.
+pub fn supervised_reach(program: Program) -> Set[String] {
+  all := set([routine.name for routine in program.functions])
+  if program.every_task_supervised {
+    return all
+  }
+  mut reached := program.supervised_bodies.intersection(all)
+  mut edges: [](String, String) = []
+  mut addressed: Set[String] = Set {}
+  mut calling_addresses: Set[String] = Set {}
+  for routine in program.functions {
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          CallNamed { function, .. } => if all.contains(function) {
+            mut edges.push((routine.name, function))
+          },
+          FunctionAddress(function) => if all.contains(function) {
+            mut edges.push((routine.name, function))
+            mut addressed.insert(function)
+          },
+          CallAddress { .. } => mut calling_addresses.insert(routine.name),
+          _ => {},
+        }
+      }
+    }
+  }
+  for _ in 0..program.functions.len() {
+    mut changed := false
+    for (from, to) in edges {
+      if reached.contains(from) && !reached.contains(to) {
+        mut reached.insert(to)
+        changed = true
+      }
+    }
+    if reached.intersection(calling_addresses).len() > 0
+      && addressed.difference(reached).len() > 0 {
+      reached = reached.union(addressed)
+      changed = true
+    }
+    if !changed {
+      break
+    }
+  }
+  reached
+}
+
+/// A supervised task's reach holds what its routines call: a routine of `program` that a routine in `supervised_reach` calls is in it too.
+law supervised_reach_holds_callees(program: Program, caller, callee: String)
+  requires program.functions.any(found -> found.name == callee)
+    && supervised_reach(program).contains(caller)
+    && program.functions.any(found -> found.name == caller
+      && found.blocks.any(block -> block.instructions.any(instruction -> match instruction.operation {
+        CallNamed { function, .. } => function == callee,
+        _ => false,
+      })))
+  holds supervised_reach(program).contains(callee)
+  by ?proof_of_supervised_reach_holds_callees
 
 /// Whether a call may unwind: a call through an address, a call of a routine but those `calm` names, or a call of a foreign function `stopping` names. `foreign` names the program's foreign functions.
 pub fn may_unwind(operation: Operation, foreign, stopping, calm: Set[String]) -> Bool {
@@ -116,14 +221,25 @@ fn drops_of(parts: Dict[String, []CountedWord], kind: Kind, held: usize) -> []Cl
   }
 }
 
-/// The cleanup of each call of a counted routine that may unwind (`may_unwind`, with the routines `calm` names never stopping) and holds something to let go of, by the value the call defines: the holders its block owes after the call but of what the call gives (`credits_step`), and the counted slots that may hold before it. `owning`, `keeping` and `parts` are as `block_balances` and `aggregate_parts` have them.
+/// The cleanup of each call of a counted routine that may unwind (`may_unwind`): that may stop the task when a supervised task may run the routine (`Unwinds.reached_by_supervised`), else that may cancel it, since a panic of a task not supervised ends the program and unwinds nothing (SPEC.md 9.2) and holds something to let go of, by the value the call defines: the holders its block owes after the call but of what the call gives (`credits_step`), and the counted slots that may hold before it. `owning`, `keeping` and `parts` are as `block_balances` and `aggregate_parts` have them.
 pub fn routine_cleanups(
   owning: Set[String],
   keeping: Dict[String, Set[ValueIndex]],
   parts: Dict[String, []CountedWord],
-  foreign, stopping, calm: Set[String],
+  unwinds: Unwinds,
   routine: Routine,
 ) -> Dict[ValueIndex, Cleanup] {
+  in_supervised_task := unwinds.reached_by_supervised.contains(routine.name)
+  stopping := if in_supervised_task {
+    unwinds.stopping
+  } else {
+    unwinds.cancelling
+  }
+  calm := if in_supervised_task {
+    unwinds.calm
+  } else {
+    unwinds.uncancelled
+  }
   mut cleanups: Dict[ValueIndex, Cleanup] = Dict {}
   if routine.by_hand {
     return cleanups
@@ -143,7 +259,7 @@ pub fn routine_cleanups(
       }
       for instruction in block.instructions {
         credits_step(owning, keeping, routine, mut credits, instruction)
-        if may_unwind(operation: instruction.operation, foreign, stopping, calm) {
+        if may_unwind(operation: instruction.operation, foreign: unwinds.foreign, stopping, calm) {
           mut drops: []CleanupDrop = []
           for (value, owed) in credits.items() {
             if value != instruction.defines {

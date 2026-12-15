@@ -8,7 +8,7 @@ use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
 use backend.mir.parts.{routine_typed_after_counting, routine_counts_spread}
 use backend.mir.control.simplified_routine
-use backend.mir.unwinding.{routine_cleanups, stopping_symbols, calm_routines}
+use backend.mir.unwinding.{routine_cleanups, program_unwinds, Unwinds}
 use backend.mir.{
   CountedWord,
   Whole,
@@ -501,17 +501,13 @@ fn with_library_results(
 /// `counted_program`, given its context.
 fn counted_with(_program: Program, context: CountingContext) -> Program {
   results := context.results
-  foreign := set([foreign.name for foreign in _program.externs])
-  stopping := stopping_of(_program)
   counting := Counting {
     results,
     keeping: keeping_of(_program, results, library: context.library),
     parts: _program.aggregate_parts,
     finishes: context.finishes,
     owning: owning_of(results),
-    foreign,
-    stopping,
-    calm: calm_routines(program: _program, foreign, stopping),
+    unwinds: program_unwinds(program: _program),
   }
   Program {
     functions: spread(context: counting, items: _program.functions, work: counted_at),
@@ -522,6 +518,8 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
     aggregate_parts: _program.aggregate_parts,
     owned_releases: _program.owned_releases,
     noalloc_marked: _program.noalloc_marked,
+    supervised_bodies: _program.supervised_bodies,
+    every_task_supervised: _program.every_task_supervised,
   }
 }
 
@@ -533,11 +531,8 @@ type Counting = {
   finishes: Bool,
   /// The routines whose result the caller holds.
   owning: Set[String],
-  /// The names of the program's foreign functions, and those that may stop the running task (`stopping_symbols`).
-  foreign:  Set[String],
-  stopping: Set[String],
-  /// The program's routines that never stop the running task (`calm_routines`).
-  calm: Set[String],
+  /// What the program's calls may unwind (`program_unwinds`).
+  unwinds: Unwinds,
 }
 
 /// The routines whose result kind `results` gives counted.
@@ -551,22 +546,6 @@ fn owning_of(results: Dict[String, Kind]) -> Set[String] {
   owning
 }
 
-/// The foreign functions of a program that may stop the running task: those whose C symbol `stopping_symbols` names.
-fn stopping_of(_program: Program) -> Set[String] {
-  symbols := stopping_symbols()
-  mut stopping: Set[String] = Set {}
-  for foreign in _program.externs {
-    symbol := match foreign.crossing {
-      Some(crossing) => crossing.symbol,
-      None => foreign.name,
-    }
-    if symbols.contains(symbol) {
-      mut stopping.insert(foreign.name)
-    }
-  }
-  stopping
-}
-
 /// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
 fn counted_at(counting: Counting, position: usize, function: Routine) -> Routine {
   mut counted_routine := counted(
@@ -575,13 +554,11 @@ fn counted_at(counting: Counting, position: usize, function: Routine) -> Routine
     routine: function,
   )
   counted_routine.cleanups = routine_cleanups(
-    owning:   counting.owning,
-    keeping:  counting.keeping,
-    parts:    counting.parts,
-    foreign:  counting.foreign,
-    stopping: counting.stopping,
-    calm:     counting.calm,
-    routine:  counted_routine,
+    owning:  counting.owning,
+    keeping: counting.keeping,
+    parts:   counting.parts,
+    unwinds: counting.unwinds,
+    routine: counted_routine,
   )
   typed := routine_typed_after_counting(parts: counting.parts, routine: counted_routine)
   if counting.finishes {

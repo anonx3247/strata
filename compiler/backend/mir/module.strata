@@ -356,6 +356,10 @@ pub type Program = {
   pub owned_releases: Set[String] = Set {},
   /// The routines marked `noalloc` (SPEC.md 10.10), by their names with the type arguments left out: each instance is checked to make no block (`backend.mir.no_block`).
   pub noalloc_marked: Set[String] = Set {},
+  /// The routines a supervised task's body runs in (SPEC.md 9.2): those of `supervised spawn` and of a supervised race arm.
+  pub supervised_bodies: Set[String] = Set {},
+  /// Whether a panic of any task may be caught, as under `strata test`, where it ends only its test, and in a library such a program calls.
+  pub every_task_supervised: Bool = false,
 }
 
 /// A counted word of an aggregate: its position among the aggregate's words, and the routine that releases it.

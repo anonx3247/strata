@@ -1,0 +1,36 @@
+//! A task that isn't supervised, cancelled at a loop's poll as the losing arm of a `race` (SPEC.md 9.5), lets go of what each of its calls holds (SPEC.md 9.2): no block is left when the program ends.
+
+use std.io.Console
+
+/// Calls itself `depth` times, each frame holding a list and a text across the call; the last sends on `ready`, then spins until cancelled.
+fn holding(depth: Int, ready: Sender[Int]) -> Int {
+  names := [f"name {depth}", "other"]
+  label := f"frame {depth}"
+  if depth == 0 {
+    ready.send(1) except {}
+    mut count := 0
+    loop {
+      count += 1
+    }
+    return count
+  }
+  below := holding(depth: depth - 1, ready)
+  below + Int(names.len()) + Int(label.byte_len())
+}
+
+/// The first value `ready` receives, 7 more.
+fn when_ready(ready: Receiver[Int]) -> Int {
+  match ready.recv() {
+    Some(value) => value + 6,
+    None => 0,
+  }
+}
+
+fn main(cap console: Console) {
+  (sender, receiver) := channel()
+  winner: Int = race {
+    holding(depth: 5, ready: sender) as count => count,
+    when_ready(ready: receiver) as value => value,
+  }
+  console.print(f"the waiting arm wins once the spinner is deep: {winner}")
+}

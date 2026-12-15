@@ -576,6 +576,8 @@ type Lowering = {
   self_type: Expression,
   instance:  String,
   lambdas:   usize,
+  /// The routines of supervised tasks' bodies lowered so far (`Program.supervised_bodies`).
+  supervised_bodies: Set[String] = Set {},
   /// The kind of the values of each type asked so far, by the type's key.
   kinds: Dict[TypeIdentity, Kind],
   /// Core's functions that are count operations, by key: `retain`, `release`, `held_once`, `owned_of`.
@@ -7207,6 +7209,9 @@ fn lower_closure(
   name := f"{l.instance}$lambda{l.lambdas}"
   mut inner := new_frame(name, parameters: parameters.len() + 1)
   inner.task_body = own_task
+  if wrapped is Some(_) {
+    mut l.supervised_bodies.insert(name)
+  }
   if (own_task || l.bounded_lambda) && f.looped == 0 {
     inner.bounded_in = Some(f.builder.name)
   }
@@ -15567,7 +15572,7 @@ fn library_misfit(
 }
 
 /// The program `l` lowered, its entry `entry` ("" for none), its types settled.
-fn lowered_program(mut l: Lowering, entry: String) -> Program {
+fn lowered_program(mut l: Lowering, entry: String, every_task_supervised: Bool = false) -> Program {
   parts := aggregate_parts(mut l)
   settle_types(
     program: Program {
@@ -15579,6 +15584,8 @@ fn lowered_program(mut l: Lowering, entry: String) -> Program {
       aggregate_parts: parts,
       owned_releases: owned_releases(l),
       noalloc_marked: marked_noalloc(l),
+      supervised_bodies: l.supervised_bodies,
+      every_task_supervised,
     },
   )
 }
@@ -15752,7 +15759,11 @@ fn lower_library_indexed(
   for key in tagged.to_list() {
     mut written.insert(key_text(key, table: index.table))
   }
-  LoweredLibrary { program: lowered_program(mut l, entry: ""), boxed, tagged: written }
+  LoweredLibrary {
+    program: lowered_program(mut l, entry: "", every_task_supervised: true),
+    boxed,
+    tagged: written,
+  }
 }
 
 /// The instances whose lowering gave the problems `problems`, by name (`report` ends each message with it).
@@ -16038,7 +16049,10 @@ fn lower_tests_indexed(
     Some(facts) => against_library(mut l, library: facts),
     None => {},
   }
-  TestProgram { program: lowered_program(mut l, entry: "strata$entry"), tests }
+  TestProgram {
+    program: lowered_program(mut l, entry: "strata$entry", every_task_supervised: true),
+    tests,
+  }
 }
 
 /// Whether a function checks anything on entry: a `requires` that is not assumed, or a parameter of a refined type.
