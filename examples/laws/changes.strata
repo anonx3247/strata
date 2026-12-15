@@ -209,3 +209,13 @@ fn popped_twice(_items: []Int) -> Int {
 law popped_twice_count()
   holds popped_twice([1, 2, 3]) == 1
   by simplify
+
+fn popped_inside(_items: []Int) -> Int {
+  mut items := _items
+  last := (mut items.pop() or 0) + 10
+  last + items.len().to_int()
+}
+
+law popped_inside_sums()
+  holds popped_inside([4, 5, 6]) == 18
+  by simplify

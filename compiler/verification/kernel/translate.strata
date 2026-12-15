@@ -3297,11 +3297,12 @@ fn list_pop(
   found := constructor_of(info: into, position: some or into.constructors.len())!
   missing := constructor_of(info: into, position: none or into.constructors.len())!
   taken := constructor_of(info: from, position: 1)!
-  mut names := ["pop.head", "_"]
-  if taken.recursive.len() > 0 && taken.recursive[0] {
-    mut names.push("_")
+  mut names := ["pop.head", "pop.rest"]
+  for recursive in taken.recursive {
+    if recursive {
+      mut names.push("_")
+    }
   }
-  mut names.push("pop.rest")
   list := value(mut t, mut f, e: given)!
   reversed := call(function: "List.reverse", arguments: items + [list])
   made := MatchOn {
