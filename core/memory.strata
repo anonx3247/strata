@@ -27,6 +27,7 @@ use runtime.{
 use pages.{
   end_record_made,
   task_heap,
+  HEAP_ARENA,
   HEAP_TASK,
   END_WORDS,
   cell_allocate,
@@ -446,6 +447,9 @@ let MUTEX_SITE_HEAPS: s64 = 12
 /// The word of a `Mutex`'s cell where its heap's three words start.
 let MUTEX_HEAP: s64 = 3
 
+/// The word of a `Mutex`'s cell holding the body a `lock` runs while it runs (the unused second of its heap's three words): what the C runtime lets go of when the task ends there, poisoning the `Mutex` (the C runtime's `MUTEX_BODY`).
+let MUTEX_BODY: s64 = 4
+
 /// The word of a `Mutex`'s cell holding its value's buffer.
 let MUTEX_VALUE: s64 = 6
 
@@ -594,12 +598,18 @@ fn copied_into[V](value: V, place: s64 where it != 0) -> V {
   owned_of(runtime_heap_copy(place, value: word_of(value), copy))
 }
 
-/// `x.copy()` of a type with no `copy` of its own (SPEC.md 9.6): a deep copy in the running heap, held once, each block it reaches copied once however often it is reached. `strata run --copies` reports it.
+/// `x.copy()` of a type with no `copy` of its own (SPEC.md 9.6): a deep copy by the running allocator, held once, each block it reaches copied once however often it is reached: in the running arena's heap inside an arena's block, whose memory it goes with, else in the running heap. `strata run --copies` reports it.
 pub fn copied[T](_value: T) -> T {
+  arena_heap := runtime_load(address: task_heap(), offset: HEAP_ARENA)
   place := runtime_allocate(3)
-  _ := runtime_store(address: place, offset: 0, value: running_heap())
+  if arena_heap != 0 {
+    _ := runtime_store(address: place, offset: 0, value: arena_heap)
+    _ := runtime_store(address: place, offset: 2, value: MUTEX_COPY)
+  } else {
+    _ := runtime_store(address: place, offset: 0, value: running_heap())
+    _ := runtime_store(address: place, offset: 2, value: 0)
+  }
   _ := runtime_store(address: place, offset: 1, value: 0)
-  _ := runtime_store(address: place, offset: 2, value: 0)
   made := copied_into(value: _value, place)
   _ := runtime_free(place)
   made
@@ -739,10 +749,12 @@ fn mutex_unlocked(block: s64 where it != 0) {
 /// Runs a body on a locked `Mutex`'s value, in the `Mutex`'s heap: the body copied in (what it captures), its value copied out into the locking task's heap. Each value it makes in between is let go of before it returns, in that heap.
 fn locked_run[T, R](block: s64 where it != 0, body: (mut T) -> R) -> R {
   copied_body := copied_into(value: body, place: block.wrapping_add(MUTEX_HEAP * 8))
+  _ := runtime_store(address: block, offset: MUTEX_BODY, value: word_of(copied_body))
   buffer: Buffer[T] = value_of(runtime_load(address: block, offset: MUTEX_VALUE))
   taken: T = packed_load(buffer, index: 0)
   mut current: T = owned_of(word_of(taken))
   result: R = copied_body(mut current)
+  _ := runtime_store(address: block, offset: MUTEX_BODY, value: 0)
   packed_store(buffer, index: 0, value: current)
   copied_into(value: result, place: block.wrapping_add(MUTEX_LOCKER * 8))
 }
