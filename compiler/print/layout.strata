@@ -56,7 +56,8 @@ let COLUMN_MARK: String = "\u{b}"
 /// marks, the text before a line's k-th mark is padded to the widest such text in the run. A
 /// broken item's lines inside a run (indented deeper, or closing it with a bracket) are aligned
 /// among themselves and do not end the run.
-fn aligned(_text: String) -> String {
+fn aligned(_text: String) -> String
+  ensures _text.contains(COLUMN_MARK) || it == _text {
   if !_text.contains(COLUMN_MARK) {
     return _text
   }
@@ -151,7 +152,11 @@ fn render_part(
   flat: Bool,
   trailing, width, indentation: Int,
   progress: Progress,
-) -> Progress {
+) -> Progress
+  ensures match document {
+    Words(text) => text == "" || progress.owed is Some(_) || it.text == progress.text + text,
+    _ => true,
+  } {
   match document {
     Words(text) => write_words(progress, text),
     Sequence(parts) => {
@@ -219,7 +224,8 @@ fn render_part(
 }
 
 /// Words written on the current line, after the line break owed.
-fn write_words(progress: Progress, text: String) -> Progress {
+fn write_words(progress: Progress, text: String) -> Progress
+  ensures text == "" || progress.owed is Some(_) || it.text == progress.text + text {
   if text == "" {
     return progress
   }
@@ -448,3 +454,8 @@ test a_group_that_fits_stays_on_one_line {
   assert render(document: list, width: 80, indentation: 2) == "f(a, b)"
   assert render(document: list, width: 5, indentation: 2) == "f(\n  a,\n  b,\n)"
 }
+
+/// One word renders as itself.
+law words_render_as_themselves(text: String, width, indentation: Int)
+  requires text != "" && !text.contains(COLUMN_MARK)
+  holds render(document: Words(text), width, indentation) == text
