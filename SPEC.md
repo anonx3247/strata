@@ -2155,6 +2155,7 @@ A verdict "proven" rests on:
 - `kernel_core`, for rung 3;
 - Z3, for rung 2 and for the named oracles of a kernel proof. Checking Z3's proof objects in the kernel is a later option;
 - core's structural `Eq`, for `==` used as a `Bool` value in a kernel proof on a type other than the integers: the named oracle `structural equality` says that `a == b` is `true` when `a` and `b` are the same value, and only then. It is taken only for a type whose `Eq` is the structural one in every part: a type with its own `Eq`, a float, or a type holding one is refused. A verdict that rests on it says so: `proven [kernel] on the word of structural equality`;
+- the compiler's refinement checks, for a field refinement of a variable in a kernel proof: the named oracle `the compiler's refinement checks of T` says that a value already of the record type `T` meets the refinements of its fields. A refinement is checked where a value is newly built or assigned into its type (a literal, a part write, a conversion), so anything already of the type meets it. The kernel takes the oracle only for a variable of the goal (a parameter, or a name bound by a match or a step), never for a term built in the proof: `match` reduces a built value before it generalizes one;
 - the contracts of core's runtime externs (`core.runtime`), and of any extern a proof relies on;
 - the `assumed` contracts of capability code (section 8.1);
 - the compiler, for compiling what was proven.
