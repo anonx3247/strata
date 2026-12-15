@@ -146,8 +146,18 @@ pub fn always_inlined(_name: String) -> Bool {
   ].contains(routine)
 }
 
-/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; a block never counted (count -1: static, frozen, an arena's) is left alone, but for an arena's or a block an arena placed (bit 25), marked held twice (bit 24 of its header, beside its depth in bits 16 to 23; the count is the 32-bit high half of the header word) so that it is never changed in place again; anything else (the last holder, a shared block, a freed block) is the runtime's or the type's release routine's.
-fn count_lines() -> []String {
+/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; a block never counted (count -1: static, frozen, an arena's) is left alone, but for an arena's or a block an arena placed (bit 25), marked held twice (bit 24 of its header, beside its depth in bits 16 to 23; the count is the 32-bit high half of the header word) so that it is never changed in place again; anything else (the last holder, a shared block, a freed block) is the runtime's or the type's release routine's. With `tallied`, each operation on a block also calls the runtime's `strata_count_dup` or `strata_count_drop`.
+fn count_lines(tallied: Bool) -> []String {
+  dup_tally := if tallied {
+    ["  call void @strata_count_dup()"]
+  } else {
+    []
+  }
+  drop_tally := if tallied {
+    ["  %named = ptrtoint ptr %release to i64", "  call void @strata_count_drop(i64 %named)"]
+  } else {
+    []
+  }
   [
     "define internal void @strata.dup(i64 %v) noinline {",
     "  %odd = and i64 %v, 1",
@@ -156,82 +166,88 @@ fn count_lines() -> []String {
     "  %block = and i1 %even, %high",
     "  br i1 %block, label %counted, label %done",
     "counted:",
-    "  %a = inttoptr i64 %v to ptr",
-    "  %p = getelementptr i32, ptr %a, i64 -1",
-    "  %count = load i32, ptr %p",
-    "  %live = icmp sgt i32 %count, 0",
-    "  br i1 %live, label %more, label %other",
-    "more:",
-    "  %next = add i32 %count, 1",
-    "  store i32 %next, ptr %p",
-    "  br label %done",
-    "other:",
-    "  %never = icmp eq i32 %count, -1",
-    "  br i1 %never, label %uncounted, label %runtime",
-    "uncounted:",
-    "  %h = getelementptr i32, ptr %a, i64 -2",
-    "  %header = load i32, ptr %h",
-    "  %depth = and i32 %header, 50266112",
-    "  %static = icmp eq i32 %depth, 0",
-    "  br i1 %static, label %done, label %twice",
-    "twice:",
-    "  %marked = or i32 %header, 16777216",
-    "  store i32 %marked, ptr %h",
-    "  br label %done",
-    "runtime:",
-    "  call void @strata_dup(i64 %v)",
-    "  br label %done",
-    "done:",
-    "  ret void",
-    "}",
-    "define internal void @strata.take(i64 %v, i64 %b, i64 %offset) noinline {",
-    "  %odd = and i64 %b, 1",
-    "  %even = icmp eq i64 %odd, 0",
-    "  %high = icmp uge i64 %b, 1048576",
-    "  %block = and i1 %even, %high",
-    "  br i1 %block, label %counted, label %more",
-    "counted:",
-    "  %a = inttoptr i64 %b to ptr",
-    "  %p = getelementptr i32, ptr %a, i64 -1",
-    "  %count = load i32, ptr %p",
-    "  %once = icmp eq i32 %count, 1",
-    "  br i1 %once, label %out, label %more",
-    "out:",
-    "  %part = getelementptr i64, ptr %a, i64 %offset",
-    "  store i64 0, ptr %part",
-    "  br label %done",
-    "more:",
-    "  call void @strata.dup(i64 %v)",
-    "  br label %done",
-    "done:",
-    "  ret void",
-    "}",
-    "define internal void @strata.drop(i64 %v, ptr %release) noinline {",
-    "  %odd = and i64 %v, 1",
-    "  %even = icmp eq i64 %odd, 0",
-    "  %high = icmp uge i64 %v, 1048576",
-    "  %block = and i1 %even, %high",
-    "  br i1 %block, label %counted, label %done",
-    "counted:",
-    "  %a = inttoptr i64 %v to ptr",
-    "  %p = getelementptr i32, ptr %a, i64 -1",
-    "  %count = load i32, ptr %p",
-    "  %held = icmp sgt i32 %count, 1",
-    "  br i1 %held, label %fewer, label %other",
-    "fewer:",
-    "  %next = sub i32 %count, 1",
-    "  store i32 %next, ptr %p",
-    "  br label %done",
-    "other:",
-    "  %never = icmp eq i32 %count, -1",
-    "  br i1 %never, label %done, label %last",
-    "last:",
-    "  %ignored = call i64 %release(i64 %v)",
-    "  br label %done",
-    "done:",
-    "  ret void",
-    "}",
   ]
+    + dup_tally
+    + [
+      "  %a = inttoptr i64 %v to ptr",
+      "  %p = getelementptr i32, ptr %a, i64 -1",
+      "  %count = load i32, ptr %p",
+      "  %live = icmp sgt i32 %count, 0",
+      "  br i1 %live, label %more, label %other",
+      "more:",
+      "  %next = add i32 %count, 1",
+      "  store i32 %next, ptr %p",
+      "  br label %done",
+      "other:",
+      "  %never = icmp eq i32 %count, -1",
+      "  br i1 %never, label %uncounted, label %runtime",
+      "uncounted:",
+      "  %h = getelementptr i32, ptr %a, i64 -2",
+      "  %header = load i32, ptr %h",
+      "  %depth = and i32 %header, 50266112",
+      "  %static = icmp eq i32 %depth, 0",
+      "  br i1 %static, label %done, label %twice",
+      "twice:",
+      "  %marked = or i32 %header, 16777216",
+      "  store i32 %marked, ptr %h",
+      "  br label %done",
+      "runtime:",
+      "  call void @strata_dup(i64 %v)",
+      "  br label %done",
+      "done:",
+      "  ret void",
+      "}",
+      "define internal void @strata.take(i64 %v, i64 %b, i64 %offset) noinline {",
+      "  %odd = and i64 %b, 1",
+      "  %even = icmp eq i64 %odd, 0",
+      "  %high = icmp uge i64 %b, 1048576",
+      "  %block = and i1 %even, %high",
+      "  br i1 %block, label %counted, label %more",
+      "counted:",
+      "  %a = inttoptr i64 %b to ptr",
+      "  %p = getelementptr i32, ptr %a, i64 -1",
+      "  %count = load i32, ptr %p",
+      "  %once = icmp eq i32 %count, 1",
+      "  br i1 %once, label %out, label %more",
+      "out:",
+      "  %part = getelementptr i64, ptr %a, i64 %offset",
+      "  store i64 0, ptr %part",
+      "  br label %done",
+      "more:",
+      "  call void @strata.dup(i64 %v)",
+      "  br label %done",
+      "done:",
+      "  ret void",
+      "}",
+      "define internal void @strata.drop(i64 %v, ptr %release) noinline {",
+      "  %odd = and i64 %v, 1",
+      "  %even = icmp eq i64 %odd, 0",
+      "  %high = icmp uge i64 %v, 1048576",
+      "  %block = and i1 %even, %high",
+      "  br i1 %block, label %counted, label %done",
+      "counted:",
+    ]
+    + drop_tally
+    + [
+      "  %a = inttoptr i64 %v to ptr",
+      "  %p = getelementptr i32, ptr %a, i64 -1",
+      "  %count = load i32, ptr %p",
+      "  %held = icmp sgt i32 %count, 1",
+      "  br i1 %held, label %fewer, label %other",
+      "fewer:",
+      "  %next = sub i32 %count, 1",
+      "  store i32 %next, ptr %p",
+      "  br label %done",
+      "other:",
+      "  %never = icmp eq i32 %count, -1",
+      "  br i1 %never, label %done, label %last",
+      "last:",
+      "  %ignored = call i64 %release(i64 %v)",
+      "  br label %done",
+      "done:",
+      "  ret void",
+      "}",
+    ]
 }
 
 /// The check at a recursive function's entry and a loop's back edge (SPEC.md 9.7): the runtime's word `strata_attention` is not 0 when a task is asked to yield or to stop, and the runtime then sees to it.
@@ -840,7 +856,11 @@ pub fn declarations_text(program: Program) -> Declarations {
     put_line(out: mut declarations, line: f"declare double @llvm.{function}.f64(double)")
   }
   put_line(out: mut declarations, line: "declare void @strata_dup(i64)")
-  for line in count_lines() {
+  if program.counts_operations {
+    put_line(out: mut declarations, line: "declare void @strata_count_dup()")
+    put_line(out: mut declarations, line: "declare void @strata_count_drop(i64)")
+  }
+  for line in count_lines(tallied: program.counts_operations) {
     put_line(out: mut declarations, line)
   }
   for line in poll_lines() {

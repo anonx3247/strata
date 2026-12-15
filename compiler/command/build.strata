@@ -148,6 +148,7 @@ fn build_through_llvm(
     None => [],
   }
   infers_unique := (process.variable("STRATA_UNIQUE") or "") != ""
+  counts_operations := (process.variable("STRATA_COUNT_OPERATIONS") or "") != ""
   match build_llvm(
     packages:     loaded.packages,
     runtime_path: runtime,
@@ -168,6 +169,7 @@ fn build_through_llvm(
     debug:          options.flags.contains("--debug"),
     emits_llvm:     options.flags.contains("--emit-llvm"),
     infers_unique,
+    counts_operations,
     cap disk,
     cap process,
   ) {

@@ -69,6 +69,7 @@ pub fn build_llvm(
   debug: Bool = false,
   emits_llvm: Bool = false,
   infers_unique: Bool = false,
+  counts_operations: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> Program? ! []Report {
@@ -88,11 +89,10 @@ pub fn build_llvm(
         libraries: libraries
           + ["hot"]
           + hot_functions
-          + if infers_unique {
-            ["infers unique"]
-          } else {
-            []
-          },
+          + [flag.0 for flag in [
+            ("infers unique", infers_unique),
+            ("counts operations", counts_operations),
+          ] where flag.1],
         cap disk,
         cap process,
       ),
@@ -128,6 +128,7 @@ pub fn build_llvm(
     hot_functions,
     emits_llvm,
     infers_unique,
+    counts_operations,
     cap disk,
     cap process,
   )!
@@ -671,12 +672,16 @@ fn write_and_link(
   hot_functions: []String = [],
   emits_llvm: Bool = false,
   infers_unique: Bool = false,
+  counts_operations: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> Program ! []Report {
-  counted := finished_program(lowered, checks_mir, infers_unique) except problems {
-    return problems
-  }
+  counted := finished_program(
+    lowered,
+    checks_mir,
+    infers_unique,
+    counts_operations,
+  ) except problems { return problems }
   parts := match usize(carrier_count()) {
     Ok(count) => count,
     Err(_) => 1,
@@ -747,12 +752,13 @@ fn write_and_link(
   finished
 }
 
-/// A lowered program counted and finished (`counted_program` with `finishes`), calling `library`'s routines as they are; with `checks_mir`, counted, checked well formed, then finished apart (`finished_routines`). With `infers_unique`, its unique values change in place with no count test (`uniqueness_applied`, SPEC.md 10.1). Else, or when core's page allocator may allocate (`allocating_allocator`), the problem.
+/// A lowered program counted and finished (`counted_program` with `finishes`), calling `library`'s routines as they are; with `checks_mir`, counted, checked well formed, then finished apart (`finished_routines`). With `infers_unique`, its unique values change in place with no count test (`uniqueness_applied`, SPEC.md 10.1); with `counts_operations`, its count operations call the runtime's tally (`Program.counts_operations`). Else, or when core's page allocator may allocate (`allocating_allocator`), the problem.
 fn finished_program(
   lowered: Program,
   library: Dict[String, LibraryRoutine] = Dict {},
   checks_mir: Bool = false,
   infers_unique: Bool = false,
+  counts_operations: Bool = false,
 ) -> Program ! []Report {
   counted_finished := if checks_mir {
     counted := counted_program(lowered, library)
@@ -770,11 +776,12 @@ fn finished_program(
   } else {
     counted_program(lowered, library, finishes: true)
   }
-  finished := if infers_unique {
+  mut finished := if infers_unique {
     uniqueness_applied(program: counted_finished)
   } else {
     counted_finished
   }
+  finished.counts_operations = counts_operations
   match allocating_allocator(program: finished) {
     Some(message) => return Err([Unplaced { message }]),
     None => {},
