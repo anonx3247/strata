@@ -318,6 +318,48 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
       },
     ],
   )!
+  library = added(
+    library,
+    name:      "Bool.not_holds",
+    statement: for_all(
+      binders: [("x", bool()), ("holds", is_true(call(function: "Bool.not", arguments: [x])))],
+      body:    equals(carrier: bool(), left: x, right: Name("false")),
+    ),
+    steps:     [
+      Match {
+        subject: "x",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: [
+              Fact {
+                name: "known",
+                proof: call(
+                  function:  "False.recursor",
+                  arguments: [
+                    function_of(
+                      binders: [("_", Name("False"))],
+                      body:    equals(carrier: bool(), left: Name("true"), right: Name("false")),
+                    ),
+                    call(
+                      function:  "Bool.distinct",
+                      arguments: [
+                        call(
+                          function:  "equal_symmetric",
+                          arguments: [bool(), Name("false"), Name("true"), Name("holds")],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              },
+            ],
+          },
+          ProofArm { names: [], proof: [Decide(Compute)] },
+        ],
+      },
+    ],
+  )!
   added(
     library,
     name:      "Bool.and_right",
