@@ -938,7 +938,9 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
 fn lent_into_a_block(mut l: Lowering, type_: Expression, lent_types: []Expression) -> Bool {
   bare := without_names(index: l.index, type_)
   whole := identity_of(bare)
-  if lent_types.all(lent_type -> identity_of(without_names(index: l.index, type_: lent_type)) == whole) {
+  if lent_types.all(
+    lent_type -> identity_of(without_names(index: l.index, type_: lent_type)) == whole,
+  ) {
     return false
   }
   mut shapes: []MemberShape = []
@@ -13691,7 +13693,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         l.next = layout.body
         result := lower_expression(mut l, mut f, expression: body)
         result_type := concrete(l, type_: interface.result)
-        if f.builder.lends && lent_into_a_block(mut l, type_: result_type, lent_types: f.lent_types) {
+        if f.builder.lends
+          && lent_into_a_block(mut l, type_: result_type, lent_types: f.lent_types) {
           report(
             mut l,
             message: "`lent(…)` inside a result that is a new block: the block holds what it lends, so the routine gives its caller a block that is let go; give the value as it is",
