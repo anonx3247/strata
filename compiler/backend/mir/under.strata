@@ -1,5 +1,6 @@
 //! Allocations under an allocator (SPEC.md 10.3): in the blocks between an allocator block's markers, each allocation calls the allocator type's `allocate_counted_under` or `allocate_under` directly, and each routine called or named there goes to a copy of it whose allocations do the same, `name|under:allocate`. Routines no such block reaches are left as they are.
 
+use backend.mir.unwinding.cleanups_shifted
 use backend.mir.{
   Operation,
   Terminator,
@@ -240,6 +241,10 @@ fn with_parameter(routine: Routine) -> Routine {
   result.value_kinds = kinds
   result.parameters = routine.parameters + [Word]
   result.values = routine.values + 1
+  result.cleanups = cleanups_shifted(
+    cleanups: routine.cleanups,
+    shift:    value -> shifted(value, first),
+  )
   result
 }
 

@@ -106,6 +106,7 @@
 #include <errno.h>
 #include <sys/mman.h>
 #include <time.h>
+#include <unwind.h>
 #if defined(__APPLE__)
 #include <sys/event.h>
 #else
@@ -357,6 +358,9 @@ struct Task {
   int counted;  // it is in a counted wait (under the run's lock)
   int cancel;
   int stopping;
+  int unwound;  // its stop unwound its frames, each landing pad letting go of what the frame held (9.2)
+  struct _Unwind_Exception unwinding;
+  word closure;  // the closure its first call runs, until that call returns
   int done, outcome;  // under the run's lock
   int supervised, own_thread, arm;
   int refs;
@@ -1089,6 +1093,8 @@ static void stuck_run(void) {
 // ---- checks: time slices and cancellation (9.5, 9.7) ----
 
 static void task_stop(Task *me) __attribute__((noreturn));
+// The program's stop routine of a forced unwind, which the compiler emits and `main` puts here (9.2): past the last frame it calls `strata_panic`, which ends the stop. While it is NULL a stop unwinds nothing.
+_Unwind_Stop_Fn strata_unwind_stop;
 
 static int cancelled(Task *me) { return __atomic_load_n(&me->cancel, __ATOMIC_RELAXED) && !me->stopping; }
 
@@ -2084,6 +2090,13 @@ static void task_end(Task *me, int outcome) {
 
 // Stops the running task where it is (9.5): the tasks it started are cancelled and waited for, what it holds goes with its heap, its ends close. A task stopped because of a panic below it ends as panicked.
 static void task_stop(Task *me) {
+  if (!me->unwound && strata_unwind_stop) {
+    me->unwound = 1;
+    me->stopping = 1;
+    me->unwinding.exception_class = 0x5354524154410000ull;
+    me->unwinding.exception_cleanup = NULL;
+    _Unwind_ForcedUnwind(&me->unwinding, strata_unwind_stop, me);
+  }
   me->stopping = 1;
   me->selecting = 0;
   for (int at = 0; at < me->arm_count; at++) {
@@ -2106,6 +2119,11 @@ static void task_stop(Task *me) {
     message_drop(&region->message);
     record_given_back(region, sizeof *region);
   }
+  if (me->closure) {
+    word closure = me->closure;
+    me->closure = 0;
+    drop_by(closure, (word)strata_drop_closure);
+  }
   message_drop(&me->captures);
   task_end(me, me->panic_text ? PANICKED : CANCELLED);
 }
@@ -2118,7 +2136,9 @@ static void task_main(void *given) {
 #endif
   if (cancelled(me)) task_stop(me);
   word closure = adopt(&me->captures);
+  me->closure = closure;
   word result = ((word (*)(word))((word *)closure)[1])(closure);
+  me->closure = 0;
   drop_by(closure, (word)strata_drop_closure);
   me->result = task_value_message(me, result);
   task_end(me, ENDED_WELL);
@@ -2350,6 +2370,7 @@ static int task_fault(void *address, void *context) {
 // A panic of the running task. Inside a supervised task it is that task's: the task that panicked stops, and so does the supervised one above it. Anywhere else it ends the program with the message and the calls that led to it, exit code 3.
 static void task_panic(const char *message, size_t length) {
   Task *me = me_now();
+  if (me && me->unwound) task_stop(me);
   Task *supervisor = me ? me->supervisor : NULL;
   if (supervisor && !me->stopping) {
     void *frames[48];

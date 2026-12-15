@@ -212,7 +212,7 @@ fn allocator_value(routine: Routine, arguments: []ValueIndex) -> ValueIndex? {
       }
     }
   }
-  Some(value)
+  value
 }
 
 /// Whether a routine ends an arena, or an allocator's block, with its value.
