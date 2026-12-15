@@ -315,6 +315,7 @@ use elaborate.state.{
   PendingCapture,
   PendingOwned,
   RegionValue,
+  RegionTask,
   LockBody,
   Lent,
   require_no_leading_underscore,
@@ -2573,25 +2574,11 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       Typed { expression: hole, type_: declared }
     },
     WrittenScope { body } => scope_block(mut state, position, body, expected),
-    WrittenSpawn { supervised_, stack, on, task } => match moved_arguments(mut state, task) {
-      Some(hoisted) => {
-        mark := state.locals.len()
-        mut given: []Statement = []
-        for statement in hoisted.statements {
-          mut given.push(statement_node(mut state, written: statement))
-        }
-        typed := spawned(
-          mut state,
-          position,
-          is_supervised: supervised_,
-          stack,
-          on,
-          task: hoisted.task,
-        )
-        leave_scope(mut state, count: mark)
-        with_given(typed, given)
-      },
-      None => spawned(mut state, position, is_supervised: supervised_, stack, on, task),
+    WrittenSpawn { supervised_, stack, on, task } => {
+      reads_before := state.region_reads.len()
+      spawn_typed := spawn_expression(mut state, position, supervised_, stack, on, task)
+      region_captured(mut state, reads_before)
+      spawn_typed
     },
     WrittenAwait { tasks } => awaited(mut state, position, tasks),
     WrittenSelect { arms } => selected(mut state, position, arms, expected),
@@ -4310,6 +4297,9 @@ fn check_mark(
           }
           arena_writes(mut state, position, binding)
           mut state.written_binders.push(binding.binder)
+          if is_named(subject: top(state, declared: binding.type_), key: state.core.frozen_region) {
+            mut state.region_reads.push(binding.binder)
+          }
           binding.binder
         },
         None => {
@@ -5603,7 +5593,7 @@ fn method_call(
     return failed(mut state, position)
   }
   if name == "close" {
-    region_closed(mut state, receiver)
+    region_closed(mut state, position, receiver)
   }
   if name == "send" {
     mut state.sends.push(PendingSend { position, receiver: receiver.type_ })
@@ -8951,6 +8941,7 @@ fn scope_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
+  state.region_tasks = [held for held in state.region_tasks where held.scopes < state.scopes]
   state.scopes -= 1
   mut still_lent: []Lent = []
   for entry in state.lent {
@@ -9236,13 +9227,20 @@ fn holds_no_block(state: State, declared: Type) -> Bool {
   }
 }
 
-/// `region.close()` on a frozen region's variable: its values can't be read after it.
-fn region_closed(mut state: State, receiver: Typed) {
+/// `region.close()` on a frozen region's variable: its values can't be read after it, and a task given a part of it must have ended.
+fn region_closed(mut state: State, position: usize, receiver: Typed) {
   match receiver.expression.form {
     Local { binder } => if is_named(
       subject: top(state, declared: receiver.type_),
       key:     state.core.frozen_region,
     ) {
+      if state.region_tasks.any(held -> held.region == binder) {
+        report(
+          mut state,
+          position,
+          message: "a task given a frozen region's value or a part of one may still run here: close the region after the `scope` that awaits the task (SPEC.md 10.4)",
+        )
+      }
       mut state.closed_regions.push(binder)
     },
     _ => (),
@@ -9549,6 +9547,43 @@ fn crosses_seen(mut state: State, declared: Type, mut seen: []Id) -> Bool {
     _ => (),
   }
   crossing
+}
+
+/// `spawn task`, `supervised spawn task` (SPEC.md 9.1): its arguments that are moved bound first, then the task started.
+fn spawn_expression(
+  mut state: State,
+  position: usize,
+  supervised_: Bool,
+  stack, on: WrittenExpression?,
+  task: WrittenExpression,
+) -> Typed {
+  match moved_arguments(mut state, task) {
+    Some(hoisted) => {
+      mark := state.locals.len()
+      mut given: []Statement = []
+      for statement in hoisted.statements {
+        mut given.push(statement_node(mut state, written: statement))
+      }
+      typed := spawned(
+        mut state,
+        position,
+        is_supervised: supervised_,
+        stack,
+        on,
+        task: hoisted.task,
+      )
+      leave_scope(mut state, count: mark)
+      with_given(typed, given)
+    },
+    None => spawned(mut state, position, is_supervised: supervised_, stack, on, task),
+  }
+}
+
+/// A task given a frozen region's value or a part of one (an `arc` value holding frozen blocks among them) is the region's until the `scope` it runs in ends: each region the spawn read is noted with the depth of that `scope` (SPEC.md 10.4, 10.5).
+fn region_captured(mut state: State, reads_before: usize) {
+  for region in state.region_reads.drop(reads_before) {
+    mut state.region_tasks.push(RegionTask { region, scopes: state.scopes })
+  }
 }
 
 /// `spawn e`, `supervised spawn(stack: s, on: p) e` (SPEC.md 9.1, 9.2): the task's handle, a `Task[T]`, or a `Task[Result[T, Panic]]` for a supervised one.
