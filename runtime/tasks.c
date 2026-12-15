@@ -254,16 +254,19 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 // ---- what there is ----
 
 // core.memory's `Mutex`: the depth word it gives `strata_heap_copy` for a copy made straight into a heap; core.pages'
-// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark.
+// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark; the cell's word of the body its lock runs.
 #define MUTEX_COPY (-1)
 // core.memory's `ARC_SEAL`: the depth word that has `strata_heap_copy` seal a value for `arc` in place.
 #define ARC_SEAL (-2)
 // core.memory's `ARENA_LEAVE`: the mode word that has `strata_heap_copy` copy an arena's value out.
 #define ARENA_LEAVE (-3)
+// core.memory's THAWING_COPY: `x.copy()`, which copies frozen blocks too (WALK_THAWS).
+#define THAWING_COPY (-4)
 #define HEAP_MUTEX_CELL 62
 #define MUTEX_STATE 1
 #define MUTEX_SENDER 7
 #define MUTEX_POISONED ((word)1 << 62)
+#define MUTEX_BODY 4
 
 typedef struct Task Task;
 typedef struct Carrier Carrier;
@@ -373,6 +376,7 @@ struct Task {
   Channel *waits_channel;
   int claim;  // 0 while it waits; the arm a peer carried out, plus 1; -1 when it left unclaimed
   Message captures, result;
+  word closure;  // its adopted captures while its body runs, dropped if it stops there
   word value;
   int taken;
   int given;  // its value went to a `strata_task_take`
@@ -2017,6 +2021,9 @@ static void task_end(Task *me, int outcome) {
     if (cell) {
       __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
       end_close((End *)cell[MUTEX_SENDER]);
+      word body = cell[MUTEX_BODY];
+      cell[MUTEX_BODY] = 0;
+      drop_by(body, (word)strata_drop_closure);
     }
     strata_heap_set(n->heap->pages);
   }
@@ -2120,9 +2127,13 @@ static void task_stop(Task *me) {
     record_given_back(region, sizeof *region);
   }
   if (me->closure) {
+    word running = strata_heap;
+    now()->heap = me->heap_now = me->heap;
+    strata_heap_set(me->heap->pages);
     word closure = me->closure;
     me->closure = 0;
     drop_by(closure, (word)strata_drop_closure);
+    strata_heap_set(running);
   }
   message_drop(&me->captures);
   task_end(me, me->panic_text ? PANICKED : CANCELLED);
@@ -2135,8 +2146,7 @@ static void task_main(void *given) {
   __sanitizer_finish_switch_fiber(NULL, NULL, NULL);
 #endif
   if (cancelled(me)) task_stop(me);
-  word closure = adopt(&me->captures);
-  me->closure = closure;
+  word closure = me->closure = adopt(&me->captures);
   word result = ((word (*)(word))((word *)closure)[1])(closure);
   me->closure = 0;
   drop_by(closure, (word)strata_drop_closure);
@@ -2562,7 +2572,8 @@ word strata_descriptor_wait(word descriptor, word writing, word until) {
 // A value copied into a heap, held by the caller. `given` is three words: the heap's pages, a word for the mode, and the mode:
 // MUTEX_COPY (core.memory's `Mutex`: copied into the heap directly, its ends joining the running task's), ARC_SEAL (sealed
 // for `arc` where it is) or ARENA_LEAVE (core.memory's `arena_left`, SPEC.md 10.3: an arena's value, whose arena heap is the
-// second word, copied into the heap its value goes to; the blocks the arena placed there are counted where they are).
+// second word, copied into the heap its value goes to; the blocks the arena placed there are counted where they are), or
+// THAWING_COPY (core.memory's `copied`: frozen blocks are copied too).
 word strata_heap_copy(word given, word value, word copy) {
   word *place = (word *)given;
   if (!copy) return value;
@@ -2579,6 +2590,7 @@ word strata_heap_copy(word given, word value, word copy) {
   }
   word record = copy_walk_begin(1, 0);
   WALK(record, WALK_PAGES) = place[0];
+  if (place[2] == THAWING_COPY) WALK(record, WALK_THAWS) = 1;
   const char *what = NULL;
   if (place[2] == ARENA_LEAVE) {
     word list = ((word *)place[1])[HEAP_DESTINATION];

@@ -1295,7 +1295,7 @@ fn with_division(_library: Library) -> Library ! ProofError {
       body:    plus(left: a, right: negated(times(left: b, right: divided))),
     ),
   )!
-  added(
+  library = added(
     library,
     name:      "Integer.division_identity",
     statement: for_all(
@@ -1310,7 +1310,912 @@ fn with_division(_library: Library) -> Library ! ProofError {
       ),
     ),
     steps:     [Unfold { functions: ["Integer.remainder"] }, Decide(Arithmetic)],
+  )!
+  with_remainder_bounds(library)
+}
+
+/// `Integer.counted_quotient`'s recursion at `k` with proof `bound`, for the divisor `m` and the count `n`.
+fn counted_at_round(k, bound: NamedTerm) -> NamedTerm {
+  call(
+    function:  "Integer.recursor",
+    arguments: [
+      function_of(binders: [("_", integer())], body: integer()),
+      Number(0),
+      counted_quotient_step(),
+      k,
+      bound,
+    ],
   )
+}
+
+/// The step of `Integer.counted_quotient`'s recursion: `k + 1` when `(k + 1) * m <= n`, else the quotient below.
+fn counted_quotient_step() -> NamedTerm {
+  function_of(
+    binders: [
+      ("k", integer()),
+      ("k.bound", call(function: "Integer.less_equal", arguments: [Number(0), Name("k")])),
+      ("q", integer()),
+    ],
+    body:    call(
+      function:  "Integer.choose",
+      arguments: [
+        integer(),
+        times(left: plus(left: Name("k"), right: Number(1)), right: Name("m")),
+        Name("n"),
+        plus(left: Name("k"), right: Number(1)),
+        Name("q"),
+      ],
+    ),
+  )
+}
+
+/// For every proof that `at >= 0`, the quotient at round `at` fits: `quotient_fits`.
+fn fits_every_round(at: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: [("bound", call(function: "Integer.less_equal", arguments: [Number(0), at]))],
+    body:    quotient_fits(q: counted_at_round(k: at, bound: Name("bound"))),
+  )
+}
+
+/// `m * q <= n`: the quotient `q` of the count `n` by `m` takes no more than `n`.
+fn quotient_fits(q: NamedTerm) -> NamedTerm {
+  call(function: "Integer.less_equal", arguments: [times(left: Name("m"), right: q), Name("n")])
+}
+
+/// The remainder's lower bound, `0 <= a % b` for `a >= 0` and `b >= 1`: each round of `Integer.counted_quotient` keeps `m * q <= n` (`Integer.counted_quotient_fits`, by induction on the round), so `b * (a / b) <= a`. The lemmas are checked proof terms; only two small arithmetic facts are found by search.
+fn with_remainder_bounds(_library: Library) -> Library ! ProofError {
+  k := Name("k")
+  m := Name("m")
+  n := Name("n")
+  q := Name("q")
+  divisor := ("m", integer())
+  count := ("n", integer())
+  held := ("held", less_equal_of(left: Number(0), right: n))
+  round := ("k", integer())
+  round_bound := ("k.bound", less_equal_of(left: Number(0), right: k))
+  after := plus(left: k, right: Number(1))
+  limit := times(left: after, right: m)
+  chosen := call(function: "Integer.choose", arguments: [integer(), limit, n, after, q])
+  scaled_chosen := times(left: m, right: chosen)
+  goal := quotient_fits(q: chosen)
+  step_binders := [
+    divisor,
+    count,
+    held,
+    round,
+    round_bound,
+    ("q", integer()),
+    ("below", quotient_fits(q)),
+  ]
+  mut library := with_definition(
+    library:   _library,
+    name:      "Integer.counted_quotient_step_fits",
+    statement: for_all(binders: step_binders, body: goal),
+    value:     function_of(
+      binders: step_binders,
+      body:    call(
+        function:  "Integer.less_equal_total",
+        arguments: [
+          limit,
+          n,
+          goal,
+          function_of(
+            binders: [("fits", less_equal_of(left: limit, right: n))],
+            body:    at_most_through(
+              left:   scaled_chosen,
+              middle: limit,
+              right:  n,
+              same:   equal_chain(
+                left:   scaled_chosen,
+                middle: times(left: m, right: after),
+                right:  limit,
+                first:  scaled_by_m(
+                  from:  chosen,
+                  to:    after,
+                  proof: call(
+                    function:  "Integer.choose_at_most",
+                    arguments: [integer(), limit, n, after, q, Name("fits")],
+                  ),
+                ),
+                second: call(function: "Integer.multiply_commutative", arguments: [m, after]),
+              ),
+              below:  Name("fits"),
+            ),
+          ),
+          function_of(
+            binders: [
+              ("over", less_equal_of(left: plus(left: n, right: Number(1)), right: limit)),
+            ],
+            body:    at_most_through(
+              left:   scaled_chosen,
+              middle: times(left: m, right: q),
+              right:  n,
+              same:   scaled_by_m(
+                from:  chosen,
+                to:    q,
+                proof: call(
+                  function:  "Integer.choose_above",
+                  arguments: [integer(), limit, n, after, q, Name("over")],
+                ),
+              ),
+              below:  Name("below"),
+            ),
+          ),
+        ],
+      ),
+    ),
+  )!
+  start_binders := [divisor, count, held]
+  library = with_definition(
+    library,
+    name:      "Integer.counted_quotient_start_fits",
+    statement: for_all(binders: start_binders, body: quotient_fits(q: Number(0))),
+    value:     function_of(
+      binders: start_binders,
+      body:    at_most_through(
+        left:   times(left: m, right: Number(0)),
+        middle: Number(0),
+        right:  n,
+        same:   call(function: "Integer.multiply_zero", arguments: [m]),
+        below:  Name("held"),
+      ),
+    ),
+  )!
+  previous := counted_at_round(k, bound: Name("k.bound"))
+  stepped := call(function: "Integer.choose", arguments: [integer(), limit, n, after, previous])
+  round_binders := [
+    divisor,
+    count,
+    held,
+    round,
+    round_bound,
+    ("again", fits_every_round(at: k)),
+    ("bound", less_equal_of(left: Number(0), right: after)),
+  ]
+  library = with_definition(
+    library,
+    name:      "Integer.counted_quotient_round_fits",
+    statement: for_all(
+      binders: round_binders,
+      body:    quotient_fits(q: counted_at_round(k: after, bound: Name("bound"))),
+    ),
+    value:     function_of(
+      binders: round_binders,
+      body:    at_most_through(
+        left:   times(left: m, right: counted_at_round(k: after, bound: Name("bound"))),
+        middle: times(left: m, right: stepped),
+        right:  n,
+        same:   scaled_by_m(
+          from:  counted_at_round(k: after, bound: Name("bound")),
+          to:    stepped,
+          proof: call(
+            function:  "Integer.recursor_step",
+            arguments: [
+              function_of(binders: [("_", integer())], body: integer()),
+              Number(0),
+              counted_quotient_step(),
+              k,
+              Name("k.bound"),
+              Name("bound"),
+            ],
+          ),
+        ),
+        below:  call(
+          function:  "Integer.counted_quotient_step_fits",
+          arguments: [
+            m,
+            n,
+            Name("held"),
+            k,
+            Name("k.bound"),
+            previous,
+            call(function: "again", arguments: [Name("k.bound")]),
+          ],
+        ),
+      ),
+    ),
+  )!
+  fits_binders := [divisor, count, held, round, ("start", less_equal_of(left: Number(0), right: k))]
+  library = with_definition(
+    library,
+    name:      "Integer.counted_quotient_fits",
+    statement: for_all(
+      binders: fits_binders,
+      body:    quotient_fits(q: counted_at_round(k, bound: Name("start"))),
+    ),
+    value:     function_of(
+      binders: fits_binders,
+      body:    call(
+        function:  "Integer.recursor",
+        arguments: [
+          function_of(binders: [("j", integer())], body: fits_every_round(at: Name("j"))),
+          function_of(
+            binders: [("bound", less_equal_of(left: Number(0), right: Number(0)))],
+            body:    call(
+              function:  "Integer.counted_quotient_start_fits",
+              arguments: [m, n, Name("held")],
+            ),
+          ),
+          function_of(
+            binders: [
+              ("j", integer()),
+              ("j.bound", less_equal_of(left: Number(0), right: Name("j"))),
+              ("again", fits_every_round(at: Name("j"))),
+              (
+                "bound",
+                less_equal_of(left: Number(0), right: plus(left: Name("j"), right: Number(1))),
+              ),
+            ],
+            body:    call(
+              function:  "Integer.counted_quotient_round_fits",
+              arguments: [
+                m,
+                n,
+                Name("held"),
+                Name("j"),
+                Name("j.bound"),
+                Name("again"),
+                Name("bound"),
+              ],
+            ),
+          ),
+          k,
+          Name("start"),
+          Name("start"),
+        ],
+      ),
+    ),
+  )!
+  a := Name("a")
+  b := Name("b")
+  library = added(
+    library,
+    name:      "Integer.at_least_one_not_negative",
+    statement: for_all(
+      binders: [("b", integer()), ("b.bound", less_equal_of(left: Number(1), right: b))],
+      body:    less_equal_of(left: Number(0), right: b),
+    ),
+    steps:     [Decide(Arithmetic)],
+  )!
+  p := Name("p")
+  d := Name("d")
+  library = added(
+    library,
+    name:      "Integer.difference_not_negative",
+    statement: for_all(
+      binders: [
+        ("a", integer()),
+        ("d", integer()),
+        ("p", integer()),
+        ("q", integer()),
+        ("same", equals(carrier: integer(), left: p, right: q)),
+        ("fits", less_equal_of(left: q, right: d)),
+        ("near", equals(carrier: integer(), left: d, right: a)),
+      ],
+      body:    less_equal_of(left: Number(0), right: plus(left: a, right: negated(p))),
+    ),
+    steps:     [Decide(Arithmetic)],
+  )!
+  quotient := quotient_of_count(a, b)
+  divided := call(function: "Integer.divide", arguments: [a, b])
+  other_quotient := plus(
+    left:  Number(-1),
+    right: negated(
+      call(
+        function:  "Integer.counted_quotient",
+        arguments: [
+          b,
+          distance(plus(left: a, right: Number(1))),
+          distance_bound(plus(left: a, right: Number(1))),
+        ],
+      ),
+    ),
+  )
+  remainder_binders := [
+    ("a", integer()),
+    ("b", integer()),
+    ("a.bound", less_equal_of(left: Number(0), right: a)),
+    ("b.bound", less_equal_of(left: Number(1), right: b)),
+  ]
+  library = with_definition(
+    library,
+    name:      "Integer.remainder_nonnegative",
+    statement: for_all(
+      binders: remainder_binders,
+      body:    less_equal_of(
+        left:  Number(0),
+        right: call(function: "Integer.remainder", arguments: [a, b]),
+      ),
+    ),
+    value:     function_of(
+      binders: remainder_binders,
+      body:    call(
+        function:  "Integer.difference_not_negative",
+        arguments: [
+          a,
+          distance(a),
+          times(left: b, right: divided),
+          times(left: b, right: quotient),
+          call(
+            function:  "equal_congruent",
+            arguments: [
+              integer(),
+              integer(),
+              function_of(binders: [("x", integer())], body: times(left: b, right: Name("x"))),
+              divided,
+              quotient,
+              call(
+                function:  "equal_transitive",
+                arguments: [
+                  integer(),
+                  divided,
+                  floor_of(a, m: b),
+                  quotient,
+                  call(
+                    function:  "Integer.choose_at_most",
+                    arguments: [
+                      integer(),
+                      Number(0),
+                      b,
+                      floor_of(a, m: b),
+                      negated(floor_of(a, m: negated(b))),
+                      call(
+                        function:  "Integer.at_least_one_not_negative",
+                        arguments: [b, Name("b.bound")],
+                      ),
+                    ],
+                  ),
+                  call(
+                    function:  "Integer.choose_at_most",
+                    arguments: [integer(), Number(0), a, quotient, other_quotient, Name("a.bound")],
+                  ),
+                ],
+              ),
+            ],
+          ),
+          call(
+            function:  "Integer.counted_quotient_fits",
+            arguments: [b, distance(a), distance_bound(a), distance(a), distance_bound(a)],
+          ),
+          call(
+            function:  "Integer.choose_at_most",
+            arguments: [integer(), Number(0), a, a, negated(a), Name("a.bound")],
+          ),
+        ],
+      ),
+    ),
+  )!
+  with_remainder_upper_bound(library)
+}
+
+/// `n + 1 <= m * (q + 1)` once `n + 1 <= (at + 1) * m`: the quotient `q` at round `at` is the last that fits, when the round past it does not.
+fn last_fit(at, q: NamedTerm) -> NamedTerm {
+  implies(
+    condition:  less_equal_of(
+      left:  plus(left: Name("n"), right: Number(1)),
+      right: times(left: plus(left: at, right: Number(1)), right: Name("m")),
+    ),
+    conclusion: less_equal_of(
+      left:  plus(left: Name("n"), right: Number(1)),
+      right: times(left: Name("m"), right: plus(left: q, right: Number(1))),
+    ),
+  )
+}
+
+/// For every proof that `at >= 0`, `last_fit` at round `at`.
+fn last_fit_every_round(at: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: [("bound", less_equal_of(left: Number(0), right: at))],
+    body:    last_fit(at, q: counted_at_round(k: at, bound: Name("bound"))),
+  )
+}
+
+/// The proof of `left <= right` from `below: left <= middle` and `same: middle == right`.
+fn at_most_then(left, middle, right, below, same: NamedTerm) -> NamedTerm {
+  call(
+    function:  "Integer.less_equal_transitive",
+    arguments: [
+      left,
+      middle,
+      right,
+      below,
+      call(
+        function:  "Equal.recursor",
+        arguments: [
+          integer(),
+          middle,
+          function_of(
+            binders: [
+              ("c", integer()),
+              ("_", equals(carrier: integer(), left: middle, right: Name("c"))),
+            ],
+            body:    less_equal_of(left: middle, right: Name("c")),
+          ),
+          call(function: "Integer.less_equal_reflexive", arguments: [middle]),
+          right,
+          same,
+        ],
+      ),
+    ],
+  )
+}
+
+/// The proof of `m * (to + 1) == m * (from + 1)` from `proof: from == to`.
+fn scaled_after_back(from, to, proof: NamedTerm) -> NamedTerm {
+  call(
+    function:  "equal_congruent",
+    arguments: [
+      integer(),
+      integer(),
+      function_of(
+        binders: [("x", integer())],
+        body:    times(left: Name("m"), right: plus(left: Name("x"), right: Number(1))),
+      ),
+      to,
+      from,
+      call(function: "equal_symmetric", arguments: [integer(), from, to, proof]),
+    ],
+  )
+}
+
+/// The remainder's upper bound, `a % b < b` for `a >= 0` and `b >= 1`: `last_fit` holds at every round (`Integer.counted_quotient_last_fit`, by induction), and at round `a` its premise holds as `b >= 1`.
+fn with_remainder_upper_bound(_library: Library) -> Library ! ProofError {
+  k := Name("k")
+  m := Name("m")
+  n := Name("n")
+  q := Name("q")
+  divisor := ("m", integer())
+  count := ("n", integer())
+  held := ("held", less_equal_of(left: Number(0), right: n))
+  round := ("k", integer())
+  round_bound := ("k.bound", less_equal_of(left: Number(0), right: k))
+  after := plus(left: k, right: Number(1))
+  limit := times(left: after, right: m)
+  chosen := call(function: "Integer.choose", arguments: [integer(), limit, n, after, q])
+  above := plus(left: n, right: Number(1))
+  step_binders := [
+    divisor,
+    count,
+    held,
+    round,
+    round_bound,
+    ("q", integer()),
+    ("before", last_fit(at: k, q)),
+  ]
+  past := (
+    "past",
+    less_equal_of(left: above, right: times(left: plus(left: after, right: Number(1)), right: m)),
+  )
+  mut library := with_definition(
+    library:   _library,
+    name:      "Integer.counted_quotient_step_last_fit",
+    statement: for_all(binders: step_binders, body: last_fit(at: after, q: chosen)),
+    value:     function_of(
+      binders: step_binders + [past],
+      body:    call(
+        function:  "Integer.less_equal_total",
+        arguments: [
+          limit,
+          n,
+          less_equal_of(
+            left:  above,
+            right: times(left: m, right: plus(left: chosen, right: Number(1))),
+          ),
+          function_of(
+            binders: [("fits", less_equal_of(left: limit, right: n))],
+            body:    at_most_then(
+              left:   above,
+              middle: times(left: plus(left: after, right: Number(1)), right: m),
+              right:  times(left: m, right: plus(left: chosen, right: Number(1))),
+              below:  Name("past"),
+              same:   equal_chain(
+                left:   times(left: plus(left: after, right: Number(1)), right: m),
+                middle: times(left: m, right: plus(left: after, right: Number(1))),
+                right:  times(left: m, right: plus(left: chosen, right: Number(1))),
+                first:  call(
+                  function:  "Integer.multiply_commutative",
+                  arguments: [plus(left: after, right: Number(1)), m],
+                ),
+                second: scaled_after_back(
+                  from:  chosen,
+                  to:    after,
+                  proof: call(
+                    function:  "Integer.choose_at_most",
+                    arguments: [integer(), limit, n, after, q, Name("fits")],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          function_of(
+            binders: [("over", less_equal_of(left: above, right: limit))],
+            body:    at_most_then(
+              left:   above,
+              middle: times(left: m, right: plus(left: q, right: Number(1))),
+              right:  times(left: m, right: plus(left: chosen, right: Number(1))),
+              below:  call(function: "before", arguments: [Name("over")]),
+              same:   scaled_after_back(
+                from:  chosen,
+                to:    q,
+                proof: call(
+                  function:  "Integer.choose_above",
+                  arguments: [integer(), limit, n, after, q, Name("over")],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  )!
+  start_binders := [divisor, count, held]
+  first := (
+    "first",
+    less_equal_of(
+      left:  above,
+      right: times(left: plus(left: Number(0), right: Number(1)), right: m),
+    ),
+  )
+  library = with_definition(
+    library,
+    name:      "Integer.counted_quotient_start_last_fit",
+    statement: for_all(binders: start_binders, body: last_fit(at: Number(0), q: Number(0))),
+    value:     function_of(
+      binders: start_binders + [first],
+      body:    at_most_then(
+        left:   above,
+        middle: times(left: plus(left: Number(0), right: Number(1)), right: m),
+        right:  times(left: m, right: plus(left: Number(0), right: Number(1))),
+        below:  Name("first"),
+        same:   call(
+          function:  "Integer.multiply_commutative",
+          arguments: [plus(left: Number(0), right: Number(1)), m],
+        ),
+      ),
+    ),
+  )!
+  previous := counted_at_round(k, bound: Name("k.bound"))
+  stepped := call(function: "Integer.choose", arguments: [integer(), limit, n, after, previous])
+  reached := counted_at_round(k: after, bound: Name("bound"))
+  round_binders := [
+    divisor,
+    count,
+    held,
+    round,
+    round_bound,
+    ("again", last_fit_every_round(at: k)),
+    ("bound", less_equal_of(left: Number(0), right: after)),
+  ]
+  later := (
+    "later",
+    less_equal_of(left: above, right: times(left: plus(left: after, right: Number(1)), right: m)),
+  )
+  library = with_definition(
+    library,
+    name:      "Integer.counted_quotient_round_last_fit",
+    statement: for_all(binders: round_binders, body: last_fit(at: after, q: reached)),
+    value:     function_of(
+      binders: round_binders + [later],
+      body:    at_most_then(
+        left:   above,
+        middle: times(left: m, right: plus(left: stepped, right: Number(1))),
+        right:  times(left: m, right: plus(left: reached, right: Number(1))),
+        below:  call(
+          function:  "Integer.counted_quotient_step_last_fit",
+          arguments: [
+            m,
+            n,
+            Name("held"),
+            k,
+            Name("k.bound"),
+            previous,
+            call(function: "again", arguments: [Name("k.bound")]),
+            Name("later"),
+          ],
+        ),
+        same:   scaled_after_back(
+          from:  reached,
+          to:    stepped,
+          proof: call(
+            function:  "Integer.recursor_step",
+            arguments: [
+              function_of(binders: [("_", integer())], body: integer()),
+              Number(0),
+              counted_quotient_step(),
+              k,
+              Name("k.bound"),
+              Name("bound"),
+            ],
+          ),
+        ),
+      ),
+    ),
+  )!
+  fits_binders := [divisor, count, held, round, ("start", less_equal_of(left: Number(0), right: k))]
+  library = with_definition(
+    library,
+    name:      "Integer.counted_quotient_last_fit",
+    statement: for_all(
+      binders: fits_binders,
+      body:    last_fit(at: k, q: counted_at_round(k, bound: Name("start"))),
+    ),
+    value:     function_of(
+      binders: fits_binders,
+      body:    call(
+        function:  "Integer.recursor",
+        arguments: [
+          function_of(binders: [("j", integer())], body: last_fit_every_round(at: Name("j"))),
+          function_of(
+            binders: [("bound", less_equal_of(left: Number(0), right: Number(0)))],
+            body:    call(
+              function:  "Integer.counted_quotient_start_last_fit",
+              arguments: [m, n, Name("held")],
+            ),
+          ),
+          function_of(
+            binders: [
+              ("j", integer()),
+              ("j.bound", less_equal_of(left: Number(0), right: Name("j"))),
+              ("again", last_fit_every_round(at: Name("j"))),
+              (
+                "bound",
+                less_equal_of(left: Number(0), right: plus(left: Name("j"), right: Number(1))),
+              ),
+            ],
+            body:    call(
+              function:  "Integer.counted_quotient_round_last_fit",
+              arguments: [
+                m,
+                n,
+                Name("held"),
+                Name("j"),
+                Name("j.bound"),
+                Name("again"),
+                Name("bound"),
+              ],
+            ),
+          ),
+          k,
+          Name("start"),
+          Name("start"),
+        ],
+      ),
+    ),
+  )!
+  a := Name("a")
+  b := Name("b")
+  d := Name("d")
+  r := Name("r")
+  library = added(
+    library,
+    name:      "Integer.difference_below",
+    statement: for_all(
+      binders: [
+        ("a", integer()),
+        ("b", integer()),
+        ("d", integer()),
+        ("p", integer()),
+        ("q", integer()),
+        ("r", integer()),
+        ("same", equals(carrier: integer(), left: Name("p"), right: q)),
+        ("last", less_equal_of(left: plus(left: d, right: Number(1)), right: r)),
+        ("split", equals(carrier: integer(), left: r, right: plus(left: q, right: b))),
+        ("near", equals(carrier: integer(), left: d, right: a)),
+      ],
+      body:    less_equal_of(
+        left:  plus(left: plus(left: a, right: negated(Name("p"))), right: Number(1)),
+        right: b,
+      ),
+    ),
+    steps:     [Decide(Arithmetic)],
+  )!
+  library = added(
+    library,
+    name:      "Integer.next_not_negative",
+    statement: for_all(
+      binders: [("d", integer()), ("d.bound", less_equal_of(left: Number(0), right: d))],
+      body:    less_equal_of(left: Number(0), right: plus(left: d, right: Number(1))),
+    ),
+    steps:     [Decide(Arithmetic)],
+  )!
+  quotient := quotient_of_count(a, b)
+  divided := call(function: "Integer.divide", arguments: [a, b])
+  distant := distance(a)
+  next := plus(left: distant, right: Number(1))
+  other_quotient := plus(
+    left:  Number(-1),
+    right: negated(
+      call(
+        function:  "Integer.counted_quotient",
+        arguments: [
+          b,
+          distance(plus(left: a, right: Number(1))),
+          distance_bound(plus(left: a, right: Number(1))),
+        ],
+      ),
+    ),
+  )
+  remainder_binders := [
+    ("a", integer()),
+    ("b", integer()),
+    ("a.bound", less_equal_of(left: Number(0), right: a)),
+    ("b.bound", less_equal_of(left: Number(1), right: b)),
+  ]
+  same_quotient := call(
+    function:  "equal_congruent",
+    arguments: [
+      integer(),
+      integer(),
+      function_of(binders: [("x", integer())], body: times(left: b, right: Name("x"))),
+      divided,
+      quotient,
+      call(
+        function:  "equal_transitive",
+        arguments: [
+          integer(),
+          divided,
+          floor_of(a, m: b),
+          quotient,
+          call(
+            function:  "Integer.choose_at_most",
+            arguments: [
+              integer(),
+              Number(0),
+              b,
+              floor_of(a, m: b),
+              negated(floor_of(a, m: negated(b))),
+              call(function: "Integer.at_least_one_not_negative", arguments: [b, Name("b.bound")]),
+            ],
+          ),
+          call(
+            function:  "Integer.choose_at_most",
+            arguments: [integer(), Number(0), a, quotient, other_quotient, Name("a.bound")],
+          ),
+        ],
+      ),
+    ],
+  )
+  premise := at_most_through(
+    left:   next,
+    middle: times(left: next, right: Number(1)),
+    right:  times(left: next, right: b),
+    same:   call(
+      function:  "equal_symmetric",
+      arguments: [
+        integer(),
+        times(left: next, right: Number(1)),
+        next,
+        call(function: "Integer.multiply_one", arguments: [next]),
+      ],
+    ),
+    below:  call(
+      function:  "Integer.less_equal_multiply",
+      arguments: [
+        Number(1),
+        b,
+        next,
+        call(function: "Integer.next_not_negative", arguments: [distant, distance_bound(a)]),
+        Name("b.bound"),
+      ],
+    ),
+  )
+  scaled_next := times(left: b, right: plus(left: quotient, right: Number(1)))
+  split := call(
+    function:  "equal_transitive",
+    arguments: [
+      integer(),
+      scaled_next,
+      plus(left: times(left: b, right: quotient), right: times(left: b, right: Number(1))),
+      plus(left: times(left: b, right: quotient), right: b),
+      call(function: "Integer.distributive", arguments: [b, quotient, Number(1)]),
+      call(
+        function:  "equal_congruent",
+        arguments: [
+          integer(),
+          integer(),
+          function_of(
+            binders: [("x", integer())],
+            body:    plus(left: times(left: b, right: quotient), right: Name("x")),
+          ),
+          times(left: b, right: Number(1)),
+          b,
+          call(function: "Integer.multiply_one", arguments: [b]),
+        ],
+      ),
+    ],
+  )
+  with_definition(
+    library,
+    name:      "Integer.remainder_below",
+    statement: for_all(
+      binders: remainder_binders,
+      body:    less_equal_of(
+        left:  plus(left: call(function: "Integer.remainder", arguments: [a, b]), right: Number(1)),
+        right: b,
+      ),
+    ),
+    value:     function_of(
+      binders: remainder_binders,
+      body:    call(
+        function:  "Integer.difference_below",
+        arguments: [
+          a,
+          b,
+          distant,
+          times(left: b, right: divided),
+          times(left: b, right: quotient),
+          scaled_next,
+          same_quotient,
+          call(
+            function:  "Integer.counted_quotient_last_fit",
+            arguments: [b, distant, distance_bound(a), distant, distance_bound(a), premise],
+          ),
+          split,
+          call(
+            function:  "Integer.choose_at_most",
+            arguments: [integer(), Number(0), a, a, negated(a), Name("a.bound")],
+          ),
+        ],
+      ),
+    ),
+  )
+}
+
+/// `left <= right` as a proposition.
+fn less_equal_of(left, right: NamedTerm) -> NamedTerm {
+  call(function: "Integer.less_equal", arguments: [left, right])
+}
+
+/// The proof of `left <= right` from `same: left == middle` and `below: middle <= right`.
+fn at_most_through(left, middle, right, same, below: NamedTerm) -> NamedTerm {
+  call(
+    function:  "Integer.less_equal_transitive",
+    arguments: [
+      left,
+      middle,
+      right,
+      call(
+        function:  "Equal.recursor",
+        arguments: [
+          integer(),
+          left,
+          function_of(
+            binders: [("c", integer()), ("_", equals(carrier: integer(), left, right: Name("c")))],
+            body:    less_equal_of(left, right: Name("c")),
+          ),
+          call(function: "Integer.less_equal_reflexive", arguments: [left]),
+          middle,
+          same,
+        ],
+      ),
+      below,
+    ],
+  )
+}
+
+/// The proof of `left == right` from `first: left == middle` and `second: middle == right`.
+fn equal_chain(left, middle, right, first, second: NamedTerm) -> NamedTerm {
+  call(function: "equal_transitive", arguments: [integer(), left, middle, right, first, second])
+}
+
+/// The proof of `m * from == m * to` from `proof: from == to`.
+fn scaled_by_m(from, to, proof: NamedTerm) -> NamedTerm {
+  call(
+    function:  "equal_congruent",
+    arguments: [
+      integer(),
+      integer(),
+      function_of(binders: [("x", integer())], body: times(left: Name("m"), right: Name("x"))),
+      from,
+      to,
+      proof,
+    ],
+  )
+}
+
+/// `Integer.counted_quotient(b, |a|)`, the quotient of `a >= 0` by `b`.
+fn quotient_of_count(a, b: NamedTerm) -> NamedTerm {
+  call(function: "Integer.counted_quotient", arguments: [b, distance(a), distance_bound(a)])
 }
 
 /// `List.count_append`: the count of two lists appended is the sum of their counts.

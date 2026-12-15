@@ -1033,7 +1033,9 @@ fn body(
     Some(first) => jump(builder, target: first),
     None => unreachable(builder),
   }
-  mut values: []LlvmValue = [LlvmValue { pointer: null_pointer() } for _ in 0..function.values]
+  mut values: []LlvmValue = [LlvmValue {
+    pointer: null_pointer(),
+  } for _ in 0..function.value_kinds.len()]
   for at in 0..function.parameters.len() {
     if at < values.len() {
       values[at] = parameter(function: made, index: Int(at))

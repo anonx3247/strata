@@ -99,5 +99,3 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: core/pages.strata `allocate_in`. Source: pages-refuted PR. Confidence: sure.
 - [ ] **`Ref.snapshot` and `Ref.mutate` can panic during the `Ref`'s own `mutate`.** verify refutes "panic unreachable" (memory.impl#72.snapshot node 33, mutate node 50) with a `Ref` whose state word is BUSY. This is the documented reentrancy panic: no contract can rule it out, so it stays a run-time panic until it becomes a Result or a static rule.
   Where: core/memory.strata `Ref`. Source: pages-refuted PR. Confidence: sure.
-
-- **The prover's sample test fails one check** (`verification.samples.the_provers_parts_pass_on_sample_terms`, `strata test compiler --integration`): "an `ensures` is proven outright only where termination is" fails, on main before #1447 too (it was `verify --samples`, which nothing ran).

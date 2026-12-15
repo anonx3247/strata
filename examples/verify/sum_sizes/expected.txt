@@ -1,5 +1,13 @@
 main.words node 14, termination: proven [static] (static pass)
 main.words node 26, termination: proven [static] (static pass)
-main.grows node 11, termination: refuted [static] when main.grows#1.parameter = 6 (static pass)
-2 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+main.grows node 11, termination: refuted [static] when main.grows#1.parameter = 8 (static pass)
+main.indexed_words node 17, integer in range: proven [static] (static pass)
+main.indexed_words node 17, integer in range: proven [static] (static pass)
+main.indexed_words node 22, refinement written in place: proven [static] (static pass)
+main.indexed_words node 22, index in range: proven [z3] by 3 facts (full query)
+main.indexed_words node 23, termination: proven [static] (static pass)
+main.indexes_grown node 17, refinement written in place: proven [static] (static pass)
+main.indexes_grown node 17, index in range: proven [z3] by 2 facts (full query)
+main.indexes_grown node 18, termination: refuted [static] when main.indexes_grown#1.parameter = 9 (static pass)
+9 proven, 0 proven if they end, 2 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
 exit 1

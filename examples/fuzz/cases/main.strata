@@ -1,5 +1,4 @@
-//// What `strata verify` runs on generated values: the checks no rung decides.
-
+// // What `strata verify` runs on generated values: the checks no rung decides.
 type Point = { x: Int, y: Int where it >= 0 }
 
 type Colour =
@@ -8,17 +7,16 @@ type Colour =
   | Mixed(Int, Bool)
 
 /// C's absolute value of a long.
-extern c pure fn labs(_number: s64) -> s64
-  requires _number > -1000000
-  ensures it >= 0
+extern c pure fn labs(_number: s64 where it > -1000000) -> s64 where it >= 0
 
 /// C's absolute value again, with a promise it does not keep.
-extern c pure fn llabs(_number: s64) -> s64
-  ensures it > 0
+extern c pure fn llabs(_number: s64) -> s64 where it > 0
+
+/// C's absolute value of a widest integer, with no contract: no rung knows its result.
+extern c pure fn imaxabs(_number: s64) -> s64
 
 /// Its `ensures` holds, and no rung reads the `match`.
-fn shade(_colour: Colour, names: List[String], extra: Option[Natural]) -> Int
-  ensures it >= 0 {
+fn shade(_colour: Colour, names: []String, extra: Natural?) -> Int where it >= 0 {
   match _colour {
     Red => names.len().to_int(),
     Green => extra or 0,
@@ -27,21 +25,15 @@ fn shade(_colour: Colour, names: List[String], extra: Option[Natural]) -> Int
 }
 
 /// Reads past the end of most lists.
-fn over(xs: List[Int], p: Point) -> Int {
+fn over(xs: []Int, p: Point) -> Int {
   xs[p.y]
 }
 
 /// No generated number meets its `requires`.
-fn rare(
-  _colour: Colour,
-  names: List[String],
-  extra: Option[Natural],
-  n: Int,
-) -> Int
-  requires n == names.len().to_int() + 123456789
-  ensures it >= 0 {
+fn rare(_colour: Colour, names: []String, extra: Natural?, n: Int, m: s64) -> Int where it >= 0
+  requires n == names.len().to_int() + 123456789 {
   match _colour {
-    Red => names.len().to_int(),
+    Red => imaxabs(m).to_int(),
     Green => extra or 0,
     Mixed(amount, _) => amount * amount + n,
   }
@@ -56,9 +48,13 @@ fn amount_of(_colour: Colour) -> Int {
   }
 }
 
-/// Its one `ensures` fails on a mix of a negative amount: the run refutes it.
-fn tint(_colour: Colour) -> Int
-  ensures it >= 0 {
+/// Its `ensures` fails on 0, which no rung sees through `imaxabs`: the run refutes it.
+fn shifted(n: s64) -> s64 where it >= 0 {
+  imaxabs(n) - 1
+}
+
+/// Its one `ensures` fails on a mix of a negative amount.
+fn tint(_colour: Colour) -> Int where it >= 0 {
   match _colour {
     Red => 1,
     Green => 2,
@@ -74,8 +70,7 @@ fn sure(_colour: Colour) -> Int {
 }
 
 /// Half of a number that is not negative.
-fn half(n: Int) -> Int
-  requires n >= 0 {
+fn half(n: Int where it >= 0) -> Int {
   n / 2
 }
 
@@ -85,12 +80,12 @@ fn halved(_colour: Colour) -> Int {
 }
 
 /// Counts up to a number too large to reach in a second.
-fn slow(_colour: Colour, n: Natural) -> Int {
+fn slow(_colour: Colour, n: Natural, k: s64) -> Int {
   mut passes := 0
   while passes < n * 1000000000 {
     passes += 1
   }
-  half(n: amount_of(_colour) * amount_of(_colour) + passes)
+  half(n: imaxabs(k).to_int() + amount_of(_colour) * amount_of(_colour) + passes)
 }
 
 extern c fn getpid() -> s32
@@ -107,9 +102,8 @@ fn outside(n: Int) -> Int
 
 /// Reaches `outside` through a local that holds it: never run either.
 fn through_a_local(xs: []Int, i: Int) -> Int {
-  held := outside
+  held: (n: Int) -> Int = outside
   held(n: i) + xs[i]
 }
 
-fn main() {
-}
+fn main() {}

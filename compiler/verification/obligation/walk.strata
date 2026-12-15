@@ -81,6 +81,7 @@ use syntax.walk.{
   ParameterNode,
   TypeParameterNode,
   ClauseNode,
+  DefinitionNode,
   ArmNode,
 }
 use stored.index.{
@@ -130,6 +131,7 @@ use verification.smt.facts.{
   PathNode,
   OwnCode,
   EncodingAxiom,
+  LemmaStated,
   node_text,
 }
 use verification.obligation.{
@@ -202,8 +204,14 @@ pub type Walk = {
   /// The rank of each function in its group's order, by key text: how many functions it reaches by calls that pass its measured parameters unchanged.
   pub group_ranks: Dict[String, Int],
   /// The self-calls of the definition being walked, settled once its body is walked.
-  pub self_calls:          []SelfCall,
-  pub relied_on:           []String,
+  pub self_calls: []SelfCall,
+  pub relied_on:  []String,
+  /// The key of the definition being walked.
+  pub walking: String,
+  /// What each law used as a fact rests on, by key text: every definition a call in it (in its `requires`, statement or proof) leads to.
+  pub law_reach: Dict[String, Set[String]],
+  /// The loops around the node being walked, innermost last: what ends a pass of each, for a `continue`.
+  pub passes:              []PassEnd,
   pub first_of_definition: Int,
   pub made_unknowns:       Int,
   /// What a read of an unknown gave, by the unknown's term and what was read of it (a field, its word): an unknown stands for one value, so a second read is the first.
@@ -362,6 +370,9 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     group_ranks: Dict {},
     self_calls: [],
     relied_on: [],
+    walking: "",
+    law_reach: Dict {},
+    passes: [],
     first_of_definition: 0,
     made_unknowns: 0,
     read_once: Dict {},
@@ -1304,6 +1315,11 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
         interface: hashes_of(mut walk, module: placed.module, top: placed.top).0,
       ),
       None => purity_stamped(walk, key, interface: no_hash()),
+    }
+  } else if origin.starts_with("law:") {
+    match walk.places.get(origin.slice(from: 4, to: origin.byte_len())) {
+      Some(placed) => hashes_of(mut walk, module: placed.module, top: placed.top).1,
+      None => gone_hash(),
     }
   } else if origin.starts_with("body:") {
     match walk.places.get(origin.slice(from: 5, to: origin.byte_len())) {
@@ -2609,6 +2625,73 @@ fn leads_to(mut walk: Walk, from, to: String) -> Bool {
   false
 }
 
+/// Whether a call of law `law` may give its statement as a fact to the definition being walked: the law does not rest on that definition (`law_reach`), so no proof uses itself. `verify` keeps the fact only where the law is proven.
+fn law_usable(mut walk: Walk, stated_law: String) -> Bool {
+  if stated_law == walk.walking {
+    return false
+  }
+  reach := match walk.law_reach.get(stated_law) {
+    Some(known) => known,
+    None => {
+      found := reached_from(mut walk, from: stated_law)
+      mut walk.law_reach.insert(key: stated_law, value: found)
+      found
+    },
+  }
+  !reach.contains(walk.walking)
+}
+
+/// The definitions a call anywhere in `from` (its contracts, statement, body or proof) leads to, through each definition reached.
+fn reached_from(mut walk: Walk, from: String) -> Set[String] {
+  mut reached: Set[String] = Set {}
+  mut waiting := [from]
+  while waiting.len() > 0 {
+    key := mut waiting.pop() or break
+    match walk.places.get(key) {
+      Some(placed) => {
+        mut callees: []String = []
+        called(
+          node:  DefinitionNode(placed.function),
+          found: mut callees,
+          table: walk.logic.index.table,
+        )
+        for callee in callees {
+          if !reached.contains(callee) {
+            mut reached.insert(callee)
+            mut waiting.push(callee)
+          }
+        }
+      },
+      None => (),
+    }
+  }
+  reached
+}
+
+/// The code hash of a law whose statement is a fact, recorded as `law:` and its key among what the definition being walked depends on.
+fn law_hash(mut walk: Walk, stated_law: String) -> String {
+  code := match walk.places.get(stated_law) {
+    Some(placed) => if walk.hashing {
+      hashes_of(mut walk, module: placed.module, top: placed.top).1
+    } else {
+      no_hash()
+    },
+    None => no_hash(),
+  }
+  mut walk.depends.insert(key: "law:" + stated_law, value: code)
+  code
+}
+
+/// The laws a definition calls by name, anywhere in it, each once.
+pub fn lemmas_called(walk: Walk, placed: Placed) -> []String {
+  mut callees: []String = []
+  called(node: DefinitionNode(placed.function), found: mut callees, table: walk.logic.index.table)
+  callees.filter(callee -> match walk.places.get(callee) {
+    Some(found) => found.function.form is Law { .. },
+    None => false,
+  })
+}
+
 /// Whether a proof may read a function's body: it is non-recursive (SPEC.md 8.3), so its body has no `while` loop and no call leads back to it. A call in the body is known by its callee's contract, or by its callee's body under this same rule, so the function ends wherever its callees do.
 /// Whether the function `key` calls itself, directly or through others.
 pub fn calls_itself(mut walk: Walk, key: String) -> Bool {
@@ -3304,6 +3387,29 @@ fn eval_call(
     }
     return item
   }
+  if placed.function.form is (Law { .. }) {
+    if law_usable(mut walk, stated_law: name) {
+      match (signature.body, layout.body) {
+        (Some(held), Some(held_start)) => {
+          callee.emit = false
+          statement := eval(mut walk, frame: mut callee, expression: held, start: held_start)
+          for fact in callee.facts {
+            mut frame.facts.push(fact)
+          }
+          code := law_hash(mut walk, stated_law: name)
+          take_fact(
+            mut walk,
+            mut frame,
+            origin: LemmaStated { lemma_key: name },
+            stamp:  code,
+            term:   statement,
+          )
+        },
+        _ => (),
+      }
+    }
+    return result_unknown(mut walk, frame, expression, node, role: call_role)
+  }
   if frame.emit {
     own_table := walk.logic.index.table
     match frame.own {
@@ -3966,7 +4072,7 @@ fn settle_as_proven(mut walk: Walk, at: Int) {
   }
 }
 
-/// Whether a term is a field, at any depth, of another: structural recursion on a sum.
+/// Whether a term is a part, at any depth, of another: a field, an item a loop goes through, or an item read at an index (its range is its own obligation).
 fn is_part_of(walk: Walk, part, whole: Int) -> Bool
   decreases part {
   if !smt_terms.has_term(terms: walk.logic.terms, id: part) {
@@ -3980,6 +4086,10 @@ fn is_part_of(walk: Walk, part, whole: Int) -> Bool
     Apply { operator, arguments } => match operator {
       smt_terms.FieldOf { .. } => match arguments.first() {
         Some(inner) => inner == whole || inner < part && is_part_of(walk, part: inner, whole),
+        None => false,
+      },
+      smt_terms.SequenceAt => match arguments.first() {
+        Some(list) => list == whole || 0 <= list < part && is_part_of(walk, part: list, whole),
         None => false,
       },
       _ => false,
@@ -4672,14 +4782,20 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       walk.yes
     },
     tree.Continue => {
-      oblige_constant(
-        mut walk,
-        frame,
-        kind: InvariantAfterPass,
-        node,
-        holds_:  false,
-        blocked: "a pass that ends by `continue`",
-      )
+      match walk.passes.last() {
+        Some(pass) => {
+          mut ending := frame
+          end_pass(mut walk, frame: mut ending, pass)
+        },
+        None => oblige_constant(
+          mut walk,
+          frame,
+          kind: InvariantAfterPass,
+          node,
+          holds_:  false,
+          blocked: "a `continue` outside the loops walked",
+        ),
+      }
       frame.guard = walk.no
       walk.yes
     },
@@ -5859,69 +5975,30 @@ fn run_loop(
     Some(measure) => Some(eval(mut walk, mut frame, expression: measure, start: measure_start)),
     None => None,
   }
-  _ := eval(mut walk, mut frame, expression: body, start: body_start)
-  match ranged {
-    Some((binder, _, _)) => match loop_env.get(binder) {
-      Some(this_pass) => {
-        one := integer(terms: mut walk.logic.terms, value: 1)
-        next := apply(
-          terms:     mut walk.logic.terms,
-          operator:  smt_terms.Add,
-          arguments: [this_pass, one],
-        ) except this_pass
-        mut frame.env.insert(key: binder, value: next)
+  pass := PassEnd {
+    invariants,
+    first_invariant,
+    ranged: match ranged {
+      Some((binder, _, _)) => match loop_env.get(binder) {
+        Some(this_pass) => (binder, this_pass),
+        None => None,
       },
-      None => (),
+      None => None,
     },
-    None => (),
+    measured: match (condition, before, measures.first()) {
+      (Some(_), Some(start_value), Some(measure)) => (measure, measure_start, start_value),
+      _ => None,
+    },
+    measures: measures.len(),
+    node,
   }
-  at = first_invariant
-  for stated_invariant in invariants {
-    if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
-      goal := eval(mut walk, mut frame, expression: stated_invariant, start: at)
-      oblige(
-        mut walk,
-        frame,
-        kind: InvariantAfterPass,
-        node: node_at(expression: stated_invariant, start: at),
-        goal,
-        blocked: None,
-      )
-    }
-    at = past(at, count: size(ExpressionNode(stated_invariant)))
-  }
+  mut walk.passes.push(pass)
+  _ := eval(mut walk, mut frame, expression: body, start: body_start)
+  _ := mut walk.passes.pop()
+  end_pass(mut walk, mut frame, pass)
   match condition {
     Some(looped) => match before {
-      Some(start_value) => match measures.first() {
-        Some(measure) => {
-          after := eval(mut walk, mut frame, expression: measure, start: measure_start)
-          zero := integer(terms: mut walk.logic.terms, value: 0)
-          down := apply(
-            terms:     mut walk.logic.terms,
-            operator:  smt_terms.Less,
-            arguments: [after, start_value],
-          ) except walk.no
-          bounded := apply(
-            terms:     mut walk.logic.terms,
-            operator:  smt_terms.LessEqual,
-            arguments: [zero, start_value],
-          ) except walk.no
-          measured := both(mut walk, left: down, right: bounded)
-          oblige(
-            mut walk,
-            frame,
-            kind: Terminates,
-            node,
-            goal:    measured,
-            blocked: if measures.len() == 1 {
-              None
-            } else {
-              "a `decreases` of several measures"
-            },
-          )
-        },
-        None => (),
-      },
+      Some(_) => (),
       None => {
         mut reader := Frame { ...frame, emit: false }
         again := eval(mut walk, frame: mut reader, expression: looped, start: head)
@@ -6010,6 +6087,77 @@ fn run_loop(
       origin := origin_at(frame, node)
       code := frame.code
       take_fact(mut walk, mut frame, origin, stamp: code, term: denied)
+    },
+    None => (),
+  }
+}
+
+/// What ends a pass of a loop: its invariants, from the node of the first; its range's binder with its value in this pass; its written measure, with where it starts and its value when the pass began; how many measures it has; the loop's node.
+pub type PassEnd = {
+  invariants:      []Expression,
+  first_invariant: usize?,
+  ranged:          (Int, Int)?,
+  measured:        (Expression, usize?, Int)?,
+  measures:        usize,
+  node:            usize?,
+}
+
+/// The end of a pass, by its last statement or by a `continue`: the range's binder steps to the next value, each invariant is an obligation, and the written measure has gone down and was not negative.
+fn end_pass(mut walk: Walk, mut frame: Frame, pass: PassEnd) {
+  match pass.ranged {
+    Some((binder, this_pass)) => {
+      one := integer(terms: mut walk.logic.terms, value: 1)
+      next := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Add,
+        arguments: [this_pass, one],
+      ) except this_pass
+      mut frame.env.insert(key: binder, value: next)
+    },
+    None => (),
+  }
+  mut at := pass.first_invariant
+  for stated_invariant in pass.invariants {
+    if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
+      goal := eval(mut walk, mut frame, expression: stated_invariant, start: at)
+      oblige(
+        mut walk,
+        frame,
+        kind: InvariantAfterPass,
+        node: node_at(expression: stated_invariant, start: at),
+        goal,
+        blocked: None,
+      )
+    }
+    at = past(at, count: size(ExpressionNode(stated_invariant)))
+  }
+  match pass.measured {
+    Some((measure, measure_start, start_value)) => {
+      after := eval(mut walk, mut frame, expression: measure, start: measure_start)
+      zero := integer(terms: mut walk.logic.terms, value: 0)
+      down := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Less,
+        arguments: [after, start_value],
+      ) except walk.no
+      bounded := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
+        arguments: [zero, start_value],
+      ) except walk.no
+      measured := both(mut walk, left: down, right: bounded)
+      oblige(
+        mut walk,
+        frame,
+        kind:    Terminates,
+        node:    pass.node,
+        goal:    measured,
+        blocked: if pass.measures == 1 {
+          None
+        } else {
+          "a `decreases` of several measures"
+        },
+      )
     },
     None => (),
   }
@@ -6882,6 +7030,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   }
   layout := layout_of(placed)
   name := key_text(placed.function.id, table: walk.logic.index.table)
+  walk.walking = name
   mut fresh_terms := empty_terms()
   walk.yes = boolean(terms: mut fresh_terms, value: true)
   walk.no = boolean(terms: mut fresh_terms, value: false)
@@ -6895,6 +7044,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.stated = []
   walk.gaps = Dict {}
   walk.being_made = Set {}
+  walk.passes = []
   first := 0
   walk.first_of_definition = first
   walk.made_unknowns = 0

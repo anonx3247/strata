@@ -27,6 +27,7 @@ use runtime.{
 use pages.{
   end_record_made,
   task_heap,
+  HEAP_ARENA,
   HEAP_TASK,
   END_WORDS,
   cell_allocate,
@@ -451,6 +452,9 @@ let MUTEX_SITE_HEAPS: s64 = 12
 /// The word of a `Mutex`'s cell where its heap's three words start.
 let MUTEX_HEAP: s64 = 3
 
+/// The word of a `Mutex`'s cell holding the body a `lock` runs while it runs (the unused second of its heap's three words): what the C runtime lets go of when the task ends there, poisoning the `Mutex` (the C runtime's `MUTEX_BODY`).
+let MUTEX_BODY: s64 = 4
+
 /// The word of a `Mutex`'s cell holding its value's buffer.
 let MUTEX_VALUE: s64 = 6
 
@@ -599,16 +603,25 @@ fn copied_into[V](value: V, place: s64 where it != 0) -> V {
   owned_of(runtime_heap_copy(place, value: word_of(value), copy))
 }
 
-/// `x.copy()` of a type with no `copy` of its own (SPEC.md 9.6): a deep copy in the running heap, held once, each block it reaches copied once however often it is reached. `strata run --copies` reports it.
+/// `x.copy()` of a type with no `copy` of its own (SPEC.md 9.6): a deep copy by the running allocator, held once, each block it reaches copied once however often it is reached: in the running arena's heap inside an arena's block, whose memory it goes with, else in the running heap; a frozen block is copied too, so the copy outlives its region (SPEC.md 10.4). `strata run --copies` reports it.
 pub fn copied[T](_value: T) -> T {
+  arena_heap := runtime_load(address: task_heap(), offset: HEAP_ARENA)
   place := runtime_allocate(3)
-  _ := runtime_store(address: place, offset: 0, value: running_heap())
+  if arena_heap != 0 {
+    _ := runtime_store(address: place, offset: 0, value: arena_heap)
+    _ := runtime_store(address: place, offset: 2, value: MUTEX_COPY)
+  } else {
+    _ := runtime_store(address: place, offset: 0, value: running_heap())
+    _ := runtime_store(address: place, offset: 2, value: THAWING_COPY)
+  }
   _ := runtime_store(address: place, offset: 1, value: 0)
-  _ := runtime_store(address: place, offset: 2, value: 0)
   made := copied_into(value: _value, place)
   _ := runtime_free(place)
   made
 }
+
+/// The third word of a heap's three that `strata_heap_copy` reads as a copy of frozen blocks too, `x.copy()`'s (the C runtime's `THAWING_COPY`).
+let THAWING_COPY: s64 = -4
 
 /// The third word of a heap's three that `strata_heap_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
 let ARC_SEAL: s64 = -2
@@ -744,10 +757,12 @@ fn mutex_unlocked(block: s64 where it != 0) {
 /// Runs a body on a locked `Mutex`'s value, in the `Mutex`'s heap: the body copied in (what it captures), its value copied out into the locking task's heap. Each value it makes in between is let go of before it returns, in that heap.
 fn locked_run[T, R](block: s64 where it != 0, body: (mut T) -> R) -> R {
   copied_body := copied_into(value: body, place: block.wrapping_add(MUTEX_HEAP * 8))
+  _ := runtime_store(address: block, offset: MUTEX_BODY, value: word_of(copied_body))
   buffer: Buffer[T] = value_of(runtime_load(address: block, offset: MUTEX_VALUE))
   taken: T = packed_load(buffer, index: 0)
   mut current: T = owned_of(word_of(taken))
   result: R = copied_body(mut current)
+  _ := runtime_store(address: block, offset: MUTEX_BODY, value: 0)
   packed_store(buffer, index: 0, value: current)
   copied_into(value: result, place: block.wrapping_add(MUTEX_LOCKER * 8))
 }
@@ -953,6 +968,12 @@ law frozen_closed(run: Run, shared, target: Block, at: Time)
 law region_values_dropped_before_close(run: Run, value: Block, at: Time)
   requires is_frozen(run, block: value) && freed(run, block: value, at)
   holds !reachable(run, block: value, at)
+
+/// SPEC.md 10.4 `frozen_parts_borrowed`: a part read through a frozen value is the region's, as the value is: when the region's close frees the block a part is in, nothing holds that block.
+law frozen_parts_borrowed(run: Run, original, part: Block, began: Time)
+  requires reaches(run, from: frozen_copy(run, original, at: began), to: part, at: began)
+    && freed(run, block: part, at: frozen_end(run, began))
+  holds !reachable(run, block: part, at: frozen_end(run, began))
 
 /// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Ref`'s block is freed.
 law weak_never_keeps(run: Run, link: WeakLink, at: Time)
