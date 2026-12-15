@@ -2,5 +2,5 @@
 
 /// The hash of the code hashes of the definitions of the other modules of `compiler/verification`, as `tools/prover-hash.sh` computes it.
 pub fn prover_hash() -> String {
-  "69921f8e447dd797"
+  "ba6d85152fb42fc8"
 }

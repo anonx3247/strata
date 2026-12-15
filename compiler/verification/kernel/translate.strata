@@ -3631,6 +3631,27 @@ fn after_name(name: String) -> String {
   name + ".after"
 }
 
+/// Whether `operation` reads an operator on these arguments itself: integer arithmetic and order, `<`, `>` and `==` on any type, `+` on strings and lists. Any other operator is a call of its impl.
+fn is_built_in_operation(
+  mut t: Translator,
+  frame: Frame,
+  operator: String,
+  arguments: []Argument,
+) -> Bool {
+  first := if arguments.len() > 0 {
+    arguments[0].value.type_
+  } else {
+    None
+  }
+  is_integer(mut t, frame, type_: first)
+    || operator == "lt"
+    || operator == "gt"
+    || operator == "eq"
+    || operator == "add"
+      && (is_named(t, type_: first, name: "core:text.String") || is_list(t, type_: first))
+}
+
+/// An operator's value: integer arithmetic and order as the kernel's, `<`, `>` and `==` by the type's order and equality, `+` on strings and lists as appending.
 fn operation(
   mut t: Translator,
   mut f: Frame,
@@ -3953,7 +3974,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           Some(written) => operator_of(t, key: written),
           None => "",
         }
-        if operator != "" {
+        if operator != "" && is_built_in_operation(mut t, frame: f, operator, arguments) {
           return operation(mut t, mut f, operator, arguments, type_: e.type_)
         }
         if qualified(t, key: definition) == "core:collections.len"
@@ -5297,6 +5318,9 @@ fn effect_inside(
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
+        if is_law(t, key: definition) {
+          return Ok([])
+        }
         if dict_method(mut t, f, key: definition, arguments) == "insert" {
           domain := Applied {
             function: Name("core:collections.Dict"),
@@ -6482,6 +6506,7 @@ fn entries_of(
           more := repeat_of(mut t, mut f, condition, invariants, measures, body, start)!
           entries += more
         },
+        Assert { .. } | Fact { .. } | Lemma { .. } | Simplify { .. } | Unfold { .. } | Calc { .. } | Decide { .. } => (),
         _ => {
           return unsupported(
             "a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,",
