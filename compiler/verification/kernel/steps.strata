@@ -8,6 +8,7 @@ use verification.kernel.core.{
   Apply,
   Constant,
   Inductive,
+  Constructor,
   Recursor,
   Sort,
   Reflexive,
@@ -627,6 +628,13 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         match bool_split(library, goal, statement, step: steps[0]) {
           Some(proof) => {
             return proof
+          },
+          None => {},
+        }
+        match value_split(library, goal: Goal { ...goal, statement }, step: steps[0]) {
+          Some(proof) => {
+            symmetric := library_term(library, name: "equal_symmetric", goal)!
+            return rewritten(rewrites, proof, symmetric)
           },
           None => {},
         }
@@ -2157,6 +2165,235 @@ fn bool_split(library: Library, goal: Goal, statement: Term, step: Step) -> Term
   match split(library, goal, subject, arms: [arm, arm]) {
     Ok(proof) => proof,
     Err(_) => None,
+  }
+}
+
+/// The most `Bool` values one goal is split on by `value_split`, one inside the other.
+fn most_value_splits() -> usize {
+  4
+}
+
+/// The proof of `goal` by cases on a `Bool` value its statement or its hypotheses decide on (`deciding_values`), first one two hypotheses do, then one the statement and a hypothesis do, then one the statement does: `step` proves the goal once with the value `true` and once `false`, in its statement and in the hypotheses that mention it in normal form, with the hypothesis `decided.N` that the value is the one taken.
+fn value_split(library: Library, goal: Goal, step: Step) -> Term? {
+  if computed(library, goal, step: "simplify") is Ok {
+    return None
+  }
+  bool_id := match library.table.get("Bool") {
+    Some(Inductive(id)) => id,
+    _ => {
+      return None
+    },
+  }
+  mut splits: usize = 0
+  for name in goal.names {
+    if name.starts_with("decided.") {
+      splits += 1
+    }
+  }
+  if splits >= most_value_splits() {
+    return None
+  }
+  mut operations: []Term = []
+  for operation in ["Bool.and", "Bool.or", "Bool.not"] {
+    match library.table.get(operation) {
+      Some(found) => {
+        mut operations.push(found)
+      },
+      None => {},
+    }
+  }
+  size := goal.context.len()
+  mut normal_context: []Term = []
+  mut in_hypotheses: []Term = []
+  mut in_two_hypotheses: []Term = []
+  mut decided_values: []Term = []
+  for position in 0..size {
+    statement := lift(term: goal.context[position], amount: size - position, cutoff: 0)
+    normal := normalize(
+      environment: library.environment,
+      term:        statement,
+      fuel:        1000,
+    ) except error { statement }
+    mut normal_context.push(normal)
+    known: Term? = match equality_sides(normal) {
+      Some((_, left, right)) => match (spine(left).0, spine(right).0) {
+        (_, Constructor { inductive, .. }) => if inductive == bool_id {
+          left
+        } else {
+          None
+        },
+        (Constructor { inductive, .. }, _) => if inductive == bool_id {
+          right
+        } else {
+          None
+        },
+        _ => None,
+      },
+      None => None,
+    }
+    match known {
+      Some(decided) => if goal.names[position].starts_with("decided.") {
+        mut decided_values.push(decided)
+      },
+      None => {},
+    }
+    if equality_sides(normal) is Some(_) && !goal.names[position].starts_with("decided.") {
+      mut in_this: []Term = []
+      deciding_values(term: normal, bool_id, operations, found: mut in_this)
+      for found in in_this {
+        if in_hypotheses.contains(found) {
+          if !in_two_hypotheses.contains(found) {
+            mut in_two_hypotheses.push(found)
+          }
+        } else {
+          mut in_hypotheses.push(found)
+        }
+      }
+    }
+  }
+  normal_goal := normalize(
+    environment: library.environment,
+    term:        goal.statement,
+    fuel:        1000,
+  ) except error { goal.statement }
+  mut in_goal: []Term = []
+  deciding_values(term: normal_goal, bool_id, operations, found: mut in_goal)
+  in_goal = undecided(values: in_goal, decided: decided_values)
+  in_hypotheses = undecided(values: in_hypotheses, decided: decided_values)
+  in_two_hypotheses = undecided(values: in_two_hypotheses, decided: decided_values)
+  mut chosen: Term? = None
+  if in_two_hypotheses.len() > 0 {
+    chosen = Some(in_two_hypotheses[0])
+  }
+  for candidate in in_goal {
+    if chosen is None && in_hypotheses.contains(candidate) {
+      chosen = Some(candidate)
+    }
+  }
+  if chosen is None && in_goal.len() > 0 {
+    chosen = Some(in_goal[0])
+  }
+  if chosen is None && in_hypotheses.len() > 0 {
+    chosen = Some(in_hypotheses[0])
+  }
+  value := chosen?
+  bool := Inductive(bool_id)
+  mut mentioning: [](Term, Term) = []
+  for position in 0..size {
+    statement := normal_context[position]
+    general := abstracted(term: statement, target: value, depth: 0)
+    if general != lift(term: statement, amount: 1, cutoff: 0) {
+      mut mentioning.push((general, Variable(size - 1 - position)))
+    }
+  }
+  count := mentioning.len()
+  general_goal := abstracted(term: normal_goal, target: value, depth: 0)
+  mut body := lift(term: general_goal, amount: count + 1, cutoff: 0)
+  for back in 0..count {
+    at := count - 1 - back
+    body = Pi { domain: lift(term: mentioning[at].0, amount: at + 1, cutoff: 0), body }
+  }
+  motive := Lambda {
+    domain: bool,
+    body: Pi {
+      domain: equal(
+        level:   0,
+        carrier: bool,
+        left:    lift(term: value, amount: 1, cutoff: 0),
+        right:   Variable(0),
+      ),
+      body,
+    },
+  }
+  name := f"decided.{splits}"
+  mut cases: []Term = []
+  for constructor_index in [0, 1] {
+    constructor := Constructor { inductive: bool_id, index: constructor_index }
+    taken := equal(level: 0, carrier: bool, left: value, right: constructor)
+    mut arm := extended(goal, name, statement: taken)
+    mut domains := [taken]
+    for at in 0..count {
+      hypothesis := lift(
+        term:   instantiate(body: mentioning[at].0, value: constructor, depth: 0),
+        amount: at + 1,
+        cutoff: 0,
+      )
+      mut domains.push(hypothesis)
+      arm = extended(goal: arm, name: f"decided_from.{splits}.{at}", statement: hypothesis)
+    }
+    arm = Goal {
+      ...arm,
+      statement: lift(
+        term:   instantiate(body: general_goal, value: constructor, depth: 0),
+        amount: count + 1,
+        cutoff: 0,
+      ),
+    }
+    mut proof := run(library, goal: arm, steps: [step]) except error { return None }
+    for back in 0..domains.len() {
+      proof = Lambda { domain: domains[domains.len() - 1 - back], body: proof }
+    }
+    mut cases.push(proof)
+  }
+  level := sort_of(
+    environment: library.environment,
+    context:     goal.context,
+    term:        goal.statement,
+    fuel:        DEFAULT_FUEL,
+  ) except error { return None }
+  arguments: []Term = [
+    motive,
+    cases[0],
+    cases[1],
+    value,
+    apply(function: Reflexive(0), arguments: [bool, value]),
+  ]
+    + [mentioned.1 for mentioned in mentioning]
+  apply(function: Recursor { inductive: bool_id, level }, arguments)
+}
+
+/// `values` without those in `decided`.
+fn undecided(values, decided: []Term) -> []Term {
+  mut kept: []Term = []
+  for value in values {
+    if !decided.contains(value) {
+      mut kept.push(value)
+    }
+  }
+  kept
+}
+
+/// The values outside every binder of `term` that a `Bool` recursor takes apart, or that `Bool.and`, `Bool.or` or `Bool.not` is applied to, and that are neither constructors nor values these decide again, outermost first.
+fn deciding_values(term: Term, bool_id: usize, operations: []Term, mut found: []Term) {
+  (head, arguments) := spine(term)
+  mut decided: []Term = []
+  match head {
+    Recursor { inductive, .. } => if inductive == bool_id && arguments.len() >= 4 {
+      mut decided.push(arguments[3])
+    },
+    Constant(_) => if operations.contains(head) {
+      decided += arguments
+    },
+    _ => {},
+  }
+  for value in decided {
+    (value_head, _) := spine(value)
+    match value_head {
+      Constructor { .. } => {},
+      Recursor { inductive, .. } => if inductive != bool_id && !found.contains(value) {
+        mut found.push(value)
+      },
+      _ => if !operations.contains(value_head) && !found.contains(value) {
+        mut found.push(value)
+      },
+    }
+  }
+  match term {
+    Apply { function, argument } => {
+      deciding_values(term: function, bool_id, operations, mut found)
+      deciding_values(term: argument, bool_id, operations, mut found)
+    },
+    _ => {},
   }
 }
 
