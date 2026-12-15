@@ -15285,6 +15285,7 @@ fn lower_indexed(
     }
   }
   if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
+    kept_until_exit(l)
     return lower_indexed(
       index,
       packages,
