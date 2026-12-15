@@ -1,0 +1,28 @@
+//! A recursive call in `all` over a field's parts, read by the kernel: the function's value on each part.
+
+type Shape =
+  | Leaf(Int)
+  | Branch([]Shape)
+
+fn all_positive(_shape: Shape) -> Bool {
+  match _shape {
+    Leaf(value) => value > 0,
+    Branch(parts) => parts.all(part -> all_positive(part)),
+  }
+}
+
+law all_over_joined(front, back: []Shape)
+  holds (front + back).all(part -> all_positive(part))
+    == (front.all(part -> all_positive(part)) && back.all(part -> all_positive(part)))
+  by {
+    match front {
+      [] => simplify,
+      [head, ..rest] => {
+        all_over_joined(front: rest, back)
+        match all_positive(head) {
+          true => simplify,
+          false => simplify,
+        }
+      },
+    }
+  }

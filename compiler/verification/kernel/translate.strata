@@ -3461,7 +3461,7 @@ fn list_call(
   arguments: []Argument,
   type_: Expression?,
 ) -> NamedTerm ! ProofError {
-  if method == "map" && arguments.len() == 2 {
+  if (method == "map" || method == "all" || method == "any") && arguments.len() == 2 {
     each := match unmoved(arguments[0].value).form {
       Local { binder } => f.each.get(binder.to_int()),
       _ => None,
@@ -3473,7 +3473,18 @@ fn list_call(
         name := parameter_name(frame: f, parameter: parameters[0], index)
         mut f.binders.insert(key: index, value: name)
         f.next = index + 1
-        return each_value(mut t, mut f, item: index, hypothesis, element: body)
+        mapped := each_value(mut t, mut f, item: index, hypothesis, element: body)!
+        if method == "map" {
+          return mapped
+        }
+        return call(
+          function:  f"List.{method}",
+          arguments: [
+            Name("Bool"),
+            mapped,
+            function_of(binders: [(f"{method}.value", Name("Bool"))], body: Name(f"{method}.value")),
+          ],
+        )
       },
       _ => {},
     }
