@@ -1169,3 +1169,8 @@ law get_is_first(_items: []Int, _place: usize)
 law get_at_length_less_one_is_none(_items: []Int)
   requires _items.len() > 0
   holds _items.get(_items.len() - 1) is None
+
+/// False for a list of two different items.
+law first_is_last(_items: []Int)
+  requires _items.len() > 0
+  holds _items.first() == _items.last()
