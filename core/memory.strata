@@ -970,6 +970,13 @@ law frozen_parts_borrowed(run: Run, original, part: Block, began: Time)
     && freed(run, block: part, at: frozen_end(run, began))
   holds !reachable(run, block: part, at: frozen_end(run, began))
 
+/// SPEC.md 10.4 `result_region_parts_stay`: a task's value that reaches a frozen region's part is handed back with the part left in its region, which no close frees before the awaiter takes it (the checker keeps a task given region parts within the region's body).
+law result_region_parts_stay(run: Run, result, part: Block, at: Time)
+  requires handed_back(run, block: result, at)
+    && reaches(run, from: result, to: part, at)
+    && is_frozen(run, block: part)
+  holds !freed(run, block: part, at)
+
 /// SPEC.md 10.5 `arc_with_frozen_parts_inside_region`: an atomically counted block that holds a frozen block is the frozen block's region's: when the region's close frees the frozen block, nothing holds the atomically counted one.
 law arc_with_frozen_parts_inside_region(run: Run, shared, part: Block, began: Time)
   requires is_atomically_counted(run, block: shared)

@@ -253,6 +253,11 @@ pub fn given_to_task(run: Run, block: Block, at: Time) -> Bool {
   ?primitive
 }
 
+/// Whether a block is the value a task ended with, taken by its awaiter at a time (SPEC.md 9.6).
+pub fn handed_back(run: Run, block: Block, at: Time) -> Bool {
+  ?primitive
+}
+
 /// Whether a block is counted atomically, an `Arc`'s (SPEC.md 10.5).
 pub fn is_atomically_counted(run: Run, block: Block) -> Bool {
   ?primitive
