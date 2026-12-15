@@ -1,0 +1,4 @@
+different pointers are equal: false
+a pointer equals itself: true
+records of different pointers are equal: false
+pointers in a set: 2
