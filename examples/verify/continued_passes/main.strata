@@ -1,0 +1,55 @@
+/// How many of `0..count` are even, counted with a pass that ends early by `continue` on an odd one.
+pub fn evens_below(count: Int where it >= 0) -> Int where it <= count {
+  mut evens := 0
+  for i in 0..count
+    invariant evens <= i {
+    if i % 2 == 1 {
+      continue
+    }
+    evens += 1
+  }
+  evens
+}
+
+/// Like `evens_below`, but the odd pass counts twice before its `continue`: the invariant fails after it.
+pub fn odd_twice_below(count: Int where it >= 0) -> Int {
+  mut evens := 0
+  for i in 0..count
+    invariant evens <= i {
+    if i % 2 == 1 {
+      evens += 2
+      continue
+    }
+    evens += 1
+  }
+  evens
+}
+
+/// Steps `left` down to zero by a `while` whose `continue` also brings the measure down.
+pub fn stepped_down(start: Int where it >= 0) -> Int where it == 0 {
+  mut left := start
+  while left > 0
+    invariant left >= 0
+    decreases left {
+    if left % 3 == 0 {
+      left -= 1
+      continue
+    }
+    left -= 1
+  }
+  left
+}
+
+/// A `while` whose `continue` leaves the measure where it was: it is not shown to end.
+pub fn stuck(start: Int where it >= 0) -> Int {
+  mut left := start
+  while left > 0
+    invariant left >= 0
+    decreases left {
+    if left == 5 {
+      continue
+    }
+    left -= 1
+  }
+  left
+}

@@ -1,0 +1,12 @@
+// expect: `first` holds a frozen region's value or a part of one, and the region is closed here
+fn first_of(names: Frozen[List[String]]) -> String {
+  names.get(0) or ""
+}
+
+fn f(names: List[String]) -> usize {
+  mut region := frozen()
+  shared := region.freeze(names)
+  first := first_of(names: shared)
+  mut region.close()
+  first.byte_len()
+}

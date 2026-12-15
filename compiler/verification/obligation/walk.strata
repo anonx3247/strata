@@ -209,7 +209,9 @@ pub type Walk = {
   /// The key of the definition being walked.
   pub walking: String,
   /// What each law used as a fact rests on, by key text: every definition a call in it (in its `requires`, statement or proof) leads to.
-  pub law_reach:           Dict[String, Set[String]],
+  pub law_reach: Dict[String, Set[String]],
+  /// The loops around the node being walked, innermost last: what ends a pass of each, for a `continue`.
+  pub passes:              []PassEnd,
   pub first_of_definition: Int,
   pub made_unknowns:       Int,
   /// What a read of an unknown gave, by the unknown's term and what was read of it (a field, its word): an unknown stands for one value, so a second read is the first.
@@ -370,6 +372,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     relied_on: [],
     walking: "",
     law_reach: Dict {},
+    passes: [],
     first_of_definition: 0,
     made_unknowns: 0,
     read_once: Dict {},
@@ -4779,14 +4782,20 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       walk.yes
     },
     tree.Continue => {
-      oblige_constant(
-        mut walk,
-        frame,
-        kind: InvariantAfterPass,
-        node,
-        holds_:  false,
-        blocked: "a pass that ends by `continue`",
-      )
+      match walk.passes.last() {
+        Some(pass) => {
+          mut ending := frame
+          end_pass(mut walk, frame: mut ending, pass)
+        },
+        None => oblige_constant(
+          mut walk,
+          frame,
+          kind: InvariantAfterPass,
+          node,
+          holds_:  false,
+          blocked: "a `continue` outside the loops walked",
+        ),
+      }
       frame.guard = walk.no
       walk.yes
     },
@@ -5966,69 +5975,30 @@ fn run_loop(
     Some(measure) => Some(eval(mut walk, mut frame, expression: measure, start: measure_start)),
     None => None,
   }
-  _ := eval(mut walk, mut frame, expression: body, start: body_start)
-  match ranged {
-    Some((binder, _, _)) => match loop_env.get(binder) {
-      Some(this_pass) => {
-        one := integer(terms: mut walk.logic.terms, value: 1)
-        next := apply(
-          terms:     mut walk.logic.terms,
-          operator:  smt_terms.Add,
-          arguments: [this_pass, one],
-        ) except this_pass
-        mut frame.env.insert(key: binder, value: next)
+  pass := PassEnd {
+    invariants,
+    first_invariant,
+    ranged: match ranged {
+      Some((binder, _, _)) => match loop_env.get(binder) {
+        Some(this_pass) => (binder, this_pass),
+        None => None,
       },
-      None => (),
+      None => None,
     },
-    None => (),
+    measured: match (condition, before, measures.first()) {
+      (Some(_), Some(start_value), Some(measure)) => (measure, measure_start, start_value),
+      _ => None,
+    },
+    measures: measures.len(),
+    node,
   }
-  at = first_invariant
-  for stated_invariant in invariants {
-    if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
-      goal := eval(mut walk, mut frame, expression: stated_invariant, start: at)
-      oblige(
-        mut walk,
-        frame,
-        kind: InvariantAfterPass,
-        node: node_at(expression: stated_invariant, start: at),
-        goal,
-        blocked: None,
-      )
-    }
-    at = past(at, count: size(ExpressionNode(stated_invariant)))
-  }
+  mut walk.passes.push(pass)
+  _ := eval(mut walk, mut frame, expression: body, start: body_start)
+  _ := mut walk.passes.pop()
+  end_pass(mut walk, mut frame, pass)
   match condition {
     Some(looped) => match before {
-      Some(start_value) => match measures.first() {
-        Some(measure) => {
-          after := eval(mut walk, mut frame, expression: measure, start: measure_start)
-          zero := integer(terms: mut walk.logic.terms, value: 0)
-          down := apply(
-            terms:     mut walk.logic.terms,
-            operator:  smt_terms.Less,
-            arguments: [after, start_value],
-          ) except walk.no
-          bounded := apply(
-            terms:     mut walk.logic.terms,
-            operator:  smt_terms.LessEqual,
-            arguments: [zero, start_value],
-          ) except walk.no
-          measured := both(mut walk, left: down, right: bounded)
-          oblige(
-            mut walk,
-            frame,
-            kind: Terminates,
-            node,
-            goal:    measured,
-            blocked: if measures.len() == 1 {
-              None
-            } else {
-              "a `decreases` of several measures"
-            },
-          )
-        },
-        None => (),
-      },
+      Some(_) => (),
       None => {
         mut reader := Frame { ...frame, emit: false }
         again := eval(mut walk, frame: mut reader, expression: looped, start: head)
@@ -6117,6 +6087,77 @@ fn run_loop(
       origin := origin_at(frame, node)
       code := frame.code
       take_fact(mut walk, mut frame, origin, stamp: code, term: denied)
+    },
+    None => (),
+  }
+}
+
+/// What ends a pass of a loop: its invariants, from the node of the first; its range's binder with its value in this pass; its written measure, with where it starts and its value when the pass began; how many measures it has; the loop's node.
+pub type PassEnd = {
+  invariants:      []Expression,
+  first_invariant: usize?,
+  ranged:          (Int, Int)?,
+  measured:        (Expression, usize?, Int)?,
+  measures:        usize,
+  node:            usize?,
+}
+
+/// The end of a pass, by its last statement or by a `continue`: the range's binder steps to the next value, each invariant is an obligation, and the written measure has gone down and was not negative.
+fn end_pass(mut walk: Walk, mut frame: Frame, pass: PassEnd) {
+  match pass.ranged {
+    Some((binder, this_pass)) => {
+      one := integer(terms: mut walk.logic.terms, value: 1)
+      next := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Add,
+        arguments: [this_pass, one],
+      ) except this_pass
+      mut frame.env.insert(key: binder, value: next)
+    },
+    None => (),
+  }
+  mut at := pass.first_invariant
+  for stated_invariant in pass.invariants {
+    if !is_skipped(walk, node: node_at(expression: stated_invariant, start: at)) {
+      goal := eval(mut walk, mut frame, expression: stated_invariant, start: at)
+      oblige(
+        mut walk,
+        frame,
+        kind: InvariantAfterPass,
+        node: node_at(expression: stated_invariant, start: at),
+        goal,
+        blocked: None,
+      )
+    }
+    at = past(at, count: size(ExpressionNode(stated_invariant)))
+  }
+  match pass.measured {
+    Some((measure, measure_start, start_value)) => {
+      after := eval(mut walk, mut frame, expression: measure, start: measure_start)
+      zero := integer(terms: mut walk.logic.terms, value: 0)
+      down := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Less,
+        arguments: [after, start_value],
+      ) except walk.no
+      bounded := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
+        arguments: [zero, start_value],
+      ) except walk.no
+      measured := both(mut walk, left: down, right: bounded)
+      oblige(
+        mut walk,
+        frame,
+        kind:    Terminates,
+        node:    pass.node,
+        goal:    measured,
+        blocked: if pass.measures == 1 {
+          None
+        } else {
+          "a `decreases` of several measures"
+        },
+      )
     },
     None => (),
   }
@@ -7003,6 +7044,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.stated = []
   walk.gaps = Dict {}
   walk.being_made = Set {}
+  walk.passes = []
   first := 0
   walk.first_of_definition = first
   walk.made_unknowns = 0

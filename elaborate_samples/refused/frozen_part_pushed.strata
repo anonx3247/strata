@@ -1,0 +1,10 @@
+// expect: `outer` holds a frozen region's value or a part of one, and the region is closed here
+fn f(names: List[String]) -> usize {
+  mut outer: List[String] = []
+  mut region := frozen()
+  shared := region.freeze(names)
+  part := shared.get(0) or ""
+  mut outer.push(part)
+  mut region.close()
+  outer.len()
+}

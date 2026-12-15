@@ -1924,8 +1924,11 @@ pub let WALK_MOVED_WORDS: s64 = 25
 /// For a copy: 1 when the value is given away (a send, a `spawn`'s captures, a task's end), so that an `Owned` in it is taken from its owner rather than copied.
 pub let WALK_TAKES_OWNED: s64 = 26
 
+/// For a copy: 1 for `x.copy()` (core.memory's `copied`), which copies frozen blocks too, so that the copy outlives their region (SPEC.md 10.4).
+pub let WALK_THAWS: s64 = 27
+
 /// The words of a walk record's header.
-let WALK_WORDS_USED: s64 = 27
+let WALK_WORDS_USED: s64 = 28
 
 /// How a walk goes: a copy into `WALK_PAGES`; a survey of a value that may go with its heap; a freezing survey (a value frozen in place); a compacting copy; a value sealed for `arc` in place.
 pub let WALK_COPY: s64 = 0
@@ -2085,6 +2088,7 @@ pub fn strata_walk_begin(mode: s64) -> s64 {
     put(address: record, offset: WALK_OWNED_DEPTH, value: 0)
     put(address: record, offset: WALK_MOVED_WORDS, value: 0)
     put(address: record, offset: WALK_TAKES_OWNED, value: 0)
+    put(address: record, offset: WALK_THAWS, value: 0)
   }
   put(address: record, offset: WALK_OUTER, value: get(address: heap, offset: HEAP_WALK))
   put(address: record, offset: WALK_MODE, value: mode)
@@ -2471,9 +2475,12 @@ fn copy_step(record, value: s64) -> s64 {
     header_word_set(block: value, word: header.wrapping_add(ONE_COUNT))
     return 0
   }
-  // a never-counted block is static or frozen, and not copied, or an arena's or one an arena placed, and copied
+  // a never-counted block is static or frozen, and not copied (but a frozen one by `x.copy()`), or an arena's or one an arena placed, and copied
   if count == COUNT_IMMORTAL
-    && (in_program_image(value) || depth_of(header) == 0 && header & PLACED_BIT == 0) {
+    && (in_program_image(value)
+      || depth_of(header) == 0
+        && header & PLACED_BIT == 0
+        && (header & FROZEN_BIT == 0 || get(address: record, offset: WALK_THAWS) == 0)) {
     return 0
   }
   if count <= 0 && !is_arc_count(count) && count != COUNT_IMMORTAL {
@@ -2537,7 +2544,7 @@ fn copy_step(record, value: s64) -> s64 {
   if get(address: record, offset: WALK_FROZEN) != 0 {
     header_word_set(block: copy, word: NEVER_COUNTED | copy_header & LOW_HALF | FROZEN_BIT)
   } else {
-    header_word_set(block: copy, word: ONE_COUNT | copy_header & LOW_HALF)
+    header_word_set(block: copy, word: ONE_COUNT | copy_header & LOW_HALF - FROZEN_BIT)
   }
   put(
     address: record,
