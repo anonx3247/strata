@@ -692,6 +692,12 @@ law byte_of_front_at_end(front, back: String, index: usize)
   holds (front + back).byte_at(index) == front.byte_at(index)
   by simplify
 
+/// False: a list's second item is not its first.
+law item_second_is_first(items: []u8)
+  requires items.len() > 1
+  holds items.item(1) == items[0]
+  by simplify
+
 /// The byte at an index, read from the bytes one at a time, one too far.
 fn byte_counted_past(items: []u8, index: usize) -> u8 {
   match items {

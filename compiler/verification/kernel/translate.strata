@@ -4086,7 +4086,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           return dict_call(mut t, mut f, method: dict, arguments)
         }
         if arguments.len() == 2
-          && is_list_index(mut t, f, key: definition, arguments, method: "at") {
+          && (is_list_index(mut t, f, key: definition, arguments, method: "at")
+            || is_list_index(mut t, f, key: definition, arguments, method: "item")) {
           items := type_arguments(mut t, frame: f, type_: arguments[0].value.type_)!
           operands := values(mut t, mut f, arguments)!
           fallback := inhabitant(t, type_: items[0]) except error {
