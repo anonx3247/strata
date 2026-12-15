@@ -1,0 +1,18 @@
+//! A recursive function that ends is read once by z3 inside the body of a function that calls it, not only where it is called directly.
+
+/// Whether `n` is even, by counting down two at a time.
+fn even(_n: usize) -> Bool
+  decreases _n {
+  if _n < 2 {
+    return _n == 0
+  }
+  even(_n - 2)
+}
+
+/// Whether `n` is a positive even number.
+fn positive_even(_n: usize) -> Bool {
+  _n > 0 && even(_n)
+}
+
+law one_is_not_positive_even()
+  holds !positive_even(1)

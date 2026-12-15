@@ -3818,7 +3818,7 @@ fn eval_call(
       && frame.depth < 2
       && layout.body is Some
       && (non_recursive(mut walk, key: name)
-        || frame.depth == 0 && walk.equations_proven.contains(name))
+        || walk.equations_proven.contains(name) && frame.origin != BodyFrame { callee: name })
       && !(holds_loop(node: ExpressionNode(body)) && states_result(signature)) {
       code := if walk.hashing {
         hashes_of(mut walk, module: placed.module, top: placed.top).1

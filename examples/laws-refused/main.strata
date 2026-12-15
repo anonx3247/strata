@@ -1248,3 +1248,20 @@ law backward_slice_has_one(_items: []Int)
 law slice_keeps_first(_items: []Int)
   requires _items.len() > 1
   holds _items.slice(from: 1, to: _items.len())[0] == _items[0]
+/// Whether `n` is odd, by counting down two at a time.
+fn odd_counted(_n: usize) -> Bool
+  decreases _n {
+  if _n < 2 {
+    return _n == 1
+  }
+  odd_counted(_n - 2)
+}
+
+/// Whether `n` is a positive odd number.
+fn positive_odd(_n: usize) -> Bool {
+  _n > 0 && odd_counted(_n)
+}
+
+/// False: 1 is positive and odd.
+law one_is_not_positive_odd()
+  holds !positive_odd(1)
