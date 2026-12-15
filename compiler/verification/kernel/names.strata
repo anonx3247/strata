@@ -765,7 +765,11 @@ pub fn with_inductive_group(
 fn motive_level(motive: NamedTerm) -> usize {
   match motive {
     FunctionOf { body, .. } => motive_level(motive: body),
-    Name(name) => if name == "Type" { 1 } else { 0 },
+    Name(name) => if name == "Type" {
+      1
+    } else {
+      0
+    },
     _ => 0,
   }
 }

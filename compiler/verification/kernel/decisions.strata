@@ -22,6 +22,7 @@ use verification.kernel.steps.{
   Simplify,
   Fact,
   Match,
+  MatchEach,
   ProofArm,
   Decide,
   Compute,
@@ -1364,7 +1365,10 @@ fn with_reverse_append_one(library: Library) -> Library ! ProofError {
       body:    equals(
         carrier: items,
         left:    reversed(list: call(function: "List.append", arguments: [item, Name("xs"), single])),
-        right:   call(function: "prepend", arguments: [item, Name("last"), reversed(list: Name("xs"))]),
+        right:   call(
+          function:  "prepend",
+          arguments: [item, Name("last"), reversed(list: Name("xs"))],
+        ),
       ),
     ),
     steps:     [
@@ -2443,13 +2447,14 @@ pub fn with_while_laws(library: Library) -> Library ! ProofError {
   with_repeat_invariant(library, loop_step)
 }
 
-/// The lemma of one `while` loop over the state `state`, `name`, for every value of `free`: the invariant `kept` at the start gives it at the state the loop ends in, after any number of rounds of `step`. Its premise, that each round keeps the invariant, is proven first as `name.passes`, by cases on the loop's condition `tested` of a state, `simplify` and arithmetic, with the lemmas of the loops inside it, `inner`; a round it cannot prove refuses the lemma.
+/// The lemma of one `while` loop over the state `state`, `name`, for every value of `free`: the invariant `kept` at the start gives it at the state the loop ends in, after any number of rounds of `step`. Its premise, that each round keeps the invariant, is proven first as `name.passes`, by cases on the loop's condition `tested` of a state, `simplify` and arithmetic, with the lemmas of the loops inside it, `inner`; a state that is a tuple of values of the types `fields` is first taken apart, else no round could reduce, and a round may need a field taken apart, with the functions `unfolded` replaced by their bodies. A round it cannot prove refuses the lemma.
 pub fn while_loop_lemma(
   library: Library,
   name: String,
   free: [](String, NamedTerm),
   state, kept, step, tested: NamedTerm,
-  inner: []NamedTerm,
+  inner, fields: []NamedTerm,
+  unfolded: []String,
 ) -> Library ! ProofError {
   whole := with_while_laws(library)!
   loop_step := match whole.table.get("LoopStep") {
@@ -2484,19 +2489,47 @@ pub fn while_loop_lemma(
     [Simplify { laws: known_laws, once_only: false }],
     [Simplify { laws: known_laws, once_only: false }, Decide(Arithmetic)],
   ]
-  mut attempts: [][]Step = []
-  for proof in either_way {
-    mut attempts.push(
-      bounds
-        + [
-          Cases {
-            condition: Applied { function: tested, arguments: [current] },
-            name: "loop.tested",
-            holds_proof: proof,
-            fails_proof: proof,
-          },
-        ],
+  field_names: []String = [f"loop.field.{place}" for place in 0..fields.len()]
+  rebuilt: NamedTerm = if fields.len() > 0 {
+    call(
+      function:  f"Tuple{fields.len()}.make",
+      arguments: fields + [Name(field) for field in field_names],
     )
+  } else {
+    current
+  }
+  mut going_on := either_way
+  unfolding: []Step = if unfolded.len() > 0 {
+    [Unfold { functions: unfolded }]
+  } else {
+    []
+  }
+  for field in field_names {
+    mut going_on.push([MatchEach { subject: field, steps: unfolding + either_way[0] }])
+  }
+  mut attempts: [][]Step = []
+  for place in 0..going_on.len() {
+    by_cases: Step = Cases {
+      condition: Applied { function: tested, arguments: [rebuilt] },
+      name: "loop.tested",
+      holds_proof: going_on[place],
+      fails_proof: if place < either_way.len() {
+        either_way[place]
+      } else {
+        either_way[0]
+      },
+    }
+    split: []Step = if fields.len() > 0 {
+      [
+        Match {
+          subject: "loop.current",
+          arms: [ProofArm { names: field_names, proof: [by_cases] }],
+        },
+      ]
+    } else {
+      [by_cases]
+    }
+    mut attempts.push(bounds + split)
   }
   mut known: Library? = None
   mut refusal := ProofError { step: "a loop's round", goal: name, reason: "" }
@@ -2511,7 +2544,7 @@ pub fn while_loop_lemma(
         known = Some(result.0)
         break
       },
-      Err(error) => if refusal.reason == "" {
+      Err(error) => if true {
         refusal = error
       },
     }
