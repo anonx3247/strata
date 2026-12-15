@@ -728,7 +728,7 @@ static void test_memory_regions(void) {
   ((word *)list)[0] = held(shared);
   ((word *)list)[1] = text_of("three", 5);
   ((word *)list)[2] = held(shared);
-  word region = strata_freeze(list, (word)copy_list);
+  word region = strata_freeze(list, (word)copy_list, 0);
   word frozen = strata_frozen_value(region);
   word scope = strata_scope_begin();
   word reader = strata_task_spawn(scope, closure(reads_frozen, 0, 1, frozen), 0, 0, 0, 0, ANYWHERE, 0);

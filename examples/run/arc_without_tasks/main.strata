@@ -1,0 +1,9 @@
+//! An `arc` value in a program that starts no task: counted plainly, `arc_sealed` gives the value back.
+
+use std.io.Console
+use core.allocator.arc
+
+fn main(cap console: Console) {
+  shared := arc { [f"word {index}" for index in 0..1000] }
+  console.print(f"the last word: {shared.held()[999]}")
+}
