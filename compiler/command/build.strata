@@ -477,14 +477,15 @@ fn built_loaded(
   }
   store := store_of(options, cap disk, cap process)
   mut kept_program: Program? = None
-  shared_packages := region.freeze(loaded.packages)
+  shared := region.freeze(loaded)
+  program := shared.held()
   code: Int = {
     scope {
-      storing: Task[()] = spawn kept(store: store.copy(), packages: shared_packages, cap disk)
+      storing: Task[()] = spawn kept(store: store.copy(), loaded: shared, cap disk)
       build_through_llvm(
         mut region,
         options,
-        loaded,
+        loaded: program,
         mut kept_program,
         cap console,
         cap disk,
@@ -493,7 +494,7 @@ fn built_loaded(
       )
     }
   }
-  (ended, _) := exited(code, kept: (loaded, kept_program), cap process)
+  (ended, _) := exited(code, kept: (program, kept_program), cap process)
   ended
 }
 
@@ -506,9 +507,9 @@ fn exited[T](code: Int, kept: T, cap process: Process) -> (Int, T) {
 }
 
 /// `keep_new` into `store`, when there is one.
-fn kept(store: Store?, packages: Frozen[[]Package], cap disk: Files) {
+fn kept(store: Store?, loaded: Frozen[LoadedProgram], cap disk: Files) {
   match store {
-    Some(found) => keep_new(store: found, packages: packages, cap disk),
+    Some(found) => keep_new(store: found, packages: loaded.held().packages, cap disk),
     None => (),
   }
 }
