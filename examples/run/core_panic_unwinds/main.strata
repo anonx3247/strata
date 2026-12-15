@@ -1,0 +1,25 @@
+//! A supervised task whose deepest call panics inside core, at a list's index out of range, lets go of what each of its calls holds (SPEC.md 9.2): no block is left when the program ends.
+
+use std.io.Console
+
+/// Calls itself `depth` times, each frame holding a list and a text across the call, then reads past the end of `items` in the last.
+fn reading(depth: Int, items: []Int, at: usize) -> Int {
+  names := [f"name {depth}", "other"]
+  label := f"frame {depth}"
+  if depth == 0 {
+    return items[at]
+  }
+  below := reading(depth: depth - 1, items, at)
+  below + Int(names.len()) + Int(label.byte_len())
+}
+
+fn main(cap console: Console) {
+  items := [1, 2, 3]
+  at := items.len() + 2
+  caught: Bool = scope {
+    task: Task[Int ! Panic] = supervised spawn reading(depth: 5, items: items.copy(), at)
+    await task is Err(_)
+  }
+  console.print(f"the panic is caught: {caught}")
+  console.print(f"the list is whole: {items.len()}")
+}
