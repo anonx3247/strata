@@ -526,7 +526,6 @@ fn holds_refined_parts(walk: Walk, node: Node, mut seen: []String) -> Bool {
   false
 }
 
-<<<<<<< HEAD
 /// The value of a constant written as an integer literal, or the negation of one.
 fn written_integer(walk: Walk, written: Expression) -> Int? {
   match written.form {
@@ -537,7 +536,11 @@ fn written_integer(walk: Walk, written: Expression) -> Int? {
       0 - written_integer(walk, written: arguments[0].value)?
     } else {
       None
-=======
+    },
+    _ => None,
+  }
+}
+
 /// The fields of a record type, each with the type `type_`'s arguments give it; None for a type that isn't a record.
 fn record_fields(walk: Walk, type_: Expression) -> ([](Id, Expression))? {
   key := head_key(unrefined(type_))?
@@ -555,14 +558,11 @@ fn record_fields(walk: Walk, type_: Expression) -> ([](Id, Expression))? {
         )
       }
       typed
->>>>>>> origin/main
     },
     _ => None,
   }
 }
 
-<<<<<<< HEAD
-=======
 /// Whether a parameter's type has a refined or sized part that `state_record_parts` does not state: one inside a member, an element or a tuple, not reached through records' fields alone.
 fn parts_left_unstated(walk: Walk, type_: Expression, mut seen: []String) -> Bool {
   match record_fields(walk, type_) {
@@ -617,7 +617,6 @@ fn state_record_parts(
   _ := mut followed.pop()
 }
 
->>>>>>> origin/main
 /// Whether a part of a type is refined or sized itself, or has such a part.
 fn part_is_refined(walk: Walk, node: Node, mut seen: []String) -> Bool {
   match node {
