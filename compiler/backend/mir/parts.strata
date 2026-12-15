@@ -119,8 +119,7 @@ fn spread_routine(parts: Dict[String, []CountedWord], routine: Routine, spreads:
   mut types := value_types(routine)
   kinds := routine.value_kinds
   slot_types := routine.slot_types
-  first_added := routine.values
-  mut values := routine.values
+  first_added := kinds.len()
   mut added_kinds: []Kind = []
   mut spread := routine
   mut index: usize = 0
@@ -134,30 +133,16 @@ fn spread_routine(parts: Dict[String, []CountedWord], routine: Routine, spreads:
       slot_types,
       spreads,
       mut types,
-      mut values,
+      first_added,
       mut added_kinds,
       mut block,
     )
     mut spread.blocks.put(index, item: block)
     index += 1
   }
-  spread.values = values
-  if kinds.len() == first_added {
-    mut spread.value_kinds.append(added_kinds)
-  } else {
-    spread.value_kinds = [kinds.get(value) or Plain for value in 0..first_added] + added_kinds
-  }
+  mut spread.value_kinds.append(added_kinds)
   spread
 }
-
-/// Law: spreading a routine adds one kind for each value it adds, so its kinds cover its values.
-law spread_routine_kinds_cover_values(
-  parts: Dict[String, []CountedWord],
-  routine: Routine,
-  spreads: Bool,
-)
-  holds spread_routine(parts, routine, spreads).value_kinds.len()
-    == spread_routine(parts, routine, spreads).values
 
 /// One block of `spread_routine`, changed in place.
 fn spread_block(
@@ -166,7 +151,7 @@ fn spread_block(
   slot_types: Dict[SlotIndex, ValueType],
   spreads: Bool,
   mut types: IndexDict[ValueIndex, ValueType],
-  mut values: usize,
+  first_added: usize where it < 4611686018427387904,
   mut added_kinds: []Kind,
   mut block: BasicBlock,
 ) {
@@ -191,7 +176,7 @@ fn spread_block(
         instruction,
         spreads,
         mut types,
-        mut values,
+        first_added,
         mut added_kinds,
         mut instructions,
       )
@@ -282,14 +267,13 @@ fn added_kind(
 fn added(
   parts: Dict[String, []CountedWord],
   kinds: []Kind,
-  mut values: usize,
+  first_added: usize where it < 4611686018427387904,
   mut added_kinds: []Kind,
   mut instructions: []Instruction,
   gives: ValueType,
   operation: Operation,
 ) -> ValueIndex {
-  defines := ValueIndex(values)
-  values += 1
+  defines := ValueIndex(first_added + added_kinds.len())
   mut added_kinds.push(added_kind(parts, kinds, defines, operation))
   mut instructions.push(Instruction { defines, gives, operation })
   defines
@@ -303,7 +287,7 @@ fn spread_instruction(
   instruction: Instruction,
   spreads: Bool,
   mut types: IndexDict[ValueIndex, ValueType],
-  mut values: usize,
+  first_added: usize where it < 4611686018427387904,
   mut added_kinds: []Kind,
   mut instructions: []Instruction,
 ) {
@@ -317,7 +301,7 @@ fn spread_instruction(
         word := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Word,
@@ -326,7 +310,7 @@ fn spread_instruction(
         _ := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Nothing,
@@ -339,7 +323,7 @@ fn spread_instruction(
         word := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Word,
@@ -348,7 +332,7 @@ fn spread_instruction(
         _ := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Nothing,
@@ -361,7 +345,7 @@ fn spread_instruction(
         word := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Word,
@@ -370,7 +354,7 @@ fn spread_instruction(
         _ := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Nothing,
@@ -383,7 +367,7 @@ fn spread_instruction(
         word := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Word,
@@ -392,7 +376,7 @@ fn spread_instruction(
         _ := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Nothing,
@@ -405,7 +389,7 @@ fn spread_instruction(
         word := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Word,
@@ -414,7 +398,7 @@ fn spread_instruction(
         _ := added(
           parts,
           kinds,
-          mut values,
+          first_added,
           mut added_kinds,
           mut instructions,
           gives:     Nothing,
@@ -427,7 +411,7 @@ fn spread_instruction(
       zeros := added(
         parts,
         kinds,
-        mut values,
+        first_added,
         mut added_kinds,
         mut instructions,
         gives:     held,

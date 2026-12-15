@@ -67,7 +67,6 @@ pub fn alike_merged(program: Program) -> Program {
     name: "",
     parameters: [],
     result: Word,
-    values: 0,
     slots: 0,
     blocks: [],
     value_kinds: [],
