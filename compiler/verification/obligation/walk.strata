@@ -2437,8 +2437,8 @@ fn root_local(_place: Expression) -> Int? {
   }
 }
 
-/// The mode of a callee's parameter.
-fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
+/// The mode of a callee's parameter; `when_unknown` when the callee's signature is not found.
+fn takes_mutably(walk: Walk, target: Target, parameter: Id, when_unknown: Bool = true) -> Bool {
   match target {
     Static { definition, .. } => match walk.places.get(
       key_text(definition, table: walk.logic.index.table),
@@ -2447,20 +2447,20 @@ fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
         Some(signature) => signature.parameters.any(
           parameter_ -> parameter_.id == Some(parameter) && parameter_.mode == Mutable,
         ),
-        None => true,
+        None => when_unknown,
       },
-      None => true,
+      None => when_unknown,
     },
     Value { function } => match function.type_ {
       Some(declared) => match unrefined(declared).form {
         tree.FunctionType { parameters, .. } => parameters.any(
           parameter_ -> parameter_.mode == Mutable,
         ),
-        _ => true,
+        _ => when_unknown,
       },
-      None => true,
+      None => when_unknown,
     },
-    _ => true,
+    _ => when_unknown,
   }
 }
 
@@ -3953,7 +3953,9 @@ fn havoc_arguments(
           None => (),
         }
       }
-      oblige_wheres_kept(mut walk, mut frame, place: argument.value, node)
+      if takes_mutably(walk, target, parameter: argument.parameter, when_unknown: false) {
+        oblige_wheres_kept(mut walk, mut frame, place: argument.value, node)
+      }
     }
     place += 1
   }
