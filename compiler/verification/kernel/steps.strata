@@ -465,7 +465,7 @@ fn hypothesis_parts(library: Library, goal: Goal, statements: []Term?) -> [](Ter
 fn read_hypotheses(library: Library, goal: Goal) -> Goal {
   statements := hypothesis_statements(library, goal)
   parts := hypothesis_parts(library, goal, statements)
-  Goal { ...goal, read: Some(ReadHypotheses { context: goal.context, statements, parts }) }
+  Goal { ...goal, read: ReadHypotheses { context: goal.context, statements, parts } }
 }
 
 /// The goal closed by one of its hypotheses, or a part of one that is a conjunction, at some arguments; or by one that evaluates to `true == false` or `false == true`.
@@ -517,7 +517,7 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
       context: goal.context,
       proof:   Variable(size - 1 - position),
       stated,
-      goal:    wanted_normal,
+      goal: wanted_normal,
       known,
     ) {
       Some(proof) => {
