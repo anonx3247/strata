@@ -34,6 +34,7 @@ grep -q "bumped_in_loop_four .*, law: proven \[kernel" "$out/laws.txt" || { echo
 grep -q "taken_twice_inside_doubles .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument inside an expression is not read"; failed=1; }
 grep -q "diagonal .*, invariant on entry: proven \[kernel" "$out/laws.txt" || { echo "FAIL a loop invariant the solver does not read is not proven on entry by the kernel"; failed=1; }
 grep -q "diagonal .*, invariant after a pass: proven \[kernel" "$out/laws.txt" || { echo "FAIL a loop invariant the solver does not read is not proven kept by a pass by the kernel"; failed=1; }
+grep -q "taken_in_arm_sums .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument inside a branch is not read"; failed=1; }
 grep -q ", law: proven \[kernel" "$out/laws.txt" || { echo "FAIL no law of examples/laws was read"; tail -5 "$out/laws.txt"; failed=1; }
 run 3000 300 "$next" verify examples/laws-refused --core core > "$out/refused.txt" 2>&1
 if grep ", law: proven" "$out/refused.txt"; then

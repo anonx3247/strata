@@ -4095,7 +4095,16 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       value(mut t, mut f, e: given)
     },
     If { condition, then, otherwise } => {
+      start := f.next
       tested := value(mut t, mut f, e: condition)!
+      changed := changed_on_paths(mut t, f, branches: [then, otherwise], start)!
+      if changed.len() > 0 {
+        result := type_term(mut t, frame: f, type_: e.type_ or e)!
+        yes := branch_ahead(mut t, mut f, branch: then, changed, result)!
+        no := branch_ahead(mut t, mut f, branch: otherwise, changed, result)!
+        choice := paths_by(mut t, tested, yes, no, changed, result)!
+        return chosen_ahead(mut t, mut f, choice, changed, result)
+      }
       first := conditional_value(mut t, mut f, e: then)!
       second := conditional_value(mut t, mut f, e: otherwise)!
       result := type_term(mut t, frame: f, type_: e.type_ or e)!
@@ -4112,7 +4121,30 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       if name is Some(_) {
         return unsupported("a named match")
       }
+      start := f.next
       matched := value(mut t, mut f, e: subject)!
+      changed := changed_on_paths(mut t, f, branches: [arm.body for arm in arms], start)!
+      if changed.len() > 0 {
+        domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+        result := type_term(mut t, frame: f, type_: e.type_ or e)!
+        info := type_info(mut t, frame: f, type_: subject.type_)!
+        items := type_arguments(mut t, frame: f, type_: subject.type_)!
+        pair := tuple_info(mut t, count: 2)!
+        state := together(mut t, changed)!
+        read := arms_of(mut t, mut f, info, arms, others: [], mode: ArmAhead { changed, result })!
+        choice := MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: items,
+          motive: function_of(
+            binders: [("_", domain)],
+            body:    Applied { function: Name(pair.name), arguments: [result, state.1] },
+          ),
+          subject: matched,
+          arms: read,
+        }
+        return chosen_ahead(mut t, mut f, choice, changed, result)
+      }
       f.may_go_ahead = false
       domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
       result := type_term(mut t, frame: f, type_: e.type_ or e)!
@@ -4166,12 +4198,28 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       call(function: "Bool.not", arguments: [one])
     },
     And { left, right } => {
+      start := f.next
       first := value(mut t, mut f, e: left)!
+      changed := changed_on_paths(mut t, f, branches: [right], start)!
+      if changed.len() > 0 {
+        yes := branch_ahead(mut t, mut f, branch: right, changed, result: Name("Bool"))!
+        no := unchanged(mut t, value: Name("false"), changed, result: Name("Bool"))!
+        choice := paths_by(mut t, tested: first, yes, no, changed, result: Name("Bool"))!
+        return chosen_ahead(mut t, mut f, choice, changed, result: Name("Bool"))
+      }
       second := conditional_value(mut t, mut f, e: right)!
       call(function: "Bool.and", arguments: [first, second])
     },
     Or { left, right } => {
+      start := f.next
       first := value(mut t, mut f, e: left)!
+      changed := changed_on_paths(mut t, f, branches: [right], start)!
+      if changed.len() > 0 {
+        yes := unchanged(mut t, value: Name("true"), changed, result: Name("Bool"))!
+        no := branch_ahead(mut t, mut f, branch: right, changed, result: Name("Bool"))!
+        choice := paths_by(mut t, tested: first, yes, no, changed, result: Name("Bool"))!
+        return chosen_ahead(mut t, mut f, choice, changed, result: Name("Bool"))
+      }
       second := conditional_value(mut t, mut f, e: right)!
       call(function: "Bool.or", arguments: [first, second])
     },
@@ -4368,8 +4416,8 @@ fn block_value(
       f.may_return = false
       attempt := entries_of(mut t, mut f, statements, result)
       f.may_return = was
-      entries := attempt!
-      inner := value(mut t, mut f, e: result)!
+      mut entries := attempt!
+      inner := result_ahead(mut t, mut f, e: result, mut entries, counted: was)!
       whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
         type_term(mut t, frame: f, type_)!
       } else {
@@ -6145,6 +6193,17 @@ fn value_ahead(
   e: Expression,
   mut entries: []Entry,
 ) -> NamedTerm ! ProofError {
+  (one, ahead, _) := read_ahead(mut t, mut f, e)!
+  entries += ahead
+  one
+}
+
+/// `e`'s value with the calls in it that change an argument read ahead: the value, their entries and the variables they change. Refused when the value reads one of those variables.
+fn read_ahead(
+  mut t: Translator,
+  mut f: Frame,
+  e: Expression,
+) -> (NamedTerm, []Entry, []String) ! ProofError {
   outer := (f.may_go_ahead, f.ahead, f.ahead_changed)
   f.may_go_ahead = true
   f.ahead = []
@@ -6159,8 +6218,155 @@ fn value_ahead(
   if changed.any(name -> mentions(one, name)) {
     return unsupported("a statement that reads a variable a call in it changes")
   }
+  (one, ahead, changed)
+}
+
+/// A block's result, `e`, read ahead onto the block's `entries`. Unless `counted` (in a function's last place, where `after_value` reads the changes), refused when a call in it changes a variable the block does not declare, since the change would be lost outside the block.
+fn result_ahead(
+  mut t: Translator,
+  mut f: Frame,
+  e: Expression,
+  mut entries: []Entry,
+  counted: Bool,
+) -> NamedTerm ! ProofError {
+  (one, ahead, changed) := read_ahead(mut t, mut f, e)!
+  if !counted {
+    mut declared: []String = []
+    for entry in entries {
+      declared += match entry.parts {
+        Some(parts) => parts.2,
+        None => [entry.name],
+      }
+    }
+    if changed.any(name -> !declared.contains(name)) {
+      return unsupported(
+        "a call in a block's result that changes a variable declared outside the block",
+      )
+    }
+  }
   entries += ahead
   one
+}
+
+/// The variables declared before the node `start` that some of `branches` change, where a call among them may be read ahead: those a merged value gives (`chosen_ahead`). Empty where calls may not be read ahead, so the branches are read as before. Refused when a branch leaves by `return`, `break` or `continue`.
+fn changed_on_paths(
+  mut t: Translator,
+  f: Frame,
+  branches: []Expression,
+  start: Int,
+) -> []Changed ! ProofError {
+  if !f.may_go_ahead || f.may_return {
+    return Ok([])
+  }
+  mut changed: []Changed = []
+  for branch in branches {
+    changed_by(mut t, f, e: branch, before: start, found: mut changed)!
+  }
+  if changed.len() > 0
+    && branches.any(
+      branch -> holds_return(node: ExpressionNode(branch))
+        || holds_escape(node: ExpressionNode(branch), breaks: true)
+        || holds_escape(node: ExpressionNode(branch), breaks: false),
+    ) {
+    return unsupported(
+      "a branch that changes a variable and leaves by `return`, `break` or `continue`",
+    )
+  }
+  changed
+}
+
+/// One path of a choice that changes `changed`: the pair of its value, of type `result`, and the values of `changed` after it. A block's statements, then its result, are read with the calls in them that change an argument read ahead.
+fn branch_ahead(
+  mut t: Translator,
+  mut f: Frame,
+  branch: Expression,
+  changed: []Changed,
+  result: NamedTerm,
+) -> NamedTerm ! ProofError {
+  end := f.next + size(ExpressionNode(branch)).to_int()
+  mut entries: []Entry = []
+  last := match branch.form {
+    Block { statements, result: last } => {
+      entries += entries_of(mut t, mut f, statements, result: last)!
+      last
+    },
+    _ => branch,
+  }
+  (one, ahead, _) := read_ahead(mut t, mut f, e: last)!
+  f.next = end
+  entries += ahead
+  state := together(mut t, changed)!
+  pair := tuple_info(mut t, count: 2)!
+  wrapped(
+    entries,
+    inner: paired(mut t, value: one, after: state.0, changed, result)!,
+    whole: Applied { function: Name(pair.name), arguments: [result, state.1] },
+  )
+}
+
+/// The pair of a path's value and the values of `changed` it leaves unchanged.
+fn unchanged(
+  mut t: Translator,
+  value: NamedTerm,
+  changed: []Changed,
+  result: NamedTerm,
+) -> NamedTerm ! ProofError {
+  state := together(mut t, changed)!
+  paired(mut t, value, after: state.0, changed, result)
+}
+
+/// A path's value with the values of `changed` after it, as one pair.
+fn paired(
+  mut t: Translator,
+  value, after: NamedTerm,
+  changed: []Changed,
+  result: NamedTerm,
+) -> NamedTerm ! ProofError {
+  pair := tuple_info(mut t, count: 2)!
+  state := together(mut t, changed)!
+  call(function: pair.constructors[0].name, arguments: [result, state.1, value, after])
+}
+
+/// The pair of `yes` or `no`, two paths (each from `branch_ahead` or `unchanged`), chosen by `tested`.
+fn paths_by(
+  mut t: Translator,
+  tested, yes, no: NamedTerm,
+  changed: []Changed,
+  result: NamedTerm,
+) -> NamedTerm ! ProofError {
+  pair := tuple_info(mut t, count: 2)!
+  state := together(mut t, changed)!
+  bool_choice(
+    subject: tested,
+    result:  Applied { function: Name(pair.name), arguments: [result, state.1] },
+    yes,
+    no,
+  )
+}
+
+/// A choice between paths, `choice`, the pair of a value and the values of `changed` after it, read ahead of the statement: one entry takes the pair apart into the choice's value, `ahead.N`, and the values of `changed`, which are then rebound. Gives `ahead.N`.
+fn chosen_ahead(
+  mut t: Translator,
+  mut f: Frame,
+  choice: NamedTerm,
+  changed: []Changed,
+  result: NamedTerm,
+) -> NamedTerm ! ProofError {
+  pair := tuple_info(mut t, count: 2)!
+  state := together(mut t, changed)!
+  name := f"ahead.{f.ahead.len()}"
+  after := f"{name}.after"
+  mut f.ahead.push(
+    Entry {
+      name: "_",
+      domain: Applied { function: Name(pair.name), arguments: [result, state.1] },
+      term: choice,
+      parts: (pair, [result, state.1], [name, after]),
+    },
+  )
+  f.ahead += rebound(mut t, changed, term: Name(after))!
+  f.ahead_changed += [one.name for one in changed]
+  Name(name)
 }
 
 /// A loop read as a map: `mut made: List[U] = []`, then `for item in items { mut made.push(e) }`, makes `made` the list of `e` for each item, built by the recursor of `items`' type. `None` when the three are another shape.
@@ -6734,10 +6940,11 @@ fn arm_names(mut f: Frame, constructor: ConstructorInfo, shape: Shape) -> []Stri
   names
 }
 
-/// What a match's arms are read as: values, the variables they change, or values the rest of a block takes (an arm that ends in a `return` gives the returned value).
+/// What a match's arms are read as: values, the variables they change, each value paired with the variables it changes (`branch_ahead`), or values the rest of a block takes (an arm that ends in a `return` gives the returned value).
 type ArmMode =
   | ArmValue
   | ArmEffect { changed: []Changed }
+  | ArmAhead { changed: []Changed, result: NamedTerm }
   | ArmContinue { rest: NamedTerm }
 
 /// A match's arms as values, one per constructor in the type's order; an arm for every value fills the constructors left. `others` are rebound around each arm's value (a recursive function's other parameters).
@@ -6765,6 +6972,13 @@ fn arms_of(
     body: NamedTerm = match mode {
       ArmValue => value(mut t, mut f, e: arm.body)!,
       ArmEffect { changed } => after_block(mut t, mut f, body: arm.body, changed)!,
+      ArmAhead { changed, result } => branch_ahead(
+        mut t,
+        mut f,
+        branch: arm.body,
+        changed,
+        result,
+      )!,
       ArmContinue { rest } => if ends_in_return(arm.body) {
         outer := f.may_return
         f.may_return = true
