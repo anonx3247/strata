@@ -132,6 +132,11 @@ impl FrozenRegion {
   }
 }
 
+/// `_value` given one holder that is never let go of, so it is never freed and its memory is given back when the process exits (SPEC.md 10.1): for a large value a program has no more use for just before it ends, whose release would only cost time.
+pub fn kept_until_exit[T](_value: T) {
+  retain(_value)
+}
+
 /// The value of `region { body }`: the body's value frozen where it is when it is held only within itself, else copied into a region of the runtime's; never counted from then until the region closes, which gives the original its counts back and lets go of it (SPEC.md 10.4).
 pub fn frozen_sealed[T](_value: T, region: FrozenRegion) -> T {
   made := strata_freeze(value: word_of(_value), copy: copy_routine_of(_value))
