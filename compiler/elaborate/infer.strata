@@ -3955,6 +3955,7 @@ fn call_function(
     place += 1
   }
   result := substitute(declared: info.result, arguments: instantiation)
+  frozen_cell_refused(mut state, position, declared: result)
   match target {
     Static { definition, .. } => if definition == state.core.make_channel
       || definition == state.core.make_reply_channel {
@@ -9924,11 +9925,7 @@ fn allocator_block(
       None => (),
     }
     if wrapper == Some(state.core.frozen_value) && holds_cell(state, declared) {
-      report(
-        mut state,
-        position,
-        message: "a value that holds an `Atomic` or a `Mutex` can't be frozen: a frozen region's blocks are not counted, so the cell's holder would never be let go of (SPEC.md 10.8)",
-      )
+      report(mut state, position, message: FROZEN_CELL)
     }
   }
   allocated := make(
@@ -9986,6 +9983,20 @@ fn holds_cell(state: State, declared: Type) -> Bool {
   type_holds(state, declared, key: state.core.atomic)
     || type_holds(state, declared, key: state.core.mutex)
 }
+
+/// A call giving a `Frozen[T]` whose `T` holds an `Atomic` or a `Mutex` is refused (SPEC.md 10.8), as `region.freeze(x)` with `x` holding one.
+fn frozen_cell_refused(mut state: State, position: usize, declared: Type) {
+  match top(state, declared) {
+    TypeNamed { key, arguments } => if key == state.core.frozen_value
+      && arguments.any(argument -> holds_cell(state, declared: argument)) {
+      report(mut state, position, message: FROZEN_CELL)
+    },
+    _ => (),
+  }
+}
+
+/// Why a value holding a cell can't be frozen (SPEC.md 10.8).
+let FROZEN_CELL: String = "a value that holds an `Atomic` or a `Mutex` can't be frozen: a frozen region's blocks are not counted, so the cell's holder would never be let go of (SPEC.md 10.8)"
 
 /// Whether code calls `atomic` or `mutex` itself.
 fn makes_cell(state: State, node: walk.Node) -> Bool {
