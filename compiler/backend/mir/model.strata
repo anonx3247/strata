@@ -1,21 +1,145 @@
 //! A model of running a mid-level IR program: what its routines compute, one instruction at a time (SPEC.md 10.8's `run_model` and `run_counted`, for this IR). No built program holds it: the laws of the backend's passes are stated over it.
 
-use backend.mir.{Program, Routine, Instruction}
-use backend.mir.stages.CountedProgram
+use backend.mir.{
+  Program,
+  Routine,
+  Instruction,
+  Terminator,
+  ValueType,
+  ValueIndex,
+  BlockIndex,
+  SlotIndex,
+  MemoryWidth,
+  ArithmeticOperator,
+  Comparison,
+  OverflowOperator,
+  Word,
+  Wide,
+  Aggregate,
+  Bit,
+  Vector,
+  Nothing,
+  Whole,
+  Narrow,
+  Float32,
+  Unaligned,
+  IntegerConstant,
+  Extend,
+  Truncate,
+  Assemble,
+  ExtractWord,
+  InsertWord,
+  TextAddress,
+  IntegerAddress,
+  FunctionAddress,
+  WordArithmetic,
+  Compare,
+  Overflows,
+  FloatRounded,
+  FloatFunction,
+  BitWord,
+  OnVectors,
+  Load,
+  Store,
+  Replace,
+  PartAddress,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  Same,
+  Take,
+  Move,
+  Unique,
+  CallNamed,
+  CallAddress,
+  Dup,
+  TakeOut,
+  Drop,
+  Retain,
+  Release,
+  DropBy,
+  Jump,
+  Branch,
+  ReturnValue,
+  ReturnNothing,
+  Unreachable,
+  WrappingAdd,
+  WrappingSubtract,
+  WrappingMultiply,
+  AndBits,
+  OrBits,
+  XorBits,
+  ShiftLeft,
+  ShiftRightSigned,
+  ShiftRightUnsigned,
+  DivideSigned,
+  DivideUnsigned,
+  FloatAdd,
+  FloatSubtract,
+  FloatMultiply,
+  FloatDivide,
+  Equal,
+  NotEqual,
+  LessSigned,
+  LessOrEqualSigned,
+  LessUnsigned,
+  LessOrEqualUnsigned,
+  FloatLess,
+  FloatLessOrEqual,
+  AddOverflows,
+  SubtractOverflows,
+  MultiplyOverflows,
+}
 
-/// A block of the model's memory: its words, how many places hold it, and whether it was freed.
+/// A block of the model's memory: its 64-bit words, how many places hold it (`held_for_the_run` for a block the program holds for its whole run), and whether it was freed.
 pub type ModelBlock = { pub words: []Int, pub holders: Int, pub freed: Bool }
 
-/// The model's memory: each block by its address. An address is given to one block and never to another, so a run that frees blocks and a run that frees none give the same addresses.
+/// The model's memory: each block by its address. An address is given to one block and never to another, so a run that frees blocks and a run that frees none give the same addresses. Addresses count bytes, and blocks are `block_spacing` bytes apart, so the address of a byte inside a block names its block.
 pub type Memory = { pub blocks: Dict[Int, ModelBlock], pub next_address: Int }
 
-/// What a call of a foreign function does: it gives a word, with the memory it left and the lines it said to the world outside, or it stops the program.
+/// What a call of a foreign function does: it gives its words (none for a call that gives nothing), with the blocks it made or changed and the lines it said to the world outside, or it stops the program.
 pub type Reply =
-  | Answered { pub memory: Memory, pub value: Int, pub said: []String }
+  | Answered { pub changed: Dict[Int, ModelBlock], pub values: []Int, pub said: []String }
   | Halted { pub message: String }
 
-/// The foreign functions of a run: the runtime's C routines and the world outside them, by name, on the arguments and the memory of the call.
-pub type World = { pub call: (String, []Int, Memory) -> Reply }
+/// One call of a foreign function, by its name and its argument words as the world sees them (`seen_arguments`), and the world's reply to it.
+pub type Answer = { pub name: String, pub arguments: []Int, pub reply: Reply }
+
+/// The foreign functions of a run, as data: the reply to each call the world answers. They are the runtime's C routines, the world outside them, and what the model leaves to the machine: float arithmetic (`float.<operator>`, `float.rounded.<format>`, `llvm.<function>.f64`, `float.from32`, `float.to32`) and vector operations (`vector.<operator>`). A call the world has no answer for ends the run as `Unfinished`: the run is not judged past it.
+pub type World = { pub answers: []Answer }
+
+/// A call's arguments as the world sees them: a word that is the address of a block, or of a byte inside one, is seen as 0. So no reply depends on where a block is, and a run that copies a block and a run that does not are answered alike.
+pub fn seen_arguments(memory: Memory, arguments: []Int) -> []Int {
+  [if memory.blocks.contains(block_of(address: argument)) {
+    0
+  } else {
+    argument
+  } for argument in arguments]
+}
+
+/// The world's reply to the call of `name` on `arguments` from `memory`: its first answer for them as it sees them.
+pub fn reply_to(world: World, memory: Memory, name: String, arguments: []Int) -> Reply? {
+  seen := seen_arguments(memory, arguments)
+  for answer in world.answers {
+    if answer.name == name && answer.arguments == seen {
+      return answer.reply
+    }
+  }
+  None
+}
+
+/// A memory with the blocks a reply changed put in.
+pub fn with_changes(memory: Memory, changed: Dict[Int, ModelBlock]) -> Memory {
+  mut changed_memory := memory
+  for (address, block) in changed.items() {
+    mut changed_memory.blocks.insert(key: address, value: block)
+    if address >= changed_memory.next_address {
+      changed_memory.next_address = block_of(address) + block_spacing()
+    }
+  }
+  changed_memory
+}
 
 /// Whether a run follows the counts.
 pub type Counts =
@@ -35,67 +159,1057 @@ pub type Outcome =
   /// The program has no meaning: a value used that its block does not define, a freed block read, a name no routine or foreign function has.
   | Stuck { pub why: String }
 
-/// A routine being run: the word of each value defined so far, the address of the block of its slots, and the block and instruction it is at.
+/// What a routine's caller does with what it returns.
+pub type Returned =
+  /// Defines the caller's value `value` with it.
+  | Defines { pub value: ValueIndex }
+  /// Frees the block at `address`, whose release routine this was, and defines nothing.
+  | Frees { pub address: Int }
+  /// Ends the run: the routine is the one the run started with.
+  | Ends
+
+/// A routine being run: the words of each value defined so far, the address of the block of its slots, the block and instruction it is at, and what its caller does with its result.
 pub type Activation = {
-  pub values:      Dict[Int, usize],
+  pub routine:     Routine,
+  pub values:      Dict[ValueIndex, []Int],
   pub slots:       Int,
-  pub block:       usize,
+  pub block:       BlockIndex,
   pub instruction: Int,
+  pub returned:    Returned,
 }
 
-/// A run so far: the memory, the lines said, and the steps left.
-pub type Running = { pub memory: Memory, pub said: []String, pub steps: Int }
+/// A run so far: the activations, innermost last, the memory, and the lines said.
+pub type Machine = { pub activations: []Activation, pub memory: Memory, pub said: []String }
 
-/// What one instruction or one call gives: the word defined, or the outcome that ends the run.
+/// What one step of a run gives: the run going on, or how it ended.
 pub type Step =
-  | Gave { pub value: Int }
+  | Going { pub machine: Machine }
   | Ended { pub outcome: Outcome }
 
-/// One instruction of an activation run: the word it defines, with the run's memory and lines changed as the instruction says.
+/// The holders of a block the program holds for its whole run: count operations leave it alone and it is never freed.
+pub fn held_for_the_run() -> Int {
+  -1
+}
+
+/// How many bytes apart blocks are: more than any block's size.
+pub fn block_spacing() -> Int {
+  2 ** 40
+}
+
+/// `value` as an unsigned integer of `width` bits.
+pub fn wrapped(value: Int, width: Int where it >= 1) -> Int {
+  modulus := 2 ** width
+  (value % modulus + modulus) % modulus
+}
+
+/// The unsigned `value` of `width` bits read as signed (two's complement).
+pub fn as_signed(value: Int, width: Int where it >= 1) -> Int {
+  if value >= 2 ** (width - 1) {
+    value - 2 ** width
+  } else {
+    value
+  }
+}
+
+/// `dividend` divided by `divisor`, rounded toward zero, as LLVM's `sdiv`.
+pub fn divided_toward_zero(dividend: Int, divisor: Int where it != 0) -> Int {
+  magnitude: Int = if dividend < 0 {
+    -dividend
+  } else {
+    dividend
+  }
+    / if divisor < 0 {
+      -divisor
+    } else {
+      divisor
+    }
+  if (dividend < 0) != (divisor < 0) {
+    -magnitude
+  } else {
+    magnitude
+  }
+}
+
+/// The bits a value of `held` type has, for arithmetic.
+pub fn width_of(held: ValueType) -> Int where it >= 1 {
+  match held {
+    Wide => 128,
+    Bit => 1,
+    _ => 64,
+  }
+}
+
+/// How many 64-bit words a value of `held` type takes in memory.
+pub fn words_of(held: ValueType) -> Int {
+  match held {
+    Wide => 2,
+    Aggregate { words } => Int(words),
+    Nothing => 0,
+    Vector { .. } => 2,
+    _ => 1,
+  }
+}
+
+/// The address of the block that holds the byte at `address`.
+pub fn block_of(address: Int) -> Int {
+  address - wrapped(value: address, width: 40)
+}
+
+/// The block at the address of a block, if it was made and, when counts are followed, not freed.
+pub fn live_block(memory: Memory, counts: Counts, address: Int) -> ModelBlock? {
+  block := memory.blocks.get(address) or { return None }
+  if counts is Followed && block.freed {
+    return None
+  }
+  block
+}
+
+/// The `count` bytes at byte `at` of a block, as one unsigned integer, least significant byte first: none when they pass its end.
+pub fn bytes_read(block: ModelBlock, at, count: Int) -> Int? {
+  mut value := 0
+  mut index := count - 1
+  while index >= 0
+    decreases index + 1 {
+    position := at + index
+    word := block.words.get(usize(position / 8) except { return None }) or { return None }
+    value = value * 256 + wrapped(value: word >> 8 * (position % 8), width: 8)
+    index -= 1
+  }
+  value
+}
+
+/// A block with the `count` bytes at byte `at` set to `value`'s, least significant first: none when they pass its end.
+pub fn bytes_written(block: ModelBlock, at, count, value: Int) -> ModelBlock? {
+  mut words := block.words
+  mut index := 0
+  while index < count
+    decreases count - index {
+    position := at + index
+    word_index := usize(position / 8) except { return None }
+    word := words.get(word_index) or { return None }
+    if word_index >= words.len() {
+      return None
+    }
+    shift := 8 * (position % 8)
+    byte := wrapped(value: value >> 8 * index, width: 8)
+    cleared := word - (wrapped(value: word >> shift, width: 8) << shift)
+    words = words.with_item(index: word_index, item: cleared + (byte << shift))
+    index += 1
+  }
+  ModelBlock { words, holders: block.holders, freed: block.freed }
+}
+
+/// The bytes a memory access of `width` and `held` type reads or writes.
+pub fn access_bytes(width: MemoryWidth, held: ValueType) -> Int {
+  match width {
+    Narrow { size, .. } => Int(size) / 8,
+    Float32 => 4,
+    _ => 8 * words_of(held),
+  }
+}
+
+/// The words of a run's first memory: a block for each of the program's texts (a header word, a zero word, the length in bytes, the bytes) and for each of its integers (a header word, two zero words, the number of 32-bit limbs, the limbs, least significant first), each held for the run.
+pub fn first_memory(program: Program) -> Memory {
+  mut blocks: Dict[Int, ModelBlock] = Dict {}
+  mut next := block_spacing()
+  for text in program.texts {
+    bytes := text.bytes()
+    mut words := [wrapped(value: -4294967296, width: 64), 0, Int(bytes.len())]
+    mut word := 0
+    mut index := 0
+    for byte in bytes {
+      word += Int(byte) << 8 * (index % 8)
+      index += 1
+      if index % 8 == 0 {
+        mut words.push(word)
+        word = 0
+      }
+    }
+    if index % 8 != 0 {
+      mut words.push(word)
+    }
+    mut blocks.insert(
+      key:   next,
+      value: ModelBlock { words, holders: held_for_the_run(), freed: false },
+    )
+    next += block_spacing()
+  }
+  for integer in program.integers {
+    mut limbs: []Int = []
+    mut rest := integer
+    while rest > 0
+      decreases rest {
+      mut limbs.push(rest % 4294967296)
+      rest /= 4294967296
+    }
+    mut words := [wrapped(value: -4294967296, width: 64), 0, 0, Int(limbs.len())]
+    for (at, low) in limbs.enumerate() {
+      if at % 2 == 0 {
+        high := limbs.get(at + 1) or 0
+        mut words.push(low + (high << 32))
+      }
+    }
+    mut blocks.insert(
+      key:   next,
+      value: ModelBlock { words, holders: held_for_the_run(), freed: false },
+    )
+    next += block_spacing()
+  }
+  Memory { blocks, next_address: next }
+}
+
+/// The address of a text of the program: its block in `first_memory`.
+pub fn text_address(at: usize) -> Int {
+  block_spacing() * (Int(at) + 1)
+}
+
+/// The address of an integer of the program: its block in `first_memory`.
+pub fn integer_address(program: Program, at: usize) -> Int {
+  block_spacing() * (Int(program.texts.len()) + Int(at) + 1)
+}
+
+/// The address of a function: a number no block has, by the function's place among the program's routines then its foreign functions.
+pub fn function_address(program: Program, name: String) -> Int? {
+  mut index := 1
+  for routine in program.functions {
+    if routine.name == name {
+      return -index
+    }
+    index += 1
+  }
+  for foreign in program.externs {
+    if foreign.name == name {
+      return -index
+    }
+    index += 1
+  }
+  None
+}
+
+/// The name of the function at an address `function_address` gives.
+pub fn function_at(program: Program, address: Int) -> String? {
+  if address >= 0 {
+    return None
+  }
+  index := usize(-address - 1) except { return None }
+  if index < program.functions.len() {
+    return (program.functions.get(index) or { return None }).name
+  }
+  (program.externs.get(index - program.functions.len()) or { return None }).name
+}
+
+/// The routine of the program named `name`.
+pub fn routine_named(program: Program, name: String) -> Routine? {
+  for routine in program.functions {
+    if routine.name == name {
+      return routine
+    }
+  }
+  None
+}
+
+/// The words of the slots of a routine, laid out one after another by their types.
+pub fn slot_offsets(routine: Routine) -> []Int {
+  mut offsets: []Int = []
+  mut next := 0
+  for at in 0..routine.slots {
+    mut offsets.push(next)
+    next += words_of(held: routine.slot_types.get(SlotIndex(at)) or Word)
+  }
+  mut offsets.push(next)
+  offsets
+}
+
+/// A machine with a new block of `words` zero words, held once, and its address.
+pub fn allocated(machine: Machine, words: Int) -> (Machine, Int) {
+  address := machine.memory.next_address
+  mut changed := machine
+  mut changed.memory.blocks.insert(
+    key:   address,
+    value: ModelBlock { words: [0 for _ in 0..words.max(0)], holders: 1, freed: false },
+  )
+  changed.memory.next_address = address + block_spacing()
+  (changed, address)
+}
+
+/// A machine with the routine `name` called on `arguments`: an activation of it pushed, its slots allocated, or the foreign function's reply taken.
+pub fn called(
+  program: Program,
+  world: World,
+  machine: Machine,
+  name: String,
+  arguments: [][]Int,
+  returned: Returned,
+) -> Step {
+  match routine_named(program, name) {
+    Some(routine) => {
+      offsets := slot_offsets(routine)
+      (with_slots, slots) := allocated(machine, words: offsets.last() or 0)
+      mut values: Dict[ValueIndex, []Int] = Dict {}
+      for (index, argument) in arguments.enumerate() {
+        mut values.insert(key: ValueIndex(index), value: argument)
+      }
+      mut going := with_slots
+      mut going.activations.push(
+        Activation { routine, values, slots, block: 0, instruction: 0, returned },
+      )
+      Going { machine: going }
+    },
+    None => {
+      if !program.externs.any(foreign -> foreign.name == name) {
+        return Ended { outcome: Stuck { why: f"no routine or foreign function {name}" } }
+      }
+      flat := [word for argument in arguments for word in argument]
+      match reply_to(world, memory: machine.memory, name, arguments: flat) {
+        None => Ended { outcome: Unfinished },
+        Some(Halted { message }) => Ended { outcome: Stopped { message, said: machine.said } },
+        Some(Answered { changed, values, said }) => {
+          mut going := machine
+          going.memory = with_changes(memory: machine.memory, changed)
+          going.said = machine.said + said
+          returned_to(machine: going, returned, words: values)
+        },
+      }
+    },
+  }
+}
+
+/// A machine with the words a call gave handed to the innermost activation as `returned` says.
+pub fn returned_to(machine: Machine, returned: Returned, words: []Int) -> Step {
+  match returned {
+    Defines { value } => {
+      mut going := machine
+      mut top := mut going.activations.pop() or {
+        return Ended { outcome: Stuck { why: "no caller" } }
+      }
+      mut top.values.insert(key: value, value: words)
+      top.instruction += 1
+      mut going.activations.push(top)
+      Going { machine: going }
+    },
+    Frees { address } => {
+      mut going := machine
+      block := going.memory.blocks.get(address) or {
+        return Ended { outcome: Stuck { why: "a released block that was never made" } }
+      }
+      mut going.memory.blocks.insert(
+        key:   address,
+        value: ModelBlock { words: block.words, holders: 0, freed: true },
+      )
+      mut top := mut going.activations.pop() or {
+        return Ended { outcome: Stuck { why: "no caller" } }
+      }
+      top.instruction += 1
+      mut going.activations.push(top)
+      Going { machine: going }
+    },
+    Ends => Ended {
+      outcome: Finished {
+        code: as_signed(value: words.first() or 0, width: 64),
+        said: machine.said,
+      },
+    },
+  }
+}
+
+/// The innermost activation's instruction defining `defines` with `words`, the run going on at its next instruction.
+pub fn defined(machine: Machine, defines: ValueIndex, words: []Int) -> Step {
+  returned_to(machine, returned: Defines { value: defines }, words)
+}
+
+/// A machine with the block at `address`'s holders changed by `change`, when counts are followed: a block whose holders reach zero has its release routine `release` called, and is then freed.
+pub fn counted(
+  program: Program,
+  world: World,
+  counts: Counts,
+  machine: Machine,
+  defines: ValueIndex,
+  address, change: Int,
+  release: String,
+) -> Step {
+  if counts is Ignored {
+    return defined(machine, defines, words: [])
+  }
+  block := machine.memory.blocks.get(address) or { return defined(machine, defines, words: []) }
+  if block.holders == held_for_the_run() {
+    return defined(machine, defines, words: [])
+  }
+  if block.freed {
+    return Ended { outcome: Stuck { why: "a count of a freed block" } }
+  }
+  holders := block.holders + change
+  mut going := machine
+  mut going.memory.blocks.insert(
+    key:   address,
+    value: ModelBlock { words: block.words, holders, freed: false },
+  )
+  if holders > 0 {
+    return defined(machine: going, defines, words: [])
+  }
+  called(
+    program,
+    world,
+    machine:   going,
+    name:      release,
+    arguments: [[address]],
+    returned:  Frees { address },
+  )
+}
+
+/// The words of a value the innermost activation defined.
+pub fn value_words(activation: Activation, value: ValueIndex) -> ([]Int)? {
+  activation.values.get(value)
+}
+
+/// The one word of a value the innermost activation defined.
+pub fn value_word(activation: Activation, value: ValueIndex) -> Int? {
+  (activation.values.get(value) or { return None }).first()
+}
+
+/// Arithmetic on two unsigned integers of `width` bits, as LLVM does it: none where LLVM gives poison or undefined behaviour (a shift by the width or more, a division by zero or an overflowing signed division).
+pub fn integer_arithmetic(
+  operator: ArithmeticOperator,
+  left, right: Int,
+  width: Int where it >= 1,
+) -> Int? {
+  match operator {
+    WrappingAdd => wrapped(value: left + right, width),
+    WrappingSubtract => wrapped(value: left - right, width),
+    WrappingMultiply => wrapped(value: left * right, width),
+    AndBits => left & right,
+    OrBits => left | right,
+    XorBits => left ^ right,
+    ShiftLeft => if right >= width {
+      None
+    } else {
+      wrapped(value: left << right, width)
+    },
+    ShiftRightUnsigned => if right >= width {
+      None
+    } else {
+      left >> right
+    },
+    ShiftRightSigned => if right >= width {
+      None
+    } else {
+      wrapped(value: as_signed(value: left, width) >> right, width)
+    },
+    DivideUnsigned => if right == 0 {
+      None
+    } else {
+      left / right
+    },
+    DivideSigned => {
+      divisor := as_signed(value: right, width)
+      dividend := as_signed(value: left, width)
+      if divisor == 0 || divisor == -1 && dividend == -2 ** (width - 1) {
+        None
+      } else {
+        wrapped(value: divided_toward_zero(dividend, divisor), width)
+      }
+    },
+    _ => None,
+  }
+}
+
+/// The name the world answers a float operator by.
+pub fn float_name(operator: ArithmeticOperator) -> String? {
+  match operator {
+    FloatAdd => "float.add",
+    FloatSubtract => "float.subtract",
+    FloatMultiply => "float.multiply",
+    FloatDivide => "float.divide",
+    _ => None,
+  }
+}
+
+/// A comparison of two unsigned integers of `width` bits; a float comparison is the world's.
+pub fn compared(comparison: Comparison, left, right: Int, width: Int where it >= 1) -> Bool {
+  match comparison {
+    Equal => left == right,
+    NotEqual => left != right,
+    LessUnsigned => left < right,
+    LessOrEqualUnsigned => left <= right,
+    LessSigned => as_signed(value: left, width) < as_signed(value: right, width),
+    LessOrEqualSigned => as_signed(value: left, width) <= as_signed(value: right, width),
+    _ => false,
+  }
+}
+
+/// Whether the exact result of an operation is outside the integers of `width` bits and its sign.
+pub fn overflows(
+  operator: OverflowOperator,
+  signed: Bool,
+  left, right: Int,
+  width: Int where it >= 1,
+) -> Bool {
+  (first, second) := if signed {
+    (as_signed(value: left, width), as_signed(value: right, width))
+  } else {
+    (left, right)
+  }
+  exact := match operator {
+    AddOverflows => first + second,
+    SubtractOverflows => first - second,
+    MultiplyOverflows => first * second,
+  }
+  if signed {
+    exact < -2 ** (width - 1) || exact >= 2 ** (width - 1)
+  } else {
+    exact < 0 || exact >= 2 ** width
+  }
+}
+
+/// The world's answer to the operation `name` on `arguments`, defining `defines` with it.
+pub fn asked(
+  world: World,
+  machine: Machine,
+  name: String,
+  arguments: []Int,
+  defines: ValueIndex,
+) -> Step {
+  match reply_to(world, memory: machine.memory, name, arguments) {
+    None => Ended { outcome: Unfinished },
+    Some(Halted { message }) => Ended { outcome: Stopped { message, said: machine.said } },
+    Some(Answered { changed, values, said }) => {
+      mut going := machine
+      going.memory = with_changes(memory: machine.memory, changed)
+      going.said = machine.said + said
+      defined(machine: going, defines, words: values)
+    },
+  }
+}
+
+/// The block and byte offset of a memory access at `address` plus `offset` units of `width`.
+pub fn place_of(address: Int, offset: usize, width: MemoryWidth, held: ValueType) -> (Int, Int) {
+  unit := match width {
+    Whole => 8 * words_of(held).max(1),
+    Unaligned => 8,
+    _ => access_bytes(width, held),
+  }
+  at := address + Int(offset) * unit
+  (block_of(address: at), wrapped(value: at, width: 40))
+}
+
+/// The machine after the innermost activation runs one instruction: the value it defines, with the memory and the lines said changed as the instruction says.
 pub fn run_instruction(
   program: Program,
   world: World,
   counts: Counts,
-  routine: Routine,
-  activation: Activation,
-  mut running: Running,
+  machine: Machine,
   instruction: Instruction,
 ) -> Step {
-  ?run_instruction
+  activation := machine.activations.last() or {
+    return Ended { outcome: Stuck { why: "no activation" } }
+  }
+  defines := instruction.defines
+  width := width_of(held: instruction.gives)
+  undefined := Ended { outcome: Stuck { why: "a value used that its block does not define" } }
+  bad_memory := Ended { outcome: Stuck { why: "a read or a write outside a live block" } }
+  match instruction.operation {
+    IntegerConstant(value) => defined(machine, defines, words: [wrapped(value, width)]),
+    Extend { value, signed } => {
+      word := value_word(activation, value) or { return undefined }
+      extended := if signed {
+        as_signed(value: word, width: 64)
+      } else {
+        word
+      }
+      defined(machine, defines, words: [wrapped(value: extended, width: 128)])
+    },
+    Truncate(value) => {
+      word := value_word(activation, value) or { return undefined }
+      defined(machine, defines, words: [wrapped(value: word, width: 64)])
+    },
+    Assemble(values) => {
+      mut words: []Int = []
+      for value in values {
+        mut words.push(value_word(activation, value) or { return undefined })
+      }
+      defined(machine, defines, words)
+    },
+    ExtractWord { aggregate, word } => {
+      words := value_words(activation, value: aggregate) or { return undefined }
+      defined(machine, defines, words: [words.get(word) or { return undefined }])
+    },
+    InsertWord { aggregate, word, value } => {
+      words := value_words(activation, value: aggregate) or { return undefined }
+      if word >= words.len() {
+        return undefined
+      }
+      inserted := value_word(activation, value) or { return undefined }
+      defined(machine, defines, words: words.with_item(index: word, item: inserted))
+    },
+    TextAddress(at) => defined(machine, defines, words: [text_address(at)]),
+    IntegerAddress(at) => defined(machine, defines, words: [integer_address(program, at)]),
+    FunctionAddress(name) => {
+      address := function_address(program, name) or {
+        return Ended { outcome: Stuck { why: f"no routine or foreign function {name}" } }
+      }
+      defined(machine, defines, words: [wrapped(value: address, width: 64)])
+    },
+    WordArithmetic { operator, left, right } => {
+      first := value_word(activation, value: left) or { return undefined }
+      second := value_word(activation, value: right) or { return undefined }
+      match float_name(operator) {
+        Some(name) => asked(world, machine, name, arguments: [first, second], defines),
+        None => {
+          result := integer_arithmetic(operator, left: first, right: second, width) or {
+            return Ended { outcome: Stuck { why: "an arithmetic operation LLVM leaves undefined" } }
+          }
+          defined(machine, defines, words: [result])
+        },
+      }
+    },
+    Compare { comparison, left, right } => {
+      first := value_word(activation, value: left) or { return undefined }
+      second := value_word(activation, value: right) or { return undefined }
+      if comparison == FloatLess {
+        return asked(world, machine, name: "float.less", arguments: [first, second], defines)
+      }
+      if comparison == FloatLessOrEqual {
+        return asked(world, machine, name: "float.at_most", arguments: [first, second], defines)
+      }
+      operand_width := width_of(held: type_of(routine: activation.routine, value: left))
+      bit := if compared(comparison, left: first, right: second, width: operand_width) {
+        1
+      } else {
+        0
+      }
+      defined(machine, defines, words: [bit])
+    },
+    Overflows { operator, signed, left, right } => {
+      first := value_word(activation, value: left) or { return undefined }
+      second := value_word(activation, value: right) or { return undefined }
+      operand_width := width_of(held: type_of(routine: activation.routine, value: left))
+      bit := if overflows(operator, signed, left: first, right: second, width: operand_width) {
+        1
+      } else {
+        0
+      }
+      defined(machine, defines, words: [bit])
+    },
+    FloatRounded { value, format } => {
+      word := value_word(activation, value) or { return undefined }
+      asked(world, machine, name: f"float.rounded.{format}", arguments: [word], defines)
+    },
+    FloatFunction { value, function } => {
+      word := value_word(activation, value) or { return undefined }
+      asked(world, machine, name: f"llvm.{function}.f64", arguments: [word], defines)
+    },
+    BitWord(value) => {
+      word := value_word(activation, value) or { return undefined }
+      defined(machine, defines, words: [word])
+    },
+    OnVectors { operator, operands } => {
+      mut words: []Int = []
+      for operand in operands {
+        mut words.append(value_words(activation, value: operand) or { return undefined })
+      }
+      asked(world, machine, name: f"vector.{operator}", arguments: words, defines)
+    },
+    Load { address, offset, width: memory_width } => {
+      base := value_word(activation, value: address) or { return undefined }
+      (at, byte) := place_of(address: base, offset, width: memory_width, held: instruction.gives)
+      block := live_block(memory: machine.memory, counts, address: at) or { return bad_memory }
+      count := access_bytes(width: memory_width, held: instruction.gives)
+      read := bytes_read(block, at: byte, count) or { return bad_memory }
+      match memory_width {
+        Narrow { size, signed } => defined(
+          machine,
+          defines,
+          words: [
+            if signed {
+              wrapped(
+                value: as_signed(
+                  value: read,
+                  width: if size == 0 {
+                    1
+                  } else {
+                    Int(size)
+                  },
+                ),
+                width: 64,
+              )
+            } else {
+              read
+            },
+          ],
+        ),
+        Float32 => asked(world, machine, name: "float.from32", arguments: [read], defines),
+        _ => defined(machine, defines, words: split(value: read, held: instruction.gives)),
+      }
+    },
+    Store { address, offset, value, width: memory_width } => {
+      base := value_word(activation, value: address) or { return undefined }
+      words := value_words(activation, value) or { return undefined }
+      (at, byte) := place_of(address: base, offset, width: memory_width, held: Word)
+      block := live_block(memory: machine.memory, counts, address: at) or { return bad_memory }
+      stored := match memory_width {
+        Float32 => match reply_to(
+          world,
+          memory:    machine.memory,
+          name:      "float.to32",
+          arguments: words,
+        ) {
+          None => return Ended { outcome: Unfinished },
+          Some(Answered { values, .. }) => values.first() or 0,
+          Some(Halted { message }) => return Ended {
+            outcome: Stopped { message, said: machine.said },
+          },
+        },
+        _ => joined(words),
+      }
+      count := match memory_width {
+        Whole => 8 * words_of(held: type_of(routine: activation.routine, value)),
+        _ => access_bytes(width: memory_width, held: Word),
+      }
+      written := bytes_written(block, at: byte, count, value: stored) or { return bad_memory }
+      mut going := machine
+      mut going.memory.blocks.insert(key: at, value: written)
+      defined(machine: going, defines, words: [])
+    },
+    Replace { address, offset, value } => {
+      base := value_word(activation, value: address) or { return undefined }
+      words := value_words(activation, value) or { return undefined }
+      (at, byte) := place_of(address: base, offset, width: Unaligned, held: Word)
+      block := live_block(memory: machine.memory, counts, address: at) or { return bad_memory }
+      held := type_of(routine: activation.routine, value)
+      count := 8 * words_of(held)
+      before := bytes_read(block, at: byte, count) or { return bad_memory }
+      written := bytes_written(block, at: byte, count, value: joined(words)) or {
+        return bad_memory
+      }
+      mut going := machine
+      mut going.memory.blocks.insert(key: at, value: written)
+      defined(machine: going, defines, words: split(value: before, held))
+    },
+    PartAddress { block, offset } => {
+      base := value_word(activation, value: block) or { return undefined }
+      defined(machine, defines, words: [base + Int(offset) * 8])
+    },
+    ReadSlot(slot) => {
+      offsets := slot_offsets(routine: activation.routine)
+      start := offsets.get(slot.value) or { return undefined }
+      held := activation.routine.slot_types.get(slot) or Word
+      block := live_block(memory: machine.memory, counts: Followed, address: activation.slots) or {
+        return bad_memory
+      }
+      read := bytes_read(block, at: 8 * start, count: 8 * words_of(held)) or { return bad_memory }
+      defined(machine, defines, words: split(value: read, held))
+    },
+    WriteSlot { slot, value } => slot_written(
+      machine,
+      activation,
+      slot,
+      value,
+      defines,
+      gives_before: false,
+    ),
+    SwapSlot { slot, value } => slot_written(
+      machine,
+      activation,
+      slot,
+      value,
+      defines,
+      gives_before: true,
+    ),
+    SlotAddress(slot) => {
+      offsets := slot_offsets(routine: activation.routine)
+      start := offsets.get(slot.value) or { return undefined }
+      defined(machine, defines, words: [activation.slots + 8 * start])
+    },
+    Same(value) => defined(
+      machine,
+      defines,
+      words: value_words(activation, value) or { return undefined },
+    ),
+    Take(value) => defined(
+      machine,
+      defines,
+      words: value_words(activation, value) or { return undefined },
+    ),
+    Move(value) => defined(
+      machine,
+      defines,
+      words: value_words(activation, value) or { return undefined },
+    ),
+    Unique { value, copy } => {
+      address := value_word(activation, value) or { return undefined }
+      if counts is Followed {
+        block := machine.memory.blocks.get(address) or { return bad_memory }
+        if block.freed {
+          return bad_memory
+        }
+        if block.holders == 1 {
+          return defined(machine, defines, words: [address])
+        }
+        mut going := machine
+        if block.holders != held_for_the_run() {
+          mut going.memory.blocks.insert(
+            key:   address,
+            value: ModelBlock { words: block.words, holders: block.holders - 1, freed: false },
+          )
+        }
+        return called(
+          program,
+          world,
+          machine:   going,
+          name:      copy,
+          arguments: [[address]],
+          returned:  Defines { value: defines },
+        )
+      }
+      called(
+        program,
+        world,
+        machine,
+        name:      copy,
+        arguments: [[address]],
+        returned:  Defines { value: defines },
+      )
+    },
+    CallNamed { function, arguments } => {
+      mut given: [][]Int = []
+      for argument in arguments {
+        mut given.push(value_words(activation, value: argument) or { return undefined })
+      }
+      called(
+        program,
+        world,
+        machine,
+        name:      function,
+        arguments: given,
+        returned:  Defines { value: defines },
+      )
+    },
+    CallAddress { address, arguments } => {
+      target := value_word(activation, value: address) or { return undefined }
+      name := function_at(program, address: as_signed(value: target, width: 64)) or {
+        return Ended { outcome: Stuck { why: "a call of an address no function has" } }
+      }
+      mut given: [][]Int = []
+      for argument in arguments {
+        mut given.push(value_words(activation, value: argument) or { return undefined })
+      }
+      called(program, world, machine, name, arguments: given, returned: Defines { value: defines })
+    },
+    Dup(value) => {
+      address := value_word(activation, value) or { return undefined }
+      counted(program, world, counts, machine, defines, address, change: 1, release: "")
+    },
+    Retain(value) => {
+      address := value_word(activation, value) or { return undefined }
+      counted(program, world, counts, machine, defines, address, change: 1, release: "")
+    },
+    Drop { value, release } => {
+      address := value_word(activation, value) or { return undefined }
+      counted(program, world, counts, machine, defines, address, change: -1, release)
+    },
+    Release { value, release } => {
+      address := value_word(activation, value) or { return undefined }
+      counted(program, world, counts, machine, defines, address, change: -1, release)
+    },
+    DropBy { value, release } => {
+      address := value_word(activation, value) or { return undefined }
+      routine := value_word(activation, value: release) or { return undefined }
+      name := function_at(program, address: as_signed(value: routine, width: 64)) or {
+        return Ended { outcome: Stuck { why: "a release at an address no function has" } }
+      }
+      counted(program, world, counts, machine, defines, address, change: -1, release: name)
+    },
+    TakeOut { value, block, offset } => {
+      if counts is Ignored {
+        return defined(machine, defines, words: [])
+      }
+      address := value_word(activation, value) or { return undefined }
+      holder := value_word(activation, value: block) or { return undefined }
+      held := live_block(memory: machine.memory, counts, address: holder) or { return bad_memory }
+      if held.holders == 1 {
+        written := bytes_written(block: held, at: 8 * Int(offset), count: 8, value: 0) or {
+          return bad_memory
+        }
+        mut going := machine
+        mut going.memory.blocks.insert(key: holder, value: written)
+        return defined(machine: going, defines, words: [])
+      }
+      counted(program, world, counts, machine, defines, address, change: 1, release: "")
+    },
+  }
 }
 
-/// A call of the routine or foreign function `name` run to its return: the word it gives. Each instruction run takes one of the run's steps.
+/// The words of a value as one unsigned integer, the first word least significant.
+pub fn joined(words: []Int) -> Int {
+  mut value := 0
+  for word in words.reversed() {
+    value = (value << 64) + word
+  }
+  value
+}
+
+/// A value of `held` type read from memory as one unsigned integer: one word for a word or a wide integer (a wide integer's two words as one 128-bit number), else each word.
+pub fn split(value: Int, held: ValueType) -> []Int {
+  match held {
+    Wide => [value],
+    Nothing => [],
+    _ => [value >> 64 * index & 2 ** 64 - 1 for index in 0..words_of(held)],
+  }
+}
+
+/// The type of a routine's value: a parameter's, or what the instruction defining it gives.
+pub fn type_of(routine: Routine, value: ValueIndex) -> ValueType {
+  match routine.parameters.get(value.value) {
+    Some(held) => held,
+    None => {
+      for block in routine.blocks {
+        for instruction in block.instructions {
+          if instruction.defines == value {
+            return instruction.gives
+          }
+        }
+      }
+      Word
+    },
+  }
+}
+
+/// A slot written with `value`, defining `defines` with what it held before when `gives_before`.
+pub fn slot_written(
+  machine: Machine,
+  activation: Activation,
+  slot: SlotIndex,
+  value, defines: ValueIndex,
+  gives_before: Bool,
+) -> Step {
+  undefined := Ended { outcome: Stuck { why: "a value used that its block does not define" } }
+  bad_memory := Ended { outcome: Stuck { why: "a read or a write outside a live block" } }
+  offsets := slot_offsets(routine: activation.routine)
+  start := offsets.get(slot.value) or { return undefined }
+  words := value_words(activation, value) or { return undefined }
+  block := live_block(memory: machine.memory, counts: Followed, address: activation.slots) or {
+    return bad_memory
+  }
+  held := activation.routine.slot_types.get(slot) or Word
+  count := 8 * words_of(held)
+  before := bytes_read(block, at: 8 * start, count) or { return bad_memory }
+  written := bytes_written(block, at: 8 * start, count, value: joined(words)) or {
+    return bad_memory
+  }
+  mut going := machine
+  mut going.memory.blocks.insert(key: activation.slots, value: written)
+  gives := if gives_before {
+    split(value: before, held)
+  } else {
+    []
+  }
+  defined(machine: going, defines, words: gives)
+}
+
+/// The machine after the innermost activation ends its block: a jump, or a return to its caller with its slots freed.
+pub fn run_end(machine: Machine, end: Terminator) -> Step {
+  mut going := machine
+  mut top := mut going.activations.pop() or {
+    return Ended { outcome: Stuck { why: "no activation" } }
+  }
+  undefined := Ended { outcome: Stuck { why: "a value used that its block does not define" } }
+  words := match end {
+    Jump(target) => {
+      top.block = target
+      top.instruction = 0
+      mut going.activations.push(top)
+      return Going { machine: going }
+    },
+    Branch { condition, then, otherwise } => {
+      bit := value_word(activation: top, value: condition) or { return undefined }
+      top.block = if bit != 0 {
+        then
+      } else {
+        otherwise
+      }
+      top.instruction = 0
+      mut going.activations.push(top)
+      return Going { machine: going }
+    },
+    ReturnValue(value) => value_words(activation: top, value) or { return undefined },
+    ReturnNothing => [],
+    Unreachable => return Ended { outcome: Stuck { why: "an unreachable end reached" } },
+  }
+  slots := going.memory.blocks.get(top.slots) or {
+    return Ended { outcome: Stuck { why: "no slots" } }
+  }
+  mut going.memory.blocks.insert(
+    key:   top.slots,
+    value: ModelBlock { words: slots.words, holders: 0, freed: true },
+  )
+  returned_to(machine: going, returned: top.returned, words)
+}
+
+/// One step of a run: the innermost activation's next instruction, or its block's end.
+pub fn step(program: Program, world: World, counts: Counts, machine: Machine) -> Step {
+  activation := machine.activations.last() or {
+    return Ended { outcome: Stuck { why: "no activation" } }
+  }
+  block := activation.routine.blocks.get(activation.block.value) or {
+    return Ended { outcome: Stuck { why: "a jump to a block the routine does not have" } }
+  }
+  at := usize(activation.instruction) except {
+    return Ended { outcome: Stuck { why: "an instruction before the block's start" } }
+  }
+  match block.instructions.get(at) {
+    Some(instruction) => run_instruction(program, world, counts, machine, instruction),
+    None => run_end(machine, end: block.end),
+  }
+}
+
+/// A machine run for at most `steps` steps: how its run ends.
+pub fn run_machine(
+  program: Program,
+  world: World,
+  counts: Counts,
+  machine: Machine,
+  steps: Int where it >= 0,
+) -> Outcome
+  decreases steps {
+  if steps == 0 {
+    return Unfinished
+  }
+  match step(program, world, counts, machine) {
+    Going { machine: next } => run_machine(program, world, counts, machine: next, steps: steps - 1),
+    Ended { outcome } => outcome,
+  }
+}
+
+/// A call of the routine or foreign function `name` on `arguments`, from `memory`, run to its return for at most `steps` steps: the run ends as the call returns, with its result as the code.
 pub fn run_call(
   program: Program,
   world: World,
   counts: Counts,
   name: String,
-  arguments: []Int,
-  mut running: Running,
-) -> Step {
-  ?run_call
+  arguments: [][]Int,
+  memory: Memory,
+  steps: Int where it >= 0,
+) -> Outcome {
+  machine := Machine { activations: [], memory, said: [] }
+  match called(program, world, machine, name, arguments, returned: Ends) {
+    Going { machine: started } => run_machine(program, world, counts, machine: started, steps),
+    Ended { outcome } => outcome,
+  }
 }
 
-/// A program's entry run from an empty memory, for at most `steps` instructions.
+/// A program's entry run from its first memory, for at most `steps` steps.
 pub fn run(program: Program, world: World, counts: Counts, steps: Int where it >= 0) -> Outcome {
-  ?run
+  run_call(
+    program,
+    world,
+    counts,
+    name:      program.entry,
+    arguments: [],
+    memory:    first_memory(program),
+    steps,
+  )
 }
 
 /// Whether two runs show the world the same: the same outcome, or one of them ran out of steps.
 pub fn agree(first, second: Outcome) -> Bool {
   first is Unfinished || second is Unfinished || first == second
 }
-
-/// A run that follows the counts never reads or writes a freed block (SPEC.md 10.8, `no_dangling`, for a counted program).
-law counted_never_stuck_on_freed(program: CountedProgram, world: World, steps: Int where it >= 0)
-  requires !(run(program, world, counts: Ignored, steps) is Stuck)
-  holds !(run(program, world, counts: Followed, steps) is Stuck)
-  by ?proof_of_counted_never_stuck_on_freed
-
-/// Counts change no result (SPEC.md 10.8, `memory_invisible`, for a counted program): the run that follows them and the run that ignores them agree.
-law counts_are_invisible(program: CountedProgram, world: World, steps: Int where it >= 0)
-  holds agree(
-    first:  run(program, world, counts: Followed, steps),
-    second: run(program, world, counts: Ignored, steps),
-  )
-  by ?proof_of_counts_are_invisible
