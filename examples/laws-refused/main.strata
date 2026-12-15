@@ -1200,3 +1200,19 @@ fn after_lowered(given: Int) -> Int {
 law lowered_stays_positive(given: Int)
   requires given > 0
   holds after_lowered(given) > 0
+/// A list with one item put in at a place.
+fn put_at(xs: []Int, at: usize, value: Int) -> []Int
+  requires at < xs.len() {
+  mut ys := xs
+  ys[at] = value
+  ys
+}
+
+/// False: another place keeps the item it had, not the one put in.
+law put_reads_everywhere(xs: []Int, at, other: usize, value: Int)
+  requires at < xs.len() && other < xs.len()
+  holds put_at(xs, at, value)[other] == value
+  by {
+    unfold put_at
+    simplify
+  }

@@ -720,7 +720,8 @@ pub fn decision_library() -> Library ! ProofError {
   emptied := with_append_empty(library: associative)!
   reversed := with_reverse_append_one(library: emptied)!
   filtered := with_all_filter(library: reversed)!
-  with_append_places(library: filtered)
+  placed := with_append_places(library: filtered)!
+  with_put_places(library: placed)
 }
 
 fn plus(left, right: NamedTerm) -> NamedTerm {
@@ -5407,4 +5408,300 @@ fn member_bound(_below: Bool, _count: NamedTerm) -> NamedTerm {
   } else {
     call(function: "Integer.less_equal", arguments: [Name("first"), Name("i")])
   }
+}
+
+/// A list's count and items after one item is put in at a place: `List.count_with_at` (the count is kept), `List.at_or_with_at_place` (the place reads the item put in, when it is within the list), `List.at_or_with_at_same` (the same at a place proven equal), `List.at_or_with_at_below` and `List.at_or_with_at_above` (every other place that is not below 0 keeps its item).
+fn with_put_places(library: Library) -> Library ! ProofError {
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  place := Name("place")
+  other := Name("other")
+  put := Name("put")
+  counted := (list: NamedTerm) -> call(function: "List.count", arguments: [item, list])
+  read := (list: NamedTerm, at: NamedTerm) -> call(
+    function:  "List.at_or",
+    arguments: [item, list, at, Name("fallback")],
+  )
+  with_put := (list: NamedTerm, at: NamedTerm) -> call(
+    function:  "List.with_at",
+    arguments: [item, list, at, put],
+  )
+  at_most := (left: NamedTerm, right: NamedTerm) -> call(
+    function:  "Integer.less_equal",
+    arguments: [left, right],
+  )
+  before := (value: NamedTerm) -> call(function: "Integer.add", arguments: [value, Number(-1)])
+  cons := call(function: "prepend", arguments: [item, Name("head"), Name("tail")])
+  nothing := call(function: "empty", arguments: [item])
+  gives := (value: NamedTerm, name: String) -> Fact {
+    name: f"{name}.below",
+    proof: call(function: "Integer.at_most_value_gives", arguments: [value, Number(0), Name(name)]),
+  }
+  denies := (value: NamedTerm, name: String) -> Fact {
+    name: f"{name}.above",
+    proof: call(function: "Integer.at_most_value_denies", arguments: [value, Number(0), Name(name)]),
+  }
+  simplified := Simplify { laws: [], once_only: false }
+  mut known := added(
+    library,
+    name:      "List.count_with_at",
+    statement: for_all(
+      binders: [("item", Name("Type")), ("xs", items), ("place", integer()), ("put", item)],
+      body:    equals(
+        carrier: integer(),
+        left:    counted(list: with_put(list: Name("xs"), at: place)),
+        right:   counted(list: Name("xs")),
+      ),
+    ),
+    steps:     [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [simplified] },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [
+              Cases {
+                condition: at_most_value(left: place, right: Number(0)),
+                name: "first",
+                holds_proof: [simplified],
+                fails_proof: [
+                  Fact {
+                    name: "kept",
+                    proof: call(function: "again", arguments: [before(value: place), put]),
+                  },
+                  simplified,
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  known = added(
+    library:   known,
+    name:      "List.at_or_with_at_place",
+    statement: for_all(
+      binders: [
+        ("item", Name("Type")),
+        ("xs", items),
+        ("place", integer()),
+        ("put", item),
+        ("fallback", item),
+        ("low", at_most(left: Number(0), right: place)),
+        ("high", at_most(left: after(place), right: counted(list: Name("xs")))),
+      ],
+      body:    equals(
+        carrier: item,
+        left:    read(list: with_put(list: Name("xs"), at: place), at: place),
+        right:   put,
+      ),
+    ),
+    steps:     [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm {
+            names: [],
+            proof: from_integer_contradiction(
+              goal: equals(
+                carrier: item,
+                left:    read(list: with_put(list: nothing, at: place), at: place),
+                right:   put,
+              ),
+            ),
+          },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [
+              Cases {
+                condition: at_most_value(left: place, right: Number(0)),
+                name: "first",
+                holds_proof: [simplified],
+                fails_proof: [
+                  denies(value: place, name: "first"),
+                  Lemma {
+                    name: "lower",
+                    statement: at_most(left: Number(0), right: before(value: place)),
+                    proof: [Decide(Arithmetic)],
+                  },
+                  Lemma {
+                    name: "higher",
+                    statement: at_most(
+                      left:  after(before(value: place)),
+                      right: counted(list: Name("tail")),
+                    ),
+                    proof: [Decide(Arithmetic)],
+                  },
+                  Fact {
+                    name: "kept",
+                    proof: call(
+                      function:  "again",
+                      arguments: [
+                        before(value: place),
+                        put,
+                        Name("fallback"),
+                        Name("lower"),
+                        Name("higher"),
+                      ],
+                    ),
+                  },
+                  simplified,
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  )!
+  known = added(
+    library:   known,
+    name:      "List.at_or_with_at_same",
+    statement: for_all(
+      binders: [
+        ("item", Name("Type")),
+        ("xs", items),
+        ("place", integer()),
+        ("other", integer()),
+        ("put", item),
+        ("fallback", item),
+        ("low", at_most(left: Number(0), right: place)),
+        ("high", at_most(left: after(place), right: counted(list: Name("xs")))),
+        ("up", at_most(left: place, right: other)),
+        ("down", at_most(left: other, right: place)),
+      ],
+      body:    equals(
+        carrier: item,
+        left:    read(list: with_put(list: Name("xs"), at: place), at: other),
+        right:   put,
+      ),
+    ),
+    steps:     [
+      Lemma {
+        name: "same",
+        statement: equals(carrier: integer(), left: other, right: place),
+        proof: [Decide(Arithmetic)],
+      },
+      Fact {
+        name: "there",
+        proof: call(
+          function:  "List.at_or_with_at_place",
+          arguments: [item, Name("xs"), place, put, Name("fallback"), Name("low"), Name("high")],
+        ),
+      },
+      Simplify { laws: [Name("same"), Name("there")], once_only: false },
+    ],
+  )!
+  other_binders: (apart: NamedTerm) -> [](String, NamedTerm) = apart -> [
+    ("item", Name("Type")),
+    ("xs", items),
+    ("place", integer()),
+    ("other", integer()),
+    ("put", item),
+    ("fallback", item),
+    ("low", at_most(left: Number(0), right: place)),
+    ("other_low", at_most(left: Number(0), right: other)),
+    ("apart", apart),
+  ]
+  kept_at := (list: NamedTerm) -> equals(
+    carrier: item,
+    left:    read(list: with_put(list, at: place), at: other),
+    right:   read(list, at: other),
+  )
+  for (name, apart) in [
+    ("List.at_or_with_at_below", at_most(left: after(other), right: place)),
+    ("List.at_or_with_at_above", at_most(left: after(place), right: other)),
+  ] {
+    known = added(
+      library: known,
+      name,
+      statement: for_all(binders: other_binders(apart), body: kept_at(list: Name("xs"))),
+      steps:     [
+        Match {
+          subject: "xs",
+          arms: [
+            ProofArm { names: [], proof: [simplified] },
+            ProofArm {
+              names: ["head", "tail", "again"],
+              proof: [
+                Cases {
+                  condition: at_most_value(left: place, right: Number(0)),
+                  name: "first",
+                  holds_proof: [
+                    gives(value: place, name: "first"),
+                    Cases {
+                      condition: at_most_value(left: other, right: Number(0)),
+                      name: "start",
+                      holds_proof: [gives(value: other, name: "start")]
+                        + from_integer_contradiction(goal: kept_at(list: cons)),
+                      fails_proof: if name == "List.at_or_with_at_below" {
+                        [denies(value: other, name: "start")]
+                          + from_integer_contradiction(goal: kept_at(list: cons))
+                      } else {
+                        [denies(value: other, name: "start"), simplified]
+                      },
+                    },
+                  ],
+                  fails_proof: [
+                    denies(value: place, name: "first"),
+                    Cases {
+                      condition: at_most_value(left: other, right: Number(0)),
+                      name: "start",
+                      holds_proof: if name == "List.at_or_with_at_above" {
+                        [gives(value: other, name: "start")]
+                          + from_integer_contradiction(goal: kept_at(list: cons))
+                      } else {
+                        [simplified]
+                      },
+                      fails_proof: [
+                        denies(value: other, name: "start"),
+                        Lemma {
+                          name: "lower",
+                          statement: at_most(left: Number(0), right: before(value: place)),
+                          proof: [Decide(Arithmetic)],
+                        },
+                        Lemma {
+                          name: "other_lower",
+                          statement: at_most(left: Number(0), right: before(value: other)),
+                          proof: [Decide(Arithmetic)],
+                        },
+                        Lemma {
+                          name: "still_apart",
+                          statement: if name == "List.at_or_with_at_below" {
+                            at_most(left: after(before(value: other)), right: before(value: place))
+                          } else {
+                            at_most(left: after(before(value: place)), right: before(value: other))
+                          },
+                          proof: [Decide(Arithmetic)],
+                        },
+                        Fact {
+                          name: "kept",
+                          proof: call(
+                            function:  "again",
+                            arguments: [
+                              before(value: place),
+                              before(value: other),
+                              put,
+                              Name("fallback"),
+                              Name("lower"),
+                              Name("other_lower"),
+                              Name("still_apart"),
+                            ],
+                          ),
+                        },
+                        simplified,
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    )!
+  }
+  known
 }
