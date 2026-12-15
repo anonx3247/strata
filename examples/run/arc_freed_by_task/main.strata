@@ -1,0 +1,21 @@
+//! An `arc` value sealed in place in the main task's heap and let go of last by another task (SPEC.md 10.5): freed onto its page's remote list, which the heap takes in when the program ends, so no block is left.
+
+use std.io.Console
+use core.allocator.arc
+
+/// The number of words, read by a task.
+fn counted(words: []String) -> usize {
+  words.len()
+}
+
+fn main(cap console: Console) {
+  words := ["a"]
+  shared: Arc[[]String] = arc {
+    words
+  }
+  count: usize = scope {
+    task: Task[usize] = spawn counted(words: shared)
+    await task
+  }
+  console.print(f"{count}")
+}

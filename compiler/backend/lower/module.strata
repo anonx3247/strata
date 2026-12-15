@@ -7706,6 +7706,7 @@ fn allocator_requested(mut l: Lowering) {
     "strata_heap_start",
     "strata_heap_end",
     "strata_heap_adopt",
+    "strata_remote_frees_taken",
     "strata_heap_limit",
     "strata_allocate_result",
     "strata_staging_start",

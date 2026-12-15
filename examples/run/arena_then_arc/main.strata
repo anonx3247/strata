@@ -2,6 +2,11 @@
 
 use std.io.Console
 
+/// The number of words, read by a task.
+fn counted(words: []String) -> usize {
+  words.len()
+}
+
 fn main(cap console: Console) {
   mut ending := arena()
   last: []Int = ending {
@@ -12,5 +17,9 @@ fn main(cap console: Console) {
   shared: Arc[[]String] = arc {
     words
   }
-  console.print(f"{last[0]} {shared.held().len()}")
+  count: usize = scope {
+    task: Task[usize] = spawn counted(words: shared)
+    await task
+  }
+  console.print(f"{last[0]} {count}")
 }

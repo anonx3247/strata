@@ -312,6 +312,7 @@ use elaborate.state.{
   PartGiven,
   LambdaGiven,
   OwnedTake,
+  ArcBound,
   PendingCapture,
   PendingOwned,
   RegionValue,
@@ -6847,6 +6848,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         }
       }
       region_valued(mut state, value, locals_before)
+      arc_bound(mut state, position: pattern.position, expression: typed.expression, locals_before)
       if named && state.lambda_holds {
         for binding in state.locals.drop(locals_before) {
           mut state.holding_names.push(binding.binder)
@@ -10108,6 +10110,42 @@ fn allocator_block(
   match wrapper {
     Some(key) => wrapped(mut state, position, key, inner: declared, value: allocated),
     None => Typed { expression: allocated, type_: declared },
+  }
+}
+
+/// A variable bound to an `arc { … }` is noted, to be refused once its value is found to reach no task (`ArcBound`, SPEC.md 10.5).
+fn arc_bound(mut state: State, position: usize, expression: Expression, locals_before: usize) {
+  match expression.form {
+    Construct { named, value: _ } => if named != state.core.arc_value {
+      return
+    },
+    _ => return,
+  }
+  if !made_by_arc_block(expression) {
+    return
+  }
+  for binding in state.locals.drop(locals_before) {
+    mut state.arc_bounds.push(
+      ArcBound {
+        definition: state.definition,
+        binder: binding.binder,
+        position,
+        name: binding.name,
+      },
+    )
+  }
+}
+
+/// Whether an `Arc` wrapper holds an allocator's block: an `arc { … }`, not an `Arc` built by core.
+fn made_by_arc_block(expression: Expression) -> Bool {
+  match expression.form {
+    Construct { value: literal, .. } => match literal.form {
+      RecordLiteral { fields, .. } => fields.any(
+        field -> field.value.form is tree.Allocated { .. },
+      ),
+      _ => false,
+    },
+    _ => false,
   }
 }
 

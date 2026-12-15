@@ -1658,6 +1658,33 @@ pub fn strata_heap_end(heap: s64) -> s64 {
   0
 }
 
+/// Takes in the remote lists of a heap's small pages (`remote_taken`), so that its tallies leave out the blocks other tasks freed: what the C runtime reads when the program or the heap ends (SPEC.md 10.5: an `arc` block of a task's heap may be freed by another).
+pub fn strata_remote_frees_taken(heap: s64) -> s64 {
+  if heap == 0 {
+    return 0
+  }
+  mut class: s64 = 3
+  while class < CLASS_COUNT
+    invariant class >= 3 {
+    remote_frees_of_list(heap, first: get(address: heap, offset: HEAP_AVAILABLE + class))
+    class += 1
+  }
+  remote_frees_of_list(heap, first: get(address: heap, offset: HEAP_FULL))
+  0
+}
+
+/// Takes in the remote list of each page of a list (linked by `PAGE_NEXT`).
+fn remote_frees_of_list(heap, first: s64) {
+  mut page := first
+  while page != 0 {
+    remote := runtime_atomic_exchange(address: page, offset: PAGE_REMOTE, value: 0)
+    if remote != 0 {
+      remote_taken(heap, page, first: remote)
+    }
+    page = get(address: page, offset: PAGE_NEXT)
+  }
+}
+
 /// `taker` takes in `giver`'s pages (`heap_adopt`).
 pub fn strata_heap_adopt(taker, giver: s64) -> s64 {
   if taker != 0 && giver != 0 {
