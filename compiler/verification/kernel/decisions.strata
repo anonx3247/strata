@@ -637,6 +637,41 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
       ),
     ),
   )!
+  library = with_definition(
+    library,
+    name:      "List.reverse",
+    statement: for_all(binders: [item], body: implies(condition: items, conclusion: items)),
+    value:     function_of(
+      binders: [item, ("xs", items)],
+      body:    call(
+        function:  "List.recursor",
+        arguments: [
+          Name("item"),
+          function_of(binders: [("_", items)], body: items),
+          call(function: "empty", arguments: [Name("item")]),
+          function_of(
+            binders: [("head", Name("item")), ("tail", items), ("reversed", items)],
+            body:    call(
+              function:  "List.append",
+              arguments: [
+                Name("item"),
+                Name("reversed"),
+                call(
+                  function:  "prepend",
+                  arguments: [
+                    Name("item"),
+                    Name("head"),
+                    call(function: "empty", arguments: [Name("item")]),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Name("xs"),
+        ],
+      ),
+    ),
+  )!
   with_definition(
     library,
     name:      "List.any",
@@ -678,7 +713,8 @@ pub fn decision_library() -> Library ! ProofError {
   listed := with_list_functions(divided)!
   counted := with_counting(listed)!
   appended := with_count_append(library: counted)!
-  with_append_places(library: appended)
+  reversed := with_reverse_append_one(library: appended)!
+  with_append_places(library: reversed)
 }
 
 fn plus(left, right: NamedTerm) -> NamedTerm {
@@ -977,6 +1013,44 @@ fn with_count_append(library: Library) -> Library ! ProofError {
             proof: [
               Fact { name: "next", proof: call(function: "again", arguments: [ys]) },
               Decide(Arithmetic),
+            ],
+          },
+        ],
+      },
+    ],
+  )
+}
+
+/// `List.reverse_append_one`: reversing a list with one item appended puts that item first.
+fn with_reverse_append_one(library: Library) -> Library ! ProofError {
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  single := call(
+    function:  "prepend",
+    arguments: [item, Name("last"), call(function: "empty", arguments: [item])],
+  )
+  reversed := (list: NamedTerm) -> call(function: "List.reverse", arguments: [item, list])
+  added(
+    library,
+    name:      "List.reverse_append_one",
+    statement: for_all(
+      binders: [("item", Name("Type")), ("xs", items), ("last", item)],
+      body:    equals(
+        carrier: items,
+        left:    reversed(list: call(function: "List.append", arguments: [item, Name("xs"), single])),
+        right:   call(function: "prepend", arguments: [item, Name("last"), reversed(list: Name("xs"))]),
+      ),
+    ),
+    steps:     [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Compute)] },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [
+              Fact { name: "next", proof: call(function: "again", arguments: [Name("last")]) },
+              Simplify { laws: [], once_only: false },
             ],
           },
         ],

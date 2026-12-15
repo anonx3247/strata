@@ -221,7 +221,9 @@ pub fn spine(_term: Term) -> (Term, []Term)
   mut current := _term
   mut reversed: []Term = []
   mut going := true
-  while going {
+  while going
+    decreases node_count(term: current) + if going { 1 } else { 0 }
+    invariant apply(function: current, arguments: reversed.reversed()) == _term {
     match current {
       Apply { function, argument } => {
         mut reversed.push(argument)
@@ -1660,6 +1662,10 @@ law instantiate_undoes_lift_at(term, value: Term, depth: usize)
 /// Applying a term's head to its arguments gives the term back.
 law spine_rebuilds(term: Term)
   holds apply(function: spine(term).0, arguments: spine(term).1) == term
+  by {
+    unfold spine
+    simplify
+  }
 
 /// Lifting by 0 gives the term back.
 law lift_by_zero(term: Term, cutoff: usize)

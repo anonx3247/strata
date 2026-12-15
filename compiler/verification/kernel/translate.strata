@@ -2892,7 +2892,7 @@ fn flat_match(
 
 /// The name of core's list method a key is, among those the library has a model of, or "".
 fn list_method(t: Translator, key: Id) -> String {
-  for name in ["get", "map", "all", "any", "contains", "filter"] {
+  for name in ["get", "map", "all", "any", "contains", "filter", "reversed"] {
     if Some(key) == core_key(index: t.index, name: "core:collections." + f"List.{name}") {
       return name
     }
@@ -2900,7 +2900,7 @@ fn list_method(t: Translator, key: Id) -> String {
   ""
 }
 
-/// A call of one of core's list methods, as its model: `map`, `all`, `any` and `filter` the library's, `contains` an `any` with the items' equality, `get` by recursion on the list with the index counted down.
+/// A call of one of core's list methods, as its model: `map`, `all`, `any`, `filter` and `reversed` the library's, `contains` an `any` with the items' equality, `get` by recursion on the list with the index counted down.
 fn list_call(
   mut t: Translator,
   mut f: Frame,
@@ -3000,6 +3000,9 @@ fn list_call(
       },
       arguments: [operands[1]],
     }
+  }
+  if method == "reversed" && operands.len() == 1 {
+    return call(function: "List.reverse", arguments: items + operands)
   }
   if method == "map" && operands.len() == 2 {
     into_items := type_arguments(mut t, frame: f, type_)!
