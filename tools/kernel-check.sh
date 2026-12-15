@@ -38,6 +38,7 @@ grep -q "diagonal .*, invariant after a pass: proven \[kernel" "$out/laws.txt" |
 grep -q "taken_in_arm_sums .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument inside a branch is not read"; failed=1; }
 grep -q "ignored_arguments_agree .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL two calls of one function at different arguments are not equal by unfolding"; failed=1; }
 grep -q "right_side_holds .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a disjunction with one side refuted does not give the other"; failed=1; }
+grep -q "inserted_keeps_positive .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL the entries an insert keeps are not known to hold what every entry held"; failed=1; }
 grep -q ", law: proven \[kernel" "$out/laws.txt" || { echo "FAIL no law of examples/laws was read"; tail -5 "$out/laws.txt"; failed=1; }
 run 3000 300 "$next" verify examples/laws-refused --core core > "$out/refused.txt" 2>&1
 if grep ", law: proven" "$out/refused.txt"; then
