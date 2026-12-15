@@ -731,7 +731,7 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
         library := if family.0 == "Dict" {
           dict_model(mut t, name: opaque, statement)!
         } else {
-          with_declaration(library: t.library, name: opaque, statement)!
+          set_model(mut t, name: opaque, statement)!
         }
         t.library = library
         mut t.types.insert(key: opaque, value: TypeInfo { name: opaque, constructors: [] })
@@ -2618,6 +2618,121 @@ fn dict_types(mut t: Translator, f: Frame, e: Expression) -> []NamedTerm ! Proof
   }
 }
 
+/// A set of `T` as a dict from `T` to `Bool`, each item held with `true`; `core:collections.Dict` made first when it is not yet.
+fn set_model(mut t: Translator, name: String, statement: NamedTerm) -> Library ! ProofError {
+  dict := "core:collections.Dict"
+  if !t.types.contains(dict) {
+    t.library = dict_model(
+      mut t,
+      name:      dict,
+      statement: implies(
+        condition:  Name("Type"),
+        conclusion: implies(condition: Name("Type"), conclusion: Name("Type")),
+      ),
+    )!
+    mut t.types.insert(key: dict, value: TypeInfo { name: dict, constructors: [] })
+    mut t.unequal.push(dict)
+  }
+  with_definition(
+    library: t.library,
+    name,
+    statement,
+    value: function_of(
+      binders: [("item", Name("Type"))],
+      body:    call(function: dict, arguments: [Name("item"), Name("Bool")]),
+    ),
+  )
+}
+
+/// The item type of a set, `e`.
+fn set_item(mut t: Translator, f: Frame, e: Expression) -> NamedTerm ! ProofError {
+  match unmoved(e).form {
+    Local { binder } => match f.declared.get(binder.to_int()) {
+      Some(Applied { function: Name(family), arguments }) => if family == "core:collections.Set"
+        && arguments.len() == 1 {
+        return arguments[0]
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  held_item(found: type_term(mut t, frame: f, type_: e.type_ or e)!)
+}
+
+/// The item type of a set type, `found`.
+fn held_item(found: NamedTerm) -> NamedTerm ! ProofError {
+  match found {
+    Applied { function: Name(family), arguments } => if family == "core:collections.Set"
+      && arguments.len() == 1 {
+      arguments[0]
+    } else {
+      unsupported(f"a set of no item type ({term_text(found) or "?"})")
+    },
+    _ => unsupported(f"a set of no item type ({term_text(found) or "?"})"),
+  }
+}
+
+/// A set with no items, of the set type `type_`: the dict with no entries.
+fn set_empty(mut t: Translator, f: Frame, type_: Expression?) -> NamedTerm ! ProofError {
+  item := held_item(
+    found: type_term(mut t, frame: f, type_: type_ or { return unsupported("a set of no type") })!,
+  )!
+  pair := tuple_info(mut t, count: 2)!
+  call(
+    function:  "empty",
+    arguments: [Applied { function: Name(pair.name), arguments: [item, Name("Bool")] }],
+  )
+}
+
+/// `set.contains(item)`: whether the dict that holds the set finds the item.
+fn set_contains(mut t: Translator, mut f: Frame, arguments: []Argument) -> NamedTerm ! ProofError {
+  item := set_item(mut t, f, e: arguments[0].value)!
+  same := same_of(mut t, carrier: item)!
+  operands := values(mut t, mut f, arguments)!
+  found := call(function: "Dict.find", arguments: [item, Name("Bool"), same] + operands)
+  option := option_parts(mut t)!
+  option_match(
+    option,
+    held:    Name("Bool"),
+    subject: found,
+    result:  Name("Bool"),
+    some:    NamedArm { names: ["_"], body: Name("true") },
+    none:    NamedArm { names: [], body: Name("false") },
+  )
+}
+
+/// `set([a, ..])`, a set made from a list of items written out: each item put in turn, with `true`, into the dict with no entries.
+fn set_of_items(
+  mut t: Translator,
+  mut f: Frame,
+  type_: Expression?,
+  items: Expression,
+) -> NamedTerm ! ProofError {
+  elements := match unmoved(items).form {
+    ListLiteral { elements } => elements,
+    _ => {
+      return unsupported("a set made from items not written out")
+    },
+  }
+  item := held_item(
+    found: type_term(mut t, frame: f, type_: type_ or { return unsupported("a set of no type") })!,
+  )!
+  mut made := set_empty(mut t, f, type_)!
+  if elements.len() > 0 {
+    same := same_of(mut t, carrier: item)!
+    for element in elements {
+      element_end := f.next + size(ExpressionNode(element)).to_int()
+      held := value(mut t, mut f, e: element)!
+      made = call(
+        function:  "Dict.put",
+        arguments: [item, Name("Bool"), same, made, held, Name("true")],
+      )
+      f.next = element_end
+    }
+  }
+  made
+}
+
 /// A dict with no entries.
 fn dict_empty(mut t: Translator, f: Frame, type_: Expression?) -> NamedTerm ! ProofError {
   items := match type_term(
@@ -3758,8 +3873,16 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           operands := values(mut t, mut f, arguments)!
           return call(function: modelled, arguments: operands)
         }
+        if qualified(t, key: definition) == "core:collections.set" && arguments.len() == 1 {
+          return set_of_items(mut t, mut f, type_: e.type_, items: arguments[0].value)
+        }
         if qualified(t, key: definition) == "core:collections.dict" && arguments.len() == 1 {
           return dict_of_pairs(mut t, mut f, type_: e.type_, pairs: arguments[0].value)
+        }
+        if qualified(t, key: definition) == "core:collections.contains"
+          && arguments.len() == 2
+          && set_item(mut t, f, e: arguments[0].value) is Ok(_) {
+          return set_contains(mut t, mut f, arguments)
         }
         dict := dict_method(mut t, f, key: definition, arguments)
         if dict != "" {
@@ -3970,6 +4093,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       _ := type_term(mut t, frame: f, type_: e.type_ or e)!
       if qualified(t, key: named) == "core:collections.DictOf" {
         return dict_empty(mut t, f, type_: e.type_)
+      }
+      if qualified(t, key: named) == "core:collections.SetOf" {
+        return set_empty(mut t, f, type_: e.type_)
       }
       member := t.members.get(key_text(named, table: t.index.table)) or {
         return unsupported(f"making a `{qualified(t, key: named)}`")
