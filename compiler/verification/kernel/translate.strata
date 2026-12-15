@@ -243,6 +243,8 @@ pub type Translator = {
   reading: []Id,
   /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
   read_for: Dict[String, []Id],
+  /// For each law and assert the kernel refused, by `law:NAME` or `assert:KEY:NODE`: the definitions read before it was refused, which a kept refusal stands on.
+  read_when_refused: Dict[String, []Id],
   /// The laws whose proof calls the law itself at a value that is no field of a matched parameter: proven by strong induction over one of their integer parameters.
   integer_recursive: []String,
   /// The lemmas of the range loops read so far in the function being made now.
@@ -435,6 +437,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     unequal: [],
     reading: [],
     read_for: Dict {},
+    read_when_refused: Dict {},
     integer_recursive: [],
     loop_lemmas: [],
     while_lemmas_skipped: false,
@@ -518,7 +521,8 @@ fn end_reading(mut t: Translator, item: String, outer: []Id, made: Bool) {
 
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, contract, impl and law its statement and proof reach. Empty for a law not proven here.
 pub fn read_for_law(t: Translator, key: Id) -> []Id {
-  t.read_for.get("law:" + key_text(key, table: t.index.table)) or []
+  item := "law:" + key_text(key, table: t.index.table)
+  t.read_for.get(item) or { t.read_when_refused.get(item) or [] }
 }
 
 /// The other laws the proof of the law `key` names, each once, in the order the proof names them.
@@ -7720,11 +7724,15 @@ pub fn law_proven(mut t: Translator, key: Id) -> Theorem ! ProofError {
   note_read(mut t, key)
   made := law_made(mut t, key)
   key_table := t.index.table
-  result := match made {
+  item := "law:" + key_text(key, table: key_table)
+  result: Theorem ! ProofError = match made {
     Ok(_) => made,
-    Err(error) => Err(ProofError { ...error, reason: with_loop_refusals(t, reason: error.reason) }),
+    Err(error) => {
+      mut t.read_when_refused.insert(key: item, value: t.reading)
+      ProofError { ...error, reason: with_loop_refusals(t, reason: error.reason) }
+    },
   }
-  end_reading(mut t, item: "law:" + key_text(key, table: key_table), outer, made: result is Ok)
+  end_reading(mut t, item, outer, made: result is Ok)
   result
 }
 
@@ -7761,6 +7769,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
         return Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false }
       },
       Err(error) => if error.step != "translate" {
+        t.read_when_refused = restricted.read_when_refused
         return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
       },
     }
@@ -7817,18 +7826,18 @@ pub fn assert_proven(mut t: Translator, key: Id, node: usize) -> Theorem ! Proof
   outer := begin_reading(mut t)
   result := assert_made(mut t, key, node)
   key_table := t.index.table
-  end_reading(
-    mut t,
-    item: f"assert:{key_text(key, table: key_table)}:{node}",
-    outer,
-    made: result is Ok,
-  )
+  item := f"assert:{key_text(key, table: key_table)}:{node}"
+  if result is Err {
+    mut t.read_when_refused.insert(key: item, value: t.reading)
+  }
+  end_reading(mut t, item, outer, made: result is Ok)
   result
 }
 
 /// The definitions the kernel read to prove the assert at `node` of the function `key`.
 pub fn read_for_assert(t: Translator, key: Id, node: usize) -> []Id {
-  t.read_for.get(f"assert:{key_text(key, table: t.index.table)}:{node}") or []
+  item := f"assert:{key_text(key, table: t.index.table)}:{node}"
+  t.read_for.get(item) or { t.read_when_refused.get(item) or [] }
 }
 
 fn assert_made(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError {
