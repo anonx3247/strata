@@ -985,6 +985,7 @@ fn raise_to_refused(mut _value: Int, low: Int) -> Bool {
 law fitting_value_fails(value: Int)
   requires 0 <= value <= 255
   holds u8(value) is Err(_)
+  by simplify
 
 /// False: a bound may equal the size, whatever the bounds on other numbers.
 law bound_below_size(first, second, third, fourth, fifth, sixth, bound, size: Int)
