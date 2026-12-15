@@ -1669,13 +1669,225 @@ law lift_by_zero(term: Term, cutoff: usize)
     simplify
   }
 
+/// An option that `is None` is `None`.
+law none_by_is[T](option: T?)
+  requires (option is None) == true
+  holds option == None
+  by {
+    match option {
+      None => simplify,
+      Some(value) => simplify,
+    }
+  }
+
+/// `lift_changed`, with `None` read as the term itself, is `shifted`. The bound keeps every `cutoff + 1` of the walk a `usize`.
+law lift_changed_is_shifted(term: Term, amount, cutoff: usize)
+  requires cutoff.to_int() + node_count(term) < 18446744073709551616
+  holds shifted(term, amount, cutoff) == (lift_changed(term, amount, cutoff) or term)
+  by {
+    match term {
+      Variable(index) => {
+        if amount == 0 {
+          lemma same: index + 0 == index by arithmetic
+          if cutoff <= index {
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          if cutoff <= index {
+            simplify
+          } else {
+            simplify
+          }
+        }
+      },
+      Pi { domain, body } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
+        lift_changed_is_shifted(term: domain, amount, cutoff)
+        lift_changed_is_shifted(term: body, amount, cutoff: cutoff + 1)
+        if lift_changed(term: domain, amount, cutoff) is None {
+          if lift_changed(term: body, amount, cutoff: cutoff + 1) is None {
+            none_by_is(option: lift_changed(term: domain, amount, cutoff))
+            none_by_is(option: lift_changed(term: body, amount, cutoff: cutoff + 1))
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          simplify
+        }
+      },
+      Lambda { domain, body } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
+        lift_changed_is_shifted(term: domain, amount, cutoff)
+        lift_changed_is_shifted(term: body, amount, cutoff: cutoff + 1)
+        if lift_changed(term: domain, amount, cutoff) is None {
+          if lift_changed(term: body, amount, cutoff: cutoff + 1) is None {
+            none_by_is(option: lift_changed(term: domain, amount, cutoff))
+            none_by_is(option: lift_changed(term: body, amount, cutoff: cutoff + 1))
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          simplify
+        }
+      },
+      Apply { function, argument } => {
+        node_count_positive(term: function)
+        node_count_positive(term: argument)
+        lift_changed_is_shifted(term: function, amount, cutoff)
+        lift_changed_is_shifted(term: argument, amount, cutoff)
+        if lift_changed(term: function, amount, cutoff) is None {
+          if lift_changed(term: argument, amount, cutoff) is None {
+            none_by_is(option: lift_changed(term: function, amount, cutoff))
+            none_by_is(option: lift_changed(term: argument, amount, cutoff))
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          simplify
+        }
+      },
+      _ => compute,
+    }
+  }
+
+/// Lifting by 0 changes nothing. The bound keeps every `cutoff + 1` of the walk a `usize`.
+law lift_changed_by_zero(term: Term, cutoff: usize)
+  requires cutoff.to_int() + node_count(term) < 18446744073709551616
+  holds lift_changed(term, amount: 0, cutoff) == None
+  by {
+    match term {
+      Variable(index) => simplify,
+      Pi { domain, body } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
+        lift_changed_by_zero(term: domain, cutoff)
+        lift_changed_by_zero(term: body, cutoff: cutoff + 1)
+        simplify
+      },
+      Lambda { domain, body } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body)
+        lift_changed_by_zero(term: domain, cutoff)
+        lift_changed_by_zero(term: body, cutoff: cutoff + 1)
+        simplify
+      },
+      Apply { function, argument } => {
+        node_count_positive(term: function)
+        node_count_positive(term: argument)
+        lift_changed_by_zero(term: function, cutoff)
+        lift_changed_by_zero(term: argument, cutoff)
+        simplify
+      },
+      _ => compute,
+    }
+  }
+
 /// `lift` is `shifted`: it only shares the parts that do not change.
 law lift_is_shifted(term: Term, amount, cutoff: usize)
+  requires cutoff.to_int() + node_count(term) < 18446744073709551616
   holds lift(term, amount, cutoff) == shifted(term, amount, cutoff)
+  by {
+    lift_changed_by_zero(term, cutoff)
+    lift_changed_is_shifted(term, amount, cutoff)
+    unfold lift
+    if amount == 0 {
+      simplify
+    } else {
+      simplify
+    }
+  }
+
+/// `instantiate_changed`, with `None` read as the body itself, is `substituted`. The bounds keep every `depth + 1` of the walk, and the lift of `value`, in `usize`.
+law instantiate_changed_is_substituted(body, value: Term, depth: usize)
+  requires depth.to_int() + node_count(term: body) < 18446744073709551616
+    && node_count(term: value) < 18446744073709551616
+  holds substituted(body, value, depth) == (instantiate_changed(body, value, depth) or body)
+  by {
+    match body {
+      Variable(index) => {
+        lift_is_shifted(term: value, amount: depth, cutoff: 0)
+        if index == depth {
+          simplify
+        } else {
+          if depth < index {
+            simplify
+          } else {
+            simplify
+          }
+        }
+      },
+      Pi { domain, body: body_ } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body_)
+        instantiate_changed_is_substituted(body: domain, value, depth)
+        instantiate_changed_is_substituted(body: body_, value, depth: depth + 1)
+        if instantiate_changed(body: domain, value, depth) is None {
+          if instantiate_changed(body: body_, value, depth: depth + 1) is None {
+            none_by_is(option: instantiate_changed(body: domain, value, depth))
+            none_by_is(option: instantiate_changed(body: body_, value, depth: depth + 1))
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          simplify
+        }
+      },
+      Lambda { domain, body: body_ } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body_)
+        instantiate_changed_is_substituted(body: domain, value, depth)
+        instantiate_changed_is_substituted(body: body_, value, depth: depth + 1)
+        if instantiate_changed(body: domain, value, depth) is None {
+          if instantiate_changed(body: body_, value, depth: depth + 1) is None {
+            none_by_is(option: instantiate_changed(body: domain, value, depth))
+            none_by_is(option: instantiate_changed(body: body_, value, depth: depth + 1))
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          simplify
+        }
+      },
+      Apply { function, argument } => {
+        node_count_positive(term: function)
+        node_count_positive(term: argument)
+        instantiate_changed_is_substituted(body: function, value, depth)
+        instantiate_changed_is_substituted(body: argument, value, depth)
+        if instantiate_changed(body: function, value, depth) is None {
+          if instantiate_changed(body: argument, value, depth) is None {
+            none_by_is(option: instantiate_changed(body: function, value, depth))
+            none_by_is(option: instantiate_changed(body: argument, value, depth))
+            simplify
+          } else {
+            simplify
+          }
+        } else {
+          simplify
+        }
+      },
+      _ => compute,
+    }
+  }
 
 /// `instantiate` is `substituted`: it only shares the parts that do not change.
 law instantiate_is_substituted(body, value: Term, depth: usize)
+  requires depth.to_int() + node_count(term: body) < 18446744073709551616
+    && node_count(term: value) < 18446744073709551616
   holds instantiate(body, value, depth) == substituted(body, value, depth)
+  by {
+    instantiate_changed_is_substituted(body, value, depth)
+    unfold instantiate
+    simplify
+  }
 
 /// Lifting a term with no variable at or above the cutoff gives the term back.
 law lift_keeps_unreached(term: Term, amount, cutoff: usize)

@@ -384,7 +384,7 @@ fn conjunction_sides(library: Library, goal: Goal) -> ([]Term)? ! ProofError {
   Ok(None)
 }
 
-/// The goal closed by one of its hypotheses, or a part of one that is a conjunction, at some arguments.
+/// The goal closed by one of its hypotheses, or a part of one that is a conjunction, at some arguments; or by one that evaluates to `true == false` or `false == true`.
 fn by_hypothesis(library: Library, goal: Goal) -> Term? {
   size := goal.context.len()
   mut known: [](Term, Term) = []
@@ -402,6 +402,15 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
         },
         Err(_) => {},
       }
+    }
+  }
+  for leaf in known {
+    premised := Pi { domain: leaf.0, body: lift(term: goal.statement, amount: 1, cutoff: 0) }
+    match by_distinct_booleans(library, goal, statement: premised) {
+      Ok(Some(proof)) => {
+        return Apply { function: proof, argument: leaf.1 }
+      },
+      _ => {},
     }
   }
   match normalize(environment: library.environment, term: goal.statement, fuel: 1000) {
