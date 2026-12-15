@@ -1208,7 +1208,10 @@ fn nodes_left(term: Term, budget: Int) -> Int {
     return budget
   }
   match term {
-    Pi { domain, body } => nodes_left(term: body, budget: nodes_left(term: domain, budget: budget - 1)),
+    Pi { domain, body } => nodes_left(
+      term:   body,
+      budget: nodes_left(term: domain, budget: budget - 1),
+    ),
     Lambda { domain, body } => nodes_left(
       term:   body,
       budget: nodes_left(term: domain, budget: budget - 1),

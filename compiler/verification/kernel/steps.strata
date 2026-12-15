@@ -152,7 +152,11 @@ fn premise_hypothesis_nodes() -> Int {
 fn settled_premise(library: Library, goal: Goal, premise: Term, laws: []NamedTerm) -> Term? {
   (domains, body) := peeled(term: premise, limit: 64)
   if domains.len() == 0 {
-    match linear_over(library, goal: Goal { ...goal, statement: premise }, most_nodes: Some(premise_hypothesis_nodes())) {
+    match linear_over(
+      library,
+      goal:       Goal { ...goal, statement: premise },
+      most_nodes: premise_hypothesis_nodes(),
+    ) {
       Ok(proof) => return proof,
       Err(_) => {},
     }

@@ -1353,7 +1353,10 @@ fn with_count_append(library: Library) -> Library ! ProofError {
 fn with_append_associative(library: Library) -> Library ! ProofError {
   item := Name("item")
   items := call(function: "List", arguments: [item])
-  appended := (left: NamedTerm, right: NamedTerm) -> call(function: "List.append", arguments: [item, left, right])
+  appended := (left: NamedTerm, right: NamedTerm) -> call(
+    function:  "List.append",
+    arguments: [item, left, right],
+  )
   added(
     library,
     name:      "List.append_associative",

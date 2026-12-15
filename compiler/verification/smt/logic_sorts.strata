@@ -59,7 +59,7 @@ pub type LogicKeys = {
   pub list_push:  Id?,
   /// `List.add`: the two lists' items one after the other, as `String.add` is for bytes.
   pub list_add: Id?,
-  pub byte_len:   Id?,
+  pub byte_len: Id?,
   /// `String.add` and what it calls, `joined_pair`: the two texts' bytes one after the other.
   pub text_add:       Id?,
   pub joined_pair:    Id?,
