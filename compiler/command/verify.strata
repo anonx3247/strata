@@ -122,6 +122,7 @@ use verification.obligation.walk.{
   code_hash_of,
   current_hash,
   calls_of,
+  stated_calls_of,
   lemmas_reached,
   calls_itself,
   trait_method_calls,
@@ -878,7 +879,7 @@ pub fn verify_packages(
     if wanted_by(selector, name: shown_name(walk, placed))
       || supporting.contains(key_text(placed.function.id, table)) {
       own_key := key_text(placed.function.id, table)
-      for callee in calls_of(mut walk, placed).named {
+      for callee in calls_of(mut walk, placed).named + stated_calls_of(mut walk, placed).named {
         if callee != own_key {
           mut roots.push(callee)
         }
@@ -907,10 +908,16 @@ pub fn verify_packages(
     }
     mut callees_end := true
     if wanted {
-      for callee in calls_of(mut walk, placed).named {
+      for callee in calls_of(mut walk, placed).named + stated_calls_of(mut walk, placed).named {
         mut asking := [own_key]
-        if callee != own_key && !ends_wholly(facts, ends: mut ended, key: callee, mut asking) {
-          callees_end = false
+        if callee != own_key {
+          if ends_wholly(facts, ends: mut ended, key: callee, mut asking) {
+            if calls_itself(mut walk, key: callee) {
+              mut walk.equations_proven.insert(callee)
+            }
+          } else {
+            callees_end = false
+          }
         }
       }
     }
