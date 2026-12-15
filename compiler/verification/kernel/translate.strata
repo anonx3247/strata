@@ -6923,6 +6923,14 @@ fn with_loop_refusals(t: Translator, reason: String) -> String {
   }
 }
 
+/// `t` with only the members of sums that the law `key` and the laws its proof calls name: the laws proven with it share its types, so its proof reuses their theorems.
+pub fn restricted_to(t: Translator, key: Id) -> Translator {
+  if t.named is Some {
+    return t
+  }
+  Translator { ...t, named: names_reached(t, key) }
+}
+
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
 pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
   if t.named is None {

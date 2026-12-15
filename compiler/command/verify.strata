@@ -60,6 +60,7 @@ use verification.kernel.translate.{
   Translator,
   translator_for,
   prove_with,
+  restricted_to,
   read_for_law,
   laws_called,
   law_known,
@@ -914,8 +915,12 @@ pub fn verify_packages(
         }
         match found {
           Ok(found_ready) => {
-            ready := with_callees_proven(prover: found_ready, key: own, cap clock)
-            in_time := proven_in_time(prover: ready, key: own, assert_node, cap clock)
+            (in_time, ready) := proven_after_callees(
+              prover: found_ready,
+              key:    own,
+              assert_node,
+              cap clock,
+            )
             proven := match in_time {
               Some(done) => done.verdict,
               None => Unknown { reason: KernelTimedOut { seconds: Int(kernel_seconds()) } },
@@ -924,10 +929,7 @@ pub fn verify_packages(
               Some(done) => done.reads,
               None => [],
             }
-            after := match in_time {
-              Some(done) => Some(done.prover),
-              None => Some(ready),
-            }
+            after := Some(ready)
             mut read_stamps: []OriginStamp = []
             for read in reads {
               origin := "definition:" + key_text(read, table)
@@ -1296,6 +1298,31 @@ fn proven_in_time(
   race {
     kernel_proof(prover: prover.copy(), key, assert_node) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
+  }
+}
+
+/// The kernel's proof of `key` (or of its assertion at `assert_node`) after the laws its proof calls, each in its own race, with the translator for the definitions after it. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
+fn proven_after_callees(
+  prover: Translator,
+  key: Id,
+  assert_node: usize?,
+  cap clock: Clock,
+) -> (KernelProof?, Translator) {
+  if assert_node is None {
+    narrow := with_callees_proven(prover: restricted_to(t: prover, key), key, cap clock)
+    match proven_in_time(prover: narrow, key, assert_node, cap clock) {
+      Some(done) => if !(done.verdict is Unknown { .. }) {
+        return (Some(done), prover)
+      },
+      None => {
+        return (None, prover)
+      },
+    }
+  }
+  ready := with_callees_proven(prover, key, cap clock)
+  match proven_in_time(prover: ready, key, assert_node, cap clock) {
+    Some(done) => (Some(done), done.prover),
+    None => (None, ready),
   }
 }
 
