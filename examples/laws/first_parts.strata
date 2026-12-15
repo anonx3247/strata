@@ -1,0 +1,24 @@
+//! A recursive call on the head of a field's parts, bound by a list pattern, read by the kernel: the first of the function's values on the parts.
+
+type Tree =
+  | Leaf(Int)
+  | Node([]Tree)
+
+/// Whether the first part, all the way down, is a positive leaf.
+fn first_positive(_tree: Tree) -> Bool {
+  match _tree {
+    Leaf(value) => value > 0,
+    Node(parts) => match parts {
+      [] => false,
+      [head, ..rest] => first_positive(head),
+    },
+  }
+}
+
+law first_of_leaf()
+  holds first_positive(Node([Leaf(1)]))
+  by simplify
+
+law first_of_node(tree: Tree, rest: []Tree)
+  holds first_positive(Node([tree] + rest)) == first_positive(tree)
+  by simplify

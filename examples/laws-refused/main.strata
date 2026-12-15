@@ -356,7 +356,10 @@ law built_small_field(x: Int)
   holds Holder { small: x + 1, other: 0 }.small < 10
 
 /// Three shades; the law below names only two of them.
-type Shade = | Red | Green | Blue
+type Shade =
+  | Red
+  | Green
+  | Blue
 
 /// 1 for red, 2 for green, 3 for any other shade.
 fn shade_rank(shade: Shade) -> Int {
@@ -446,4 +449,24 @@ fn taken_inside_if(_start: Int) -> Int {
 
 law taken_inside_if_unchanged()
   holds taken_inside_if(3) == 3
+  by simplify
+
+type Pile =
+  | Top(Int)
+  | Heap([]Pile)
+
+/// Whether the first part, all the way down, is a positive leaf.
+fn first_positive(_pile: Pile) -> Bool {
+  match _pile {
+    Top(value) => value > 0,
+    Heap(parts) => match parts {
+      [] => false,
+      [head, ..rest] => first_positive(head),
+    },
+  }
+}
+
+/// A false law over a call on a list pattern's head: the second part is not the first.
+law first_is_second()
+  holds first_positive(Heap([Top(0), Top(1)]))
   by simplify
