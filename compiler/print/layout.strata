@@ -481,43 +481,39 @@ pub fn code_point_text(_code: Int) -> String {
 /// Items between brackets: `(a, b)` on one line, else one item per line
 /// with a trailing comma.
 pub fn listed(opening: String, items: []Document, closing: String) -> Document {
-  if items.len() == 0 {
-    return Words(opening + closing)
-  }
-  Group(
-    Sequence(
-      [Words(opening), Nested(Sequence([Line("")] + separated(items))), Line(""), Words(closing)],
-    ),
-  )
-}
-
-/// Items with a comma after each but the last, which has one when its
-/// group is broken.
-fn separated(_items: []Document) -> []Document {
-  mut parts: []Document = []
-  for index in 0.._items.len() {
-    mut parts.push(_items[index])
-    if index + 1 < _items.len() {
-      mut parts.push(Words(","))
-      mut parts.push(Line(" "))
-    } else {
-      mut parts.push(WhenBroken(","))
-    }
-  }
-  parts
+  bracketed(opening, items, closing, break_text: "")
 }
 
 /// Items between braces: `{ a, b }` on one line, else one item per line
 /// with a trailing comma.
 pub fn spaced_listed(opening: String, items: []Document, closing: String) -> Document {
+  bracketed(opening, items, closing, break_text: " ")
+}
+
+/// Items between an opening and a closing, each after a line break that is `break_text` on one
+/// line, the last with a comma when the group is broken.
+fn bracketed(opening: String, items: []Document, closing, break_text: String) -> Document {
   if items.len() == 0 {
     return Words(opening + closing)
   }
-  Group(
-    Sequence(
-      [Words(opening), Nested(Sequence([Line(" ")] + separated(items))), Line(" "), Words(closing)],
-    ),
-  )
+  front := Sequence([Words(opening), Line(break_text)] + separated(items))
+  Group(Sequence([Nested(Sequence([front, WhenBroken(",")])), Line(break_text), Words(closing)]))
+}
+
+/// Items with a comma and a place the line may break between each two.
+fn separated(_items: []Document) -> []Document {
+  match _items {
+    [] => [],
+    [head, ..rest] => [head] + commas_before(rest),
+  }
+}
+
+/// Items each after a comma and a place the line may break.
+fn commas_before(_items: []Document) -> []Document {
+  match _items {
+    [] => [],
+    [head, ..rest] => [Words(","), Line(" "), head] + commas_before(rest),
+  }
 }
 
 /// Lines between braces, each on a line of its own, one step in.
@@ -599,7 +595,7 @@ fn is_layout(_byte: u8) -> Bool {
 }
 
 /// The text without its layout: no spaces, line breaks or column marks, and no comma whose next
-/// byte past layout closes a bracket.
+/// byte past layout and commas closes a bracket.
 fn without_layout(_text: String) -> String {
   mut kept := ""
   for index in 0.._text.byte_len() {
@@ -611,14 +607,170 @@ fn without_layout(_text: String) -> String {
   kept
 }
 
-/// Whether the first byte after `after` that is not layout is `]`, `)` or `}`.
+/// Whether the first byte after `after` that is neither layout nor a comma is `]`, `)` or `}`.
 fn closes_after(_text: String, after: usize) -> Bool
   requires after < _text.byte_len() {
   mut index := after + 1
-  while index < _text.byte_len() && is_layout(_text.byte_at(index))
+  while index < _text.byte_len() && (is_layout(_text.byte_at(index)) || _text.byte_at(index) == 44)
     decreases _text.byte_len() - index {
     index += 1
   }
   index < _text.byte_len()
     && (_text.byte_at(index) == 93 || _text.byte_at(index) == 41 || _text.byte_at(index) == 125)
 }
+
+/// Where a document sits for `lists_close`.
+type Place =
+  // anywhere
+  | Anywhere
+  // a group that holds a list
+  | Listing
+  // the items of a list, nested, before its line break and closing words
+  | Bracketed
+  // the items of a list and the `WhenBroken` after them
+  | Items
+
+/// Whether each `WhenBroken` in the document, at `place`, comes after the items of a list as
+/// `bracketed` builds it, before the list's line break and closing bracket.
+fn lists_close(_document: Document, place: Place) -> Bool {
+  match _document {
+    Sequence(parts) => match place {
+      Anywhere => parts.all(part -> lists_close(part, place: Anywhere)),
+      Listing => match parts {
+        [] => false,
+        [head, ..rest] => lists_close(head, place: Bracketed) && closes_after_break(rest),
+      },
+      Bracketed => false,
+      Items => match parts {
+        [] => false,
+        [head, ..rest] => lists_close(head, place: Anywhere) && only_when_broken(rest),
+      },
+    },
+    Group(inner) => place is Anywhere
+      && (lists_close(inner, place: Anywhere) || lists_close(inner, place: Listing)),
+    Nested(inner) => match place {
+      Anywhere => lists_close(inner, place: Anywhere),
+      Bracketed => lists_close(inner, place: Items),
+      _ => false,
+    },
+    WhenBroken(_) => false,
+    _ => place is Anywhere,
+  }
+}
+
+/// Whether parts are a line break, then words that start with `]`, `)` or `}`.
+fn closes_after_break(_parts: []Document) -> Bool {
+  match _parts {
+    [] => false,
+    [line, ..rest] => line is Line(_)
+      && match rest {
+        [] => false,
+        [closing, ..end] => end.len() == 0
+          && match closing {
+            Words(text) => starts_with_closer(text),
+            _ => false,
+          },
+      },
+  }
+}
+
+/// Whether parts are one `WhenBroken`.
+fn only_when_broken(_parts: []Document) -> Bool {
+  match _parts {
+    [] => false,
+    [mark, ..rest] => mark is WhenBroken(_) && rest.len() == 0,
+  }
+}
+
+/// Whether a text starts with `]`, `)` or `}`.
+fn starts_with_closer(_text: String) -> Bool {
+  _text.byte_len() > 0
+    && (_text.byte_at(0) == 93 || _text.byte_at(0) == 41 || _text.byte_at(0) == 125)
+}
+
+/// Whether every part closes its lists anywhere.
+fn all_close(_parts: []Document) -> Bool {
+  _parts.all(part -> lists_close(part, place: Anywhere))
+}
+
+/// Parts joined close their lists when both sides do.
+law joined_close(front, back: []Document)
+  holds all_close(front + back) == (all_close(front) && all_close(back))
+  by {
+    match front {
+      [] => simplify,
+      [head, ..rest] => {
+        joined_close(front: rest, back)
+        match lists_close(head, place: Anywhere) {
+          true => simplify,
+          false => simplify,
+        }
+      },
+    }
+  }
+
+/// Items that close their lists, each after a comma, close their lists.
+law commas_before_close(items: []Document)
+  requires all_close(items)
+  holds all_close(commas_before(items))
+  by {
+    match items {
+      [] => simplify,
+      [head, ..rest] => {
+        commas_before_close(items: rest)
+        joined_close(front: [Words(","), Line(" "), head], back: commas_before(rest))
+        joined_close(front: [head], back: rest)
+        simplify
+      },
+    }
+  }
+
+/// Items that close their lists, separated, close their lists.
+law separated_close(items: []Document)
+  requires all_close(items)
+  holds all_close(separated(items))
+  by {
+    match items {
+      [] => simplify,
+      [head, ..rest] => {
+        commas_before_close(items: rest)
+        joined_close(front: [head], back: commas_before(rest))
+        joined_close(front: [head], back: rest)
+        simplify
+      },
+    }
+  }
+
+/// A sequence closes its lists anywhere when its parts do.
+law sequence_closes(parts: []Document)
+  holds lists_close(Sequence(parts), place: Anywhere) == all_close(parts)
+  by {
+    match parts {
+      [] => simplify,
+      [head, ..rest] => {
+        sequence_closes(parts: rest)
+        match lists_close(head, place: Anywhere) {
+          true => simplify,
+          false => simplify,
+        }
+      },
+    }
+  }
+
+/// A list whose items close their lists closes its lists when it is empty or its closing starts
+/// with a bracket.
+law bracketed_lists_close(opening: String, items: []Document, closing, break_text: String)
+  requires all_close(items)
+  holds lists_close(bracketed(opening, items, closing, break_text), place: Anywhere)
+    == (items.len() == 0 || starts_with_closer(closing))
+  by {
+    match items {
+      [] => simplify,
+      [head, ..rest] => {
+        separated_close(items: [head] + rest)
+        joined_close(front: [Words(opening), Line(break_text)], back: separated([head] + rest))
+        sequence_closes(parts: [Words(opening), Line(break_text)] + separated([head] + rest))
+        simplify
+      },
+    }
+  }
