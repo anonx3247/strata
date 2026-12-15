@@ -7456,7 +7456,7 @@ fn law_type_arguments(
         items = generic_arguments(
           mut t,
           f,
-          generics:    type_parameters,
+          generics: type_parameters,
           actuals,
           with_laws:   true,
           with_values: true,
@@ -8534,9 +8534,7 @@ fn generic_arguments(
 
 /// A value of `type_`, for a generic law's value of each type parameter: a closed one, else one made from the parameters in `f`.
 fn value_of_type(t: Translator, f: Frame, type_: NamedTerm) -> NamedTerm ! ProofError {
-  inhabitant(t, type_) except error {
-    parameter_of_type(t, f, type_) or { return error }
-  }
+  inhabitant(t, type_) except error { parameter_of_type(t, f, type_) or { return error } }
 }
 
 /// The facts a `simplify` by a law over bounds may need. A law over one bound is stated at each impl of the bound: the law at that type, its dictionary given. Any other law brings the laws of every impl of its bounds, each a step that states it.
@@ -9151,7 +9149,7 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
           fixed:      binders.take(generic_count),
           binders:    binders.drop(generic_count),
           statement,
-          steps:      written,
+          steps: written,
         )!
       } else {
         proven(
