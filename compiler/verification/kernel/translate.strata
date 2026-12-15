@@ -175,6 +175,7 @@ use verification.kernel.decisions.{
   at_most_value,
   LoopParts,
   range_loop_lemma,
+  while_loop_lemma,
   returning_loop_lemma,
   plus_minus_one,
   integer_recursion_lemmas,
@@ -4924,21 +4925,79 @@ fn read_lemma(
   item: String,
   returning, has_invariant: Bool,
 ) {
+  free := lemma_free(
+    mut t,
+    f,
+    nodes,
+    before,
+    changed,
+    bounds: [first, last],
+    used:   [parts.holds_at, parts.step],
+  )
+  free_names := [binder.0 for binder in free]
+  inner := inner_lemmas(t, changed, free_names, item)
+  name := f"loop_lemma.{t.library.constant_names.len()}"
+  if returning {
+    match returning_loop_lemma(library: t.library, name, free, parts, first, last, has_invariant) {
+      Ok(library) => {
+        t.library = library
+        mut t.loop_lemmas.push(name)
+        mut t.loop_lemma_variables.insert(key: name, value: free_names)
+      },
+      Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
+    }
+    return
+  }
+  match range_loop_lemma(library: t.library, name, free, parts, first, last, kept, inner) {
+    Ok(library) => noted_lemma(mut t, library, name, free_names),
+    Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
+  }
+}
+
+/// Notes the loop lemma `name` of `library`, with a lemma for each part of its conclusion, for the function being made.
+fn noted_lemma(mut t: Translator, library: Library, name: String, free_names: []String) {
+  (larger, conclusions) := kernel_steps.with_conjunct_parts(library, name) except error {
+    mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+    return
+  }
+  t.library = larger
+  for made in [name] + conclusions {
+    mut t.loop_lemmas.push(made)
+    mut t.loop_lemma_variables.insert(key: made, value: free_names)
+  }
+}
+
+/// The variables a loop's lemma holds for every value of: those declared before the node `before` that `nodes` read, and that the loop's `bounds` read or that `used` read and the loop does not change.
+fn lemma_free(
+  mut t: Translator,
+  f: Frame,
+  nodes: []Node,
+  before: Int,
+  changed: []Changed,
+  bounds, used: []NamedTerm,
+) -> [](String, NamedTerm) {
   mut read: []Changed = []
   for node in nodes {
     read_before(mut t, f, node, before, found: mut read)
   }
   mut free: [](String, NamedTerm) = []
   for one in read {
-    bounds_use := mentions(first, name: one.name) || mentions(last, name: one.name)
+    bounds_use := bounds.any(bound -> mentions(bound, name: one.name))
     is_state := changed.any(other -> other.name == one.name)
-    if bounds_use
-      || !is_state
-        && (mentions(parts.holds_at, name: one.name) || mentions(parts.step, name: one.name)) {
+    if bounds_use || !is_state && used.any(term -> mentions(term, name: one.name)) {
       mut free.push((one.name, one.domain))
     }
   }
-  free_names := [binder.0 for binder in free]
+  free
+}
+
+/// The lemmas of the loops made so far in the function, each at a pass's own item (`item`), state and variables of `free_names` where those are all it is for.
+fn inner_lemmas(
+  t: Translator,
+  changed: []Changed,
+  free_names: []String,
+  item: String,
+) -> []NamedTerm {
   mut inner: []NamedTerm = []
   for made in t.loop_lemmas {
     variables := t.loop_lemma_variables.get(made) or []
@@ -4961,30 +5020,24 @@ fn read_lemma(
       Name(made)
     })
   }
+  inner
+}
+
+/// Makes the lemma of a `while` loop with invariants, `kept` of its state `state` under its round `step` and its condition `tested`, and notes it for the function being made, as `read_lemma` does for a range loop. A lemma the kernel refuses is left out.
+fn read_while_lemma(
+  mut t: Translator,
+  f: Frame,
+  nodes: []Node,
+  before: Int,
+  changed: []Changed,
+  state, kept, step, tested: NamedTerm,
+) {
+  free := lemma_free(mut t, f, nodes, before, changed, bounds: [], used: [kept, step])
+  free_names := [binder.0 for binder in free]
+  inner := inner_lemmas(t, changed, free_names, item: "")
   name := f"loop_lemma.{t.library.constant_names.len()}"
-  if returning {
-    match returning_loop_lemma(library: t.library, name, free, parts, first, last, has_invariant) {
-      Ok(library) => {
-        t.library = library
-        mut t.loop_lemmas.push(name)
-        mut t.loop_lemma_variables.insert(key: name, value: free_names)
-      },
-      Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
-    }
-    return
-  }
-  match range_loop_lemma(library: t.library, name, free, parts, first, last, kept, inner) {
-    Ok(library) => {
-      (larger, conclusions) := kernel_steps.with_conjunct_parts(library, name) except error {
-        mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
-        return
-      }
-      t.library = larger
-      for made in [name] + conclusions {
-        mut t.loop_lemmas.push(made)
-        mut t.loop_lemma_variables.insert(key: made, value: free_names)
-      }
-    },
+  match while_loop_lemma(library: t.library, name, free, state, kept, step, tested, inner) {
+    Ok(library) => noted_lemma(mut t, library, name, free_names),
     Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
   }
 }
@@ -5065,7 +5118,7 @@ fn evaluated_first(changed: []Changed, inner, result: NamedTerm) -> NamedTerm {
   body
 }
 
-/// A `while` as the library's `repeat_until`, for as many rounds as its measure at the start, plus one: the variables its body changes, together, are the loop's state; a round stops with the state when the condition fails or the body takes a `break`, else goes on with the body's state. Its invariants are hints, not read here.
+/// A `while` as the library's `repeat_until`, for as many rounds as its measure at the start plus one (none when that is negative: then the condition fails at once, as no round keeps the measure at least zero): the variables its body changes, together, are the loop's state; a round stops with the state when the condition fails or the body takes a `break`, else goes on with the body's state. Its invariants, when it has some, give the loop's lemma (`read_while_lemma`).
 fn repeat_of(
   mut t: Translator,
   mut f: Frame,
@@ -5086,8 +5139,18 @@ fn repeat_of(
   state := together(mut t, changed)!
   f.next = start
   tested := value(mut t, mut f, e: condition)!
-  for hint in invariants {
-    f.next += size(ExpressionNode(hint)).to_int()
+  mut invariant_terms: []NamedTerm = []
+  mut invariants_read := true
+  for clause in invariants {
+    before := f.next
+    match proposition(mut t, mut f, e: clause) {
+      Ok(term) => mut invariant_terms.push(term),
+      Err(error) => {
+        invariants_read = false
+        mut t.loop_refusals.push(f"an invariant is not read: {error.reason}")
+      },
+    }
+    f.next = before + size(ExpressionNode(clause)).to_int()
   }
   measure := value(mut t, mut f, e: measures[0])!
   outer_breaks := f.loop_breaks
@@ -5131,6 +5194,31 @@ fn repeat_of(
       whole:   step_type,
     ),
   )
+  if invariants_read && invariant_terms.len() > 0 {
+    read_while_lemma(
+      mut t,
+      f,
+      nodes:  [ExpressionNode(condition)]
+        + [ExpressionNode(one) for one in invariants]
+        + [ExpressionNode(body)],
+      before: start,
+      changed,
+      state:  state.1,
+      kept:   function_of(
+        binders: [("repeat.state", state.1)],
+        body:    wrapped(
+          entries: taken_apart,
+          inner:   all_hold(terms: invariant_terms),
+          whole:   Name("Type"),
+        ),
+      ),
+      step,
+      tested:  function_of(
+        binders: [("repeat.state", state.1)],
+        body:    wrapped(entries: taken_apart, inner: tested, whole: Name("Bool")),
+      ),
+    )
+  }
   final := function_of(binders: [("repeat.final", state.1)], body: Name("repeat.final"))
   rebound(
     mut t,
@@ -5149,8 +5237,8 @@ fn repeat_of(
             state.1,
             state.1,
             call(
-              function:  "successor",
-              arguments: [call(function: "Integer.to_natural", arguments: [measure])],
+              function:  "Integer.to_natural",
+              arguments: [call(function: "Integer.add", arguments: [measure, Number(1)])],
             ),
             state.0,
             step,

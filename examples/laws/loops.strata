@@ -318,3 +318,18 @@ law mixed_four()
 law gcd_of_negative()
   holds gcd(-12, 18) == 6
   by compute
+
+fn lowered(_start: Int) -> Int {
+  mut n := _start
+  while n > 0
+    invariant n >= 0
+    decreases n {
+    n -= 1
+  }
+  n
+}
+
+law lowered_not_negative(start: Int)
+  requires start >= 0
+  holds lowered(start) >= 0
+  by unfold lowered

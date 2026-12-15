@@ -660,7 +660,11 @@ pub type Goal = { pub context: []Term, pub names: []String, pub statement: Term 
 
 /// A proof error at `step` for `goal`.
 pub fn failed(library: Library, step: String, goal: Goal, reason: String) -> ProofError {
-  ProofError { step, goal: show(library, scope_: goal.names, term: goal.statement), reason }
+  mut debug := ""
+  for place in 0..goal.context.len() {
+    debug += f" || {goal.names[place]} : {show(library, scope_: goal.names.slice(from: 0, to: place), term: goal.context[place])}"
+  }
+  ProofError { step, goal: show(library, scope_: goal.names, term: goal.statement) + debug, reason }
 }
 
 /// A proof error for a kernel error at `step` for `goal`.
