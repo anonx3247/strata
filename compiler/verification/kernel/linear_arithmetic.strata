@@ -1101,7 +1101,7 @@ fn bounded(
   }
 }
 
-/// `0 <= c` for each count `c` applied in `terms` outside a binder: `List.count(item, xs)` by `List.count_natural`, `String.length(text)` by `String.length_natural` (none of those the library lacks).
+/// `0 <= c` for each count `c` applied in `terms` outside a binder: `List.count(item, xs)` by `List.count_natural`, `String.length(text)` by `String.length_natural` (none of those the library lacks); and each length's upper bound (`bounded_lengths`).
 fn natural_counts(library: Library, terms: []Term) -> []Bound {
   mut bounds: []Bound = []
   for (counter, natural_law, arity) in [
@@ -1123,7 +1123,28 @@ fn natural_counts(library: Library, terms: []Term) -> []Bound {
       _ => {},
     }
   }
-  bounds
+  bounds + bounded_lengths(library, terms)
+}
+
+/// The most bytes a string holds: its length is a `usize`.
+pub let LARGEST_STRING_LENGTH: Int = 18446744073709551615
+
+/// `String.length(text) <= LARGEST_STRING_LENGTH` for each `String.length(text)` in `terms` outside a binder, by the admitted `String.length_bounded` (none when the library lacks it).
+fn bounded_lengths(library: Library, terms: []Term) -> []Bound {
+  match (library.table.get("String.length"), library.table.get("String.length_bounded")) {
+    (Some(length), Some(bounded)) => {
+      mut lengths: []Term = []
+      for term in terms {
+        counts_in(term, count: length, arity: 1, counted: mut lengths)
+      }
+      [Bound {
+        proof: apply(function: bounded, arguments: spine(one).1),
+        left: one,
+        right: IntegerLiteral(LARGEST_STRING_LENGTH),
+      } for one in lengths]
+    },
+    _ => [],
+  }
 }
 
 /// Each application of `count` to `arity` arguments in `term` outside a binder, added to `counted` once.
