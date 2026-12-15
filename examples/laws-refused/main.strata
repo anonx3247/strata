@@ -451,6 +451,26 @@ law taken_inside_if_unchanged()
   holds taken_inside_if(3) == 3
   by simplify
 
+/// The values `at` gives below `count`, in order.
+fn values_below(count: usize, at: (usize) -> Bool) -> []Bool
+  decreases count {
+  if count <= 0 {
+    []
+  } else {
+    values_below(count: count - 1, at) + [at(count - 1)]
+  }
+}
+
+/// False invariants: on entry the list holds one value too few, and each pass pushes another value than the invariant names.
+fn evens(count: usize) -> []Bool {
+  mut found: []Bool = []
+  for place in 0..count
+    invariant found == values_below(count: place + 1, at: value -> value % 2 == 0) {
+    mut found.push(place % 2 == 1)
+  }
+  found
+}
+
 type Pile =
   | Top(Int)
   | Heap([]Pile)
