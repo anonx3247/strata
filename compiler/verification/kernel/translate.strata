@@ -3671,7 +3671,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           items := type_arguments(mut t, frame: f, type_: arguments[0].value.type_)!
           operands := values(mut t, mut f, arguments)!
           fallback := inhabitant(t, type_: items[0]) except error {
-            parameter_of_type(f, type_: items[0]) or { return error }
+            parameter_of_type(t, f, type_: items[0]) or { return error }
           }
           return call(function: "List.at_or", arguments: items + operands + [fallback])
         }
@@ -4484,11 +4484,39 @@ fn is_list_put(mut t: Translator, f: Frame, key: Id, arguments: []Argument) -> B
   arguments.len() == 3 && is_list_index(mut t, f, key, arguments, method: "set")
 }
 
-/// The first parameter of a type, for an item read out of a list's range when the type has no closed value (a type parameter): such an item is unknown, so any value of the type stands for it.
-fn parameter_of_type(f: Frame, type_: NamedTerm) -> NamedTerm? {
+/// A value of a type made from the parameters, for an item read out of a list's range when the type has no closed value (a type parameter): such an item is unknown, so any value of the type stands for it. The first parameter of the type, else the first function parameter that gives the type, applied to a closed value of each of its domains.
+fn parameter_of_type(t: Translator, f: Frame, type_: NamedTerm) -> NamedTerm? {
   for parameter in f.parameter_types {
     if parameter.1 == type_ {
       return Name(parameter.0)
+    }
+  }
+  for parameter in f.parameter_types {
+    mut domains: []NamedTerm = []
+    mut result := parameter.1
+    while result is ForAll {
+      match result {
+        ForAll { name, domain, body } => if name == "_" {
+          mut domains.push(domain)
+          result = body
+        } else {
+          break
+        },
+      }
+    }
+    if domains.len() > 0 && result == type_ {
+      mut arguments: []NamedTerm = []
+      for domain in domains {
+        match inhabitant(t, type_: domain) {
+          Ok(value) => {
+            mut arguments.push(value)
+          },
+          Err(_) => {},
+        }
+      }
+      if arguments.len() == domains.len() {
+        return call(function: parameter.0, arguments)
+      }
     }
   }
   None
@@ -7286,44 +7314,50 @@ fn fact_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! Pr
           if !t.integer_recursive.contains(f.own) {
             mut t.integer_recursive.push(f.own)
           }
-          return Applied { function: Name("induction.again"), arguments: operands }
+          items := law_type_arguments(mut t, f, definition, arguments)!
+          return Applied { function: Name("induction.again"), arguments: items + operands }
         }
         _ := law_proven(mut t, key: definition)!
-        mut items: []NamedTerm = []
-        match top_definition(t, key: definition) {
-          Some(found) => match found.1.form {
-            Law { type_parameters, parameters, .. } => {
-              mut nodes: []Int = []
-              mut next := 0
-              for type_parameter in type_parameters {
-                next += size(TypeParameterNode(type_parameter)).to_int()
-                mut nodes.push(next - 1)
-              }
-              actuals := call_types(
-                type_parameters: nodes,
-                parameters,
-                arguments,
-                result:    None,
-                call_type: None,
-              )!
-              items = generic_arguments(
-                mut t,
-                f,
-                generics: type_parameters,
-                actuals,
-                with_laws: true,
-              )!
-            },
-            _ => {},
-          },
-          None => {},
-        }
+        items := law_type_arguments(mut t, f, definition, arguments)!
         Applied { function: Name(qualified(t, key: definition)), arguments: items + operands }
       },
       _ => unsupported("a fact that is no law at its arguments"),
     },
     _ => unsupported("a fact that is no law and no hypothesis"),
   }
+}
+
+/// The type arguments, and the dictionaries of their bounds, of a call of the law `definition`.
+fn law_type_arguments(
+  mut t: Translator,
+  f: Frame,
+  definition: Id,
+  arguments: []Argument,
+) -> []NamedTerm ! ProofError {
+  mut items: []NamedTerm = []
+  match top_definition(t, key: definition) {
+    Some(found) => match found.1.form {
+      Law { type_parameters, parameters, .. } => {
+        mut nodes: []Int = []
+        mut next := 0
+        for type_parameter in type_parameters {
+          next += size(TypeParameterNode(type_parameter)).to_int()
+          mut nodes.push(next - 1)
+        }
+        actuals := call_types(
+          type_parameters: nodes,
+          parameters,
+          arguments,
+          result:    None,
+          call_type: None,
+        )!
+        items = generic_arguments(mut t, f, generics: type_parameters, actuals, with_laws: true)!
+      },
+      _ => {},
+    },
+    None => {},
+  }
+  items
 }
 
 /// A written proof as the kernel's steps: a block's statements in order, a `match` or an `if` whose arms are proofs. The frame moves past the proof's nodes.
@@ -8979,9 +9013,6 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
       _ := mut t.busy.pop()
       written := steps!
       result := if t.integer_recursive.contains(text) {
-        if type_parameters.len() > 0 {
-          return unsupported("a generic law that calls itself at an integer")
-        }
         by_integer_induction(t, name, parameters: plain, binders, statement, steps: written)!
       } else {
         proven(
