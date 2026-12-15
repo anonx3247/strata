@@ -1115,11 +1115,11 @@ fn after_returns(mut walk: Walk, frame, inside: Frame, binder: Int, node: usize?
   mut index := inside.returned.len().to_int() - 1
   while index >= 0 {
     (condition, _, env) := inside.returned[index]
-    there := env.get(binder)?
-    if sort_at(walk, term: there) != sort_at(walk, term: value) {
+    (there, kept) := at_one_sort(mut walk, first: env.get(binder)?, second: value)
+    if sort_at(walk, term: there) != sort_at(walk, term: kept) {
       return None
     }
-    value = chosen(mut walk, frame, condition, then: there, otherwise: value, node)
+    value = chosen(mut walk, frame, condition, then: there, otherwise: kept, node)
     index -= 1
   }
   value
@@ -3719,7 +3719,8 @@ fn eval_call(
       mut index := inside.returned.len().to_int() - 1
       while index >= 0 {
         (condition, returned, _) := inside.returned[index]
-        value = chosen(mut walk, frame, condition, then: returned, otherwise: value, node)
+        (lifted, kept) := at_one_sort(mut walk, first: returned, second: value)
+        value = chosen(mut walk, frame, condition, then: lifted, otherwise: kept, node)
         index -= 1
       }
       if sort_at(walk, term: value) == sort_at(walk, term: result) {

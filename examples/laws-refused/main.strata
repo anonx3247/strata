@@ -1077,3 +1077,23 @@ law tied_bound_below_size(first, second, third, fourth, fifth, bound, size: Int)
     && bound <= size
   holds bound < size
   by simplify
+
+type Form =
+  | Keyed { key: Int }
+  | Plain
+
+fn key_size(_form: Form) -> Int? {
+  match _form {
+    Keyed { key } => {
+      if key < 0 {
+        return None
+      }
+      key * 2
+    },
+    _ => None,
+  }
+}
+
+/// False for a negative key: that returns None.
+law every_key_has_a_size(_key: Int)
+  holds key_size(Keyed { key: _key }) is Some(_)

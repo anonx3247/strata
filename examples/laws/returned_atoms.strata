@@ -1,0 +1,33 @@
+//! A callee read by its body whose `return None` gives an atom where its result is an option: z3 reads the atom as the option's member, so the returns and the body's last value meet at one sort.
+
+type Shape =
+  | Named { key: Int, arguments: []Int }
+  | Other
+
+type Width = { signed: Bool, width: Int }
+
+fn width_of(_shape: Shape) -> Width? {
+  match _shape {
+    Named { key, arguments } => {
+      if key == 1 {
+        return Width { signed: false, width: 64 }
+      }
+      if key != 2 && key != 3 {
+        return None
+      }
+      match arguments.get(0) {
+        Some(value) => Width { signed: key == 2, width: value },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+law other_keys_have_no_width(_key: Int, _arguments: []Int)
+  requires _key > 3
+  holds width_of(Named { key: _key, arguments: _arguments }) is None
+
+law key_one_is_a_word(_arguments: []Int)
+  holds width_of(Named { key: 1, arguments: _arguments })
+    == Some(Width { signed: false, width: 64 })
