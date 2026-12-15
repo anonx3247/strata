@@ -531,10 +531,12 @@ fn nothing_known(_names: []String) -> Known {
   mut has: []Bool = []
   mut places: Dict[String, usize] = Dict {}
   for row in 0..count
-    invariant bound.len() == row * count && has.len() == row * count {
+    invariant Int(bound.len()) == Int(row) * Int(count)
+      && has == grid_cells(names: _names, rows: row) {
     mut places.insert(key: _names[row], value: row)
     for column in 0..count
-      invariant bound.len() == row * count + column && has.len() == row * count + column {
+      invariant Int(bound.len()) == Int(row) * Int(count) + Int(column)
+        && has == grid_cells(names: _names, rows: row) + row_cells(names: _names, row, column) {
       below_words := column == 0 && row != 0 && is_length(_names[row])
       mut bound.push(Limit {
         most: if below_words {
@@ -2004,6 +2006,15 @@ law grid_cells_at(names: []String, rows, row, column: usize)
       lemma last: rows - 1 == row by arithmetic
       grid_cells_last(names, rows, row, column)
     }
+  }
+
+/// Before any fact, the flag of each pair of names is the grid's cell for it.
+law nothing_known_has_cell(names: []String)
+  requires names.len() <= 18446744073709551615
+  holds nothing_known(names).has == grid_cells(names, rows: names.len())
+  by {
+    unfold nothing_known
+    simplify
   }
 
 /// Whether the first of `known`'s names is `""`, the one that stands for zero, and each name has its own position in `places`.
