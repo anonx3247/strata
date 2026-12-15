@@ -1159,3 +1159,19 @@ fn key_size(_form: Form) -> Int? {
 /// False for a negative key: that returns None.
 law every_key_has_a_size(_key: Int)
   holds key_size(Keyed { key: _key }) is Some(_)
+
+pub type Gauge = { pub level: Int, pub top: Int } where it.level <= it.top
+
+fn filled(given: Gauge, steps: usize) -> Gauge {
+  mut gauge := given
+  for _ in 0..steps {
+    if gauge.level < gauge.top {
+      gauge.level += 1
+    }
+  }
+  gauge
+}
+
+/// False when the gauge is below its top and a step is taken: the loop's `where` facts bound the level, they don't fix it.
+law filled_keeps_level(given: Gauge, steps: usize)
+  holds filled(given, steps).level == given.level
