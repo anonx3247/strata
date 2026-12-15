@@ -170,60 +170,65 @@ fn render_token(source: String, token: Token) -> String {
 /// Tokens as text. With `leading`, a space is written before the first
 /// token when it has one.
 fn render_tokens(source: String, tokens: []Token, leading: Bool) -> String {
-  mut text := ""
+  mut text: []String = []
   mut previous_text := ""
   mut previous := Newline
   mut index: usize = 0
   for token in tokens {
     piece := match token.kind {
       FormatStringToken(parts) => {
-        mut written := "f\""
+        mut written := ["f\""]
         for part in parts {
           match part {
             FormatText(value) => {
-              written += render_text(value, escape_braces: true)
+              mut written.push(render_text(value, escape_braces: true))
             },
             Interpolation(inner) => {
-              written += character_text(123)
-                + render_tokens(source, tokens: inner, leading: true)
-                + character_text(125)
+              mut written.append(
+                [
+                  character_text(123),
+                  render_tokens(source, tokens: inner, leading: true),
+                  character_text(125),
+                ],
+              )
             },
           }
         }
-        written + "\""
+        mut written.push("\"")
+        join(parts: written, separator: "")
       },
       _ => render_plain(source, token),
     }
     if index == 0 {
       if leading && (token.space_before || token.kind == Punctuation(MarkOpenBrace)) {
-        text += " "
+        mut text.push(" ")
       }
     } else if is_comment(previous) {
       if !(token.kind is Newline) && !(token.kind is End) {
-        text += "\n"
+        mut text.push("\n")
       }
     } else if !(previous is Newline)
       && (token.space_before
         || reads_as_fraction(tokens, index)
         || would_join(previous, previous_text, kind: token.kind, text: piece)) {
-      text += " "
+      mut text.push(" ")
     }
-    text += piece
+    mut text.push(piece)
     previous_text = piece
     previous = token.kind
     index += 1
   }
-  text
+  join(parts: text, separator: "")
 }
 
 /// The characters of a string value as written between quotes.
 fn render_text(value: String, escape_braces: Bool) -> String {
-  mut text := ""
+  mut text: []String = []
   mut position: usize = 0
   while position < value.byte_len() {
     match decode(source: value, position) {
       Some(character) => {
-        text += render_character(code: character.code, escape_braces)
+        mut text.push(render_character(code: character.code, escape_braces))
         position += character.size
       },
       None => {
@@ -231,7 +236,7 @@ fn render_text(value: String, escape_braces: Bool) -> String {
       },
     }
   }
-  text
+  join(parts: text, separator: "")
 }
 
 /// A code point as it is written inside a string literal. With
@@ -272,13 +277,10 @@ fn hexadecimal(_code: Int) -> String {
     mut low_first.push(rest % 16)
     rest /= 16
   }
-  mut text := ""
-  mut count := low_first.len()
-  while count > 0 {
-    count -= 1
-    text += hex_digit_byte(low_first[count] % 16) |> Int |> character_text
-  }
-  text
+  join(
+    parts:     [hex_digit_byte(digit % 16) |> Int |> character_text for digit in low_first.reversed()],
+    separator: "",
+  )
 }
 
 /// A token of `source` that is no f-string, in its canonical form.
@@ -310,11 +312,7 @@ pub fn render_number(_number: LiteralNumber) -> String {
 
 /// The text of digits, each a value below 10.
 fn digits_text(_digits: []Int) -> String {
-  mut text := ""
-  for digit in _digits {
-    text += character_text(48 + digit)
-  }
-  text
+  join(parts: [character_text(48 + digit) for digit in _digits], separator: "")
 }
 
 /// The decimal digits of a natural number, most significant first.
@@ -441,24 +439,12 @@ fn integer_text(_value: Int) -> String {
     mut low_first.push(rest % 10)
     rest /= 10
   }
-  mut text := ""
-  mut count := low_first.len()
-  while count > 0 {
-    count -= 1
-    text += character_text(48 + low_first[count])
-  }
-  text
+  join(parts: [character_text(48 + digit) for digit in low_first.reversed()], separator: "")
 }
 
 /// `text` written `count` times.
 fn repeated(text: String, count: Int) -> String {
-  mut result := ""
-  mut index := 0
-  while index < count {
-    result += text
-    index += 1
-  }
-  result
+  join(parts: [text for _ in 0..count], separator: "")
 }
 
 /// A string literal in its canonical form.

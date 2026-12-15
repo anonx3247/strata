@@ -22,9 +22,9 @@ pub type Document =
   // where its line is broken, the text after it starts at one column on the neighbouring lines that have one; nothing on one line
   | Column
 
-/// What has been written so far.
+/// Where the writing stands: the pieces of text themselves go into one list, joined once at the
+/// end.
 type Progress = {
-  text:   String,
   column: Int,
   owed:   Int?, // a line break is owed, with this indentation, written before the next words
 }
@@ -36,17 +36,29 @@ type Lead = { width: Int, ended: Bool }
 /// columns, its breaks taken otherwise, each step of nesting `indentation`
 /// spaces.
 pub fn render(document: Document, width, indentation: Int) -> String {
-  start := Progress { text: "", column: 0, owed: None }
-  written := render_part(
+  start := Progress { column: 0, owed: None }
+  mut pieces: []String = []
+  _ := render_part(
     document,
     depth:    0,
     flat:     false,
     trailing: 0,
     width,
     indentation,
+    mut pieces,
     progress: start,
   )
-  aligned(written.text)
+  aligned(concatenated(pieces))
+}
+
+/// The pieces one after the other, joined in one block sized to their total.
+fn concatenated(pieces: []String) -> String
+  ensures pieces.len() != 1 || it == pieces[0] {
+  if pieces.len() == 1 {
+    pieces[0]
+  } else {
+    join(parts: pieces, separator: "")
+  }
 }
 
 /// What `Column` writes, until `aligned` turns it into spaces.
@@ -302,14 +314,17 @@ fn render_part(
   depth: Int,
   flat: Bool,
   trailing, width, indentation: Int,
+  mut pieces: []String,
   progress: Progress,
 ) -> Progress
   ensures match document {
-    Words(text) => text == "" || progress.owed is Some(_) || it.text == progress.text + text,
+    Words(text) => text == ""
+      || progress.owed is Some(_)
+      || pieces.len() == old pieces.len() + 1 && pieces[old pieces.len()] == text,
     _ => true,
   } {
   match document {
-    Words(text) => write_words(progress, text),
+    Words(text) => write_words(mut pieces, progress, text),
     Sequence(parts) => render_parts(
       parts,
       leads: leads_after(parts, flat).reversed(),
@@ -318,6 +333,7 @@ fn render_part(
       trailing,
       width,
       indentation,
+      mut pieces,
       progress,
     ),
     Group(inner) => {
@@ -326,7 +342,16 @@ fn render_part(
           Some(needed) => column_of(progress) + needed + trailing <= width,
           None => false,
         }
-      render_part(document: inner, depth, flat: fits, trailing, width, indentation, progress)
+      render_part(
+        document: inner,
+        depth,
+        flat: fits,
+        trailing,
+        width,
+        indentation,
+        mut pieces,
+        progress,
+      )
     },
     Nested(inner) => render_part(
       document: inner,
@@ -335,28 +360,32 @@ fn render_part(
       trailing,
       width,
       indentation,
+      mut pieces,
       progress,
     ),
     Line(text) => if flat {
-      write_words(progress, text)
+      write_words(mut pieces, progress, text)
     } else {
-      Progress { text: progress.text, column: 0, owed: depth * indentation }
+      Progress { column: 0, owed: depth * indentation }
     },
-    Forced => Progress { text: progress.text, column: 0, owed: depth * indentation },
-    Blank => Progress { text: progress.text + "\n", column: 0, owed: depth * indentation },
+    Forced => Progress { column: 0, owed: depth * indentation },
+    Blank => {
+      mut pieces.push("\n")
+      Progress { column: 0, owed: depth * indentation }
+    },
     WhenBroken(text) => if flat {
       progress
     } else {
-      write_words(progress, text)
+      write_words(mut pieces, progress, text)
     },
     Column => if flat {
       progress
     } else {
-      write_words(progress, text: COLUMN_MARK)
+      write_words(mut pieces, progress, text: COLUMN_MARK)
     },
     AtMargin(text) => {
-      line := write_words(progress: Progress { text: progress.text, column: 0, owed: 0 }, text)
-      Progress { text: line.text, column: 0, owed: depth * indentation }
+      _ := write_words(mut pieces, progress: Progress { column: 0, owed: 0 }, text)
+      Progress { column: 0, owed: depth * indentation }
     },
   }
 }
@@ -369,6 +398,7 @@ fn render_parts(
   depth: Int,
   flat: Bool,
   trailing, width, indentation: Int,
+  mut pieces: []String,
   progress: Progress,
 ) -> Progress {
   match parts {
@@ -388,6 +418,7 @@ fn render_parts(
           trailing: after,
           width,
           indentation,
+          mut pieces,
           progress,
         )
         render_parts(
@@ -398,6 +429,7 @@ fn render_parts(
           trailing,
           width,
           indentation,
+          mut pieces,
           progress: written,
         )
       },
@@ -406,21 +438,21 @@ fn render_parts(
 }
 
 /// Words written on the current line, after the line break owed.
-fn write_words(progress: Progress, text: String) -> Progress
-  ensures text == "" || progress.owed is Some(_) || it.text == progress.text + text {
+fn write_words(mut pieces: []String, progress: Progress, text: String) -> Progress
+  ensures text == ""
+    || progress.owed is Some(_)
+    || pieces.len() == old pieces.len() + 1 && pieces[old pieces.len()] == text {
   if text == "" {
     return progress
   }
   match progress.owed {
-    Some(spaces) => Progress {
-      text: progress.text + "\n" + spaces_of(spaces) + text,
-      column: spaces + text_width(text),
-      owed: None,
+    Some(spaces) => {
+      mut pieces.append(["\n", spaces_of(spaces), text])
+      Progress { column: spaces + text_width(text), owed: None }
     },
-    None => Progress {
-      text: progress.text + text,
-      column: progress.column + text_width(text),
-      owed: None,
+    None => {
+      mut pieces.push(text)
+      Progress { column: progress.column + text_width(text), owed: None }
     },
   }
 }
