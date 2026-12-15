@@ -139,3 +139,104 @@ pub fn cleanups_shifted(
   }
   moved
 }
+
+/// The chains of drops a function's landing pads share: each node makes one drop, by its key, and goes on at the node `next` (`None`: the end, where unwinding goes on). `children` finds the node of a key going on at a node, by `child_name`, so that no two nodes are alike.
+pub type DropChains = { pub nodes: []ChainNode, pub children: Dict[String, usize] }
+
+/// A node of `DropChains`.
+pub type ChainNode = { pub key: usize, pub next: usize? }
+
+/// How a landing pad lets go of its holders, each a key of a drop: the drops it makes itself, in order, then the node of the chains it goes on at.
+pub type PadPlan = { pub own: []usize, pub onward: usize? }
+
+/// The name in `DropChains.children` of the node of `key` going on at `next`.
+fn child_name(next: usize?, key: usize) -> String {
+  match next {
+    Some(node) => f"{node}:{key}",
+    None => f"-:{key}",
+  }
+}
+
+/// The plan of a pad that drops `holders`: from the end, it follows the chain of drops `holders` holds as long as there is one, taking a holder for each, and makes the holders left itself.
+pub fn shared_chain(chains: DropChains, holders: []usize) -> PadPlan {
+  mut left := holders
+  mut at: usize? = None
+  for _ in 0..holders.len() {
+    mut found: usize? = None
+    for index in 0..left.len() {
+      if chains.children.get(child_name(next: at, key: left.item(index))) is Some(node) {
+        at = Some(node)
+        found = Some(index)
+        break
+      }
+    }
+    match found {
+      Some(index) => mut left.remove(index),
+      None => break,
+    }
+  }
+  PadPlan { own: left, onward: at }
+}
+
+/// `chains` with nodes for `own`, in order, going on at `onward`: the node the first starts at (`onward` when `own` is empty). A node already there is used again.
+pub fn chained(mut chains: DropChains, own: []usize, onward: usize?) -> usize? {
+  mut at := onward
+  mut index := own.len()
+  while index > 0 {
+    index -= 1
+    key := own.item(index)
+    name := child_name(next: at, key)
+    at = match chains.children.get(name) {
+      Some(node) => Some(node),
+      None => {
+        node := chains.nodes.len()
+        mut chains.nodes.push(ChainNode { key, next: at })
+        mut chains.children.insert(key: name, value: node)
+        Some(node)
+      },
+    }
+  }
+  at
+}
+
+/// The drops of the chain from `node` on, in order.
+pub fn chain_drops(chains: DropChains, node: usize?) -> []usize {
+  mut drops: []usize = []
+  mut at := node
+  mut steps: usize = 0
+  while steps < chains.nodes.len() {
+    match at {
+      Some(index) => match chains.nodes.get(index) {
+        Some(found) => {
+          mut drops.push(found.key)
+          at = found.next
+        },
+        None => break,
+      },
+      None => break,
+    }
+    steps += 1
+  }
+  drops
+}
+
+/// How many times `key` is in `items`.
+fn count_of(items: []usize, key: usize) -> usize {
+  mut count: usize = 0
+  for item in items {
+    if item == key {
+      count += 1
+    }
+  }
+  count
+}
+
+/// A landing pad lets go of each of its holders once: the chain its drops start at, after `chained` puts its own on the one `shared_chain` found, drops each key as many times as `holders` names it.
+law pad_drops_each_holder_once(chains: DropChains, holders: []usize, key: usize)
+  holds {
+    plan := shared_chain(chains, holders)
+    mut after := chains
+    first := chained(chains: mut after, own: plan.own, onward: plan.onward)
+    count_of(items: chain_drops(chains: after, node: first), key) == count_of(items: holders, key)
+  }
+  by ?proof_of_pad_drops_each_holder_once
