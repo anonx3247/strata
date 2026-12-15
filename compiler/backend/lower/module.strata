@@ -2,6 +2,7 @@
 
 use syntax.tree.numbered_path
 use syntax.tree.{
+  Law,
   Modules,
   NO_MODULE,
   Extern,
@@ -6824,6 +6825,16 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
 }
 
 /// Walks past the nodes below an expression that is not lowered; the word 0.
+/// Whether `key` names a law: a call of one is a proof step, with nothing to run.
+fn names_a_law(index: Index, key: Id) -> Bool {
+  match index.modules.get(module_text(key_module(index, key))) {
+    Some(module) => module.definitions.any(
+      definition -> definition.id == key && definition.form is Law { .. },
+    ),
+    None => false,
+  }
+}
+
 fn skip_type(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex {
   l.next = l.next + size(ExpressionNode(expression)) - 1
   constant(b: mut f.builder, value: 0)
@@ -8901,6 +8912,9 @@ fn lower_call(
         },
       },
       None => {
+        if names_a_law(index: l.index, key: definition) {
+          return skip_type(mut l, mut f, expression)
+        }
         key_table := l.index.table
         report(
           mut l,
