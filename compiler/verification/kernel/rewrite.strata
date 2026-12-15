@@ -954,7 +954,12 @@ pub fn equality_sides(_statement: Term) -> (Term, Term, Term)? {
 /// The pattern of the law `proof` proves, when its normal statement is an equality under any number of variables, and its left side is more than one of them.
 fn pattern_of(library: Library, context: []Term, proof: Term) -> Pattern? ! KernelError {
   statement := infer(environment: library.environment, context, term: proof, fuel: DEFAULT_FUEL)!
-  mut body := normalize(environment: library.environment, term: statement, fuel: 1000)!
+  Ok(pattern_stated(proof, stated: normalize(environment: library.environment, term: statement, fuel: 1000)!))
+}
+
+/// The pattern of the law `proof` proves, whose statement in normal form is `stated`: see `pattern_of`.
+fn pattern_stated(proof, stated: Term) -> Pattern? {
+  mut body := stated
   mut variables: usize = 0
   mut domains: []Term = []
   mut going := true
@@ -973,38 +978,24 @@ fn pattern_of(library: Library, context: []Term, proof: Term) -> Pattern? ! Kern
   match equality_sides(body) {
     Some(sides) => match sides.1 {
       Variable(index) => if index < variables {
-        Ok(None)
+        None
       } else {
-        Ok(Some(Pattern { proof, variables, domains, left: sides.1 }))
+        Some(Pattern { proof, variables, domains, left: sides.1 })
       },
-      _ => Ok(Some(Pattern { proof, variables, domains, left: sides.1 })),
+      _ => Some(Pattern { proof, variables, domains, left: sides.1 }),
     },
-    None => Ok(None),
+    None => None,
   }
 }
 
-/// `proof`, a hypothesis `for all x.., P(x..)` in `context`, at the values that make `P` the normal form of `statement`; `None` when no values do.
+/// `proof`, a hypothesis `for all x.., P(x..)` in `context` whose statement in normal form is `stated`, at the values that make `P` the goal `goal`, in normal form; `None` when no values do.
 pub fn hypothesis_instance(
   library: Library,
   context: []Term,
-  proof, statement: Term,
+  proof, stated, goal: Term,
   known: [](Term, Term),
 ) -> Term? {
-  stated := infer(
-    environment: library.environment,
-    context,
-    term: proof,
-    fuel: DEFAULT_FUEL,
-  ) except error { return None }
-  mut body := normalize(environment: library.environment, term: stated, fuel: 1000) except error {
-    return None
-  }
-  goal := normalize_noting(
-    environment: library.environment,
-    term:        statement,
-    fuel:        1000,
-    noting:      context,
-  ) except error { return None }
+  mut body := stated
   mut variables: usize = 0
   mut domains: []Term = []
   mut going := true
@@ -1081,6 +1072,56 @@ fn reflexive_proof(statement: Term) -> Term? {
   }
 }
 
+/// How many of `goal`'s first hypotheses `goal.read` has in normal form: none when its context is not the start of `goal`'s.
+pub fn read_count(goal: Goal) -> usize {
+  match goal.read {
+    Some(read) => if read.context.len() <= goal.context.len()
+      && goal.context.take(read.context.len().to_int()) == read.context {
+      read.context.len()
+    } else {
+      0
+    },
+    None => 0,
+  }
+}
+
+/// The statements of `goal`'s hypotheses in normal form, each in the scope of the whole context (none where normalizing fails); those `goal.read` has are lifted, not normalized again.
+pub fn hypothesis_statements(library: Library, goal: Goal) -> []Term? {
+  size := goal.context.len()
+  start := read_count(goal)
+  mut statements: []Term? = []
+  match goal.read {
+    Some(read) => {
+      for position in 0..start {
+        match read.statements[position] {
+          Some(statement) => {
+            mut statements.push(Some(lift(term: statement, amount: size - start, cutoff: 0)))
+          },
+          None => {
+            mut statements.push(None)
+          },
+        }
+      }
+    },
+    None => {},
+  }
+  for position in start..size {
+    match normalize(
+      environment: library.environment,
+      term:        lift(term: goal.context[position], amount: size - position, cutoff: 0),
+      fuel:        1000,
+    ) {
+      Ok(normal) => {
+        mut statements.push(Some(normal))
+      },
+      Err(_) => {
+        mut statements.push(None)
+      },
+    }
+  }
+  statements
+}
+
 /// `goal`'s statement in normal form, rewritten left to right with `laws` (proof terms in the goal's context) and then with the equalities among the goal's hypotheses, until none applies, or once only; a law's hypothesis that none of the goal's is, `settle` may prove. Gives the statement reached and the rewrites that lead to it.
 pub fn simplified(
   library: Library,
@@ -1091,11 +1132,7 @@ pub fn simplified(
 ) -> (Term, []Rewrite) ! ProofError {
   environment := library.environment
   mut patterns: []Pattern = []
-  mut proofs := laws
-  for index in 0..goal.context.len() {
-    mut proofs.push(Variable(goal.context.len() - 1 - index))
-  }
-  for proof in proofs {
+  for proof in laws {
     match pattern_of(library, context: goal.context, proof) {
       Ok(Some(pattern)) => {
         mut patterns.push(pattern)
@@ -1103,6 +1140,20 @@ pub fn simplified(
       Ok(None) => {},
       Err(error) => {
         return refused_goal(library, step: "simplify", goal, error)
+      },
+    }
+  }
+  context_statements := hypothesis_statements(library, goal)
+  for position in 0..goal.context.len() {
+    match context_statements[position] {
+      Some(stated) => match pattern_stated(proof: Variable(goal.context.len() - 1 - position), stated) {
+        Some(pattern) => {
+          mut patterns.push(pattern)
+        },
+        None => {},
+      },
+      None => {
+        return failed(library, step: "simplify", goal, reason: "a hypothesis has no normal form")
       },
     }
   }
@@ -1188,15 +1239,11 @@ pub fn simplified(
             if !hypotheses_read && partial.any(one -> one is None) {
               hypotheses_read = true
               for position in 0..size {
-                match normalize(
-                  environment,
-                  term: lift(term: goal.context[position], amount: size - position, cutoff: 0),
-                  fuel: 1000,
-                ) {
-                  Ok(normal) => {
+                match context_statements[position] {
+                  Some(normal) => {
                     mut hypotheses.push((normal, Variable(size - 1 - position)))
                   },
-                  Err(_) => {},
+                  None => {},
                 }
               }
             }

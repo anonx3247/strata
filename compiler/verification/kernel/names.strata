@@ -655,8 +655,11 @@ pub fn with_inductive(
   }
 }
 
-/// What is to be proven: `statement`, in the context of hypotheses and variables with the types `context` and the names `names`, the outermost first.
-pub type Goal = { pub context: []Term, pub names: []String, pub statement: Term }
+/// What is to be proven: `statement`, in the context of hypotheses and variables with the types `context` and the names `names`, the outermost first; `read`, the first hypotheses of `context` in normal form when they were read once for the goals that share them.
+pub type Goal = { pub context: []Term, pub names: []String, pub statement: Term, pub read: ReadHypotheses? }
+
+/// The hypotheses `context` in normal form, each in the scope of all of `context`: the statement of each (none where normalizing fails), and the parts of its conjunctions with their proofs.
+pub type ReadHypotheses = { pub context: []Term, pub statements: []Term?, pub parts: [](Term, Term) }
 
 /// A proof error at `step` for `goal`.
 pub fn failed(library: Library, step: String, goal: Goal, reason: String) -> ProofError {
