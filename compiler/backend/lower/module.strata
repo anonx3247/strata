@@ -446,6 +446,8 @@ type Frame = {
   lent_back: []LentField = [],
   /// The type of the value each pattern's slot holds, where it is known: a test of a member whose type is written bare (`x is Some`) reads its tag through it (`sum_tag`).
   subject_types: Dict[SlotIndex, Expression] = Dict {},
+  /// The types of the values the routine's `lent(…)`s give, as written there.
+  lent_types: []Expression = [],
   /// Whether the routine's parameters are values of a record held inline (`inline_record`): a generated routine of the record's type reads its fields from the values, and its tag is the record's own.
   parameters_inline: Bool = false,
   /// How many loops that may run without bound are around the code (SPEC.md 10.8), and the blocks made inside one, as ranges from the first to past the last.
@@ -930,6 +932,23 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
     }
   }
   Plain
+}
+
+/// Whether a result of `type_` holds a word lent inside a new block: some `lent(…)` gives a value of another type, and `type_` is a sum whose members are held in blocks, not as their payload's pointer. A routine whose result is `lent(…)` gives its caller no holder, so such a block would be let go before the caller reads it.
+fn lent_into_a_block(mut l: Lowering, type_: Expression, lent_types: []Expression) -> Bool {
+  bare := without_names(index: l.index, type_)
+  whole := identity_of(bare)
+  if lent_types.all(
+    lent_type -> identity_of(without_names(index: l.index, type_: lent_type)) == whole,
+  ) {
+    return false
+  }
+  mut shapes: []MemberShape = []
+  member_shapes(l, type_: bare, found: mut shapes)
+  if pointer_member(mut l, shapes) is Some(_) {
+    return false
+  }
+  shapes.any(shape -> in_block(shape))
 }
 
 /// Whether a member's values are blocks.
@@ -10109,6 +10128,9 @@ fn lower_count_operation(
     constant(b: mut f.builder, value: 0)
   } else if name == "lent" {
     f.builder.lends = true
+    for argument in arguments {
+      mut f.lent_types.push(concrete(l, type_: argument.value.type_))
+    }
     word(b: mut f.builder, operation: Same(value))
   } else if name == "held_once" {
     routine := core_routine(mut l, name: "core:pages.held_once_word", arguments: [])
@@ -13670,6 +13692,14 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       Some(body) => {
         l.next = layout.body
         result := lower_expression(mut l, mut f, expression: body)
+        result_type := concrete(l, type_: interface.result)
+        if f.builder.lends
+          && lent_into_a_block(mut l, type_: result_type, lent_types: f.lent_types) {
+          report(
+            mut l,
+            message: "`lent(…)` inside a result that is a new block: the block holds what it lends, so the routine gives its caller a block that is let go; give the value as it is",
+          )
+        }
         finish_frame(mut l, mut f, value: result)
       },
       None => match instance.home.top.form {
