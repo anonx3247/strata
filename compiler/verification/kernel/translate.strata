@@ -658,6 +658,88 @@ fn width_range(name: String, width: Int) -> (Int, Int)? {
   }
 }
 
+/// The range of `T` when a type is `Result[T, E]` and `T` a machine integer type: what a conversion from `Int` checks.
+fn checked_range(t: Translator, type_: Expression?) -> (Int, Int)? {
+  given := type_?
+  match stripped(given).form {
+    TypeApplication { generic, arguments } => match generic.form {
+      Global { key } where qualified(t, key) == "core:types.Result" && arguments.len() == 2 => {
+        integer_range(t, type_: arguments[0])
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The range of a machine integer type: `usize`, or `Signed` or `Unsigned` of a written width.
+fn integer_range(t: Translator, type_: Expression) -> (Int, Int)? {
+  match stripped(type_).form {
+    Global { key } => machine_range(qualified(t, key)),
+    TypeApplication { generic, arguments } => match (generic.form, arguments.get(0)) {
+      (Global { key }, Some(argument)) => match argument.form {
+        Integer { value: Small(width) } => width_range(name: qualified(t, key), width),
+        _ => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// A conversion from `Int` to a machine integer type, as the primitive does it: `Ok` of the value when it is within `range`, else `Err` of the error, an atom.
+fn checked_conversion(
+  mut t: Translator,
+  mut f: Frame,
+  e, given: Expression,
+  range: (Int, Int),
+) -> NamedTerm ! ProofError {
+  converted := value(mut t, mut f, e: given)!
+  result := type_term(mut t, frame: f, type_: e.type_ or e)!
+  info := type_info(mut t, frame: f, type_: e.type_)!
+  items := type_arguments(mut t, frame: f, type_: e.type_)!
+  done := constructor_of(info, position: 0)!
+  failed := constructor_of(info, position: 1)!
+  error_type := match stripped(e.type_ or e).form {
+    TypeApplication { arguments, .. } where arguments.len() == 2 => arguments[1],
+    _ => {
+      return unsupported("a conversion whose result is no `Result`")
+    },
+  }
+  error_info := type_info(mut t, frame: f, type_: error_type)!
+  error_key := head_key(error_type) or { return unsupported("a conversion's error type") }
+  error_member := t.members.get(key_text(error_key, table: t.index.table)) or {
+    return unsupported("a conversion whose error is no member of a sum")
+  }
+  error := constructor_of(info: error_info, position: error_member.position)!
+  if error.fields.len() > 0 {
+    return unsupported("a conversion whose error has fields")
+  }
+  MatchOn {
+    others: [],
+    inductive: "Bool",
+    parameters: [],
+    motive: function_of(binders: [("_", Name("Bool"))], body: result),
+    subject: call(
+      function:  "Bool.and",
+      arguments: [
+        call(function: "Integer.at_most_value", arguments: [Number(range.0), converted]),
+        call(function: "Integer.at_most_value", arguments: [converted, Number(range.1)]),
+      ],
+    ),
+    arms: [
+      NamedArm { names: [], body: call(function: done.name, arguments: items + [converted]) },
+      NamedArm {
+        names: [],
+        body: call(
+          function:  failed.name,
+          arguments: items + [call(function: error.name, arguments: [])],
+        ),
+      },
+    ],
+  }
+}
+
 /// The range of a machine integer type of core named without a width (`usize`), by its qualified name.
 fn machine_range(_name: String) -> (Int, Int)? {
   if _name == "core:numbers.usize" {
@@ -851,10 +933,49 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
       },
       _ => unsupported(f"`{name}` as a type"),
     },
-    None => unsupported(
-      f"the type `{name}`, a member declared by another sum or a definition not found,",
-    ),
+    None => match owning_sum(t, member: key) {
+      Some(owner) => {
+        _ := named_type(mut t, key: owner)!
+        match t.members.get(text) {
+          Some(member) => match t.types.get(member.owner) {
+            Some(info) => Name(info.name),
+            None => unsupported(f"the type `{name}`, a member of a sum not translated,"),
+          },
+          None => unsupported(f"the type `{name}`, a member of a sum not translated,"),
+        }
+      },
+      None => unsupported(
+        f"the type `{name}`, a member declared by another sum or a definition not found,",
+      ),
+    },
   }
+}
+
+/// The key of the sum of its module that declares `member` as an atom or a named member.
+fn owning_sum(t: Translator, member: Id) -> Id? {
+  module := t.index.modules.get(module_text(key_module(index: t.index, key: member)))?
+  for definition in module.definitions {
+    match definition.form {
+      TypeDefinition { value, .. } => match value.form {
+        SumType { members } => {
+          for one in members {
+            match one.form {
+              Atom { id } where id == member => {
+                return definition.id
+              },
+              Named { id, .. } where id == member => {
+                return definition.id
+              },
+              _ => {},
+            }
+          }
+        },
+        _ => {},
+      },
+      _ => {},
+    }
+  }
+  None
 }
 
 /// Adds the inductive type of a sum or a record: one constructor per member, a member's record or tuple as its fields. A type that can't be made leaves no trace.
@@ -4405,6 +4526,17 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           && type_term(mut t, frame: f, type_: arguments[0].value.type_ or arguments[0].value)!
             == Name("Integer") {
           return value(mut t, mut f, e: arguments[0].value)
+        }
+        if qualified(t, key: definition) == "core:numbers.convert"
+          && arguments.len() == 1
+          && type_term(mut t, frame: f, type_: arguments[0].value.type_ or arguments[0].value)!
+            == Name("Integer") {
+          match checked_range(t, type_: e.type_) {
+            Some(range) => {
+              return checked_conversion(mut t, mut f, e, given: arguments[0].value, range)
+            },
+            None => {},
+          }
         }
         if qualified(t, key: definition) == "core:text.starts_with" && arguments.len() == 2 {
           if !(t.library.table.get("String.starts_with") is Some(_)) {
