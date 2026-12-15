@@ -49,7 +49,7 @@ fn main(cap console: Console, cap net: Net, cap clock: Clock) {
   scope {
     server: Task[Int] = spawn(on: Here) serve(
       listener,
-      router,
+      router: router.copy(),
       limits,
       cap net,
       cap clock,
@@ -57,18 +57,14 @@ fn main(cap console: Console, cap net: Net, cap clock: Clock) {
     port := listener.port
     for path in ["/", "/missing", "/broken"] {
       match get(host: "127.0.0.1", port, path, until, cap net) {
-        Ok(response) => console.print(
-          f"GET {path}: {response.status} {response.body}",
-        ),
+        Ok(response) => console.print(f"GET {path}: {response.status} {response.body}"),
         Err(_) => console.print(f"GET {path}: no response"),
       }
     }
     for body in ["short", "a body longer than sixteen bytes"] {
       sent := Request { method: "POST", path: "/echo", headers: [], body }
       match request(host: "127.0.0.1", port, request: sent, until, cap net) {
-        Ok(response) => console.print(
-          f"POST /echo: {response.status} {response.body}",
-        ),
+        Ok(response) => console.print(f"POST /echo: {response.status} {response.body}"),
         Err(_) => console.print("POST /echo: no response"),
       }
     }

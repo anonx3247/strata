@@ -187,6 +187,12 @@ fn outcomes(
     Err(_) => 1,
   }
   workers := width.min(chosen.len())
+  shared_chosen: Arc[[]usize] = arc {
+    chosen.copy()
+  }
+  shared_seeds: Arc[[]Int?] = arc {
+    seeds.copy()
+  }
   ran: []Failure? = scope {
     (queue, taken) := run_queue(capacity: Int(chosen.len() + workers))
     (finished, done) := runs_done(capacity: Int(chosen.len()))
@@ -198,7 +204,15 @@ fn outcomes(
     }
     queue.close()
     for _ in 0..workers {
-      spawn failures_from_queue(program, place, chosen, seeds, taken, finished, cap process)
+      spawn failures_from_queue(
+        program: program.copy(),
+        place:   place.copy(),
+        chosen:  shared_chosen,
+        seeds:   shared_seeds,
+        taken,
+        finished,
+        cap process,
+      )
     }
     finished.close()
     results_in_order(done, runs: chosen.len())
@@ -215,10 +229,10 @@ fn outcomes(
 /// A worker of `outcomes`: takes indices of `chosen` from `taken` until one past the last, and sends what each test's run printed when it failed (`failure_of`) to `finished`.
 fn failures_from_queue(
   program, place: String,
-  chosen: []usize,
-  seeds: []Int?,
+  chosen: Arc[[]usize],
+  seeds: Arc[[]Int?],
   taken: Receiver[usize],
-  finished: Sender[RunDone[Failure?]],
+  finished: Sender[Arc[RunDone[Failure?]]],
   cap process: Process,
 ) {
   mut going := true
@@ -226,14 +240,12 @@ fn failures_from_queue(
     match taken.recv() {
       Some(index) => match chosen.get(index) {
         Some(position) => {
-          _ := finished.send(
-            RunDone {
-              run: index,
-              results: [
-                failure_of(program, place, position, seed: seeds.get(position) or None, cap process),
-              ],
-            },
-          )
+          results := [
+            failure_of(program, place, position, seed: seeds.get(position) or None, cap process),
+          ]
+          _ := finished.send(arc {
+            RunDone { run: index, results }
+          })
         },
         None => {
           going = false

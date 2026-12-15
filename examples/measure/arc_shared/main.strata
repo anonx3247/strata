@@ -1,4 +1,4 @@
-//! What sharing one large value with four tasks costs (SPEC.md 10.4, 10.5): sent to each on a channel as it is (a copy each), frozen and captured, or built in `arc` and sent (no copy). Run under `/usr/bin/time -l` for instructions and peak RSS, and with `strata run --copies` for the bytes copied.
+//! What sharing one large value with four tasks costs (SPEC.md 10.4, 10.5): given to each as a copy (`.copy()`), frozen in a region and captured, or built in `arc` and captured (no copy). Run under `/usr/bin/time -l` for instructions and peak RSS, and with `strata run --copies` for the bytes copied.
 
 use std.io.Console
 use std.process.Process
@@ -18,50 +18,51 @@ fn bytes_of(words: []String) -> usize {
   total
 }
 
-/// The bytes of the words received.
-fn received(words: Receiver[[]String]) -> usize {
-  bytes_of(words: words.recv() or [])
+/// The bytes of the words a task was given.
+fn bytes_given(words: []String) -> usize {
+  bytes_of(words)
 }
 
-/// Sends `value` to four tasks, each on a channel of its own, and gives the sum of what they read.
-fn sent_to_four(value: []String) -> usize {
-  scope {
-    mut tasks: []Task[usize] = []
-    for _ in 0..4 {
-      (sender, receiver) := channel()
-      mut tasks.push(spawn received(words: receiver))
-      sender.send(value) except {}
-      sender.close()
-    }
-    mut total: usize = 0
-    for task in tasks {
-      total += await task
-    }
-    total
+/// The bytes of the words shared with a task.
+fn bytes_shared(words: Arc[[]String]) -> usize {
+  bytes_of(words)
+}
+
+/// The bytes of the words frozen for a task.
+fn bytes_frozen(words: Frozen[[]String]) -> usize {
+  bytes_of(words)
+}
+
+/// The sum of what four tasks read.
+fn summed(tasks: []Task[usize]) -> usize {
+  mut total: usize = 0
+  for task in tasks {
+    total += await task
   }
+  total
 }
 
 fn main(cap console: Console, cap process: Process) {
   what := process.arguments()[0]
   count: usize = 1000000
+  built := words(count)
   total: usize = if what == "copy" {
-    sent_to_four(value: words(count))
-  } else if what == "arc" {
-    sent_to_four(value: arc {
-      words(count)
-    })
-  } else {
-    built := words(count)
-    frozen (built) {
-      scope {
-        tasks: []Task[usize] = [(spawn bytes_of(words: built)) for _ in 0..4]
-        mut sum: usize = 0
-        for task in tasks {
-          sum += await task
-        }
-        sum
-      }
+    scope {
+      summed(tasks: [(spawn bytes_given(words: built.copy())) for _ in 0..4])
     }
+  } else if what == "arc" {
+    shared := arc { words(count) }
+    scope {
+      summed(tasks: [(spawn bytes_shared(words: shared)) for _ in 0..4])
+    }
+  } else {
+    mut region := frozen()
+    frozen_words := region { words(count) }
+    sum := scope {
+      summed(tasks: [(spawn bytes_frozen(words: frozen_words)) for _ in 0..4])
+    }
+    mut region.close()
+    sum
   }
   console.print(f"{what}: {total} bytes read")
 }

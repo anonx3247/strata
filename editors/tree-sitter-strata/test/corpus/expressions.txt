@@ -253,9 +253,7 @@ fn f() {
     supervised spawn { run() }
   }
   arena (a, b) {
-    frozen (c) {
-      move a
-    }
+    move a
   }
   select {
     inbox.recv() as m => m,
@@ -311,11 +309,8 @@ fn f() {
         (identifier)
         (identifier)
         (block
-          (frozen_expression
-            (identifier)
-            (block
-              (prefix_expression
-                (identifier))))))
+          (prefix_expression
+            (identifier))))
       (select_expression
         (select_arm
           (call_expression

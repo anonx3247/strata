@@ -548,11 +548,3 @@ test an_allocator_block_names_its_inputs {
   assert refused("server.pool (a) { a }") == ""
   assert same(left: "p { 1 }", right: "p () { 1 }")
 }
-
-/// `frozen` names what it freezes (SPEC.md 10.4); the form with `as` is refused
-test frozen_names_what_it_freezes {
-  assert refused("frozen (routes, settings) { serve(routes, settings) }") == ""
-  assert refused("frozen { 1 }") == ""
-  assert same(left: "frozen { 1 }", right: "frozen () { 1 }")
-  assert refused("frozen routes as shared { 1 }").contains("names what it freezes")
-}

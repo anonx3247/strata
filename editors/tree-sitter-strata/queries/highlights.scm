@@ -163,7 +163,6 @@
   "await"
   "select"
   "race"
-  "frozen"
 ] @keyword.control
 
 [

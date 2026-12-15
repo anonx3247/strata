@@ -1,0 +1,14 @@
+//! A frozen region holding two values, one copied in from an `arc` value held twice (SPEC.md 10.4, 10.5): closing it lets go of both.
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  shared := arc { ["a", "b"] }
+  held := arc { [shared.held(), shared.held()] }
+  mut region := frozen()
+  first := region { shared.held() }
+  second := region { held.held() }
+  console.print(f"{first.held().len()} {second.held().len()} {held.held().len()}")
+  mut region.close()
+  console.print("closed")
+}

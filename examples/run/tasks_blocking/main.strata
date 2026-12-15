@@ -4,16 +4,18 @@ use std.io.Console
 
 extern c blocking fn sleep(_seconds: s64) -> s64
 
-fn work(naps: Bool, done: Sender[String]) {
+fn work(naps: Bool, done: Sender[Owned[String]]) {
   if naps {
     _ := sleep(1)
-    done.send("the sleeper is back") except return
+    line := owned("the sleeper is back")
+    done.send(move line) except return
   } else {
     mut total := 0
     for number in 0..1000 {
       total += number
     }
-    done.send(f"the counter is done: {total}") except return
+    line := owned(f"the counter is done: {total}")
+    done.send(move line) except return
   }
 }
 
@@ -25,7 +27,7 @@ fn main(cap console: Console) {
     }
     done_tx.close()
     for line in done_rx {
-      console.print(line)
+      console.print(line.held())
     }
   }
 }

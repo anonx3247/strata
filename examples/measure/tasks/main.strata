@@ -1,8 +1,6 @@
-use std.io.{Console}
-
-use std.process.{Process}
-
-use std.time.{Clock}
+use std.io.Console
+use std.process.Process
+use std.time.Clock
 
 fn waits(gate: Receiver[Int]) -> Int {
   gate.recv() or 0
@@ -18,9 +16,10 @@ fn echo(pings: Receiver[Int], pongs: Sender[Int]) {
   }
 }
 
-fn text_echo(pings: Receiver[String], pongs: Sender[String]) {
+fn text_echo(pings: Receiver[Owned[String]], pongs: Sender[Owned[String]]) {
   for ping in pings {
-    pongs.send(ping) except return
+    pong := owned(ping.held().copy())
+    pongs.send(move pong) except return
   }
 }
 
@@ -45,7 +44,7 @@ fn main(cap console: Console, cap process: Process, cap clock: Clock) {
     mut total := 0
     for _ in 0..count {
       total += scope {
-        task := spawn(on: Here) nothing()
+        task: Task[Int] = spawn(on: Here) nothing()
         await task
       }
     }
@@ -75,13 +74,16 @@ fn main(cap console: Console, cap process: Process, cap clock: Clock) {
       (pong_tx, pong_rx) := channel()
       spawn(on: Here) text_echo(pings: ping_rx, pongs: pong_tx)
       mut text := "a text of some forty bytes, held in a block"
-      text = text + "!"
+      text += "!"
       start := clock.now()
       for _ in 0..count {
-        ping_tx.send(text) except break
+        ping := owned(text.copy())
+        ping_tx.send(move ping) except break
         _ := pong_rx.recv()
       }
-      console.print(f"round trip here of a 44-byte text, copied each way: {(clock.now() - start) / 100000} ns")
+      console.print(
+        f"round trip here of a 44-byte text, copied into an `Owned` each way: {(clock.now() - start) / 100000} ns",
+      )
       ping_tx.close()
     }
   }

@@ -1,0 +1,4 @@
+a copy: 1048576
+an Owned moved: 1048576
+frozen, read by three tasks: 3145728
+closed

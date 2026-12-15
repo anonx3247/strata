@@ -72,9 +72,9 @@ word strata_thread_heaps_given_back(word region);
 word strata_copy_leaf(word value);
 #define HEAP_WALK 69
 #define WALK(record, offset) (((word *)(record))[offset])
-enum { WALK_OUTER, WALK_MODE, WALK_ANSWER, WALK_FAILED, WALK_BLOCKS, WALK_WORDS, WALK_LAST, WALK_PAGES, WALK_FROZEN, WALK_THAW, WALK_OUTER_HEAP, WALK_PLACED_HEAP, WALK_SHARING, WALK_SHARE_MARK, WALK_SHARE_DEPTH, WALK_LEAVING_PAGES, WALK_MEMO_ON, WALK_MESSAGE, WALK_ARC_BLOCKS, WALK_ARC_BYTES };
-enum { WALK_REACHED = 24, WALK_OWNED = 27, WALK_SHARED = 30, WALK_HELD = 33, WALK_MARKED = 36, WALK_SHARED_HELD = 39 };
-enum { WALK_COPY, WALK_SURVEY, WALK_FREEZE, WALK_FREEZE_LEAVE, WALK_COMPACT, WALK_ARC_SEAL };
+enum { WALK_OUTER, WALK_MODE, WALK_ANSWER, WALK_FAILED, WALK_BLOCKS, WALK_WORDS, WALK_LAST, WALK_PAGES, WALK_FROZEN, WALK_OUTER_HEAP, WALK_PLACED_HEAP, WALK_MEMO_ON, WALK_MESSAGE, WALK_ARC_BLOCKS, WALK_ARC_BYTES };
+enum { WALK_REACHED = 18, WALK_OWNED = 21, WALK_OWNED_DEPTH = 24, WALK_MOVED_WORDS = 25, WALK_TAKES_OWNED = 26 };
+enum { WALK_COPY, WALK_SURVEY, WALK_FREEZE, WALK_COMPACT, WALK_ARC_SEAL };
 #define REGION_IMAGE_START 26
 #define REGION_IMAGE_END 27
 __attribute__((weak_import)) word strata_block_heap(word block);
@@ -134,13 +134,11 @@ typedef struct {
 struct Task;
 struct Message;
 struct Scope;
-static void shared_count(word value, word change);
 
 typedef struct {
   Heap *heap;
   Outside *outside;
   struct Task *task;
-  struct Scope *share_scope;  // the scope a `spawn`'s captures are shared by, while they are copied
 } Now;
 
 static Heap main_heap;
@@ -444,10 +442,6 @@ static void list_sites(void) {
 #define HEADER_OF(value) (((uint32_t *)(value))[-2])
 #define IMMORTAL (-1)
 #define FREED (-2)
-// The counts of blocks a scope shares with its tasks (10.5) are SHARED and below, one for each scope: the tasks
-// read such a block and count nothing; the scope's own task counts it in the scope's table (tasks.c).
-#define SHARED (-3)
-#define IS_SHARED(count) ((count) <= SHARED && (count) > CELL)
 // The count of an `Atomic`'s or a `Mutex`'s cell (SPEC.md 10.8; core.memory's `CELL_COUNT`): its holders are
 // counted at its word CELL_HOLDERS with atomic adds, by any thread, and it is never copied. Cells are allocated in
 // the region's cell heap (core.pages), which outlives every task; the region's word REGION_CELLS_LIVE counts them.
@@ -606,7 +600,6 @@ void strata_dup(word value) {
   if (*count > 0) ++*count;
   else if (*count == CELL) __atomic_add_fetch(&((word *)value)[CELL_HOLDERS], 1, __ATOMIC_SEQ_CST);
   else if (IS_ARC(*count)) __atomic_add_fetch(count, 1, __ATOMIC_RELAXED);
-  else if (IS_SHARED(*count)) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
   else if (DEPTH_OF(HEADER_OF(value)) != 0 || (HEADER_OF(value) & PLACED)) HEADER_OF(value) |= HELD_TWICE;
 }
@@ -626,8 +619,7 @@ word strata_release(word value) {
     return 1;
   }
   if (IS_ARC(*count)) return __atomic_sub_fetch(count, 1, __ATOMIC_ACQ_REL) == ARC_ZERO;
-  if (IS_SHARED(*count)) shared_count(value, -1);
-  else if (*count != IMMORTAL) freed_block_used(value);
+  if (*count != IMMORTAL) freed_block_used(value);
   return 0;
 }
 

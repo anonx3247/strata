@@ -73,7 +73,7 @@ fn errors_in(today: []String, yesterday: []String) -&gt; Int {
   errors.snapshot()
 }</pre>
 <h2 id="frozen">Frozen values</h2>
-<p>Frozen values are useful when many tasks read one value. By default, a value given to a task is copied into it. Freezing a value guarantees it won't change until the end of the block, so every task can share it, usually a large one, without copies or reference counting. A value that leaves the block is copied out.</p>
+<p>Frozen values are useful when many tasks read one value. A value is never shared between tasks implicitly: a task gets plain data, a copy (<code>x.copy()</code>), an <code>Owned</code> value moved in, or a value whose type says it can be shared. A frozen region gives such a value: <code>region { body }</code> builds the body's value in the region and freezes it there, as a <code>Frozen[T]</code> that reads as a <code>T</code>. Every task can read it with no copy and no counting, until the region closes.</p>
 <pre class="strata">fn matches(words: []String, prefix: String) -&gt; Int {
   mut count := 0
   for word in words {
@@ -85,16 +85,18 @@ fn errors_in(today: []String, yesterday: []String) -&gt; Int {
 }
 
 fn count_all(words: []String, prefixes: []String) -&gt; Int {
-  frozen (words) {
-    scope {
-      tasks := [spawn matches(words, prefix) for prefix in prefixes]
-      mut total := 0
-      for task in tasks {
-        total += await task
-      }
-      total
+  mut region := frozen()
+  shared := region { words }
+  total := scope {
+    tasks := [spawn matches(words: shared, prefix: prefix.copy()) for prefix in prefixes]
+    mut sum := 0
+    for task in tasks {
+      sum += await task
     }
+    sum
   }
+  mut region.close()
+  total
 }</pre>
 
 <nav class="pager"></nav>

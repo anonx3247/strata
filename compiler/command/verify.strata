@@ -60,6 +60,7 @@ use verification.kernel.translate.{
   Translator,
   translator_for,
   prove_with,
+  restricted_to,
   read_for_law,
   laws_called,
   law_known,
@@ -454,6 +455,9 @@ fn decide_queued(
     }
     return decided
   }
+  shared_asked: Arc[[]Asked] = arc {
+    asked
+  }
   scope {
     (queue, taken) := run_queue(capacity: Int(count + tasks))
     (finished, done) := runs_done(capacity: Int(count))
@@ -465,7 +469,13 @@ fn decide_queued(
     }
     queue.close()
     for _ in 0..tasks {
-      spawn decided_from_queue(settings, asked, taken, finished, cap process)
+      spawn decided_from_queue(
+        settings: settings.copy(),
+        asked:    shared_asked,
+        taken,
+        finished,
+        cap process,
+      )
     }
     finished.close()
     results_in_order(done, runs: count)
@@ -475,9 +485,9 @@ fn decide_queued(
 /// A worker of `decide_queued`: takes positions from `taken` until one past the last, and sends the lines of each to `finished`.
 fn decided_from_queue(
   settings: Settings where it.budget > 0,
-  asked: []Asked,
+  asked: Arc[[]Asked],
   taken: Receiver[usize],
-  finished: Sender[RunDone[[]Line]],
+  finished: Sender[Arc[RunDone[[]Line]]],
   cap process: Process,
 ) {
   mut going := true
@@ -485,9 +495,10 @@ fn decided_from_queue(
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          _ := finished.send(
-            RunDone { run: at, results: [decided_one(settings, item, cap process)] },
-          )
+          lines := [decided_one(settings, item, cap process)]
+          _ := finished.send(arc {
+            RunDone { run: at, results: lines }
+          })
         },
         None => {
           going = false
@@ -904,8 +915,12 @@ pub fn verify_packages(
         }
         match found {
           Ok(found_ready) => {
-            ready := with_callees_proven(prover: found_ready, key: own, cap clock)
-            in_time := proven_in_time(prover: ready, key: own, assert_node, cap clock)
+            (in_time, ready) := proven_after_callees(
+              prover: found_ready,
+              key:    own,
+              assert_node,
+              cap clock,
+            )
             proven := match in_time {
               Some(done) => done.verdict,
               None => Unknown { reason: KernelTimedOut { seconds: Int(kernel_seconds()) } },
@@ -914,10 +929,7 @@ pub fn verify_packages(
               Some(done) => done.reads,
               None => [],
             }
-            after := match in_time {
-              Some(done) => Some(done.prover),
-              None => Some(ready),
-            }
+            after := Some(ready)
             mut read_stamps: []OriginStamp = []
             for read in reads {
               origin := "definition:" + key_text(read, table)
@@ -1284,8 +1296,33 @@ fn proven_in_time(
   cap clock: Clock,
 ) -> KernelProof? {
   race {
-    kernel_proof(prover, key, assert_node) as done => Some(done),
+    kernel_proof(prover: prover.copy(), key, assert_node) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
+  }
+}
+
+/// The kernel's proof of `key` (or of its assertion at `assert_node`) after the laws its proof calls, each in its own race, with the translator for the definitions after it. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
+fn proven_after_callees(
+  prover: Translator,
+  key: Id,
+  assert_node: usize?,
+  cap clock: Clock,
+) -> (KernelProof?, Translator) {
+  if assert_node is None {
+    narrow := with_callees_proven(prover: restricted_to(t: prover, key), key, cap clock)
+    match proven_in_time(prover: narrow, key, assert_node, cap clock) {
+      Some(done) => if !(done.verdict is Unknown { .. }) {
+        return (Some(done), prover)
+      },
+      None => {
+        return (None, prover)
+      },
+    }
+  }
+  ready := with_callees_proven(prover, key, cap clock)
+  match proven_in_time(prover: ready, key, assert_node, cap clock) {
+    Some(done) => (Some(done), done.prover),
+    None => (None, ready),
   }
 }
 

@@ -250,7 +250,7 @@ pub fn get(
 
 /// Serves one connection: reads its request under the limits, runs the router's handler in a supervised task, in an arena with the request and the router as its inputs (SPEC.md 10.3), and writes the response, 500 when the handler panicked.
 /// The router's response to a request, its work done in an arena of its own (SPEC.md 10.3).
-fn handled_in_arena(router: Router, request: Request) -> Response {
+fn handled_in_arena(router: Frozen[Router], request: Request) -> Response {
   mut scratch := arena()
   response: Response = scratch (router, request) {
     router.handle(request)
@@ -261,7 +261,7 @@ fn handled_in_arena(router: Router, request: Request) -> Response {
 
 fn serve_connection(
   connection: Connection,
-  router: Router,
+  router: Frozen[Router],
   limits: Limits,
   cap net: Net,
   cap clock: Clock,
@@ -287,7 +287,10 @@ fn serve_connection(
           body: message.body,
         }
         scope {
-          handled: Task[Response ! Panic] = supervised spawn handled_in_arena(router, request)
+          handled: Task[Response ! Panic] = supervised spawn handled_in_arena(
+            router,
+            request: request.copy(),
+          )
           match await handled {
             Ok(response) => response,
             Err(failure) => text_response(
@@ -320,23 +323,30 @@ pub fn serve(
   cap clock: Clock,
 ) -> Int {
   mut served := 0
-  frozen (router) {
-    scope {
-      while limits.connections == None || Some(served) != limits.connections {
-        connection := match net.accept(listener, until: None) {
-          Ok(connection) => connection,
-          Err(_) => return served,
-        }
-        connection_task: Task[() ! Panic] = supervised spawn serve_connection(
-          connection,
-          router,
-          limits,
-          cap net,
-          cap clock,
-        )
-        served += 1
+  mut region := frozen()
+  shared: Frozen[Router] = region {
+    router
+  }
+  scope {
+    mut accepting := true
+    while accepting && (limits.connections == None || Some(served) != limits.connections) {
+      match net.accept(listener, until: None) {
+        Ok(connection) => {
+          connection_task: Task[() ! Panic] = supervised spawn serve_connection(
+            connection,
+            router: shared,
+            limits: limits.copy(),
+            cap net,
+            cap clock,
+          )
+          served += 1
+        },
+        Err(_) => {
+          accepting = false
+        },
       }
     }
   }
+  mut region.close()
   served
 }

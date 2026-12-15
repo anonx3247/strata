@@ -28,9 +28,9 @@ pub type State = {
   pub core:              CoreKeys,
   pub module_scope:      ModuleScope,
   pub problems:          []Problem,
-  pub expressions:       Bool,            // false while the interfaces are read a first time, for their types alone
-  pub scratch:           Bool,            // true while a type is elaborated only for its meaning: no name or comment is recorded
-  pub module_id:         u32,             // the number of the module at hand in the build (SPEC.md 3.1)
+  pub expressions:       Bool,                  // false while the interfaces are read a first time, for their types alone
+  pub scratch:           Bool,                  // true while a type is elaborated only for its meaning: no name or comment is recorded
+  pub module_id:         u32,                   // the number of the module at hand in the build (SPEC.md 3.1)
   pub next_id:           Int,
   pub names:             Dict[Id, String],
   pub local_names:       Dict[NodeKey, String],
@@ -55,43 +55,47 @@ pub type State = {
   pub deferred:          []DeferredOperator,
   pub sends:             []PendingSend,
   pub exit_facts:        []Fact,
-  pub capability_type:   Bool,            // true while a `cap` parameter's type is read: a contract may be named there
+  pub capability_type:   Bool,                  // true while a `cap` parameter's type is read: a contract may be named there
   pub targets:           []SettledTarget?,
   pub slots_checked:     usize,
   pub member_owner:      Dict[Id, Id],
-  pub uncovered:         []usize,         // the byte offsets of the matches found not to cover their subject
-  pub obligations:       []Obligation,    // the bounds a call's type arguments must meet, checked once they are found
-  pub used_capabilities: []usize,         // the binders of the capabilities used so far
+  pub uncovered:         []usize,               // the byte offsets of the matches found not to cover their subject
+  pub obligations:       []Obligation,          // the bounds a call's type arguments must meet, checked once they are found
+  pub used_capabilities: []usize,               // the binders of the capabilities used so far
   pub in_test:           Bool,
-  pub capability_code:   Bool = false,    // true in an impl of a capability contract for a concrete type, the one place `assumed` is written
-  pub in_clause:         Bool,            // true in a contract or a law, where ghost state is read
-  pub self_as_it:        Bool,            // true where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node
+  pub capability_code:   Bool = false,          // true in an impl of a capability contract for a concrete type, the one place `assumed` is written
+  pub in_clause:         Bool,                  // true in a contract or a law, where ghost state is read
+  pub self_as_it:        Bool,                  // true where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node
   pub used_fields:       []String,
-  pub scopes:            Int,             // the `scope` blocks, task bodies and arenas open around the code at hand
+  pub scopes:            Int,                   // the `scope` blocks, task bodies and arenas open around the code at hand
   pub task_depth:        Int,
-  pub loops_around_task: usize,           // the loops open around the innermost task's body, where it was spawned
-  pub arenas:            []OpenArena,     // the arenas open around the code at hand, the outermost first
-  pub frozen_names:      []FrozenName,    // the names `frozen … as name` binds, each with the scopes open where it was bound
-  pub owned_lends:       []OwnedLend,     // the calls given an `Owned` variable with no `move`: each is refused once the callee is known to keep that parameter (SPEC.md 10.7)
-  pub lock_bodies:       []LockBody = [], // the `Mutex` `lock` bodies and allocators' blocks: each is refused once a function it calls is known to wait on another task (SPEC.md 10.8, 10.3)
-  pub linear:            []Linear,        // the values that are closed or moved once: what each path does with them is followed
-  pub lambda_scopes:     Int,             // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
+  pub loops_around_task: usize,                 // the loops open around the innermost task's body, where it was spawned
+  pub arenas:            []OpenArena,           // the arenas open around the code at hand, the outermost first
+  pub owned_lends:       []OwnedLend,           // the calls given an `Owned` variable with no `move`: each is refused once the callee is known to keep that parameter (SPEC.md 10.7)
+  pub lock_bodies:       []LockBody = [],       // the `Mutex` `lock` bodies and allocators' blocks: each is refused once a function it calls is known to wait on another task (SPEC.md 10.8, 10.3)
+  pub linear:            []Linear,              // the values that are closed or moved once: what each path does with them is followed
+  pub lambda_scopes:     Int,                   // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
   pub lambda_spawns:     Bool,
   pub argument_lambda:   Bool,
-  pub named_lambda:      Bool = false,    // the lambda at hand is bound to a name, whether the last lambda spawned into a scope around it, the binders of such lambdas, and whether the name at hand is a call's argument
+  pub named_lambda:      Bool = false,          // the lambda at hand is bound to a name, whether the last lambda spawned into a scope around it, the binders of such lambdas, and whether the name at hand is a call's argument
   pub lambda_spawned:    Bool = false,
+  pub capture_floor:     Int = 1000000,         // the least lambda depth of a variable that can't cross tasks (SPEC.md 9.6) captured since the lambda at hand began, whether the last lambda captured one, the binders bound to such lambdas, and the calls given one
+  pub lambda_holds:      Bool = false,
+  pub holding_names:     []usize = [],
+  pub lambda_givens:     []LambdaGiven = [],
+  pub owned_takes:       []OwnedTake = [],
+  pub pending_captures:  []PendingCapture = [], // the variables `owned(...)` takes: each is refused once another holder of its value is found (SPEC.md 10.7)
+  pub region_values:     []RegionValue = [],    // the variables bound to a frozen region's values, and the regions closed so far, each with where (SPEC.md 10.4)
+  pub closed_regions:    []usize = [],
   pub spawning_names:    []usize = [],
   pub argument_name:     Bool = false,
-  pub task_serial:       Int,             // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
+  pub task_serial:       Int,                   // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
   pub current_task:      Int,
   pub lent:              []Lent,
 }
 
 /// An arena open around the code (SPEC.md 10.3): the binders its inputs name, the `scope` blocks open where it starts, and whether it is the block of an allocator with no heap of its own, sealed as an arena is.
 pub type OpenArena = { pub inputs: []usize, pub scopes: Int, pub allocator: Bool = false }
-
-/// A name a `frozen` block binds: it can't leave the block.
-pub type FrozenName = { pub binder: usize, pub scopes: Int }
 
 /// A capability lent to a task: its binder, the task, and the scopes open where the task took it.
 pub type Lent = { pub binder: usize, pub task: Int, pub scopes: Int }
@@ -100,6 +104,27 @@ pub type Lent = { pub binder: usize, pub task: Int, pub scopes: Int }
 /// A call given an `Owned` variable, with no `move`, for a parameter of a function known by its key: refused when that function keeps the parameter (SPEC.md 10.7).
 /// A body that must not wait on another task: a `Mutex`'s `lock` body (SPEC.md 10.8) or an allocator's block (SPEC.md 10.3); where it is, the functions it calls or names, what it is called in a message and the section that says why.
 pub type LockBody = { pub position: usize, pub calls: []Id, pub form: String, pub section: String }
+
+/// A variable bound to a value of the frozen region bound at `region` (SPEC.md 10.4): used only before the region closes.
+pub type RegionValue = { pub binder: usize, pub region: usize }
+
+/// A lambda that captures a value that can't cross tasks, given to a parameter of a function known by its key: refused when that function gives the parameter to a task (SPEC.md 9.6).
+pub type LambdaGiven = {
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
+  pub parameter_name: String,
+}
+
+/// A variable `owned(...)` takes, in the function known by its key: refused when its value has another holder.
+pub type OwnedTake = {
+  pub definition: Id,
+  pub taker:      Id,
+  pub binder:     usize,
+  pub position:   usize,
+  pub name:       String,
+}
 
 pub type OwnedLend = {
   pub callee:         Id,
@@ -184,6 +209,9 @@ pub type PendingLiteral = {
 /// values may not hold a `Ref` or a `Weak` (SPEC.md 10.6).
 pub type PendingSend = { pub position: usize, pub receiver: Type }
 
+/// A variable a task captures whose type was not known where it was read: checked to cross tasks once it is (SPEC.md 9.6).
+pub type PendingCapture = { pub position: usize, pub name: String, pub type_: Type }
+
 /// An operator whose operands were all integer literals of a type not known
 /// yet: its impl is found once it is.
 pub type DeferredOperator = {
@@ -264,7 +292,6 @@ pub fn new_state(
     task_depth: 0,
     loops_around_task: 0,
     arenas: [],
-    frozen_names: [],
     owned_lends: [],
     linear: [],
     lambda_scopes: 0,
@@ -311,7 +338,6 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.task_depth = 0
   state.loops_around_task = 0
   state.arenas = []
-  state.frozen_names = []
   state.linear = []
   state.lambda_scopes = 0
   state.lambda_spawns = false
@@ -319,6 +345,11 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.named_lambda = false
   state.lambda_spawned = false
   state.spawning_names = []
+  state.capture_floor = 1000000
+  state.region_values = []
+  state.closed_regions = []
+  state.lambda_holds = false
+  state.holding_names = []
   state.argument_name = false
   state.task_serial = 0
   state.current_task = 0
@@ -428,8 +459,7 @@ pub fn variable(mut _state: State) -> Type {
 }
 
 /// Brings a local variable into scope. Refused when the name is already a
-/// local or an import (SPEC.md 5.3, no shadowing), or isn't in `snake_case`;
-/// a `frozen` block's name (`freezing`) is the frozen value of the local it names (SPEC.md 10.4).
+/// local or an import (SPEC.md 5.3, no shadowing), or isn't in `snake_case`.
 pub fn bind_local(
   mut state: State,
   position: usize,

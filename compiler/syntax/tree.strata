@@ -334,7 +334,9 @@ type ExpressionForm =
   | Not { pub value: Expression }
   | Is { pub subject: Expression, pub pattern: Pattern }
   | Scope { pub body: Expression }
+  // `given`: the binds of the spawned call's arguments the spawner evaluates and moves in (SPEC.md 9.6), read in `task` by their binders
   | Spawn {
+    pub given:       []Statement = [],
     pub supervised_: Bool,
     pub stack:       Expression?,
     pub on:          Expression?,
@@ -342,9 +344,8 @@ type ExpressionForm =
   }
   | Await { pub tasks: Expression }
   | Select { pub arms: []SelectArm }
-  | Race { pub arms: []RaceArm }
+  | Race { pub given: []Statement = [], pub arms: []RaceArm }
   | Allocated { pub allocator: Expression, pub inputs: []Expression, pub body: Expression }
-  | Frozen { pub inputs: []Expression, pub bindings: []Pattern, pub body: Expression }
   // `move e`: an `Owned` value given away (SPEC.md 10.7, to try)
   | Move { pub value: Expression }
   | It
