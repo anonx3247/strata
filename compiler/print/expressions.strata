@@ -986,7 +986,11 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     },
     Allocated { allocator, inputs, body } => Sequence(
       [
-        expression(site, part: placed(written: allocator, start: part.start), place: inside(place)),
+        expression(
+          site,
+          part:  placed(written: allocator, start: part.start),
+          place: Place { ...inside(place), untyped: true },
+        ),
         Words(" "),
         if inputs.len() == 0 {
           Words("")
@@ -1997,13 +2001,22 @@ fn typed_form(site: Site, part: Placed, place: Place) -> Document?
   if is_core_global(site, written: written_type, name: "Type")
     || is_type_form(part.written)
     || is_logic(part.written)
-    || is_owned_lent(site, written: part.written) {
+    || is_owned_lent(site, written: part.written)
+    || is_inlined(site, written: part.written) {
     return None
   }
   if place.untyped {
     return None
   }
   annotated(site, part, place, written_type)
+}
+
+/// Whether a node is a binder of a spawned call's argument, printed as its value with that value's own type.
+fn is_inlined(site: Site, written: Expression) -> Bool {
+  match written.form {
+    Local { binder } => site.inlined.contains(binder),
+    _ => false,
+  }
 }
 
 /// `(e: T)` around an expression of type `T`.

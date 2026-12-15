@@ -224,6 +224,8 @@ pub type Walk = {
   pub lanes_read: Dict[String, Int],
   /// The pure functions of the program by key text (SPEC.md 6.9): a call of one known by its contract alone is one function of the logic applied to its arguments, so equal arguments give equal results.
   pub pure_callees: Set[String],
+  /// The functions that call themselves at an integer whose equations `f.zero` and `f.step` the kernel proves, by key text (SPEC.md 8.5): a call of one, outside a callee's body, is its body's value, where its own calls are known by contract.
+  pub equations_proven: Set[String],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
@@ -376,6 +378,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     masks: Dict {},
     lanes_read: Dict {},
     pure_callees,
+    equations_proven: Set {},
     unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
@@ -2687,6 +2690,11 @@ pub fn lemmas_called(walk: Walk, placed: Placed) -> []String {
 }
 
 /// Whether a proof may read a function's body: it is non-recursive (SPEC.md 8.3), so its body has no `while` loop and no call leads back to it. A call in the body is known by its callee's contract, or by its callee's body under this same rule, so the function ends wherever its callees do.
+/// Whether the function `key` calls itself, directly or through others.
+pub fn calls_itself(mut walk: Walk, key: String) -> Bool {
+  !non_recursive(mut walk, key)
+}
+
 fn non_recursive(mut walk: Walk, key: String) -> Bool {
   match walk.non_recursive.get(key) {
     Some(known) => return known,
@@ -3115,6 +3123,7 @@ fn eval_call(
   }
   if plain
     && (Some(definition) == walk.logic.keys.text_add
+      || Some(definition) == walk.logic.keys.list_add
       || Some(definition) == walk.logic.keys.joined_pair
       || Some(definition) == walk.logic.keys.text_contains)
     && values.len() == 2
@@ -3460,7 +3469,8 @@ fn eval_call(
     Some(body) => if !is_primitive(body)
       && frame.depth < 2
       && layout.body is Some
-      && non_recursive(mut walk, key: name)
+      && (non_recursive(mut walk, key: name)
+        || frame.depth == 0 && walk.equations_proven.contains(name))
       && !(holds_loop(node: ExpressionNode(body)) && states_result(signature)) {
       code := if walk.hashing {
         hashes_of(mut walk, module: placed.module, top: placed.top).1
