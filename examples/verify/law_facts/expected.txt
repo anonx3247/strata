@@ -1,0 +1,15 @@
+main.sum_to node 15, termination: proven [static] (static pass)
+main.sum_to_at_least node 5, requires can be met: says something (static pass)
+main.sum_to_at_least node 8, law: proven [kernel] (not asked)
+main.sum_to_doubles node 5, requires can be met: says something (static pass)
+main.sum_to_doubles node 10, law: unknown: not encoded (no counterexample: it rests on the call of sum_to, known by its contract alone) (full query)
+main.sum_at_least node 12, requires can be met: says something (static pass)
+main.sum_at_least node 13, requires of law_facts:main#2: proven [static] (static pass)
+main.sum_at_least node 17, ensures: proven [static] (static pass)
+main.sum_doubled node 14, requires can be met: says something (static pass)
+main.sum_doubled node 15, requires of law_facts:main#3: proven [static] (static pass)
+main.sum_doubled node 19, ensures: unknown: not encoded (it rests on law main.sum_to_doubles, not proven) (static pass)
+main.sum_unchecked node 9, requires of law_facts:main#2: refuted [static] when main.sum_unchecked#1.parameter = -1 (static pass)
+main.sum_unchecked node 13, ensures: proven [static] (static pass)
+6 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 2 unknown, 0 failed proofs
+exit 1
