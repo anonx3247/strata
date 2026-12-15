@@ -1234,20 +1234,26 @@ typedef struct {
 static Copies copies[256];
 static int copies_count;
 
+// The type a copy routine copies, into the array `type`: its name, or what it copies when it has none of its own.
+#define TYPE_COPIED(routine, type) do { \
+    Dl_info type_info; \
+    if (!(routine)) snprintf(type, sizeof type, "a block of plain words"); \
+    else if (routine_at((void *)(routine), &type_info) && type_info.dli_sname) { \
+      const char *type_name = shown(type_info.dli_sname); \
+      size_t type_length = strlen(type_name); \
+      if (strncmp(type_name, "strata$copy<", 12) == 0 && type_length > 13) snprintf(type, sizeof type, "%.*s", (int)(type_length - 13), type_name + 12); \
+      else if (strcmp(type_name, "strata_copy_closure") == 0) snprintf(type, sizeof type, "a task's captures"); \
+      else if (strcmp(type_name, "strata_copy_leaf") == 0) snprintf(type, sizeof type, "a block of plain words"); \
+      else snprintf(type, sizeof type, "%s", type_name); \
+    } \
+  } while (0)
+
 // A copy is noted by what made it, its place, and its type: the name of the routine that copied it.
 static void copy_note(const char *what, word copy, size_t bytes, size_t moved) {
   void *frames[16];
   char place[160], type[160] = "?";
   place_of(frames, backtrace(frames, 16), place, sizeof place);
-  Dl_info info;
-  if (routine_at((void *)copy, &info) && info.dli_sname) {
-    const char *name = shown(info.dli_sname);
-    size_t length = strlen(name);
-    if (strncmp(name, "strata$copy<", 12) == 0 && length > 13) snprintf(type, sizeof type, "%.*s", (int)(length - 13), name + 12);
-    else if (strcmp(name, "strata_copy_closure") == 0) snprintf(type, sizeof type, "a task's captures");
-    else if (strcmp(name, "strata_copy_leaf") == 0) snprintf(type, sizeof type, "a block of plain words");
-    else snprintf(type, sizeof type, "%s", name);
-  }
+  TYPE_COPIED(copy, type);
   pthread_mutex_lock(&report_lock);
   int at = 0;
   while (at < copies_count && (copies[at].what != what || strcmp(copies[at].place, place) != 0 || strcmp(copies[at].type, type) != 0)) at++;
@@ -1294,7 +1300,7 @@ static void program_image_noted(word *region) {
 
 // A closure is [0, routine, release routine, copy routine, what it captured…]: its copy routine copies the counted words of what it captured, in the copy.
 word strata_copy_closure(word value) {
-  word copy = strata_copy_start(value);
+  word copy = strata_copy_start(value, (word)strata_copy_closure);
   if (!copy) return strata_copy_found();
   word (*routine)(word) = (word (*)(word))((word *)copy)[3];
   if (routine) routine(copy);
@@ -1635,7 +1641,7 @@ word strata_resource_copy(word value) {
     WALK(record, WALK_FAILED) = 1;
     return value;
   }
-  word copy = strata_copy_start(value);
+  word copy = strata_copy_start(value, (word)strata_resource_copy);
   if (!copy) return strata_copy_found();
   End *end = (End *)copy;
   Message *message = (Message *)WALK(record, WALK_MESSAGE);
@@ -2603,6 +2609,7 @@ word strata_heap_copy(word given, word value, word copy) {
 static int frozen_in_place(Region *region, word value, word copy) {
   if (!is_block(value) || poisoning) return 0;
   word record = strata_walk_begin(WALK_FREEZE);
+  WALK(record, WALK_NAMING) = copies_on;
   ((word (*)(word))copy)(value);
   strata_survey_undone(record);
   word *reached = (word *)WALK(record, WALK_REACHED);
@@ -2610,6 +2617,54 @@ static int frozen_in_place(Region *region, word value, word copy) {
   int held_within = !WALK(record, WALK_FAILED) && WALK(record, WALK_OWNED + 2) == 0;
   for (size_t at = 0; held_within && at < blocks; at++) held_within = reached[3 * at + 1] == reached[3 * at + 2];
   if (!held_within) {
+    // the report of `run --copies` (SPEC.md 10.4): the block the survey blamed for the copy, its way from the value, and its holders outside it
+    word blamed = copies_on ? WALK(record, WALK_BLAMED) : 0;
+    if (blamed) {
+      word *routines = (word *)WALK(record, WALK_ROUTINES);
+      word *path = (word *)WALK(record, WALK_PATH);
+      size_t steps = (size_t)WALK(record, WALK_PATH + 2) / 2;
+      word *found = (word *)WALK(record, WALK_HOLDERS);
+      size_t holders = (size_t)WALK(record, WALK_HOLDERS + 2);
+      char root_type[160], blamed_type[160] = "a block it failed at", way[640] = "";
+      TYPE_COPIED(copy, root_type);
+      long own = -1, within = 0;
+      for (size_t at = 0; at < blocks; at++) if (reached[3 * at] == blamed) own = (long)at;
+      if (own >= 0) {
+        TYPE_COPIED(routines[own], blamed_type);
+        within = (long)reached[3 * own + 2];
+      }
+      size_t way_used = 0;
+      for (size_t step = steps; step > 0 && way_used < sizeof way - 200; step--) {
+        char step_type[160];
+        TYPE_COPIED(routines[path[2 * (step - 1)]], step_type);
+        way_used += (size_t)snprintf(way + way_used, sizeof way - way_used, "%s`%s` word %ld", way_used ? ", " : "", step_type, (long)path[2 * (step - 1) + 1]);
+      }
+      int32_t count = (int32_t)(((word *)blamed)[-1] >> 32);
+      long holds = 0;
+      for (size_t at = 0; at < holders; at++) {
+        word *holder = (word *)found[at];
+        for (size_t index = 0; index < (size_t)(holder[-1] & 0xffff); index++) holds += holder[index] == blamed;
+      }
+      fprintf(stderr, "copies: a frozen `%s` was copied, not frozen in place: its block `%s` (reached through %s)", root_type, blamed_type, way_used ? way : "the value itself");
+      if (own < 0) {
+        fprintf(stderr, " %s\n", IS_ARC(count) ? "is counted atomically (an `arc` value's)" : count == CELL ? "is a cell" : "is an arena's or a frozen region's, never counted");
+      } else {
+        long outside = (long)count - within;
+        fprintf(stderr, " is held %d times, %ld within the value; of the %ld outside, %ld %s from %zu %s in this task's heaps", count, within, outside, holds, holds == 1 ? "is" : "are", holders, holders == 1 ? "block" : "blocks");
+        for (size_t at = 0; at < holders && at < 4; at++) {
+          word *holder = (word *)found[at];
+          size_t words = (size_t)(holder[-1] & 0xffff);
+          Dl_info code;
+          int closure = words >= 4 && holder[0] == 0 && holder[1] && routine_at((void *)holder[1], &code) && code.dli_sname;
+          fprintf(stderr, "%s", at == 0 ? " (" : ", ");
+          if (closure) fprintf(stderr, "a closure of %s", shown(code.dli_sname));
+          else fprintf(stderr, "a block of %zu words%s", words, ((holder[-1] >> 16) & 255) ? " in an arena or region" : "");
+        }
+        if (holders) fprintf(stderr, "%s)", holders > 4 ? ", …" : "");
+        if (outside > holds) fprintf(stderr, " and %ld elsewhere (a local, a global, or another task's heap)", outside - holds);
+        fprintf(stderr, "\n");
+      }
+    }
     strata_walk_end(record);
     return 0;
   }
