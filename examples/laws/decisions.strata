@@ -187,3 +187,8 @@ law sorted_from_known(_items: []Int, count: Int, more: Bool)
   requires (sorted_up_to(_items, count) && !more) == false && sorted_up_to(_items, count)
   holds more
   by simplify
+
+/// A square is not negative: nonlinear arithmetic, on the word of the oracle `z3 nonlinear`.
+law square_is_not_negative(x: Int)
+  holds x * x >= 0
+  by nonlinear
