@@ -6101,6 +6101,16 @@ fn function_added(mut t: Translator, key: Id) -> String ! ProofError {
   result
 }
 
+/// Whether the kernel translates the function `key` as one that calls itself at an integer and proves its equations `f.zero` and `f.step`.
+pub fn recursion_equations_proven(mut t: Translator, key: Id) -> Bool {
+  name := match function_added(mut t, key) {
+    Ok(added) => added,
+    Err(_) => return false,
+  }
+  lemmas := t.library.loop_lemmas.get(name) or []
+  lemmas.contains(f"{name}.zero") && lemmas.contains(f"{name}.step")
+}
+
 /// The value of a function that calls itself: its body is a match on one of its parameters, and each call of itself is on a field of the matched value, which the recursor gives as that field's induction hypothesis.
 fn recursive_value(
   mut t: Translator,

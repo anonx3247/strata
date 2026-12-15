@@ -531,10 +531,10 @@ fn nothing_known(_names: []String) -> Known {
   mut has: []Bool = []
   mut places: Dict[String, usize] = Dict {}
   for row in 0..count
-    invariant bound.len() == row * count && has == grid_cells(names: _names, rows: row) {
+    invariant Int(bound.len()) == Int(row) * Int(count) && has == grid_cells(names: _names, rows: row) {
     mut places.insert(key: _names[row], value: row)
     for column in 0..count
-      invariant bound.len() == row * count + column
+      invariant Int(bound.len()) == Int(row) * Int(count) + Int(column)
         && has == grid_cells(names: _names, rows: row) + row_cells(names: _names, row, column) {
       below_words := column == 0 && row != 0 && is_length(_names[row])
       mut bound.push(Limit {
