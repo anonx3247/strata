@@ -1,8 +1,8 @@
-// expect: is frozen: it can't leave its `frozen` block, and here it would be stored in `outside`
-fn f(rows: List[List[Int]]) -> Int {
-  mut outside: List[List[Int]] = []
-  frozen (rows) {
-    outside = rows
-  }
+// expect: a frozen region's value can't be stored in `outside`, made before the region
+fn f(rows: List[List[Int]]) -> usize {
+  mut outside: List[Frozen[List[List[Int]]]] = []
+  mut region := frozen()
+  mut outside.push(region.freeze(rows))
+  mut region.close()
   outside.len()
 }

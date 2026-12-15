@@ -1,0 +1,17 @@
+/// A text joined after the empty text is that text.
+pub fn after_empty(text: String) -> String
+  ensures it == text {
+  "" + text
+}
+
+/// A joined text holds each of its parts.
+pub fn holds_parts(first, second: String) -> String
+  ensures it.contains(first) && it.contains(second) {
+  first + second
+}
+
+/// A joined text is longer than its first part, which its `ensures` wrongly claims.
+pub fn longer(first, second: String) -> String
+  ensures it.byte_len() > first.byte_len() {
+  first + second
+}

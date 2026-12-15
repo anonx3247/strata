@@ -85,6 +85,7 @@ pub type State = {
   pub lambda_givens:     []LambdaGiven = [],
   pub owned_takes:       []OwnedTake = [],
   pub pending_captures:  []PendingCapture = [], // the variables `owned(...)` takes: each is refused once another holder of its value is found (SPEC.md 10.7)
+  pub pending_owned:     []PendingOwned = [],
   pub region_values:     []RegionValue = [],    // the variables bound to a frozen region's values, and the regions closed so far, each with where (SPEC.md 10.4)
   pub closed_regions:    []usize = [],
   pub spawning_names:    []usize = [],
@@ -92,6 +93,7 @@ pub type State = {
   pub task_serial:       Int,                   // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
   pub current_task:      Int,
   pub lent:              []Lent,
+  pub moved_serial:      Int = 0,               // the spawned calls' arguments moved into their tasks so far in the definition at hand
 }
 
 /// An arena open around the code (SPEC.md 10.3): the binders its inputs name, the `scope` blocks open where it starts, and whether it is the block of an allocator with no heap of its own, sealed as an arena is.
@@ -208,6 +210,9 @@ pub type PendingLiteral = {
 /// A `send` whose receiver's type is checked once the types are found: its
 /// values may not hold a `Ref` or a `Weak` (SPEC.md 10.6).
 pub type PendingSend = { pub position: usize, pub receiver: Type }
+
+/// An `owned(x)` whose contents are checked once the types are found: what it holds is plain, crosses tasks, or is `Owned` (SPEC.md 10.7).
+pub type PendingOwned = { pub position: usize, pub contents: Type }
 
 /// A variable a task captures whose type was not known where it was read: checked to cross tasks once it is (SPEC.md 9.6).
 pub type PendingCapture = { pub position: usize, pub name: String, pub type_: Type }
@@ -354,6 +359,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.task_serial = 0
   state.current_task = 0
   state.lent = []
+  state.moved_serial = 0
 }
 
 /// Reports something the language has and this compiler does not build yet.

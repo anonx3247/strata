@@ -1,1 +1,1 @@
-a `Mutex`'s `lock` body can't open an arena
+a `Mutex`'s `lock` body can't open an allocator's block

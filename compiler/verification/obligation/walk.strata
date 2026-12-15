@@ -218,6 +218,8 @@ pub type Walk = {
   pub lanes_read: Dict[String, Int],
   /// The pure functions of the program by key text (SPEC.md 6.9): a call of one known by its contract alone is one function of the logic applied to its arguments, so equal arguments give equal results.
   pub pure_callees: Set[String],
+  /// The functions that call themselves at an integer whose equations `f.zero` and `f.step` the kernel proves, by key text (SPEC.md 8.5): a call of one, outside a callee's body, is its body's value, where its own calls are known by contract.
+  pub equations_proven: Set[String],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
@@ -368,6 +370,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     masks: Dict {},
     lanes_read: Dict {},
     pure_callees,
+    equations_proven: Set {},
     unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
@@ -2607,6 +2610,11 @@ fn leads_to(mut walk: Walk, from, to: String) -> Bool {
 }
 
 /// Whether a proof may read a function's body: it is non-recursive (SPEC.md 8.3), so its body has no `while` loop and no call leads back to it. A call in the body is known by its callee's contract, or by its callee's body under this same rule, so the function ends wherever its callees do.
+/// Whether the function `key` calls itself, directly or through others.
+pub fn calls_itself(mut walk: Walk, key: String) -> Bool {
+  !non_recursive(mut walk, key)
+}
+
 fn non_recursive(mut walk: Walk, key: String) -> Bool {
   match walk.non_recursive.get(key) {
     Some(known) => return known,
@@ -3033,6 +3041,21 @@ fn eval_call(
       _ => (),
     }
   }
+  if plain
+    && (Some(definition) == walk.logic.keys.text_add
+      || Some(definition) == walk.logic.keys.list_add
+      || Some(definition) == walk.logic.keys.joined_pair
+      || Some(definition) == walk.logic.keys.text_contains)
+    && values.len() == 2
+    && sort_at(walk, term: values[0]) is (SequenceSort { .. })
+    && sort_at(walk, term: values[0]) == sort_at(walk, term: values[1]) {
+    operator: Operator = if Some(definition) == walk.logic.keys.text_contains {
+      smt_terms.SequenceContains
+    } else {
+      smt_terms.SequenceConcat
+    }
+    return made(mut walk, frame, operator, arguments: values, expression, node)
+  }
   if Some(definition) == walk.logic.keys.panic {
     oblige_constant(mut walk, frame, kind: PanicUnreachable, node, holds_: false, blocked: None)
   }
@@ -3343,7 +3366,8 @@ fn eval_call(
     Some(body) => if !is_primitive(body)
       && frame.depth < 2
       && layout.body is Some
-      && non_recursive(mut walk, key: name)
+      && (non_recursive(mut walk, key: name)
+        || frame.depth == 0 && walk.equations_proven.contains(name))
       && !(holds_loop(node: ExpressionNode(body)) && states_result(signature)) {
       code := if walk.hashing {
         hashes_of(mut walk, module: placed.module, top: placed.top).1
@@ -3778,6 +3802,10 @@ fn state_decrease(
             expression: measure,
             start:      layout.contracts[place],
           )
+          if is_part_of(walk, part: after, whole: start_value) {
+            oblige_constant(mut walk, frame, kind: Terminates, node, holds_: true, blocked: None)
+            return
+          }
           zero := integer(terms: mut walk.logic.terms, value: 0)
           down := apply(
             terms:     mut walk.logic.terms,
@@ -3938,7 +3966,7 @@ fn settle_as_proven(mut walk: Walk, at: Int) {
   }
 }
 
-/// Whether a term is a field, at any depth, of another: structural recursion on a sum.
+/// Whether a term is a part, at any depth, of another: a field, an item a loop goes through, or an item read at an index (its range is its own obligation).
 fn is_part_of(walk: Walk, part, whole: Int) -> Bool
   decreases part {
   if !smt_terms.has_term(terms: walk.logic.terms, id: part) {
@@ -3952,6 +3980,10 @@ fn is_part_of(walk: Walk, part, whole: Int) -> Bool
     Apply { operator, arguments } => match operator {
       smt_terms.FieldOf { .. } => match arguments.first() {
         Some(inner) => inner == whole || inner < part && is_part_of(walk, part: inner, whole),
+        None => false,
+      },
+      smt_terms.SequenceAt => match arguments.first() {
+        Some(list) => list == whole || 0 <= list < part && is_part_of(walk, part: list, whole),
         None => false,
       },
       _ => false,
