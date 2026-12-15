@@ -318,48 +318,6 @@ fn with_bool_lemmas(_library: Library) -> Library ! ProofError {
       },
     ],
   )!
-  library = added(
-    library,
-    name:      "Bool.not_holds",
-    statement: for_all(
-      binders: [("x", bool()), ("holds", is_true(call(function: "Bool.not", arguments: [x])))],
-      body:    equals(carrier: bool(), left: x, right: Name("false")),
-    ),
-    steps:     [
-      Match {
-        subject: "x",
-        arms: [
-          ProofArm {
-            names: [],
-            proof: [
-              Fact {
-                name: "known",
-                proof: call(
-                  function:  "False.recursor",
-                  arguments: [
-                    function_of(
-                      binders: [("_", Name("False"))],
-                      body:    equals(carrier: bool(), left: Name("true"), right: Name("false")),
-                    ),
-                    call(
-                      function:  "Bool.distinct",
-                      arguments: [
-                        call(
-                          function:  "equal_symmetric",
-                          arguments: [bool(), Name("false"), Name("true"), Name("holds")],
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              },
-            ],
-          },
-          ProofArm { names: [], proof: [Decide(Compute)] },
-        ],
-      },
-    ],
-  )!
   added(
     library,
     name:      "Bool.and_right",
@@ -947,6 +905,44 @@ fn with_division(_library: Library) -> Library ! ProofError {
         ],
       },
     ],
+  )!
+  denied := call(function: "Not", arguments: [equals(carrier: integer(), left: a, right: b)])
+  refuted := equals(carrier: bool(), left: same_value(left: a, right: b), right: Name("false"))
+  library = with_definition(
+    library,
+    name:      "Integer.same_value_denied",
+    statement: for_all(binders: two, body: implies(condition: denied, conclusion: refuted)),
+    value:     function_of(
+      binders: two + [("differ", denied)],
+      body:    call(
+        function:  "Bool.recursor",
+        arguments: [
+          function_of(
+            binders: [("v", bool())],
+            body:    implies(
+              condition:  equals(carrier: bool(), left: same_value(left: a, right: b), right: Name("v")),
+              conclusion: refuted,
+            ),
+          ),
+          function_of(
+            binders: [("holds", is_true(same_value(left: a, right: b)))],
+            body:    call(
+              function:  "False.recursor",
+              arguments: [
+                function_of(binders: [("_", Name("False"))], body: refuted),
+                call(
+                  function:  "differ",
+                  arguments: [call(function: "Integer.same_value_gives", arguments: [a, b, Name("holds")])],
+                ),
+              ],
+            ),
+          ),
+          function_of(binders: [("holds", refuted)], body: Name("holds")),
+          same_value(left: a, right: b),
+          call(function: "Reflexive", arguments: [bool(), same_value(left: a, right: b)]),
+        ],
+      ),
+    ),
   )!
   continuation := ("continue", implies(condition: integer(), conclusion: Name("result")))
   counted_binders: [](String, NamedTerm) = [

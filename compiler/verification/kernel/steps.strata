@@ -944,19 +944,25 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
   bool := table.get("Bool") or { return [] }
   truth := table.get("true") or { return [] }
   falsity := table.get("false") or { return [] }
+  (stated_head, stated) := spine(statement)
+  if stated.len() == 1 && Some(stated_head) == table.get("Not") {
+    match equality_sides(stated[0]) {
+      Some((Integer, left, right)) => {
+        denied := table.get("Integer.same_value_denied") or { return [] }
+        same := table.get("Integer.same_value") or { return [] }
+        return [
+          (
+            equal(level: 0, carrier: bool, left: apply(function: same, arguments: [left, right]), right: falsity),
+            apply(function: denied, arguments: [left, right, proof]),
+          ),
+        ]
+      },
+      _ => {},
+    }
+  }
   written := equality_sides(statement) or { return [] }
   if written.0 != bool {
     return []
-  }
-  (written_head, written_arguments) := spine(written.1)
-  if written.2 == truth && written_arguments.len() == 1 && Some(written_head) == table.get("Bool.not") {
-    not_holds := table.get("Bool.not_holds") or { return [] }
-    return [
-      (
-        equal(level: 0, carrier: bool, left: written_arguments[0], right: falsity),
-        apply(function: not_holds, arguments: written_arguments + [proof]),
-      ),
-    ]
   }
   normal := match normalize(environment: library.environment, term: statement, fuel: 1000) {
     Ok(term) => term,
