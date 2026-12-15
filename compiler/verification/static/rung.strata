@@ -1857,12 +1857,7 @@ law nothing_known_rows_all(names: []String, world: World)
     if names.len() == 0 {
       rows_hold_none(known: nothing_known(names), world)
     } else {
-      if names[0] == "" {
-        lemma first: names[0] == "" by simplify
-        nothing_known_rows_hold(names, world, rows: nothing_known(names).names.len())
-      } else {
-        compute
-      }
+      nothing_known_rows_hold(names, world, rows: nothing_known(names).names.len())
     }
   }
 
@@ -1878,23 +1873,29 @@ law rows_hold_none(known: Known, world: World)
 /// Before any fact, every world is within what is known besides the difference bounds.
 law nothing_known_empty(names: []String, world: World)
   holds !nothing_known(names).contradiction
-    && nothing_known(names).forms.all(form -> sum_value(names: nothing_known(names).names, form, world) <= 0)
-    && nothing_known(names).nonzero.all(form -> sum_value(names: nothing_known(names).names, form, world) != 0)
-    && nothing_known(names).flags.items().all(entry -> (world.flags.get(entry.0) or false) == entry.1)
+    && nothing_known(names).forms.all(
+      form -> sum_value(names: nothing_known(names).names, form, world) <= 0,
+    )
+    && nothing_known(names).nonzero.all(
+      form -> sum_value(names: nothing_known(names).names, form, world) != 0,
+    )
+    && nothing_known(names).flags.items().all(
+      entry -> (world.flags.get(entry.0) or false) == entry.1,
+    )
     && nothing_known(names).makers.items().all(entry -> match world.makers.get(entry.0) {
       Some(maker) => entry.1.contains(maker),
       None => false,
     })
     && nothing_known(names).choices.all(
       branches -> branches.any(
-        branch -> placed_holds(names: nothing_known(names).names, formula: branch.part, world) != Some(false),
+        branch -> placed_holds(names: nothing_known(names).names, formula: branch.part, world)
+          != Some(false),
       ),
     )
   by {
     unfold nothing_known
     simplify
   }
-
 
 /// Before any fact, a world with natural lengths is within the difference bound of each pair of names.
 law nothing_known_pair_holds(names: []String, world: World, high, low: usize)
@@ -1945,10 +1946,12 @@ law nothing_known_pair_holds(names: []String, world: World, high, low: usize)
       }
     }
     scaled_at_most(low: Int(high) + 1, high: Int(names.len()), times: Int(names.len()))
-    lemma inside: Int(high) * Int(names.len()) + Int(low) < Int(names.len()) * Int(names.len())
-      by arithmetic
-    lemma has_inside: Int(high) * Int(names.len()) + Int(low) < Int(nothing_known(names).has.len()) by arithmetic
-    lemma bound_inside: Int(high) * Int(names.len()) + Int(low) < Int(nothing_known(names).bound.len()) by arithmetic
+    lemma inside: Int(high) * Int(names.len()) + Int(low)
+      < Int(names.len()) * Int(names.len()) by arithmetic
+    lemma has_inside: Int(high) * Int(names.len()) + Int(low)
+      < Int(nothing_known(names).has.len()) by arithmetic
+    lemma bound_inside: Int(high) * Int(names.len()) + Int(low)
+      < Int(nothing_known(names).bound.len()) by arithmetic
     if cell(names, row: high, column: low) {
       cell_bound_holds(names, world, high, low)
       lemma most_here: Int(nothing_known(names).bound[Int(high) * Int(names.len()) + Int(low)].most)
@@ -1975,8 +1978,9 @@ law nothing_known_pair_holds(names: []String, world: World, high, low: usize)
         simplify
       }
       lemma unbounded: nothing_known(names).has[
-        Int(high) * Int(nothing_known(names).names.len()) + Int(low)
-      ] == false by simplify by count_kept, here_has
+        Int(high) * Int(nothing_known(names).names.len()) + Int(low),
+      ]
+        == false by simplify by count_kept, here_has
       pair_holds_unbounded(known: nothing_known(names), world, high, low)
     }
   }
@@ -2020,52 +2024,56 @@ law cell_bound_holds(names: []String, world: World, high, low: usize)
   by {
     if high == low {
       bound_natural(names, row: high, column: low)
-      lemma same_value: integer_in(world, name: names[high]) == integer_in(world, name: names[low])
-        by simplify
-      arithmetic
-    } else if high == 0 {
-      lemma first_empty: names[high] == "" by simplify
-      lemma zero_high: integer_in(world, name: names[high]) == 0 by {
-        zero_value(world)
-        simplify
-      }
-      lemma low_length: is_length(names[low]) by {
-        unfold cell
-        simplify
-      }
-      length_value_natural(world, name: names[low])
-      bound_first_row(names, row: high, column: low)
-      unfold cell
-      simplify
-      arithmetic
-    } else if low == 0 {
-      lemma first_empty: names[low] == "" by simplify
-      lemma zero_low: integer_in(world, name: names[low]) == 0 by {
-        zero_value(world)
-        unfold cell
-        simplify
-      }
-      lemma high_length: is_length(names[high]) by {
-        unfold cell
-        simplify
-      }
-      length_value_natural(world, name: names[high])
-      unfold cell
-      simplify
-      bound_first_column(names, row: high, column: low)
-      simplify
+      lemma same_value: integer_in(world, name: names[high])
+        == integer_in(world, name: names[low]) by simplify
       arithmetic
     } else {
-      lemma no_cell: cell(names, row: high, column: low) == false by {
+      if high == 0 {
+        lemma first_empty: names[high] == "" by simplify
+        lemma zero_high: integer_in(world, name: names[high]) == 0 by {
+          zero_value(world)
+          simplify
+        }
+        lemma low_length: is_length(names[low]) by {
+          unfold cell
+          simplify
+        }
+        length_value_natural(world, name: names[low])
+        bound_first_row(names, row: high, column: low)
         unfold cell
         simplify
+        arithmetic
+      } else {
+        if low == 0 {
+          lemma first_empty: names[low] == "" by simplify
+          lemma zero_low: integer_in(world, name: names[low]) == 0 by {
+            zero_value(world)
+            unfold cell
+            simplify
+          }
+          lemma high_length: is_length(names[high]) by {
+            unfold cell
+            simplify
+          }
+          length_value_natural(world, name: names[high])
+          unfold cell
+          simplify
+          bound_first_column(names, row: high, column: low)
+          simplify
+          arithmetic
+        } else {
+          lemma no_cell: cell(names, row: high, column: low) == false by {
+            unfold cell
+            simplify
+          }
+          both_ways(
+            value: cell(names, row: high, column: low),
+            claim: integer_in(world, name: names[high]) - integer_in(world, name: names[low])
+              <= Int(bound_at(names, row: high, column: low).most),
+          )
+          arithmetic
+        }
       }
-      both_ways(
-        value: cell(names, row: high, column: low),
-        claim: integer_in(world, name: names[high]) - integer_in(world, name: names[low])
-          <= Int(bound_at(names, row: high, column: low).most),
-      )
-      arithmetic
     }
   }
 
@@ -2111,8 +2119,6 @@ law bound_first_column(names: []String, row, column: usize)
     simplify
   }
 
-
-
 /// The name `""` stands for zero in every world.
 law zero_value(world: World)
   holds integer_in(world, name: "") == 0
@@ -2143,7 +2149,10 @@ law nothing_known_row_holds(names: []String, world: World, high, columns: usize)
 
 /// Before any fact, a world with natural lengths is within the difference bounds of each name before `rows` and each name.
 law nothing_known_rows_hold(names: []String, world: World, rows: usize)
-  requires lengths_are_natural(world) && names[0] == "" && names.len() <= 18446744073709551615 && rows <= names.len()
+  requires lengths_are_natural(world)
+    && names[0] == ""
+    && names.len() <= 18446744073709551615
+    && rows <= names.len()
   holds rows_hold(known: nothing_known(names), world, rows)
   by {
     if rows <= 0 {

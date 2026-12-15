@@ -478,17 +478,23 @@ fn written_parts(library: Library, goal: Goal) -> [](Term, Term) {
   for position in 0..size {
     hypothesis := lift(term: goal.context[position], amount: size - position, cutoff: 0)
     proof := Variable(size - 1 - position)
-    written += conjuncts(library, goal, statement: hypothesis, proof, depth: 8)
+    parts := conjuncts(library, goal, statement: hypothesis, proof, depth: 8)
+    written += parts
     written += facts_of(library, goal, statement: hypothesis, proof, depth: 8)
+    for part in parts {
+      written += facts_of(library, goal, statement: part.0, proof: part.1, depth: 8)
+    }
   }
   written
 }
 
 /// The goal `left == right` closed by a hypothesis part `T.same(left, right) == true`, as written, and `T.same_gives`.
 fn by_same_value(library: Library, goal: Goal) -> Term? {
-  wanted := normalize(environment: library.environment, term: goal.statement, fuel: 1000) except error {
-    return None
-  }
+  wanted := normalize(
+    environment: library.environment,
+    term:        goal.statement,
+    fuel:        1000,
+  ) except error { return None }
   (_, left, right) := equality_sides(wanted)?
   bool := library.table.get("Bool")?
   truth := library.table.get("true")?
@@ -502,12 +508,16 @@ fn by_same_value(library: Library, goal: Goal) -> Term? {
       continue
     }
     gives := same_gives(library, same: head) or continue
-    first := normalize(environment: library.environment, term: arguments[0], fuel: 1000) except error {
-      continue
-    }
-    second := normalize(environment: library.environment, term: arguments[1], fuel: 1000) except error {
-      continue
-    }
+    first := normalize(
+      environment: library.environment,
+      term:        arguments[0],
+      fuel:        1000,
+    ) except error { continue }
+    second := normalize(
+      environment: library.environment,
+      term:        arguments[1],
+      fuel:        1000,
+    ) except error { continue }
     if first == left && second == right {
       return apply(function: gives, arguments: [arguments[0], arguments[1], part.1])
     }
@@ -600,6 +610,16 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
       for leaf in known {
         if leaf.0 == wanted {
           return leaf.1
+        }
+      }
+      for part in written_parts(library, goal) {
+        normal := normalize(
+          environment: library.environment,
+          term:        part.0,
+          fuel:        1000,
+        ) except error { continue }
+        if normal == wanted {
+          return part.1
         }
       }
     },
@@ -1306,6 +1326,13 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
       _ => {},
     }
   }
+  if stated.len() == 2 && Some(stated_head) == table.get("Or") {
+    return match either_right(library, goal, left: stated[0], right: stated[1], proof) {
+      Some(right) => [right]
+        + facts_of(library, goal, statement: right.0, proof: right.1, depth: depth - 1),
+      None => [],
+    }
+  }
   written := equality_sides(statement) or { return [] }
   if written.0 != bool {
     return []
@@ -1520,6 +1547,38 @@ fn other_side(library: Library, goal: Goal, either: Term) -> (Term, Term, Term)?
     statement: equal(level: 0, carrier: bool, left: either, right: falsity),
   )?
   (table.get("Bool.or_false_left")?, either, ruled_out)
+}
+
+/// The right side of a proof `proof` of `Or(left, right)`, when a hypothesis refutes `left`: `Not(left)`, or `Integer.same_value(a, b) == false` for `left` reading `a == b` on integers.
+fn either_right(library: Library, goal: Goal, left, right, proof: Term) -> (Term, Term)? {
+  table := library.table
+  resolve_ := table.get("Or.right_unless_left")?
+  refuted := match hypothesis_proof(
+    library,
+    goal,
+    statement: Apply { function: table.get("Not")?, argument: left },
+  ) {
+    Some(found) => found,
+    None => {
+      (carrier, a, b) := equality_sides(left)?
+      if carrier != Integer {
+        return None
+      }
+      same := table.get("Integer.same_value")?
+      fails := hypothesis_proof(
+        library,
+        goal,
+        statement: equal(
+          level:   0,
+          carrier: table.get("Bool")?,
+          left:    apply(function: same, arguments: [a, b]),
+          right:   table.get("false")?,
+        ),
+      )?
+      apply(function: table.get("Integer.same_value_refutes")?, arguments: [a, b, fails])
+    },
+  }
+  (right, apply(function: resolve_, arguments: [left, right, proof, refuted]))
 }
 
 /// The variable of a hypothesis of `goal` that states `statement` as written.
