@@ -398,7 +398,7 @@ pub fn values_reaching(
   mut flows := Flows { by_name: Dict {}, memo: Dict {}, visiting: Set {} }
   closed := reaching_closed(routine, start, mut flows, through_counted)
   mut found: Set[ValueIndex] = Set {}
-  for value in 0..routine.values {
+  for value in 0..routine.value_kinds.len() {
     if closed.values.contains(ValueIndex(value)) {
       mut found.insert(ValueIndex(value))
     }
