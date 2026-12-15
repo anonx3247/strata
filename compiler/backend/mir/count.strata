@@ -8,7 +8,7 @@ use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
 use backend.mir.parts.{routine_typed_after_counting, routine_counts_spread}
 use backend.mir.control.simplified_routine
-use backend.mir.unwinding.{routine_cleanups, stopping_symbols}
+use backend.mir.unwinding.{routine_cleanups, stopping_symbols, calm_routines}
 use backend.mir.{
   CountedWord,
   Whole,
@@ -501,14 +501,17 @@ fn with_library_results(
 /// `counted_program`, given its context.
 fn counted_with(_program: Program, context: CountingContext) -> Program {
   results := context.results
+  foreign := set([foreign.name for foreign in _program.externs])
+  stopping := stopping_of(_program)
   counting := Counting {
     results,
     keeping: keeping_of(_program, results, library: context.library),
     parts: _program.aggregate_parts,
     finishes: context.finishes,
     owning: owning_of(results),
-    foreign: set([foreign.name for foreign in _program.externs]),
-    stopping: stopping_of(_program),
+    foreign,
+    stopping,
+    calm: calm_routines(program: _program, foreign, stopping),
   }
   Program {
     functions: spread(context: counting, items: _program.functions, work: counted_at),
@@ -533,6 +536,8 @@ type Counting = {
   /// The names of the program's foreign functions, and those that may stop the running task (`stopping_symbols`).
   foreign:  Set[String],
   stopping: Set[String],
+  /// The program's routines that never stop the running task (`calm_routines`).
+  calm: Set[String],
 }
 
 /// The routines whose result kind `results` gives counted.
@@ -575,6 +580,7 @@ fn counted_at(counting: Counting, position: usize, function: Routine) -> Routine
     parts:    counting.parts,
     foreign:  counting.foreign,
     stopping: counting.stopping,
+    calm:     counting.calm,
     routine:  counted_routine,
   )
   typed := routine_typed_after_counting(parts: counting.parts, routine: counted_routine)
