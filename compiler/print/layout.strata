@@ -61,20 +61,22 @@ fn aligned(_text: String) -> String
   if !_text.contains(COLUMN_MARK) {
     return _text
   }
-  join(parts: aligned_lines(lines: _text.split("\n")), separator: "\n")
+  lines := _text.split("\n")
+  join(parts: aligned_lines(lines, from: 0, to: lines.len()), separator: "\n")
 }
 
-/// The lines with their columns aligned, as `aligned` says.
-fn aligned_lines(lines: []String) -> []String
-  decreases (lines.len(), 1) {
+/// The lines from `from` up to `to` with their columns aligned, as `aligned` says.
+fn aligned_lines(lines: []String, from, to: usize) -> []String
+  requires from <= to <= lines.len()
+  decreases 2 * (to - from) + 1 {
   mut written: []String = []
-  mut index: usize = 0
-  while index < lines.len()
-    invariant index <= lines.len()
-    decreases lines.len() - index {
+  mut index := from
+  while index < to
+    invariant from <= index <= to
+    decreases to - index {
     if lines[index].contains(COLUMN_MARK) {
-      end := run_end(lines, start: index)
-      written += aligned_run(run: lines.slice(from: index, to: end))
+      end := run_end(lines, start: index, to)
+      written += aligned_run(lines, from: index, to: end)
       index = end
     } else {
       mut written.push(lines[index])
@@ -84,16 +86,16 @@ fn aligned_lines(lines: []String) -> []String
   written
 }
 
-/// Where the run that starts at `start` ends: the first line after it of less indentation, or of
-/// its indentation and neither marked nor closing an item.
-fn run_end(lines: []String, start: usize) -> usize
-  requires start < lines.len()
-  ensures start < it <= lines.len() {
+/// Where the run that starts at `start` ends: the first line after it before `to` of less
+/// indentation, or of its indentation and neither marked nor closing an item.
+fn run_end(lines: []String, start, to: usize) -> usize
+  requires start < to <= lines.len()
+  ensures start < it <= to {
   depth := indentation_of(lines[start])
   mut end := start + 1
-  while end < lines.len() && in_run(line: lines[end], depth)
-    invariant start < end <= lines.len()
-    decreases lines.len() - end {
+  while end < to && in_run(line: lines[end], depth)
+    invariant start < end <= to
+    decreases to - end {
     end += 1
   }
   end
@@ -111,21 +113,22 @@ fn is_member(line: String, depth: usize) -> Bool {
   line.contains(COLUMN_MARK) && indentation_of(line) == depth && !closes_item(line, depth)
 }
 
-/// A run's lines aligned: each member padded to the run's column widths, the lines between
-/// members aligned among themselves.
-fn aligned_run(run: ([]String) where it.len() >= 1) -> []String
-  decreases (run.len(), 0) {
-  depth := indentation_of(run[0])
-  widths := column_widths(run, depth)
+/// The run of lines from `from` up to `to` aligned: each member padded to the run's column
+/// widths, the lines between members aligned among themselves.
+fn aligned_run(lines: []String, from, to: usize) -> []String
+  requires from < to <= lines.len()
+  decreases 2 * (to - from) {
+  depth := indentation_of(lines[from])
+  widths := column_widths(lines, from, to, depth)
   mut written: []String = []
-  mut index: usize = 0
-  while index < run.len()
-    invariant index <= run.len()
-    decreases run.len() - index {
-    if index == 0 || is_member(line: run[index], depth) {
-      mut written.push(padded(line: run[index], widths))
-      next := next_member(run, depth, after: index)
-      written += aligned_lines(lines: run.slice(from: index + 1, to: next))
+  mut index := from
+  while index < to
+    invariant from <= index <= to
+    decreases to - index {
+    if index == from || is_member(line: lines[index], depth) {
+      mut written.push(padded(line: lines[index], widths))
+      next := next_member(lines, depth, after: index, to)
+      written += aligned_lines(lines, from: index + 1, to: next)
       index = next
     } else {
       index += 1
@@ -134,25 +137,26 @@ fn aligned_run(run: ([]String) where it.len() >= 1) -> []String
   written
 }
 
-/// The index of the first member after `after`, else the run's length.
-fn next_member(run: []String, depth, after: usize) -> usize
-  requires after < run.len()
-  ensures after < it <= run.len() {
+/// The index of the first member after `after` and before `to`, else `to`.
+fn next_member(lines: []String, depth, after, to: usize) -> usize
+  requires after < to <= lines.len()
+  ensures after < it <= to {
   mut index := after + 1
-  while index < run.len() && !is_member(line: run[index], depth)
-    invariant after < index <= run.len()
-    decreases run.len() - index {
+  while index < to && !is_member(line: lines[index], depth)
+    invariant after < index <= to
+    decreases to - index {
     index += 1
   }
   index
 }
 
-/// The widest text before each column mark, over the members of a run.
-fn column_widths(run: []String, depth: usize) -> []Int {
+/// The widest text before each column mark, over the members of the run from `from` up to `to`.
+fn column_widths(lines: []String, from, to, depth: usize) -> []Int
+  requires from <= to <= lines.len() {
   mut widths: []Int = []
-  for index in 0..run.len() {
-    if index == 0 || is_member(line: run[index], depth) {
-      cells := run[index].split(COLUMN_MARK)
+  for index in from..to {
+    if index == from || is_member(line: lines[index], depth) {
+      cells := lines[index].split(COLUMN_MARK)
       for column in 0..cells.len() {
         if column + 1 < cells.len() {
           if column >= widths.len() {
@@ -219,9 +223,9 @@ fn render_part(
     Words(text) => write_words(progress, text),
     Sequence(parts) => {
       mut current := progress
-      for index in 0..parts.len() {
-        part := parts[index]
-        lead := lead_of_rest(parts, index: index + 1, flat)
+      mut leads := leads_after(parts, flat)
+      for part in parts {
+        lead := mut leads.pop() or Lead { width: 0, ended: false }
         after := if lead.ended {
           lead.width
         } else {
@@ -319,17 +323,43 @@ pub fn text_width(_text: String) -> Int where 0 <= it
   count
 }
 
-/// The lead of the parts from `index` on.
-fn lead_of_rest(parts: []Document, index: usize, flat: Bool) -> Lead {
+/// The lead of the parts after each part, the last part's first.
+fn leads_after(parts: []Document, flat: Bool) -> []Lead {
+  mut leads: []Lead = []
+  for part in parts {
+    mut leads.push(lead_of(document: part, flat))
+  }
+  mut afters: []Lead = []
+  mut rest := Lead { width: 0, ended: false }
+  mut index := leads.len()
+  while index > 0
+    invariant index <= leads.len()
+    decreases index {
+    index -= 1
+    mut afters.push(rest)
+    rest = followed(lead: leads[index], rest)
+  }
+  afters
+}
+
+/// The lead of a part followed by parts whose lead is `rest`.
+fn followed(lead, rest: Lead) -> Lead {
+  if lead.ended {
+    lead
+  } else {
+    Lead { width: lead.width + rest.width, ended: rest.ended }
+  }
+}
+
+/// The lead of the parts.
+fn lead_of_parts(parts: []Document, flat: Bool) -> Lead {
   mut total := 0
-  mut position := index
-  while position < parts.len() {
-    lead := lead_of(document: parts[position], flat)
+  for part in parts {
+    lead := lead_of(document: part, flat)
     total += lead.width
     if lead.ended {
       return Lead { width: total, ended: true }
     }
-    position += 1
   }
   Lead { width: total, ended: false }
 }
@@ -339,7 +369,7 @@ fn lead_of_rest(parts: []Document, index: usize, flat: Bool) -> Lead {
 fn lead_of(document: Document, flat: Bool) -> Lead {
   match document {
     Words(text) => Lead { width: text_width(text), ended: false },
-    Sequence(parts) => lead_of_rest(parts, index: 0, flat),
+    Sequence(parts) => lead_of_parts(parts, flat),
     Group(inner) => lead_of(document: inner, flat),
     Nested(inner) => lead_of(document: inner, flat),
     Line(text) => if flat {
@@ -444,16 +474,14 @@ pub fn listed(opening: String, items: []Document, closing: String) -> Document {
 /// group is broken.
 fn separated(_items: []Document) -> []Document {
   mut parts: []Document = []
-  mut index: usize = 0
-  for item in _items {
-    mut parts.push(item)
+  for index in 0.._items.len() {
+    mut parts.push(_items[index])
     if index + 1 < _items.len() {
       mut parts.push(Words(","))
       mut parts.push(Line(" "))
     } else {
       mut parts.push(WhenBroken(","))
     }
-    index += 1
   }
   parts
 }
