@@ -21,6 +21,7 @@ use syntax.tree.{
   Function,
   TypeDefinition,
   Contract,
+  Clause,
   Impl,
   Law,
   Constant,
@@ -91,7 +92,6 @@ use syntax.tree.{
   Assert,
   Requires,
   Ensures,
-  Clause,
   Mutable,
 }
 use syntax.program.Package
@@ -123,7 +123,7 @@ use stored.index.{
   head_key,
   core_key,
 }
-use stored.layout.function_layouts
+use stored.layout.{function_layouts, FunctionLayout}
 use verification.kernel.core as kernel_terms
 use verification.kernel.core.{
   Term,
@@ -148,6 +148,7 @@ use verification.kernel.core.{
   DEFAULT_FUEL,
 }
 use verification.kernel.names.{
+  OracleQuestion,
   NamedTerm,
   Name,
   Number,
@@ -210,6 +211,16 @@ type TypeInfo = { name: String, constructors: []ConstructorInfo }
 /// A member of a sum: its type's key text and its place among the constructors.
 type MemberInfo = { owner: String, position: usize }
 
+/// A range loop with invariants, as its function reads it: the name its fold is bound to, its invariants' nodes, the proposition that they hold at an item and a state, the range's first item and its end, and the theorem that each pass keeps them when the kernel proved one.
+type InvariantLoop = {
+  ended:    String,
+  nodes:    []Int,
+  holds_at: NamedTerm,
+  first:    NamedTerm,
+  last:     NamedTerm,
+  passes:   String?,
+}
+
 /// What has been translated so far: the library, and what each key became.
 pub type Translator = {
   pub library: Library,
@@ -241,8 +252,12 @@ pub type Translator = {
   unequal: []String,
   /// The definitions read for what is being translated now.
   reading: []Id,
+  /// The question to Z3 the last failed proof waited on, if it waited on one.
+  pub question: OracleQuestion? = None,
   /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
   read_for: Dict[String, []Id],
+  /// For each law and assert the kernel refused, by `law:NAME` or `assert:KEY:NODE`: the definitions read before it was refused, which a kept refusal stands on.
+  read_when_refused: Dict[String, []Id],
   /// The laws whose proof calls the law itself at a value that is no field of a matched parameter: proven by strong induction over one of their integer parameters.
   integer_recursive: []String,
   /// The lemmas of the range loops read so far in the function being made now.
@@ -255,6 +270,10 @@ pub type Translator = {
   pub loop_refusals: []String,
   /// The loop refusals of each function made, by the function's key text.
   loop_refusals_of: Dict[String, []String],
+  /// The range loops with invariants read so far in the function being made now.
+  invariant_loops: []InvariantLoop,
+  /// The range loops with invariants of each function made, with its body, by the function's key text.
+  invariant_loops_of: Dict[String, ([]InvariantLoop, NamedTerm)],
   /// The parts of the function just read as one that calls itself at its integer minus 1.
   integer_recursion: IntegerRecursion?,
   /// While a law is proven over the members it names: the key texts of every definition and member its definitions name, through any number of definitions. A sum then keeps only the members named, and one more member holding a value of an opaque type for the others (SPEC.md 8.5).
@@ -280,6 +299,10 @@ type Frame = {
   again:   Dict[Int, String],
   /// The binders of fields held as a list of their own type's group in a function that calls itself: the hypothesis that gives the function's value for each element, as a list.
   each: Dict[Int, String],
+  /// The head binders of `[head, ..rest]` patterns on such a field: the field's hypothesis, whose first value is the function's value for the head.
+  each_head: Dict[Int, String],
+  /// The hypothesis of such a field while a match on it reads its arms' patterns.
+  matched_each: String?,
   /// The element binder of a comprehension over such a field, and that field's hypothesis.
   each_item: (Int, String)?,
   /// The item binder of a loop over such a field, run over the function's values for its elements, and the name of each value.
@@ -302,8 +325,10 @@ type Frame = {
   subject:         usize?,
   /// In a function that calls itself at its integer minus 1: the name its calls of itself are read as (none where they are refused) and that integer minus 1.
   integer_again: (String, NamedTerm)?,
-  it_name:       String,
-  self_name:     String,
+  /// In a function read with fuel: the name its calls of itself are read as, the value of one less round.
+  fuel_again: String?,
+  it_name:    String,
+  self_name:  String,
   /// `Self` as a type applied to others, in a method of an impl for a collection held with no definition.
   self_applied: NamedTerm?,
   /// Whether the expression read now is in the function's last place, where a `return` gives the function's value.
@@ -332,6 +357,8 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     outward: Dict {},
     again: Dict {},
     each: Dict {},
+    each_head: Dict {},
+    matched_each: None,
     each_item: None,
     each_element: None,
     own_others: [],
@@ -345,6 +372,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     own: "",
     subject: None,
     integer_again: None,
+    fuel_again: None,
     it_name: "it",
     self_name: "Self",
     self_applied: None,
@@ -435,12 +463,15 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     unequal: [],
     reading: [],
     read_for: Dict {},
+    read_when_refused: Dict {},
     integer_recursive: [],
     loop_lemmas: [],
     while_lemmas_skipped: false,
     loop_lemma_variables: Dict {},
     loop_refusals: [],
     loop_refusals_of: Dict {},
+    invariant_loops: [],
+    invariant_loops_of: Dict {},
     integer_recursion: None,
     named: None,
     memory_uses: Dict {},
@@ -518,7 +549,8 @@ fn end_reading(mut t: Translator, item: String, outer: []Id, made: Bool) {
 
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, contract, impl and law its statement and proof reach. Empty for a law not proven here.
 pub fn read_for_law(t: Translator, key: Id) -> []Id {
-  t.read_for.get("law:" + key_text(key, table: t.index.table)) or []
+  item := "law:" + key_text(key, table: t.index.table)
+  t.read_for.get(item) or { t.read_when_refused.get(item) or [] }
 }
 
 /// The other laws the proof of the law `key` names, each once, in the order the proof names them.
@@ -699,7 +731,7 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
         library := if family.0 == "Dict" {
           dict_model(mut t, name: opaque, statement)!
         } else {
-          with_declaration(library: t.library, name: opaque, statement)!
+          set_model(mut t, name: opaque, statement)!
         }
         t.library = library
         mut t.types.insert(key: opaque, value: TypeInfo { name: opaque, constructors: [] })
@@ -787,6 +819,17 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
               members: [value],
             )!
           }
+          Name(name)
+        },
+        Refinement { base, .. } where base.form is RecordType => {
+          added_type(
+            mut t,
+            module: found.0,
+            key,
+            definition: found.1.id,
+            type_parameters,
+            members: [base],
+          )!
           Name(name)
         },
         _ => {
@@ -2575,6 +2618,121 @@ fn dict_types(mut t: Translator, f: Frame, e: Expression) -> []NamedTerm ! Proof
   }
 }
 
+/// A set of `T` as a dict from `T` to `Bool`, each item held with `true`; `core:collections.Dict` made first when it is not yet.
+fn set_model(mut t: Translator, name: String, statement: NamedTerm) -> Library ! ProofError {
+  dict := "core:collections.Dict"
+  if !t.types.contains(dict) {
+    t.library = dict_model(
+      mut t,
+      name:      dict,
+      statement: implies(
+        condition:  Name("Type"),
+        conclusion: implies(condition: Name("Type"), conclusion: Name("Type")),
+      ),
+    )!
+    mut t.types.insert(key: dict, value: TypeInfo { name: dict, constructors: [] })
+    mut t.unequal.push(dict)
+  }
+  with_definition(
+    library: t.library,
+    name,
+    statement,
+    value: function_of(
+      binders: [("item", Name("Type"))],
+      body:    call(function: dict, arguments: [Name("item"), Name("Bool")]),
+    ),
+  )
+}
+
+/// The item type of a set, `e`.
+fn set_item(mut t: Translator, f: Frame, e: Expression) -> NamedTerm ! ProofError {
+  match unmoved(e).form {
+    Local { binder } => match f.declared.get(binder.to_int()) {
+      Some(Applied { function: Name(family), arguments }) => if family == "core:collections.Set"
+        && arguments.len() == 1 {
+        return arguments[0]
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  held_item(found: type_term(mut t, frame: f, type_: e.type_ or e)!)
+}
+
+/// The item type of a set type, `found`.
+fn held_item(found: NamedTerm) -> NamedTerm ! ProofError {
+  match found {
+    Applied { function: Name(family), arguments } => if family == "core:collections.Set"
+      && arguments.len() == 1 {
+      arguments[0]
+    } else {
+      unsupported(f"a set of no item type ({term_text(found) or "?"})")
+    },
+    _ => unsupported(f"a set of no item type ({term_text(found) or "?"})"),
+  }
+}
+
+/// A set with no items, of the set type `type_`: the dict with no entries.
+fn set_empty(mut t: Translator, f: Frame, type_: Expression?) -> NamedTerm ! ProofError {
+  item := held_item(
+    found: type_term(mut t, frame: f, type_: type_ or { return unsupported("a set of no type") })!,
+  )!
+  pair := tuple_info(mut t, count: 2)!
+  call(
+    function:  "empty",
+    arguments: [Applied { function: Name(pair.name), arguments: [item, Name("Bool")] }],
+  )
+}
+
+/// `set.contains(item)`: whether the dict that holds the set finds the item.
+fn set_contains(mut t: Translator, mut f: Frame, arguments: []Argument) -> NamedTerm ! ProofError {
+  item := set_item(mut t, f, e: arguments[0].value)!
+  same := same_of(mut t, carrier: item)!
+  operands := values(mut t, mut f, arguments)!
+  found := call(function: "Dict.find", arguments: [item, Name("Bool"), same] + operands)
+  option := option_parts(mut t)!
+  option_match(
+    option,
+    held:    Name("Bool"),
+    subject: found,
+    result:  Name("Bool"),
+    some:    NamedArm { names: ["_"], body: Name("true") },
+    none:    NamedArm { names: [], body: Name("false") },
+  )
+}
+
+/// `set([a, ..])`, a set made from a list of items written out: each item put in turn, with `true`, into the dict with no entries.
+fn set_of_items(
+  mut t: Translator,
+  mut f: Frame,
+  type_: Expression?,
+  items: Expression,
+) -> NamedTerm ! ProofError {
+  elements := match unmoved(items).form {
+    ListLiteral { elements } => elements,
+    _ => {
+      return unsupported("a set made from items not written out")
+    },
+  }
+  item := held_item(
+    found: type_term(mut t, frame: f, type_: type_ or { return unsupported("a set of no type") })!,
+  )!
+  mut made := set_empty(mut t, f, type_)!
+  if elements.len() > 0 {
+    same := same_of(mut t, carrier: item)!
+    for element in elements {
+      element_end := f.next + size(ExpressionNode(element)).to_int()
+      held := value(mut t, mut f, e: element)!
+      made = call(
+        function:  "Dict.put",
+        arguments: [item, Name("Bool"), same, made, held, Name("true")],
+      )
+      f.next = element_end
+    }
+  }
+  made
+}
+
 /// A dict with no entries.
 fn dict_empty(mut t: Translator, f: Frame, type_: Expression?) -> NamedTerm ! ProofError {
   items := match type_term(
@@ -3512,6 +3670,10 @@ fn flat_match(
 ) -> NamedTerm ! ProofError {
   info := type_info(mut t, frame: f, type_: subject.type_)!
   items := type_arguments(mut t, frame: f, type_: subject.type_)!
+  f.matched_each = match unmoved(subject).form {
+    Local { binder } => f.each.get(binder.to_int()),
+    _ => None,
+  }
   translated := arms_of(mut t, mut f, info, arms, others: [], mode: ArmValue)!
   MatchOn {
     others: [],
@@ -3786,8 +3948,16 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           operands := values(mut t, mut f, arguments)!
           return call(function: modelled, arguments: operands)
         }
+        if qualified(t, key: definition) == "core:collections.set" && arguments.len() == 1 {
+          return set_of_items(mut t, mut f, type_: e.type_, items: arguments[0].value)
+        }
         if qualified(t, key: definition) == "core:collections.dict" && arguments.len() == 1 {
           return dict_of_pairs(mut t, mut f, type_: e.type_, pairs: arguments[0].value)
+        }
+        if qualified(t, key: definition) == "core:collections.contains"
+          && arguments.len() == 2
+          && set_item(mut t, f, e: arguments[0].value) is Ok(_) {
+          return set_contains(mut t, mut f, arguments)
         }
         dict := dict_method(mut t, f, key: definition, arguments)
         if dict != "" {
@@ -3809,6 +3979,10 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         subject := f.subject or arguments.len()
         if key_text(definition, table: t.index.table) == f.own && f.subject is Some {
           operands := values(mut t, mut f, arguments)!
+          match f.fuel_again {
+            Some(again) => return Applied { function: Name(again), arguments: operands },
+            None => {},
+          }
           match f.integer_again {
             Some(again) => {
               if again.0 == "" {
@@ -3874,6 +4048,35 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
                   } else {
                     Applied { function: Name(item.1), arguments: others }
                   }
+                },
+                None => {},
+              },
+              _ => {},
+            }
+            match unmoved(arguments[subject].value).form {
+              Local { binder } => match f.each_head.get(binder.to_int()) {
+                Some(hypothesis) => {
+                  mut others: []NamedTerm = []
+                  for position in 0..operands.len() {
+                    if position != subject {
+                      mut others.push(operands[position])
+                    }
+                  }
+                  result := f.own_result or {
+                    return unsupported("a recursive call on a list's head with no result type")
+                  }
+                  fallback := inhabitant(t, type_: result) except error {
+                    parameter_of_type(t, f, type_: result) or { return error }
+                  }
+                  return call(
+                    function:  "List.at_or",
+                    arguments: [
+                      result,
+                      applied_to(name: hypothesis, arguments: others),
+                      Number(0),
+                      fallback,
+                    ],
+                  )
                 },
                 None => {},
               },
@@ -3965,6 +4168,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       _ := type_term(mut t, frame: f, type_: e.type_ or e)!
       if qualified(t, key: named) == "core:collections.DictOf" {
         return dict_empty(mut t, f, type_: e.type_)
+      }
+      if qualified(t, key: named) == "core:collections.SetOf" {
+        return set_empty(mut t, f, type_: e.type_)
       }
       member := t.members.get(key_text(named, table: t.index.table)) or {
         return unsupported(f"making a `{qualified(t, key: named)}`")
@@ -5438,9 +5644,11 @@ fn fold_of(
   }
   read_items := value(mut t, mut f, e: iterable)!
   mut invariant_terms: []NamedTerm = []
+  mut invariant_nodes: []Int = []
   mut invariants_read := true
   for clause in invariants {
     before := f.next
+    mut invariant_nodes.push(before + size(ExpressionNode(clause)).to_int() - 1)
     match proposition(mut t, mut f, e: clause) {
       Ok(term) => mut invariant_terms.push(term),
       Err(error) => {
@@ -5575,7 +5783,7 @@ fn fold_of(
           whole:   Name("Type"),
         ),
       )
-      read_lemma(
+      passes := read_lemma(
         mut t,
         f,
         nodes:  [ExpressionNode(iterable)]
@@ -5604,6 +5812,18 @@ fn fold_of(
         returning:     !breaks && f.loop_returns is Some(_),
         has_invariant: invariant_terms.len() > 0,
       )
+      if invariant_terms.len() > 0 {
+        mut t.invariant_loops.push(
+          InvariantLoop {
+            ended: f"fold.ended{start}",
+            nodes: invariant_nodes,
+            holds_at,
+            first,
+            last,
+            passes,
+          },
+        )
+      }
     },
     None => {},
   }
@@ -5693,7 +5913,7 @@ fn all_hold(terms: []NamedTerm) -> NamedTerm {
   whole
 }
 
-/// Makes the lemma of a range loop with an invariant, or one that may `return` (`returning`, then `returning_loop_lemma`'s form, `has_invariant` when it has one), `parts`, from `first` to `last`, and notes it for the function being made: it holds for every value of the variables declared before the node `before` that `nodes` read and the lemma's terms use. The lemmas of the loops inside it help prove a pass, each at the pass's own item (`item`), state and variables where those are all it is for. A lemma the kernel refuses is left out: then no proof can use the invariant.
+/// Makes the lemma of a range loop with an invariant, or one that may `return` (`returning`, then `returning_loop_lemma`'s form, `has_invariant` when it has one), `parts`, from `first` to `last`, and notes it for the function being made: it holds for every value of the variables declared before the node `before` that `nodes` read and the lemma's terms use. The lemmas of the loops inside it help prove a pass, each at the pass's own item (`item`), state and variables where those are all it is for. A lemma the kernel refuses is left out: then no proof can use the invariant. Gives the theorem that each pass keeps the invariant, when it is made.
 fn read_lemma(
   mut t: Translator,
   f: Frame,
@@ -5705,7 +5925,7 @@ fn read_lemma(
   kept: Bool,
   item: String,
   returning, has_invariant: Bool,
-) {
+) -> String? {
   free := lemma_free(
     mut t,
     f,
@@ -5727,11 +5947,17 @@ fn read_lemma(
       },
       Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
     }
-    return
+    return None
   }
   match range_loop_lemma(library: t.library, name, free, parts, first, last, kept, inner) {
-    Ok(library) => noted_lemma(mut t, library, name, free_names),
-    Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
+    Ok(library) => {
+      noted_lemma(mut t, library, name, free_names)
+      name + ".passes"
+    },
+    Err(error) => {
+      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+      None
+    },
   }
 }
 
@@ -6996,8 +7222,18 @@ fn arms_of(
   mode: ArmMode,
 ) -> []NamedArm ! ProofError {
   mut found: [](usize?, NamedArm) = []
+  listed := f.matched_each
+  f.matched_each = None
   for arm in arms {
     shape := shape_of(t, mut f, info, pattern: arm.pattern)!
+    match listed {
+      Some(hypothesis) => if shape.position == Some(1)
+        && shape.nodes.len() == 2
+        && shape.nodes[0] >= 0 {
+        mut f.each_head.insert(key: shape.nodes[0], value: hypothesis)
+      },
+      None => (),
+    }
     if arm.condition is Some(_) {
       return unsupported("an arm with a condition")
     }
@@ -7070,7 +7306,7 @@ pub fn recursion_equations_proven(mut t: Translator, key: Id) -> Bool {
   lemmas.contains(f"{name}.zero") && lemmas.contains(f"{name}.step")
 }
 
-/// The value of a function that calls itself: its body is a match on one of its parameters, and each call of itself is on a field of the matched value, which the recursor gives as that field's induction hypothesis.
+/// The value of a function that calls itself: its body is a match on one of its parameters, and each call of itself is on a field of the matched value, which the recursor gives as that field's induction hypothesis. Statements before the match that do not call the function are read into each arm, after the parameter is rebound to the arm's value; the match may be on a variable they bind to a parameter.
 fn recursive_value(
   mut t: Translator,
   mut f: Frame,
@@ -7080,11 +7316,18 @@ fn recursive_value(
   result: NamedTerm,
   body: Expression,
 ) -> NamedTerm ! ProofError {
+  mut before: []Entry = []
   matched := match body.form {
     Block { statements, result: result_ } => if statements.len() == 0 {
       result_
     } else {
-      return unsupported("a function that calls itself after other statements")
+      if statements.any(
+        statement -> calls(node: StatementNode(statement), key: own, table: t.index.table),
+      ) {
+        return unsupported("a function that calls itself in a statement before its last place")
+      }
+      before = entries_of(mut t, mut f, statements, result: result_)!
+      result_
     },
     _ => body,
   }
@@ -7095,6 +7338,17 @@ fn recursive_value(
         for index in 0..parameter_nodes.len() {
           if parameter_nodes[index] == binder.to_int() {
             found = Some(index)
+          }
+        }
+        subject_name := bound_name(frame: f, binder: binder.to_int())
+        for entry in before {
+          if entry.parts is None && entry.name == subject_name {
+            found = None
+            for index in 0..parameters.len() {
+              if entry.term == Name(parameters[index].0) {
+                found = Some(index)
+              }
+            }
           }
         }
         position := found or {
@@ -7141,6 +7395,22 @@ fn recursive_value(
           for index in constructor.fields.len()..arm.names.len() {
             mut names.push(arm.names[index])
           }
+          inside := if before.len() == 0 {
+            arm.body
+          } else {
+            function_of(
+              binders: others,
+              body:    wrapped(
+                entries: before,
+                inner:   if others.len() == 0 {
+                  arm.body
+                } else {
+                  Applied { function: arm.body, arguments: other_names }
+                },
+                whole:   result,
+              ),
+            )
+          }
           mut translated.push(
             NamedArm {
               names,
@@ -7148,7 +7418,7 @@ fn recursive_value(
                 function: FunctionOf {
                   name: parameters[position].0,
                   domain: parameters[position].1,
-                  body: arm.body,
+                  body: inside,
                 },
                 arguments: [call(function: constructor.name, arguments: items + fields)],
               },
@@ -7234,6 +7504,47 @@ fn integer_recursive_value(
           body:    function_of(binders: parameters, body: step),
         ),
         call(function: "Integer.to_natural", arguments: [Name(counted)]),
+      ],
+    ),
+    arguments: [Name(parameter.0) for parameter in parameters],
+  }
+}
+
+/// The rounds a function read with fuel may take (`fuel_recursive_value`).
+let FUEL_ROUNDS: Int = 64
+
+/// The value of a function that calls itself in a way no recursor follows: the recursor of the natural number `FUEL_ROUNDS`, where each round reads the body with its calls of itself as the next round. When the rounds run out, the value is `past`, a constant with no value: an equation proven of the function holds of any function `past` stands for, the function itself among them, so `compute` stops there and decides nothing.
+fn fuel_recursive_value(
+  mut t: Translator,
+  mut f: Frame,
+  own, past: String,
+  past_arguments: []NamedTerm,
+  parameters: [](String, NamedTerm),
+  result: NamedTerm,
+  body: Expression,
+) -> NamedTerm ! ProofError {
+  again := "recursion.again"
+  f.own = own
+  f.subject = Some(0)
+  f.fuel_again = Some(again)
+  read := value(mut t, mut f, e: body)
+  f.fuel_again = None
+  step := read!
+  every := for_all(binders: parameters, body: result)
+  Applied {
+    function: call(
+      function:  "Natural.recursor",
+      arguments: [
+        function_of(binders: [("_", Name("Natural"))], body: every),
+        function_of(
+          binders: parameters,
+          body:    Applied { function: Name(past), arguments: past_arguments },
+        ),
+        function_of(
+          binders: [("recursion.count", Name("Natural")), (again, every)],
+          body:    function_of(binders: parameters, body: step),
+        ),
+        call(function: "Integer.to_natural", arguments: [Number(FUEL_ROUNDS)]),
       ],
     ),
     arguments: [Name(parameter.0) for parameter in parameters],
@@ -7488,6 +7799,69 @@ fn proposition_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTe
   }
 }
 
+/// The refinements of the fields of `record`, the record type of the type `key`, about the value named `name`: each field's, about that field's projection.
+fn field_refinements(
+  mut t: Translator,
+  f: Frame,
+  key: Id,
+  record: Expression,
+  name: String,
+) -> []NamedTerm ! ProofError {
+  fields := match record.form {
+    RecordType { fields: written, .. } => written,
+    _ => return Ok([]),
+  }
+  domain := named_type(mut t, key)!
+  info := t.types.get(key_text(key, table: t.index.table)) or { return Ok([]) }
+  constructor := info.constructors.get(0) or { return Ok([]) }
+  if info.constructors.len() != 1 {
+    return Ok([])
+  }
+  mut found: []NamedTerm = []
+  for position in 0..fields.len() {
+    inner := refinements(mut t, f, type_: fields[position].type_, name: "field.value")!
+    if inner.len() == 0 || raw_of(constructor, position: position.to_int()) != "" {
+      continue
+    }
+    result := type_term(mut t, frame: f, type_: fields[position].type_)!
+    wanted := field_name(t, field: fields[position].id)
+    projection := f"{info.name}.{wanted}"
+    if !t.functions.contains(projection) {
+      t.library = with_definition(
+        library:   t.library,
+        name:      projection,
+        statement: implies(condition: domain, conclusion: result),
+        value:     function_of(
+          binders: [("projected", domain)],
+          body:    MatchOn {
+            others: [],
+            inductive: info.name,
+            parameters: [],
+            motive: function_of(binders: [("_", domain)], body: result),
+            subject: Name("projected"),
+            arms: [
+              NamedArm {
+                names: [f"field{place}" for place in 0..constructor.fields.len()],
+                body: Name(f"field{position}"),
+              },
+            ],
+          },
+        ),
+      )!
+      mut t.functions.insert(key: projection, value: projection)
+    }
+    for one in inner {
+      mut found.push(
+        Applied {
+          function: function_of(binders: [("field.value", result)], body: one),
+          arguments: [call(function: projection, arguments: [Name(name)])],
+        },
+      )
+    }
+  }
+  found
+}
+
 /// The hypotheses a type's refinements give about the value named `name`.
 fn refinements(
   mut t: Translator,
@@ -7515,12 +7889,21 @@ fn refinements(
               ],
             )
           },
-          Refinement { .. } => if type_parameters.len() == 0 {
+          Refinement { base, .. } => if type_parameters.len() == 0 {
             key_home := key_module(index: t.index, key)
-            refinements(
+            home := frame_of(module: found.0, path: key_home, definition: found.1.id)
+            own := refinements(mut t, f: home, type_: value, name)!
+            own + field_refinements(mut t, f: home, key, record: base, name)!
+          } else {
+            Ok([])
+          },
+          RecordType { .. } => if type_parameters.len() == 0 {
+            key_home := key_module(index: t.index, key)
+            field_refinements(
               mut t,
-              f:     frame_of(module: found.0, path: key_home, definition: found.1.id),
-              type_: value,
+              f: frame_of(module: found.0, path: key_home, definition: found.1.id),
+              key,
+              record: value,
               name,
             )
           } else {
@@ -8009,11 +8392,15 @@ pub fn law_proven(mut t: Translator, key: Id) -> Theorem ! ProofError {
   note_read(mut t, key)
   made := law_made(mut t, key)
   key_table := t.index.table
-  result := match made {
+  item := "law:" + key_text(key, table: key_table)
+  result: Theorem ! ProofError = match made {
     Ok(_) => made,
-    Err(error) => Err(ProofError { ...error, reason: with_loop_refusals(t, reason: error.reason) }),
+    Err(error) => {
+      mut t.read_when_refused.insert(key: item, value: t.reading)
+      ProofError { ...error, reason: with_loop_refusals(t, reason: error.reason) }
+    },
   }
-  end_reading(mut t, item: "law:" + key_text(key, table: key_table), outer, made: result is Ok)
+  end_reading(mut t, item, outer, made: result is Ok)
   result
 }
 
@@ -8050,6 +8437,8 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
         return Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false }
       },
       Err(error) => if error.step != "translate" {
+        t.read_when_refused = restricted.read_when_refused
+        t.question = error.question
         return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
       },
     }
@@ -8059,6 +8448,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
+      t.question = error.question
       FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
   }
@@ -8106,18 +8496,67 @@ pub fn assert_proven(mut t: Translator, key: Id, node: usize) -> Theorem ! Proof
   outer := begin_reading(mut t)
   result := assert_made(mut t, key, node)
   key_table := t.index.table
-  end_reading(
-    mut t,
-    item: f"assert:{key_text(key, table: key_table)}:{node}",
-    outer,
-    made: result is Ok,
-  )
+  item := f"assert:{key_text(key, table: key_table)}:{node}"
+  if result is Err {
+    mut t.read_when_refused.insert(key: item, value: t.reading)
+  }
+  end_reading(mut t, item, outer, made: result is Ok)
   result
 }
 
 /// The definitions the kernel read to prove the assert at `node` of the function `key`.
 pub fn read_for_assert(t: Translator, key: Id, node: usize) -> []Id {
-  t.read_for.get(f"assert:{key_text(key, table: t.index.table)}:{node}") or []
+  item := f"assert:{key_text(key, table: t.index.table)}:{node}"
+  t.read_for.get(item) or { t.read_when_refused.get(item) or [] }
+}
+
+/// The binders of the function's interface, for a statement over each of its calls: each type parameter with its bounds' dictionaries, each parameter with its type's refinements, and each `requires`. `frame` then names them.
+fn interface_binders(
+  mut t: Translator,
+  mut frame: Frame,
+  layout: FunctionLayout,
+  type_parameters: []TypeParameter,
+  parameters: []Parameter,
+  contracts: []Clause,
+) -> [](String, NamedTerm) ! ProofError {
+  mut binders: [](String, NamedTerm) = []
+  for position in 0..type_parameters.len() {
+    index := layout.type_parameters[position]
+    parameter := local_name(frame, index: index.to_int())
+    mut frame.binders.insert(key: index.to_int(), value: parameter)
+    mut binders.push((parameter, Name("Type")))
+    for bound in type_parameters[position].bounds {
+      given_ := dictionary(mut t, name: parameter, bound, with_laws: true)!
+      binders += given_
+    }
+  }
+  for position in 0..parameters.len() {
+    index := layout.parameters[position]
+    parameter := parameter_name(frame, parameter: parameters[position], index: index.to_int())
+    mut frame.binders.insert(key: index.to_int(), value: parameter)
+    domain := type_term(mut t, frame, type_: parameters[position].type_)!
+    mut binders.push((parameter, domain))
+    refined := conjuncts_of(
+      refinements(mut t, f: frame, type_: parameters[position].type_, name: parameter)!,
+    )
+    for place in 0..refined.len() {
+      mut binders.push((f"{parameter}.refined{place}", refined[place]))
+    }
+  }
+  for position in 0..contracts.len() {
+    match contracts[position].form {
+      Requires { condition: required } => {
+        frame.next = layout.contracts[position].to_int()
+        one := proposition(mut t, f: mut frame, e: required)!
+        parts := conjuncts_of([one])
+        for place in 0..parts.len() {
+          mut binders.push((f"required.{position}.{place}", parts[place]))
+        }
+      },
+      _ => {},
+    }
+  }
+  binders
 }
 
 fn assert_made(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError {
@@ -8160,47 +8599,14 @@ fn assert_made(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError 
             )
           }
           mut frame := frame_of(module, path: home.module, definition: home.top.id)
-          mut binders: [](String, NamedTerm) = []
-          for position in 0..type_parameters.len() {
-            index := layout.type_parameters[position]
-            parameter := local_name(frame, index: index.to_int())
-            mut frame.binders.insert(key: index.to_int(), value: parameter)
-            mut binders.push((parameter, Name("Type")))
-            for bound in type_parameters[position].bounds {
-              given_ := dictionary(mut t, name: parameter, bound, with_laws: true)!
-              binders += given_
-            }
-          }
-          for position in 0..parameters.len() {
-            index := layout.parameters[position]
-            parameter := parameter_name(
-              frame,
-              parameter: parameters[position],
-              index:     index.to_int(),
-            )
-            mut frame.binders.insert(key: index.to_int(), value: parameter)
-            domain := type_term(mut t, frame, type_: parameters[position].type_)!
-            mut binders.push((parameter, domain))
-            refined := conjuncts_of(
-              refinements(mut t, f: frame, type_: parameters[position].type_, name: parameter)!,
-            )
-            for place in 0..refined.len() {
-              mut binders.push((f"{parameter}.refined{place}", refined[place]))
-            }
-          }
-          for position in 0..contracts.len() {
-            match contracts[position].form {
-              Requires { condition: required } => {
-                frame.next = layout.contracts[position].to_int()
-                one := proposition(mut t, f: mut frame, e: required)!
-                parts := conjuncts_of([one])
-                for place in 0..parts.len() {
-                  mut binders.push((f"required.{position}.{place}", parts[place]))
-                }
-              },
-              _ => {},
-            }
-          }
+          binders := interface_binders(
+            mut t,
+            mut frame,
+            layout,
+            type_parameters,
+            parameters,
+            contracts,
+          )!
           frame.next = found.1
           statement := proposition(mut t, f: mut frame, e: condition)!
           steps := proof_steps(mut t, f: mut frame, e: written)!
@@ -8227,9 +8633,357 @@ pub fn prove_assert_with(mut t: Translator, key: Id, node: usize) -> Verdict {
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
+      t.question = error.question
       FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
   }
+}
+
+/// Where the fold of a loop is found in a function's body: nowhere, at a place whose way there is not stated (inside a match on a value of another type than `Bool`), or with the binders and hypotheses on the way there, in order, and the proposition that the loop's invariants hold on entry.
+type EntryWay =
+  | NotOnTheWay
+  | WayNotStated
+  | EntryFound { binders: [](String, NamedTerm), goal: NamedTerm }
+
+/// `_term` with each free name that `renames` maps written as its new name: a binder of the same name hides it below.
+fn renamed(_term: NamedTerm, renames: Dict[String, String]) -> NamedTerm {
+  match _term {
+    Name(name) => Name(renames.get(name) or name),
+    Applied { function, arguments } => Applied {
+      function: renamed(function, renames),
+      arguments: [renamed(argument, renames) for argument in arguments],
+    },
+    ForAll { name, domain, body } => ForAll {
+      name,
+      domain: renamed(domain, renames),
+      body: renamed(body, renames: hidden(renames, names: [name])),
+    },
+    FunctionOf { name, domain, body } => FunctionOf {
+      name,
+      domain: renamed(domain, renames),
+      body: renamed(body, renames: hidden(renames, names: [name])),
+    },
+    MatchOn { others, inductive, parameters, motive, subject, arms } => MatchOn {
+      others: [MemberCase {
+        inductive: case_.inductive,
+        motive: renamed(case_.motive, renames),
+        arms: [NamedArm {
+          names: arm.names,
+          body: renamed(arm.body, renames: hidden(renames, names: arm.names)),
+        } for arm in case_.arms],
+      } for case_ in others],
+      inductive,
+      parameters: [renamed(parameter, renames) for parameter in parameters],
+      motive: renamed(motive, renames),
+      subject: renamed(subject, renames),
+      arms: [NamedArm {
+        names: arm.names,
+        body: renamed(arm.body, renames: hidden(renames, names: arm.names)),
+      } for arm in arms],
+    },
+    _ => _term,
+  }
+}
+
+/// `renames` without the names `names`, which a binder hides.
+fn hidden(renames: Dict[String, String], names: []String) -> Dict[String, String] {
+  mut kept := renames
+  for name in names {
+    mut kept.remove(name)
+  }
+  kept
+}
+
+/// The way to the fold of `wanted` in `term`, read with `renames`: each name bound on the way gets a new name (`name.entryN`, counting with `fresh`), a variable bound to a value with the hypothesis that it is that value, an `if` the hypothesis that its condition took that branch, and the step of another loop of `loops` the hypotheses that its invariants hold at its item and state and that the item is in its range. With these, the proposition that `wanted`'s invariants hold at its first item and the state it starts with.
+fn entry_way(
+  term: NamedTerm,
+  wanted: InvariantLoop,
+  loops: []InvariantLoop,
+  renames: Dict[String, String],
+  mut fresh: Int,
+) -> EntryWay {
+  match term {
+    Applied { function: FunctionOf { name, domain, body }, arguments } where arguments.len()
+      == 1 => {
+      value := arguments[0]
+      if name == wanted.ended {
+        return match value {
+          Applied { function: Name("fold_until"), arguments: folded } where folded.len() == 6 => {
+            EntryFound {
+              binders: [],
+              goal: Applied {
+                function: renamed(wanted.holds_at, renames),
+                arguments: [renamed(wanted.first, renames), renamed(folded[4], renames)],
+              },
+            }
+          },
+          _ => WayNotStated,
+        }
+      }
+      inside := match loops.find(other -> other.ended == name) {
+        Some(other) => step_way(value, wanted, other, loops, renames, mut fresh),
+        None => entry_way(term: value, wanted, loops, renames, mut fresh),
+      }
+      if !(inside is NotOnTheWay) {
+        return inside
+      }
+      fresh += 1
+      own := f"{name}.entry{fresh}"
+      domain_ := renamed(domain, renames)
+      bound := [
+        (own, domain_),
+        (own + ".is", equals(carrier: domain_, left: Name(own), right: renamed(value, renames))),
+      ]
+      mut inner_renames := renames
+      mut inner_renames.insert(key: name, value: own)
+      after(bound, way: entry_way(term: body, wanted, loops, renames: inner_renames, mut fresh))
+    },
+    Applied { function, arguments } => {
+      for part in [function] + arguments {
+        found := entry_way(term: part, wanted, loops, renames, mut fresh)
+        if !(found is NotOnTheWay) {
+          return found
+        }
+      }
+      NotOnTheWay
+    },
+    FunctionOf { name, domain, body } => {
+      fresh += 1
+      own := f"{name}.entry{fresh}"
+      mut inner_renames := renames
+      mut inner_renames.insert(key: name, value: own)
+      after(
+        bound: [(own, renamed(domain, renames))],
+        way:   entry_way(term: body, wanted, loops, renames: inner_renames, mut fresh),
+      )
+    },
+    MatchOn { others, inductive, subject, arms, .. } => {
+      at_subject := entry_way(term: subject, wanted, loops, renames, mut fresh)
+      if !(at_subject is NotOnTheWay) {
+        return at_subject
+      }
+      for place in 0..arms.len() {
+        found := entry_way(term: arms[place].body, wanted, loops, renames, mut fresh)
+        if found is NotOnTheWay {
+          continue
+        }
+        if inductive != "Bool"
+          || arms.len() != 2
+          || others.len() > 0
+          || arms[place].names.len() > 0 {
+          return WayNotStated
+        }
+        fresh += 1
+        taken := equals(
+          carrier: Name("Bool"),
+          left:    renamed(subject, renames),
+          right:   Name(
+            if place == 0 {
+              "true"
+            } else {
+              "false"
+            },
+          ),
+        )
+        return after(bound: [(f"branch.entry{fresh}", taken)], way: found)
+      }
+      NotOnTheWay
+    },
+    _ => NotOnTheWay,
+  }
+}
+
+/// The way to the fold of `wanted` in the fold `value` of another loop `other`: through its step, with the hypotheses that `other`'s invariants hold at the step's item and state and that the item is in its range.
+fn step_way(
+  value: NamedTerm,
+  wanted, other: InvariantLoop,
+  loops: []InvariantLoop,
+  renames: Dict[String, String],
+  mut fresh: Int,
+) -> EntryWay {
+  match value {
+    Applied { function: Name("fold_until"), arguments: folded } where folded.len() == 6 => {
+      for place in 0..5 {
+        found := entry_way(term: folded[place], wanted, loops, renames, mut fresh)
+        if !(found is NotOnTheWay) {
+          return found
+        }
+      }
+      match folded[5] {
+        FunctionOf { name: state, domain: state_domain, body: FunctionOf { name: item, domain: item_domain, body } } => {
+          fresh += 1
+          own_state := f"{state}.entry{fresh}"
+          own_item := f"{item}.entry{fresh}"
+          first := renamed(other.first, renames)
+          last := renamed(other.last, renames)
+          bound: [](String, NamedTerm) = [
+            (own_state, renamed(state_domain, renames)),
+            (own_item, renamed(item_domain, renames)),
+            (
+              f"loop.held.entry{fresh}",
+              Applied {
+                function: renamed(other.holds_at, renames),
+                arguments: [Name(own_item), Name(own_state)],
+              },
+            ),
+            (
+              f"loop.above.entry{fresh}",
+              call(function: "Integer.less_equal", arguments: [first, Name(own_item)]),
+            ),
+            (
+              f"loop.below.entry{fresh}",
+              call(
+                function:  "Integer.less_equal",
+                arguments: [
+                  call(function: "Integer.add", arguments: [Name(own_item), Number(1)]),
+                  last,
+                ],
+              ),
+            ),
+          ]
+          mut inner_renames := renames
+          mut inner_renames.insert(key: state, value: own_state)
+          mut inner_renames.insert(key: item, value: own_item)
+          after(bound, way: entry_way(term: body, wanted, loops, renames: inner_renames, mut fresh))
+        },
+        step => entry_way(term: step, wanted, loops, renames, mut fresh),
+      }
+    },
+    _ => entry_way(term: value, wanted, loops, renames, mut fresh),
+  }
+}
+
+/// `way` with the binders `bound` before its own, when it found the fold.
+fn after(bound: [](String, NamedTerm), way: EntryWay) -> EntryWay {
+  match way {
+    EntryFound { binders, goal } => EntryFound { binders: bound + binders, goal },
+    other => other,
+  }
+}
+
+/// The range loop with invariants of the function `key` whose invariant is at `node`, with the function's body, once the function is made.
+fn invariant_loop(
+  mut t: Translator,
+  key: Id,
+  node: usize,
+) -> (InvariantLoop, []InvariantLoop, NamedTerm) ! ProofError {
+  _ := function_added(mut t, key)!
+  (loops, body) := t.invariant_loops_of.get(key_text(key, table: t.index.table)) or {
+    return unsupported("a loop invariant of a function whose loops are not read")
+  }
+  wanted := loops.find(one -> one.nodes.contains(node.to_int())) or {
+    return unsupported("a loop invariant of a loop that is no range loop the kernel reads")
+  }
+  (wanted, loops, body)
+}
+
+/// The theorem that the invariants of the range loop whose invariant is at `node`, in the function `key`, hold when the loop starts: for every value of the function's parameters within their types' refinements and its `requires`, on the way to the loop through the function's body.
+fn invariant_entered(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError {
+  name := qualified(t, key)
+  (wanted, loops, body) := invariant_loop(mut t, key, node)!
+  home := match entry_of(index: t.index, key) {
+    Some(FunctionEntry { home: found }) => found,
+    _ => {
+      return unsupported(f"`{name}`, which is no function with a body,")
+    },
+  }
+  module := t.index.modules.get(module_text(home.module)) or {
+    return unsupported(f"`{name}`, whose module is not found,")
+  }
+  layout := function_layouts(home.top).get(0) or {
+    return unsupported(f"`{name}`, which has no layout,")
+  }
+  (interface, entered) := match home.top.form {
+    Function { type_parameters, parameters, contracts, .. } => {
+      mut frame := frame_of(module, path: home.module, definition: home.top.id)
+      binders := interface_binders(
+        mut t,
+        mut frame,
+        layout,
+        type_parameters,
+        parameters,
+        contracts,
+      )!
+      mut fresh := 0
+      (binders, entry_way(term: body, wanted, loops, renames: Dict {}, mut fresh))
+    },
+    _ => {
+      return unsupported(f"`{name}`, which is no function of a module,")
+    },
+  }
+  (way, goal) := match entered {
+    EntryFound { binders, goal } => (binders, goal),
+    WayNotStated => {
+      return unsupported("a loop reached through a match on a value of another type than `Bool`")
+    },
+    NotOnTheWay => {
+      return unsupported("a loop whose fold is not found in its function's body")
+    },
+  }
+  statement := for_all(binders: interface + way, body: goal)
+  known_laws := [
+    Name("List.count_append"),
+    Name("List.at_or_append_first"),
+    Name("List.at_or_append_keeps"),
+    Name("List.append_associative"),
+    Name("List.append_empty"),
+  ]
+  rewritten := kernel_steps.Simplify { laws: known_laws, once_only: false }
+  attempts: [][]Step = [[rewritten], [rewritten, step_decide(0)], [step_decide(0)]]
+  mut refusal := unsupported("a loop invariant on entry")
+  for steps in attempts {
+    match proven(library: t.library, name: f"{name}.invariant{node}", statement, steps) {
+      Ok(made) => {
+        t.library = made.0
+        return made.1
+      },
+      Err(error) => {
+        refusal = error
+      },
+    }
+  }
+  refusal
+}
+
+/// The kernel's verdict on the loop invariant at `node` of the function `key`: that it holds when its loop starts (`on_entry`), or that each pass keeps it.
+pub fn prove_invariant_with(mut t: Translator, key: Id, node: usize, on_entry: Bool) -> Verdict {
+  outer := begin_reading(mut t)
+  result: []String ! ProofError = if on_entry {
+    match invariant_entered(mut t, key, node) {
+      Ok(theorem) => basis_of(theorem),
+      Err(error) => error,
+    }
+  } else {
+    match invariant_loop(mut t, key, node) {
+      Ok((wanted, _, _)) => match wanted.passes {
+        Some(_) => Ok([]),
+        None => unsupported(
+          with_loop_refusals(t, reason: "a pass of a loop whose lemma the kernel refused"),
+        ),
+      },
+      Err(error) => error,
+    }
+  }
+  key_table := t.index.table
+  end_reading(
+    mut t,
+    item: f"invariant:{key_text(key, table: key_table)}:{node}",
+    outer,
+    made: result is Ok,
+  )
+  match result {
+    Ok(basis) => Proven { rung: Kernel, core: basis, facts_contradict: false },
+    Err(error) => if error.step == "translate" {
+      Unknown { reason: NotEncoded { reason: error.reason } }
+    } else {
+      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+    },
+  }
+}
+
+/// The definitions the kernel read for the loop invariant at `node` of the function `key`.
+pub fn read_for_invariant(t: Translator, key: Id, node: usize) -> []Id {
+  t.read_for.get(f"invariant:{key_text(key, table: t.index.table)}:{node}") or []
 }
 
 /// The kernel's verdict on the law `key` of some stored packages, core among them.
@@ -9065,7 +9819,7 @@ fn mentions(_term: NamedTerm, name: String) -> Bool {
 /// Records that the definition `key` is read for what is being translated now.
 /// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
 /// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
-/// A function known by its contract (`Translator.contracts_proven`): a constant `name` with no value, and the lemma `name.ensures` that for parameters meeting their refinements and the `requires`, the result meets each `ensures`, both on the word of the oracle `the ladder's proof of NAME's ensures`. The lemma is a fact of every goal that reads the function.
+/// A function known by its contract (`Translator.contracts_proven`): a constant `name` with no value, and the lemma `name.ensures` that for parameters meeting their refinements and the `requires`, the result meets its type's refinements and each `ensures`, both on the word of the oracle `the ladder's proof of NAME's ensures`. The lemma is a fact of every goal that reads the function.
 fn contract_known(
   mut t: Translator,
   mut f: Frame,
@@ -9075,6 +9829,7 @@ fn contract_known(
   result: NamedTerm,
   contracts: []Clause,
   contract_nodes: []Int,
+  result_written: Expression,
 ) -> String ! ProofError {
   oracle := f"the ladder's proof of {name}'s ensures"
   t.library = with_admitted(
@@ -9094,6 +9849,14 @@ fn contract_known(
   }
   called := call(function: name, arguments: [Name(binder.0) for binder in plain])
   mut ensured: []NamedTerm = []
+  for refined in conjuncts_of(refinements(mut t, f, type_: result_written, name: "it")!) {
+    mut ensured.push(
+      Applied {
+        function: function_of(binders: [("it", result)], body: refined),
+        arguments: [called],
+      },
+    )
+  }
   for position in 0..contracts.len() {
     f.next = contract_nodes[position]
     match contracts[position].form {
@@ -9286,6 +10049,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
           result:         result_type,
           contracts:      shape.contracts,
           contract_nodes: [node.to_int() for node in layout.contracts],
+          result_written: result,
         )
       }
       mut t.busy.push(text)
@@ -9293,12 +10057,14 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       t.loop_lemmas = []
       outer_refusals := t.loop_refusals
       t.loop_refusals = []
+      outer_invariant_loops := t.invariant_loops
+      t.invariant_loops = []
       frame.next = layout.body.to_int()
       frame.may_return = true
       start_frame := frame
       t.integer_recursion = None
       attempt := if recursive {
-        recursive_value(
+        structural := recursive_value(
           mut t,
           f:               mut frame,
           own:             text,
@@ -9307,10 +10073,37 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
           result:          result_type,
           body:            given,
         )
+        match structural {
+          Ok(_) => structural,
+          Err(_) => {
+            frame = start_frame
+            t.integer_recursion = None
+            past := f"{name_}.past_fuel"
+            _ := inhabitant(t, type_: result_type)!
+            t.library = with_admitted(
+              library:   t.library,
+              oracle:    f"a value of {name_} past the kernel's rounds",
+              name:      past,
+              statement: for_all(binders: binders + plain, body: result_type),
+            )!
+            fuel_recursive_value(
+              mut t,
+              f:   mut frame,
+              own: text,
+              past,
+              past_arguments: [Name(binder.0) for binder in binders + plain],
+              parameters:     plain,
+              result:         result_type,
+              body:           given,
+            )
+          },
+        }
       } else {
         value(mut t, f: mut frame, e: given)
       }
       mut lemmas := t.loop_lemmas
+      invariant_loops := t.invariant_loops
+      t.invariant_loops = []
       recursion := t.integer_recursion
       t.integer_recursion = None
       t.loop_lemmas = []
@@ -9322,12 +10115,16 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       after_lemmas := t.loop_lemmas
       _ := mut t.busy.pop()
       t.loop_lemmas = outer_lemmas
+      t.invariant_loops = outer_invariant_loops
       if t.loop_refusals.len() > 0 {
         mut t.loop_refusals_of.insert(key: text, value: t.loop_refusals)
       }
       t.loop_refusals = outer_refusals + t.loop_refusals
       translated := attempt!
       after_translated := after_attempt!
+      if invariant_loops.len() > 0 {
+        mut t.invariant_loops_of.insert(key: text, value: (invariant_loops, translated))
+      }
       mut used: [](String, NamedTerm) = []
       mut taken: []Bool = []
       for binder in binders {

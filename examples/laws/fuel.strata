@@ -1,0 +1,14 @@
+//! Laws about a function that calls itself in a way no recursor follows, read by the kernel with fuel.
+
+/// 0, reached two at a time.
+pub fn stepped_down(count: Int) -> Int {
+  if count <= 0 {
+    0
+  } else {
+    stepped_down(count: count - 2)
+  }
+}
+
+law stepped_down_from_ten()
+  holds stepped_down(count: 10) == 0
+  by compute

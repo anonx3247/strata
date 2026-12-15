@@ -5534,6 +5534,41 @@ fn list_field_set(
   }
 }
 
+/// A record `whole` with its field `field` set to `value`: its datatype's one constructor applied to `value` for that field and to `whole`'s own reads of the others. None when `whole` is of no datatype with one constructor, or the datatype has no such field.
+fn record_with_field(mut walk: Walk, whole: Int, field: String, value: Int) -> Int? {
+  datatype := datatype_at(walk, term: whole) or { return None }
+  declaration := datatype_named(terms: walk.logic.terms, name: datatype) or { return None }
+  mut fields: []String = []
+  mut found := false
+  for constructor in declaration.constructors {
+    if constructor.name == whole_constructor() {
+      fields = [declared.name for declared in constructor.fields]
+      found = true
+    }
+  }
+  if !found || !fields.contains(field) {
+    return None
+  }
+  mut parts: []Int = []
+  for name in fields {
+    if name == field {
+      mut parts.push(value)
+    } else {
+      read := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.FieldOf { datatype, constructor: whole_constructor(), field: name },
+        arguments: [whole],
+      ) except { return None }
+      mut parts.push(read)
+    }
+  }
+  apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Construct { datatype, constructor: whole_constructor() },
+    arguments: parts,
+  ) except { return None }
+}
+
 /// The buffer of a list (`list_field`), of the integer sort.
 fn list_buffer(mut walk: Walk, mut frame: Frame, record: Expression, whole: Int) -> Int {
   buffer := applied(
@@ -5893,11 +5928,21 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
           Some(binder) => match frame.env.get(binder) {
             Some(current) => {
               sort := sort_at(walk, term: current)
-              after := fresh(mut walk, frame, node, role: "assigned", sort)
-              mut walk.gaps.insert(
-                key:   after,
-                value: "a value changed in part, known by the parts written",
-              )
+              rebuilt := match place.form {
+                FieldAccess { record, field } => if record.form is (Local { .. }) {
+                  record_with_field(mut walk, whole: current, field: f"{field.id}", value: term)
+                } else {
+                  None
+                },
+                _ => None,
+              }
+              after := rebuilt or fresh(mut walk, frame, node, role: "assigned", sort)
+              if rebuilt is None {
+                mut walk.gaps.insert(
+                  key:   after,
+                  value: "a value changed in part, known by the parts written",
+                )
+              }
               match place.form {
                 FieldAccess { record, field } => if record.form is (Local { .. })
                   && sort is (SequenceSort { .. }) {

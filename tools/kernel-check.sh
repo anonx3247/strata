@@ -32,6 +32,8 @@ grep -q "counter_step_default .*, law: proven \[kernel" "$out/laws.txt" || { ech
 grep -q "exchanged_difference_flips .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call does not give its \`mut\` arguments their new values"; failed=1; }
 grep -q "bumped_in_loop_four .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument in a loop is not read"; failed=1; }
 grep -q "taken_twice_inside_doubles .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument inside an expression is not read"; failed=1; }
+grep -q "diagonal .*, invariant on entry: proven \[kernel" "$out/laws.txt" || { echo "FAIL a loop invariant the solver does not read is not proven on entry by the kernel"; failed=1; }
+grep -q "diagonal .*, invariant after a pass: proven \[kernel" "$out/laws.txt" || { echo "FAIL a loop invariant the solver does not read is not proven kept by a pass by the kernel"; failed=1; }
 grep -q "taken_in_arm_sums .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument inside a branch is not read"; failed=1; }
 grep -q ", law: proven \[kernel" "$out/laws.txt" || { echo "FAIL no law of examples/laws was read"; tail -5 "$out/laws.txt"; failed=1; }
 run 3000 300 "$next" verify examples/laws-refused --core core > "$out/refused.txt" 2>&1
@@ -41,11 +43,15 @@ fi
 if grep ", assert: proven" "$out/refused.txt"; then
   echo "FAIL a false assert was proven"; failed=1
 fi
+if grep ", invariant .*: proven \[kernel" "$out/refused.txt"; then
+  echo "FAIL a false loop invariant was proven by the kernel"; failed=1
+fi
 grep -q ", law: " "$out/refused.txt" || { echo "FAIL no law of examples/laws-refused was read"; tail -5 "$out/refused.txt"; failed=1; }
 # A kept verdict stands only while what the kernel read is unchanged: the
 # laws of examples/laws-kept are proven and kept; then a function and an
 # impl's method change so that three laws are false, and none of the three may
-# be shown as proven again.
+# be shown as proven again; and `ping` stops calling `pong`, so the law that
+# reads it through `doubled` is not kept as unknown.
 kept="$out/kept"
 rm -rf "$kept"; mkdir -p "$kept"
 cp "$root/examples/laws-kept/main.strata" "$root/examples/laws-kept/strata.toml" "$kept/"
@@ -53,12 +59,13 @@ run 3000 300 "$next" verify "$kept" --core core > "$out/kept-first.txt" 2>&1
 [ "$(grep -c ", law: proven \[kernel" "$out/kept-first.txt")" = 4 ] || { echo "FAIL the laws of examples/laws-kept are not proven at first"; tail -5 "$out/kept-first.txt"; failed=1; }
 run 3000 300 "$next" verify "$kept" --core core > "$out/kept-again.txt" 2>&1
 [ "$(grep -c ", law: proven \[kernel\] (kept)" "$out/kept-again.txt")" = 4 ] || { echo "FAIL unchanged laws are not kept"; tail -5 "$out/kept-again.txt"; failed=1; }
-sed -i.bak -e 's/\[head\] + rebuilt(items: rest)/[head + 1] + rebuilt(items: rest)/' -e 's/Shelf { items: self.items }/Shelf { items: [] }/' "$kept/main.strata"
+sed -i.bak -e 's/\[head\] + rebuilt(items: rest)/[head + 1] + rebuilt(items: rest)/' -e 's/Shelf { items: self.items }/Shelf { items: [] }/' -e 's/pong(steps: steps - 1)/0/' "$kept/main.strata"
 run 3000 300 "$next" verify "$kept" --core core > "$out/kept-changed.txt" 2>&1
 if grep -E "(rebuilt_is_same|rebuilt_twice|shelves_copied) .*, law: proven" "$out/kept-changed.txt"; then
   echo "FAIL a kept verdict outlived the code its proof read"; failed=1
 fi
 grep -q "all_copied_is_same .*, law: proven \[kernel\] (kept)" "$out/kept-changed.txt" || { echo "FAIL a law whose proof read nothing that changed was not kept"; failed=1; }
+grep -q "doubled_is_sum .*, law: proven \[kernel\] (not asked)" "$out/kept-changed.txt" || { echo "FAIL a law kept as unknown outlived a function its proof tried to read"; grep doubled_is_sum "$out/kept-changed.txt"; failed=1; }
 # A law over a generic type, proven by the kernel, is written to the proof
 # cache and kept on the next run.
 mirror="$out/mirror"

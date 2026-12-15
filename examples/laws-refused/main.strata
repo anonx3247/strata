@@ -78,11 +78,6 @@ law off_by_one(_x: Int)
 law off_by_two(_x: Int)
   holds _x == _x + 2
 
-/// True, and proven by no oracle: none is connected.
-law square_is_not_negative(_x: Int)
-  holds _x * _x >= 0
-  by nonlinear
-
 /// True, with a proof that names a law that is not proven.
 law wrong_fact(_x: Int)
   holds double(_x) + 0 == _x + _x
@@ -356,7 +351,10 @@ law built_small_field(x: Int)
   holds Holder { small: x + 1, other: 0 }.small < 10
 
 /// Three shades; the law below names only two of them.
-type Shade = | Red | Green | Blue
+type Shade =
+  | Red
+  | Green
+  | Blue
 
 /// 1 for red, 2 for green, 3 for any other shade.
 fn shade_rank(shade: Shade) -> Int {
@@ -448,6 +446,45 @@ law taken_inside_if_unchanged()
   holds taken_inside_if(3) == 3
   by simplify
 
+/// The values `at` gives below `count`, in order.
+fn values_below(count: usize, at: (usize) -> Bool) -> []Bool
+  decreases count {
+  if count <= 0 {
+    []
+  } else {
+    values_below(count: count - 1, at) + [at(count - 1)]
+  }
+}
+
+/// False invariants: on entry the list holds one value too few, and each pass pushes another value than the invariant names.
+fn evens(count: usize) -> []Bool {
+  mut found: []Bool = []
+  for place in 0..count
+    invariant found == values_below(count: place + 1, at: value -> value % 2 == 0) {
+    mut found.push(place % 2 == 1)
+  }
+  found
+}
+
+type Pile =
+  | Top(Int)
+  | Heap([]Pile)
+
+/// Whether the first part, all the way down, is a positive leaf.
+fn first_positive(_pile: Pile) -> Bool {
+  match _pile {
+    Top(value) => value > 0,
+    Heap(parts) => match parts {
+      [] => false,
+      [head, ..rest] => first_positive(head),
+    },
+  }
+}
+
+/// A false law over a call on a list pattern's head: the second part is not the first.
+law first_is_second()
+  holds first_positive(Heap([Top(0), Top(1)]))
+
 fn taken_on_one_path(_start: Int, early: Bool) -> Int {
   mut counter := _start
   first := if early {
@@ -498,6 +535,49 @@ fn taken_in_arm(_start: Int, pick: Int?) -> Int {
 law taken_in_arm_always(start: Int, pick: Int?)
   holds taken_in_arm(start, pick) == start - 1
   by simplify
+
+type Chain = | Link { next: Chain } | End
+
+fn counted_links(chain: Chain, extra: Int) -> Int {
+  more := extra + 1
+  match chain {
+    Link { next } => counted_links(chain: next, extra: more),
+    End => more,
+  }
+}
+
+law counted_links_skips_the_end()
+  holds counted_links(chain: Link { next: End }, extra: 0) == 1
+  by simplify
+
+/// 0, reached two at a time.
+fn stepped_down(count: Int) -> Int {
+  if count <= 0 {
+    0
+  } else {
+    stepped_down(count: count - 2)
+  }
+}
+
+/// False: the value past the kernel's rounds is no value the kernel knows.
+law stepped_down_far_is_one()
+  holds stepped_down(count: 1000) == 1
+  by compute
+
+/// True, but past the kernel's rounds: it decides nothing there.
+law stepped_down_far_is_zero()
+  holds stepped_down(count: 1000) == 0
+  by compute
+
+/// Whether `items` holds `item`.
+fn held(items: Set[Int], item: Int) -> Bool {
+  items.contains(item)
+}
+
+/// False: 3 is not among them.
+law two_hold_a_third()
+  holds held(items: Set { 1, 2 }, item: 3)
+  by compute
 
 fn popped_once(_items: []Int) -> Int {
   mut items := _items

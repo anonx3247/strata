@@ -2989,7 +2989,7 @@ fn pages_searched(record, first, target: s64) {
   }
 }
 
-/// Lists in `WALK_HOLDERS` each live block of `page` that holds `target` and that the survey did not go into: a small page's slots are a stride apart, a packed page's follow one another, a run holds one block.
+/// Lists in `WALK_HOLDERS` each live block of `page` that holds `target` and that the survey did not go into: a small page's slots are a stride apart, a freed one on its free or remote list; a packed page's follow one another, a freed one not told from a live one; a run holds one block.
 fn page_searched(record, page, target: s64) {
   class := get(address: page, offset: PAGE_CLASS)
   first_slot := page.wrapping_add(PAGE_DESCRIPTOR_WORDS.wrapping_mul(8))
@@ -3005,7 +3005,8 @@ fn page_searched(record, page, target: s64) {
     if count_of(block) != 0
       && block != target
       && word_index_of(block, target) >= 0
-      && !was_reached(record, block) {
+      && !was_reached(record, block)
+      && (class < 0 || !is_listed_free(page, slot)) {
       list_pushed(record, list: WALK_HOLDERS, item: block)
     }
     slot = if class == PACKED_CLASS || class < 0 {
@@ -3014,6 +3015,26 @@ fn page_searched(record, page, target: s64) {
       slot.wrapping_add(get(address: page, offset: PAGE_STRIDE).wrapping_mul(8))
     }
   }
+}
+
+/// Whether `slot` of a small page is on the page's free list or its remote list: freed, its words stale.
+fn is_listed_free(page, slot: s64) -> Bool {
+  mut list := PAGE_FREE
+  while list == PAGE_FREE || list == PAGE_REMOTE {
+    mut free := get(address: page, offset: list)
+    while free != 0 {
+      if free == slot {
+        return true
+      }
+      free = get(address: free, offset: LINK_WORD)
+    }
+    list = if list == PAGE_FREE {
+      PAGE_REMOTE
+    } else {
+      0
+    }
+  }
+  false
 }
 
 /// Whether the survey `record` went into `block`: its memo holds it.
