@@ -41,17 +41,14 @@ pub fn proven_checks(
     walking: Task[Walk] = spawn start_walk(packages, hashing: true)
     mut reading: []Task[ProofCache] = []
     for package in files {
-      mut reading.push(spawn read_run_cache(
-        folder: package.folder,
-        prover: prover_version(),
-        packages,
-        cap disk,
-      ))
+      mut reading.push(
+        spawn read_run_cache(folder: package.folder, prover: prover_version(), packages, cap disk),
+      )
     }
     mut definitions: []CachedDefinition = []
     mut entries: Dict[String, []CachedVerdict] = Dict {}
     for handle in reading {
-      cache := await handle
+      cache: ProofCache = await handle
       for kept in cache.definitions {
         mut definitions.push(kept)
       }
@@ -60,7 +57,7 @@ pub fn proven_checks(
         mut entries.insert(key: entry.definition, value: longer)
       }
     }
-    mut walk := await walking
+    mut walk: Walk = await walking
     if definitions.len() == 0 {
       return left_out
     }
