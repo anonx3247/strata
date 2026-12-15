@@ -3359,6 +3359,17 @@ fn eval_call(
     }
     return made(mut walk, frame, operator, arguments: values, expression, node)
   }
+  if plain
+    && Some(definition) == walk.logic.keys.list_slice
+    && values.len() == 3
+    && sort_at(walk, term: values[0]) is (SequenceSort { .. })
+    && sort_at(walk, term: values[1]) == IntegerSort
+    && sort_at(walk, term: values[2]) == IntegerSort {
+    match sliced(mut walk, list: values[0], from: values[1], to: values[2]) {
+      Some(part) => return part,
+      None => (),
+    }
+  }
   if Some(definition) == walk.logic.keys.panic {
     oblige_constant(mut walk, frame, kind: PanicUnreachable, node, holds_: false, blocked: None)
   }
@@ -5746,6 +5757,20 @@ fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
     terms:     mut walk.logic.terms,
     operator:  smt_terms.SequenceConcat,
     arguments: [before, unit, after],
+  ) except { return None }
+}
+
+/// `list.slice(from, to)` as SMT-LIB's sequences say it: `to - from` items from `from`, which `seq.extract` cuts at the length and makes empty when `to <= from`.
+fn sliced(mut walk: Walk, list, from, to: Int) -> Int? {
+  count := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Subtract,
+    arguments: [to, from],
+  ) except { return None }
+  apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceExtract,
+    arguments: [list, from, count],
   ) except { return None }
 }
 
