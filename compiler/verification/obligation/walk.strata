@@ -209,7 +209,7 @@ pub type Walk = {
   /// The key of the definition being walked.
   pub walking: String,
   /// What each law used as a fact rests on, by key text: every definition a call in it (in its `requires`, statement or proof) leads to.
-  pub law_reach:           Dict[String, Set[String]],
+  pub law_reach: Dict[String, Set[String]],
   /// The loops around the node being walked, innermost last: what ends a pass of each, for a `continue`.
   pub passes:              []PassEnd,
   pub first_of_definition: Int,
