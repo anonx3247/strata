@@ -809,3 +809,35 @@ fn cleared_part(_tally: Tally) -> Tally {
   cleared(pair: mut tally.pair)
   tally
 }
+
+/// `limit` when the held value is above it, else 0: a guard inside a match arm.
+fn capped_or_zero(given: Int?, limit: Int) -> Int {
+  match given {
+    Some(value) => if value > limit {
+      return limit
+    },
+    _ => (),
+  }
+  0
+}
+
+/// False: at the limit the guard does not return.
+law capped_or_zero_at_returns(limit: Int)
+  holds capped_or_zero(given: limit, limit) == limit
+  by simplify
+
+/// The held value when `wanted`, else 1: a match guard inside an `if` guard.
+fn held_when(given: Int?, wanted: Bool) -> Int {
+  if wanted {
+    match given {
+      Some(value) => return value,
+      None => (),
+    }
+  }
+  1
+}
+
+/// False: when not wanted the rest of the block gives 1.
+law held_when_unwanted(_a: Int)
+  holds held_when(given: 5, wanted: false) == 5
+  by compute

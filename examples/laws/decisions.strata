@@ -209,3 +209,39 @@ law held_or_zero_held(_a: Int)
 law held_or_zero_is_or(given: Int?)
   holds held_or_zero(given) == (given or 0)
   by simplify
+
+/// `limit` when the held value is above it, else 0: a guard inside a match arm.
+fn capped_or_zero(given: Int?, limit: Int) -> Int {
+  match given {
+    Some(value) => if value > limit {
+      return limit
+    },
+    _ => (),
+  }
+  0
+}
+
+law capped_or_zero_above(limit: Int)
+  holds capped_or_zero(given: limit + 1, limit) == limit
+  by simplify
+
+law capped_or_zero_at(limit: Int)
+  holds capped_or_zero(given: limit, limit) == 0
+  by simplify
+
+/// The held value when `wanted`, else 1: a match guard inside an `if` guard.
+fn held_when(given: Int?, wanted: Bool) -> Int {
+  if wanted {
+    match given {
+      Some(value) => return value,
+      None => (),
+    }
+  }
+  1
+}
+
+law held_when_cases(_a: Int)
+  holds held_when(given: 5, wanted: true) == 5
+    && held_when(given: 5, wanted: false) == 1
+    && held_when(given: None, wanted: true) == 1
+  by compute
