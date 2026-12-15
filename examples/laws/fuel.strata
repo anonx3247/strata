@@ -12,3 +12,30 @@ pub fn stepped_down(count: Int) -> Int {
 law stepped_down_from_ten()
   holds stepped_down(count: 10) == 0
   by compute
+
+/// 0, counting in `steps` each step it takes: `counted_down` and `counted_across` call each other, each one step lower.
+pub fn counted_down(mut steps: Int, count: Int) -> Int {
+  if count <= 0 {
+    0
+  } else {
+    steps += 1
+    counted_across(mut steps, count: count - 1)
+  }
+}
+
+/// `counted_down` one step lower, counting the step in `steps`.
+fn counted_across(mut steps: Int, count: Int) -> Int {
+  steps += 1
+  counted_down(mut steps, count: count - 1)
+}
+
+/// The steps `counted_down` takes from `count`.
+pub fn steps_down(count: Int) -> Int {
+  mut steps := 0
+  _ := counted_down(mut steps, count)
+  steps
+}
+
+law steps_down_from_four()
+  holds steps_down(count: 4) == 4
+  by compute

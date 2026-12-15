@@ -627,28 +627,67 @@ fn is_layout(_byte: u8) -> Bool {
 
 /// The text without its layout: no spaces, line breaks or column marks, and no comma whose next
 /// byte past layout and commas closes a bracket.
-fn without_layout(_text: String) -> String {
-  mut kept := ""
-  for index in 0.._text.byte_len() {
-    byte := _text.byte_at(index)
-    if !is_layout(byte) && !(byte == 44 && closes_after(_text, after: index)) {
-      kept += _text.slice(from: index, to: index + 1)
-    }
-  }
-  kept
+fn without_layout(_text: String) -> []u8 {
+  closing_commas_dropped(layout_dropped(_text.bytes()))
 }
 
-/// Whether the first byte after `after` that is neither layout nor a comma is `]`, `)` or `}`.
-fn closes_after(_text: String, after: usize) -> Bool
-  requires after < _text.byte_len() {
-  mut index := after + 1
-  while index < _text.byte_len() && (is_layout(_text.byte_at(index)) || _text.byte_at(index) == 44)
-    decreases _text.byte_len() - index {
-    index += 1
+/// The bytes that are not layout.
+fn layout_dropped(_bytes: []u8) -> []u8 {
+  match _bytes {
+    [] => [],
+    [head, ..rest] => if is_layout(head) {
+      layout_dropped(rest)
+    } else {
+      [head] + layout_dropped(rest)
+    },
   }
-  index < _text.byte_len()
-    && (_text.byte_at(index) == 93 || _text.byte_at(index) == 41 || _text.byte_at(index) == 125)
 }
+
+/// The bytes without each comma whose next byte past commas is `]`, `)` or `}`.
+fn closing_commas_dropped(_bytes: []u8) -> []u8 {
+  match _bytes {
+    [] => [],
+    [head, ..rest] => if head == 44 && closes_next(rest) {
+      closing_commas_dropped(rest)
+    } else {
+      [head] + closing_commas_dropped(rest)
+    },
+  }
+}
+
+/// Whether the first byte that is not a comma is `]`, `)` or `}`.
+fn closes_next(_bytes: []u8) -> Bool {
+  match _bytes {
+    [] => false,
+    [head, ..rest] => if head == 44 {
+      closes_next(rest)
+    } else {
+      head == 93 || head == 41 || head == 125
+    },
+  }
+}
+
+/// Dropping layout from bytes appended drops it from each side.
+law layout_dropped_splits(front, back: []u8)
+  holds layout_dropped(front + back) == layout_dropped(front) + layout_dropped(back)
+  by {
+    match front {
+      [] => simplify,
+      [head, ..rest] => {
+        layout_dropped_splits(front: rest, back)
+        simplify
+      },
+    }
+  }
+
+/// Dropping layout from texts appended drops it from each side.
+law layout_dropped_splits_texts(front, back: String)
+  holds layout_dropped((front + back).bytes())
+    == layout_dropped(front.bytes()) + layout_dropped(back.bytes())
+  by {
+    layout_dropped_splits(front: front.bytes(), back: back.bytes())
+    simplify
+  }
 
 /// Where a document sits for `lists_close`.
 type Place =

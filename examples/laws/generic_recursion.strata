@@ -42,7 +42,9 @@ law appended_at[T: Eq](first, second: []T, offset: usize)
   }
 
 /// A chain of links, for functions that call themselves after other statements.
-type Chain = | Link { next: Chain } | End
+type Chain =
+  | Link { next: Chain }
+  | End
 
 fn last_link(chain: Chain) -> Chain {
   start := chain

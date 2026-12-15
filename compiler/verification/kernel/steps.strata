@@ -2639,7 +2639,7 @@ fn calls_of_head(term, head: Term, depth: usize, mut found: [][]Term) {
   }
 }
 
-/// `lemma`, of type `stated`, at `arguments` for its first binders, each premise after them proven by arithmetic in `goal`'s context: its conclusion, beta-reduced, and the proof.
+/// `lemma`, of type `stated`, at `arguments` for its first binders, then at each premise linear arithmetic proves in `goal`'s context, up to the first it does not: what is left, beta-reduced (the conclusion, or an implication from the premises left), and the proof.
 fn instance_at(
   library: Library,
   goal: Goal,
@@ -2661,9 +2661,15 @@ fn instance_at(
   while going {
     match statement {
       Pi { domain, body } => {
-        premise := linear(library, goal: Goal { ...goal, statement: domain }) except { return None }
-        statement = instantiate(body, value: premise, depth: 0)
-        proof = Apply { function: proof, argument: premise }
+        match linear(library, goal: Goal { ...goal, statement: domain }) {
+          Ok(premise) => {
+            statement = instantiate(body, value: premise, depth: 0)
+            proof = Apply { function: proof, argument: premise }
+          },
+          Err(_) => {
+            going = false
+          },
+        }
       },
       _ => {
         going = false
@@ -3053,12 +3059,13 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
           },
           None => {},
         }
-        (head, _) := spine(domain)
+        condition_stated := beta_reduced(term: domain)
+        (head, _) := spine(condition_stated)
         (order, _) := spine(less_equal(left: IntegerLiteral(0), right: IntegerLiteral(0)))
         if head != order {
           return (proof, current)
         }
-        match linear(library, goal: Goal { ...goal, statement: domain }) {
+        match linear(library, goal: Goal { ...goal, statement: condition_stated }) {
           Ok(condition) => {
             proof = Apply { function: proof, argument: condition }
             current = conclusion
