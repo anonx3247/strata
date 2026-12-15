@@ -2478,6 +2478,7 @@ pub fn while_loop_lemma(
     Name("List.at_or_append_first"),
     Name("List.at_or_append_keeps"),
     Name("Integer.evaluated_into_gives"),
+    Name("List.reverse_append_one"),
   ]
   either_way: [][]Step = [
     [Simplify { laws: known_laws, once_only: false }],
