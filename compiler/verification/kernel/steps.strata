@@ -72,7 +72,7 @@ use verification.kernel.rewrite.{
   abstracted,
   lowered,
 }
-use verification.kernel.linear_arithmetic.linear
+use verification.kernel.linear_arithmetic.{linear, linear_over}
 
 /// One line of a proof.
 pub type Step =
@@ -143,10 +143,23 @@ fn extended(goal: Goal, name: String, statement: Term) -> Goal {
   }
 }
 
+/// The most nodes a hypothesis has, as written, for the first try at a premise by arithmetic.
+fn premise_hypothesis_nodes() -> Int {
+  64
+}
+
 /// A proof of a law's premise `premise` that `simplify` left open, in `goal`'s context: by arithmetic; a premise for every value of some variables (a `Pi`), with them and its hypotheses taken in, by `simplify` with the same `laws`, then arithmetic.
 fn settled_premise(library: Library, goal: Goal, premise: Term, laws: []NamedTerm) -> Term? {
   (domains, body) := peeled(term: premise, limit: 64)
   if domains.len() == 0 {
+    match linear_over(
+      library,
+      goal:       Goal { ...goal, statement: premise },
+      most_nodes: premise_hypothesis_nodes(),
+    ) {
+      Ok(proof) => return proof,
+      Err(_) => {},
+    }
     return match run(
       library,
       goal:  Goal { ...goal, statement: premise },
