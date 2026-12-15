@@ -1,0 +1,1 @@
+the type `A` names itself: A = B = A
