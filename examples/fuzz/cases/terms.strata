@@ -1,0 +1,6 @@
+//! The terms `stores` matches: a fuzzed function's checks name them by their ids in this module.
+
+/// A term.
+pub type Term =
+  | Leaf { pub index: usize }
+  | Node { pub left: usize }
