@@ -1122,3 +1122,20 @@ law tied_bound_below_size(first, second, third, fourth, fifth, bound, size: Int)
     && bound <= size
   holds bound < size
   by simplify
+
+/// A list with one item put in at a place.
+fn put_at(xs: []Int, at: usize, value: Int) -> []Int
+  requires at < xs.len() {
+  mut ys := xs
+  ys[at] = value
+  ys
+}
+
+/// False: another place keeps the item it had, not the one put in.
+law put_reads_everywhere(xs: []Int, at, other: usize, value: Int)
+  requires at < xs.len() && other < xs.len()
+  holds put_at(xs, at, value)[other] == value
+  by {
+    unfold put_at
+    simplify
+  }

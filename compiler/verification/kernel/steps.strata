@@ -706,6 +706,11 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         inner := run(library, goal: with_facts(goal, facts: kept_facts), steps)!
         return using_facts(facts: kept_facts, inner)
       }
+      put_in := fresh_facts(goal, found: put_facts(library, goal))
+      if put_in.len() > 0 {
+        inner := run(library, goal: with_facts(goal, facts: put_in), steps)!
+        return using_facts(facts: put_in, inner)
+      }
       mut proofs: []Term = []
       for given_law in laws {
         resolved := typed(library, goal, step: "simplify", named: given_law)!
@@ -3432,4 +3437,86 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
     }
   }
   (proof, current)
+}
+
+/// What `List.count_with_at` and the `List.at_or_with_at_…` laws give the goal: for each list with one item put in that the goal reads outside every binder, its count; for each read of such a list at a place, the item put in when arithmetic proves the place is the one put at and within the list, or the item before when it proves the two places apart and not below 0.
+fn put_facts(library: Library, goal: Goal) -> [](Term, Term) {
+  table := library.table
+  with_at := table.get("List.with_at") or { return [] }
+  at_or := table.get("List.at_or") or { return [] }
+  count := table.get("List.count") or { return [] }
+  count_law := table.get("List.count_with_at") or { return [] }
+  same_law := table.get("List.at_or_with_at_same") or { return [] }
+  below_law := table.get("List.at_or_with_at_below") or { return [] }
+  above_law := table.get("List.at_or_with_at_above") or { return [] }
+  read := normalize(
+    environment: library.environment,
+    term:        goal.statement,
+    fuel:        1000,
+  ) except error { return [] }
+  puts := applications_of(term: read, function: with_at, count: 4)
+  if puts.len() == 0 {
+    return []
+  }
+  proven_at_most := (left: Term, right: Term) -> linear(
+    library,
+    goal: Goal { ...goal, statement: less_equal(left, right) },
+  )
+  mut found: [](Term, Term) = []
+  mut wholes: []Term = []
+  for put in puts {
+    mut wholes.push(apply(function: count_law, arguments: put))
+  }
+  for reading in applications_of(term: read, function: at_or, count: 4) {
+    (head, arguments) := spine(reading[1])
+    if head != with_at || arguments.len() != 4 {
+      continue
+    }
+    (item, list, place, value) := (arguments[0], arguments[1], arguments[2], arguments[3])
+    other := reading[2]
+    fallback := reading[3]
+    low := proven_at_most(left: IntegerLiteral(0), right: place) except error { continue }
+    counted := apply(function: count, arguments: [item, list])
+    match (
+      proven_at_most(left: add(left: place, right: IntegerLiteral(1)), right: counted),
+      proven_at_most(left: place, right: other),
+      proven_at_most(left: other, right: place),
+    ) {
+      (Ok(high), Ok(up), Ok(down)) => {
+        mut wholes.push(
+          apply(
+            function:  same_law,
+            arguments: [item, list, place, other, value, fallback, low, high, up, down],
+          ),
+        )
+        continue
+      },
+      _ => (),
+    }
+    other_low := proven_at_most(left: IntegerLiteral(0), right: other) except error { continue }
+    for (kept_law, left, right) in [
+      (below_law, add(left: other, right: IntegerLiteral(1)), place),
+      (above_law, add(left: place, right: IntegerLiteral(1)), other),
+    ] {
+      match proven_at_most(left, right) {
+        Ok(apart) => mut wholes.push(
+          apply(
+            function:  kept_law,
+            arguments: [item, list, place, other, value, fallback, low, other_low, apart],
+          ),
+        ),
+        Err(_) => (),
+      }
+    }
+  }
+  for whole in wholes {
+    conclusion := infer(
+      environment: library.environment,
+      context:     goal.context,
+      term:        whole,
+      fuel:        DEFAULT_FUEL,
+    ) except error { continue }
+    mut found.push((conclusion, whole))
+  }
+  found
 }

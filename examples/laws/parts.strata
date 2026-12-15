@@ -78,3 +78,22 @@ fn drained(_tally: Tally) -> Int {
 law drained_sum(_a: Int)
   holds drained(Tally { open: 0, log: [1, 2, 3], pair: Pair { left: 0, right: 0 } }) == 6
   by compute
+
+/// A list with one item put in at a place.
+fn put_at(xs: []Int, at: usize, value: Int) -> []Int
+  requires at < xs.len() {
+  mut ys := xs
+  ys[at] = value
+  ys
+}
+
+/// Putting an item in keeps the count and every other place, and the place reads the item (`List.count_with_at`, `List.at_or_with_at_…`).
+law put_keeps_others(xs: []Int, at, other: usize, value: Int)
+  requires at < xs.len() && other < at
+  holds put_at(xs, at, value).len() == xs.len()
+    && put_at(xs, at, value)[at] == value
+    && put_at(xs, at, value)[other] == xs[other]
+  by {
+    unfold put_at
+    simplify
+  }
