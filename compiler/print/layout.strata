@@ -61,7 +61,7 @@ fn aligned(_text: String) -> String
   if !_text.contains(COLUMN_MARK) {
     return _text
   }
-  lines := _text.split("\n")
+  lines := pieces(_text, separator: 10)
   join(parts: aligned_lines(lines, from: 0, to: lines.len()), separator: "\n")
 }
 
@@ -156,7 +156,7 @@ fn column_widths(lines: []String, from, to, depth: usize) -> []Int
   mut widths: []Int = []
   for index in from..to {
     if index == from || is_member(line: lines[index], depth) {
-      cells := lines[index].split(COLUMN_MARK)
+      cells := pieces(lines[index], separator: 11)
       for column in 0..cells.len() {
         if column + 1 < cells.len() {
           if column >= widths.len() {
@@ -175,7 +175,7 @@ fn column_widths(lines: []String, from, to, depth: usize) -> []Int
 
 /// A member's line with the text before each mark padded to its column's width.
 fn padded(line: String, widths: []Int) -> String {
-  cells := line.split(COLUMN_MARK)
+  cells := pieces(line, separator: 11)
   mut written := ""
   for column in 0..cells.len() {
     written = if column + 1 < cells.len() && column < widths.len() {
@@ -199,7 +199,8 @@ fn closes_item(_line: String, depth: usize) -> Bool {
 /// The spaces a line starts with.
 fn indentation_of(_line: String) -> usize {
   mut count: usize = 0
-  while count < _line.byte_len() && _line.byte_at(count) == 32 {
+  while count < _line.byte_len() && _line.byte_at(count) == 32
+    decreases _line.byte_len() - count {
     count += 1
   }
   count
@@ -304,9 +305,28 @@ fn write_words(progress: Progress, text: String) -> Progress
   }
 }
 
+/// The pieces of a text between the bytes `separator`.
+fn pieces(_text: String, separator: u8) -> []String {
+  mut found: []String = []
+  mut start: usize = 0
+  for index in 0.._text.byte_len()
+    invariant start <= index {
+    if _text.byte_at(index) == separator {
+      mut found.push(_text.slice(from: start, to: index))
+      start = index + 1
+    }
+  }
+  mut found.push(_text.slice(from: start, to: _text.byte_len()))
+  found
+}
+
 /// That many spaces.
 pub fn spaces_of(_count: Int) -> String {
-  " ".repeat(_count)
+  mut written := ""
+  for step in 0.._count {
+    written = written + " "
+  }
+  written
 }
 
 /// The columns a text takes: its code points.
@@ -351,25 +371,22 @@ fn followed(lead, rest: Lead) -> Lead {
   }
 }
 
-/// The lead of the parts.
-fn lead_of_parts(parts: []Document, flat: Bool) -> Lead {
-  mut total := 0
-  for part in parts {
-    lead := lead_of(document: part, flat)
-    total += lead.width
-    if lead.ended {
-      return Lead { width: total, ended: true }
-    }
-  }
-  Lead { width: total, ended: false }
-}
-
 /// The width of a document's start, up to the first place its line may
 /// break. A group not yet laid out is taken as broken.
 fn lead_of(document: Document, flat: Bool) -> Lead {
   match document {
     Words(text) => Lead { width: text_width(text), ended: false },
-    Sequence(parts) => lead_of_parts(parts, flat),
+    Sequence(parts) => {
+      mut total := 0
+      for part in parts {
+        lead := lead_of(document: part, flat)
+        total += lead.width
+        if lead.ended {
+          return Lead { width: total, ended: true }
+        }
+      }
+      Lead { width: total, ended: false }
+    },
     Group(inner) => lead_of(document: inner, flat),
     Nested(inner) => lead_of(document: inner, flat),
     Line(text) => if flat {
