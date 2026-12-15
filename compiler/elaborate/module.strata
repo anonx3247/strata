@@ -522,7 +522,13 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
   mut found_problems: []Problem = []
   first := declare_all(works: given.works, writtens, seen: given.opening, core, expressions: false)
   mut unread: []Problem = []
-  mut first_world := read_works(base, works: first, problems: mut unread)
+  mut first_world := read_works(
+    base,
+    works: first,
+    writtens,
+    problems: mut unread,
+    cycles:   mut found_problems,
+  )
   first_keys := first_world.types.keys()
   record_held_types(mut first_world, keys: first_keys)
   if is_core {
@@ -533,7 +539,14 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
   defines := defines_type_function(world: first_world, package: package_name)
   if defines || applies_type_functions(world: first_world) {
     mut unread_early: []Problem = []
-    early_world := read_works(base, works: second, problems: mut unread_early)
+    mut unseen_cycles: []Problem = []
+    early_world := read_works(
+      base,
+      works: second,
+      writtens,
+      problems: mut unread_early,
+      cycles:   mut unseen_cycles,
+    )
     mut early: []PackageModule = []
     early_works := if defines {
       finish_all(works: second, writtens, seen: early_world, core)
@@ -555,7 +568,14 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
     second = declare_all(works: first, writtens, seen: first_world, core, expressions: true)
   }
   mut unread_second: []Problem = []
-  mut second_world := read_works(base, works: second, problems: mut unread_second)
+  mut seen_cycles: []Problem = []
+  mut second_world := read_works(
+    base,
+    works: second,
+    writtens,
+    problems: mut unread_second,
+    cycles:   mut seen_cycles,
+  )
   if is_core {
     core = find_builtin_keys(second_world)
     for missing in core.missing {
@@ -1453,8 +1473,14 @@ fn prelude_of(world: World, path: ModulePath) -> (Dict[String, Entry], Dict[Stri
   (names, aliases)
 }
 
-/// Reads every module of the works into a world that holds the dependencies.
-fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
+/// Reads every module of the works into a world that holds the dependencies;
+/// `cycles` gets the types that name themselves.
+fn read_works(
+  base: World,
+  works: []Work,
+  writtens: []WrittenModule,
+  mut problems, cycles: []Problem,
+) -> World {
   mut world := base
   for work in works {
     read_names(mut world, path: work.path, module: work.module)
@@ -1463,6 +1489,9 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
     for message in read_module(mut world, path: work.path, module: work.module) {
       mut problems.push(Problem { module: work.path, position: 0, message: f"internal: {message}" })
     }
+  }
+  for found in broken_alias_cycles(mut world, works, writtens) {
+    mut cycles.push(found)
   }
   for work in works {
     for found in work.type_ {
@@ -1489,6 +1518,84 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
   }
   index_methods(mut world)
   world
+}
+
+/// Refuses each type of `works` that names itself through a chain of others
+/// (`type A = B`, `type B = A`), naming the chain, and reads it as `()` so
+/// that what follows the reading ends (SPEC.md 6.1). `writtens` holds each
+/// work's written module.
+fn broken_alias_cycles(mut world: World, works: []Work, writtens: []WrittenModule) -> []Problem {
+  mut problems: []Problem = []
+  for (work, written) in works.zip(writtens) {
+    for definition in work.module.definitions {
+      key := definition.id
+      match world.types.get(key) {
+        Some(info) => match info.shape {
+          RefinementShape { base } => {
+            mut chain := [key]
+            mut current := base
+            mut following := true
+            mut cycle := false
+            while following {
+              match current {
+                TypeRefined { base: inner, .. } => {
+                  current = inner
+                },
+                TypeNamed { key: named, .. } => if named == key {
+                  cycle = true
+                  following = false
+                } else if chain.contains(named) {
+                  following = false
+                } else {
+                  match world.types.get(named) {
+                    Some(next) => match next.shape {
+                      RefinementShape { base: next_base } => {
+                        mut chain.push(named)
+                        current = next_base
+                      },
+                      _ => {
+                        following = false
+                      },
+                    },
+                    None => {
+                      following = false
+                    },
+                  }
+                },
+                _ => {
+                  following = false
+                },
+              }
+            }
+            if cycle {
+              names := [world.names.get(each) or "?" for each in chain + [key]]
+              mut problems.push(
+                Problem {
+                  module: work.path,
+                  position: position_of(
+                    works: [Work { ...work, written }],
+                    path:  work.path,
+                    id:    key,
+                  ),
+                  message: f"the type `{names.first() or "?"}` names itself: {join(parts: names, separator: " = ")}",
+                },
+              )
+              mut world.types.insert(
+                key,
+                value: TypeInfo {
+                  ...info,
+                  shape: RefinementShape { base: TypeTuple { elements: [] } },
+                },
+              )
+            }
+          },
+          _ => (),
+        },
+        None => (),
+      }
+    }
+  }
+  problems
 }
 
 /// The id of the method at a place among a contract's or an impl's.
