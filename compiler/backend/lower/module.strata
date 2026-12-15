@@ -13689,11 +13689,13 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     }
     position += 1
   }
+  checks_ensures := !trusts_its_result(instance.home)
+    && !leaves_out(l, check: f"{l.function} ensures")
   position = 0
   for clause in interface.contracts {
     match clause.form {
       Ensures { condition } => {
-        if !clause.assumed_ {
+        if checks_ensures && !clause.assumed_ {
           mut found: []OldValue = []
           find_olds(
             node:  ExpressionNode(condition),
@@ -13755,15 +13757,13 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   for clause in interface.contracts {
     match clause.form {
       Ensures { condition } => {
-        if !clause.assumed_ && !trusts_its_result(instance.home) {
+        if checks_ensures && !clause.assumed_ {
           l.next = layout.contracts.get(position) or 0
           f.it_slot = Some(f.result_slot)
           f.it_kind = f.builder.result_kind
           tested := lower_expression(mut l, mut f, expression: condition)
-          if !leaves_out(l, check: f"{l.function} ensures") {
-            message := "an `ensures` is false" + check_tag(l, check: f"{l.function} ensures")
-            check(mut l, mut f, value: tested, message)
-          }
+          message := "an `ensures` is false" + check_tag(l, check: f"{l.function} ensures")
+          check(mut l, mut f, value: tested, message)
         }
       },
       _ => {},
