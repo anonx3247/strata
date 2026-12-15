@@ -175,7 +175,8 @@ fn shareable(routine: Routine) -> Bool {
 type Columns = { parameter_of: []usize?, parameters: usize, first_of: []usize }
 
 /// The columns of `names` (`Columns`); `first_of` gives, for each parameter, its first column.
-fn varying_columns(names: [][]String, first: usize) -> Columns {
+fn varying_columns(names: [][]String, first: usize) -> Columns
+  requires first < names.len() {
   width := names[first].len()
   mut parameter_of: []usize? = []
   mut first_of: []usize = []
