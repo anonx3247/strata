@@ -168,3 +168,22 @@ law remainder_in_range(a, b: Int)
   requires a >= 0 && b >= 1
   holds 0 <= a % b && a % b < b
   by simplify
+
+/// Whether each of the first `count` items is at most the next.
+fn sorted_up_to(_items: []Int, count: Int) -> Bool
+  decreases count {
+  if count <= 0 {
+    true
+  } else {
+    sorted_up_to(_items, count: count - 1) && _items[count - 1] <= _items[count]
+  }
+}
+
+law sorted_not_both(_items: []Int, count: Int)
+  holds (sorted_up_to(_items, count) && !sorted_up_to(_items, count)) == false
+  by simplify
+
+law sorted_from_known(_items: []Int, count: Int, more: Bool)
+  requires (sorted_up_to(_items, count) && !more) == false && sorted_up_to(_items, count)
+  holds more
+  by simplify
