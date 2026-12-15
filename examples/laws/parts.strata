@@ -1,0 +1,80 @@
+//! Changes to part of a value, read by the kernel: a field assigned, an item of a field set, a push or pop on a field, a field passed as a `mut` argument, and a loop that pops until the list is empty.
+
+type Tally = { open: Int, log: []Int, pair: Pair }
+
+type Pair = { left: Int, right: Int }
+
+fn opened(_tally: Tally) -> Tally {
+  mut tally := _tally
+  tally.open += 1
+  tally.pair.left = 7
+  tally
+}
+
+law opened_counts(tally: Tally)
+  holds opened(tally).open == tally.open + 1
+  by {
+    match tally {
+      { .. } => simplify,
+    }
+  }
+
+law opened_literal(_a: Int)
+  holds opened(Tally { open: 2, log: [], pair: Pair { left: 3, right: 4 } })
+    == Tally { open: 3, log: [], pair: Pair { left: 7, right: 4 } }
+  by compute
+
+fn put_first(_tally: Tally where it.log.len() > 0) -> Tally {
+  mut tally := _tally
+  tally.log[0] = 5
+  tally
+}
+
+law put_first_sets(_a: Int)
+  holds put_first(Tally { open: 0, log: [1, 2], pair: Pair { left: 0, right: 0 } }).log == [5, 2]
+  by compute
+
+fn pushed(mut tally: Tally) {
+  mut tally.log.push(3)
+  tally.open = 1
+}
+
+fn pushed_once(_tally: Tally) -> Tally {
+  mut tally := _tally
+  pushed(mut tally)
+  tally
+}
+
+law pushed_once_holds(_a: Int)
+  holds pushed_once(Tally { open: 0, log: [], pair: Pair { left: 0, right: 0 } })
+    == Tally { open: 1, log: [3], pair: Pair { left: 0, right: 0 } }
+  by compute
+
+fn cleared(mut pair: Pair) {
+  pair.left = 0
+}
+
+fn cleared_part(_tally: Tally) -> Tally {
+  mut tally := _tally
+  cleared(pair: mut tally.pair)
+  tally
+}
+
+law cleared_part_keeps_right(_a: Int)
+  holds cleared_part(Tally { open: 1, log: [], pair: Pair { left: 5, right: 6 } })
+    == Tally { open: 1, log: [], pair: Pair { left: 0, right: 6 } }
+  by compute
+
+fn drained(_tally: Tally) -> Int {
+  mut tally := _tally
+  while tally.log.len() > 0
+    decreases tally.log.len() {
+    item := mut tally.log.pop() or break
+    tally.open += item
+  }
+  tally.open
+}
+
+law drained_sum(_a: Int)
+  holds drained(Tally { open: 0, log: [1, 2, 3], pair: Pair { left: 0, right: 0 } }) == 6
+  by compute
