@@ -32,6 +32,7 @@ grep -q "counter_step_default .*, law: proven \[kernel" "$out/laws.txt" || { ech
 grep -q "exchanged_difference_flips .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call does not give its \`mut\` arguments their new values"; failed=1; }
 grep -q "bumped_in_loop_four .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument in a loop is not read"; failed=1; }
 grep -q "taken_twice_inside_doubles .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument inside an expression is not read"; failed=1; }
+grep -q "places_count_natural .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL functions that call each other are not read by the kernel"; failed=1; }
 grep -q "diagonal .*, invariant on entry: proven \[kernel" "$out/laws.txt" || { echo "FAIL a loop invariant the solver does not read is not proven on entry by the kernel"; failed=1; }
 grep -q "diagonal .*, invariant after a pass: proven \[kernel" "$out/laws.txt" || { echo "FAIL a loop invariant the solver does not read is not proven kept by a pass by the kernel"; failed=1; }
 grep -q "taken_in_arm_sums .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a call with a \`mut\` argument inside a branch is not read"; failed=1; }

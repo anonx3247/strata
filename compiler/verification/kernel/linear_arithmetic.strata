@@ -1078,25 +1078,35 @@ fn bounded(
   }
 }
 
-/// `0 <= List.count(item, xs)` for each count applied in `terms` outside a binder, by `List.count_natural` (none before the library has it).
+/// `0 <= c` for each count `c` applied in `terms` outside a binder: `List.count(item, xs)` by `List.count_natural`, `String.length(text)` by `String.length_natural` (none of those the library lacks).
 fn natural_counts(library: Library, terms: []Term) -> []Bound {
-  count := library.table.get("List.count") or { return [] }
-  natural := library.table.get("List.count_natural") or { return [] }
-  mut counted: []Term = []
-  for term in terms {
-    counts_in(term, count, mut counted)
+  mut bounds: []Bound = []
+  for (counter, natural_law, arity) in [
+    ("List.count", "List.count_natural", 2),
+    ("String.length", "String.length_natural", 1),
+  ] {
+    match (library.table.get(counter), library.table.get(natural_law)) {
+      (Some(count), Some(natural)) => {
+        mut counted: []Term = []
+        for term in terms {
+          counts_in(term, count, arity, mut counted)
+        }
+        bounds += [Bound {
+          proof: apply(function: natural, arguments: spine(one).1),
+          left: IntegerLiteral(0),
+          right: one,
+        } for one in counted]
+      },
+      _ => {},
+    }
   }
-  [Bound {
-    proof: apply(function: natural, arguments: spine(one).1),
-    left: IntegerLiteral(0),
-    right: one,
-  } for one in counted]
+  bounds
 }
 
-/// Each application of `count` to two arguments in `term` outside a binder, added to `counted` once.
-fn counts_in(term, count: Term, mut counted: []Term) {
+/// Each application of `count` to `arity` arguments in `term` outside a binder, added to `counted` once.
+fn counts_in(term, count: Term, arity: usize, mut counted: []Term) {
   (head, arguments) := spine(term)
-  if head == count && arguments.len() == 2 {
+  if head == count && arguments.len() == arity {
     if !counted.contains(term) {
       mut counted.push(term)
     }
@@ -1104,8 +1114,8 @@ fn counts_in(term, count: Term, mut counted: []Term) {
   }
   match term {
     Apply { function, argument } => {
-      counts_in(term: function, count, mut counted)
-      counts_in(term: argument, count, mut counted)
+      counts_in(term: function, count, arity, mut counted)
+      counts_in(term: argument, count, arity, mut counted)
     },
     _ => {},
   }

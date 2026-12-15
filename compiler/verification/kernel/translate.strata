@@ -92,6 +92,7 @@ use syntax.tree.{
   Assert,
   Requires,
   Ensures,
+  Decreases,
   Mutable,
 }
 use syntax.program.Package
@@ -2034,7 +2035,7 @@ fn string_rewrites() -> []NamedTerm {
   ]
 }
 
-/// The proven laws of `string_rewrites`: a string is made of its bytes (`String.of_bytes`); the length of two strings appended is the sum of their lengths; appending the empty string on either side changes nothing (through `List.append_nothing`, appending the empty list); every string contains the empty one.
+/// The proven laws of `string_rewrites`: a string is made of its bytes (`String.of_bytes`); the length of two strings appended is the sum of their lengths; appending the empty string on either side changes nothing (through `List.append_nothing`, appending the empty list); every string contains the empty one; a string's length is not negative (`String.length_natural`, which arithmetic reads).
 fn with_string_lemmas(library: Library) -> Library ! ProofError {
   integer := Name("Integer")
   string := Name("String")
@@ -2155,6 +2156,21 @@ fn with_string_lemmas(library: Library) -> Library ! ProofError {
         },
       ],
     ),
+  )!.0
+  made = proven(
+    library:   made,
+    name:      "String.length_natural",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    call(
+        function:  "Integer.less_equal",
+        arguments: [Number(0), length(text: Name("text"))],
+      ),
+    ),
+    steps:     [
+      kernel_steps.Unfold { functions: ["String.length"] },
+      kernel_steps.Decide(kernel_steps.Arithmetic),
+    ],
   )!.0
   made
 }
@@ -3913,6 +3929,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           f.ahead += rebound(mut t, changed, term: after)!
           f.ahead_changed += [one.name for one in changed]
           return Name(name)
+        }
+        if f.fuel_again is Some(_) && reaches_function(t, key: definition, target: f.own) {
+          return member_inlined(mut t, mut f, key: definition, arguments)
         }
         name := function_added(mut t, key: definition)!
         items := call_items(mut t, f, definition, arguments, type_: e.type_)!
@@ -7295,14 +7314,15 @@ fn integer_recursive_value(
   }
 }
 
-/// The rounds a function read with fuel may take (`fuel_recursive_value`).
+/// The rounds a function read with fuel may take (`fuel_recursive_value`) when it has no single `decreases` measure.
 let FUEL_ROUNDS: Int = 64
 
-/// The value of a function that calls itself in a way no recursor follows: the recursor of the natural number `FUEL_ROUNDS`, where each round reads the body with its calls of itself as the next round. When the rounds run out, the value is `past`, a constant with no value: an equation proven of the function holds of any function `past` stands for, the function itself among them, so `compute` stops there and decides nothing.
+/// The value of a function that calls itself in a way no recursor follows: the recursor of the natural number `rounds`, where each round reads the body with its calls of itself as the next round. When the rounds run out, the value is `past`, a constant with no value: an equation proven of the function holds of any function `past` stands for, the function itself among them, so `compute` stops there and decides nothing. With `rounds` its measure plus one, on arguments that are no values the recursor waits, so `simplify` keeps the call folded.
 fn fuel_recursive_value(
   mut t: Translator,
   mut f: Frame,
   own, past: String,
+  rounds: NamedTerm,
   past_arguments: []NamedTerm,
   parameters: [](String, NamedTerm),
   result: NamedTerm,
@@ -7329,11 +7349,122 @@ fn fuel_recursive_value(
           binders: [("recursion.count", Name("Natural")), (again, every)],
           body:    function_of(binders: parameters, body: step),
         ),
-        call(function: "Integer.to_natural", arguments: [Number(FUEL_ROUNDS)]),
+        call(function: "Integer.to_natural", arguments: [rounds]),
       ],
     ),
     arguments: [Name(parameter.0) for parameter in parameters],
   }
+}
+
+/// Whether the function `key` calls the function with the key text `target`, at once or through other functions.
+fn reaches_function(t: Translator, key: Id, target: String) -> Bool {
+  mut seen := [key_text(key, table: t.index.table)]
+  mut waiting := [key]
+  while waiting.len() > 0 {
+    next := mut waiting.pop() or key
+    for callee in callees(t, key: next) {
+      callee_text := key_text(callee, table: t.index.table)
+      if callee_text == target {
+        return true
+      }
+      if !seen.contains(callee_text) {
+        mut seen.push(callee_text)
+        mut waiting.push(callee)
+      }
+    }
+  }
+  false
+}
+
+/// The call of a function `key` that calls back the function `f.own` read with fuel, in a round of it: the callee's body, read in place with its calls of `f.own` as the round's next one. Only a function with no type parameters, no parameter it changes and no memory; one already being read in place is refused, so each cycle of calls passes through `f.own`.
+fn member_inlined(
+  mut t: Translator,
+  mut f: Frame,
+  key: Id,
+  arguments: []Argument,
+) -> NamedTerm ! ProofError {
+  text := key_text(key, table: t.index.table)
+  name := qualified(t, key)
+  if t.busy.contains(text) {
+    return unsupported(f"`{name}`, which calls itself through another function,")
+  }
+  home := match entry_of(index: t.index, key) {
+    Some(FunctionEntry { home: found }) => found,
+    _ => return unsupported(f"`{name}`, which is no function with a body,"),
+  }
+  match home.top.form {
+    Function { .. } => {},
+    _ => return unsupported(f"`{name}`, a method that calls back a function read with fuel,"),
+  }
+  module := t.index.modules.get(module_text(home.module)) or {
+    return unsupported(f"`{name}`, whose module is not found,")
+  }
+  note_read(mut t, key: home.top.id)
+  layouts := function_layouts(home.top)
+  shapes := interfaces(home.top)
+  if home.method >= layouts.len() || home.method >= shapes.len() {
+    return unsupported(f"the method `{name}`")
+  }
+  layout := layouts[home.method]
+  shape := shapes[home.method]
+  given := shape.body or { return unsupported(f"`{name}`, which has no body,") }
+  if shape.type_parameters.len() > 0 {
+    return unsupported(
+      f"`{name}`, which has type parameters and calls back a function read with fuel,",
+    )
+  }
+  if mutable_places(parameters: shape.parameters).len() > 0 || memory_use(mut t, key) > 0 {
+    return unsupported(
+      f"`{name}`, which changes a parameter or memory and calls back a function read with fuel,",
+    )
+  }
+  if layout.parameters.len() != shape.parameters.len() {
+    return unsupported(f"`{name}`, whose parameters are not laid out one by one,")
+  }
+  operands := values(mut t, mut f, arguments)!
+  mut frame := frame_of(module, path: home.module, definition: home.top.id)
+  mut plain: [](String, NamedTerm) = []
+  for position in 0..shape.parameters.len() {
+    index := layout.parameters[position]
+    parameter := parameter_name(frame, parameter: shape.parameters[position], index: index.to_int())
+    mut frame.binders.insert(key: index.to_int(), value: parameter)
+    domain := type_term(mut t, frame, type_: shape.parameters[position].type_)!
+    mut plain.push((parameter, domain))
+  }
+  frame.next = layout.body.to_int()
+  frame.may_return = true
+  frame.own = f.own
+  frame.subject = f.subject
+  frame.fuel_again = f.fuel_again
+  mut t.busy.push(text)
+  read := value(mut t, f: mut frame, e: given)
+  _ := mut t.busy.pop()
+  Applied { function: function_of(binders: plain, body: read!), arguments: operands }
+}
+
+/// The rounds of a function read with fuel: its single `decreases` measure plus one, else `FUEL_ROUNDS`.
+fn measured_rounds(
+  mut t: Translator,
+  frame: Frame,
+  contracts: []Clause,
+  contract_nodes: []Int,
+) -> NamedTerm {
+  for position in 0..contracts.len() {
+    match contracts[position].form {
+      Decreases { measures } => if measures.len() == 1 && position < contract_nodes.len() {
+        mut scratch := frame
+        scratch.next = contract_nodes[position]
+        match value(mut t, f: mut scratch, e: measures[0]) {
+          Ok(measure) => {
+            return plus(left: measure, right: Number(1))
+          },
+          Err(_) => {},
+        }
+      },
+      _ => {},
+    }
+  }
+  Number(FUEL_ROUNDS)
 }
 
 /// The function's value for each element of a field held as a list of its own type's group: `element`, read with `item` bound to each element, must be the function's call on `item`; it is the field's hypothesis at the call's other arguments.
@@ -9712,6 +9843,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       mutable := mutable_places(parameters)
       use_ := memory_use(mut t, key)
       recursive := calls(node: ExpressionNode(given), key: text, table: t.index.table)
+        || reaches_function(t, key, target: text)
       if mutable.len() > 0 && recursive {
         return unsupported(f"`{name}`, which calls itself and changes a parameter,")
       }
@@ -9786,11 +9918,18 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
               name:      past,
               statement: for_all(binders: binders + plain, body: result_type),
             )!
+            rounds := measured_rounds(
+              mut t,
+              frame:          start_frame,
+              contracts:      shape.contracts,
+              contract_nodes: [node.to_int() for node in layout.contracts],
+            )
             fuel_recursive_value(
               mut t,
               f:   mut frame,
               own: text,
               past,
+              rounds,
               past_arguments: [Name(binder.0) for binder in binders + plain],
               parameters:     plain,
               result:         result_type,

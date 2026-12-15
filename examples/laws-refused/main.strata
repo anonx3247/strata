@@ -573,3 +573,26 @@ law stepped_down_far_is_one()
 law stepped_down_far_is_zero()
   holds stepped_down(count: 1000) == 0
   by compute
+
+/// Whether `n` is even, through `odd_through_even`.
+fn even_through_odd(n: Int) -> Bool
+  decreases 2 * n + 1 {
+  if n <= 0 {
+    return true
+  }
+  odd_through_even(n: n - 1)
+}
+
+/// Whether `n` is odd, through `even_through_odd`.
+fn odd_through_even(n: Int) -> Bool
+  decreases 2 * n {
+  if n <= 0 {
+    return false
+  }
+  even_through_odd(n: n - 1)
+}
+
+/// False: 4 is even.
+law four_is_odd()
+  holds odd_through_even(n: 4)
+  by compute
