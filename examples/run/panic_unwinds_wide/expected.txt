@@ -1,0 +1,2 @@
+the panic is caught: true
+the shared list is whole: 3

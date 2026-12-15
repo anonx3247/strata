@@ -1,0 +1,33 @@
+//! A panic unwinds frames that each hold a record of several counted words (SPEC.md 9.2): each frame lets go of every word of its record once, so no block is left when the program ends.
+
+use std.io.Console
+
+/// What a frame holds across its call: a list, a text, a count and a dictionary.
+type Held = { names: []String, label: String, count: Int, seen: Dict[String, Int] }
+
+/// Calls itself `depth` times, each frame holding a `Held` it reads after the call, and panics in the last.
+fn deeper(depth: Int, shared: Arc[[]Int]) -> Int {
+  held := Held {
+    names: [f"name {depth}", "other"],
+    label: f"frame {depth}",
+    count: depth,
+    seen: Dict { f"key {depth}": depth },
+  }
+  if depth == 0 {
+    panic("the deepest call panics")
+  }
+  below := deeper(depth: depth - 1, shared)
+  below + Int(held.names.len()) + Int(held.label.byte_len()) + held.count + Int(held.seen.len())
+}
+
+fn main(cap console: Console) {
+  shared: Arc[[]Int] = arc {
+    [1, 2, 3]
+  }
+  caught: Bool = scope {
+    task: Task[Int ! Panic] = supervised spawn deeper(depth: 5, shared)
+    await task is Err(_)
+  }
+  console.print(f"the panic is caught: {caught}")
+  console.print(f"the shared list is whole: {shared.held().len()}")
+}
