@@ -98,3 +98,90 @@ fn taken_inside_loop(_rounds: Int) -> Int {
 law taken_inside_loop_two()
   holds taken_inside_loop(2) == 46
   by simplify
+
+fn taken_on_one_path(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  first := if early {
+    taken(mut counter)
+  } else {
+    0
+  }
+  first + counter
+}
+
+law taken_on_one_path_sums(start: Int, early: Bool)
+  holds taken_on_one_path(start, early)
+    == if early {
+      2 * start - 1
+    } else {
+      start
+    }
+  by simplify
+
+fn taken_on_both_paths(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  first := if early {
+    taken(mut counter)
+  } else {
+    taken(mut counter) + taken(mut counter)
+  }
+  first + counter
+}
+
+law taken_on_both_paths_sums(start: Int)
+  holds taken_on_both_paths(start, early: false) == 3 * start - 3
+  by simplify
+
+fn taken_right_of_and(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  more := early && taken(mut counter) > 0
+  if more {
+    counter
+  } else {
+    counter + 100
+  }
+}
+
+law taken_right_of_and_once(start: Int)
+  holds taken_right_of_and(start, early: true)
+    == if start > 0 {
+      start - 1
+    } else {
+      start + 99
+    }
+  by simplify
+
+law taken_right_of_and_skipped(start: Int)
+  holds taken_right_of_and(start, early: false) == start + 100
+  by simplify
+
+fn taken_right_of_or(_start: Int, early: Bool) -> Int {
+  mut counter := _start
+  done := early || taken(mut counter) == 0
+  counter
+}
+
+law taken_right_of_or_skipped(start: Int)
+  holds taken_right_of_or(start, early: true) == start
+  by simplify
+
+law taken_right_of_or_once(start: Int)
+  holds taken_right_of_or(start, early: false) == start - 1
+  by simplify
+
+fn taken_in_arm(_start: Int, pick: Int?) -> Int {
+  mut counter := _start
+  first := match pick {
+    Some(more) => taken(mut counter) + more,
+    None => 0,
+  }
+  first + counter
+}
+
+law taken_in_arm_sums(start, more: Int)
+  holds taken_in_arm(start, pick: more) == 2 * start - 1 + more
+  by simplify
+
+law taken_in_no_arm(start: Int)
+  holds taken_in_arm(start, pick: None) == start
+  by simplify
