@@ -39,7 +39,7 @@ pub fn sealed_functions(_packages: []Package) -> []Id {
   reaching_nothing(packages: _packages, trusting: true)
 }
 
-/// Whether a declaration of core's `runtime` touches nothing outside the program's own memory.
+/// Whether a C declaration of core (`runtime`'s, or the heap `pages` reads) touches nothing outside the program's own memory.
 fn stays_inside(_name: String) -> Bool {
   _name.starts_with("strata_text_")
     || _name.starts_with("strata_load")
@@ -48,8 +48,10 @@ fn stays_inside(_name: String) -> Bool {
     || _name == "strata_heap_now"
     || _name.starts_with("strata_copy_")
     || _name.starts_with("strata_heap_copy")
-    || _name == "strata_allocate"
-    || _name == "strata_free"
+    || _name.starts_with("strata_allocate")
+    || _name.starts_with("strata_free")
+    || _name == "strata_drop"
+    || _name == "strata_release_last"
     || _name == "strata_freeze"
     || _name == "strata_frozen_value"
     || _name == "strata_frozen_end"
@@ -103,9 +105,9 @@ pub fn ref_writers(_packages: []Package, mutate: Id) -> []Id {
   writers_among(reaches: known_reaches(_packages, trusting: true).0, mutate)
 }
 
-/// The pure functions (`pure_functions`) and the `Ref` writers (`ref_writers`, when core has `mutate`), from one reading of the packages.
+/// The pure functions as SPEC.md 6.9 counts them, core's calls into `core.runtime` for memory staying inside (`sealed_functions`), and the `Ref` writers (`ref_writers`, when core has `mutate`), from one reading of the packages.
 pub fn pure_functions_and_ref_writers(_packages: []Package, mutate: Id?) -> ([]Id, []Id) {
-  known := known_reaches(_packages, trusting: false)
+  known := known_reaches(_packages, trusting: true)
   writers := match mutate {
     Some(key) => writers_among(reaches: known.0, mutate: key),
     None => [],
@@ -261,10 +263,7 @@ fn reach_of(
           mut reaches.push(Reach { key: inner.id, impure, calls })
         },
         Extern { pure_: is_pure, .. } => if !is_pure
-          && !(trusting
-            && path.package == "core"
-            && path.path == ["runtime"]
-            && stays_inside(names.get(inner.id) or "")) {
+          && !(trusting && path.package == "core" && stays_inside(names.get(inner.id) or "")) {
           mut externs.push(inner.id)
         },
         _ => (),

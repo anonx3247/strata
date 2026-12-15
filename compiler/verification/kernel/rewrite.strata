@@ -218,10 +218,10 @@ fn note_all(environment: Environment, term: Term, mut foldings: []Folding) -> ()
   ()
 }
 
-/// The functions `simplify` never opens to decide a choice inside: division, known by the division identity and the remainder's bounds. On literals they compute.
+/// The functions `simplify` never opens to decide a choice inside: division, known by the division identity and the remainder's bounds, and `Integer.evaluated_into`, known by `Integer.evaluated_into_gives`, which `simplified` rewrites with once the statement holds it. On literals they compute.
 fn kept_folded(library: Library) -> []Term {
   mut kept: []Term = []
-  for name in ["Integer.divide"] {
+  for name in ["Integer.divide", "Integer.evaluated_into"] {
     match library.table.get(name) {
       Some(constant) => mut kept.push(constant),
       None => (),
@@ -240,6 +240,20 @@ pub fn decision_heads(library: Library) -> [](Term, Int) {
     None => {},
   }
   heads
+}
+
+/// Whether `part` is a subterm of `term`.
+fn holds_term(term, part: Term) -> Bool {
+  if term == part {
+    return true
+  }
+  match term {
+    Pi { domain, body } => holds_term(term: domain, part) || holds_term(term: body, part),
+    Lambda { domain, body } => holds_term(term: domain, part) || holds_term(term: body, part),
+    Apply { function, argument } => holds_term(term: function, part)
+      || holds_term(term: argument, part),
+    _ => false,
+  }
 }
 
 /// Whether `term`, outside its binders, holds a term headed by one of `wanted`, or a call that waits for one, `depth` calls deep.
@@ -1137,9 +1151,28 @@ pub fn simplified(
   mut rewrites: []Rewrite = []
   mut changed := true
   mut rounds := 0
+  mut evaluated_known := false
   while changed {
     changed = false
     rounds += 1
+    if !evaluated_known {
+      match (
+        library.table.get("Integer.evaluated_into"),
+        library.table.get("Integer.evaluated_into_gives"),
+      ) {
+        (Some(evaluated), Some(gives)) => if holds_term(term: statement, part: evaluated) {
+          evaluated_known = true
+          match pattern_of(library, context: goal.context, proof: gives) {
+            Ok(Some(pattern)) => mut patterns.push(pattern),
+            Ok(None) => (),
+            Err(error) => {
+              return refused_goal(library, step: "simplify", goal, error)
+            },
+          }
+        },
+        _ => (),
+      }
+    }
     if rounds > 200 {
       return failed(
         library,

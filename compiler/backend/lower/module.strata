@@ -5029,15 +5029,10 @@ fn equal_values(
   }
 }
 
-/// The definition a named refinement is, when a type names one: `Natural`, a record declared with a `where`.
+/// The definition a named refinement is, when a type names one: `Natural`, a record declared with a `where`. An array's refinement (its length is its `n`) is an obligation of its makers, `filled_array` and `fixed_of`, which `verify` proves: no array has a check of its own.
 fn refinement_home(l: Lowering, declared: Expression) -> Home? {
   key := head_key(declared)?
-  if in_core_module(index: l.index, key, module: "collections")
-    && inline_array_length(
-      l,
-      type_: without_names(index: l.index, type_: concrete(l, type_: declared)),
-    )
-      > 0 {
+  if is_core(l, type_: declared, name: "core:collections.Array") {
     return None
   }
   match entry_of(index: l.index, key)? {
@@ -7677,6 +7672,8 @@ fn allocator_requested(mut l: Lowering) {
     "strata_copy_found",
     "strata_copy_leaf",
     "strata_move_leaf",
+    "strata_owned_entered",
+    "strata_owned_left",
     "strata_compact_undone",
     "strata_survey_undone",
     "strata_leaf_copied",
@@ -14405,6 +14402,13 @@ fn lower_unique_instance(mut l: Lowering, instance: Instance, subject: Expressio
   return_frame(mut l, mut f)
 }
 
+/// The end of an `Owned`'s copy routine on the path where its owner gave it away: the owner's block holds the value no more.
+fn given_away(mut f: Frame, after: BlockIndex) {
+  nothing := constant(b: mut f.builder, value: 0)
+  effect(b: mut f.builder, operation: Store { address: 0, offset: 1, value: nothing })
+  end_block(b: mut f.builder, end: Jump(after), next: after)
+}
+
 /// The copy routine of a type (SPEC.md 9.6): the runtime copies the value's block, or says there is nothing to copy (a word that is no block, a block never counted, a block already copied); each counted word of the copy is then replaced by the copy its own type's routine gives. A contract value is copied as the type its tag says it is of; a list's buffer copies the items written to it.
 fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression) {
   enter(mut l, instance)
@@ -14471,29 +14475,68 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
   found := foreign_call(mut l, mut f, symbol: "strata_copy_found", arguments: [])
   effect(b: mut f.builder, operation: WriteSlot { slot, value: found })
   end_block(b: mut f.builder, end: Jump(exit), next: work)
-  if is_core(l, type_: subject, name: "core:memory.Owned")
-    && release_name(kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type()))
-      == "strata_drop" {
-    // an `Owned` has one owner, who gave it away (SPEC.md 10.7, to try): a block that holds no other value moves to the message with no copy, and the owner's own block no longer holds it
-    made_copy := read_slot(mut f, slot: copy)
-    held := word(b: mut f.builder, operation: Load { address: made_copy, offset: 1 })
-    moved := foreign_call(mut l, mut f, symbol: "strata_move_leaf", arguments: [held])
-    effect(b: mut f.builder, operation: Store { address: made_copy, offset: 1, value: moved })
-    same := emit(
-      b:         mut f.builder,
-      gives:     Bit,
-      operation: Compare { comparison: Equal, left: moved, right: held },
-    )
-    given := new_block(mut f.builder)
-    after := new_block(mut f.builder)
-    end_block(
-      b:    mut f.builder,
-      end:  Branch { condition: same, then: given, otherwise: after },
-      next: given,
-    )
-    nothing := constant(b: mut f.builder, value: 0)
-    effect(b: mut f.builder, operation: Store { address: 0, offset: 1, value: nothing })
-    end_block(b: mut f.builder, end: Jump(after), next: after)
+  if is_core(l, type_: subject, name: "core:memory.Owned") {
+    // an `Owned` has one owner, who gives it away (SPEC.md 10.7): in a copy of a value given away its blocks move or are copied and given back as the walk goes (core.pages' `WALK_OWNED_DEPTH`), and the owner's own block holds it no more; a survey of a leaf stops at it, its word 1 put back when the survey ends
+    payload_kind := kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type())
+    leaf := release_name(payload_kind) == "strata_drop"
+    routine := if leaf {
+      "strata_move_leaf"
+    } else {
+      match payload_kind {
+        Counted { release } => copy_routine(mut l, release),
+        Plain => "",
+      }
+    }
+    if routine != "" {
+      entered := foreign_call(mut l, mut f, symbol: "strata_owned_entered", arguments: [])
+      entered_slot := kept(mut f, value: entered)
+      made_copy := read_slot(mut f, slot: copy)
+      held := word(b: mut f.builder, operation: Load { address: made_copy, offset: 1 })
+      moved := if leaf {
+        foreign_call(mut l, mut f, symbol: routine, arguments: [held])
+      } else {
+        word(b: mut f.builder, operation: CallNamed { function: routine, arguments: [held] })
+      }
+      copy_now := read_slot(mut f, slot: copy)
+      effect(b: mut f.builder, operation: Store { address: copy_now, offset: 1, value: moved })
+      entered_now := read_slot(mut f, slot: entered_slot)
+      _ := foreign_call(mut l, mut f, symbol: "strata_owned_left", arguments: [entered_now])
+      taken := truth(b: mut f.builder, word: entered_now)
+      if leaf {
+        held_slot := kept(mut f, value: held)
+        moved_slot := kept(mut f, value: moved)
+        checked := new_block(mut f.builder)
+        given := new_block(mut f.builder)
+        after := new_block(mut f.builder)
+        end_block(
+          b:    mut f.builder,
+          end:  Branch { condition: taken, then: given, otherwise: checked },
+          next: checked,
+        )
+        held_now := read_slot(mut f, slot: held_slot)
+        moved_now := read_slot(mut f, slot: moved_slot)
+        same := emit(
+          b:         mut f.builder,
+          gives:     Bit,
+          operation: Compare { comparison: Equal, left: moved_now, right: held_now },
+        )
+        end_block(
+          b:    mut f.builder,
+          end:  Branch { condition: same, then: given, otherwise: after },
+          next: given,
+        )
+        given_away(mut f, after)
+      } else {
+        given := new_block(mut f.builder)
+        after := new_block(mut f.builder)
+        end_block(
+          b:    mut f.builder,
+          end:  Branch { condition: taken, then: given, otherwise: after },
+          next: given,
+        )
+        given_away(mut f, after)
+      }
+    }
   } else if holds_items(l, type_: subject) {
     match kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type()) {
       Counted { release } => {

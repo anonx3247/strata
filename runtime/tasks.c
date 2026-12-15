@@ -1359,9 +1359,10 @@ static int heap_worth_compacting(Heap *heap) {
 }
 
 // Begins a copy into a message (core.pages' `WALK_COPY`): with `memo_on`, a block the value reaches twice is copied once.
-static word copy_walk_begin(int memo_on) {
+static word copy_walk_begin(int memo_on, int takes_owned) {
   word record = strata_walk_begin(WALK_COPY);
   WALK(record, WALK_MEMO_ON) = memo_on;
+  WALK(record, WALK_TAKES_OWNED) = takes_owned;
   return record;
 }
 
@@ -1373,13 +1374,14 @@ static Message copy_walk_message(word record, word value, word copy, const char 
   message.pages = WALK(record, WALK_PAGES);
   message.blocks = (size_t)WALK(record, WALK_BLOCKS);
   message.words = (size_t)WALK(record, WALK_WORDS);
+  message.moved = (size_t)WALK(record, WALK_MOVED_WORDS);
   strata_walk_end(record);
   if (copies_on && what && message.blocks > 0) copy_note(what, copy, (message.words - message.moved) * 8, message.moved * 8);
   return message;
 }
 
 // The value as a message: copied by its type's routine `copy`, or the word itself when its type is plain.
-static Message message_of(word value, word copy, const char *what) {
+static Message message_of(word value, word copy, const char *what, int takes_owned) {
   // a word that is no block's address is the copy routine's answer as it is
   if (!copy || !is_block(value)) return (Message){.root = value};
   if (copy == (word)strata_copy_leaf) {
@@ -1393,7 +1395,7 @@ static Message message_of(word value, word copy, const char *what) {
     }
     return message;
   }
-  return copy_walk_message(copy_walk_begin(0), value, copy, what);
+  return copy_walk_message(copy_walk_begin(0, takes_owned), value, copy, what);
 }
 
 // The value a task ends with, as the message its awaiter takes, the task holding it no more: the task's heap itself
@@ -1416,7 +1418,7 @@ static Message task_value_message(Task *me, word value) {
     return message;
   }
   // a block the value reaches twice is copied once
-  Message message = me->result_copy ? copy_walk_message(copy_walk_begin(1), value, me->result_copy, "the end of a task") : (Message){.root = value};
+  Message message = me->result_copy ? copy_walk_message(copy_walk_begin(1, 1), value, me->result_copy, "the end of a task") : (Message){.root = value};
   drop_by(value, me->result_release);
   return message;
 }
@@ -1769,11 +1771,11 @@ word strata_channel_send(word sender, word value, word copy) {
     Arm *arm = arm_add(me);
     arm->kind = ARM_SEND;
     arm->channel = end->channel;
-    arm->waiter.message = message_of(value, copy, "send");
+    arm->waiter.message = message_of(value, copy, "send", 1);
     return 0;
   }
   Arm arm = {.kind = ARM_SEND, .channel = end->channel};
-  arm.waiter.message = message_of(value, copy, "send");
+  arm.waiter.message = message_of(value, copy, "send", 1);
   arms_wait(me, &arm, 1, -1, "`send`");
   return arm.waiter.done == 1 ? 0 : 1;
 }
@@ -2152,7 +2154,7 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   heap_start(task->heap, NULL);
   task->heap_now = task->heap;
   task->ends.before = task->ends.after = &task->ends;
-  task->captures = copy_walk_message(copy_walk_begin(1), closure, (word)strata_copy_closure, "`spawn`");
+  task->captures = copy_walk_message(copy_walk_begin(1, 1), closure, (word)strata_copy_closure, "`spawn`");
   task->result_copy = result_copy;
   task->result_release = result_release;
   task->on_panic = on_panic;
@@ -2239,7 +2241,7 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
 static word awaited_in_arena(Task *me, Task *task) {
   word arena = ((word *)me->heap->pages)[HEAP_ARENA];
   if (!arena || !task->result_copy || !is_block(task->value)) return task->value;
-  word record = copy_walk_begin(1);
+  word record = copy_walk_begin(1, 0);
   WALK(record, WALK_PAGES) = arena;
   Message message = copy_walk_message(record, task->value, task->result_copy, "`await` inside an arena");
   message.pages = 0;
@@ -2279,7 +2281,7 @@ word strata_task_await(word given) {
   if (task->outcome == ENDED_WELL) {
     if (task->result.handed && n->heap->depth != 0) {
       // a heap at the depth 0 joins no arena's: the value is copied out of the heap
-      task->result = message_of(task->result.root, task->result_copy, "`await`");
+      task->result = message_of(task->result.root, task->result_copy, "`await`", 0);
     }
     task->value = adopt(&task->result);
   } else if (task->outcome == PANICKED && task->on_panic) {
@@ -2554,7 +2556,7 @@ word strata_heap_copy(word given, word value, word copy) {
     strata_walk_end(record);
     return root;
   }
-  word record = copy_walk_begin(1);
+  word record = copy_walk_begin(1, 0);
   WALK(record, WALK_PAGES) = place[0];
   const char *what = NULL;
   if (place[2] == ARENA_LEAVE) {
@@ -2604,7 +2606,7 @@ word strata_freeze(word value, word copy) {
   *region = (Region){0};
   if (!copy) region->message = (Message){.root = value};
   else if (!frozen_in_place(region, value, copy)) {
-    word record = copy_walk_begin(1);
+    word record = copy_walk_begin(1, 0);
     WALK(record, WALK_FROZEN) = 1;
     region->message = copy_walk_message(record, value, copy, "`frozen`");
   }

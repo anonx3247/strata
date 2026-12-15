@@ -175,6 +175,7 @@ use verification.kernel.decisions.{
   at_most_value,
   LoopParts,
   range_loop_lemma,
+  while_loop_lemma,
   returning_loop_lemma,
   plus_minus_one,
   integer_recursion_lemmas,
@@ -244,6 +245,8 @@ pub type Translator = {
   integer_recursive: []String,
   /// The lemmas of the range loops read so far in the function being made now.
   loop_lemmas: []String,
+  /// Whether `while` loops get no lemma: the law being proven is proven by `compute` alone, which never reads one.
+  while_lemmas_skipped: Bool,
   /// The variables each loop lemma is for, by the lemma's name.
   loop_lemma_variables: Dict[String, []String],
   /// Why the kernel refused each range loop lemma or invariant it refused, in the function being made now.
@@ -421,6 +424,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     read_for: Dict {},
     integer_recursive: [],
     loop_lemmas: [],
+    while_lemmas_skipped: false,
     loop_lemma_variables: Dict {},
     loop_refusals: [],
     loop_refusals_of: Dict {},
@@ -2582,6 +2586,38 @@ fn changing_call(
   )
 }
 
+/// A value as the word that holds it, or a word as the value it holds: the integer itself for an integer type. Another value's word is `Runtime.word_of`, declared, of which nothing is known (a function into the integers, so declaring it proves nothing false); a word as a value of another type is refused, as such a function could make a value of an empty type.
+fn word_cast(
+  mut t: Translator,
+  mut f: Frame,
+  to_word: Bool,
+  given: Expression,
+  type_: Expression?,
+) -> NamedTerm ! ProofError {
+  held := if to_word {
+    given.type_
+  } else {
+    type_
+  }
+  operand := value(mut t, mut f, e: given)!
+  if is_integer(mut t, frame: f, type_: held) {
+    return operand
+  }
+  if !to_word {
+    return unsupported("a word read as a value of a type other than an integer")
+  }
+  domain := type_term(mut t, frame: f, type_: held or given)!
+  if t.library.table.get("Runtime.word_of") is None {
+    t.library = with_admitted(
+      library:   t.library,
+      oracle:    "the runtime's words",
+      name:      "Runtime.word_of",
+      statement: for_all(binders: [("T", Name("Type")), ("_", Name("T"))], body: Name("Integer")),
+    )!
+  }
+  call(function: "Runtime.word_of", arguments: [domain, operand])
+}
+
 /// The name of the memory the translation threads as a hidden variable: a function that reads memory takes it first among its parameters, and one that writes it gives its new value as a `mut` parameter does.
 let MEMORY: String = "memory"
 
@@ -3231,6 +3267,17 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
             }
           }
           return unsupported("a recursive call on a value that is no field of the matched one")
+        }
+        cast := qualified(t, key: definition)
+        if (cast == "core:runtime.word_of" || cast == "core:runtime.value_of")
+          && arguments.len() == 1 {
+          return word_cast(
+            mut t,
+            mut f,
+            to_word: cast == "core:runtime.word_of",
+            given:   arguments[0].value,
+            type_:   e.type_,
+          )
         }
         if memory_primitive(t, key: definition) == "load" {
           memory_ready(mut t)!
@@ -4927,21 +4974,79 @@ fn read_lemma(
   item: String,
   returning, has_invariant: Bool,
 ) {
+  free := lemma_free(
+    mut t,
+    f,
+    nodes,
+    before,
+    changed,
+    bounds: [first, last],
+    used:   [parts.holds_at, parts.step],
+  )
+  free_names := [binder.0 for binder in free]
+  inner := inner_lemmas(t, changed, free_names, item)
+  name := f"loop_lemma.{t.library.constant_names.len()}"
+  if returning {
+    match returning_loop_lemma(library: t.library, name, free, parts, first, last, has_invariant) {
+      Ok(library) => {
+        t.library = library
+        mut t.loop_lemmas.push(name)
+        mut t.loop_lemma_variables.insert(key: name, value: free_names)
+      },
+      Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
+    }
+    return
+  }
+  match range_loop_lemma(library: t.library, name, free, parts, first, last, kept, inner) {
+    Ok(library) => noted_lemma(mut t, library, name, free_names),
+    Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
+  }
+}
+
+/// Notes the loop lemma `name` of `library`, with a lemma for each part of its conclusion, for the function being made.
+fn noted_lemma(mut t: Translator, library: Library, name: String, free_names: []String) {
+  (larger, conclusions) := kernel_steps.with_conjunct_parts(library, name) except error {
+    mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+    return
+  }
+  t.library = larger
+  for made in [name] + conclusions {
+    mut t.loop_lemmas.push(made)
+    mut t.loop_lemma_variables.insert(key: made, value: free_names)
+  }
+}
+
+/// The variables a loop's lemma holds for every value of: those declared before the node `before` that `nodes` read, and that the loop's `bounds` read or that `used` read and the loop does not change.
+fn lemma_free(
+  mut t: Translator,
+  f: Frame,
+  nodes: []Node,
+  before: Int,
+  changed: []Changed,
+  bounds, used: []NamedTerm,
+) -> [](String, NamedTerm) {
   mut read: []Changed = []
   for node in nodes {
     read_before(mut t, f, node, before, found: mut read)
   }
   mut free: [](String, NamedTerm) = []
   for one in read {
-    bounds_use := mentions(first, name: one.name) || mentions(last, name: one.name)
+    bounds_use := bounds.any(bound -> mentions(bound, name: one.name))
     is_state := changed.any(other -> other.name == one.name)
-    if bounds_use
-      || !is_state
-        && (mentions(parts.holds_at, name: one.name) || mentions(parts.step, name: one.name)) {
+    if bounds_use || !is_state && used.any(term -> mentions(term, name: one.name)) {
       mut free.push((one.name, one.domain))
     }
   }
-  free_names := [binder.0 for binder in free]
+  free
+}
+
+/// The lemmas of the loops made so far in the function, each at a pass's own item (`item`), state and variables of `free_names` where those are all it is for.
+fn inner_lemmas(
+  t: Translator,
+  changed: []Changed,
+  free_names: []String,
+  item: String,
+) -> []NamedTerm {
   mut inner: []NamedTerm = []
   for made in t.loop_lemmas {
     variables := t.loop_lemma_variables.get(made) or []
@@ -4964,30 +5069,24 @@ fn read_lemma(
       Name(made)
     })
   }
+  inner
+}
+
+/// Makes the lemma of a `while` loop with invariants, `kept` of its state `state` under its round `step` and its condition `tested`, and notes it for the function being made, as `read_lemma` does for a range loop. A lemma the kernel refuses is left out.
+fn read_while_lemma(
+  mut t: Translator,
+  f: Frame,
+  nodes: []Node,
+  before: Int,
+  changed: []Changed,
+  state, kept, step, tested: NamedTerm,
+) {
+  free := lemma_free(mut t, f, nodes, before, changed, bounds: [], used: [kept, step])
+  free_names := [binder.0 for binder in free]
+  inner := inner_lemmas(t, changed, free_names, item: "")
   name := f"loop_lemma.{t.library.constant_names.len()}"
-  if returning {
-    match returning_loop_lemma(library: t.library, name, free, parts, first, last, has_invariant) {
-      Ok(library) => {
-        t.library = library
-        mut t.loop_lemmas.push(name)
-        mut t.loop_lemma_variables.insert(key: name, value: free_names)
-      },
-      Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
-    }
-    return
-  }
-  match range_loop_lemma(library: t.library, name, free, parts, first, last, kept, inner) {
-    Ok(library) => {
-      (larger, conclusions) := kernel_steps.with_conjunct_parts(library, name) except error {
-        mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
-        return
-      }
-      t.library = larger
-      for made in [name] + conclusions {
-        mut t.loop_lemmas.push(made)
-        mut t.loop_lemma_variables.insert(key: made, value: free_names)
-      }
-    },
+  match while_loop_lemma(library: t.library, name, free, state, kept, step, tested, inner) {
+    Ok(library) => noted_lemma(mut t, library, name, free_names),
     Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
   }
 }
@@ -5068,7 +5167,7 @@ fn evaluated_first(changed: []Changed, inner, result: NamedTerm) -> NamedTerm {
   body
 }
 
-/// A `while` as the library's `repeat_until`, for as many rounds as its measure at the start, plus one: the variables its body changes, together, are the loop's state; a round stops with the state when the condition fails or the body takes a `break`, else goes on with the body's state. Its invariants are hints, not read here.
+/// A `while` as the library's `repeat_until`, for as many rounds as its measure at the start plus one (none when that is negative: then the condition fails at once, as no round keeps the measure at least zero): the variables its body changes, together, are the loop's state; a round stops with the state when the condition fails or the body takes a `break`, else goes on with the body's state. Its invariants, when it has some, give the loop's lemma (`read_while_lemma`).
 fn repeat_of(
   mut t: Translator,
   mut f: Frame,
@@ -5089,8 +5188,18 @@ fn repeat_of(
   state := together(mut t, changed)!
   f.next = start
   tested := value(mut t, mut f, e: condition)!
-  for hint in invariants {
-    f.next += size(ExpressionNode(hint)).to_int()
+  mut invariant_terms: []NamedTerm = []
+  mut invariants_read := true
+  for clause in invariants {
+    before := f.next
+    match proposition(mut t, mut f, e: clause) {
+      Ok(term) => mut invariant_terms.push(term),
+      Err(error) => {
+        invariants_read = false
+        mut t.loop_refusals.push(f"an invariant is not read: {error.reason}")
+      },
+    }
+    f.next = before + size(ExpressionNode(clause)).to_int()
   }
   measure := value(mut t, mut f, e: measures[0])!
   outer_breaks := f.loop_breaks
@@ -5134,6 +5243,32 @@ fn repeat_of(
       whole:   step_type,
     ),
   )
+  with_lemma := invariants_read && invariant_terms.len() > 0 && !t.while_lemmas_skipped
+  if with_lemma {
+    read_while_lemma(
+      mut t,
+      f,
+      nodes:  [ExpressionNode(condition)]
+        + [ExpressionNode(one) for one in invariants]
+        + [ExpressionNode(body)],
+      before: start,
+      changed,
+      state: state.1,
+      kept:  function_of(
+        binders: [("repeat.state", state.1)],
+        body:    wrapped(
+          entries: taken_apart,
+          inner:   all_hold(terms: invariant_terms),
+          whole:   Name("Type"),
+        ),
+      ),
+      step,
+      tested: function_of(
+        binders: [("repeat.state", state.1)],
+        body:    wrapped(entries: taken_apart, inner: tested, whole: Name("Bool")),
+      ),
+    )
+  }
   final := function_of(binders: [("repeat.final", state.1)], body: Name("repeat.final"))
   rebound(
     mut t,
@@ -5148,16 +5283,7 @@ fn repeat_of(
         final,
         call(
           function:  "repeat_until",
-          arguments: [
-            state.1,
-            state.1,
-            call(
-              function:  "successor",
-              arguments: [call(function: "Integer.to_natural", arguments: [measure])],
-            ),
-            state.0,
-            step,
-          ],
+          arguments: [state.1, state.1, rounds_of(measure, with_lemma), state.0, step],
         ),
       ],
     ),
@@ -6926,11 +7052,20 @@ fn with_loop_refusals(t: Translator, reason: String) -> String {
   }
 }
 
+/// `t` with only the members of sums that the law `key` and the laws its proof calls name: the laws proven with it share its types, so its proof reuses their theorems.
+pub fn restricted_to(t: Translator, key: Id) -> Translator {
+  if t.named is Some {
+    return t
+  }
+  Translator { ...t, while_lemmas_skipped: computed_only(t, key), named: names_reached(t, key) }
+}
+
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
 pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
   if t.named is None {
     mut restricted := t
     restricted.named = Some(names_reached(t, key))
+    restricted.while_lemmas_skipped = computed_only(t, key)
     match law_proven(t: mut restricted, key) {
       Ok(theorem) => {
         t.read_for = restricted.read_for
@@ -7787,6 +7922,38 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
   steps
 }
 
+/// The library with a machine integer's `/` (`remainder` false) or `%`, which round toward zero: Euclid's for a dividend of at least 0, and the negation of Euclid's at the negated dividend otherwise. Its name.
+fn truncated_ready(mut t: Translator, remainder: Bool) -> String ! ProofError {
+  (name, euclid) := if remainder {
+    ("Integer.truncated_remainder", "Integer.remainder")
+  } else {
+    ("Integer.truncated_divide", "Integer.divide")
+  }
+  if t.library.table.get(name) is Some(_) {
+    return name
+  }
+  integer := Name("Integer")
+  negated := call(function: "Integer.multiply", arguments: [Number(-1), Name("dividend")])
+  t.library = with_definition(
+    library: t.library,
+    name,
+    statement: for_all(binders: [("dividend", integer), ("divisor", integer)], body: integer),
+    value:     function_of(
+      binders: [("dividend", integer), ("divisor", integer)],
+      body:    bool_choice(
+        subject: at_most_value(left: Number(0), right: Name("dividend")),
+        result:  integer,
+        yes:     call(function: euclid, arguments: [Name("dividend"), Name("divisor")]),
+        no:      call(
+          function:  "Integer.multiply",
+          arguments: [Number(-1), call(function: euclid, arguments: [negated, Name("divisor")])],
+        ),
+      ),
+    ),
+  )!
+  name
+}
+
 /// The kernel's function for a primitive of core's `Int` that has one, by the name core declares it with.
 fn integer_primitive(_primitive: String) -> String? {
   if _primitive == "Div.Int.div" {
@@ -7838,6 +8005,9 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
   home := match entry_of(index: t.index, key) {
     Some(FunctionEntry { home: found }) => found,
     Some(PrimitiveEntry { name: primitive }) => {
+      if primitive == "Div..div" || primitive == "Rem..rem" {
+        return truncated_ready(mut t, remainder: primitive == "Rem..rem")
+      }
       match integer_primitive(primitive) {
         Some(function) => {
           return function
@@ -8361,4 +8531,32 @@ fn bounded_statement(
     binders: binders + [("induction.at", at_most(left: Name(subject), right: limit))],
     body:    statement,
   )
+}
+
+/// Whether the law `key` is proven by `compute` alone.
+fn computed_only(t: Translator, key: Id) -> Bool {
+  found := top_definition(t, key) or { return false }
+  match found.1.form {
+    Law { proof: Some(written), .. } => match written.form {
+      Block { statements, .. } => statements.len() == 1
+        && statements[0] is Decide { procedure: Compute },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The rounds of a `while` loop of measure `measure`: `successor(to_natural(measure))`, whose first round `simplify` takes; or, for a loop with a lemma (`with_lemma`), the same count as `to_natural(measure + 1)`, which `simplify` leaves whole so the lemma's conclusion matches it.
+fn rounds_of(measure: NamedTerm, with_lemma: Bool) -> NamedTerm {
+  if with_lemma {
+    call(
+      function:  "Integer.to_natural",
+      arguments: [call(function: "Integer.add", arguments: [measure, Number(1)])],
+    )
+  } else {
+    call(
+      function:  "successor",
+      arguments: [call(function: "Integer.to_natural", arguments: [measure])],
+    )
+  }
 }
