@@ -163,3 +163,8 @@ law picked_when_different(a, b: Int)
   requires a != b
   holds picked(a, b) == 2
   by simplify
+
+law remainder_in_range(a, b: Int)
+  requires a >= 0 && b >= 1
+  holds 0 <= a % b && a % b < b
+  by simplify

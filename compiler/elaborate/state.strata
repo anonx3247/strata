@@ -88,6 +88,9 @@ pub type State = {
   pub pending_owned:     []PendingOwned = [],
   pub region_values:     []RegionValue = [],    // the variables bound to a frozen region's values, and the regions closed so far, each with where (SPEC.md 10.4)
   pub closed_regions:    []usize = [],
+  pub region_reads:      []usize = [],          // the regions read so far, and the variables assigned or given as `mut`, for `region_parts_kept`
+  pub written_binders:   []usize = [],
+  pub parts_given:       []PartGiven = [],      // parts of frozen regions given to calls, refused where the callee keeps them (SPEC.md 10.4)
   pub spawning_names:    []usize = [],
   pub argument_name:     Bool = false,
   pub task_serial:       Int,                   // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
@@ -126,6 +129,16 @@ pub type OwnedTake = {
   pub binder:     usize,
   pub position:   usize,
   pub name:       String,
+}
+
+/// A part of a frozen region's value given to a static callee's parameter, `argument` the variable holding it (SPEC.md 10.4).
+pub type PartGiven = {
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
+  pub parameter_name: String,
+  pub argument:       String,
 }
 
 pub type OwnedLend = {
@@ -353,6 +366,9 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.capture_floor = 1000000
   state.region_values = []
   state.closed_regions = []
+  state.region_reads = []
+  state.written_binders = []
+  state.parts_given = []
   state.lambda_holds = false
   state.holding_names = []
   state.argument_name = false

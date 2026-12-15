@@ -28,6 +28,7 @@ use syntax.tree.{
 }
 use elaborate.world.{
   module_of,
+  empty_world,
   World,
   Type,
   TypeNamed,
@@ -934,10 +935,11 @@ fn fits_a_member(
   given: Type,
   members: []Type,
 ) -> Bool {
+  given_head := head(solver, world, declared: given)
   for member in members {
     at := mark(mut solver)
     wanted := head(solver, world, declared: member)
-    if fits_plain(mut solver, world, core, given, wanted) {
+    if fits_plain(mut solver, world, core, given: given_head, wanted) {
       commit(mut solver, at)
       return true
     }
@@ -1240,6 +1242,16 @@ pub fn has_variable(_declared: Type) -> Bool {
     TypeVariable { .. } => true,
   }
 }
+
+/// A sum whose member is refined fits itself: refinements are left out on both sides.
+law refined_member_sum_fits_itself(solver: Solver, core: CoreKeys, source: Expression)
+  holds fits_without_change(
+    solver,
+    world: empty_world(),
+    core,
+    actual:   TypeSum { members: [TypeRefined { base: TypeTuple { elements: [] }, source }] },
+    expected: TypeSum { members: [TypeRefined { base: TypeTuple { elements: [] }, source }] },
+  )
 
 /// `fits`, for types with no variables to give.
 pub fn fits_without_change(

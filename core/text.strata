@@ -372,7 +372,9 @@ impl String {
     mut found := runtime_text_find(text: word_of(self), part: word_of(_separator), from: from_)
     while found >= 0
       invariant found >= 0 - 1
-      invariant from_ >= 0 {
+      invariant 0 <= from_ <= length_of(self)
+      invariant found == -1 || from_ <= found && found + length_of(_separator) <= length_of(self)
+      decreases length_of(self) + 1 - from_ {
       mut parts.push(part(text: self, from: from_, to: found))
       from_ = found + length_of(_separator)
       found = runtime_text_find(text: word_of(self), part: word_of(_separator), from: from_)

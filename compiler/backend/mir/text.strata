@@ -224,7 +224,7 @@ pub fn routine_lines(_routine: Routine, mut lines: []String) {
     ""
   }
   mut lines.push(
-    f"  values {_routine.values}, slots {_routine.slots}, counted slots [{join(parts: slots, separator: ", ")}]{wide}",
+    f"  values {_routine.value_kinds.len()}, slots {_routine.slots}, counted slots [{join(parts: slots, separator: ", ")}]{wide}",
   )
   mut index := 0
   for block in _routine.blocks {
