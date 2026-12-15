@@ -358,6 +358,7 @@ fn kept_lends(
       && work.state.lambda_givens.len() == 0
       && work.state.owned_takes.len() == 0
       && work.state.arc_bounds.len() == 0
+      && work.state.arc_givens.len() == 0
       && work.state.parts_given.len() == 0,
   ) {
     return []
@@ -409,6 +410,18 @@ fn kept_lends(
           },
         ),
         None => (),
+      }
+    }
+    for given in work.state.arc_givens {
+      if !keeps(mut keeping, function: given.callee, parameter: given.parameter)
+        && !gives_to_task(mut keeping, function: given.callee, parameter: given.parameter) {
+        mut problems.push(
+          Problem {
+            module: work.path,
+            position: given.position,
+            message: f"`{given.callee_name}` neither keeps its parameter `{given.parameter_name}` nor gives it to a task, so this `arc` block's value reaches no task: an `Arc[T]` is counted atomically to be shared between tasks; give a plain value, or freeze it (`Frozen[T]`) to share it read-only (SPEC.md 10.5)",
+          },
+        )
       }
     }
     for bound in work.state.arc_bounds {

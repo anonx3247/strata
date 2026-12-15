@@ -58,7 +58,7 @@ pub type Keeping = {
   pub found_tasks:  Dict[Id, Bool] = Dict {},
   pub judging:      Set[Id],
   pub read_through: Set[Id] = Set {}, // core's `held` methods and the `value` fields of `Frozen`, `Arc` and `Owned`: a value read through its wrapper (SPEC.md 10.4, 10.5, 10.7)
-  pub retaining:    Set[Id],          // core's `runtime.retain` and `collections.item_store`: holders of their arguments, written by hand
+  pub retaining:    Set[Id],          // core's `runtime.retain`, `collections.item_store` and the channels' `send`: holders of their arguments, written by hand
 }
 
 /// The functions these packages define, none judged yet.
@@ -104,6 +104,11 @@ pub fn keeping_of(world: World, packages: []Package) -> Keeping {
           Impl { methods, .. } => {
             for method in methods {
               mut homes.insert(key: method.id, value: definition)
+              if module.path.package == "core"
+                && module.path.path == ["channel"]
+                && module.module.names.get(method.id) == Some("send") {
+                mut retaining.insert(method.id)
+              }
               if module.path.package == "core"
                 && (module.path.path == ["allocator"] || module.path.path == ["memory"])
                 && module.module.names.get(method.id) == Some("held") {

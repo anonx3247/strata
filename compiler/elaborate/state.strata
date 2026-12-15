@@ -84,6 +84,7 @@ pub type State = {
   pub holding_names:     []usize = [],
   pub lambda_givens:     []LambdaGiven = [],
   pub owned_takes:       []OwnedTake = [],
+  pub arc_givens:        []ArcGiven = [],       // the `arc { … }` given to calls' parameters: each is refused once the callee is found to neither keep it nor give it to a task (SPEC.md 10.5)
   pub arc_bounds:        []ArcBound = [],       // the variables bound to an `arc { … }`: each is refused once its value is found to reach no task (SPEC.md 10.5)
   pub pending_captures:  []PendingCapture = [], // the variables `owned(...)` takes: each is refused once another holder of its value is found (SPEC.md 10.7)
   pub pending_owned:     []PendingOwned = [],
@@ -134,6 +135,15 @@ pub type OwnedTake = {
   pub binder:     usize,
   pub position:   usize,
   pub name:       String,
+}
+
+/// An `arc { … }` given to a parameter of a function known by its key: refused when that function neither keeps the parameter nor gives it to a task (SPEC.md 10.5).
+pub type ArcGiven = {
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
+  pub parameter_name: String,
 }
 
 /// A variable bound to an `arc { … }` in the function known by its key: refused when its value reaches no task.
