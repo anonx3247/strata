@@ -118,7 +118,7 @@ pub fn frozen() -> FrozenRegion {
   FrozenRegion { heap, links }
 }
 
-extern c fn strata_freeze(value, copy: s64) -> s64
+extern c fn strata_freeze(value, copy, heap: s64) -> s64
 
 extern c fn strata_frozen_value(region: s64) -> s64
 
@@ -140,7 +140,7 @@ pub fn kept_until_exit[T](_value: T) {
 
 /// The value of `region { body }`: the body's value frozen where it is when it is held only within itself, else copied into a region of the runtime's; never counted from then until the region closes, which gives the original its counts back and lets go of it (SPEC.md 10.4).
 pub fn frozen_sealed[T](_value: T, region: FrozenRegion) -> T {
-  made := strata_freeze(value: word_of(_value), copy: copy_routine_of(_value))
+  made := strata_freeze(value: word_of(_value), copy: copy_routine_of(_value), heap: region.heap)
   original := () -> {
     _ := _value
   }
