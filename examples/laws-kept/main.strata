@@ -65,7 +65,7 @@ law shelves_copied(shelves: []Shelf)
   holds all_copied(items: shelves) == shelves
   by simplify by all_copied_is_same
 
-/// Zero, by a long way round: `ping` and `pong` call each other, which the kernel does not read.
+/// Zero, by a long way round: `ping` calls `pong`, and `pong` and `pang` call each other on a cycle that does not pass through `ping`, which the kernel does not read.
 fn ping(steps: Int) -> Int {
   if steps <= 0 {
     0
@@ -74,12 +74,23 @@ fn ping(steps: Int) -> Int {
   }
 }
 
-/// `ping` one step later.
+/// `ping` or `pang` one step later.
 fn pong(steps: Int) -> Int {
   if steps <= 0 {
     0
-  } else {
+  } else if steps == 1 {
     ping(steps: steps - 1)
+  } else {
+    pang(steps: steps - 1)
+  }
+}
+
+/// `pong` one step later.
+fn pang(steps: Int) -> Int {
+  if steps <= 0 {
+    0
+  } else {
+    pong(steps: steps - 1)
   }
 }
 
