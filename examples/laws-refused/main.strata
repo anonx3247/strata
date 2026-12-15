@@ -779,3 +779,53 @@ law held_or_zero_skips_return(given: Int?)
 law held_or_zero_none_returns(_a: Int)
   holds held_or_zero(given: None) == 4
   by compute
+
+type Tally = { open: Int, log: []Int, pair: Pair }
+
+type Pair = { left: Int, right: Int }
+
+/// Sets the pair's left part to 7.
+fn leftward(_tally: Tally) -> Tally {
+  mut tally := _tally
+  tally.pair.left = 7
+  tally
+}
+
+/// False: the assignment changes the left part, not the right.
+law leftward_sets_right(_a: Int)
+  holds leftward(Tally { open: 0, log: [], pair: Pair { left: 1, right: 2 } }).pair.right == 7
+  by compute
+
+/// The sum of the items, popped one at a time.
+fn drained(_items: []Int) -> Int {
+  mut items := _items
+  mut total := 0
+  while items.len() > 0
+    decreases items.len() {
+    item := mut items.pop() or break
+    total += item
+  }
+  total
+}
+
+/// False: the pops shorten the list, so the loop ends with the sum.
+law drained_is_zero(_a: Int)
+  holds drained([1, 2, 3]) == 0
+  by compute
+
+/// False: a field passed as a `mut` argument takes the value the call leaves.
+law kept_part_unchanged(_a: Int)
+  holds cleared_part(Tally { open: 0, log: [], pair: Pair { left: 5, right: 6 } }).pair.left == 5
+  by compute
+
+/// Sets the pair's left part to 0.
+fn cleared(mut pair: Pair) {
+  pair.left = 0
+}
+
+/// The tally with its pair's left part cleared.
+fn cleared_part(_tally: Tally) -> Tally {
+  mut tally := _tally
+  cleared(pair: mut tally.pair)
+  tally
+}
