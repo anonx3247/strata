@@ -78,11 +78,6 @@ law off_by_one(_x: Int)
 law off_by_two(_x: Int)
   holds _x == _x + 2
 
-/// True, and proven by no oracle: none is connected.
-law square_is_not_negative(_x: Int)
-  holds _x * _x >= 0
-  by nonlinear
-
 /// True, with a proof that names a law that is not proven.
 law wrong_fact(_x: Int)
   holds double(_x) + 0 == _x + _x

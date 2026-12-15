@@ -1,0 +1,217 @@
+//! The `nonlinear` step's question to Z3 (SPEC.md 8.2): a goal over the integers as an SMT-LIB query, and the goal's statement taken on the word of the oracle `z3 nonlinear` once Z3 answers `unsat`. Untrusted: the oracle is named in the basis of every theorem that uses its answer.
+
+use verification.kernel.core.{
+  Term,
+  Variable,
+  Pi,
+  Lambda,
+  Apply,
+  Constant,
+  Inductive,
+  Equal,
+  Integer,
+  IntegerLiteral,
+  IntegerAdd,
+  IntegerMultiply,
+  LessEqual,
+  spine,
+  pis,
+  lift,
+  instantiate,
+  admit,
+}
+use verification.kernel.names.{Library, Goal, ProofError, OracleQuestion, show, refused}
+
+/// The oracle the `nonlinear` step asks.
+pub fn nonlinear_oracle() -> String {
+  "z3 nonlinear"
+}
+
+/// The library name of the oracle's answer to `query`.
+pub fn answer_name(query: String) -> String {
+  "nonlinear." + query
+}
+
+/// What an encoding has met so far: the opaque integer terms, by their text, each an unknown of its own.
+type Atoms = { texts: []String }
+
+/// The question that proves `goal` when Z3 finds its hypotheses and the goal's negation unsatisfiable: the query, and the goal closed over its context. None when the goal is not a statement about integers. A hypothesis that is not one is left out.
+pub fn nonlinear_question(library: Library, goal: Goal) -> OracleQuestion? {
+  size := goal.context.len()
+  mut atoms := Atoms { texts: [] }
+  mut declarations: []String = []
+  mut assertions: []String = []
+  for position in 0..size {
+    domain := goal.context[position]
+    if domain == Integer {
+      mut declarations.push(f"(declare-const v{position} Int)")
+    } else {
+      match proposition_text(library, goal, term: domain, depth: position, mut atoms) {
+        Some(text) => mut assertions.push(f"(assert {text})"),
+        None => (),
+      }
+    }
+  }
+  wanted := proposition_text(library, goal, term: goal.statement, depth: size, mut atoms)?
+  for index in 0..atoms.texts.len() {
+    mut declarations.push(f"(declare-const a{index} Int)")
+  }
+  query := join(
+    parts:     declarations + assertions + [f"(assert (not {wanted}))", "(check-sat)"],
+    separator: "\n",
+  )
+  OracleQuestion { query, statement: pis(domains: goal.context, body: goal.statement) }
+}
+
+/// A proposition at `depth` binders into the goal's context as SMT-LIB text: `<=` and `==` of integers, implication, `And`, `Or`, `True` and `False`.
+fn proposition_text(
+  library: Library,
+  goal: Goal,
+  term: Term,
+  depth: usize,
+  mut atoms: Atoms,
+) -> String? {
+  match term {
+    Pi { domain, body } => {
+      if uses_nearest(term: body, depth: 0) {
+        return None
+      }
+      condition := proposition_text(library, goal, term: domain, depth, mut atoms)?
+      conclusion := proposition_text(
+        library,
+        goal,
+        term: instantiate(body, value: IntegerLiteral(0), depth: 0),
+        depth,
+        mut atoms,
+      )?
+      return f"(=> {condition} {conclusion})"
+    },
+    _ => (),
+  }
+  (head, arguments) := spine(term)
+  match head {
+    LessEqual => if arguments.len() == 2 {
+      left := integer_text(library, goal, term: arguments[0], depth, mut atoms)?
+      right := integer_text(library, goal, term: arguments[1], depth, mut atoms)?
+      f"(<= {left} {right})"
+    } else {
+      None
+    },
+    Equal(_) => if arguments.len() == 3 && arguments[0] == Integer {
+      left := integer_text(library, goal, term: arguments[1], depth, mut atoms)?
+      right := integer_text(library, goal, term: arguments[2], depth, mut atoms)?
+      f"(= {left} {right})"
+    } else {
+      None
+    },
+    Inductive(id) => {
+      name := if id < library.inductive_names.len() {
+        library.inductive_names[id]
+      } else {
+        ""
+      }
+      if name == "True" && arguments.len() == 0 {
+        "true"
+      } else if name == "False" && arguments.len() == 0 {
+        "false"
+      } else if (name == "And" || name == "Or") && arguments.len() == 2 {
+        left := proposition_text(library, goal, term: arguments[0], depth, mut atoms)?
+        right := proposition_text(library, goal, term: arguments[1], depth, mut atoms)?
+        operator := if name == "And" {
+          "and"
+        } else {
+          "or"
+        }
+        f"({operator} {left} {right})"
+      } else {
+        None
+      }
+    },
+    _ => None,
+  }
+}
+
+/// An integer at `depth` binders into the goal's context as SMT-LIB text: literals, sums and products, the context's integers, and any other term as an unknown named by its text.
+fn integer_text(
+  library: Library,
+  goal: Goal,
+  term: Term,
+  depth: usize,
+  mut atoms: Atoms,
+) -> String? {
+  (head, arguments) := spine(term)
+  match head {
+    IntegerLiteral(value) => if arguments.len() == 0 {
+      return if value < 0 {
+        f"(- {-value})"
+      } else {
+        f"{value}"
+      }
+    },
+    IntegerAdd => if arguments.len() == 2 {
+      left := integer_text(library, goal, term: arguments[0], depth, mut atoms)?
+      right := integer_text(library, goal, term: arguments[1], depth, mut atoms)?
+      return f"(+ {left} {right})"
+    },
+    IntegerMultiply => if arguments.len() == 2 {
+      left := integer_text(library, goal, term: arguments[0], depth, mut atoms)?
+      right := integer_text(library, goal, term: arguments[1], depth, mut atoms)?
+      return f"(* {left} {right})"
+    },
+    Variable(index) => if arguments.len() == 0 && index < depth {
+      position := depth - 1 - index
+      if goal.context[position] == Integer {
+        return f"v{position}"
+      }
+    },
+    _ => (),
+  }
+  outer := lift(term, amount: goal.context.len() - depth, cutoff: 0)
+  text := show(library, scope_: goal.names, term: outer)
+  for index in 0..atoms.texts.len() {
+    if atoms.texts[index] == text {
+      return f"a{index}"
+    }
+  }
+  mut atoms.texts.push(text)
+  f"a{atoms.texts.len() - 1}"
+}
+
+/// Whether `term` reads the variable `depth` binders out.
+fn uses_nearest(term: Term, depth: usize) -> Bool {
+  match term {
+    Variable(index) => index == depth,
+    Pi { domain, body } => uses_nearest(term: domain, depth)
+      || uses_nearest(term: body, depth: depth + 1),
+    Apply { function, argument } => uses_nearest(term: function, depth)
+      || uses_nearest(term: argument, depth),
+    Lambda { domain, body } => uses_nearest(term: domain, depth)
+      || uses_nearest(term: body, depth: depth + 1),
+    _ => false,
+  }
+}
+
+/// The library with Z3's `unsat` answer to `question`: its statement, a constant on the word of `nonlinear_oracle()`.
+pub fn with_answer(library: Library, question: OracleQuestion) -> Library ! ProofError {
+  name := answer_name(query: question.query)
+  if library.table.contains(name) {
+    return library
+  }
+  match admit(
+    environment: library.environment,
+    oracle:      nonlinear_oracle(),
+    statement:   question.statement,
+  ) {
+    Ok(admitted) => {
+      mut table := library.table
+      mut table.insert(key: name, value: Constant(admitted.1))
+      Library {
+        ...library,
+        environment: admitted.0,
+        table,
+        constant_names: library.constant_names + [name],
+      }
+    },
+    Err(error) => refused(library, step: "nonlinear", goal: question.query, error),
+  }
+}
