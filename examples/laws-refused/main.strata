@@ -356,10 +356,7 @@ law built_small_field(x: Int)
   holds Holder { small: x + 1, other: 0 }.small < 10
 
 /// Three shades; the law below names only two of them.
-type Shade =
-  | Red
-  | Green
-  | Blue
+type Shade = | Red | Green | Blue
 
 /// 1 for red, 2 for green, 3 for any other shade.
 fn shade_rank(shade: Shade) -> Int {
