@@ -296,6 +296,10 @@ type Frame = {
   again:   Dict[Int, String],
   /// The binders of fields held as a list of their own type's group in a function that calls itself: the hypothesis that gives the function's value for each element, as a list.
   each: Dict[Int, String],
+  /// The head binders of `[head, ..rest]` patterns on such a field: the field's hypothesis, whose first value is the function's value for the head.
+  each_head: Dict[Int, String],
+  /// The hypothesis of such a field while a match on it reads its arms' patterns.
+  matched_each: String?,
   /// The element binder of a comprehension over such a field, and that field's hypothesis.
   each_item: (Int, String)?,
   /// The item binder of a loop over such a field, run over the function's values for its elements, and the name of each value.
@@ -348,6 +352,8 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     outward: Dict {},
     again: Dict {},
     each: Dict {},
+    each_head: Dict {},
+    matched_each: None,
     each_item: None,
     each_element: None,
     own_others: [],
@@ -3457,6 +3463,10 @@ fn flat_match(
 ) -> NamedTerm ! ProofError {
   info := type_info(mut t, frame: f, type_: subject.type_)!
   items := type_arguments(mut t, frame: f, type_: subject.type_)!
+  f.matched_each = match unmoved(subject).form {
+    Local { binder } => f.each.get(binder.to_int()),
+    _ => None,
+  }
   translated := arms_of(mut t, mut f, info, arms, others: [], mode: ArmValue)!
   MatchOn {
     others: [],
@@ -3819,6 +3829,35 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
                   } else {
                     Applied { function: Name(item.1), arguments: others }
                   }
+                },
+                None => {},
+              },
+              _ => {},
+            }
+            match unmoved(arguments[subject].value).form {
+              Local { binder } => match f.each_head.get(binder.to_int()) {
+                Some(hypothesis) => {
+                  mut others: []NamedTerm = []
+                  for position in 0..operands.len() {
+                    if position != subject {
+                      mut others.push(operands[position])
+                    }
+                  }
+                  result := f.own_result or {
+                    return unsupported("a recursive call on a list's head with no result type")
+                  }
+                  fallback := inhabitant(t, type_: result) except error {
+                    parameter_of_type(t, f, type_: result) or { return error }
+                  }
+                  return call(
+                    function:  "List.at_or",
+                    arguments: [
+                      result,
+                      applied_to(name: hypothesis, arguments: others),
+                      Number(0),
+                      fallback,
+                    ],
+                  )
                 },
                 None => {},
               },
@@ -6961,8 +7000,18 @@ fn arms_of(
   mode: ArmMode,
 ) -> []NamedArm ! ProofError {
   mut found: [](usize?, NamedArm) = []
+  listed := f.matched_each
+  f.matched_each = None
   for arm in arms {
     shape := shape_of(t, mut f, info, pattern: arm.pattern)!
+    match listed {
+      Some(hypothesis) => if shape.position == Some(1)
+        && shape.nodes.len() == 2
+        && shape.nodes[0] >= 0 {
+        mut f.each_head.insert(key: shape.nodes[0], value: hypothesis)
+      },
+      None => (),
+    }
     if arm.condition is Some(_) {
       return unsupported("an arm with a condition")
     }
@@ -7035,7 +7084,7 @@ pub fn recursion_equations_proven(mut t: Translator, key: Id) -> Bool {
   lemmas.contains(f"{name}.zero") && lemmas.contains(f"{name}.step")
 }
 
-/// The value of a function that calls itself: its body is a match on one of its parameters, and each call of itself is on a field of the matched value, which the recursor gives as that field's induction hypothesis.
+/// The value of a function that calls itself: its body is a match on one of its parameters, and each call of itself is on a field of the matched value, which the recursor gives as that field's induction hypothesis. Statements before the match that do not call the function are read into each arm, after the parameter is rebound to the arm's value; the match may be on a variable they bind to a parameter.
 fn recursive_value(
   mut t: Translator,
   mut f: Frame,
@@ -7045,11 +7094,18 @@ fn recursive_value(
   result: NamedTerm,
   body: Expression,
 ) -> NamedTerm ! ProofError {
+  mut before: []Entry = []
   matched := match body.form {
     Block { statements, result: result_ } => if statements.len() == 0 {
       result_
     } else {
-      return unsupported("a function that calls itself after other statements")
+      if statements.any(
+        statement -> calls(node: StatementNode(statement), key: own, table: t.index.table),
+      ) {
+        return unsupported("a function that calls itself in a statement before its last place")
+      }
+      before = entries_of(mut t, mut f, statements, result: result_)!
+      result_
     },
     _ => body,
   }
@@ -7060,6 +7116,17 @@ fn recursive_value(
         for index in 0..parameter_nodes.len() {
           if parameter_nodes[index] == binder.to_int() {
             found = Some(index)
+          }
+        }
+        subject_name := bound_name(frame: f, binder: binder.to_int())
+        for entry in before {
+          if entry.parts is None && entry.name == subject_name {
+            found = None
+            for index in 0..parameters.len() {
+              if entry.term == Name(parameters[index].0) {
+                found = Some(index)
+              }
+            }
           }
         }
         position := found or {
@@ -7106,6 +7173,22 @@ fn recursive_value(
           for index in constructor.fields.len()..arm.names.len() {
             mut names.push(arm.names[index])
           }
+          inside := if before.len() == 0 {
+            arm.body
+          } else {
+            function_of(
+              binders: others,
+              body:    wrapped(
+                entries: before,
+                inner:   if others.len() == 0 {
+                  arm.body
+                } else {
+                  Applied { function: arm.body, arguments: other_names }
+                },
+                whole:   result,
+              ),
+            )
+          }
           mut translated.push(
             NamedArm {
               names,
@@ -7113,7 +7196,7 @@ fn recursive_value(
                 function: FunctionOf {
                   name: parameters[position].0,
                   domain: parameters[position].1,
-                  body: arm.body,
+                  body: inside,
                 },
                 arguments: [call(function: constructor.name, arguments: items + fields)],
               },

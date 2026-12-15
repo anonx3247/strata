@@ -1,0 +1,23 @@
+//! A `mut` variable whose last use is a `mut` argument: the list the callee grew is let go of when the caller ends (`STRATA_LEAKS` finds no block left), as a walk does with the nodes it has still to visit.
+
+use std.io.Console
+
+/// The nodes below `depth`, each pushed on `pending` and walked in turn.
+fn walked(mut pending: []String, depth: Int) -> Int {
+  if depth > 3 {
+    return 0
+  }
+  start := pending.len()
+  mut pending.push(f"left {depth}")
+  mut pending.push(f"right {depth}")
+  mut total := 1
+  for _ in start..pending.len() {
+    total += walked(mut pending, depth: depth + 1)
+  }
+  total
+}
+
+fn main(cap console: Console) {
+  mut pending: []String = []
+  console.print(f"walked: {walked(mut pending, depth: 0)}")
+}
