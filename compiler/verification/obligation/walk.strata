@@ -3608,6 +3608,31 @@ fn eval_call(
     }
     return item
   }
+  setting := Some(definition) == walk.logic.keys.list_with_item
+    || Some(definition) == walk.logic.keys.list_put
+  if setting && values.len() == 3 && sort_at(walk, term: values[1]) == IntegerSort {
+    match with_item_set(mut walk, list: values[0], index: values[1], item: values[2]) {
+      Some(updated) => if Some(definition) == walk.logic.keys.list_with_item {
+        return updated
+      } else {
+        match arguments.get(0) {
+          Some(first) => if written_part(
+            mut walk,
+            mut frame,
+            place: first.value,
+            value: updated,
+            node,
+            role: "after 0",
+          ) {
+            oblige_wheres_kept(mut walk, mut frame, place: first.value, node)
+            return walk.yes
+          },
+          None => (),
+        }
+      },
+      None => (),
+    }
+  }
   if placed.function.form is (Law { .. }) {
     if law_usable(mut walk, stated_law: name) {
       match (signature.body, layout.body) {
@@ -5679,6 +5704,47 @@ fn record_with_field(mut walk: Walk, whole: Int, field: String, value: Int) -> I
     terms:     mut walk.logic.terms,
     operator:  smt_terms.Construct { datatype, constructor: whole_constructor() },
     arguments: parts,
+  ) except { return None }
+}
+
+/// `list` with `item` at `index`, as SMT-LIB's sequences say it: the items before `index`, then `item`, then the items past it. None when the sorts do not fit.
+fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  one := integer(terms: mut walk.logic.terms, value: 1)
+  length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [list],
+  ) except { return None }
+  past_index := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Add,
+    arguments: [index, one],
+  ) except { return None }
+  rest_length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Subtract,
+    arguments: [length, past_index],
+  ) except { return None }
+  before := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceExtract,
+    arguments: [list, zero, index],
+  ) except { return None }
+  unit := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceUnit,
+    arguments: [item],
+  ) except { return None }
+  after := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceExtract,
+    arguments: [list, past_index, rest_length],
+  ) except { return None }
+  apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceConcat,
+    arguments: [before, unit, after],
   ) except { return None }
 }
 

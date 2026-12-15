@@ -1,0 +1,31 @@
+//! Writing an item of a list, read by z3: after `xs[i] = v` or `xs.put(index: i, item: v)` the list is `xs.with_item(index: i, item: v)`, the items before and past `i` and the length kept.
+
+fn written(_items: []Int, _place: usize, _value: Int) -> []Int
+  requires _place < _items.len() {
+  mut items := _items
+  items[_place] = _value
+  items
+}
+
+fn put_one(_items: []Int, _place: usize, _value: Int) -> []Int
+  requires _place < _items.len() {
+  mut items := _items
+  mut items.put(index: _place, item: _value)
+  items
+}
+
+law written_is_with_item(_items: []Int, _place: usize, _value: Int)
+  requires _place < _items.len()
+  holds written(_items, _place, _value) == _items.with_item(index: _place, item: _value)
+
+law written_keeps_length(_items: []Int, _place: usize, _value: Int)
+  requires _place < _items.len()
+  holds written(_items, _place, _value).len() == _items.len()
+
+law written_item_reads_back(_items: []Int, _place: usize, _value: Int)
+  requires _place < _items.len()
+  holds written(_items, _place, _value)[_place] == _value
+
+law put_is_with_item(_items: []Int, _place: usize, _value: Int)
+  requires _place < _items.len()
+  holds put_one(_items, _place, _value) == _items.with_item(index: _place, item: _value)

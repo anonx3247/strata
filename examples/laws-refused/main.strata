@@ -1077,3 +1077,20 @@ law tied_bound_below_size(first, second, third, fourth, fifth, bound, size: Int)
     && bound <= size
   holds bound < size
   by simplify
+
+fn item_written(_items: []Int, _place: usize, _value: Int) -> []Int
+  requires _place < _items.len() {
+  mut items := _items
+  items[_place] = _value
+  items
+}
+
+/// False when the value differs from the item it replaces.
+law item_written_keeps_list(_items: []Int, _place: usize, _value: Int)
+  requires _place < _items.len()
+  holds item_written(_items, _place, _value) == _items
+
+/// False for a list of more than one item: only the item at `_place` is the value.
+law item_written_fills_list(_items: []Int, _place: usize, _value: Int)
+  requires _place < _items.len() && _place + 1 < _items.len()
+  holds item_written(_items, _place, _value)[_place + 1] == _value
