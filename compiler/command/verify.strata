@@ -1,4 +1,4 @@
-//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]` (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each definition decided anew, so a stopped run keeps what it found. A kernel proof runs against `kernel_seconds()`, and one stopped by a time limit is not kept, so the next run asks it again; `--retry-unknown` asks every kept unknown again.
+//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]` (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. A loop invariant the solver leaves unknown for want of what the kernel reads goes to the kernel. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each definition decided anew, so a stopped run keeps what it found. A kernel proof runs against `kernel_seconds()`, and one stopped by a time limit is not kept, so the next run asks it again; `--retry-unknown` asks every kept unknown again.
 
 use std.fs.Files
 use std.process.Process
@@ -22,6 +22,7 @@ use verification.smt.verdict.{
   Fuzzed,
   Unknown,
   NotEncoded,
+  verdict_text,
   KeptUnknown,
   KernelTimedOut,
   Kernel,
@@ -68,6 +69,8 @@ use verification.kernel.translate.{
   law_known,
   prove_assert_with,
   read_for_assert,
+  prove_invariant_with,
+  read_for_invariant,
 }
 use verification.kernel.names.ProofError
 use verification.obligation.{
@@ -89,6 +92,8 @@ use verification.obligation.{
   vacuity_finding,
   is_vacuity_check,
   Asserted,
+  InvariantOnEntry,
+  InvariantAfterPass,
 }
 use verification.run.{
   Line,
@@ -1133,6 +1138,17 @@ pub fn verify_packages(
         },
         _ => None,
       }
+      seen := match doubt {
+        Some(reason) => Line {
+          ...line,
+          outcome: Outcome {
+            verdict: Unknown { reason: NotEncoded { reason } },
+            how: line.outcome.how,
+          },
+          finding: None,
+        },
+        None => line,
+      }
       own := placed.function.id
       auto_first := match placed.function.form {
         Law { proof, .. } => proof_is_auto(proof),
@@ -1143,15 +1159,24 @@ pub fn verify_packages(
           && (asked.blocked == Some(kernel_reason()) || auto_first),
         None => false,
       }
-      assert_node: usize? = match stated.get(asked_at) {
-        Some(asked) => if asked.kind == Asserted && asked.blocked == Some(kernel_reason()) {
-          asked.obligation.node
+      kernel_decides := settings.only is None || settings.only == Some(Kernel)
+      ask: KernelAsk = match stated.get(asked_at) {
+        Some(asked) => if by_kernel {
+          WholeLaw
+        } else if asked.kind == Asserted && asked.blocked == Some(kernel_reason()) {
+          AssertionAt(asked.obligation.node)
+        } else if kernel_decides
+          && is_function(placed.function)
+          && (asked.kind == InvariantOnEntry || asked.kind == InvariantAfterPass)
+          && (kernel_may_read(seen.outcome.verdict)
+            || seen.outcome.verdict is Proven { rung: Kernel, .. }) {
+          InvariantAt { node: asked.obligation.node, on_entry: asked.kind == InvariantOnEntry }
         } else {
-          None
+          NothingAsked
         },
-        None => None,
+        None => NothingAsked,
       }
-      if by_kernel || assert_node is Some {
+      if !(ask is NothingAsked) {
         standing := match stated.get(asked_at) {
           Some(asked) => kernel_kept(
             mut walk,
@@ -1187,7 +1212,7 @@ pub fn verify_packages(
             (in_time, ready) := proven_after_callees(
               prover: Translator { ...found_ready, contracts_proven },
               key:    own,
-              assert_node,
+              ask,
               cap clock,
             )
             proven := match in_time {
@@ -1208,8 +1233,14 @@ pub fn verify_packages(
             }
             mut kernel_reads.insert(key: asked_at.to_int(), value: read_stamps)
             translator = after
-            if auto_first && !(proven is Proven { .. }) {
-              mut decided.push(line)
+            kept_found := auto_first
+              || ask is InvariantAt { .. } && !(line.outcome.verdict is Proven { .. })
+            if kept_found && !(proven is Proven { .. }) {
+              mut decided.push(if ask is (InvariantAt { .. }) {
+                with_kernel_answer(line: seen, answer: proven)
+              } else {
+                line
+              })
             } else {
               mut decided.push(
                 Line { ...line, outcome: Outcome { verdict: proven, how: NotAsked }, finding: None },
@@ -1234,19 +1265,7 @@ pub fn verify_packages(
         asked_at += 1
         continue
       }
-      match doubt {
-        Some(reason) => mut decided.push(
-          Line {
-            ...line,
-            outcome: Outcome {
-              verdict: Unknown { reason: NotEncoded { reason } },
-              how: line.outcome.how,
-            },
-            finding: None,
-          },
-        ),
-        None => mut decided.push(line),
-      }
+      mut decided.push(seen)
       asked_at += 1
     }
     mut resting: []Line = []
@@ -1597,29 +1616,65 @@ fn equations_in_time(prover: Translator, key: Id, cap clock: Clock) -> Equations
   }
 }
 
-/// The kernel's proof of the law `key`, or of its assertion at `assert_node`, run against `kernel_seconds()`: none when the time ran out.
-fn proven_in_time(
-  prover: Translator,
-  key: Id,
-  assert_node: usize?,
-  cap clock: Clock,
-) -> KernelProof? {
+/// Whether an unknown verdict rests on what the encoder does not read but the kernel does: a form such as a lambda, a callee known by its contract alone, or a loop in a callee's body.
+fn kernel_may_read(_verdict: Verdict) -> Bool {
+  match _verdict {
+    Unknown { reason: NotEncoded { reason } } => reason.contains("the encoder does not read")
+      || reason.contains("known by its contract alone")
+      || reason.contains("a loop in a callee's body"),
+    _ => false,
+  }
+}
+
+/// An unknown line the kernel did not prove either, with the kernel's answer after its reason.
+fn with_kernel_answer(line: Line, answer: Verdict) -> Line {
+  match line.outcome.verdict {
+    Unknown { reason: NotEncoded { reason } } => Line {
+      ...line,
+      outcome: Outcome {
+        verdict: Unknown {
+          reason: NotEncoded { reason: f"{reason}; the kernel: {verdict_text(answer)}" },
+        },
+        how: line.outcome.how,
+      },
+    },
+    _ => line,
+  }
+}
+
+/// Whether a definition is a function, with a body or not.
+fn is_function(_definition: Definition) -> Bool {
+  match _definition.form {
+    Function { .. } => true,
+    _ => false,
+  }
+}
+
+/// What the kernel is asked of a definition: nothing, its law, the `assert … by` at a node, or the loop invariant at a node, on entry or after each pass.
+type KernelAsk =
+  | NothingAsked
+  | WholeLaw
+  | AssertionAt(usize)
+  | InvariantAt { node: usize, on_entry: Bool }
+
+/// The kernel's answer to `ask` of `key`, run against `kernel_seconds()`: none when the time ran out.
+fn proven_in_time(prover: Translator, key: Id, ask: KernelAsk, cap clock: Clock) -> KernelProof? {
   race {
-    kernel_proof(prover: prover.copy(), key, assert_node) as done => Some(done),
+    kernel_proof(prover: prover.copy(), key, ask) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
   }
 }
 
-/// The kernel's proof of `key` (or of its assertion at `assert_node`) after the laws its proof calls, each in its own race, with the translator for the definitions after it. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
+/// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
 fn proven_after_callees(
   prover: Translator,
   key: Id,
-  assert_node: usize?,
+  ask: KernelAsk,
   cap clock: Clock,
 ) -> (KernelProof?, Translator) {
-  if assert_node is None {
+  if ask is WholeLaw {
     narrow := with_callees_proven(prover: restricted_to(t: prover, key), key, cap clock)
-    match proven_in_time(prover: narrow, key, assert_node, cap clock) {
+    match proven_in_time(prover: narrow, key, ask, cap clock) {
       Some(done) => if !(done.verdict is Unknown { .. }) {
         return (Some(done), prover)
       },
@@ -1629,7 +1684,7 @@ fn proven_after_callees(
     }
   }
   ready := with_callees_proven(prover, key, cap clock)
-  match proven_in_time(prover: ready, key, assert_node, cap clock) {
+  match proven_in_time(prover: ready, key, ask, cap clock) {
     Some(done) => (Some(done), done.prover),
     None => (None, ready),
   }
@@ -1644,7 +1699,7 @@ fn with_callees_proven(prover: Translator, key: Id, cap clock: Clock) -> Transla
     top := mut pending.pop() or (key, true)
     if top.1 {
       if top.0 != key && !law_known(t: working, key: top.0) {
-        match proven_in_time(prover: working, key: top.0, assert_node: None, cap clock) {
+        match proven_in_time(prover: working, key: top.0, ask: WholeLaw, cap clock) {
           Some(done) => {
             working = done.prover
           },
@@ -1664,16 +1719,18 @@ fn with_callees_proven(prover: Translator, key: Id, cap clock: Clock) -> Transla
   working
 }
 
-/// The kernel's proof of the law `key`, or of its assertion at `assert_node`.
-fn kernel_proof(prover: Translator, key: Id, assert_node: usize?) -> KernelProof {
+/// The kernel's answer to `ask` of `key`.
+fn kernel_proof(prover: Translator, key: Id, ask: KernelAsk) -> KernelProof {
   mut working := prover
-  verdict := match assert_node {
-    Some(node) => prove_assert_with(t: mut working, key, node),
-    None => prove_with(t: mut working, key),
+  verdict := match ask {
+    AssertionAt(node) => prove_assert_with(t: mut working, key, node),
+    InvariantAt { node, on_entry } => prove_invariant_with(t: mut working, key, node, on_entry),
+    _ => prove_with(t: mut working, key),
   }
-  reads := match assert_node {
-    Some(node) => read_for_assert(t: working, key, node),
-    None => read_for_law(t: working, key),
+  reads := match ask {
+    AssertionAt(node) => read_for_assert(t: working, key, node),
+    InvariantAt { node, .. } => read_for_invariant(t: working, key, node),
+    _ => read_for_law(t: working, key),
   }
   KernelProof { verdict, reads, prover: working }
 }

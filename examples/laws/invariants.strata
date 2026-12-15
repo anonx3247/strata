@@ -1,0 +1,37 @@
+//! Loop invariants the kernel proves where the solver does not read them: here, invariants that give a lambda to a function.
+
+use generic_recursion.row_cells
+
+/// The values `at` gives for the first `rows` rows of `columns` columns, row by row.
+fn grid_cells[T](rows, columns: usize, at: (usize, usize) -> T) -> []T
+  decreases rows {
+  if rows <= 0 {
+    []
+  } else {
+    grid_cells(rows: rows - 1, columns, at) + row_cells(row: rows - 1, column: columns, at)
+  }
+}
+
+/// Whether each cell of a `count` by `count` grid is on its diagonal, row by row.
+fn diagonal(count: usize) -> []Bool {
+  mut cells: []Bool = []
+  for row in 0..count
+    invariant cells
+      == grid_cells(
+        rows:    row,
+        columns: count,
+        at:      (grid_row, grid_column) -> grid_row == grid_column,
+      ) {
+    for column in 0..count
+      invariant cells
+        == grid_cells(
+          rows:    row,
+          columns: count,
+          at:      (grid_row, grid_column) -> grid_row == grid_column,
+        )
+          + row_cells(row, column, at: (grid_row, grid_column) -> grid_row == grid_column) {
+      mut cells.push(row == column)
+    }
+  }
+  cells
+}
