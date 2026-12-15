@@ -5683,8 +5683,11 @@ fn refines_own_record(l: Lowering, declared: Expression) -> Bool {
   refinement_home(l, declared) is Some && !argument_refines(l, declared)
 }
 
-/// After a write to `place`, checks the `where` of each value the place is a part of, from the nearest out: a change to a part leaves the whole in its type only when the `where` holds again (SPEC.md 8.3).
-fn check_wheres_kept(mut l: Lowering, mut f: Frame, place: Expression) {
+/// After a write to `place` at node `node`, checks the `where` of each value the place is a part of, from the nearest out: a change to a part leaves the whole in its type only when the `where` holds again (SPEC.md 8.3). Nothing is checked when the obligations at the node, which `proven_checks` keys as a call's, are proven.
+fn check_wheres_kept(mut l: Lowering, mut f: Frame, place: Expression, node: usize) {
+  if leaves_out(l, check: f"{l.function} call {node}") {
+    return
+  }
   mut part := place
   while enclosing_value(place: part) is Some(whole) {
     match whole.type_ {
@@ -10746,6 +10749,7 @@ fn lower_function_call(
     site := text_address(mut l, mut f, text: noted)
     _ := foreign_call(mut l, mut f, symbol: "strata_site_note", arguments: [site])
   }
+  written_at := l.next
   result := word(b: mut f.builder, operation: CallNamed { function: entered, arguments: values })
   f.last_values = values
   for held in alive {
@@ -10759,13 +10763,13 @@ fn lower_function_call(
     store_place(mut l, mut f, place: item.place, slot: item.slot)
   }
   for item in pending {
-    check_wheres_kept(mut l, mut f, place: item.place)
+    check_wheres_kept(mut l, mut f, place: item.place, node: written_at)
   }
   for item in places.items() {
-    check_wheres_kept(mut l, mut f, place: item.1)
+    check_wheres_kept(mut l, mut f, place: item.1, node: written_at)
   }
   for viewed in viewed_mutably {
-    check_wheres_kept(mut l, mut f, place: viewed)
+    check_wheres_kept(mut l, mut f, place: viewed, node: written_at)
   }
   read_slot(mut f, slot: saved)
 }
@@ -12060,7 +12064,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       }
       slot := kept(mut f, value: given)
       store_place(mut l, mut f, place, slot)
-      check_wheres_kept(mut l, mut f, place)
+      check_wheres_kept(mut l, mut f, place, node: l.next)
       _ := take(mut l)
     },
     While { condition, invariants, decreases_, body } => {
