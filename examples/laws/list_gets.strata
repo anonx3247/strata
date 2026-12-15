@@ -10,3 +10,14 @@ law get_past_end_is_none(_items: []Int, _place: usize)
 
 law get_of_pushed(_items: []Int, _value: Int)
   holds (_items + [_value]).get(_items.len()) == Some(_value)
+
+law first_of_pushed(_value: Int)
+  holds [_value].first() == Some(_value)
+
+law last_is_some_when_not_empty(_items: []Int)
+  requires _items.len() > 0
+  holds _items.last() == Some(_items[_items.len() - 1])
+
+law last_of_empty_is_none(_items: []Int)
+  requires _items.len() == 0
+  holds _items.last() is None

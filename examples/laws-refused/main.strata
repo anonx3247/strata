@@ -1234,3 +1234,7 @@ fn filled(given: Gauge, steps: usize) -> Gauge {
 /// False when the gauge is below its top and a step is taken: the loop's `where` facts bound the level, they don't fix it.
 law filled_keeps_level(given: Gauge, steps: usize)
   holds filled(given, steps).level == given.level
+/// False for a list of two different items.
+law first_is_last(_items: []Int)
+  requires _items.len() > 0
+  holds _items.first() == _items.last()
