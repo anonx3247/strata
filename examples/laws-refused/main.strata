@@ -691,3 +691,21 @@ law byte_of_front_at_end(front, back: String, index: usize)
   requires index <= front.byte_len()
   holds (front + back).byte_at(index) == front.byte_at(index)
   by simplify
+
+/// The count of bytes in `items`, one at a time.
+fn bytes_counted(items: []u8) -> Int {
+  match items {
+    [] => 0,
+    [_, ..rest] => 1 + bytes_counted(items: rest),
+  }
+}
+
+/// False: a string with a byte has a count of 1 or more.
+law bytes_counted_zero(text: String)
+  holds bytes_counted(items: text.bytes()) == 0
+  by {
+    match text.bytes() {
+      [] => simplify,
+      [head, ..rest] => simplify,
+    }
+  }
