@@ -282,7 +282,7 @@ type FrameOrigin =
   | BodyFrame { callee: String }
   | TypeFrame { refined: String }
 
-/// One definition being run on terms: the term of each binder's node, the terms before the call (for `old`), `it`, the condition of reaching this point, the facts so far, the values returned so far with the condition of each, and how deep in callees' bodies the frame is.
+/// One definition being run on terms: the term of each binder's node, the terms before the call (for `old`), `it`, the condition of reaching this point, the facts so far, the values returned so far with the condition of each and the binders' terms there, and how deep in callees' bodies the frame is.
 type Frame = {
   module:   ModulePath,
   name:     String,
@@ -292,7 +292,7 @@ type Frame = {
   subject:  Int,
   guard:    Int,
   facts:    []Fact,
-  returned: [](Int, Int),
+  returned: [](Int, Int, Dict[Int, Int]),
   emit:     Bool,
   origin:   FrameOrigin,
   stamp:    String,
@@ -1107,6 +1107,22 @@ fn same_bits(mut walk: Walk, frame: Frame, value: Int, to_signed: Bool, node: us
     arguments: [value, whole],
   ) except value
   chosen(mut walk, frame, condition: kept, then: value, otherwise: moved, node)
+}
+
+/// A binder's term when a callee's body is left: at the first `return` whose condition holds, else at the body's end; None when some exit lacks it or gives another sort.
+fn after_returns(mut walk: Walk, frame, inside: Frame, binder: Int, node: usize?) -> Int? {
+  mut value := inside.env.get(binder)?
+  mut index := inside.returned.len().to_int() - 1
+  while index >= 0 {
+    (condition, _, env) := inside.returned[index]
+    there := env.get(binder)?
+    if sort_at(walk, term: there) != sort_at(walk, term: value) {
+      return None
+    }
+    value = chosen(mut walk, frame, condition, then: there, otherwise: value, node)
+    index -= 1
+  }
+  value
 }
 
 /// The value that is `then` where `condition` holds and `otherwise` elsewhere.
@@ -3667,7 +3683,7 @@ fn eval_call(
       mut value := last
       mut index := inside.returned.len().to_int() - 1
       while index >= 0 {
-        (condition, returned) := inside.returned[index]
+        (condition, returned, _) := inside.returned[index]
         value = chosen(mut walk, frame, condition, then: returned, otherwise: value, node)
         index -= 1
       }
@@ -3700,25 +3716,26 @@ fn eval_call(
       for fact in inside.facts {
         mut frame.facts.push(fact)
       }
-      if inside.returned.len() == 0 {
-        mut at: usize = 0
-        for parameter in signature.parameters {
-          if parameter.mode == Mutable && at < layout.parameters.len() {
-            match (inside.env.get(layout.parameters[at]), parameter.id) {
-              (Some(after), Some(id)) => {
-                mut given: usize = 0
-                for argument in arguments {
-                  if argument.parameter == id {
-                    mut changed_inside.insert(key: given, value: after)
-                  }
-                  given += 1
+      mut at: usize = 0
+      for parameter in signature.parameters {
+        if parameter.mode == Mutable && at < layout.parameters.len() {
+          match (
+            after_returns(mut walk, frame, inside, binder: layout.parameters[at], node),
+            parameter.id,
+          ) {
+            (Some(after), Some(id)) => {
+              mut given: usize = 0
+              for argument in arguments {
+                if argument.parameter == id {
+                  mut changed_inside.insert(key: given, value: after)
                 }
-              },
-              _ => (),
-            }
+                given += 1
+              }
+            },
+            _ => (),
           }
-          at += 1
         }
+        at += 1
       }
     },
     None => (),
@@ -5486,7 +5503,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       returned := eval(mut walk, mut frame, expression: value, start)
       state_ensures(mut walk, mut frame, value: returned, node)
       reached := frame.guard
-      mut frame.returned.push((reached, returned))
+      mut frame.returned.push((reached, returned, frame.env))
       frame.guard = walk.no
       unread(mut walk, frame, expression, node, role: "never")
     },
