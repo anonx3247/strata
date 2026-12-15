@@ -253,7 +253,7 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 // ---- what there is ----
 
 // core.memory's `Mutex`: the depth word it gives `strata_heap_copy` for a copy made straight into a heap; core.pages'
-// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark.
+// heap word holding the `Mutex`'s cell; the cell's words of its state and its waking sender; the state's poisoned mark; the cell's word of the body its lock runs.
 #define MUTEX_COPY (-1)
 // core.memory's `ARC_SEAL`: the depth word that has `strata_heap_copy` seal a value for `arc` in place.
 #define ARC_SEAL (-2)
@@ -263,6 +263,7 @@ static void *new_context(char *top, void (*entry)(void *), void *argument) {
 #define MUTEX_STATE 1
 #define MUTEX_SENDER 7
 #define MUTEX_POISONED ((word)1 << 62)
+#define MUTEX_BODY 4
 
 typedef struct Task Task;
 typedef struct Carrier Carrier;
@@ -369,6 +370,7 @@ struct Task {
   Channel *waits_channel;
   int claim;  // 0 while it waits; the arm a peer carried out, plus 1; -1 when it left unclaimed
   Message captures, result;
+  word closure;  // its adopted captures while its body runs, dropped if it stops there
   word value;
   int taken;
   int given;  // its value went to a `strata_task_take`
@@ -2011,6 +2013,9 @@ static void task_end(Task *me, int outcome) {
     if (cell) {
       __atomic_add_fetch(&cell[MUTEX_STATE], MUTEX_POISONED, __ATOMIC_SEQ_CST);
       end_close((End *)cell[MUTEX_SENDER]);
+      word body = cell[MUTEX_BODY];
+      cell[MUTEX_BODY] = 0;
+      drop_by(body, (word)strata_drop_closure);
     }
     strata_heap_set(n->heap->pages);
   }
@@ -2106,6 +2111,15 @@ static void task_stop(Task *me) {
     message_drop(&region->message);
     record_given_back(region, sizeof *region);
   }
+  if (me->closure) {
+    word running = strata_heap;
+    now()->heap = me->heap_now = me->heap;
+    strata_heap_set(me->heap->pages);
+    word closure = me->closure;
+    me->closure = 0;
+    drop_by(closure, (word)strata_drop_closure);
+    strata_heap_set(running);
+  }
   message_drop(&me->captures);
   task_end(me, me->panic_text ? PANICKED : CANCELLED);
 }
@@ -2117,8 +2131,9 @@ static void task_main(void *given) {
   __sanitizer_finish_switch_fiber(NULL, NULL, NULL);
 #endif
   if (cancelled(me)) task_stop(me);
-  word closure = adopt(&me->captures);
+  word closure = me->closure = adopt(&me->captures);
   word result = ((word (*)(word))((word *)closure)[1])(closure);
+  me->closure = 0;
   drop_by(closure, (word)strata_drop_closure);
   me->result = task_value_message(me, result);
   task_end(me, ENDED_WELL);
