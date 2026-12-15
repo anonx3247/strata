@@ -10,6 +10,7 @@ use command.line as command_line
 use command.edit.json_text
 use stored.index.{Index, name_of, key_text}
 use verification.smt.solver.{find_solver, default_budget}
+use verification.kernel.oracle.with_answer
 use verification.smt.terms.{Terms, script, empty_terms}
 use verification.smt.facts.assertions_of
 use verification.smt.verdict.{
@@ -17,6 +18,7 @@ use verification.smt.verdict.{
   Static,
   Fuzz,
   Proven,
+  FailedProof,
   ProvenIfItEnds,
   Refuted,
   Fuzzed,
@@ -960,8 +962,8 @@ pub fn verify_packages(
         mut equations_asked.insert(callee)
         match walk.places.get(callee) {
           Some(called) => if calls_itself(mut walk, key: callee) {
-            found: Translator ! ProofError = match translator {
-              Some(kept) => kept,
+            found := match translator {
+              Some(kept) => Ok(kept),
               None => translator_for(packages),
             }
             match found {
@@ -1204,7 +1206,11 @@ pub fn verify_packages(
         }
         used_kernel = true
         found: Translator ! ProofError = match translator {
-          Some(kept) => kept,
+          Some(kept) => if kept.contracts_proven == contracts_proven {
+            kept
+          } else {
+            translator_for(packages)
+          },
           None => translator_for(packages),
         }
         match found {
@@ -1213,6 +1219,8 @@ pub fn verify_packages(
               prover: Translator { ...found_ready, contracts_proven },
               key:    own,
               ask,
+              solver: settings.solver,
+              cap process,
               cap clock,
             )
             proven := match in_time {
@@ -1658,9 +1666,22 @@ type KernelAsk =
   | InvariantAt { node: usize, on_entry: Bool }
 
 /// The kernel's answer to `ask` of `key`, run against `kernel_seconds()`: none when the time ran out.
-fn proven_in_time(prover: Translator, key: Id, ask: KernelAsk, cap clock: Clock) -> KernelProof? {
+fn proven_in_time(
+  prover: Translator,
+  key: Id,
+  ask: KernelAsk,
+  solver: String,
+  cap process: Process,
+  cap clock: Clock,
+) -> KernelProof? {
   race {
-    kernel_proof(prover: prover.copy(), key, ask) as done => Some(done),
+    kernel_proof(
+      prover: prover.copy(),
+      key,
+      ask,
+      solver: solver.copy(),
+      cap process,
+    ) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
   }
 }
@@ -1670,11 +1691,19 @@ fn proven_after_callees(
   prover: Translator,
   key: Id,
   ask: KernelAsk,
+  solver: String,
+  cap process: Process,
   cap clock: Clock,
 ) -> (KernelProof?, Translator) {
   if ask is WholeLaw {
-    narrow := with_callees_proven(prover: restricted_to(t: prover, key), key, cap clock)
-    match proven_in_time(prover: narrow, key, ask, cap clock) {
+    narrow := with_callees_proven(
+      prover: restricted_to(t: prover, key),
+      key,
+      solver,
+      cap process,
+      cap clock,
+    )
+    match proven_in_time(prover: narrow, key, ask, solver, cap process, cap clock) {
       Some(done) => if !(done.verdict is Unknown { .. }) {
         return (Some(done), prover)
       },
@@ -1683,15 +1712,21 @@ fn proven_after_callees(
       },
     }
   }
-  ready := with_callees_proven(prover, key, cap clock)
-  match proven_in_time(prover: ready, key, ask, cap clock) {
+  ready := with_callees_proven(prover, key, solver, cap process, cap clock)
+  match proven_in_time(prover: ready, key, ask, solver, cap process, cap clock) {
     Some(done) => (Some(done), done.prover),
     None => (None, ready),
   }
 }
 
 /// `prover` with the laws that the proof of `key` names proven first, callees before callers, each in its own race against `kernel_seconds()`; a law proven earlier is not proven again. A callee left unproven is proven again, and fails again, inside its caller's race.
-fn with_callees_proven(prover: Translator, key: Id, cap clock: Clock) -> Translator {
+fn with_callees_proven(
+  prover: Translator,
+  key: Id,
+  solver: String,
+  cap process: Process,
+  cap clock: Clock,
+) -> Translator {
   mut working := prover
   mut visited := [key]
   mut pending: [](Id, Bool) = [(key, false)]
@@ -1699,7 +1734,14 @@ fn with_callees_proven(prover: Translator, key: Id, cap clock: Clock) -> Transla
     top := mut pending.pop() or (key, true)
     if top.1 {
       if top.0 != key && !law_known(t: working, key: top.0) {
-        match proven_in_time(prover: working, key: top.0, ask: WholeLaw, cap clock) {
+        match proven_in_time(
+          prover: working,
+          key:    top.0,
+          ask:    WholeLaw,
+          solver,
+          cap process,
+          cap clock,
+        ) {
           Some(done) => {
             working = done.prover
           },
@@ -1719,13 +1761,40 @@ fn with_callees_proven(prover: Translator, key: Id, cap clock: Clock) -> Transla
   working
 }
 
-/// The kernel's answer to `ask` of `key`.
-fn kernel_proof(prover: Translator, key: Id, ask: KernelAsk) -> KernelProof {
+/// The kernel's proof of the law `key`, the answer to `ask`.
+fn kernel_proof(
+  prover: Translator,
+  key: Id,
+  ask: KernelAsk,
+  solver: String,
+  cap process: Process,
+) -> KernelProof {
   mut working := prover
-  verdict := match ask {
-    AssertionAt(node) => prove_assert_with(t: mut working, key, node),
-    InvariantAt { node, on_entry } => prove_invariant_with(t: mut working, key, node, on_entry),
-    _ => prove_with(t: mut working, key),
+  mut verdict := proof_verdict(t: mut working, key, ask)
+  mut asked := 0
+  while verdict is (FailedProof { .. }) && asked < MOST_ORACLE_QUESTIONS
+    decreases MOST_ORACLE_QUESTIONS - asked {
+    asked += 1
+    question := working.question or break
+    working.question = None
+    answer := oracle_answer(solver, query: question.query, cap process)
+    if answer != "unsat" {
+      verdict = FailedProof {
+        step: "nonlinear",
+        goal: question.query,
+        reason: f"Z3 answers `{answer}`",
+      }
+      break
+    }
+    match with_answer(library: working.library, question) {
+      Ok(answered) => {
+        working.library = answered
+      },
+      Err(_) => {
+        break
+      },
+    }
+    verdict = proof_verdict(t: mut working, key, ask)
   }
   reads := match ask {
     AssertionAt(node) => read_for_assert(t: working, key, node),
@@ -1733,6 +1802,33 @@ fn kernel_proof(prover: Translator, key: Id, ask: KernelAsk) -> KernelProof {
     _ => read_for_law(t: working, key),
   }
   KernelProof { verdict, reads, prover: working }
+}
+
+/// The most questions one proof asks Z3 through its `nonlinear` steps: each answer lets the proof go one step further.
+let MOST_ORACLE_QUESTIONS: Int = 32
+
+/// The kernel's verdict on `ask` of `key`.
+fn proof_verdict(mut t: Translator, key: Id, ask: KernelAsk) -> Verdict {
+  match ask {
+    AssertionAt(node) => prove_assert_with(mut t, key, node),
+    InvariantAt { node, on_entry } => prove_invariant_with(mut t, key, node, on_entry),
+    _ => prove_with(mut t, key),
+  }
+}
+
+/// Z3's first word on a `nonlinear` step's query, within the solver's usual budget: `unsat` proves the step.
+fn oracle_answer(solver, query: String, cap process: Process) -> String {
+  if solver == "" {
+    return "no solver"
+  }
+  match process.run(
+    program:   solver,
+    arguments: ["-in", "-smt2", f"rlimit={default_budget()}"],
+    input:     query,
+  ) {
+    Ok(finished) => finished.output.trimmed(),
+    Err(problem) => problem.message,
+  }
 }
 
 /// Writes `strata.proofs` with every definition's verdicts kept so far, under the stable keys, so a run cut short keeps what it decided.

@@ -149,6 +149,7 @@ use verification.kernel.core.{
   DEFAULT_FUEL,
 }
 use verification.kernel.names.{
+  OracleQuestion,
   NamedTerm,
   Name,
   Number,
@@ -252,6 +253,8 @@ pub type Translator = {
   unequal: []String,
   /// The definitions read for what is being translated now.
   reading: []Id,
+  /// The question to Z3 the last failed proof waited on, if it waited on one.
+  pub question: OracleQuestion? = None,
   /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
   read_for: Dict[String, []Id],
   /// For each law and assert the kernel refused, by `law:NAME` or `assert:KEY:NODE`: the definitions read before it was refused, which a kept refusal stands on.
@@ -729,7 +732,7 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
         library := if family.0 == "Dict" {
           dict_model(mut t, name: opaque, statement)!
         } else {
-          with_declaration(library: t.library, name: opaque, statement)!
+          set_model(mut t, name: opaque, statement)!
         }
         t.library = library
         mut t.types.insert(key: opaque, value: TypeInfo { name: opaque, constructors: [] })
@@ -817,6 +820,17 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
               members: [value],
             )!
           }
+          Name(name)
+        },
+        Refinement { base, .. } where base.form is RecordType => {
+          added_type(
+            mut t,
+            module: found.0,
+            key,
+            definition: found.1.id,
+            type_parameters,
+            members: [base],
+          )!
           Name(name)
         },
         _ => {
@@ -2620,6 +2634,121 @@ fn dict_types(mut t: Translator, f: Frame, e: Expression) -> []NamedTerm ! Proof
   }
 }
 
+/// A set of `T` as a dict from `T` to `Bool`, each item held with `true`; `core:collections.Dict` made first when it is not yet.
+fn set_model(mut t: Translator, name: String, statement: NamedTerm) -> Library ! ProofError {
+  dict := "core:collections.Dict"
+  if !t.types.contains(dict) {
+    t.library = dict_model(
+      mut t,
+      name:      dict,
+      statement: implies(
+        condition:  Name("Type"),
+        conclusion: implies(condition: Name("Type"), conclusion: Name("Type")),
+      ),
+    )!
+    mut t.types.insert(key: dict, value: TypeInfo { name: dict, constructors: [] })
+    mut t.unequal.push(dict)
+  }
+  with_definition(
+    library: t.library,
+    name,
+    statement,
+    value: function_of(
+      binders: [("item", Name("Type"))],
+      body:    call(function: dict, arguments: [Name("item"), Name("Bool")]),
+    ),
+  )
+}
+
+/// The item type of a set, `e`.
+fn set_item(mut t: Translator, f: Frame, e: Expression) -> NamedTerm ! ProofError {
+  match unmoved(e).form {
+    Local { binder } => match f.declared.get(binder.to_int()) {
+      Some(Applied { function: Name(family), arguments }) => if family == "core:collections.Set"
+        && arguments.len() == 1 {
+        return arguments[0]
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  held_item(found: type_term(mut t, frame: f, type_: e.type_ or e)!)
+}
+
+/// The item type of a set type, `found`.
+fn held_item(found: NamedTerm) -> NamedTerm ! ProofError {
+  match found {
+    Applied { function: Name(family), arguments } => if family == "core:collections.Set"
+      && arguments.len() == 1 {
+      arguments[0]
+    } else {
+      unsupported(f"a set of no item type ({term_text(found) or "?"})")
+    },
+    _ => unsupported(f"a set of no item type ({term_text(found) or "?"})"),
+  }
+}
+
+/// A set with no items, of the set type `type_`: the dict with no entries.
+fn set_empty(mut t: Translator, f: Frame, type_: Expression?) -> NamedTerm ! ProofError {
+  item := held_item(
+    found: type_term(mut t, frame: f, type_: type_ or { return unsupported("a set of no type") })!,
+  )!
+  pair := tuple_info(mut t, count: 2)!
+  call(
+    function:  "empty",
+    arguments: [Applied { function: Name(pair.name), arguments: [item, Name("Bool")] }],
+  )
+}
+
+/// `set.contains(item)`: whether the dict that holds the set finds the item.
+fn set_contains(mut t: Translator, mut f: Frame, arguments: []Argument) -> NamedTerm ! ProofError {
+  item := set_item(mut t, f, e: arguments[0].value)!
+  same := same_of(mut t, carrier: item)!
+  operands := values(mut t, mut f, arguments)!
+  found := call(function: "Dict.find", arguments: [item, Name("Bool"), same] + operands)
+  option := option_parts(mut t)!
+  option_match(
+    option,
+    held:    Name("Bool"),
+    subject: found,
+    result:  Name("Bool"),
+    some:    NamedArm { names: ["_"], body: Name("true") },
+    none:    NamedArm { names: [], body: Name("false") },
+  )
+}
+
+/// `set([a, ..])`, a set made from a list of items written out: each item put in turn, with `true`, into the dict with no entries.
+fn set_of_items(
+  mut t: Translator,
+  mut f: Frame,
+  type_: Expression?,
+  items: Expression,
+) -> NamedTerm ! ProofError {
+  elements := match unmoved(items).form {
+    ListLiteral { elements } => elements,
+    _ => {
+      return unsupported("a set made from items not written out")
+    },
+  }
+  item := held_item(
+    found: type_term(mut t, frame: f, type_: type_ or { return unsupported("a set of no type") })!,
+  )!
+  mut made := set_empty(mut t, f, type_)!
+  if elements.len() > 0 {
+    same := same_of(mut t, carrier: item)!
+    for element in elements {
+      element_end := f.next + size(ExpressionNode(element)).to_int()
+      held := value(mut t, mut f, e: element)!
+      made = call(
+        function:  "Dict.put",
+        arguments: [item, Name("Bool"), same, made, held, Name("true")],
+      )
+      f.next = element_end
+    }
+  }
+  made
+}
+
 /// A dict with no entries.
 fn dict_empty(mut t: Translator, f: Frame, type_: Expression?) -> NamedTerm ! ProofError {
   items := match type_term(
@@ -3760,8 +3889,16 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
           operands := values(mut t, mut f, arguments)!
           return call(function: modelled, arguments: operands)
         }
+        if qualified(t, key: definition) == "core:collections.set" && arguments.len() == 1 {
+          return set_of_items(mut t, mut f, type_: e.type_, items: arguments[0].value)
+        }
         if qualified(t, key: definition) == "core:collections.dict" && arguments.len() == 1 {
           return dict_of_pairs(mut t, mut f, type_: e.type_, pairs: arguments[0].value)
+        }
+        if qualified(t, key: definition) == "core:collections.contains"
+          && arguments.len() == 2
+          && set_item(mut t, f, e: arguments[0].value) is Ok(_) {
+          return set_contains(mut t, mut f, arguments)
         }
         dict := dict_method(mut t, f, key: definition, arguments)
         if dict != "" {
@@ -3975,6 +4112,9 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       _ := type_term(mut t, frame: f, type_: e.type_ or e)!
       if qualified(t, key: named) == "core:collections.DictOf" {
         return dict_empty(mut t, f, type_: e.type_)
+      }
+      if qualified(t, key: named) == "core:collections.SetOf" {
+        return set_empty(mut t, f, type_: e.type_)
       }
       member := t.members.get(key_text(named, table: t.index.table)) or {
         return unsupported(f"making a `{qualified(t, key: named)}`")
@@ -7715,6 +7855,69 @@ fn proposition_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTe
   }
 }
 
+/// The refinements of the fields of `record`, the record type of the type `key`, about the value named `name`: each field's, about that field's projection.
+fn field_refinements(
+  mut t: Translator,
+  f: Frame,
+  key: Id,
+  record: Expression,
+  name: String,
+) -> []NamedTerm ! ProofError {
+  fields := match record.form {
+    RecordType { fields: written, .. } => written,
+    _ => return Ok([]),
+  }
+  domain := named_type(mut t, key)!
+  info := t.types.get(key_text(key, table: t.index.table)) or { return Ok([]) }
+  constructor := info.constructors.get(0) or { return Ok([]) }
+  if info.constructors.len() != 1 {
+    return Ok([])
+  }
+  mut found: []NamedTerm = []
+  for position in 0..fields.len() {
+    inner := refinements(mut t, f, type_: fields[position].type_, name: "field.value")!
+    if inner.len() == 0 || raw_of(constructor, position: position.to_int()) != "" {
+      continue
+    }
+    result := type_term(mut t, frame: f, type_: fields[position].type_)!
+    wanted := field_name(t, field: fields[position].id)
+    projection := f"{info.name}.{wanted}"
+    if !t.functions.contains(projection) {
+      t.library = with_definition(
+        library:   t.library,
+        name:      projection,
+        statement: implies(condition: domain, conclusion: result),
+        value:     function_of(
+          binders: [("projected", domain)],
+          body:    MatchOn {
+            others: [],
+            inductive: info.name,
+            parameters: [],
+            motive: function_of(binders: [("_", domain)], body: result),
+            subject: Name("projected"),
+            arms: [
+              NamedArm {
+                names: [f"field{place}" for place in 0..constructor.fields.len()],
+                body: Name(f"field{position}"),
+              },
+            ],
+          },
+        ),
+      )!
+      mut t.functions.insert(key: projection, value: projection)
+    }
+    for one in inner {
+      mut found.push(
+        Applied {
+          function: function_of(binders: [("field.value", result)], body: one),
+          arguments: [call(function: projection, arguments: [Name(name)])],
+        },
+      )
+    }
+  }
+  found
+}
+
 /// The hypotheses a type's refinements give about the value named `name`.
 fn refinements(
   mut t: Translator,
@@ -7742,12 +7945,21 @@ fn refinements(
               ],
             )
           },
-          Refinement { .. } => if type_parameters.len() == 0 {
+          Refinement { base, .. } => if type_parameters.len() == 0 {
             key_home := key_module(index: t.index, key)
-            refinements(
+            home := frame_of(module: found.0, path: key_home, definition: found.1.id)
+            own := refinements(mut t, f: home, type_: value, name)!
+            own + field_refinements(mut t, f: home, key, record: base, name)!
+          } else {
+            Ok([])
+          },
+          RecordType { .. } => if type_parameters.len() == 0 {
+            key_home := key_module(index: t.index, key)
+            field_refinements(
               mut t,
-              f:     frame_of(module: found.0, path: key_home, definition: found.1.id),
-              type_: value,
+              f: frame_of(module: found.0, path: key_home, definition: found.1.id),
+              key,
+              record: value,
               name,
             )
           } else {
@@ -8282,6 +8494,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
       },
       Err(error) => if error.step != "translate" {
         t.read_when_refused = restricted.read_when_refused
+        t.question = error.question
         return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
       },
     }
@@ -8291,6 +8504,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
+      t.question = error.question
       FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
   }
@@ -8475,6 +8689,7 @@ pub fn prove_assert_with(mut t: Translator, key: Id, node: usize) -> Verdict {
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
+      t.question = error.question
       FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
   }
@@ -9660,7 +9875,7 @@ fn mentions(_term: NamedTerm, name: String) -> Bool {
 /// Records that the definition `key` is read for what is being translated now.
 /// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
 /// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
-/// A function known by its contract (`Translator.contracts_proven`): a constant `name` with no value, and the lemma `name.ensures` that for parameters meeting their refinements and the `requires`, the result meets each `ensures`, both on the word of the oracle `the ladder's proof of NAME's ensures`. The lemma is a fact of every goal that reads the function.
+/// A function known by its contract (`Translator.contracts_proven`): a constant `name` with no value, and the lemma `name.ensures` that for parameters meeting their refinements and the `requires`, the result meets its type's refinements and each `ensures`, both on the word of the oracle `the ladder's proof of NAME's ensures`. The lemma is a fact of every goal that reads the function.
 fn contract_known(
   mut t: Translator,
   mut f: Frame,
@@ -9670,6 +9885,7 @@ fn contract_known(
   result: NamedTerm,
   contracts: []Clause,
   contract_nodes: []Int,
+  result_written: Expression,
 ) -> String ! ProofError {
   oracle := f"the ladder's proof of {name}'s ensures"
   t.library = with_admitted(
@@ -9689,6 +9905,14 @@ fn contract_known(
   }
   called := call(function: name, arguments: [Name(binder.0) for binder in plain])
   mut ensured: []NamedTerm = []
+  for refined in conjuncts_of(refinements(mut t, f, type_: result_written, name: "it")!) {
+    mut ensured.push(
+      Applied {
+        function: function_of(binders: [("it", result)], body: refined),
+        arguments: [called],
+      },
+    )
+  }
   for position in 0..contracts.len() {
     f.next = contract_nodes[position]
     match contracts[position].form {
@@ -9882,6 +10106,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
           result:         result_type,
           contracts:      shape.contracts,
           contract_nodes: [node.to_int() for node in layout.contracts],
+          result_written: result,
         )
       }
       mut t.busy.push(text)

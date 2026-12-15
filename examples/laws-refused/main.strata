@@ -78,11 +78,6 @@ law off_by_one(_x: Int)
 law off_by_two(_x: Int)
   holds _x == _x + 2
 
-/// True, and proven by no oracle: none is connected.
-law square_is_not_negative(_x: Int)
-  holds _x * _x >= 0
-  by nonlinear
-
 /// True, with a proof that names a law that is not proven.
 law wrong_fact(_x: Int)
   holds double(_x) + 0 == _x + _x
@@ -574,6 +569,7 @@ law stepped_down_far_is_zero()
   holds stepped_down(count: 1000) == 0
   by compute
 
+<<<<<<< HEAD
 /// Whether `n` is even, through `odd_through_even`.
 fn even_through_odd(n: Int) -> Bool
   decreases 2 * n + 1 {
@@ -614,4 +610,14 @@ law counted_down_wrongly_is_one()
 /// True, but the wrong measure gives the kernel too few rounds to decide it.
 law counted_down_wrongly_is_zero()
   holds counted_down_wrongly(count: 5) == 0
+=======
+/// Whether `items` holds `item`.
+fn held(items: Set[Int], item: Int) -> Bool {
+  items.contains(item)
+}
+
+/// False: 3 is not among them.
+law two_hold_a_third()
+  holds held(items: Set { 1, 2 }, item: 3)
+>>>>>>> origin/main
   by compute

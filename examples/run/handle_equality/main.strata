@@ -1,0 +1,20 @@
+//! Two pointers C made are equal when their addresses are, and hash by their addresses, alone or as a record's field: a `Ptr` is a plain word, never a block to read.
+
+use std.io.Console
+
+/// A record that holds a pointer, compared field by field.
+type Reference = { pointer: Ptr }
+
+fn main(cap console: Console) {
+  first := Ptr(2097153)
+  second := Ptr(4194305)
+  console.print(f"different pointers are equal: {first == second}")
+  console.print(f"a pointer equals itself: {first == Ptr(2097153)}")
+  console.print(
+    f"records of different pointers are equal: {Reference { pointer: first } == Reference { pointer: second }}",
+  )
+  mut seen: Set[Ptr] = Set {}
+  mut seen.insert(first)
+  mut seen.insert(second)
+  console.print(f"pointers in a set: {seen.len()}")
+}

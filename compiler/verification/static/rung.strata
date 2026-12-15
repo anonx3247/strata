@@ -1811,8 +1811,8 @@ law proves_is_sound(known: Known, goal: Formula, world: World)
 /// What is known before any fact has a bound and a flag for each pair of names.
 law nothing_known_sized(names: []String)
   requires names.len() <= 18446744073709551615
-  holds nothing_known(names).bound.len() == names.len() * names.len()
-    && nothing_known(names).has.len() == names.len() * names.len()
+  holds Int(nothing_known(names).bound.len()) == Int(names.len()) * Int(names.len())
+    && Int(nothing_known(names).has.len()) == Int(names.len()) * Int(names.len())
   by {
     nothing_known_bound_cell(names)
     nothing_known_has_cell(names)
