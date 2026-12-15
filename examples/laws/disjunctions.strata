@@ -1,0 +1,14 @@
+/// Laws that read a disjunction once a hypothesis refutes one side.
+
+/// The right side of a requires `a == 0 || b == 1` holds where `a` is not 0 (the lemma `right`).
+law right_side_holds(a: Int, b: Int)
+  requires a == 0 || b == 1
+  holds a == 0 || b == 1
+  by {
+    if a == 0 {
+      compute
+    } else {
+      lemma right: b == 1 by compute
+      compute
+    }
+  }
