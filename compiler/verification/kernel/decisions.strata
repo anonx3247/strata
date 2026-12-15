@@ -4274,7 +4274,7 @@ pub fn integer_recursion_lemmas(
   ) {
     Ok(larger) => {
       known = larger
-      made = [made[0], next_name, made[1]]
+      made = [f"{name}.zero", next_name, f"{name}.step"]
     },
     Err(_) => {},
   }
