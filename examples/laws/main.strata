@@ -377,6 +377,17 @@ law slice_of_one(text: String, index: usize)
   holds text.slice(from: index, to: index + 1).bytes() == [text.byte_at(index)]
   by simplify
 
+/// A string's length fits in a `usize`.
+law length_fits(text: String)
+  holds text.byte_len() <= 18446744073709551615
+  by simplify
+
+/// One past a position inside a string still fits in a `usize`.
+law past_index_fits(text: String, index: usize)
+  requires index < text.byte_len()
+  holds index.to_int() + 1 <= 18446744073709551615
+  by simplify
+
 /// The count of bytes in `items`, one at a time.
 fn bytes_counted(items: []u8) -> Int {
   match items {
@@ -394,3 +405,20 @@ law bytes_counted_natural(text: String)
       [head, ..rest] => simplify,
     }
   }
+
+/// `text` with `count` more `a`s, through a binding in the step.
+fn with_more_a(text: String, count: Int) -> String
+  decreases count {
+  if count <= 0 {
+    text
+  } else {
+    longer := text + "a"
+    with_more_a(text: longer, count: count - 1)
+  }
+}
+
+/// One step of `with_more_a` adds an `a` first.
+law with_more_a_step(text: String, count: Int)
+  requires count > 0
+  holds with_more_a(text, count) == with_more_a(text: text + "a", count: count - 1)
+  by simplify

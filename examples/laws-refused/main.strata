@@ -692,6 +692,16 @@ law byte_of_front_at_end(front, back: String, index: usize)
   holds (front + back).byte_at(index) == front.byte_at(index)
   by simplify
 
+/// False: a string may be one byte shorter than the most a `usize` holds.
+law length_below_largest(text: String)
+  holds text.byte_len() <= 18446744073709551614
+  by simplify
+
+/// False: two long strings appended may be longer than a `usize` holds.
+law appended_length_fits(first, second: String)
+  holds first.byte_len() + second.byte_len() <= 18446744073709551615
+  by simplify
+
 /// The first byte `separator` at or past `from`, else the text's length.
 fn next_separator(text: String, separator: u8, from: usize) -> usize
   requires from <= text.byte_len()
@@ -914,3 +924,31 @@ law pushed_last_keeps()
 law opened_log_keeps()
   holds opened_log(log: Log { open: 0, entries: [1] }).entries == [1]
   by compute
+
+/// `total` plus `count`, through a binding in the step.
+fn counted_up(total, count: Int) -> Int
+  decreases count {
+  if count <= 0 {
+    total
+  } else {
+    more := total + 1
+    counted_up(total: more, count: count - 1)
+  }
+}
+
+/// False: one step adds one.
+law counted_up_keeps(total: Int)
+  holds counted_up(total, count: 1) == total
+  by compute
+
+/// False: in the second branch `a` is not 1, which does not rule out `a == 0`, so the right side is not known.
+law right_side_unrefuted(a: Int, b: Int)
+  requires a == 0 || b == 1
+  holds b == 1
+  by {
+    if a == 1 {
+      compute
+    } else {
+      compute
+    }
+  }

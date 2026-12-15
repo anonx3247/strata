@@ -413,19 +413,14 @@ pub fn resolution_depth(solver: Solver, declared: Type, fuel: usize) -> usize?
       _ => 0,
     },
     TypeNamed { arguments, .. } => deepest_part(solver, parts: arguments, fuel),
-    TypeRecord { fields, .. } => deepest_part(
-      solver,
-      parts: [field.type_ for field in fields],
-      fuel,
-    ),
+    TypeRecord { fields, .. } => deepest_field(solver, fields, fuel),
     TypeTuple { elements } => deepest_part(solver, parts: elements, fuel),
     TypeSum { members } => deepest_part(solver, parts: members, fuel),
     TypeFunction { parameters, result } => {
-      mut parts := [parameter.type_ for parameter in parameters]
-      mut parts.push(result)
-      deepest_part(solver, parts, fuel)
+      deepest := deepest_parameter(solver, parameters, fuel)?
+      deepest.max(resolution_depth(solver, declared: result, fuel)?.saturating_add(1))
     },
-    TypeRefined { base, .. } => resolution_depth(solver, declared: base, fuel)? + 1,
+    TypeRefined { base, .. } => resolution_depth(solver, declared: base, fuel)?.saturating_add(1),
     TypeGeneric { .. } => 0,
     TypeValue { .. } => 0,
     TypeAnyValue => 0,
@@ -435,14 +430,37 @@ pub fn resolution_depth(solver: Solver, declared: Type, fuel: usize) -> usize?
 /// One more than the deepest of `parts` by `resolution_depth`; 0 for none.
 fn deepest_part(solver: Solver, parts: []Type, fuel: usize) -> usize?
   decreases fuel, parts {
-  mut deepest: usize = 0
-  for part in parts {
-    depth := resolution_depth(solver, declared: part, fuel)?
-    if depth + 1 > deepest {
-      deepest = depth + 1
-    }
+  match parts {
+    [] => 0,
+    [head, ..rest] => {
+      depth := resolution_depth(solver, declared: head, fuel)?.saturating_add(1)
+      depth.max(deepest_part(solver, parts: rest, fuel)?)
+    },
   }
-  deepest
+}
+
+/// One more than the deepest of `fields`' types by `resolution_depth`; 0 for none.
+fn deepest_field(solver: Solver, fields: []RecordField, fuel: usize) -> usize?
+  decreases fuel, fields {
+  match fields {
+    [] => 0,
+    [head, ..rest] => {
+      depth := resolution_depth(solver, declared: head.type_, fuel)?.saturating_add(1)
+      depth.max(deepest_field(solver, fields: rest, fuel)?)
+    },
+  }
+}
+
+/// One more than the deepest of `parameters`' types by `resolution_depth`; 0 for none.
+fn deepest_parameter(solver: Solver, parameters: []FunctionParameter, fuel: usize) -> usize?
+  decreases fuel, parameters {
+  match parameters {
+    [] => 0,
+    [head, ..rest] => {
+      depth := resolution_depth(solver, declared: head.type_, fuel)?.saturating_add(1)
+      depth.max(deepest_parameter(solver, parameters: rest, fuel)?)
+    },
+  }
 }
 
 /// The depth of `declared` once resolved all through, in a solver whose
@@ -486,16 +504,22 @@ law binding_shortens_chain(solver: Solver, index: usize, bound: Type)
 /// so no path follows more bindings than there are variables. `bind`
 /// establishes it by the occurs check (`binding_keeps_acyclic`).
 pub fn acyclic(solver: Solver) -> Bool {
-  for index in 0..solver.bindings.len() {
-    if resolution_depth(
+  acyclic_from(solver, index: 0)
+}
+
+/// `acyclic` for the variables from `index` on.
+fn acyclic_from(solver: Solver, index: usize) -> Bool
+  decreases solver.bindings.len() - index {
+  if index >= solver.bindings.len() {
+    true
+  } else {
+    resolution_depth(
       solver,
       declared: TypeVariable { index },
       fuel:     solver.bindings.len(),
-    ) is None {
-      return false
-    }
+    ) is Some(_)
+      && acyclic_from(solver, index: index + 1)
   }
-  true
 }
 
 /// Binding keeps the substitution free of cycles: the occurs check refuses
