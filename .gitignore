@@ -3,7 +3,11 @@ target/
 __pycache__/
 *.pyc
 
-# the proof cache (SPEC.md 8.7): local, never committed
+# the proofs (SPEC.md 8.7) are committed for compiler, core and std; an
+# example's or a scratch package's stay local
 strata.proofs
 !core/strata.proofs
+!std/strata.proofs
+!compiler/strata.proofs
+strata.proofs.writing
 .DS_Store

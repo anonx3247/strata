@@ -1424,7 +1424,7 @@ Results are kept between runs in a cache derived from the text, so a command red
 | entry | key | holds |
 |---|---|---|
 | checked clean | the hash of its text, its module's imports, the `interface_hash` of each name it refers to, and the compiler's hash (section 8.8) | that its body checked with no problem, and its `interface_hash` and `code_hash` |
-| verdicts | `code_hash`, stamp, prover version | kept in the package's `strata.proofs` (section 8.7), not in the store |
+| verdicts | `code_hash`, stamp, prover hash | kept in the package's `strata.proofs` (section 8.7), not in the store |
 | test result | `code_hash`, stamp, the seed | passed or the failure |
 | compiled code | `code_hash`, stamp, the compiler's hash, the build profile | the definition's LLVM text |
 
@@ -2166,11 +2166,15 @@ Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges'
 ### 8.7 The proof cache
 
 - A package keeps its verdicts in one file, `strata.proofs`, beside `strata.toml`. For each obligation it holds the definition's code hash and stamp, the obligation's node, the verdict, and the rung that gave it.
-- A verdict is reused when the definition's code hash and stamp are the ones it was found with, and the prover's version is the same. The compiler's own build doesn't enter the key: rebuilding `strata` invalidates nothing.
+- A verdict is reused when the definition's code hash and stamp are the ones it was found with, and the prover is the same. The prover is named by the hash of the code hashes (section 4.1) of its own definitions (the compiler's `verification` folder) and the solver's budget: a change to the prover's code invalidates every verdict; its formatting, its comments and a change elsewhere in the compiler none (user, 2026-12-14). The committed file may lag behind the code: `verify` fills in what is missing.
+- **`verify` works a little at a time** (user, 2026-12-14). It writes `strata.proofs` as soon as each function or law is decided, so a run stopped part way keeps every verdict found before it stopped. A rerun skips every obligation the file holds for the same hashes and prover, and asks only the missing ones. A run stopped by a time limit (the solver's or the kernel's) is never kept as a verdict: it is asked again next time. So the file can be filled in small runs (one module at a time, at quiet moments), and a law proven once stays proven.
+- A verdict of the kernel is reused as the others are, with the hashes of the definitions the kernel read: while none of them changed, the kernel is not run again.
+- A stamp holds, for each callee a proof read, its interface hash and whether it is pure (a call of a pure function is one function of the logic): a callee that stops being pure changes its callers' stamps.
 - When a stamp changes, the obligations of that definition are proven again; the others' verdicts stand. `verify` then costs about the work of what changed.
 - With each Z3 verdict it also keeps the obligation's unsat core: the names of the few facts the solver used. After an edit that changes a stamp, `verify` asks the solver again with those facts and the facts of what changed, and falls back to the full query only if that fails. A core is a speed aid, not a proof: it is never checked as one.
+- **The file is committed** (user, 2026-12-14), so `verify` on a fresh clone reuses every verdict found before it and proves only what changed. A change to proven code commits the refreshed file with it. The file holds no proofs: a verdict is trusted as the machine that found it was, and what a release ships for a reader to check is its certificate (section 8.8).
+- The file can be deleted at any time: the next `verify` proves everything again. It is therefore never merged by hand: when two branches both change it, the merge takes either side's file and `verify` refreshes it, reusing every verdict whose keys still hold and proving the rest.
 - Planned, once `strata.proofs` keeps kernel verdicts: a law whose kernel verdict is kept for the same code hash and prover hash is not proven again in a later run. A proof that names it gets a named trusted constant whose statement is the law's translated statement, marked "proven by the kernel in an earlier run; replayed by the certificate check" (section 8.8).
-- The file holds no proofs. It is a local cache, never committed (`strata new` adds it to `.gitignore`): it can be deleted at any time, and the next `verify` proves everything again. What a release ships is its certificate (section 8.8).
 
 ### 8.8 Certificates
 
@@ -2226,7 +2230,7 @@ type Procedure = | Arithmetic | Nonlinear | Bits | Compute | Auto
 The rules of sections 8.7 and 8.8 bind; the lab measures how they perform:
 
 - A loop that changes several variables as a fold over a tuple of them.
-- `strata.proofs` keyed by code hash, stamp and prover version, with the rung recorded.
+- `strata.proofs` keyed by code hash, stamp and the prover's hash, with the rung recorded; committed with the package.
 - Certificates: written with `--certify`, checked by `check-certificate`, on a release of the compiler.
 - Reproducible builds checked from a second machine.
 
@@ -3465,7 +3469,7 @@ Every command behaves in one of two ways, decided when it starts:
 
 A rewrite is offered only when expanding the generic or compile-time code gives back the current tree exactly, exceptions included, so behaviour can't change and no proof is needed. It is shown as a diff, never applied on its own, and `check` may suggest it. It uses the derive hook, type values and loops evaluated while compiling (section 6.7), nothing more. *Open:* how much of each sibling a shared shape must cover, and whether siblings are compared only within a module or across modules.
 
-**`new NAME`** outside a package makes a package: its `strata.toml`, a `main` module, and a `.gitignore` holding `strata.proofs` and `.strata/`.
+**`new NAME`** outside a package makes a package: its `strata.toml`, a `main` module, and a `.gitignore` holding `.strata/` (`strata.proofs` is committed, section 8.7).
 
 **`revert NAME [COMMIT]`** puts one definition back as it was before a commit changed it, through `edit`'s path, and shows the diff.
 
@@ -3473,7 +3477,7 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 
 **`check`** checks the package, or a selector, as its text is written: names, types, mutability, capabilities, the duty to close. It reports each error with its place, the code around it highlighted, and what to write instead where there is one.
 
-**`verify [SELECTOR]`** proves obligations (section 8) and streams one line per obligation as it is decided: its place, the condition, the verdict in its colour with the rung that gave it, and for a refuted one its counterexample as code. A law's line shows its `///` doc. It ends with the count per verdict.
+**`verify [SELECTOR]`** proves obligations (section 8), reusing the verdicts of the package's committed `strata.proofs` (section 8.7) and writing it back, and streams one line per obligation as it is decided: its place, the condition, the verdict in its colour with the rung that gave it, and for a refuted one its counterexample as code. A law's line shows its `///` doc. It ends with the count per verdict.
 - `--rung static|z3|kernel`, `--require proven`, `--assumed` (lists every trusted contract), `--no-cache`, `--jobs N`.
 
 **`test [NAME]`** runs tests, each with its capabilities mocked (section 6.10) and its tasks on a seeded scheduler. It also runs each example the proof cache hasn't proven (section 8.1), the same way. It streams one line per test and example with its `///` doc. A failing example shows what its call gave and what was expected. A failure shows the assertion, the values in it, the trace, and the seed; `--seed N` replays a failing order.

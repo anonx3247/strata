@@ -1,0 +1,6 @@
+//! The prover's hash, which keys every package's `strata.proofs` (SPEC.md 8.7): `tools/prover-hash.sh --write` writes it, and `tools/check.sh check` refuses it when it is not that of the other modules of `compiler/verification`.
+
+/// The hash of the code hashes of the definitions of the other modules of `compiler/verification`, as `tools/prover-hash.sh` computes it.
+pub fn prover_hash() -> String {
+  "3fef456cb2fbf1f0"
+}
