@@ -318,3 +318,19 @@ law mixed_four()
 law gcd_of_negative()
   holds gcd(-12, 18) == 6
   by compute
+
+fn first_unequal(_rounds: Int where it > 0, _start, _taken: Int) -> Int {
+  mut at := _start
+  mut tried := 0
+  while tried < _rounds && at == _taken
+    decreases _rounds - tried {
+    at += 1
+    tried += 1
+  }
+  at
+}
+
+law first_unequal_stays(rounds, start, taken: Int)
+  requires rounds > 0 && start != taken
+  holds first_unequal(rounds, start, taken) == start
+  by simplify
