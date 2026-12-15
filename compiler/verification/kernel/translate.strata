@@ -306,6 +306,12 @@ type Frame = {
   may_return: Bool,
   /// Whether a function's body is read for the values its `mut` parameters end with: a value its last place gives is not read.
   discards_result: Bool,
+  /// Whether the expression read now runs once, before the rest of its statement, whenever the statement runs: a call there that changes an argument is read ahead of the statement, into `ahead`.
+  may_go_ahead: Bool,
+  /// The calls that change an argument, read ahead of the statement read now: each one's value as `ahead.N`, then the new values of what it changes.
+  ahead: []Entry,
+  /// The variables the calls in `ahead` change.
+  ahead_changed: []String,
 }
 
 fn unsupported(_what: String) -> ProofError {
@@ -340,6 +346,9 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     self_applied: None,
     may_return: false,
     discards_result: false,
+    may_go_ahead: false,
+    ahead: [],
+    ahead_changed: [],
   }
 }
 
@@ -2909,9 +2918,29 @@ fn value(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofErr
   end := f.next + size(ExpressionNode(e)).to_int()
   was := f.may_return
   f.may_return = was && is_tail_form(e)
+  was_ahead := f.may_go_ahead
+  f.may_go_ahead = was_ahead && runs_parts_once(e)
   result := value_inside(mut t, mut f, e)
   f.may_return = was
+  f.may_go_ahead = was_ahead
   f.next = end
+  result
+}
+
+/// Whether an expression runs its parts at most once, before its own value, so a call among them may be read ahead of its statement. Of an `if`, a `match`, `and` and `or` only the first part counts: `value_inside` turns `may_go_ahead` off for the others.
+fn runs_parts_once(_expression: Expression) -> Bool {
+  match _expression.form {
+    Block { .. } | Lambda { .. } | Return { .. } => false,
+    _ => true,
+  }
+}
+
+/// Reads `e` with `may_go_ahead` off: a part that runs only on some paths.
+fn conditional_value(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofError {
+  was := f.may_go_ahead
+  f.may_go_ahead = false
+  result := value(mut t, mut f, e)
+  f.may_go_ahead = was
   result
 }
 
@@ -3773,10 +3802,28 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         }
         use_ := memory_use(mut t, key: definition)
         if mutable_positions(t, key: definition).len() > 0 || use_ == 2 {
-          if !f.may_return {
-            return unsupported("a call that changes an argument inside an expression")
+          if f.may_return {
+            return changing_call(mut t, mut f, definition, arguments, type_: e.type_)!.0
           }
-          return changing_call(mut t, mut f, definition, arguments, type_: e.type_)!.0
+          if !f.may_go_ahead {
+            return unsupported("a call that changes an argument where it may not run")
+          }
+          if is_memory_write(t, key: definition) {
+            return unsupported("a write to memory whose result is read")
+          }
+          (made, after, changed) := changing_call(
+            mut t,
+            mut f,
+            definition,
+            arguments,
+            type_: e.type_,
+          )!
+          name := f"ahead.{f.ahead.len()}"
+          domain := type_term(mut t, frame: f, type_: e.type_ or e)!
+          mut f.ahead.push(Entry { name, domain, term: made, parts: None })
+          f.ahead += rebound(mut t, changed, term: after)!
+          f.ahead_changed += [one.name for one in changed]
+          return Name(name)
         }
         name := function_added(mut t, key: definition)!
         items := call_items(mut t, f, definition, arguments, type_: e.type_)!
@@ -4010,8 +4057,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
     },
     If { condition, then, otherwise } => {
       tested := value(mut t, mut f, e: condition)!
-      first := value(mut t, mut f, e: then)!
-      second := value(mut t, mut f, e: otherwise)!
+      first := conditional_value(mut t, mut f, e: then)!
+      second := conditional_value(mut t, mut f, e: otherwise)!
       result := type_term(mut t, frame: f, type_: e.type_ or e)!
       MatchOn {
         others: [],
@@ -4027,6 +4074,7 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         return unsupported("a named match")
       }
       matched := value(mut t, mut f, e: subject)!
+      f.may_go_ahead = false
       domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
       result := type_term(mut t, frame: f, type_: e.type_ or e)!
       saved := f
@@ -4080,12 +4128,12 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
     },
     And { left, right } => {
       first := value(mut t, mut f, e: left)!
-      second := value(mut t, mut f, e: right)!
+      second := conditional_value(mut t, mut f, e: right)!
       call(function: "Bool.and", arguments: [first, second])
     },
     Or { left, right } => {
       first := value(mut t, mut f, e: left)!
-      second := value(mut t, mut f, e: right)!
+      second := conditional_value(mut t, mut f, e: right)!
       call(function: "Bool.or", arguments: [first, second])
     },
     ListLiteral { elements } => {
@@ -4597,8 +4645,9 @@ fn changed_by(
     Block { statements, result } => {
       for statement in statements {
         match statement {
-          Assign { place, .. } => {
+          Assign { place, value: given } => {
             note_changed(mut t, f, place, before, mut found)!
+            changed_by(mut t, f, e: given, before, mut found)!
           },
           Evaluate { value: inner } => {
             changed_by(mut t, f, e: inner, before, mut found)!
@@ -4640,12 +4689,34 @@ fn changed_by(
             }
           }
         }
+        for argument in arguments {
+          changed_by(mut t, f, e: argument.value, before, mut found)!
+        }
         ()
       },
-      _ => (),
+      _ => parts_changed_by(mut t, f, e, before, mut found),
     },
-    _ => (),
+    _ => parts_changed_by(mut t, f, e, before, mut found),
   }
+}
+
+/// `changed_by` of each expression directly inside `e`.
+fn parts_changed_by(
+  mut t: Translator,
+  f: Frame,
+  e: Expression,
+  before: Int,
+  mut found: []Changed,
+) -> () ! ProofError {
+  for child in children(ExpressionNode(e)) {
+    match child {
+      ExpressionNode(part) => {
+        changed_by(mut t, f, e: part, before, mut found)!
+      },
+      _ => {},
+    }
+  }
+  ()
 }
 
 /// The values of some changed variables together: the one, or a tuple of them; with its type.
@@ -5907,9 +5978,9 @@ fn entries_of(
                   arguments: [Applied { function: Name(pair.name), arguments }],
                 )
               } else {
-                value(mut t, mut f, e: given)!
+                value_ahead(mut t, mut f, e: given, mut entries)!
               },
-              _ => value(mut t, mut f, e: given)!,
+              _ => value_ahead(mut t, mut f, e: given, mut entries)!,
             }
             mut entries.push(Entry { name, domain, term: one, parts: None })
           },
@@ -5928,7 +5999,7 @@ fn entries_of(
               read
             }
             domain := type_term(mut t, frame: f, type_: pattern.type_ or { given.type_ or given })!
-            one := value(mut t, mut f, e: given)!
+            one := value_ahead(mut t, mut f, e: given, mut entries)!
             mut entries.push(
               Entry { name: "_", domain, term: one, parts: (info, items, shape.names) },
             )
@@ -5938,7 +6009,7 @@ fn entries_of(
           Local { binder } => {
             domain := type_term(mut t, frame: f, type_: place.type_ or place)!
             f.next += 1
-            one := value(mut t, mut f, e: given)!
+            one := value_ahead(mut t, mut f, e: given, mut entries)!
             mut entries.push(
               Entry {
                 name: bound_name(frame: f, binder: binder.to_int()),
@@ -5978,6 +6049,31 @@ fn entries_of(
     }
   }
   entries
+}
+
+/// A statement's value, `e`, with the calls in it that change an argument read ahead: their entries go onto `entries`, before the statement's own. Refused when the value reads a variable such a call changes, since the order of the two would be lost.
+fn value_ahead(
+  mut t: Translator,
+  mut f: Frame,
+  e: Expression,
+  mut entries: []Entry,
+) -> NamedTerm ! ProofError {
+  outer := (f.may_go_ahead, f.ahead, f.ahead_changed)
+  f.may_go_ahead = true
+  f.ahead = []
+  f.ahead_changed = []
+  attempt := value(mut t, mut f, e)
+  ahead := f.ahead
+  changed := f.ahead_changed
+  f.may_go_ahead = outer.0
+  f.ahead = outer.1
+  f.ahead_changed = outer.2
+  one := attempt!
+  if changed.any(name -> mentions(one, name)) {
+    return unsupported("a statement that reads a variable a call in it changes")
+  }
+  entries += ahead
+  one
 }
 
 /// A loop read as a map: `mut made: List[U] = []`, then `for item in items { mut made.push(e) }`, makes `made` the list of `e` for each item, built by the recursor of `items`' type. `None` when the three are another shape.

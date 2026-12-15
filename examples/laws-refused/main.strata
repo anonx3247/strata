@@ -356,7 +356,10 @@ law built_small_field(x: Int)
   holds Holder { small: x + 1, other: 0 }.small < 10
 
 /// Three shades; the law below names only two of them.
-type Shade = | Red | Green | Blue
+type Shade =
+  | Red
+  | Green
+  | Blue
 
 /// 1 for red, 2 for green, 3 for any other shade.
 fn shade_rank(shade: Shade) -> Int {
@@ -428,3 +431,22 @@ law lowered_to_one_wrong(start: Int)
   requires start >= 1
   holds lowered_to_one(start) >= 1
   by unfold lowered_to_one
+
+fn take_one(mut _counter: Int) -> Int {
+  before := _counter
+  _counter -= 1
+  before
+}
+
+/// A false law over a changing call inside an expression in an `if`: the change reaches past the `if`.
+fn taken_inside_if(_start: Int) -> Int {
+  mut counter := _start
+  if _start < 10 {
+    first := take_one(mut counter) + 1
+  }
+  counter
+}
+
+law taken_inside_if_unchanged()
+  holds taken_inside_if(3) == 3
+  by simplify
