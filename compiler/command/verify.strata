@@ -1,4 +1,4 @@
-//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]` (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. A loop invariant the solver leaves unknown goes to the kernel. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each definition decided anew, so a stopped run keeps what it found. A kernel proof runs against `kernel_seconds()`, and one stopped by a time limit is not kept, so the next run asks it again; `--retry-unknown` asks every kept unknown again.
+//! `strata verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--retry-unknown] [--workers N] [--times] [--scripts] [--z3 PATH]` (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. A loop invariant the solver leaves unknown for want of what the kernel reads goes to the kernel. `strata.proofs` keeps each definition's verdicts for its code hash and the hashes of what its proofs read, unless `--no-cache`; it is written after each definition decided anew, so a stopped run keeps what it found. A kernel proof runs against `kernel_seconds()`, and one stopped by a time limit is not kept, so the next run asks it again; `--retry-unknown` asks every kept unknown again.
 
 use std.fs.Files
 use std.process.Process
@@ -1120,7 +1120,7 @@ pub fn verify_packages(
         } else if kernel_decides
           && is_function(placed.function)
           && (asked.kind == InvariantOnEntry || asked.kind == InvariantAfterPass)
-          && (seen.outcome.verdict is Unknown { .. }
+          && (kernel_may_read(seen.outcome.verdict)
             || seen.outcome.verdict is Proven { rung: Kernel, .. }) {
           InvariantAt { node: asked.obligation.node, on_entry: asked.kind == InvariantOnEntry }
         } else {
@@ -1553,6 +1553,16 @@ fn equations_in_time(prover: Translator, key: Id, cap clock: Clock) -> Equations
   race {
     equations_asked(prover: prover.copy(), key) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
+  }
+}
+
+/// Whether an unknown verdict rests on what the encoder does not read but the kernel does: a form such as a lambda, a callee known by its contract alone, or a loop in a callee's body.
+fn kernel_may_read(_verdict: Verdict) -> Bool {
+  match _verdict {
+    Unknown { reason: NotEncoded { reason } } => reason.contains("the encoder does not read")
+      || reason.contains("known by its contract alone")
+      || reason.contains("a loop in a callee's body"),
+    _ => false,
   }
 }
 
