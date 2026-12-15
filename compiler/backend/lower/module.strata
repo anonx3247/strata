@@ -15304,7 +15304,9 @@ fn lower_indexed(
     Some(facts) => against_library(mut l, library: facts),
     None => {},
   }
-  lowered_program(mut l, entry: "strata$entry")
+  program := lowered_program(mut l, entry: "strata$entry")
+  kept_until_exit(l)
+  program
 }
 
 /// The problem lowering against a library gives (`mismatch_prefix`) when `l` needs a layout or a tag of core's or std's that the library, lowered with `boxed` and `tagged`, did not settle on; none when the program fits it.
