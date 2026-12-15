@@ -1,0 +1,11 @@
+main.natural_from node 21, refinement written in place: proven [static] (static pass)
+main.natural_from node 21, index in range: proven [static] (static pass)
+main.natural_from node 27, integer in range: proven [static] (static pass)
+main.natural_from node 28, integer in range: proven [static] (static pass)
+main.natural_from node 28, termination: proven [static] (static pass)
+main.all_natural node 7, integer in range: proven [static] (static pass)
+main.no_numbers node 5, ensures: unknown: not encoded (no counterexample: it rests on the call of natural_from, known by its contract alone) (full query)
+main.one node 5, ensures: proven [z3] by 1 facts (full query)
+main.none node 5, ensures: refuted [z3] when  (full query)
+7 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 1 unknown, 0 failed proofs
+exit 1

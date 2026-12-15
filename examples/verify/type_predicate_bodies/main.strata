@@ -1,0 +1,44 @@
+//! A type's predicate that calls a function with a body: what the body says is kept for the obligation on the predicate.
+
+/// Whether every item from `index` on is at least zero.
+fn natural_from(items: []Int, index: usize) -> Bool
+  decreases items.len() - index {
+  if index >= items.len() {
+    true
+  } else {
+    items[index] >= 0 && natural_from(items, index: index + 1)
+  }
+}
+
+/// Whether every item is at least zero.
+fn all_natural(numbers: Numbers) -> Bool {
+  natural_from(items: numbers.items, index: 0)
+}
+
+/// Whether the count is above zero.
+fn counted(tally: Tally) -> Bool {
+  tally.count > 0
+}
+
+/// Numbers none of which is negative.
+type Numbers = { items: []Int } where all_natural(numbers: it)
+
+/// A count above zero.
+type Tally = { count: Int } where counted(tally: it)
+
+/// No numbers: not refuted, since it rests on `natural_from`.
+fn no_numbers() -> Numbers {
+  Numbers { items: [] }
+}
+
+/// One counted: proven by `counted`'s body.
+fn one() -> Tally {
+  Tally { count: 1 }
+}
+
+/// None counted: refuted by `counted`'s body.
+fn none() -> Tally {
+  Tally { count: 0 }
+}
+
+fn main() {}
