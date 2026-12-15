@@ -5770,13 +5770,13 @@ fn gotten_index(mut walk: Walk, definition: Id, values: []Int) -> Int? {
   }
   if Some(definition) == walk.logic.keys.list_get && values.len() == 2 {
     return if sort_at(walk, term: values[1]) == IntegerSort {
-      Some(values[1])
+      values[1]
     } else {
       None
     }
   }
   if Some(definition) == walk.logic.keys.list_first && values.len() == 1 {
-    return Some(integer(terms: mut walk.logic.terms, value: 0))
+    return integer(terms: mut walk.logic.terms, value: 0)
   }
   if Some(definition) == walk.logic.keys.list_last && values.len() == 1 {
     length := apply(
