@@ -1,0 +1,14 @@
+//! Laws about sets, which the kernel holds as dicts from their items to `true`.
+
+/// Whether `items` holds `item`.
+pub fn held(items: Set[Int], item: Int) -> Bool {
+  items.contains(item)
+}
+
+law empty_holds_nothing(item: Int)
+  holds held(items: Set {}, item) == false
+  by compute
+
+law two_hold_the_second()
+  holds held(items: Set { 1, 2 }, item: 2)
+  by compute
