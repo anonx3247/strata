@@ -3033,6 +3033,20 @@ fn eval_call(
       _ => (),
     }
   }
+  if plain
+    && (Some(definition) == walk.logic.keys.text_add
+      || Some(definition) == walk.logic.keys.joined_pair
+      || Some(definition) == walk.logic.keys.text_contains)
+    && values.len() == 2
+    && sort_at(walk, term: values[0]) is (SequenceSort { .. })
+    && sort_at(walk, term: values[0]) == sort_at(walk, term: values[1]) {
+    operator: Operator = if Some(definition) == walk.logic.keys.text_contains {
+      smt_terms.SequenceContains
+    } else {
+      smt_terms.SequenceConcat
+    }
+    return made(mut walk, frame, operator, arguments: values, expression, node)
+  }
   if Some(definition) == walk.logic.keys.panic {
     oblige_constant(mut walk, frame, kind: PanicUnreachable, node, holds_: false, blocked: None)
   }

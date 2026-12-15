@@ -1,0 +1,8 @@
+main.after_empty node 5, ensures says something: says something (full query)
+main.after_empty node 11, ensures: proven [z3] by 0 facts (full query)
+main.holds_parts node 11, ensures says something: says something (full query)
+main.holds_parts node 17, ensures: proven [z3] by 0 facts (full query)
+main.longer node 9, ensures says something: says something (static pass)
+main.longer node 15, ensures: refuted [z3] when main.longer#3.parameter = (as seq.empty (Seq Int)), main.longer#1.parameter = (as seq.empty (Seq Int)) (full query)
+2 proven, 0 proven if they end, 1 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1

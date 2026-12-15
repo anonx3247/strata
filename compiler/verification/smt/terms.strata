@@ -49,6 +49,7 @@ pub type Operator =
   | SequenceConcat
   | SequenceLength
   | SequenceAt
+  | SequenceContains
   | Construct { pub datatype: String, pub constructor: String }
   | FieldOf { pub datatype: String, pub constructor: String, pub field: String }
   | IsConstructor { pub datatype: String, pub constructor: String }
@@ -184,6 +185,7 @@ pub fn operator_text(_operator: Operator) -> String {
     SequenceConcat => "seq.++",
     SequenceLength => "seq.len",
     SequenceAt => "seq.nth",
+    SequenceContains => "seq.contains",
     Construct { datatype, constructor } => f"|{datatype}.{constructor}|",
     FieldOf { datatype, constructor, field } => f"|{datatype}.{constructor}.{field}|",
     IsConstructor { datatype, constructor } => f"(_ is |{datatype}.{constructor}|)",
@@ -229,6 +231,7 @@ pub fn operator_key(_operator: Operator) -> String {
     SequenceConcat => "SequenceConcat",
     SequenceLength => "SequenceLength",
     SequenceAt => "SequenceAt",
+    SequenceContains => "SequenceContains",
     Construct { datatype, constructor } => f"Construct|{datatype}|{constructor}",
     FieldOf { datatype, constructor, field } => f"FieldOf|{datatype}|{constructor}|{field}",
     IsConstructor { datatype, constructor } => f"IsConstructor|{datatype}|{constructor}",
@@ -579,6 +582,14 @@ pub fn result_sort(terms: Terms, operator: Operator, sorts: []Sort) -> Sort ! Te
       }
       each_is(operator, sorts, expected: first, least: 1, most: 1)!
       IntegerSort
+    },
+    SequenceContains => {
+      first := first_sort(operator, sorts, least: 2)!
+      if !(first is SequenceSort { .. }) {
+        return WrongSort { operator: operator_key(operator), position: 0, found: first }
+      }
+      each_is(operator, sorts, expected: first, least: 2, most: 2)!
+      BooleanSort
     },
     SequenceAt => {
       if sorts.len() != 2 {
