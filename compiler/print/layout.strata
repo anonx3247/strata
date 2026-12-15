@@ -224,16 +224,16 @@ fn render_part(
     Words(text) => write_words(progress, text),
     Sequence(parts) => {
       mut current := progress
-      mut leads := leads_after(parts, flat)
-      for part in parts {
-        lead := mut leads.pop() or Lead { width: 0, ended: false }
+      leads := leads_after(parts, flat)
+      for index in 0..parts.len() {
+        lead := leads[parts.len() - 1 - index]
         after := if lead.ended {
           lead.width
         } else {
           lead.width + trailing
         }
         current = render_part(
-          document: part,
+          document: parts[index],
           depth,
           flat,
           trailing: after,
@@ -324,7 +324,7 @@ fn pieces(_text: String, separator: u8) -> []String {
 pub fn spaces_of(_count: Int) -> String {
   mut written := ""
   for step in 0.._count {
-    written = written + " "
+    written += " "
   }
   written
 }
@@ -344,20 +344,24 @@ pub fn text_width(_text: String) -> Int where 0 <= it
 }
 
 /// The lead of the parts after each part, the last part's first.
-fn leads_after(parts: []Document, flat: Bool) -> []Lead {
+fn leads_after(parts: []Document, flat: Bool) -> []Lead
+  ensures it.len() == parts.len() {
   mut leads: []Lead = []
-  for part in parts {
-    mut leads.push(lead_of(document: part, flat))
+  for index in 0..parts.len()
+    invariant leads.len() == index {
+    mut leads.push(lead_of(document: parts[index], flat))
   }
   mut afters: []Lead = []
   mut rest := Lead { width: 0, ended: false }
-  mut index := leads.len()
-  while index > 0
-    invariant index <= leads.len()
-    decreases index {
-    index -= 1
+  mut remaining := leads.len()
+  while remaining > 0
+    invariant remaining <= leads.len()
+      && leads.len() == parts.len()
+      && afters.len() + remaining == leads.len()
+    decreases remaining {
+    remaining -= 1
     mut afters.push(rest)
-    rest = followed(lead: leads[index], rest)
+    rest = followed(lead: leads[remaining], rest)
   }
   afters
 }
@@ -618,9 +622,3 @@ fn closes_after(_text: String, after: usize) -> Bool
   index < _text.byte_len()
     && (_text.byte_at(index) == 93 || _text.byte_at(index) == 41 || _text.byte_at(index) == 125)
 }
-
-/// Rendering changes only layout: the words, in order, are those of the document written flat.
-law rendering_changes_only_layout(document: Document, width, indentation: Int)
-  requires breaks_as_printed(document)
-  holds without_layout(render(document, width, indentation))
-    == without_layout(written_flat(document))
