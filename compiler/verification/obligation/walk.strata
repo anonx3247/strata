@@ -968,8 +968,7 @@ fn take_named_type_facts(
   mut walk: Walk,
   mut frame: Frame,
   roots: Dict[Int, Expression],
-  binder: Int,
-  value: Int,
+  binder, value: Int,
 ) {
   match roots.get(binder) {
     Some(root) => match named_type_of(walk, place: root) {
@@ -983,7 +982,7 @@ fn take_named_type_facts(
 /// The `Local` expression a place starts at, as `root_local` finds its binder.
 fn root_local_expression(_place: Expression) -> Expression? {
   match _place.form {
-    Local { .. } => Some(_place),
+    Local { .. } => _place,
     FieldAccess { record, .. } => root_local_expression(record),
     TupleElement { tuple, .. } => root_local_expression(tuple),
     Call { arguments, .. } => root_local_expression(arguments.first()?.value),
@@ -996,7 +995,7 @@ fn named_type_of(walk: Walk, place: Expression) -> Expression? {
   declared := place.type_?
   match declared.form {
     Global { key } => match entry_of(index: walk.logic.index, key) {
-      Some(lower_index.TypeEntry { .. }) => Some(declared),
+      Some(lower_index.TypeEntry { .. }) => declared,
       _ => None,
     },
     _ => None,
