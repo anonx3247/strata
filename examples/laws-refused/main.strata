@@ -989,3 +989,13 @@ fn flipped(value: Int) -> Bool {
 /// Not proven: read as its body, `flipped` would contradict itself and prove anything.
 law flipped_settles()
   holds flipped(value: 0) && !flipped(value: 0)
+
+/// Its measure does not go down, so its termination is refuted and a call of it is not its body.
+fn flipped_measured(value: Int) -> Bool
+  decreases value {
+  !flipped_measured(value)
+}
+
+/// Not proven: read as its body, `flipped_measured` would contradict itself and prove anything.
+law flipped_measured_settles()
+  holds flipped_measured(value: 0) && !flipped_measured(value: 0)
