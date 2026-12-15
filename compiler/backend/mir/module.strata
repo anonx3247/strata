@@ -270,9 +270,9 @@ pub type Routine = {
 }
 
 /// What a landing pad lets go of: one holder for each of `drops`, of a value, and for each of `slots`, of what a counted slot holds.
-pub type Cleanup = { pub drops: []CleanupDrop, pub slots: []CleanupDrop }
+pub type Cleanup = { pub dups: []CleanupDrop, pub drops: []CleanupDrop, pub slots: []CleanupDrop }
 
-/// One holder a landing pad drops: of the value or slot `held`, or of its word `word` when it is an aggregate, released by `release`.
+/// One holder a landing pad drops, or gives first: of the value or slot `held`, or of its word `word` when it is an aggregate, released by `release`.
 pub type CleanupDrop = { pub held: usize, pub word: usize?, pub release: String }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`. With a `crossing`, `name` is a routine taking and giving words that converts them to and from the C types of the function `crossing.symbol` (SPEC.md 11.1); without one, `name` is the C function, which takes and gives words.
