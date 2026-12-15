@@ -4279,7 +4279,10 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       if is_atom(index: walk.logic.index, key) {
         mut walk.atoms.insert(key: constant, value: key)
       } else {
-        mut walk.gaps.insert(key: constant, value: "a constant whose value the encoder does not read")
+        mut walk.gaps.insert(
+          key:   constant,
+          value: "a constant whose value the encoder does not read",
+        )
       }
       constant
     },
