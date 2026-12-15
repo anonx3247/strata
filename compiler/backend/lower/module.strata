@@ -12064,7 +12064,8 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       }
       slot := kept(mut f, value: given)
       store_place(mut l, mut f, place, slot)
-      check_wheres_kept(mut l, mut f, place, node: l.next)
+      written_at := l.next
+      check_wheres_kept(mut l, mut f, place, node: written_at)
       _ := take(mut l)
     },
     While { condition, invariants, decreases_, body } => {
