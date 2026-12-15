@@ -954,15 +954,24 @@ fn bool_facts(library: Library, goal: Goal) -> [](Term, Term) {
 /// `0 <= a % b` and `a % b < b` for each remainder `a % b` (core's or a machine integer's) in `goal` whose `a >= 0` and `b >= 1` arithmetic proves, by `Integer.remainder_nonnegative` and `Integer.remainder_below`.
 fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
   table := library.table
-  bound := table.get("Integer.remainder_nonnegative") or { return [] }
-  below := table.get("Integer.remainder_below") or { return [] }
-  remainder := table.get("Integer.remainder") or { return [] }
-  mut heads := [remainder]
-  match table.get("Integer.truncated_remainder") {
-    Some(truncated) => mut heads.push(truncated),
-    None => (),
+  mut kinds: [](Term, Term, Term) = []
+  for (head, bound, below) in [
+    ("Integer.remainder", "Integer.remainder_nonnegative", "Integer.remainder_below"),
+    (
+      "Integer.truncated_remainder",
+      "Integer.truncated_remainder_nonnegative",
+      "Integer.truncated_remainder_below",
+    ),
+  ] {
+    match (table.get(head), table.get(bound), table.get(below)) {
+      (Some(function), Some(bound_lemma), Some(below_lemma)) => mut kinds.push(
+        (function, bound_lemma, below_lemma),
+      ),
+      _ => (),
+    }
   }
-  mut pairs: [](Term, Term) = []
+  heads := [kind.0 for kind in kinds]
+  mut pairs: [](Term, Term, Term) = []
   size := goal.context.len()
   mut terms := [goal.statement]
   for position in 0..size {
@@ -972,7 +981,8 @@ fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
     remainders_in(term, heads, depth: 0, found: mut pairs)
   }
   mut facts: [](Term, Term) = []
-  for (a, b) in pairs {
+  for (head, a, b) in pairs {
+    kind := kinds.filter(one -> one.0 == head)[0]
     dividend := linear(
       library,
       goal: Goal { ...goal, statement: less_equal(left: IntegerLiteral(0), right: a) },
@@ -983,17 +993,17 @@ fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
     )
     match (dividend, divisor) {
       (Ok(dividend_proof), Ok(divisor_proof)) => {
-        left := apply(function: remainder, arguments: [a, b])
+        left := apply(function: head, arguments: [a, b])
         mut facts.push(
           (
             less_equal(left: IntegerLiteral(0), right: left),
-            apply(function: bound, arguments: [a, b, dividend_proof, divisor_proof]),
+            apply(function: kind.1, arguments: [a, b, dividend_proof, divisor_proof]),
           ),
         )
         mut facts.push(
           (
             less_equal(left: add(left, right: IntegerLiteral(1)), right: b),
-            apply(function: below, arguments: [a, b, dividend_proof, divisor_proof]),
+            apply(function: kind.2, arguments: [a, b, dividend_proof, divisor_proof]),
           ),
         )
       },
@@ -1003,11 +1013,11 @@ fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
   facts
 }
 
-/// Adds to `found` the operands of each application of one of `heads` to two arguments in `term`, outside its binders (`depth` binders in).
-fn remainders_in(term: Term, heads: []Term, depth: usize, mut found: [](Term, Term)) {
+/// Adds to `found` the head and operands of each application of one of `heads` to two arguments in `term`, outside its binders (`depth` binders in).
+fn remainders_in(term: Term, heads: []Term, depth: usize, mut found: [](Term, Term, Term)) {
   (head, arguments) := spine(term)
   if arguments.len() == 2 && heads.contains(head) && depth == 0 {
-    pair := (arguments[0], arguments[1])
+    pair := (head, arguments[0], arguments[1])
     if !found.contains(pair) {
       mut found.push(pair)
     }

@@ -221,7 +221,12 @@ fn note_all(environment: Environment, term: Term, mut foldings: []Folding) -> ()
 /// The functions `simplify` never opens to decide a choice inside: division, known by the division identity and the remainder's bounds, and `Integer.evaluated_into`, known by `Integer.evaluated_into_gives`, which `simplified` rewrites with once the statement holds it. On literals they compute.
 fn kept_folded(library: Library) -> []Term {
   mut kept: []Term = []
-  for name in ["Integer.divide", "Integer.evaluated_into", "Integer.remainder"] {
+  for name in [
+    "Integer.divide",
+    "Integer.evaluated_into",
+    "Integer.remainder",
+    "Integer.truncated_remainder",
+  ] {
     match library.table.get(name) {
       Some(constant) => mut kept.push(constant),
       None => (),
@@ -374,7 +379,7 @@ fn noted(
     (head, arguments) := spine(pattern)
     mut settled_arguments: []Term = []
     for argument in arguments {
-      mut settled_arguments.push(normalize_arguments(environment, term: argument)!)
+      mut settled_arguments.push(normalize_arguments(environment, term: argument, mut foldings)!)
     }
     settled_pattern := apply(function: head, arguments: settled_arguments)
     if settled_pattern != pattern {
@@ -387,14 +392,28 @@ fn noted(
 }
 
 /// `term`, a recursor's argument, in normal form: a lambda's body under its binders.
-fn normalize_arguments(environment: Environment, term: Term) -> Term ! KernelError {
+fn normalize_arguments(
+  environment: Environment,
+  term: Term,
+  mut foldings: []Folding,
+) -> Term ! KernelError {
   match term {
     Lambda { domain, body } => Lambda {
-      domain: normalize(environment, term: domain, fuel: 1000)!,
-      body: normalize_arguments(environment, term: body)!,
+      domain: normalize_with(environment, term: domain, mut foldings)!,
+      body: normalize_arguments(environment, term: body, mut foldings)!,
     },
-    _ => normalize(environment, term, fuel: 1000),
+    _ => normalize_with(environment, term, mut foldings),
   }
+}
+
+/// `normalize` with the definitions already noted in `foldings`, noting there those `term` adds.
+fn normalize_with(
+  environment: Environment,
+  term: Term,
+  mut foldings: []Folding,
+) -> Term ! KernelError {
+  note_all(environment, term, mut foldings)!
+  settled(environment, term, fuel: 1000, mut foldings)
 }
 
 /// The call of a noted definition that `term`, an elimination waiting for its value, is the value of.
@@ -954,7 +973,11 @@ pub fn equality_sides(_statement: Term) -> (Term, Term, Term)? {
 /// The pattern of the law `proof` proves, when its normal statement is an equality under any number of variables, and its left side is more than one of them.
 fn pattern_of(library: Library, context: []Term, proof: Term) -> Pattern? ! KernelError {
   statement := infer(environment: library.environment, context, term: proof, fuel: DEFAULT_FUEL)!
-  mut body := normalize(environment: library.environment, term: statement, fuel: 1000)!
+  mut body := if kept_folded(library).any(kept -> holds_term(term: statement, part: kept)) {
+    statement
+  } else {
+    normalize(environment: library.environment, term: statement, fuel: 1000)!
+  }
   mut variables: usize = 0
   mut domains: []Term = []
   mut going := true
