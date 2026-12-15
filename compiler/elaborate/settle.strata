@@ -41,6 +41,8 @@ pub type SettleContext = {
   pub binders:      []usize,
   pub self_generic: Bool,
   pub targets:      []SettledTarget?,
+  /// The slots whose types are being settled: a node in one of their refinements typed by the slot again (`it` of `n: usize where it < 1000`) is left without a type.
+  pub settling: []usize,
 }
 
 pub fn settle_definition(context: SettleContext, definition: Definition) -> Definition {
@@ -135,12 +137,13 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
         if marker.type_ is Some(_) {
           return typed
         }
-        match match place_of(id) {
-          Some(place) => context.slots.get(place),
-          None => None,
-        } {
+        place := place_of(id) or { return typed }
+        if context.settling.contains(place) {
+          return None
+        }
+        match context.slots.get(place) {
           Some(declared) => settle_expression(
-            context,
+            context:    SettleContext { ...context, settling: context.settling + [place] },
             expression: type_expression(
               core:         context.core,
               binders:      context.binders,
