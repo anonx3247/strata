@@ -2,6 +2,7 @@
 
 use elaborate.types
 use syntax.tree
+use syntax.tree.numbered_path
 use syntax.walk
 use syntax.tree.{
   Id,
@@ -369,7 +370,9 @@ fn function_interface(
         for parameter in written_parameters {
           if parameter.mode != Capability {
             options += 1
-            if options > 1 || parameter.mode != Plain {
+            if options > 1
+              || parameter.mode != Plain
+              || !reads_options(state, name: parameter.name) {
               report(
                 mut state,
                 position: parameter.position,
@@ -1050,6 +1053,24 @@ fn contracts(
 
 fn boolean(_state: State) -> Type {
   TypeNamed { key: _state.core.bool, arguments: [] }
+}
+
+/// Whether the parameter of `main` bound last as `name` has a type deriving std's `cli.CommandLine`, so std reads it from the command line (SPEC.md 13).
+fn reads_options(state: State, name: String) -> Bool {
+  contracts: Dict[String, Entry] = state.world.module_names.get(
+    numbered_path(package: "std", path: ["cli"]),
+  ) or { return false }
+  wanted: Entry = contracts.get("CommandLine") or { return false }
+  mut given: Type? = None
+  for local in state.locals {
+    if local.name == name {
+      given = Some(local.type_)
+    }
+  }
+  match given {
+    Some(found) => types.derives(world: state.world, declared: found, contract_key: wanted.key),
+    None => false,
+  }
 }
 
 /// The type parameters in scope with the refinements in their value types settled, as a body reads them.
