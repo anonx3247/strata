@@ -212,7 +212,7 @@ pub fn counts_no_plain_word(_routine: Routine) -> Bool {
 
 /// The values of a routine that are never a block's address, flagged by index: those `never_counted` makes but an aggregate's words, then, in one more walk, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it.
 fn plain_words(_routine: Routine) -> []Bool {
-  mut never := filled_list(count: _routine.values, item: false)
+  mut never := filled_list(count: _routine.value_kinds.len(), item: false)
   mut mixed := filled_list(count: _routine.slots, item: false)
   for block in _routine.blocks {
     for instruction in block.instructions {
@@ -342,7 +342,7 @@ fn work_of(routine: Routine, instruction: Instruction, zeros: IndexSet[ValueInde
       instruction.operation
     },
     SwapSlot { slot, value } => if zeros.contains(value) {
-      if instruction.defines.value < routine.values {
+      if instruction.defines.value < routine.value_kinds.len() {
         ReadSlot(slot)
       } else {
         None
@@ -365,7 +365,7 @@ pub fn same_work(before, after: Routine) -> Bool {
       Some(other) => {
         mut zeros: IndexSet[ValueIndex] = index_set()
         for instruction in other.instructions {
-          if instruction.defines.value >= before.values
+          if instruction.defines.value >= before.value_kinds.len()
             && instruction.operation is IntegerConstant(_) {
             mut zeros.insert(instruction.defines)
           }
@@ -1061,7 +1061,7 @@ noalloc fn is_aggregate_part(_operation: Operation) -> Bool {
 
 /// The kinds of a routine's values and slots, completed: lowering gave the kind of each value it knew the type of; a call's result has the kind its callee gives; a slot has the kind of a value written to it or read from it, and so do the other values written to it and read from it.
 fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: Routine) -> Facts {
-  mut values: KindTable[ValueIndex] = kind_table(count: routine.values)
+  mut values: KindTable[ValueIndex] = kind_table(count: routine.value_kinds.len())
   never := plain_words(routine)
   mut index: usize = 0
   for kind in routine.value_kinds {
@@ -1240,8 +1240,8 @@ fn lent_slots(
   mut changed := true
   while changed {
     changed = false
-    mut lasting: []Bool = list_with_room(room: routine.values)
-    for value in 0..routine.values {
+    mut lasting: []Bool = list_with_room(room: routine.value_kinds.len())
+    for value in 0..routine.value_kinds.len() {
       mut lasting.push(
         value < routine.parameters.len()
           && !kept.contains(ValueIndex(value))
@@ -1303,9 +1303,9 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut lent_reads: IndexDict[ValueIndex, SlotIndex] = index_dict()
   mut held_by_caller: IndexDict[SlotIndex, Operation] = index_dict()
   mut at := 0
-  mut borrowed: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
-  mut lent_results: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
-  mut plain_words: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
+  mut borrowed: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
+  mut lent_results: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
+  mut plain_words: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
   for block in routine.blocks {
     if at > 0 {
       mut borrowed.next_block()
@@ -2210,11 +2210,11 @@ fn counted_from(
   live := live_at_starts(facts, routine: direct)
   afters := [live_after(live, block) for block in direct.blocks]
   starts := held_at_starts(facts, routine: direct, afters)
-  mut r := rewrite_for(values: routine.values, slots: routine.slots)
+  mut r := rewrite_for(values: routine.value_kinds.len(), slots: routine.slots)
   mut blocks: []BasicBlock = list_with_room(room: direct.blocks.len())
   mut last: BlockNumbers[SlotIndex] = block_numbers(count: routine.slots)
   mut reads: BlockNumbers[SlotIndex] = block_numbers(count: routine.slots)
-  mut uses: BlockNumbers[ValueIndex] = block_numbers(count: routine.values)
+  mut uses: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
   mut index: usize = 0
   for block in direct.blocks {
     made_block := counted_block(
@@ -2257,7 +2257,6 @@ fn counted_from(
     name: routine.name,
     parameters: routine.parameters,
     result: routine.result,
-    values,
     slots: routine.slots,
     blocks,
     value_kinds,
@@ -2318,7 +2317,6 @@ fn sample_routine(
     name,
     parameters: parameters_,
     result: Word,
-    values,
     slots,
     blocks,
     value_kinds,

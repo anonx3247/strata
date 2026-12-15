@@ -221,7 +221,7 @@ fn note_all(environment: Environment, term: Term, mut foldings: []Folding) -> ()
 /// The functions `simplify` never opens to decide a choice inside: division, known by the division identity and the remainder's bounds, and `Integer.evaluated_into`, known by `Integer.evaluated_into_gives`, which `simplified` rewrites with once the statement holds it. On literals they compute.
 fn kept_folded(library: Library) -> []Term {
   mut kept: []Term = []
-  for name in ["Integer.divide", "Integer.evaluated_into"] {
+  for name in ["Integer.divide", "Integer.evaluated_into", "Integer.remainder"] {
     match library.table.get(name) {
       Some(constant) => mut kept.push(constant),
       None => (),
