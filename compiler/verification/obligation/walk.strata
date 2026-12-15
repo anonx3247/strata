@@ -520,6 +520,21 @@ fn holds_refined_parts(walk: Walk, node: Node, mut seen: []String) -> Bool {
   false
 }
 
+/// The value of a constant written as an integer literal, or the negation of one.
+fn written_integer(walk: Walk, written: Expression) -> Int? {
+  match written.form {
+    Integer { value: Small(number) } => number,
+    Call { target: Static { definition, .. }, arguments } => if arguments.len() == 1
+      && name_of(index: walk.logic.index, key: definition) == "neg"
+      && key_text(definition, table: walk.logic.index.table).starts_with("core:") {
+      0 - written_integer(walk, written: arguments[0].value)?
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
 /// Whether a part of a type is refined or sized itself, or has such a part.
 fn part_is_refined(walk: Walk, node: Node, mut seen: []String) -> Bool {
   match node {
@@ -4247,12 +4262,9 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       }
       match entry_of(index: walk.logic.index, key) {
         Some(lower_index.ConstantEntry { home }) => match home.top.form {
-          tree.Constant { value: written, .. } => match written.form {
-            Integer { value: literal } => match literal {
-              Small(number) => return integer(terms: mut walk.logic.terms, value: number),
-              _ => (),
-            },
-            _ => (),
+          tree.Constant { value: written, .. } => match written_integer(walk, written) {
+            Some(number) => return integer(terms: mut walk.logic.terms, value: number),
+            None => (),
           },
           _ => (),
         },
@@ -4266,6 +4278,8 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       constant := unknown(terms: mut walk.logic.terms, standing, sort) except { return walk.yes }
       if is_atom(index: walk.logic.index, key) {
         mut walk.atoms.insert(key: constant, value: key)
+      } else {
+        mut walk.gaps.insert(key: constant, value: "a constant whose value the encoder does not read")
       }
       constant
     },
