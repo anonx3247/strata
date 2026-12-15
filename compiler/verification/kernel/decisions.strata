@@ -991,6 +991,78 @@ fn with_division(_library: Library) -> Library ! ProofError {
       ),
     ),
   )!
+  library = added(
+    library,
+    name:      "Integer.same_value_refutes",
+    statement: for_all(
+      binders: two
+        + [("fails", refuted), ("equal", equals(carrier: integer(), left: a, right: b))],
+      body:    Name("False"),
+    ),
+    steps:     [
+      Fact {
+        name: "known",
+        proof: absurd(
+          goal:   Name("False"),
+          value:  same_value(left: a, right: b),
+          holds_: call(
+            function:  "Equal.recursor",
+            arguments: [
+              integer(),
+              a,
+              function_of(
+                binders: [
+                  ("c", integer()),
+                  ("_", equals(carrier: integer(), left: a, right: Name("c"))),
+                ],
+                body:    is_true(same_value(left: a, right: Name("c"))),
+              ),
+              call(function: "Integer.same_value_reflexive", arguments: [a]),
+              b,
+              Name("equal"),
+            ],
+          ),
+          fails:  Name("fails"),
+        ),
+      },
+    ],
+  )!
+  library = added(
+    library,
+    name:      "Or.right_unless_left",
+    statement: for_all(
+      binders: [
+        ("p", Name("Type")),
+        ("q", Name("Type")),
+        ("held", call(function: "Or", arguments: [Name("p"), Name("q")])),
+        ("fails", call(function: "Not", arguments: [Name("p")])),
+      ],
+      body:    Name("q"),
+    ),
+    steps:     [
+      Match {
+        subject: "held",
+        arms: [
+          ProofArm {
+            names: ["left"],
+            proof: [
+              Fact {
+                name: "known",
+                proof: call(
+                  function:  "False.recursor",
+                  arguments: [
+                    function_of(binders: [("_", Name("False"))], body: Name("q")),
+                    call(function: "fails", arguments: [Name("left")]),
+                  ],
+                ),
+              },
+            ],
+          },
+          ProofArm { names: ["right"], proof: [Fact { name: "known", proof: Name("right") }] },
+        ],
+      },
+    ],
+  )!
   continuation := ("continue", implies(condition: integer(), conclusion: Name("result")))
   counted_binders: [](String, NamedTerm) = [
     ("result", Name("Type")),

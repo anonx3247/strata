@@ -5665,6 +5665,66 @@ fn unique_block(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex?
   }
 }
 
+/// The value a place is part of, one step up: the record of a field, the tuple of an element, the collection of an element read by a call.
+fn enclosing_value(place: Expression) -> Expression? {
+  match place.form {
+    FieldAccess { record, .. } => record,
+    TupleElement { tuple, .. } => tuple,
+    Call { arguments, .. } => match arguments.first() {
+      Some(first) => first.value,
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// Whether a type is a record its own definition refines by its `where`, so every value of it holds the `where` (SPEC.md 8.3).
+fn refines_own_record(l: Lowering, declared: Expression) -> Bool {
+  refinement_home(l, declared) is Some && !argument_refines(l, declared)
+}
+
+/// Whether a value `place` is a part of has a type that is a record its definition refines (`refines_own_record`).
+fn has_where_above(l: Lowering, place: Expression) -> Bool {
+  mut part := place
+  while enclosing_value(place: part) is Some(whole) {
+    match whole.type_ {
+      Some(declared) => if refines_own_record(l, declared: concrete(l, type_: declared)) {
+        return true
+      },
+      None => {},
+    }
+    part = whole
+  }
+  false
+}
+
+/// After a write to `place` at node `node`, checks the `where` of each value the place is a part of, from the nearest out: a change to a part leaves the whole in its type only when the `where` holds again (SPEC.md 8.3). Nothing is checked when the obligations at the node, which `proven_checks` keys as a call's, are proven.
+fn check_wheres_kept(mut l: Lowering, mut f: Frame, place: Expression, node: usize) {
+  if leaves_out(l, check: f"{l.function} call {node}") {
+    return
+  }
+  mut part := place
+  while enclosing_value(place: part) is Some(whole) {
+    match whole.type_ {
+      Some(declared) => if refines_own_record(l, declared: concrete(l, type_: declared)) {
+        value := read_place(mut l, mut f, place: whole)
+        slot := kept(mut f, value)
+        concrete_type := concrete(l, type_: declared)
+        check_refinement(
+          mut l,
+          mut f,
+          declared: concrete_type,
+          start:    None,
+          slot,
+          what: "a value changed in part",
+        )
+      },
+      None => {},
+    }
+    part = whole
+  }
+}
+
 /// Gives a place the value in `slot`: a variable is written; a field or an element is written in its record's block, made held once first.
 fn store_place(mut l: Lowering, mut f: Frame, place: Expression, slot: SlotIndex) {
   match place_word(mut l, mut f, place) {
@@ -10484,6 +10544,7 @@ fn lower_function_call(
   mut places: Dict[usize, Expression] = Dict {}
   mut lent: Dict[usize, Expression] = Dict {}
   mut pending: []WriteBack = []
+  mut viewed_mutably: []Expression = []
   mut bound: Dict[usize, Variable] = Dict {}
   mut in_order: []Expression = []
   mut defaulted := false
@@ -10549,6 +10610,9 @@ fn lower_function_call(
           )
           mut views.insert(position)
           mut view_values.insert(key: position, value: view)
+          if parameter.mode is Mutable {
+            mut viewed_mutably.push(expression_)
+          }
         } else if is_compile_time_type(index: l.index, type_: parameter.type_) {
           match known_value(mut l, expression: expression_, what: "an argument of this type") {
             Some(known_argument) => {
@@ -10700,17 +10764,37 @@ fn lower_function_call(
     site := text_address(mut l, mut f, text: noted)
     _ := foreign_call(mut l, mut f, symbol: "strata_site_note", arguments: [site])
   }
+  written_at := l.next
   result := word(b: mut f.builder, operation: CallNamed { function: entered, arguments: values })
   f.last_values = values
   for held in alive {
     _ := read_slot(mut f, slot: held)
   }
-  if pending.len() == 0 {
+  mut kept_wheres: []Expression = []
+  for item in pending {
+    if has_where_above(l, place: item.place) {
+      mut kept_wheres.push(item.place)
+    }
+  }
+  for item in places.items() {
+    if has_where_above(l, place: item.1) {
+      mut kept_wheres.push(item.1)
+    }
+  }
+  for viewed in viewed_mutably {
+    if has_where_above(l, place: viewed) {
+      mut kept_wheres.push(viewed)
+    }
+  }
+  if pending.len() == 0 && kept_wheres.len() == 0 {
     return result
   }
   saved := kept(mut f, value: result)
   for item in pending {
     store_place(mut l, mut f, place: item.place, slot: item.slot)
+  }
+  for place in kept_wheres {
+    check_wheres_kept(mut l, mut f, place, node: written_at)
   }
   read_slot(mut f, slot: saved)
 }
@@ -12005,6 +12089,8 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       }
       slot := kept(mut f, value: given)
       store_place(mut l, mut f, place, slot)
+      written_at := l.next
+      check_wheres_kept(mut l, mut f, place, node: written_at)
       _ := take(mut l)
     },
     While { condition, invariants, decreases_, body } => {
@@ -13689,11 +13775,13 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     }
     position += 1
   }
+  checks_ensures := !trusts_its_result(instance.home)
+    && !leaves_out(l, check: f"{l.function} ensures")
   position = 0
   for clause in interface.contracts {
     match clause.form {
       Ensures { condition } => {
-        if !clause.assumed_ {
+        if checks_ensures && !clause.assumed_ {
           mut found: []OldValue = []
           find_olds(
             node:  ExpressionNode(condition),
@@ -13755,15 +13843,13 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   for clause in interface.contracts {
     match clause.form {
       Ensures { condition } => {
-        if !clause.assumed_ && !trusts_its_result(instance.home) {
+        if checks_ensures && !clause.assumed_ {
           l.next = layout.contracts.get(position) or 0
           f.it_slot = Some(f.result_slot)
           f.it_kind = f.builder.result_kind
           tested := lower_expression(mut l, mut f, expression: condition)
-          if !leaves_out(l, check: f"{l.function} ensures") {
-            message := "an `ensures` is false" + check_tag(l, check: f"{l.function} ensures")
-            check(mut l, mut f, value: tested, message)
-          }
+          message := "an `ensures` is false" + check_tag(l, check: f"{l.function} ensures")
+          check(mut l, mut f, value: tested, message)
         }
       },
       _ => {},

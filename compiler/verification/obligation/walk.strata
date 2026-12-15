@@ -2389,6 +2389,40 @@ fn joined(
   result
 }
 
+/// The value a place is part of, one step up: the record of a field, the tuple of an element, the collection of an element read by a call.
+fn enclosing_value(place: Expression) -> Expression? {
+  match place.form {
+    FieldAccess { record, .. } => record,
+    TupleElement { tuple, .. } => tuple,
+    Call { arguments, .. } => match arguments.first() {
+      Some(first) => first.value,
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// After a write to `place`, obliges the `where` of each value the place is a part of whose type is a record its definition refines (`refines_own_record`): a change to a part leaves the whole in its type only when the `where` holds again (SPEC.md 8.3). A whole the walk does not follow is any value of its sort, so its `where` is left to the run-time check.
+fn oblige_wheres_kept(mut walk: Walk, mut frame: Frame, place: Expression, node: usize?) {
+  mut part := place
+  while enclosing_value(place: part) is Some(whole) {
+    match whole.type_ {
+      Some(declared) => if refines_own_record(walk, type_: unrefined(declared)) {
+        term := match current_of(mut walk, frame, place: whole) {
+          Some(found) => found,
+          None => {
+            sort := sort_of(logic: mut walk.logic, type_: declared)
+            fresh(mut walk, frame, node, role: "a value changed in part", sort)
+          },
+        }
+        oblige_type(mut walk, frame, reader: frame, type_: declared, start: None, value: term, node)
+      },
+      None => (),
+    }
+    part = whole
+  }
+}
+
 /// The local a place starts at: `xs` for `xs[i].f`.
 fn root_local(_place: Expression) -> Int? {
   match _place.form {
@@ -2403,8 +2437,8 @@ fn root_local(_place: Expression) -> Int? {
   }
 }
 
-/// The mode of a callee's parameter.
-fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
+/// The mode of a callee's parameter; `when_unknown` when the callee's signature is not found.
+fn takes_mutably(walk: Walk, target: Target, parameter: Id, when_unknown: Bool = true) -> Bool {
   match target {
     Static { definition, .. } => match walk.places.get(
       key_text(definition, table: walk.logic.index.table),
@@ -2413,20 +2447,20 @@ fn takes_mutably(walk: Walk, target: Target, parameter: Id) -> Bool {
         Some(signature) => signature.parameters.any(
           parameter_ -> parameter_.id == Some(parameter) && parameter_.mode == Mutable,
         ),
-        None => true,
+        None => when_unknown,
       },
-      None => true,
+      None => when_unknown,
     },
     Value { function } => match function.type_ {
       Some(declared) => match unrefined(declared).form {
         tree.FunctionType { parameters, .. } => parameters.any(
           parameter_ -> parameter_.mode == Mutable,
         ),
-        _ => true,
+        _ => when_unknown,
       },
-      None => true,
+      None => when_unknown,
     },
-    _ => true,
+    _ => when_unknown,
   }
 }
 
@@ -3298,6 +3332,7 @@ fn eval_call(
             node,
             role: "after 0",
           ) {
+            oblige_wheres_kept(mut walk, mut frame, place: first.value, node)
             return walk.yes
           },
           Err(_) => (),
@@ -3918,6 +3953,9 @@ fn havoc_arguments(
           None => (),
         }
       }
+      if takes_mutably(walk, target, parameter: argument.parameter, when_unknown: false) {
+        oblige_wheres_kept(mut walk, mut frame, place: argument.value, node)
+      }
     }
     place += 1
   }
@@ -4025,54 +4063,26 @@ fn state_decrease(
   node: usize?,
 ) {
   mut reader := callee
-  mut place := 0
+  mut place: usize = 0
   for clause in signature.contracts {
     match clause.form {
-      Decreases { measures } => match measures.first() {
-        Some(measure) => if place < layout.contracts.len().to_int() && measures.len() == 1 {
-          after := eval(
+      Decreases { measures } => if measures.len() > 0 {
+        written := WrittenMeasures { place, measures }
+        mut start := Frame { ...frame, env: frame.before, emit: false }
+        goal := match (
+          measure_values(mut walk, frame: mut reader, layout, measure: written),
+          measure_values(mut walk, frame: mut start, layout, measure: written),
+        ) {
+          (Some(afters), Some(starts)) => lexicographic_decrease(
             mut walk,
-            frame:      mut reader,
-            expression: measure,
-            start:      layout.contracts[place],
-          )
-          mut start := Frame { ...frame, env: frame.before, emit: false }
-          start_value := eval(
-            mut walk,
-            frame:      mut start,
-            expression: measure,
-            start:      layout.contracts[place],
-          )
-          if is_part_of(walk, part: after, whole: start_value) {
-            oblige_constant(mut walk, frame, kind: Terminates, node, holds_: true, blocked: None)
-            return
-          }
-          zero := integer(terms: mut walk.logic.terms, value: 0)
-          down := apply(
-            terms:     mut walk.logic.terms,
-            operator:  smt_terms.Less,
-            arguments: [after, start_value],
-          ) except walk.no
-          bounded := apply(
-            terms:     mut walk.logic.terms,
-            operator:  smt_terms.LessEqual,
-            arguments: [zero, start_value],
-          ) except walk.no
-          measured := both(mut walk, left: down, right: bounded)
-          oblige(mut walk, frame, kind: Terminates, node, goal: measured, blocked: None)
-          return
-        } else {
-          oblige_constant(
-            mut walk,
-            frame,
-            kind: Terminates,
-            node,
-            holds_:  false,
-            blocked: "a `decreases` of several measures",
-          )
-          return
-        },
-        None => (),
+            afters,
+            starts,
+            lower: false,
+          ),
+          _ => walk.no,
+        }
+        oblige(mut walk, frame, kind: Terminates, node, goal, blocked: None)
+        return
       },
       _ => (),
     }
@@ -4104,13 +4114,13 @@ fn state_decrease(
       mut start_reader := Frame { ...frame, env: frame.before, emit: false }
       measure := CountedParameter { place: counted }
       goal := match (
-        integer_measure_value(mut walk, frame: mut call_reader, layout, measure),
-        integer_measure_value(mut walk, frame: mut start_reader, layout, measure),
+        measure_values(mut walk, frame: mut call_reader, layout, measure),
+        measure_values(mut walk, frame: mut start_reader, layout, measure),
       ) {
-        (Some(after), Some(start_value)) => integer_decrease(
+        (Some(afters), Some(starts)) => lexicographic_decrease(
           mut walk,
-          after,
-          start: start_value,
+          afters,
+          starts,
           lower: false,
         ),
         _ => walk.no,
@@ -4456,13 +4466,13 @@ fn states_decreases(signature: Signature) -> Bool {
   signature.contracts.any(clause -> clause.form is Decreases { .. })
 }
 
-/// A function's group measure when it is an integer (SPEC.md 8.3): its written `decreases`, or, with no measured parameter, its first integer parameter taken plainly.
-type IntegerMeasure =
-  | WrittenMeasure { place: usize, measure: Expression }
+/// A function's group measure (SPEC.md 8.3): its written `decreases`, its measures compared in order, or, with no measured parameter, its first integer parameter taken plainly.
+type GroupMeasure =
+  | WrittenMeasures { place: usize, measures: []Expression }
   | CountedParameter { place: usize }
 
-/// Whether a function's group measure is an integer: it states a `decreases`, or has no measured parameter and an integer one.
-fn measures_by_integer(mut walk: Walk, signature: Signature) -> Bool {
+/// Whether a function's group measure is a value rather than its parameters' sizes: it states a `decreases`, or has no measured parameter and an integer one.
+fn measured_by_value(mut walk: Walk, signature: Signature) -> Bool {
   states_decreases(signature)
     || measured_parameters(mut walk, signature).len() == 0
       && counted_parameter(mut walk, signature) is Some(_)
@@ -4482,16 +4492,12 @@ fn counted_parameter(mut walk: Walk, signature: Signature) -> usize? {
   None
 }
 
-/// A function's integer group measure. None when it has none, or states a `decreases` of several measures.
-fn integer_measure(mut walk: Walk, signature: Signature) -> IntegerMeasure? {
+/// A function's group measure when it is written or an integer. None when it has neither.
+fn group_measure(mut walk: Walk, signature: Signature) -> GroupMeasure? {
   mut place: usize = 0
   for clause in signature.contracts {
     match clause.form {
-      Decreases { measures } => return if measures.len() == 1 {
-        WrittenMeasure { place, measure: measures[0] }
-      } else {
-        None
-      },
+      Decreases { measures } => return WrittenMeasures { place, measures },
       _ => (),
     }
     place += 1
@@ -4505,25 +4511,74 @@ fn integer_measure(mut walk: Walk, signature: Signature) -> IntegerMeasure? {
   }
 }
 
-/// The value of an integer measure in a frame whose terms of the function's parameters are `frame.env`, a term of the logic. None when a part is missing.
-fn integer_measure_value(
+/// The values of a group measure's parts, in order, in a frame whose terms of the function's parameters are `frame.env`, terms of the logic. None when a part is missing.
+fn measure_values(
   mut walk: Walk,
   mut frame: Frame,
   layout: Layout,
-  measure: IntegerMeasure,
-) -> Int? {
+  measure: GroupMeasure,
+) -> ([]Int)? {
   match measure {
-    WrittenMeasure { place, measure: written } => if place < layout.contracts.len() {
-      eval(mut walk, mut frame, expression: written, start: layout.contracts[place])
+    WrittenMeasures { place, measures } => if place < layout.contracts.len() && measures.len() > 0 {
+      mut start := layout.contracts[place]
+      mut found: []Int = []
+      for written in measures {
+        value := eval(mut walk, mut frame, expression: written, start: start)
+        mut found.push(value)
+        start += size(ExpressionNode(written))
+      }
+      found
     } else {
       None
     },
     CountedParameter { place } => if place < layout.parameters.len() {
-      frame.env.get(layout.parameters[place])
+      Some([frame.env.get(layout.parameters[place])?])
     } else {
       None
     },
   }
+}
+
+/// That a measure of several parts goes down from `starts` at a call to `afters`, compared in order (SPEC.md 8.3): some part goes down, every part before it staying the same; with `lower` (the callee lower in the group's order) all staying the same is enough. An integer part goes down when it gets smaller and stays at least zero; any other part when it becomes one of its own parts. False when the measures differ in their number of parts.
+fn lexicographic_decrease(mut walk: Walk, afters, starts: []Int, lower: Bool) -> Int {
+  if afters.len() != starts.len() {
+    return walk.no
+  }
+  mut goal := if lower {
+    walk.yes
+  } else {
+    walk.no
+  }
+  mut place := afters.len()
+  while place > 0
+    decreases place {
+    place -= 1
+    after := afters[place]
+    start := starts[place]
+    by_integer := sort_at(walk, term: after) is IntegerSort
+      && sort_at(walk, term: start) is IntegerSort
+    down := if by_integer {
+      integer_decrease(mut walk, after, start, lower: false)
+    } else if is_part_of(walk, part: after, whole: start) {
+      walk.yes
+    } else {
+      walk.no
+    }
+    same := if after == start {
+      walk.yes
+    } else if sort_at(walk, term: after) == sort_at(walk, term: start) {
+      apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Equal,
+        arguments: [after, start],
+      ) except walk.no
+    } else {
+      walk.no
+    }
+    kept := both(mut walk, left: same, right: goal)
+    goal = either(mut walk, left: down, right: kept)
+  }
+  goal
 }
 
 /// The values of the measured parameters at the indexes `places`, from a function's terms of its parameters. None when one is missing.
@@ -4588,7 +4643,7 @@ fn same_size_callees(mut walk: Walk, key: String) -> []String {
   mut found: []String = []
   match walk.places.get(key) {
     Some(placed) => match signature_of(placed.function) {
-      Some(signature) => if !measures_by_integer(mut walk, signature) {
+      Some(signature) => if !measured_by_value(mut walk, signature) {
         layout := layout_of(placed)
         mut own: []Int = []
         for place in measured_parameters(mut walk, signature) {
@@ -4623,7 +4678,7 @@ fn same_size_callees(mut walk: Walk, key: String) -> []String {
 fn passes_unchanged(mut walk: Walk, callee_key: String, arguments: []Argument, own: []Int) -> Bool {
   placed := walk.places.get(callee_key) or { return false }
   signature := signature_of(placed.function) or { return false }
-  if measures_by_integer(mut walk, signature) {
+  if measured_by_value(mut walk, signature) {
     return false
   }
   measured := measured_parameters(mut walk, signature)
@@ -4734,26 +4789,19 @@ fn state_group_decrease(
   placed_text := key_text(placed.function.id, table: walk.logic.index.table)
   own_text := key_text(own.function.id, table: walk.logic.index.table)
   lower := group_rank(mut walk, key: placed_text) < group_rank(mut walk, key: own_text)
-  own_by_integer := measures_by_integer(mut walk, signature: own_signature)
-  if own_by_integer || measures_by_integer(mut walk, signature) {
-    own_integer := integer_measure(mut walk, signature: own_signature)
-    callee_integer := integer_measure(mut walk, signature)
-    match (own_integer, callee_integer) {
-      (Some(own_measure), Some(measure)) => if own_by_integer
-        && measures_by_integer(mut walk, signature) {
+  own_by_value := measured_by_value(mut walk, signature: own_signature)
+  if own_by_value || measured_by_value(mut walk, signature) {
+    match (group_measure(mut walk, signature: own_signature), group_measure(mut walk, signature)) {
+      (Some(own_measure), Some(measure)) => if own_by_value
+        && measured_by_value(mut walk, signature) {
         mut reader := callee
         mut start := Frame { ...frame, env: frame.before, emit: false }
         match (
-          integer_measure_value(mut walk, frame: mut reader, layout, measure),
-          integer_measure_value(
-            mut walk,
-            frame:   mut start,
-            layout:  own_layout,
-            measure: own_measure,
-          ),
+          measure_values(mut walk, frame: mut reader, layout, measure),
+          measure_values(mut walk, frame: mut start, layout: own_layout, measure: own_measure),
         ) {
-          (Some(after), Some(start_value)) => {
-            goal := integer_decrease(mut walk, after, start: start_value, lower)
+          (Some(afters), Some(starts)) => if afters.len() == starts.len() {
+            goal := lexicographic_decrease(mut walk, afters, starts, lower)
             oblige(mut walk, frame, kind: Terminates, node, goal, blocked: None)
             return
           },
@@ -4768,7 +4816,7 @@ fn state_group_decrease(
       kind: Terminates,
       node,
       holds_:  false,
-      blocked: f"`{callee_name}` calls back here: the functions of a group measure alike, each by one integer (a `decreases`, or its first integer parameter) or each by its parameters' sizes",
+      blocked: f"`{callee_name}` calls back here: the functions of a group measure alike, each by a value (a `decreases` of as many measures, or its first integer parameter) or each by its parameters' sizes",
     )
     return
   }
@@ -4836,18 +4884,18 @@ fn state_group_self_decrease(
     state_decrease(mut walk, frame, own, signature, layout, callee, node)
     return
   }
-  if measures_by_integer(mut walk, signature) {
+  if measured_by_value(mut walk, signature) {
     mut goal := walk.no
-    match integer_measure(mut walk, signature) {
+    match group_measure(mut walk, signature) {
       Some(measure) => {
         mut reader := callee
         mut start := Frame { ...frame, env: frame.before, emit: false }
         match (
-          integer_measure_value(mut walk, frame: mut reader, layout, measure),
-          integer_measure_value(mut walk, frame: mut start, layout, measure),
+          measure_values(mut walk, frame: mut reader, layout, measure),
+          measure_values(mut walk, frame: mut start, layout, measure),
         ) {
-          (Some(after), Some(start_value)) => {
-            goal = integer_decrease(mut walk, after, start: start_value, lower: false)
+          (Some(afters), Some(starts)) => {
+            goal = lexicographic_decrease(mut walk, afters, starts, lower: false)
           },
           _ => (),
         }
@@ -5980,6 +6028,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
           None => (),
         },
       }
+      oblige_wheres_kept(mut walk, mut frame, place, node)
     },
     Assert { condition, proof } => {
       goal := eval(mut walk, mut frame, expression: condition, start)

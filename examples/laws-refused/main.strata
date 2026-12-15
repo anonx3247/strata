@@ -940,3 +940,15 @@ fn counted_up(total, count: Int) -> Int
 law counted_up_keeps(total: Int)
   holds counted_up(total, count: 1) == total
   by compute
+
+/// False: in the second branch `a` is not 1, which does not rule out `a == 0`, so the right side is not known.
+law right_side_unrefuted(a: Int, b: Int)
+  requires a == 0 || b == 1
+  holds b == 1
+  by {
+    if a == 1 {
+      compute
+    } else {
+      compute
+    }
+  }

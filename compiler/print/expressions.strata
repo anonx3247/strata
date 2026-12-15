@@ -3935,11 +3935,11 @@ fn handler_subject(site: Site, part: Placed, place: Place) -> Document {
 
 /// An f-string; a call of `concat` when a piece can't stand on one line.
 fn formatted_form(site: Site, part: Placed, place: Place, pieces: []FormatPiece) -> Document {
-  mut text := "f\""
+  mut written_pieces := ["f\""]
   for piece in pieces {
     match piece {
       TextPiece(value) => {
-        text += format_text(value)
+        mut written_pieces.push(format_text(value))
       },
       ValuePiece(value) => {
         document := expression(site, part: value, place: inside(place))
@@ -3947,9 +3947,9 @@ fn formatted_form(site: Site, part: Placed, place: Place, pieces: []FormatPiece)
           Some(_) => {
             written := render(document, width: 1000000, indentation: 2)
             if written.byte_len() > 0 && Int(written.byte_at(0)) == 123 {
-              text += "{(" + written + ")}"
+              mut written_pieces.append(["{(", written, ")}"])
             } else {
-              text += "{" + written + "}"
+              mut written_pieces.append(["{", written, "}"])
             }
           },
           None => return match sugar_readers.read_call(site, part) {
@@ -3960,14 +3960,15 @@ fn formatted_form(site: Site, part: Placed, place: Place, pieces: []FormatPiece)
       },
     }
   }
-  Words(text + "\"")
+  mut written_pieces.push("\"")
+  Words(join(parts: written_pieces, separator: ""))
 }
 
 /// A plain string's text between its quotes with `{` and `}` escaped, as an
 /// f-string's text is written.
 fn format_text(_value: String) -> String {
   points := code_points(render_string(_value))
-  mut text := ""
+  mut text: []String = []
   mut index: usize = 1
   end := points.len() - 1
   mut in_code_point := false
@@ -3975,7 +3976,7 @@ fn format_text(_value: String) -> String {
     code := points.get(index) or 0
     if code == 92 && index + 1 < end {
       following := points.get(index + 1) or 0
-      text += r"\" + code_point_text(following)
+      mut text.append([r"\", code_point_text(following)])
       if following == 117 {
         in_code_point = true
       }
@@ -3983,20 +3984,20 @@ fn format_text(_value: String) -> String {
     } else {
       if code == 125 && in_code_point {
         in_code_point = false
-        text += "}"
+        mut text.push("}")
       } else if code == 123 && in_code_point {
-        text += "{"
+        mut text.push("{")
       } else if code == 123 {
-        text += r"\{"
+        mut text.push(r"\{")
       } else if code == 125 {
-        text += r"\}"
+        mut text.push(r"\}")
       } else {
-        text += code_point_text(code)
+        mut text.push(code_point_text(code))
       }
       index += 1
     }
   }
-  text
+  join(parts: text, separator: "")
 }
 
 /// `key: value` of a dict literal, from the pair stored.

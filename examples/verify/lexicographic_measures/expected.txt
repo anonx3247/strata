@@ -1,0 +1,12 @@
+main.ackermann node 23, termination: proven [static] (static pass)
+main.ackermann node 32, termination: proven [static] (static pass)
+main.ackermann node 33, termination: proven [static] (static pass)
+main.climbs node 18, termination: refuted [static] when main.climbs#1.parameter = 1, main.climbs#3.parameter = 0 (static pass)
+main.depth node 28, termination: proven [static] (static pass)
+main.depth node 37, termination: proven [static] (static pass)
+main.deepest node 24, termination: proven [static] (static pass)
+main.deepest node 32, termination: proven [static] (static pass)
+main.wraps node 14, termination: proven [static] (static pass)
+main.around node 14, termination: refuted [static] when main.around#5.parameter = 0 (static pass)
+8 proven, 0 proven if they end, 2 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1
