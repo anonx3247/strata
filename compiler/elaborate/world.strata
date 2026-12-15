@@ -40,7 +40,7 @@ pub type World = {
   pub unrefined_types: Set[Id],
   /// For each sum looked into that takes no type argument: its members flattened (`flattened_members`).
   pub flattened_sums: Dict[Id, []Type],
-}
+} where refinements_end(types: it.types)
 
 /// What a name of a module refers to.
 pub type Entry = { pub key: Id, pub public: Bool, pub kind: EntryKind }
@@ -1018,3 +1018,40 @@ law closed_type_reads_stored(declared: Type)
     Some(stored) => closed_type(stored) == Some(declared),
     None => true,
   }
+
+/// Refinement and alias chains in `types` end (user, 2026-12-15): from each
+/// named type, following refinement bases reaches a type that is no
+/// refinement within as many steps as there are types.
+pub fn refinements_end(types: Dict[Id, TypeInfo]) -> Bool {
+  types.keys().all(key -> refinement_chain(types, key, fuel: types.len()) is Some(_))
+}
+
+/// How many refinement bases `unrefined` follows from the type `key`,
+/// following at most `fuel`; `None` when the chain wants more.
+pub fn refinement_chain(types: Dict[Id, TypeInfo], key: Id, fuel: usize) -> usize?
+  decreases fuel {
+  match types.get(key) {
+    Some(info) => match info.shape {
+      RefinementShape { base } => match named_head(declared: base) {
+        Some(next) => if fuel == 0 {
+          None
+        } else {
+          refinement_chain(types, key: next, fuel: fuel - 1)?.saturating_add(1)
+        },
+        None => 0,
+      },
+      _ => 0,
+    },
+    None => 0,
+  }
+}
+
+/// The key of the named type under a type's refinements, if it is one.
+fn named_head(declared: Type) -> Id?
+  decreases declared {
+  match declared {
+    TypeRefined { base, .. } => named_head(declared: base),
+    TypeNamed { key, .. } => key,
+    _ => None,
+  }
+}

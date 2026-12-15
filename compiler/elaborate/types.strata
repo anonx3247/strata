@@ -72,7 +72,7 @@ pub type Solver = {
   log: []SolverChange,
   /// The marks not yet undone or committed.
   open: usize,
-}
+} where acyclic(solver: it)
 
 /// One change to a solver: in the log, the value it replaced; in a replay,
 /// the value it gave.
