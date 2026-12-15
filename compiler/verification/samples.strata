@@ -91,7 +91,7 @@ use verification.obligation.{
   Terminates,
   RequiresCanBeMet,
 }
-use verification.run.{Options, read_options, verify_stated, counts_of, accepted, report}
+use verification.run.{Line, Options, read_options, verify_stated, counts_of, accepted, report}
 
 /// A stamp for a sample: 31 zeros and a digit.
 fn stamp(_digit: String) -> String {
@@ -858,14 +858,19 @@ fn verify_story(
     check(mut failed, label: "the sample obligations are made", passed: false, cap console)
     return
   }
-  lines := verify_stated(
-    settings: Settings { ...settings, only: options.rung },
-    terms:    mut store,
-    mut cache,
-    stated,
-    callees_end: true,
-    cap process,
-  )
+  mut lines: []Line = []
+  for definition in ["sample.half", "sample.search"] {
+    for line in verify_stated(
+      settings: Settings { ...settings, only: options.rung },
+      terms:    mut store,
+      mut cache,
+      stated:      stated.filter(one -> one.obligation.definition == definition),
+      callees_end: true,
+      cap process,
+    ) {
+      mut lines.push(line)
+    }
+  }
   for line in report(lines) {
     console.print("        " + line)
   }
