@@ -64,3 +64,12 @@ law inserted_keeps_positive(known: Dict[String, Int], key: String, value: Int)
   requires known.items().all(entry -> entry.1 > 0) && value > 0
   holds with_word(known, key, value).items().all(entry -> entry.1 > 0)
   by simplify
+
+/// A value found for a key holds what every entry holds (`Dict.find_all`).
+law found_value_positive(known: Dict[String, Int], key: String)
+  requires known.items().all(entry -> entry.1 > 0)
+  holds match known.get(key) {
+    Some(value) => value > 0,
+    None => true,
+  }
+  by simplify

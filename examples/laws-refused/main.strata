@@ -942,7 +942,7 @@ law counted_up_keeps(total: Int)
   by compute
 
 /// False: in the second branch `a` is not 1, which does not rule out `a == 0`, so the right side is not known.
-law right_side_unrefuted(a: Int, b: Int)
+law right_side_unrefuted(a, b: Int)
   requires a == 0 || b == 1
   holds b == 1
   by {
@@ -963,6 +963,15 @@ fn with_word(_known: Dict[String, Int], key: String, value: Int) -> Dict[String,
 law inserted_unknown_value(known: Dict[String, Int], key: String, value: Int)
   requires known.items().all(entry -> entry.1 > 0)
   holds with_word(known, key, value).items().all(entry -> entry.1 > 0)
+  by simplify
+
+/// False: every entry is positive, which says nothing of a value above one.
+law found_value_unbounded(known: Dict[String, Int], key: String)
+  requires known.items().all(entry -> entry.1 > 0)
+  holds match known.get(key) {
+    Some(value) => value > 1,
+    None => true,
+  }
   by simplify
 
 /// False: `raise_to` leaves a value at or above `low` unchanged, so `held` is not always `low`.
