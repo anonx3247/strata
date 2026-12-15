@@ -157,7 +157,16 @@ fn settled_premise(library: Library, goal: Goal, premise: Term, laws: []NamedTer
       goal:       Goal { ...goal, statement: premise },
       most_nodes: premise_hypothesis_nodes(),
     ) {
-      Ok(proof) => return proof,
+      Ok(proof) => match check(
+        environment: library.environment,
+        context:     goal.context,
+        term:        proof,
+        expected:    premise,
+        fuel:        DEFAULT_FUEL,
+      ) {
+        Ok(_) => return proof,
+        Err(_) => {},
+      },
       Err(_) => {},
     }
     return match run(
