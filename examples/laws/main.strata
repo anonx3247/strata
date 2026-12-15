@@ -289,6 +289,12 @@ law byte_of_front(front, back: String, index: usize)
   holds (front + back).byte_at(index) == front.byte_at(index)
   by simplify
 
+/// A list's `item` is its item at the index.
+law item_is_index(items: []u8, index: usize)
+  requires index < items.len()
+  holds items.item(index) == items[index]
+  by simplify
+
 /// A string's byte at an index is the item of its bytes there.
 law byte_is_item(text: String, index: usize)
   holds text.byte_at(index) == text.bytes()[index]
