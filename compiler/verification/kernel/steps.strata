@@ -3301,6 +3301,52 @@ pub fn step_decide(_procedure: Int) -> Step {
   }
 }
 
+/// The proof of `condition`, a refinement of a field of a variable's refined record type, by the admitted `TYPE.FIELD.refined.N`: a variable of the goal stands for a value already of its type, which met the refinement where it was built.
+fn field_refinement_met(library: Library, goal: Goal, condition: Term) -> Term? {
+  argument := match condition {
+    Apply { function: Lambda { .. }, argument } => argument,
+    _ => return None,
+  }
+  (projection, arguments) := spine(argument)
+  if arguments.len() != 1 {
+    return None
+  }
+  match arguments[0] {
+    Variable(_) => {},
+    _ => return None,
+  }
+  name := match projection {
+    Constant(id) => if id < library.constant_names.len() {
+      library.constant_names[id]
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  mut index := 0
+  while index < 16 {
+    admitted := library.table.get(f"{name}.refined.{index}") or { return None }
+    index += 1
+    candidate := Apply { function: admitted, argument: arguments[0] }
+    stated := infer(
+      environment: library.environment,
+      context:     goal.context,
+      term:        candidate,
+      fuel:        DEFAULT_FUEL,
+    ) except error { continue }
+    same := convertible(
+      environment: library.environment,
+      left:        stated,
+      right:       condition,
+      fuel:        DEFAULT_FUEL,
+    ) except error { continue }
+    if same {
+      return candidate
+    }
+  }
+  None
+}
+
 /// A fact with each leading condition met that is one of the goal's hypotheses, a part of one that is a conjunction (up to evaluation), or that linear arithmetic proves from them: a law's `requires` is no longer the caller's to state.
 fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term, Term) {
   mut proof := term
@@ -3349,6 +3395,14 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
           }
         }
         match found {
+          Some(known) => {
+            proof = Apply { function: proof, argument: known }
+            current = conclusion
+            continue
+          },
+          None => {},
+        }
+        match field_refinement_met(library, goal, condition: domain) {
           Some(known) => {
             proof = Apply { function: proof, argument: known }
             current = conclusion
