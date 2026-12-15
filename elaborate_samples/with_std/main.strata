@@ -1,4 +1,4 @@
-// expect: `main` takes capabilities, which the runtime gives it: `count` is none
+// expect: `main` takes capabilities, which the runtime gives it, and at most one parameter of a type deriving `CommandLine`, its options: `count` is neither
 //! Named `main` so that it is the program's module.
 fn main(count: Int) {
 }
