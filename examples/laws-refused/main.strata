@@ -692,6 +692,31 @@ law byte_of_front_at_end(front, back: String, index: usize)
   holds (front + back).byte_at(index) == front.byte_at(index)
   by simplify
 
+/// The byte at an index, read from the bytes one at a time, one too far.
+fn byte_counted_past(items: []u8, index: usize) -> u8 {
+  match items {
+    [] => 0,
+    [head, ..rest] => if index == 0 {
+      match rest {
+        [] => head,
+        [next, ..] => next,
+      }
+    } else {
+      byte_counted_past(items: rest, index: index - 1)
+    },
+  }
+}
+
+/// False: the byte one further on is not the byte at the index.
+law byte_counted_one_too_far(text: String, index: usize)
+  holds text.byte_at(index) == byte_counted_past(items: text.bytes(), index)
+  by simplify
+
+/// False: a string's byte is not the item of its bytes one further on.
+law byte_is_next_item(text: String, index: usize)
+  holds text.byte_at(index) == text.bytes()[index + 1]
+  by simplify
+
 /// The count of bytes in `items`, one at a time.
 fn bytes_counted(items: []u8) -> Int {
   match items {
