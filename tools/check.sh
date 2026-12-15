@@ -196,11 +196,16 @@ example() {
   # an example with a proven-calls.txt is verified first, so its build reads
   # its proofs: each name the file lists is then called through the entry
   # that checks nothing (SPEC.md 7.6: a proven check never runs)
-  if [ -f "$folder/proven-calls.txt" ]; then
+  # (proven-ensures.txt and checked-ensures.txt likewise)
+  local verified=
+  for listed in proven-calls proven-ensures checked-ensures; do
+    [ -f "$folder/$listed.txt" ] && verified=1
+  done
+  if [ -n "$verified" ]; then
     run 3000 300 "$next" verify "$folder" --core "$core" --std "$std" > "$out/verify.txt" 2>&1
+    # proven checks are read in the LLVM text, written with --emit-llvm
+    flags+=(--emit-llvm)
   fi
-  # proven calls are read in the LLVM text, written with --emit-llvm
-  [ -f "$folder/proven-calls.txt" ] && flags+=(--emit-llvm)
   run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" ${flags[@]+"${flags[@]}"} -o "$out/program" || return 1
   if [ -f "$folder/proven-calls.txt" ]; then
     while IFS= read -r line; do
@@ -209,6 +214,24 @@ example() {
         return 1
       fi
     done < "$folder/proven-calls.txt"
+  fi
+  # each function proven-ensures.txt lists neither checks its `ensures` nor
+  # computes its condition (no `==` of lists); each checked-ensures.txt lists checks it
+  if [ -f "$folder/proven-ensures.txt" ]; then
+    while IFS= read -r line; do
+      if ensures_body "$out/program.ll" "$line" | grep -qE 'ensures_failed|\.eq#'; then
+        echo "$line checks or computes its proven \`ensures\`"
+        return 1
+      fi
+    done < "$folder/proven-ensures.txt"
+  fi
+  if [ -f "$folder/checked-ensures.txt" ]; then
+    while IFS= read -r line; do
+      if ! ensures_body "$out/program.ll" "$line" | grep -q 'ensures_failed'; then
+        echo "$line does not check its unproven \`ensures\`"
+        return 1
+      fi
+    done < "$folder/checked-ensures.txt"
   fi
   (cd "$folder" && perl -e 'alarm 60; exec @ARGV' ./.strata/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/output.txt" 2>&1
   code=$?
@@ -235,6 +258,26 @@ example() {
     echo "blocks are left when it ends, with freed memory used again: $(grep '^memory: ' "$out/plain-memory.txt")"
     return 1
   fi
+}
+
+# ensures_body LLVM FUNCTION: the LLVM text of the function's definition, each
+# use of its module's text "an `ensures` is false" written `ensures_failed`.
+ensures_body() {
+  awk -v name=":$2#" '
+    /^; ModuleID/ { split("", failed) }
+    /^@text\.[0-9]+ = .*c"an `ensures` is false/ { failed[$1] = 1 }
+    index($0, "define ") == 1 && index($0, name) { inside = 1 }
+    inside {
+      line = $0
+      for (text in failed) {
+        while ((at = index(line, text ",")) > 0) {
+          line = substr(line, 1, at - 1) "ensures_failed," substr(line, at + length(text) + 1)
+        }
+      }
+      print line
+    }
+    inside && /^}/ { inside = 0 }
+  ' "$1"
 }
 
 # reproducible EXAMPLE [FLAGS…]: the example copied into two folders of other
