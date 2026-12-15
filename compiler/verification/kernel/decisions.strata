@@ -4234,13 +4234,11 @@ pub fn integer_recursion_lemmas(
     mut made.push(equation_name)
   }
   next_name := f"{name}.next"
-  moved := [
-    if binder.0 == counted {
-      after(n)
-    } else {
-      Name(binder.0)
-    } for binder in binders
-  ]
+  moved: []NamedTerm = [if binder.0 == counted {
+    after(n)
+  } else {
+    Name(binder.0)
+  } for binder in binders]
   next_statement := for_all(
     binders: binders
       + [("recursion.held", call(function: "Integer.less_equal", arguments: [Number(0), n]))],
