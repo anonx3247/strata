@@ -1,0 +1,27 @@
+//! An `ensures` proven by `verify` is no run-time check (SPEC.md 7.6): neither its condition nor the `old` values it reads are computed. One not proven is checked when the function returns.
+
+use std.io.Console
+
+/// Adds a word at the end of the list.
+fn append(mut pieces: []String, text: String)
+  ensures pieces == old pieces + [text] {
+  mut pieces.push(text)
+}
+
+/// `start` plus the squares of the values.
+fn squares(values: []Int, start: Int where it >= 0) -> Int
+  ensures it >= start {
+  mut sum := start
+  for value in values {
+    sum += value * value
+  }
+  sum
+}
+
+fn main(cap console: Console) {
+  mut pieces: []String = []
+  for _ in 0..1000 {
+    append(mut pieces, text: "a")
+  }
+  console.print(f"{pieces.len()} {squares(values: [1, 2, 3], start: 0)}")
+}
