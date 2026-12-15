@@ -4075,7 +4075,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         result := type_term(mut t, frame: f, type_: e.type_ or e)!
         yes := branch_ahead(mut t, mut f, branch: then, changed, result)!
         no := branch_ahead(mut t, mut f, branch: otherwise, changed, result)!
-        return chosen_ahead(mut t, mut f, tested, yes, no, changed, result)
+        choice := paths_by(mut t, tested, yes, no, changed, result)!
+        return chosen_ahead(mut t, mut f, choice, changed, result)
       }
       first := conditional_value(mut t, mut f, e: then)!
       second := conditional_value(mut t, mut f, e: otherwise)!
@@ -4093,7 +4094,30 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       if name is Some(_) {
         return unsupported("a named match")
       }
+      start := f.next
       matched := value(mut t, mut f, e: subject)!
+      changed := changed_on_paths(mut t, f, branches: [arm.body for arm in arms], start)!
+      if changed.len() > 0 {
+        domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
+        result := type_term(mut t, frame: f, type_: e.type_ or e)!
+        info := type_info(mut t, frame: f, type_: subject.type_)!
+        items := type_arguments(mut t, frame: f, type_: subject.type_)!
+        pair := tuple_info(mut t, count: 2)!
+        state := together(mut t, changed)!
+        read := arms_of(mut t, mut f, info, arms, others: [], mode: ArmAhead { changed, result })!
+        choice := MatchOn {
+          others: [],
+          inductive: info.name,
+          parameters: items,
+          motive: function_of(
+            binders: [("_", domain)],
+            body:    Applied { function: Name(pair.name), arguments: [result, state.1] },
+          ),
+          subject: matched,
+          arms: read,
+        }
+        return chosen_ahead(mut t, mut f, choice, changed, result)
+      }
       f.may_go_ahead = false
       domain := type_term(mut t, frame: f, type_: subject.type_ or subject)!
       result := type_term(mut t, frame: f, type_: e.type_ or e)!
@@ -4153,7 +4177,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       if changed.len() > 0 {
         yes := branch_ahead(mut t, mut f, branch: right, changed, result: Name("Bool"))!
         no := unchanged(mut t, value: Name("false"), changed, result: Name("Bool"))!
-        return chosen_ahead(mut t, mut f, tested: first, yes, no, changed, result: Name("Bool"))
+        choice := paths_by(mut t, tested: first, yes, no, changed, result: Name("Bool"))!
+        return chosen_ahead(mut t, mut f, choice, changed, result: Name("Bool"))
       }
       second := conditional_value(mut t, mut f, e: right)!
       call(function: "Bool.and", arguments: [first, second])
@@ -4165,7 +4190,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       if changed.len() > 0 {
         yes := unchanged(mut t, value: Name("true"), changed, result: Name("Bool"))!
         no := branch_ahead(mut t, mut f, branch: right, changed, result: Name("Bool"))!
-        return chosen_ahead(mut t, mut f, tested: first, yes, no, changed, result: Name("Bool"))
+        choice := paths_by(mut t, tested: first, yes, no, changed, result: Name("Bool"))!
+        return chosen_ahead(mut t, mut f, choice, changed, result: Name("Bool"))
       }
       second := conditional_value(mut t, mut f, e: right)!
       call(function: "Bool.or", arguments: [first, second])
@@ -6254,11 +6280,28 @@ fn paired(
   call(function: pair.constructors[0].name, arguments: [result, state.1, value, after])
 }
 
-/// The choice by `tested` between two paths, `yes` and `no` (each from `branch_ahead` or `unchanged`), read ahead of the statement: one entry takes the chosen pair apart into the choice's value, `ahead.N`, and the values of `changed`, which are then rebound. Gives `ahead.N`.
+/// The pair of `yes` or `no`, two paths (each from `branch_ahead` or `unchanged`), chosen by `tested`.
+fn paths_by(
+  mut t: Translator,
+  tested, yes, no: NamedTerm,
+  changed: []Changed,
+  result: NamedTerm,
+) -> NamedTerm ! ProofError {
+  pair := tuple_info(mut t, count: 2)!
+  state := together(mut t, changed)!
+  bool_choice(
+    subject: tested,
+    result:  Applied { function: Name(pair.name), arguments: [result, state.1] },
+    yes,
+    no,
+  )
+}
+
+/// A choice between paths, `choice`, the pair of a value and the values of `changed` after it, read ahead of the statement: one entry takes the pair apart into the choice's value, `ahead.N`, and the values of `changed`, which are then rebound. Gives `ahead.N`.
 fn chosen_ahead(
   mut t: Translator,
   mut f: Frame,
-  tested, yes, no: NamedTerm,
+  choice: NamedTerm,
   changed: []Changed,
   result: NamedTerm,
 ) -> NamedTerm ! ProofError {
@@ -6270,12 +6313,7 @@ fn chosen_ahead(
     Entry {
       name: "_",
       domain: Applied { function: Name(pair.name), arguments: [result, state.1] },
-      term: bool_choice(
-        subject: tested,
-        result:  Applied { function: Name(pair.name), arguments: [result, state.1] },
-        yes,
-        no,
-      ),
+      term: choice,
       parts: (pair, [result, state.1], [name, after]),
     },
   )
@@ -6855,10 +6893,11 @@ fn arm_names(mut f: Frame, constructor: ConstructorInfo, shape: Shape) -> []Stri
   names
 }
 
-/// What a match's arms are read as: values, the variables they change, or values the rest of a block takes (an arm that ends in a `return` gives the returned value).
+/// What a match's arms are read as: values, the variables they change, each value paired with the variables it changes (`branch_ahead`), or values the rest of a block takes (an arm that ends in a `return` gives the returned value).
 type ArmMode =
   | ArmValue
   | ArmEffect { changed: []Changed }
+  | ArmAhead { changed: []Changed, result: NamedTerm }
   | ArmContinue { rest: NamedTerm }
 
 /// A match's arms as values, one per constructor in the type's order; an arm for every value fills the constructors left. `others` are rebound around each arm's value (a recursive function's other parameters).
@@ -6886,6 +6925,13 @@ fn arms_of(
     body: NamedTerm = match mode {
       ArmValue => value(mut t, mut f, e: arm.body)!,
       ArmEffect { changed } => after_block(mut t, mut f, body: arm.body, changed)!,
+      ArmAhead { changed, result } => branch_ahead(
+        mut t,
+        mut f,
+        branch: arm.body,
+        changed,
+        result,
+      )!,
       ArmContinue { rest } => if ends_in_return(arm.body) {
         outer := f.may_return
         f.may_return = true

@@ -168,3 +168,20 @@ law taken_right_of_or_skipped(start: Int)
 law taken_right_of_or_once(start: Int)
   holds taken_right_of_or(start, early: false) == start - 1
   by simplify
+
+fn taken_in_arm(_start: Int, pick: Int?) -> Int {
+  mut counter := _start
+  first := match pick {
+    Some(more) => taken(mut counter) + more,
+    None => 0,
+  }
+  first + counter
+}
+
+law taken_in_arm_sums(start, more: Int)
+  holds taken_in_arm(start, pick: more) == 2 * start - 1 + more
+  by simplify
+
+law taken_in_no_arm(start: Int)
+  holds taken_in_arm(start, pick: None) == start
+  by simplify
