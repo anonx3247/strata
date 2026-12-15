@@ -1216,3 +1216,18 @@ law put_reads_everywhere(xs: []Int, at, other: usize, value: Int)
     unfold put_at
     simplify
   }
+pub type Gauge = { pub level: Int, pub top: Int } where it.level <= it.top
+
+fn filled(given: Gauge, steps: usize) -> Gauge {
+  mut gauge := given
+  for _ in 0..steps {
+    if gauge.level < gauge.top {
+      gauge.level += 1
+    }
+  }
+  gauge
+}
+
+/// False when the gauge is below its top and a step is taken: the loop's `where` facts bound the level, they don't fix it.
+law filled_keeps_level(given: Gauge, steps: usize)
+  holds filled(given, steps).level == given.level

@@ -927,6 +927,81 @@ fn note_range(mut walk: Walk, frame: Frame, term: Int, of: Expression) {
   }
 }
 
+/// The local expression at the root of each place a loop's body writes, assigned or passed to a `mut` parameter, by the local's binder: its type is the local's.
+fn changed_roots(walk: Walk, node: Node, mut found: Dict[Int, Expression]) {
+  match node {
+    StatementNode(Assign { place, .. }) => match root_local_expression(place) {
+      Some(root) => record_root(root, mut found),
+      None => (),
+    },
+    ExpressionNode(expression) => match expression.form {
+      Call { target, arguments } => {
+        for argument in arguments {
+          if takes_mutably(walk, target, parameter: argument.parameter) {
+            match root_local_expression(argument.value) {
+              Some(root) => record_root(root, mut found),
+              None => (),
+            }
+          }
+        }
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    changed_roots(walk, node: child, mut found)
+  }
+}
+
+fn record_root(root: Expression, mut found: Dict[Int, Expression]) {
+  match root.form {
+    Local { binder } => if found.get(binder.to_int()) is None {
+      mut found.insert(key: binder.to_int(), value: root)
+    },
+    _ => (),
+  }
+}
+
+/// Takes, for a value a loop gives a changed local, the facts of the local's type where it is a named one (`named_type_of`).
+fn take_named_type_facts(
+  mut walk: Walk,
+  mut frame: Frame,
+  roots: Dict[Int, Expression],
+  binder, value: Int,
+) {
+  match roots.get(binder) {
+    Some(root) => match named_type_of(walk, place: root) {
+      Some(declared) => take_type_facts(mut walk, mut frame, type_: declared, start: None, value),
+      None => (),
+    },
+    None => (),
+  }
+}
+
+/// The `Local` expression a place starts at, as `root_local` finds its binder.
+fn root_local_expression(_place: Expression) -> Expression? {
+  match _place.form {
+    Local { .. } => _place,
+    FieldAccess { record, .. } => root_local_expression(record),
+    TupleElement { tuple, .. } => root_local_expression(tuple),
+    Call { arguments, .. } => root_local_expression(arguments.first()?.value),
+    _ => None,
+  }
+}
+
+/// The type of a local, where it is a named type declared by a type definition with no type arguments (`world: World`): its `where` reads the value alone. Every write to the local is obliged to keep it, so it holds at each pass of a loop.
+fn named_type_of(walk: Walk, place: Expression) -> Expression? {
+  declared := place.type_?
+  match declared.form {
+    Global { key } => match entry_of(index: walk.logic.index, key) {
+      Some(lower_index.TypeEntry { .. }) => declared,
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// The place written for each local a loop's body assigns, by the local's binder: its type is the local's.
 fn assigned_places(_node: Node, mut found: Dict[Int, Expression]) {
   match _node {
@@ -6405,6 +6480,8 @@ fn run_loop(
   changed_locals(walk, node: StatementNode(statement), found: mut changed)
   mut places: Dict[Int, Expression] = Dict {}
   assigned_places(StatementNode(statement), found: mut places)
+  mut roots: Dict[Int, Expression] = Dict {}
+  changed_roots(walk, node: StatementNode(statement), found: mut roots)
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
@@ -6414,6 +6491,7 @@ fn run_loop(
           Some(place) => note_range(mut walk, frame, term: any_pass, of: place),
           None => (),
         }
+        take_named_type_facts(mut walk, mut frame, roots, binder, value: any_pass)
         mut frame.env.insert(key: binder, value: any_pass)
       },
       None => (),
@@ -6560,6 +6638,7 @@ fn run_loop(
           Some(place) => note_range(mut walk, frame, term: after, of: place),
           None => (),
         }
+        take_named_type_facts(mut walk, mut frame, roots, binder, value: after)
         mut frame.env.insert(key: binder, value: after)
       },
       None => (),
