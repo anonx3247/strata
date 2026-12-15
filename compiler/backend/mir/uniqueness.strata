@@ -1,0 +1,104 @@
+//! Inferred uniqueness (SPEC.md 10.1, "Unique values"): the values of a counted routine that one place holds from where they are made to where they are given away or dropped, and the routine without the count work those values need not do.
+
+use backend.mir.{ValueIndex, SlotIndex, Program, Routine}
+use backend.mir.stages.CountedProgram
+use backend.mir.model.{World, Followed, run, agree, Stuck}
+
+/// What the analysis knows of a routine from its callers' side: the parameters it keeps only into a unique holder or lends, and whether its result is fresh (made in it and given back held once).
+pub type Summary = {
+  pub lent:          Set[ValueIndex],
+  pub kept_uniquely: Set[ValueIndex],
+  pub fresh_result:  Bool,
+}
+
+/// Why a value made at an allocation site is not unique, for `advise`: the first use, in instruction order, that rules it out.
+pub type Missed =
+  /// A second holder: a `Dup` or `TakeOut` of it, at `block` and `instruction`.
+  | KeptTwice { pub block: usize, pub instruction: usize }
+  /// Given to a place whose block or slot is itself not unique.
+  | StoredShared { pub block: usize, pub instruction: usize }
+  /// Given to `callee`, which keeps `parameter` other than into a unique holder.
+  | KeptBy { pub callee: String, pub parameter: ValueIndex }
+  /// Given to a call through an address (a closure, a contract value): no body to read.
+  | UnknownCallee { pub block: usize, pub instruction: usize }
+  /// Returned by a routine whose result is not fresh to its callers.
+  | ReturnedShared
+
+/// The routines' summaries, worked out to a fixed point over the call graph: a routine starts with every parameter lent, kept uniquely where `kept_parameters` keeps it, and a fresh result, and loses each fact one of its bodies breaks.
+pub fn summaries(program: CountedProgram) -> Dict[String, Summary] {
+  ?summaries
+}
+
+/// The unique values of `routine` given the summaries: each is defined by an allocation (a call whose callee's result is fresh, or a `Unique`), has no `Dup` or `TakeOut` on any path, and on every path is given away at most once, to a unique holder: a block in this set, a slot every write of which is in this set, a parameter its callee keeps uniquely, or the result of a routine whose result is fresh.
+pub fn unique_values(summaries: Dict[String, Summary], routine: Routine) -> Set[ValueIndex] {
+  ?unique_values
+}
+
+/// The slots whose every write is a unique value and whose every read is given on at most once: they hold one holder of a unique value, so a read of one is unique too.
+pub fn unique_slots(summaries: Dict[String, Summary], routine: Routine) -> Set[SlotIndex] {
+  ?unique_slots
+}
+
+/// For each value made at an allocation site that is not unique, why (`advise` prints it with the line).
+pub fn missed(summaries: Dict[String, Summary], routine: Routine) -> Dict[ValueIndex, Missed] {
+  ?missed
+}
+
+/// A counted routine without the count work its unique values need not do: a `Unique` of one is the value itself (no `count == 1` test), and a `Drop` of one frees its block with no count test.
+pub fn without_unique_counts(summaries: Dict[String, Summary], routine: Routine) -> Routine {
+  ?without_unique_counts
+}
+
+/// The counted program with `without_unique_counts` applied to each routine.
+pub fn uniqueness_applied(program: CountedProgram) -> CountedProgram {
+  ?uniqueness_applied
+}
+
+/// Whether a run that follows the counts, at each instruction of `routine` that reads a value of `values`, finds that value's block held by exactly one place.
+pub fn held_once_at_reads(
+  program: Program,
+  world: World,
+  routine: Routine,
+  values: Set[ValueIndex],
+  steps: Int where it >= 0,
+) -> Bool {
+  ?held_once_at_reads
+}
+
+/// The lemma the others rest on: a unique value's block has one holder wherever the routine reads it. By induction over the run: the allocation gives one holder; no `Dup` or `TakeOut` of it adds one; a lent callee gives back what it was lent (`parameters_stay_borrowed`); a place it is given to is itself held once, so nothing reads it through a second path.
+law unique_held_once(
+  program: CountedProgram,
+  world: World,
+  routine: Routine,
+  steps: Int where it >= 0,
+)
+  requires program.functions.contains(routine)
+  holds held_once_at_reads(
+    program,
+    world,
+    routine,
+    values: unique_values(summaries: summaries(program), routine),
+    steps,
+  )
+  by ?proof_of_unique_held_once
+
+/// No unique value is read after it is freed: the program without the unique values' count work is never stuck where the counted program is not. A `Drop` that frees without a test frees a block of one holder (`unique_held_once`), which is what the tested `Drop` did, and `drops_come_last` puts it after the value's last read.
+law unique_never_read_freed(program: CountedProgram, world: World, steps: Int where it >= 0)
+  requires !(run(program, world, counts: Followed, steps) is Stuck)
+  holds !(run(program: uniqueness_applied(program), world, counts: Followed, steps) is Stuck)
+  by ?proof_of_unique_never_read_freed
+
+/// In-place writes on a unique value are seen by no other holder: the program without the unique values' count work gives what the counted program gives. A `Unique` of a block of one holder gives the block itself in `run_counted` (`unique_held_once`), so leaving the test out changes no word any run reads.
+law unique_writes_invisible(program: CountedProgram, world: World, steps: Int where it >= 0)
+  holds agree(
+    first:  run(program: uniqueness_applied(program), world, counts: Followed, steps),
+    second: run(program, world, counts: Followed, steps),
+  )
+  by ?proof_of_unique_writes_invisible
+
+/// The analysis only ever removes count work: what it leaves of a routine is the routine but for `Unique`s made the value itself and `Drop`s made untested frees, so its worst case is today's routine.
+law uniqueness_only_removes(program: CountedProgram, routine: Routine)
+  requires program.functions.contains(routine)
+    && unique_values(summaries: summaries(program), routine).len() == 0
+  holds without_unique_counts(summaries: summaries(program), routine) == routine
+  by ?proof_of_uniqueness_only_removes

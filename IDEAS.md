@@ -68,6 +68,7 @@ Counting stays the language's model, with no annotations. The compiler finds the
 - **Generic bodies** made once for many types (`shared_class` in lowering) see no type, so they need a summary per instance or a unique variant of the instance.
 - **Measured, not built:** a simple static analysis with per-caller summaries proves sites carrying 32% of count calls unique (REBUILD.md, "After L7").
 - `Owned[T]` stays for what must be unique by type (task handoff, foreign memory); inference covers the rest.
+- **Specified** (2026-12-15) in SPEC.md 10.1, "Unique values, inferred", with its laws in `backend.mir.uniqueness`. The analysis runs on the counted MIR, after `insert_counts`: it replaces the `count == 1` test of a `Unique` and the count test of a `Drop` on a unique value. Dup/drop removal in the count pass and `Owned`'s moves are folded in once measured. Left open: field tracking (a value read out of a unique block's field is not unique in the first version), and a unique variant of a generic body shared by `share_bodies`.
 
 ### Single owner by default (set aside, 2026-12-11)
 The alternative to inference: every value has one owner, as in Rust. Moves are implicit, `clone()` is written, and `Shared[T]` is a counted value asked for where sharing is wanted. Set aside for its costs:
