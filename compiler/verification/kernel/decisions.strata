@@ -6,6 +6,8 @@ use verification.kernel.names.{
   Name,
   Number,
   Applied,
+  ForAll,
+  FunctionOf,
   Exactly,
   Library,
   ProofError,
@@ -715,7 +717,8 @@ pub fn decision_library() -> Library ! ProofError {
   counted := with_counting(listed)!
   appended := with_count_append(library: counted)!
   associative := with_append_associative(library: appended)!
-  reversed := with_reverse_append_one(library: associative)!
+  emptied := with_append_empty(library: associative)!
+  reversed := with_reverse_append_one(library: emptied)!
   with_append_places(library: reversed)
 }
 
@@ -1366,6 +1369,39 @@ fn with_append_associative(library: Library) -> Library ! ProofError {
         carrier: items,
         left:    appended(left: appended(left: Name("xs"), right: Name("ys")), right: Name("zs")),
         right:   appended(left: Name("xs"), right: appended(left: Name("ys"), right: Name("zs"))),
+      ),
+    ),
+    steps:     [
+      Match {
+        subject: "xs",
+        arms: [
+          ProofArm { names: [], proof: [Decide(Compute)] },
+          ProofArm {
+            names: ["head", "tail", "again"],
+            proof: [Simplify { laws: [], once_only: false }],
+          },
+        ],
+      },
+    ],
+  )
+}
+
+/// `List.append_empty`: appending the empty list changes nothing.
+fn with_append_empty(library: Library) -> Library ! ProofError {
+  item := Name("item")
+  items := call(function: "List", arguments: [item])
+  added(
+    library,
+    name:      "List.append_empty",
+    statement: for_all(
+      binders: [("item", Name("Type")), ("xs", items)],
+      body:    equals(
+        carrier: items,
+        left:    call(
+          function:  "List.append",
+          arguments: [item, Name("xs"), call(function: "empty", arguments: [item])],
+        ),
+        right:   Name("xs"),
       ),
     ),
     steps:     [
@@ -2827,6 +2863,7 @@ pub fn range_loop_lemma(
     Name("List.at_or_append_first"),
     Name("List.at_or_append_keeps"),
     Name("List.append_associative"),
+    Name("List.append_empty"),
   ]
   attempts: [][]Step = [
     bounds + [Simplify { laws: known_laws, once_only: false }],
@@ -4151,7 +4188,7 @@ fn natural_steps(library: Library) -> Library ! ProofError {
   )
 }
 
-/// The equations of the function `name`, which calls itself at its integer parameter `counted` minus 1: `name.zero`, its value `base` when `counted <= 0`, and `name.step`, its value `step` (where it calls itself) when `1 <= counted`. Both are proven from `Integer.to_natural_at_most_zero` and `Integer.to_natural_step`.
+/// The equations of the function `name`, which calls itself at its integer parameter `counted` minus 1: `name.zero`, its value `base` when `counted <= 0`, and `name.step`, its value `step` (where it calls itself) when `1 <= counted`, both proven from `Integer.to_natural_at_most_zero` and `Integer.to_natural_step`; and when the kernel proves it, `name.next`, its value at `counted + 1` when `0 <= counted`, calling itself at `counted`, which `simplify` tries before `name.step`.
 pub fn integer_recursion_lemmas(
   library: Library,
   name: String,
@@ -4196,7 +4233,91 @@ pub fn integer_recursion_lemmas(
     )!
     mut made.push(equation_name)
   }
+  next_name := f"{name}.next"
+  moved := [
+    if binder.0 == counted {
+      after(n)
+    } else {
+      Name(binder.0)
+    } for binder in binders
+  ]
+  next_statement := for_all(
+    binders: binders
+      + [("recursion.held", call(function: "Integer.less_equal", arguments: [Number(0), n]))],
+    body:    equals(
+      carrier: result,
+      left:    Applied { function: Name(name), arguments: moved },
+      right:   one_further(step, counted),
+    ),
+  )
+  match added(
+    library:   known,
+    name:      next_name,
+    statement: next_statement,
+    steps:     [
+      Lemma {
+        name: "recursion.above",
+        statement: call(function: "Integer.less_equal", arguments: [Number(1), after(n)]),
+        proof: [Decide(Arithmetic)],
+      },
+      Lemma {
+        name: "recursion.back",
+        statement: equals(carrier: Name("Integer"), left: plus_minus_one(after(n)), right: n),
+        proof: [Decide(Arithmetic)],
+      },
+      Simplify {
+        laws: [
+          call(function: f"{name}.step", arguments: moved + [Name("recursion.above")]),
+          Name("recursion.back"),
+        ],
+        once_only: false,
+      },
+    ],
+  ) {
+    Ok(larger) => {
+      known = larger
+      made = [made[0], next_name, made[1]]
+    },
+    Err(_) => {},
+  }
   (known, made)
+}
+
+/// `step`, the value of a function at its integer parameter `counted`, read at `counted + 1`: its calls at `counted - 1` (`plus_minus_one`) read at `counted`.
+fn one_further(_step: NamedTerm, counted: String) -> NamedTerm {
+  if _step == plus_minus_one(Name(counted)) {
+    return Name(counted)
+  }
+  match _step {
+    Name(name) => if name == counted {
+      after(_step)
+    } else {
+      _step
+    },
+    Applied { function, arguments } => Applied {
+      function: one_further(function, counted),
+      arguments: [one_further(argument, counted) for argument in arguments],
+    },
+    ForAll { name, domain, body } => ForAll {
+      name,
+      domain: one_further(domain, counted),
+      body: if name == counted {
+        body
+      } else {
+        one_further(body, counted)
+      },
+    },
+    FunctionOf { name, domain, body } => FunctionOf {
+      name,
+      domain: one_further(domain, counted),
+      body: if name == counted {
+        body
+      } else {
+        one_further(body, counted)
+      },
+    },
+    _ => _step,
+  }
 }
 
 /// `value - 1` as the translation reads it: `value + -1 * 1`.

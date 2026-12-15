@@ -148,7 +148,7 @@ fn premise_hypothesis_nodes() -> Int {
   64
 }
 
-/// A proof of a law's premise `premise` that `simplify` left open, in `goal`'s context: by arithmetic; a premise for every value of some variables (a `Pi`), with them and its hypotheses taken in, by `simplify` with the same `laws`, then arithmetic.
+/// A proof of a law's premise `premise` that `simplify` left open, in `goal`'s context: by arithmetic, else by `simplify` with the same `laws`; a premise for every value of some variables (a `Pi`), with them and its hypotheses taken in, by `simplify` with the same `laws`, then arithmetic.
 fn settled_premise(library: Library, goal: Goal, premise: Term, laws: []NamedTerm) -> Term? {
   (domains, body) := peeled(term: premise, limit: 64)
   if domains.len() == 0 {
@@ -160,14 +160,18 @@ fn settled_premise(library: Library, goal: Goal, premise: Term, laws: []NamedTer
       Ok(proof) => return proof,
       Err(_) => {},
     }
-    return match run(
-      library,
-      goal:  Goal { ...goal, statement: premise },
-      steps: [Decide(Arithmetic)],
-    ) {
-      Ok(proof) => proof,
-      Err(_) => None,
+    attempts: [][]Step = [
+      [Decide(Arithmetic)],
+      [Simplify { laws, once_only: false }],
+      [Simplify { laws, once_only: false }, Decide(Arithmetic)],
+    ]
+    for attempt in attempts {
+      match run(library, goal: Goal { ...goal, statement: premise }, steps: attempt) {
+        Ok(proof) => return proof,
+        Err(_) => {},
+      }
     }
+    return None
   }
   inside := Goal {
     context: goal.context + domains,
