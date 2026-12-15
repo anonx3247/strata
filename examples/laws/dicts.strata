@@ -52,3 +52,15 @@ fn written_pairs() -> Int? {
 law written_pairs_get()
   holds written_pairs() == Some(2)
   by simplify
+
+fn with_word(_known: Dict[String, Int], key: String, value: Int) -> Dict[String, Int] {
+  mut known := _known
+  mut known.insert(key, value)
+  known
+}
+
+/// A value inserted keeps every entry positive when the value is positive and every entry was (`List.all_filter`: the entries the insert keeps hold).
+law inserted_keeps_positive(known: Dict[String, Int], key: String, value: Int)
+  requires known.items().all(entry -> entry.1 > 0) && value > 0
+  holds with_word(known, key, value).items().all(entry -> entry.1 > 0)
+  by simplify

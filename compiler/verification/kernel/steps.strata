@@ -701,6 +701,11 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         inner := run(library, goal: with_facts(goal, facts: looked_up), steps)!
         return using_facts(facts: looked_up, inner)
       }
+      kept_facts := fresh_facts(goal, found: filter_facts(library, goal))
+      if kept_facts.len() > 0 {
+        inner := run(library, goal: with_facts(goal, facts: kept_facts), steps)!
+        return using_facts(facts: kept_facts, inner)
+      }
       mut proofs: []Term = []
       for given_law in laws {
         resolved := typed(library, goal, step: "simplify", named: given_law)!
@@ -1698,6 +1703,77 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
     }
   }
   found
+}
+
+/// What `List.all_filter` gives the goal: for each hypothesis that every item of a list holds, and each `List.filter` of that list that the goal reads outside every binder, that every item kept holds.
+fn filter_facts(library: Library, goal: Goal) -> [](Term, Term) {
+  table := library.table
+  every := table.get("List.all") or { return [] }
+  filter := table.get("List.filter") or { return [] }
+  all_filter := table.get("List.all_filter") or { return [] }
+  bool := table.get("Bool") or { return [] }
+  truth := table.get("true") or { return [] }
+  read := normalize(
+    environment: library.environment,
+    term:        goal.statement,
+    fuel:        1000,
+  ) except error { return [] }
+  filters := applications_of(term: read, function: filter, count: 3)
+  if filters.len() == 0 {
+    return []
+  }
+  size := goal.context.len()
+  mut found: [](Term, Term) = []
+  for position in 0..size {
+    statement := lift(term: goal.context[position], amount: size - position, cutoff: 0)
+    sides := equality_sides(statement) or continue
+    if sides.0 != bool || sides.2 != truth {
+      continue
+    }
+    (head, arguments) := spine(opened_to(library, term: sides.1, wanted: every))
+    if head != every || arguments.len() != 3 {
+      continue
+    }
+    for kept in filters {
+      if kept[1] != arguments[1] {
+        continue
+      }
+      whole := apply(
+        function:  all_filter,
+        arguments: [
+          arguments[0],
+          arguments[1],
+          kept[2],
+          arguments[2],
+          Variable(size - 1 - position),
+        ],
+      )
+      conclusion := infer(
+        environment: library.environment,
+        context:     goal.context,
+        term:        whole,
+        fuel:        DEFAULT_FUEL,
+      ) except error { continue }
+      mut found.push((conclusion, whole))
+    }
+  }
+  found
+}
+
+/// The operands of each application of `function` to `count` operands that `term` reads outside every binder.
+fn applications_of(term, function: Term, count: usize) -> [][]Term {
+  match term {
+    Apply { function: applied, argument } => {
+      mut found := applications_of(term: applied, function, count)
+        + applications_of(term: argument, function, count)
+      (head, arguments) := spine(term)
+      if head == function && arguments.len() == count {
+        mut found.push(arguments)
+      }
+      found
+    },
+    _ => [],
+  }
 }
 
 /// `term` with the function it applies unfolded or a lambda it applies reduced, a few times, until it applies `wanted`; `term` when none of those is defined.

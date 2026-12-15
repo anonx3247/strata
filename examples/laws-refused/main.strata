@@ -952,3 +952,15 @@ law right_side_unrefuted(a: Int, b: Int)
       compute
     }
   }
+
+fn with_word(_known: Dict[String, Int], key: String, value: Int) -> Dict[String, Int] {
+  mut known := _known
+  mut known.insert(key, value)
+  known
+}
+
+/// False: the value inserted may be zero or below; only the entries the insert keeps are known to be positive.
+law inserted_unknown_value(known: Dict[String, Int], key: String, value: Int)
+  requires known.items().all(entry -> entry.1 > 0)
+  holds with_word(known, key, value).items().all(entry -> entry.1 > 0)
+  by simplify
