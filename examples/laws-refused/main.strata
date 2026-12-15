@@ -498,3 +498,13 @@ fn taken_in_arm(_start: Int, pick: Int?) -> Int {
 law taken_in_arm_always(start: Int, pick: Int?)
   holds taken_in_arm(start, pick) == start - 1
   by simplify
+
+fn popped_once(_items: []Int) -> Int {
+  mut items := _items
+  first := mut items.pop()
+  items.len().to_int()
+}
+
+law popped_once_kept()
+  holds popped_once([1, 2]) == 2
+  by simplify
