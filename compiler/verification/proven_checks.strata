@@ -7,6 +7,7 @@ use verification.proof_cache.{
   CachedVerdict,
   CachedDefinition,
   CachedProven,
+  ProofCache,
   prover_version,
   read_run_cache,
 }
@@ -36,39 +37,51 @@ pub fn proven_checks(
   cap disk: Files,
 ) -> Set[String] {
   mut left_out: Set[String] = Set {}
-  mut definitions: []CachedDefinition = []
-  mut entries: Dict[String, []CachedVerdict] = Dict {}
-  for package in files {
-    cache := read_run_cache(folder: package.folder, prover: prover_version(), packages, cap disk)
-    for kept in cache.definitions {
-      mut definitions.push(kept)
+  scope {
+    walking: Task[Walk] = spawn start_walk(packages, hashing: true)
+    mut reading: []Task[ProofCache] = []
+    for package in files {
+      mut reading.push(spawn read_run_cache(
+        folder: package.folder,
+        prover: prover_version(),
+        packages,
+        cap disk,
+      ))
     }
-    for entry in cache.verdicts {
-      longer := (entries.get(entry.definition) or []) + [entry]
-      mut entries.insert(key: entry.definition, value: longer)
-    }
-  }
-  if definitions.len() == 0 {
-    return left_out
-  }
-  mut walk := start_walk(packages, hashing: true)
-  for kept in definitions {
-    placed := walk.places.get(kept.definition) or continue
-    if code_hash_of(mut walk, placed) != kept.code_hash {
-      continue
-    }
-    mut stands := true
-    for read in kept.depends {
-      if stands && current_hash(mut walk, origin: read.origin) != read.stamp {
-        stands = false
+    mut definitions: []CachedDefinition = []
+    mut entries: Dict[String, []CachedVerdict] = Dict {}
+    for handle in reading {
+      cache := await handle
+      for kept in cache.definitions {
+        mut definitions.push(kept)
+      }
+      for entry in cache.verdicts {
+        longer := (entries.get(entry.definition) or []) + [entry]
+        mut entries.insert(key: entry.definition, value: longer)
       }
     }
-    found := entries.get(kept.definition) or []
-    if !stands {
-      continue
+    mut walk := await walking
+    if definitions.len() == 0 {
+      return left_out
     }
-    for check in checks_left_out(definition: kept.definition, found, checks_invariants) {
-      mut left_out.insert(check)
+    for kept in definitions {
+      placed := walk.places.get(kept.definition) or continue
+      if code_hash_of(mut walk, placed) != kept.code_hash {
+        continue
+      }
+      mut stands := true
+      for read in kept.depends {
+        if stands && current_hash(mut walk, origin: read.origin) != read.stamp {
+          stands = false
+        }
+      }
+      found := entries.get(kept.definition) or []
+      if !stands {
+        continue
+      }
+      for check in checks_left_out(definition: kept.definition, found, checks_invariants) {
+        mut left_out.insert(check)
+      }
     }
   }
   left_out
