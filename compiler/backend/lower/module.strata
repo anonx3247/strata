@@ -5683,6 +5683,21 @@ fn refines_own_record(l: Lowering, declared: Expression) -> Bool {
   refinement_home(l, declared) is Some && !argument_refines(l, declared)
 }
 
+/// Whether a value `place` is a part of has a type that is a record its definition refines (`refines_own_record`).
+fn has_where_above(l: Lowering, place: Expression) -> Bool {
+  mut part := place
+  while enclosing_value(place: part) is Some(whole) {
+    match whole.type_ {
+      Some(declared) => if refines_own_record(l, declared: concrete(l, type_: declared)) {
+        return true
+      },
+      None => {},
+    }
+    part = whole
+  }
+  false
+}
+
 /// After a write to `place` at node `node`, checks the `where` of each value the place is a part of, from the nearest out: a change to a part leaves the whole in its type only when the `where` holds again (SPEC.md 8.3). Nothing is checked when the obligations at the node, which `proven_checks` keys as a call's, are proven.
 fn check_wheres_kept(mut l: Lowering, mut f: Frame, place: Expression, node: usize) {
   if leaves_out(l, check: f"{l.function} call {node}") {
@@ -10755,21 +10770,31 @@ fn lower_function_call(
   for held in alive {
     _ := read_slot(mut f, slot: held)
   }
-  if pending.len() == 0 && places.len() == 0 && viewed_mutably.len() == 0 {
+  mut kept_wheres: []Expression = []
+  for item in pending {
+    if has_where_above(l, place: item.place) {
+      mut kept_wheres.push(item.place)
+    }
+  }
+  for item in places.items() {
+    if has_where_above(l, place: item.1) {
+      mut kept_wheres.push(item.1)
+    }
+  }
+  for viewed in viewed_mutably {
+    if has_where_above(l, place: viewed) {
+      mut kept_wheres.push(viewed)
+    }
+  }
+  if pending.len() == 0 && kept_wheres.len() == 0 {
     return result
   }
   saved := kept(mut f, value: result)
   for item in pending {
     store_place(mut l, mut f, place: item.place, slot: item.slot)
   }
-  for item in pending {
-    check_wheres_kept(mut l, mut f, place: item.place, node: written_at)
-  }
-  for item in places.items() {
-    check_wheres_kept(mut l, mut f, place: item.1, node: written_at)
-  }
-  for viewed in viewed_mutably {
-    check_wheres_kept(mut l, mut f, place: viewed, node: written_at)
+  for place in kept_wheres {
+    check_wheres_kept(mut l, mut f, place, node: written_at)
   }
   read_slot(mut f, slot: saved)
 }
