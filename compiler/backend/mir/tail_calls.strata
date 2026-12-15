@@ -1,0 +1,241 @@
+//! Self tail calls as loops, in the mid-level IR, before counting: a routine's call of itself whose result it returns as it is becomes a write of the call's arguments to the slots its parameters were written to, and a jump back to just after those writes. So self recursion of any depth runs in one frame. Each write is a `SwapSlot`, which gives the routine the value the slot held, and the counting pass drops it as at a return.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  Instruction,
+  Terminator,
+  ValueIndex,
+  BlockIndex,
+  SlotIndex,
+  Plain,
+  Nothing,
+  CallNamed,
+  WriteSlot,
+  SwapSlot,
+  ReadSlot,
+  Jump,
+  Branch,
+  ReturnValue,
+  ReturnNothing,
+  values_read,
+}
+use backend.mir.stages.{Stage, at_stage}
+use backend.mir.model.{World, Counts, run, agree}
+
+/// A program with the self tail calls of each routine made loops (`routine_looped`).
+pub fn self_tail_calls_looped(program: Program) -> Program {
+  mut looped := program
+  looped.functions = [routine_looped(routine) for routine in program.functions]
+  looped
+}
+
+/// The slots a routine's first block writes its parameters to, in order, when it starts with those writes and nothing else reads a parameter.
+pub fn parameter_slots(routine: Routine) -> ([]SlotIndex)? {
+  count := routine.parameters.len()
+  first := routine.blocks.get(0) or { return None }
+  mut slots: []SlotIndex = []
+  for at in 0..count {
+    instruction := first.instructions.get(at) or { return None }
+    match instruction.operation {
+      WriteSlot { slot, value } => if value.value == at {
+        mut slots.push(slot)
+      } else {
+        return None
+      },
+      _ => return None,
+    }
+  }
+  for (index, block) in routine.blocks.enumerate() {
+    for (position, instruction) in block.instructions.enumerate() {
+      if !(index == 0 && position < count) {
+        if values_read(instruction.operation).any(read -> read.value < count) {
+          return None
+        }
+      }
+    }
+    if end_reads(end: block.end).any(read -> read.value < count) {
+      return None
+    }
+  }
+  slots
+}
+
+/// The values a block's end reads.
+pub fn end_reads(end: Terminator) -> []ValueIndex {
+  match end {
+    Branch { condition, .. } => [condition],
+    ReturnValue(value) => [value],
+    _ => [],
+  }
+}
+
+/// Whether a block only returns what the slot `slot` holds: a read of it then a return of that read, or a read of it, a write of that read to another slot, and a jump to a block that only returns what that one holds, through at most `hops` such blocks.
+pub fn returns_slot(routine: Routine, block: BasicBlock, slot: SlotIndex, hops: Int) -> Bool
+  decreases hops {
+  read := block.instructions.get(0) or { return false }
+  if read.operation != ReadSlot(slot) {
+    return false
+  }
+  if block.instructions.len() == 1 {
+    return block.end == ReturnValue(read.defines)
+  }
+  if block.instructions.len() != 2 || hops <= 0 {
+    return false
+  }
+  write := block.instructions.get(1) or { return false }
+  match (write.operation, block.end) {
+    (WriteSlot { slot: next, value }, Jump(target)) => {
+      following := routine.blocks.get(target.value) or { return false }
+      value == read.defines && returns_slot(routine, block: following, slot: next, hops: hops - 1)
+    },
+    _ => false,
+  }
+}
+
+/// Whether a block only returns nothing.
+pub fn returns_nothing(block: BasicBlock) -> Bool {
+  block.instructions.len() == 0 && block.end == ReturnNothing
+}
+
+/// How many of a block's last instructions make its call of the routine a tail call, and that call's arguments: the call, and the write of its result to the slot the block it jumps to returns. None when the block's end is no tail call of the routine.
+pub fn tail_call(routine: Routine, block: BasicBlock) -> (usize, []ValueIndex)? {
+  count := block.instructions.len()
+  if count == 0 {
+    return None
+  }
+  last := block.instructions.get(count - 1) or { return None }
+  match self_call(routine, instruction: last) {
+    Some(arguments) => match block.end {
+      ReturnValue(value) => if value == last.defines {
+        Some((1, arguments))
+      } else {
+        None
+      },
+      ReturnNothing => if routine.result == Nothing {
+        Some((1, arguments))
+      } else {
+        None
+      },
+      Jump(target) => {
+        returning := routine.blocks.get(target.value) or { return None }
+        if routine.result == Nothing && returns_nothing(block: returning) {
+          Some((1, arguments))
+        } else {
+          None
+        }
+      },
+      _ => None,
+    },
+    None => {
+      if count < 2 {
+        return None
+      }
+      call := block.instructions.get(count - 2) or { return None }
+      arguments := self_call(routine, instruction: call) or { return None }
+      match (last.operation, block.end) {
+        (WriteSlot { slot, value }, Jump(target)) => {
+          returning := routine.blocks.get(target.value) or { return None }
+          if value == call.defines
+            && returns_slot(routine, block: returning, slot, hops: Int(routine.blocks.len())) {
+            Some((2, arguments))
+          } else {
+            None
+          }
+        },
+        _ => None,
+      }
+    },
+  }
+}
+
+/// The arguments of an instruction that is a call of the routine itself with one argument for each parameter.
+pub fn self_call(routine: Routine, instruction: Instruction) -> ([]ValueIndex)? {
+  match instruction.operation {
+    CallNamed { function, arguments } => if function == routine.name
+      && arguments.len() == routine.parameters.len() {
+      arguments
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// A routine with its self tail calls made loops. Its first block is cut after the writes of its parameters to their slots (`parameter_slots`), the rest moved to a new last block, the loop's start; each tail call (`tail_call`) becomes a `SwapSlot` of each argument into its parameter's slot and a jump to that start. A routine whose counts are written by hand, a task's body, one whose first block counts nothing, and one with no tail call of itself are left as they are.
+pub fn routine_looped(routine: Routine) -> Routine {
+  if routine.by_hand || routine.task_body || routine.lends || routine.uncounted.contains(0) {
+    return routine
+  }
+  slots := parameter_slots(routine) or { return routine }
+  if !routine.blocks.any(block -> tail_call(routine, block) is Some(_)) {
+    return routine
+  }
+  first := routine.blocks.get(0) or { return routine }
+  count := routine.parameters.len()
+  start := BlockIndex(routine.blocks.len())
+  mut looped := routine
+  mut kinds := routine.value_kinds
+  mut blocks: []BasicBlock = []
+  loop_start := BasicBlock {
+    instructions: first.instructions.slice(from: count, to: first.instructions.len()),
+    end: first.end,
+  }
+  for (index, original) in (routine.blocks + [loop_start]).enumerate() {
+    if index == 0 {
+      mut blocks.push(
+        BasicBlock { instructions: first.instructions.slice(from: 0, to: count), end: Jump(start) },
+      )
+      continue
+    }
+    block := original
+    match tail_call(routine, block) {
+      Some((cut, arguments)) => {
+        kept := if cut <= block.instructions.len() {
+          block.instructions.len() - cut
+        } else {
+          0
+        }
+        mut instructions := block.instructions.slice(from: 0, to: kept)
+        for (at, argument) in arguments.enumerate() {
+          slot := slots.get(at) or SlotIndex(0)
+          mut instructions.push(
+            Instruction {
+              defines: kinds.len(),
+              gives: routine.parameters.get(at) or Nothing,
+              operation: SwapSlot { slot, value: argument },
+            },
+          )
+          mut kinds.push(routine.value_kinds.get(at) or Plain)
+        }
+        mut blocks.push(BasicBlock { instructions, end: Jump(start) })
+      },
+      None => {
+        mut blocks.push(block)
+      },
+    }
+  }
+  looped.blocks = blocks
+  looped.value_kinds = kinds
+  looped
+}
+
+/// Making self tail calls loops changes no result: a run of the looped program and a run of the program agree, counts followed or not.
+law tail_calls_keep_meaning(
+  program: Program,
+  world: World,
+  counts: Counts,
+  steps: Int where it >= 0,
+)
+  holds agree(
+    first:  run(program: self_tail_calls_looped(program), world, counts, steps),
+    second: run(program, world, counts, steps),
+  )
+  by ?proof_of_tail_calls_keep_meaning
+
+/// The loops add only slot writes, so they keep a program at its stage.
+law looping_keeps_stage(program: Program, stage: Stage)
+  requires at_stage(program, stage)
+  holds at_stage(program: self_tail_calls_looped(program), stage)
+  by ?proof_of_looping_keeps_stage

@@ -184,6 +184,7 @@ use verification.kernel.decisions.{
   plus_minus_one,
   integer_recursion_lemmas,
 }
+use verification.kernel.linear_arithmetic.LARGEST_STRING_LENGTH
 use verification.kernel.steps as kernel_steps
 use verification.kernel.steps.{
   Cases,
@@ -2070,7 +2071,7 @@ fn string_rewrites() -> []NamedTerm {
   ]
 }
 
-/// The proven laws of `string_rewrites`: a string is made of its bytes (`String.of_bytes`); the length of two strings appended is the sum of their lengths; appending the empty string on either side changes nothing (through `List.append_nothing`, appending the empty list); every string contains the empty one; a string's length is not negative (`String.length_natural`, which arithmetic reads).
+/// The proven laws of `string_rewrites`: a string is made of its bytes (`String.of_bytes`); the length of two strings appended is the sum of their lengths; appending the empty string on either side changes nothing (through `List.append_nothing`, appending the empty list); every string contains the empty one; a string's length is not negative (`String.length_natural`, which arithmetic reads); and, admitted on the oracle "a string fits in memory", that it is at most `LARGEST_STRING_LENGTH` (`String.length_bounded`, which arithmetic also reads).
 fn with_string_lemmas(library: Library) -> Library ! ProofError {
   integer := Name("Integer")
   string := Name("String")
@@ -2250,6 +2251,18 @@ fn with_string_lemmas(library: Library) -> Library ! ProofError {
       simplified(laws: [Name("List.at_or_append_keeps")]),
     ],
   )!.0
+  made = with_admitted(
+    library:   made,
+    oracle:    "a string fits in memory",
+    name:      "String.length_bounded",
+    statement: for_all(
+      binders: [("text", string)],
+      body:    call(
+        function:  "Integer.less_equal",
+        arguments: [length(text: Name("text")), Number(LARGEST_STRING_LENGTH)],
+      ),
+    ),
+  )!
   with_slice_lemmas(library: made)
 }
 

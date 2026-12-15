@@ -26,6 +26,7 @@ use backend.lower.{
   every_check,
 }
 use backend.mir.count.{counted_program, library_misuse, finished_routine}
+use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.library.{
   LibraryFacts,
   LibraryRoutine,
@@ -622,7 +623,7 @@ fn made_library(
       return "precompiled: " + join(parts: messages, separator: "; ")
     },
   }
-  counted := counted_program(lowered.program, finishes: true)
+  counted := counted_program(self_tail_calls_looped(program: lowered.program), finishes: true)
   parts := match usize(carrier_count()) {
     Ok(count) => count.max(2),
     Err(_) => 2,
@@ -745,7 +746,7 @@ fn finished_program(
   checks_mir: Bool = false,
 ) -> Program ! []Report {
   finished := if checks_mir {
-    counted := counted_program(lowered, library)
+    counted := counted_program(self_tail_calls_looped(program: lowered), library)
     if !well_formed(counted) {
       return Err(
         [
@@ -758,7 +759,7 @@ fn finished_program(
     }
     finished_routines(program: counted)
   } else {
-    counted_program(lowered, library, finishes: true)
+    counted_program(self_tail_calls_looped(program: lowered), library, finishes: true)
   }
   match allocating_allocator(program: finished) {
     Some(message) => return Err([Unplaced { message }]),
