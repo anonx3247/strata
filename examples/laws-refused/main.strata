@@ -536,7 +536,9 @@ law taken_in_arm_always(start: Int, pick: Int?)
   holds taken_in_arm(start, pick) == start - 1
   by simplify
 
-type Chain = | Link { next: Chain } | End
+type Chain =
+  | Link { next: Chain }
+  | End
 
 fn counted_links(chain: Chain, extra: Int) -> Int {
   more := extra + 1
@@ -567,6 +569,39 @@ law stepped_down_far_is_one()
 /// True, but past the kernel's rounds: it decides nothing there.
 law stepped_down_far_is_zero()
   holds stepped_down(count: 1000) == 0
+  by compute
+
+/// 0, counting in `steps` each step: `stepped_counting` and `stepped_across` call each other.
+fn stepped_counting(mut steps: Int, count: Int) -> Int {
+  if count <= 0 {
+    0
+  } else {
+    steps += 1
+    stepped_across(mut steps, count: count - 1)
+  }
+}
+
+/// `stepped_counting` one step lower, counting the step in `steps`.
+fn stepped_across(mut steps: Int, count: Int) -> Int {
+  steps += 1
+  stepped_counting(mut steps, count: count - 1)
+}
+
+/// The steps `stepped_counting` takes from `count`.
+fn steps_counted(count: Int) -> Int {
+  mut steps := 0
+  _ := stepped_counting(mut steps, count)
+  steps
+}
+
+/// False: from 4 it takes 4 steps.
+law steps_counted_wrong()
+  holds steps_counted(count: 4) == 5
+  by compute
+
+/// True, but past the kernel's rounds: the steps left there are no value the kernel knows.
+law steps_counted_far()
+  holds steps_counted(count: 1000) == 1000
   by compute
 
 /// Whether `items` holds `item`.
