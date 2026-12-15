@@ -471,7 +471,93 @@ fn read_hypotheses(library: Library, goal: Goal) -> Goal {
   Goal { ...goal, read: ReadHypotheses { context: goal.context, statements, parts } }
 }
 
-/// The goal closed by one of its hypotheses, or a part of one that is a conjunction, at some arguments; or by one that evaluates to `true == false` or `false == true`.
+/// Each hypothesis of `goal`, each part of one that is a conjunction, and what `facts_of` reads from it, as written, with its proof.
+fn written_parts(library: Library, goal: Goal) -> [](Term, Term) {
+  size := goal.context.len()
+  mut written: [](Term, Term) = []
+  for position in 0..size {
+    hypothesis := lift(term: goal.context[position], amount: size - position, cutoff: 0)
+    proof := Variable(size - 1 - position)
+    written += conjuncts(library, goal, statement: hypothesis, proof, depth: 8)
+    written += facts_of(library, goal, statement: hypothesis, proof, depth: 8)
+  }
+  written
+}
+
+/// The goal `left == right` closed by a hypothesis part `T.same(left, right) == true`, as written, and `T.same_gives`.
+fn by_same_value(library: Library, goal: Goal) -> Term? {
+  wanted := normalize(environment: library.environment, term: goal.statement, fuel: 1000) except error {
+    return None
+  }
+  (_, left, right) := equality_sides(wanted)?
+  bool := library.table.get("Bool")?
+  truth := library.table.get("true")?
+  for part in written_parts(library, goal) {
+    (carrier, compared, side) := equality_sides(part.0) or continue
+    if carrier != bool || side != truth {
+      continue
+    }
+    (head, arguments) := spine(compared)
+    if arguments.len() != 2 {
+      continue
+    }
+    gives := same_gives(library, same: head) or continue
+    first := normalize(environment: library.environment, term: arguments[0], fuel: 1000) except error {
+      continue
+    }
+    second := normalize(environment: library.environment, term: arguments[1], fuel: 1000) except error {
+      continue
+    }
+    if first == left && second == right {
+      return apply(function: gives, arguments: [arguments[0], arguments[1], part.1])
+    }
+  }
+  None
+}
+
+/// The goal closed by two hypothesis parts `value == true` and `value == false`: `Bool.distinct` on `true == value == false`.
+fn by_complementary_booleans(library: Library, goal: Goal, normal: [](Term, Term)) -> Term? {
+  known := normal + written_parts(library, goal)
+  bool := library.table.get("Bool")?
+  truth := library.table.get("true")?
+  falsity := library.table.get("false")?
+  for holds_ in known {
+    (carrier, value, side) := equality_sides(holds_.0) or continue
+    if carrier != bool || side != truth {
+      continue
+    }
+    for fails in known {
+      (other_carrier, other_value, other_side) := equality_sides(fails.0) or continue
+      if other_carrier != bool || other_side != falsity || other_value != value {
+        continue
+      }
+      symmetric := library.table.get("equal_symmetric")?
+      transitive := library.table.get("equal_transitive")?
+      booleans_differ := library.table.get("Bool.distinct")?
+      nothing := library.table.get("False")?
+      eliminate := library.table.get("False.recursor")?
+      true_is_false := apply(
+        function:  transitive,
+        arguments: [
+          bool,
+          truth,
+          value,
+          falsity,
+          apply(function: symmetric, arguments: [bool, value, truth, holds_.1]),
+          fails.1,
+        ],
+      )
+      motive := Lambda { domain: nothing, body: lift(term: goal.statement, amount: 1, cutoff: 0) }
+      return apply(
+        function:  eliminate,
+        arguments: [motive, Apply { function: booleans_differ, argument: true_is_false }],
+      )
+    }
+  }
+  None
+}
+
+/// The goal closed by one of its hypotheses, or a part of one that is a conjunction, at some arguments; or by one that evaluates to `true == false` or `false == true`, or by two that give a value both booleans.
 fn by_hypothesis(library: Library, goal: Goal) -> Term? {
   size := goal.context.len()
   statements := hypothesis_statements(library, goal)
@@ -496,6 +582,18 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
       },
       _ => {},
     }
+  }
+  match by_complementary_booleans(library, goal, normal: known) {
+    Some(proof) => {
+      return proof
+    },
+    None => {},
+  }
+  match by_same_value(library, goal) {
+    Some(proof) => {
+      return proof
+    },
+    None => {},
   }
   match normalize(environment: library.environment, term: goal.statement, fuel: 1000) {
     Ok(wanted) => {
@@ -3025,10 +3123,12 @@ pub fn step_decide(_procedure: Int) -> Step {
   }
 }
 
-/// A fact with each leading condition met that is one of the goal's hypotheses or that linear arithmetic proves from them: a law's `requires` is no longer the caller's to state.
+/// A fact with each leading condition met that is one of the goal's hypotheses, a part of one that is a conjunction (up to evaluation), or that linear arithmetic proves from them: a law's `requires` is no longer the caller's to state.
 fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term, Term) {
   mut proof := term
   mut current := statement
+  mut parts: [](Term, Term) = []
+  mut parts_read := false
   mut rounds := 0
   while rounds < 20 {
     rounds += 1
@@ -3046,6 +3146,31 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
       Pi { domain, body } => {
         conclusion := lowered(term: body, depth: 1, inner: 0) or { return (proof, current) }
         match hypothesis_as_written(goal, statement: domain) {
+          Some(known) => {
+            proof = Apply { function: proof, argument: known }
+            current = conclusion
+            continue
+          },
+          None => {},
+        }
+        if !parts_read {
+          parts = written_parts(library, goal)
+          parts_read = true
+        }
+        mut found: Term? = None
+        for part in parts {
+          same := convertible(
+            environment: library.environment,
+            left:        part.0,
+            right:       domain,
+            fuel:        DEFAULT_FUEL,
+          ) except error { continue }
+          if same {
+            found = Some(part.1)
+            break
+          }
+        }
+        match found {
           Some(known) => {
             proof = Apply { function: proof, argument: known }
             current = conclusion
