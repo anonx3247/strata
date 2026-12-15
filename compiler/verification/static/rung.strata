@@ -2445,6 +2445,87 @@ law scaled_at_most(low, high, times: Int)
     arithmetic
   }
 
+/// A multiple of a positive number past `c * q` is at least one more `c`.
+law below_product(c, q, x: Int)
+  requires c > 0 && x >= q + 1
+  holds c * x >= c * q + c
+  by {
+    scaled_at_most(low: q + 1, high: x, times: c)
+    arithmetic
+  }
+
+/// A multiple of a positive `c` at most `c * q + r`, with `r < c`, takes at most `q` of it.
+law floor_parts(c, a, q, r, x: Int)
+  requires c > 0 && a == c * q + r && r < c && c * x <= a
+  holds x <= q
+  by {
+    if x <= q {
+      arithmetic
+    } else {
+      below_product(c, q, x)
+      arithmetic
+    }
+  }
+
+/// A multiple of a positive `c` at most a natural `a` takes at most `a / c` of it.
+law floor_bound(c, a, x: Int)
+  requires c > 0 && a >= 0 && c * x <= a
+  holds x <= a / c
+  by {
+    division_identity(c, a)
+    remainder_small(c, a)
+    floor_parts(c, a, q: a / c, r: a % c, x)
+  }
+
+/// A natural number is its quotient by a positive number times it plus the remainder.
+law division_identity(c, a: Int)
+  requires c > 0 && a >= 0
+  holds a == c * (a / c) + a % c
+  by simplify
+
+/// The remainder of a natural number by a positive number is natural and below it.
+law remainder_small(c, a: Int)
+  requires c > 0 && a >= 0
+  holds a % c < c && a % c >= 0
+  by simplify
+
+/// A multiple of a positive `c` at most `-(c * q + r)`, with `r` natural, takes at most `-q` of it.
+law floor_parts_negative(c, a, q, r, x: Int)
+  requires c > 0 && a == c * q + r && r >= 0 && c * x <= 0 - a
+  holds x <= -q
+  by {
+    if x <= -q {
+      arithmetic
+    } else {
+      below_product(c, q: 0 - q, x)
+      arithmetic
+    }
+  }
+
+/// A multiple of a positive `c` at most a negative `b` takes at most `-((-b) / c)` of it.
+law floor_bound_negative(c, b, x: Int)
+  requires c > 0 && b < 0 && c * x <= b
+  holds x <= -(-b / c)
+  by {
+    division_identity(c, a: -b)
+    remainder_small(c, a: -b)
+    floor_parts_negative(c, a: -b, q: -b / c, r: -b % c, x)
+  }
+
+/// A bound read off `c * x + k <= 0` with machine division, which truncates, still holds of `x`: `with_form` takes it.
+law truncated_bound(c, k: s128, x: Int)
+  requires c > 0 && Int(k) > -170141183460469231731687303715884105728 && Int(c) * x + Int(k) <= 0
+  holds x <= Int((0 - k) / c)
+  by {
+    if 0 - Int(k) >= 0 {
+      floor_bound(c: Int(c), a: 0 - Int(k), x)
+      simplify
+    } else {
+      floor_bound_negative(c: Int(c), b: 0 - Int(k), x)
+      simplify
+    }
+  }
+
 /// An element of two lists joined, past the first list, is the second list's element at the rest of the place.
 law appended_at[T: Eq](first, second: []T, offset: usize)
   requires offset < second.len()
