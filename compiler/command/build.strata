@@ -429,18 +429,13 @@ fn built_with_runtime(
       cap console,
     )
   }
-  if options.command == "build" {
-    match loaded.packages.last() {
-      Some(own) => {
-        unused := unused_members(stored: own)
-        if options.flags.contains("--release") && unused.len() > 0 {
-          return failed(messages: [f"error: {line}" for line in unused], cap console)
-        }
-        for line in unused {
-          console.print_error(f"warning: {line}")
-        }
-      },
-      None => (),
+  if options.command == "build" && options.flags.contains("--release") {
+    unused := match loaded.packages.last() {
+      Some(own) => unused_members(stored: own),
+      None => [],
+    }
+    if unused.len() > 0 {
+      return failed(messages: [f"error: {line}" for line in unused], cap console)
     }
   }
   store := store_of(options, cap disk, cap process)
@@ -448,7 +443,8 @@ fn built_with_runtime(
   code: Int = frozen (loaded) {
     scope {
       storing: Task[()] = spawn kept(store, packages: loaded.packages, cap disk)
-      build_through_llvm(
+      warning: Task[[]String] = spawn unused_of(options, packages: loaded.packages)
+      built := build_through_llvm(
         options,
         loaded,
         mut kept_program,
@@ -457,10 +453,25 @@ fn built_with_runtime(
         cap process,
         cap clock,
       )
+      for line in await warning {
+        console.print_error(f"warning: {line}")
+      }
+      built
     }
   }
   (ended, _) := exited(code, kept: (loaded, kept_program), cap process)
   ended
+}
+
+/// The unused members of a sum in the last package, warned of by a `build` that is not `--release` (SPEC.md R4); none for another command, and none for `--release`, which refuses them before building.
+fn unused_of(options: Options, packages: []Package) -> []String {
+  if options.command != "build" || options.flags.contains("--release") {
+    return []
+  }
+  match packages.last() {
+    Some(own) => unused_members(stored: own),
+    None => [],
+  }
 }
 
 /// Ends the process with `code` at once, `kept` never released, unless `$STRATA_MEMORY` or `$STRATA_LEAKS` asks for the release to be checked; then gives `code` and `kept`, for the caller to let go of.
