@@ -1,0 +1,38 @@
+//! A panic unwinds a call given a list read out of an option it matched (SPEC.md 9.2): the frame lets go of the option once, and of the list only as one more holder of it, so the list is freed once.
+
+use std.io.Console
+
+/// Panics when the list is short, else gives the sum of its lengths.
+fn deeper(names: []String) -> Int {
+  if names.len() < 3 {
+    panic("the list is short")
+  }
+  Int(names.len())
+}
+
+/// Matches a fresh option and gives its list to `deeper`.
+fn matched(depth: Int) -> Int {
+  found: ([]String)? = if depth > 0 {
+    Some([f"name {depth}", "other"])
+  } else {
+    None
+  }
+  match found {
+    Some(names) => deeper(names),
+    None => 0,
+  }
+}
+
+fn main(cap console: Console) {
+  mut caught: Int = 0
+  for depth in 1..200 {
+    failed: Bool = scope {
+      task: Task[Int ! Panic] = supervised spawn matched(depth)
+      await task is Err(_)
+    }
+    if failed {
+      caught += 1
+    }
+  }
+  console.print(f"the panics are caught: {caught}")
+}

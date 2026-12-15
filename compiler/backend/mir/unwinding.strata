@@ -221,7 +221,7 @@ fn drops_of(parts: Dict[String, []CountedWord], kind: Kind, held: usize) -> []Cl
   }
 }
 
-/// The cleanup of each call of a counted routine that may unwind (`may_unwind`): that may stop the task when a supervised task may run the routine (`Unwinds.reached_by_supervised`), else that may cancel it, since a panic of a task not supervised ends the program and unwinds nothing (SPEC.md 9.2) and holds something to let go of, by the value the call defines: the holders its block owes after the call but of what the call gives (`credits_step`), and the counted slots that may hold before it. `owning`, `keeping` and `parts` are as `block_balances` and `aggregate_parts` have them.
+/// The cleanup of each call of a counted routine that may unwind (`may_unwind`): that may stop the task when a supervised task may run the routine (`Unwinds.reached_by_supervised`), else that may cancel it, since a panic of a task not supervised ends the program and unwinds nothing (SPEC.md 9.2) and holds something to let go of, by the value the call defines: the holders its block owes after the call but of what the call gives (`credits_step`), the counted slots that may hold before it, and, first, one holder more of each value the block owes a holder of not yet given (a `TakeOut` or `Dup` where the block ends). `owning`, `keeping` and `parts` are as `block_balances` and `aggregate_parts` have them.
 pub fn routine_cleanups(
   owning: Set[String],
   keeping: Dict[String, Set[ValueIndex]],
@@ -260,11 +260,15 @@ pub fn routine_cleanups(
       for instruction in block.instructions {
         credits_step(owning, keeping, routine, mut credits, instruction)
         if may_unwind(operation: instruction.operation, foreign: unwinds.foreign, stopping, calm) {
+          mut dups: []CleanupDrop = []
           mut drops: []CleanupDrop = []
           for (value, owed) in credits.items() {
             if value != instruction.defines {
               for _ in 0..owed {
                 drops += drops_of(parts, kind: value_kind(routine, value), held: value.value)
+              }
+              for _ in owed..0 {
+                dups += drops_of(parts, kind: value_kind(routine, value), held: value.value)
               }
             }
           }
@@ -275,7 +279,7 @@ pub fn routine_cleanups(
             }
           }
           if drops.len() > 0 || slots.len() > 0 {
-            mut cleanups.insert(key: instruction.defines, value: Cleanup { drops, slots })
+            mut cleanups.insert(key: instruction.defines, value: Cleanup { dups, drops, slots })
           }
         }
         held_step(routine, mut held, operation: instruction.operation)
@@ -293,11 +297,15 @@ pub fn cleanups_shifted(
 ) -> Dict[ValueIndex, Cleanup] {
   mut moved: Dict[ValueIndex, Cleanup] = Dict {}
   for (call, cleanup) in cleanups.items() {
+    dups := [CleanupDrop {
+      ...owed,
+      held: shift(ValueIndex(owed.held)).value,
+    } for owed in cleanup.dups]
     drops := [CleanupDrop {
       ...dropped,
       held: shift(ValueIndex(dropped.held)).value,
     } for dropped in cleanup.drops]
-    mut moved.insert(key: shift(call), value: Cleanup { drops, slots: cleanup.slots })
+    mut moved.insert(key: shift(call), value: Cleanup { dups, drops, slots: cleanup.slots })
   }
   moved
 }

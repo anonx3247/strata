@@ -2754,10 +2754,11 @@ fn cleanups_without(
   }
   mut kept: Dict[ValueIndex, Cleanup] = Dict {}
   for (call, cleanup) in cleanups.items() {
+    dups := cleanup.dups.filter(owed -> !holders.values.contains(ValueIndex(owed.held)))
     drops := cleanup.drops.filter(dropped -> !holders.values.contains(ValueIndex(dropped.held)))
     slots := cleanup.slots.filter(dropped -> !holders.slots.contains(SlotIndex(dropped.held)))
     if drops.len() > 0 || slots.len() > 0 {
-      mut kept.insert(key: call, value: Cleanup { drops, slots })
+      mut kept.insert(key: call, value: Cleanup { dups, drops, slots })
     }
   }
   kept
