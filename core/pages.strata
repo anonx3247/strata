@@ -1880,7 +1880,7 @@ pub let WALK_WORDS: s64 = 5
 /// The block the survey went into last.
 pub let WALK_LAST: s64 = 6
 
-/// The heap the copies go into: a message's (made at the first copy when 0), a compaction's or an `arc` heap.
+/// The heap the copies go into: a message's (made at the first copy when 0), a compaction's or an `arc` heap; for a freezing survey, the frozen region's own heap (0 for none).
 pub let WALK_PAGES: s64 = 7
 
 /// 1 when the copies are frozen blocks (`frozen`'s copy).
@@ -2836,10 +2836,14 @@ pub fn strata_survey_undone(record: s64) -> s64 {
   0
 }
 
-/// A step of a freezing survey (`WALK_FREEZE`): a block counted at the depth 0 is gone into once, and each reach of it tallied as a holder within the value (`WALK_REACHED` holds triples: the block, its count, its holders within); a static or frozen block is left as it is; any other block fails it.
+/// A step of a freezing survey (`WALK_FREEZE`): a block counted at the depth 0 is gone into once, and each reach of it tallied as a holder within the value (`WALK_REACHED` holds triples: the block, its count, its holders within); a static or frozen block, and a block of the region's own heap (`WALK_PAGES`: `region { body }`'s), are left as they are; any other block fails it.
 fn freeze_step(record, value, routine: s64) -> s64 {
   header := header_word(value)
   count := header >> 32
+  region_heap := get(address: record, offset: WALK_PAGES)
+  if count == COUNT_IMMORTAL && region_heap != 0 && strata_block_heap(block: value) == region_heap {
+    return 0
+  }
   if count == COUNT_IMMORTAL
     && (in_program_image(value) || depth_of(header) == 0 && header & PLACED_BIT == 0) {
     return 0
