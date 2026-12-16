@@ -25,6 +25,7 @@ use runtime.{
   runtime_atomic_add,
 }
 use pages.{
+  is_alignment,
   end_record_made,
   task_heap,
   HEAP_ARENA,
@@ -246,9 +247,9 @@ let CELL_HOLDERS: s64 = 2
 /// The word of a cell its value is in.
 let CELL_VALUE: s64 = 3
 
-/// A new cell holding the word `value`, held once.
-fn cell_made(value: s64) -> s64 where it != 0 {
-  block := cell_allocate(words: CELL_VALUE + 1)
+/// A new cell holding the word `value`, held once, lying on `align` bytes.
+fn cell_made(value: s64, align: s64 where is_alignment(bytes: it)) -> s64 where it != 0 {
+  block := cell_allocate(words: CELL_VALUE + 1, align)
   _ := runtime_store(address: block, offset: 0, value: 0)
   _ := runtime_store(address: block, offset: 1, value: 0)
   _ := runtime_store(address: block, offset: CELL_HOLDERS, value: 1)
@@ -261,9 +262,9 @@ fn cell_made(value: s64) -> s64 where it != 0 {
   block
 }
 
-/// A new `Atomic` holding `_value`.
-pub fn atomic[T: AtomicWord](_value: T) -> Atomic[T] {
-  cell: Buffer[T] = owned_of(cell_made(value: word_of(_value)))
+/// A new `Atomic` holding `_value`, its cell lying on `align` bytes (SPEC.md 10.2): `align: 128` gives it cache lines of its own, against false sharing.
+pub fn atomic[T: AtomicWord](_value: T, align: s64 where is_alignment(bytes: it) = 8) -> Atomic[T] {
+  cell: Buffer[T] = owned_of(cell_made(value: word_of(_value), align))
   Atomic { cell }
 }
 
@@ -511,7 +512,7 @@ pub fn mutex[T](_value: T) -> Mutex[T] {
 fn mutex_at[T](_value: T, site: s64 where it >= 0) -> Mutex[T] {
   receiver := end_record_made()
   sender := runtime_channel_new(capacity: 1, reply: 0, sender: end_record_made(), receiver)
-  block := cell_allocate(words: MUTEX_WORDS)
+  block := cell_allocate(words: MUTEX_WORDS, align: 8)
   mut word: s64 = 0
   while word < MUTEX_WORDS {
     _ := runtime_store(address: block, offset: word, value: 0)
