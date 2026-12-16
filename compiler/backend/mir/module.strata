@@ -248,7 +248,13 @@ pub type Terminator =
   /// After a call that never returns.
   | Unreachable
 
-pub type BasicBlock = { pub instructions: []Instruction, pub end: Terminator }
+/// A block: its instructions and its end. `parameters` are values the block defines on entry, each given by every edge into it, the edge's arguments in `arguments` by the end's successor position (`successors`).
+pub type BasicBlock = {
+  pub instructions: []Instruction,
+  pub end:          Terminator,
+  pub parameters:   []ValueIndex = [],
+  pub arguments:    [][]ValueIndex = [],
+}
 
 pub type Routine = {
   pub name:       String,
@@ -454,6 +460,12 @@ pub type Code = {
   pub lent_from: []usize = [],
   /// Each slot's `SlotMark`, by its index; a slot past the end is unmarked.
   pub slot_marks: []SlotMark = [],
+  /// Block `b`'s parameters: `block_parameter_count[b]` numbers of `extra` from `block_parameter_start[b]`; a block past the end has none.
+  pub block_parameter_start: []usize = [],
+  pub block_parameter_count: []usize = [],
+  /// The arguments the end of block `b` gives its successor at `position` (0 or 1): `edge_argument_count[2b + position]` numbers of `extra` from `edge_argument_start[2b + position]`; an edge past the end gives none.
+  pub edge_argument_start: []usize = [],
+  pub edge_argument_count: []usize = [],
 }
 
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
@@ -2596,12 +2608,24 @@ pub fn pushed_ending(mut code: Code, ending: Ending, first, second, third: usize
 /// `routine` as arrays.
 pub fn encode(routine: Routine) -> Code {
   mut code := code_with_header(routine)
+  mut block_number: usize = 0
   for block in routine.blocks {
     start := code.opcodes.len()
     for instruction in block.instructions {
       pushed_instruction(mut code, instruction)
     }
     ended_block(mut code, start, end: block.end)
+    if block.parameters.len() > 0 {
+      set_block_parameters(mut code, block: block_number, values: block.parameters)
+    }
+    mut position: usize = 0
+    for arguments in block.arguments {
+      if arguments.len() > 0 {
+        set_edge_arguments(mut code, block: block_number, position, values: arguments)
+      }
+      position += 1
+    }
+    block_number += 1
   }
   for kind in routine.value_kinds {
     number := kind_number(mut code, kind)
@@ -2622,7 +2646,29 @@ pub fn decode(code: Code) -> Routine {
     for at in instructions_of(code, block) {
       mut instructions.push(instruction_at(code, at))
     }
-    mut blocks.push(BasicBlock { instructions, end: terminator_at(code, block) })
+    parameters := parameters_of(code, block)
+    edges := successor_count(code, block)
+    mut arguments: [][]ValueIndex = []
+    mut any_argument := false
+    for position in 0..edges {
+      given := edge_arguments_of(code, block, position)
+      if given.len() > 0 {
+        any_argument = true
+      }
+      mut arguments.push(given)
+    }
+    mut blocks.push(
+      BasicBlock {
+        instructions,
+        end: terminator_at(code, block),
+        parameters,
+        arguments: if any_argument {
+          arguments
+        } else {
+          []
+        },
+      },
+    )
   }
   Routine {
     ...code.header,
@@ -2645,6 +2691,54 @@ fn code_of_one(routine: Routine, instruction: Instruction) -> Code {
   mut code := code_with_header(routine)
   pushed_instruction(mut code, instruction)
   code
+}
+
+/// The parameters of `block`: none when the code gives it none.
+pub fn parameters_of(code: Code, block: usize) -> []ValueIndex {
+  count := code.block_parameter_count.get(block) or 0
+  if count == 0 {
+    return []
+  }
+  start := code.block_parameter_start.get(block) or 0
+  [ValueIndex(code.extra.get(start + at) or 0) for at in 0..count]
+}
+
+/// The arguments `block`'s end gives its successor at `position`: none when the code gives none.
+pub fn edge_arguments_of(code: Code, block, position: usize) -> []ValueIndex {
+  edge := 2 * block + position
+  count := code.edge_argument_count.get(edge) or 0
+  if count == 0 {
+    return []
+  }
+  start := code.edge_argument_start.get(edge) or 0
+  [ValueIndex(code.extra.get(start + at) or 0) for at in 0..count]
+}
+
+/// Sets `block`'s parameters to `values`.
+pub fn set_block_parameters(mut code: Code, block: usize, values: []ValueIndex) {
+  while code.block_parameter_count.len() <= block {
+    mut code.block_parameter_start.push(0)
+    mut code.block_parameter_count.push(0)
+  }
+  code.block_parameter_start[block] = code.extra.len()
+  code.block_parameter_count[block] = values.len()
+  for value in values {
+    mut code.extra.push(value.value)
+  }
+}
+
+/// Sets the arguments `block`'s end gives its successor at `position` to `values`.
+pub fn set_edge_arguments(mut code: Code, block, position: usize, values: []ValueIndex) {
+  edge := 2 * block + position
+  while code.edge_argument_count.len() <= edge {
+    mut code.edge_argument_start.push(0)
+    mut code.edge_argument_count.push(0)
+  }
+  code.edge_argument_start[edge] = code.extra.len()
+  code.edge_argument_count[edge] = values.len()
+  for value in values {
+    mut code.extra.push(value.value)
+  }
 }
 
 /// How many blocks the code holds.
