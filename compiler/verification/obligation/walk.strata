@@ -5950,7 +5950,7 @@ fn item_gotten(mut walk: Walk, list, index: Int, result: Sort) -> Int? {
     terms:     mut walk.logic.terms,
     operator:  smt_terms.IfThenElse,
     arguments: [inside, present, absent],
-  )
+  ) except { return None }
 }
 
 /// `list.slice(from, to)` as SMT-LIB's sequences say it: `to - from` items from `from`, which `seq.extract` cuts at the length and makes empty when `to <= from`.
