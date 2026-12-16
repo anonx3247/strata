@@ -1,0 +1,171 @@
+//! Values held once: each node in a table at a number, so equal nodes have one id, and facts about a node kept by its id.
+
+/// A node's number in a `Table`.
+pub distinct type NodeId = u32
+
+/// How many nodes a table holds at most: an id is a `u32`.
+pub let NODES_BOUND: usize = 4294967295
+
+/// A node whose parts are ids of nodes of its own table.
+pub contract Parts: Hash {
+  /// The node with each part's id given by `change`.
+  fn with_parts(self, change: (NodeId) -> NodeId) -> Self
+}
+
+/// Each node once: `nodes` by id and `ids` by node.
+pub type Table[N: Parts] = { pub nodes: []N, pub ids: Dict[N, NodeId] }
+
+/// A table with no node.
+pub fn empty_table[N: Parts]() -> Table[N] {
+  Table { nodes: [], ids: Dict {} }
+}
+
+/// Whether `id` numbers a node of `table`.
+pub fn holds_node[N: Parts](table: Table[N], id: NodeId) -> Bool {
+  usize(id.value) < table.nodes.len()
+}
+
+/// The node `id` numbers in `table`.
+pub fn node_of[N: Parts](table: Table[N], id: NodeId) -> N
+  requires holds_node(table, id) {
+  table.nodes[usize(id.value)]
+}
+
+/// The id of `node` in `table`, if it holds it: the one `ids` gives, when its node is `node`.
+pub fn find[N: Parts](table: Table[N], node: N) -> NodeId?
+  ensures it is Some(found) ==> holds_node(table, id: found) && node_of(table, id: found) == node {
+  match table.ids.get(node) {
+    Some(found) => if usize(found.value) < table.nodes.len()
+      && table.nodes[usize(found.value)] == node {
+      found
+    } else {
+      None
+    },
+    None => None,
+  }
+}
+
+/// The id of `node`, added to `table` when it lacks it.
+pub fn intern[N: Parts](mut table: Table[N], node: N) -> NodeId
+  requires table.nodes.len() < NODES_BOUND
+  ensures table.nodes.slice(from: 0, to: old table.nodes.len()) == old table.nodes
+  ensures holds_node(table, id: it) && node_of(table, id: it) == node {
+  match find(table, node) {
+    Some(found) => found,
+    None => {
+      id := NodeId(u32(table.nodes.len()) except 0)
+      mut table.nodes.push(node)
+      mut table.ids.insert(key: node, value: id)
+      id
+    },
+  }
+}
+
+/// Interning one node twice gives one id.
+law intern_twice_same[N: Parts](table: Table[N], node: N)
+  requires table.nodes.len() + 1 < NODES_BOUND
+  holds {
+    mut grown := table
+    first := intern(table: mut grown, node)
+    second := intern(table: mut grown, node)
+    first == second
+  }
+
+/// What a task adds to a table it reads but does not change: nodes numbered from `base_len` on, in the order added.
+pub type Overlay[N: Parts] = { pub base_len: usize, pub added: Table[N] }
+
+/// An overlay on `base`, with nothing added.
+pub fn overlay_on[N: Parts](base: Table[N]) -> Overlay[N] {
+  Overlay { base_len: base.nodes.len(), added: empty_table() }
+}
+
+/// The id of `node` as the task sees it: the base's when the base holds it, else past the base in the overlay.
+pub fn intern_over[N: Parts](base: Table[N], mut overlay: Overlay[N], node: N) -> NodeId {
+  match find(table: base, node) {
+    Some(found) => found,
+    None => {
+      if overlay.added.nodes.len() >= NODES_BOUND {
+        return 0
+      }
+      local := intern(table: mut overlay.added, node)
+      NodeId(u32(overlay.base_len + usize(local.value)) except 0)
+    },
+  }
+}
+
+/// The node an id numbers as the task sees it.
+pub fn node_over[N: Parts](base: Table[N], overlay: Overlay[N], id: NodeId) -> N? {
+  at := usize(id.value)
+  if at < overlay.base_len {
+    if at < base.nodes.len() {
+      return Some(base.nodes[at])
+    }
+    return None
+  }
+  local := at - overlay.base_len
+  if local < overlay.added.nodes.len() {
+    Some(overlay.added.nodes[local])
+  } else {
+    None
+  }
+}
+
+/// Adds an overlay's nodes to `table`, in order, and gives each one's id there: `renumbered` maps an id the task gave. A node's parts come before it in the overlay, so they are renumbered by then.
+pub fn merge_overlay[N: Parts](mut table: Table[N], overlay: Overlay[N]) -> []NodeId {
+  mut ids: []NodeId = list_with_room(room: overlay.added.nodes.len())
+  base_len := overlay.base_len
+  for node in overlay.added.nodes {
+    known := ids
+    moved := node.with_parts(change: part -> renumbered(base_len, ids: known, id: part))
+    if table.nodes.len() >= NODES_BOUND {
+      mut ids.push(NodeId(0))
+    } else {
+      mut ids.push(intern(mut table, node: moved))
+    }
+  }
+  ids
+}
+
+/// The id an overlay's task gave, in the table its overlay was merged into: below `base_len` unchanged, past it by `ids`.
+pub fn renumbered(base_len: usize, ids: []NodeId, id: NodeId) -> NodeId {
+  at := usize(id.value)
+  if at < base_len {
+    return id
+  }
+  local := at - base_len
+  if local < ids.len() {
+    ids[local]
+  } else {
+    id
+  }
+}
+
+/// What is known of each node by its id: worked out once, read after.
+pub type Facts[V] = { pub values: []V? }
+
+/// No fact known.
+pub fn no_facts[V]() -> Facts[V] {
+  Facts { values: [] }
+}
+
+/// The fact known of `id`, if any.
+pub fn fact_of[V](facts: Facts[V], id: NodeId) -> V? {
+  at := usize(id.value)
+  if at < facts.values.len() {
+    facts.values[at]
+  } else {
+    None
+  }
+}
+
+/// Keeps `value` as the fact of `id`.
+pub fn keep_fact[V](mut facts: Facts[V], id: NodeId, value: V)
+  ensures fact_of(facts, id) == Some(value) {
+  at := usize(id.value)
+  while facts.values.len() <= at
+    decreases at + 1 - facts.values.len() {
+    mut facts.values.push(None)
+  }
+  facts.values[at] = Some(value)
+  ()
+}
