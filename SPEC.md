@@ -785,6 +785,7 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 | `mut total: s64 = 0` | `Bind` of a mutable `Binding` of type `s64` |
 | `x += e` | `Assign { place: x, value: Add.add(x, e) }` |
 | `xs[i] = v` | `Evaluate { Index.set(mut xs, i, v) }` |
+| `a.b.xs[i] = v` | `Evaluate { Index.set(mut a.b.xs, i, v) }`: a field chain of a variable is a place, set where it is |
 | `loop { … }` | `While { condition: true, … }` |
 | `dbg e` | `Debug { value: e }` |
 | `mut grid[r][c] = v` | a block of three: `row := Index.at(grid, r)`, `Index.set(mut row, c, v)`, `Index.set(mut grid, r, row)`, with `row` a nameless binder |

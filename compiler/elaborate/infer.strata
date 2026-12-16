@@ -8334,7 +8334,8 @@ fn assignment(
     ),
   }
   nested := match place.form {
-    WrittenBracket { base, .. } => has_bracket(base) || !(base.form is WrittenName { .. } || base.form is WrittenMember { .. }),
+    WrittenBracket { base, .. } => has_bracket(base)
+      || !(base.form is WrittenName { .. } || base.form is WrittenMember { .. }),
     WrittenMember { base, .. } => has_bracket(base),
     _ => false,
   }
@@ -8490,7 +8491,7 @@ fn has_bracket(_written: WrittenExpression) -> Bool {
 }
 
 /// A nested place assigned from the inside out (SPEC.md 2.8): an element of a
-/// place that is no variable is set in a nameless copy of that place, which
+/// place that is neither a variable nor a field chain of one is set in a nameless copy of that place, which
 /// is then assigned back; a field of an element is the element updated.
 fn place_statements(
   position: usize,
