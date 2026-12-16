@@ -111,6 +111,13 @@ An allocator with no heap of its own gives raw memory. Its blocks are counted li
 
 **The value that leaves.** The body's value may hold blocks. The instructions that build the value allocate on the task's heap, not under the allocator, so the value outlives the block. A marked block still held when the block ends belongs to the allocator, and `close` checks for it (`live() == 0`).
 
+**Temporaries.** A value the body makes and lets go of only after the block ends, such as `ramp(1000)` in `a { in_buffer(ramp(1000), base) }`, is made outside the allocator, on the task's heap, since its `free` is not known after the block. `examples/run/allocator_temporary` shows both cases. A block the allocator made that is still let go of outside its block panics with "a block an allocator with no heap of its own made is let go of outside its allocator's block": that is a compiler bug, not the allocator's.
+
+**What an allocator must do.** The runtime writes each block's header, with its size, in the memory `allocate` gives, so an allocator keeps no size of its own per block. It must:
+- give from `allocate` at least `words` words, 8-byte aligned, that nothing else uses until `free` is given that address;
+- give in `free` the address `allocate` gave, which the allocator may reuse from then on;
+- count in `live` the blocks given and not freed, which `close` requires to be 0.
+
 **What it costs.** On `examples/measure/bump_cost` (a function building a text and a list, 20,000 times), in a `--release` build, the bump allocator takes 1.42 G instructions, the task's heap 1.49 G (-4%). A pool on `pool_world` costs 0.7% less than the task's heap there. A dev build is slower under the allocator (2.06 G against 1.79 G), because the allocator's `allocate` sits in another part and is not inlined.
 
 To give counted blocks that may leave the body, as `Pool` does, an allocator also implements `OwnHeap`, and its `allocate` gives blocks of a heap of its own (`allocate_in`).
