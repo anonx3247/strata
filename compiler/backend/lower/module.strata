@@ -293,6 +293,8 @@ use backend.mir.builder.{
   set_parameter_type,
   retype,
   typed_constant,
+  callees_in,
+  built_kind,
 }
 use backend.mir.count.counted_program
 use backend.mir.under.{UNDER_BEGIN, UNDER_END}
@@ -762,22 +764,8 @@ fn return_frame(mut l: Lowering, mut f: Frame) {
 fn bounds_noted(routine: Routine, f: Frame) -> Routine {
   mut noted := routine
   for range in f.looped_blocks {
-    mut at := range.first
-    while at < range.past {
-      instructions := if at == f.builder.current.value {
-        f.builder.instructions
-      } else {
-        (f.builder.done.get(BlockIndex(at)) or BasicBlock {
-          instructions: [],
-          end: Unreachable,
-        }).instructions
-      }
-      for instruction in instructions {
-        if instruction.operation is (CallNamed { function, .. }) {
-          mut noted.looped_callees.insert(function)
-        }
-      }
-      at += 1
+    for function in callees_in(b: f.builder, first: range.first, past: range.past) {
+      mut noted.looped_callees.insert(function)
     }
   }
   noted.bounded_in = f.bounded_in
@@ -7587,7 +7575,7 @@ fn lower_closure(
   }
   mut result := lower_expression(mut l, f: mut inner, expression: body)
   if own_task {
-    result_kind := inner.builder.kinds.get(result) or Plain
+    result_kind := built_kind(b: inner.builder, value: result)
     if result_kind is Counted {
       result_slot := kept(f: mut inner, value: result)
       let_go_resource(mut l, f: mut inner, value: result, kind: result_kind)

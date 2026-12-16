@@ -5,7 +5,6 @@ use backend.mir.{
   ValueIndex,
   BlockIndex,
   SlotIndex,
-  BasicBlock,
   Instruction,
   Operation,
   Terminator,
@@ -23,7 +22,6 @@ use backend.mir.{
   Same,
   ReturnValue,
   Replace,
-  Extend,
   Nothing,
   Unreachable,
   successors,
@@ -34,8 +32,31 @@ use backend.mir.{
   Compare,
   NotEqual,
 }
+use backend.mir.flat.{
+  Code,
+  code_with_header,
+  type_number,
+  kind_number,
+  kind_of_number,
+  pushed_instruction,
+  copied_fields,
+  ended_block,
+  decode,
+  opcode,
+  first_of,
+  first_value,
+  second_value,
+  defines,
+  callee,
+  IntegerConstantOpcode,
+  ReadSlotOpcode,
+  SameOpcode,
+  ExtendOpcode,
+  WriteSlotOpcode,
+  CallNamedOpcode,
+}
 
-/// A function being built. `instructions` are those of the open block, `current`. `kinds` holds the kind of each counted value; the others are plain.
+/// A function being built, as flat code (`Code`): the instructions of every block closed so far and of the open one, `current`, whose instructions are those of `code` from `open_start` on. A closed block's are `closed_start[b]` up to `closed_end[b]`, and it ends with `ends[b]`. `value_types`, `value_kinds` and `defined_at` are by value: a number in `code.types`, a kind's number (`kind_number`), and the instruction that defines it, `NOT_DEFINED` for a parameter.
 pub type Builder = {
   pub name:         String,
   pub parameters:   usize,
@@ -43,18 +64,25 @@ pub type Builder = {
   pub slots:        usize,
   pub blocks:       usize,
   pub current:      BlockIndex,
-  pub instructions: []Instruction,
-  pub done:         Dict[BlockIndex, BasicBlock],
-  pub kinds:        IndexDict[ValueIndex, Kind],
   pub result_kind:  Kind,
   pub by_hand:      Bool,
   pub lends:        Bool = false,
   pub uncounted:    Set[usize] = Set {}, // the blocks of an arena's body, which count nothing
-  /// The type of each value that is not a word.
-  pub types: IndexDict[ValueIndex, ValueType] = index_dict(),
   /// The type of each slot that holds no word.
   pub slot_types: Dict[SlotIndex, ValueType] = Dict {},
+  code:         Code,
+  open_start:   usize = 0,
+  closed:       []Bool,
+  closed_start: []usize,
+  closed_end:   []usize,
+  ends:         []Terminator,
+  value_types:  []usize,
+  value_kinds:  []usize,
+  defined_at:   []usize,
 }
+
+/// The instruction that defines a parameter: none.
+let NOT_DEFINED: usize = 18446744073709551615
 
 /// A builder of a function of `parameters` word parameters, its block 0 open.
 pub fn new_builder(name: String, parameters: usize) -> Builder {
@@ -65,30 +93,56 @@ pub fn new_builder(name: String, parameters: usize) -> Builder {
     slots: 0,
     blocks: 1,
     current: 0,
-    instructions: [],
-    done: Dict {},
-    kinds: index_dict(),
     result_kind: Plain,
     by_hand: false,
+    code: code_with_header(
+      routine: Routine {
+        name,
+        parameters: [],
+        result: Word,
+        slots: 0,
+        blocks: [],
+        value_kinds: [],
+        slot_kinds: [],
+        result_kind: Plain,
+        by_hand: false,
+      },
+    ),
+    closed: [false],
+    closed_start: [0],
+    closed_end: [0],
+    ends: [Unreachable],
+    value_types: filled_list(count: parameters, item: 0),
+    value_kinds: filled_list(count: parameters, item: 0),
+    defined_at: filled_list(count: parameters, item: NOT_DEFINED),
   }
 }
 
 /// Says a value is counted, with its type's release routine. A value already given a kind keeps it.
 pub fn set_kind(mut b: Builder, value: ValueIndex, kind: Kind) {
-  if kind is Counted && !b.kinds.contains(value) {
-    mut b.kinds.insert(key: value, value: kind)
+  if kind is Counted && (b.value_kinds.get(value.value) or 1) == 0 {
+    number := kind_number(code: mut b.code, kind)
+    b.value_kinds[value.value] = number
+    ()
   }
+}
+
+/// The kind of a value of the function being built.
+pub fn built_kind(b: Builder, value: ValueIndex) -> Kind {
+  kind_of_number(code: b.code, number: b.value_kinds.get(value.value) or 0)
 }
 
 /// The type of a value of the function being built.
 pub fn value_type(b: Builder, value: ValueIndex) -> ValueType {
-  b.types.get(value) or Word
+  b.code.types.get(b.value_types.get(value.value) or 0) or Word
 }
 
 /// Says the parameter at `position` is of the type `type_`.
 pub fn set_parameter_type(mut b: Builder, position: usize, type_: ValueType) {
-  if type_ != Word {
-    mut b.types.insert(key: ValueIndex(position), value: type_)
+  if type_ != Word && position < b.value_types.len() {
+    number := type_number(code: mut b.code, type_)
+    b.value_types[position] = number
+    ()
   }
 }
 
@@ -120,54 +174,58 @@ pub fn emit(mut b: Builder, gives: ValueType, operation: Operation) -> ValueInde
     _ => {},
   }
   settled := settled_type(b, gives, operation)
-  defines := ValueIndex(b.values)
-  b.values = defines.value + 1
-  mut b.instructions.push(Instruction { defines, gives: settled, operation })
-  if settled != Word {
-    mut b.types.insert(key: defines, value: settled)
+  made := ValueIndex(b.values)
+  b.values = made.value + 1
+  at := b.code.opcodes.len()
+  pushed_instruction(code: mut b.code, instruction: Instruction { defines: made, gives: settled, operation })
+  mut b.value_types.push(b.code.gives.get(at) or 0)
+  mut b.value_kinds.push(0)
+  mut b.defined_at.push(at)
+  made
+}
+
+/// The instruction of the open block that defines `value`, if one does.
+fn defined_in_open(b: Builder, value: ValueIndex) -> usize? {
+  at := b.defined_at.get(value.value) or NOT_DEFINED
+  if at != NOT_DEFINED && at >= b.open_start && at < b.code.opcodes.len() {
+    at
+  } else {
+    None
   }
-  defines
+}
+
+/// Whether a value of the open block is a word constant.
+pub fn is_word_constant(b: Builder, value: ValueIndex) -> Bool {
+  match defined_in_open(b, value) {
+    Some(at) => (b.code.gives.get(at) or 1) == 0 && opcode(code: b.code, at) == IntegerConstantOpcode,
+    None => false,
+  }
 }
 
 /// Says a value the open block defines is of the type `type_`, where it was taken for a word: a call's result, a slot's value or a load whose type the caller knows. A slot read gets the type too, and a word seen as a wide integer (`Same`) is extended by its sign.
-/// Whether a value is a word constant.
-pub fn is_word_constant(b: Builder, value: ValueIndex) -> Bool {
-  for instruction in b.instructions {
-    if instruction.defines == value {
-      return instruction.gives == Word && instruction.operation is IntegerConstant(_)
-    }
-  }
-  false
-}
-
 pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
   if value_type(b, value) == type_ {
     return
   }
-  mut instructions: []Instruction = []
-  for instruction in b.instructions {
-    if instruction.defines == value && instruction.gives == Word {
-      match instruction.operation {
-        ReadSlot(slot) => {
-          mut b.slot_types.insert(key: slot, value: type_)
-        },
-        _ => {},
-      }
-      operation: Operation = match instruction.operation {
-        Same(word) => if type_ == Wide && value_type(b, value: word) == Word {
-          Extend { value: word, signed: true }
-        } else {
-          instruction.operation
-        },
-        _ => instruction.operation,
-      }
-      mut instructions.push(Instruction { defines: value, gives: type_, operation })
-      mut b.types.insert(key: value, value: type_)
-    } else {
-      mut instructions.push(instruction)
-    }
+  at := defined_in_open(b, value) or { return }
+  if (b.code.gives.get(at) or 1) != 0 {
+    return
   }
-  b.instructions = instructions
+  match opcode(code: b.code, at) {
+    ReadSlotOpcode => {
+      mut b.slot_types.insert(key: SlotIndex(first_of(code: b.code, at)), value: type_)
+    },
+    SameOpcode => if type_ == Wide && value_type(b, value: first_value(code: b.code, at)) == Word {
+      b.code.opcodes[at] = ExtendOpcode
+      b.code.second[at] = 1
+      ()
+    },
+    _ => {},
+  }
+  number := type_number(code: mut b.code, type_)
+  b.code.gives[at] = number
+  b.value_types[value.value] = number
+  ()
 }
 
 /// The integer `value` as a value of the type `type_`: a word or a wide integer.
@@ -200,6 +258,10 @@ pub fn truth(mut b: Builder, word: ValueIndex) -> ValueIndex {
 pub fn new_block(mut _b: Builder) -> BlockIndex {
   block := BlockIndex(_b.blocks)
   _b.blocks = block.value + 1
+  mut _b.closed.push(false)
+  mut _b.closed_start.push(0)
+  mut _b.closed_end.push(0)
+  mut _b.ends.push(Unreachable)
   block
 }
 
@@ -210,73 +272,137 @@ pub fn new_slot(mut _b: Builder) -> SlotIndex {
   slot
 }
 
-/// Ends the open block with `end` and opens `strata`, which was made by `new_block` and never opened.
+/// Ends the open block with `end` and opens `next`, which was made by `new_block` and never opened.
 pub fn end_block(mut b: Builder, end: Terminator, next: BlockIndex) {
-  mut b.done.insert(key: b.current, value: BasicBlock { instructions: b.instructions, end })
-  b.instructions = []
+  at := b.current.value
+  if at < b.closed.len() {
+    b.closed[at] = true
+    b.closed_start[at] = b.open_start
+    b.closed_end[at] = b.code.opcodes.len()
+    b.ends[at] = end
+    ()
+  }
+  b.open_start = b.code.opcodes.len()
   b.current = next
+}
+
+/// The names the instructions of the blocks `first` up to `past` call (`CallNamed`), of those closed and the open one.
+pub fn callees_in(b: Builder, first, past: usize) -> []String {
+  mut names: []String = []
+  for block in first..past {
+    range := if block == b.current.value {
+      b.open_start..b.code.opcodes.len()
+    } else if b.closed.get(block) or false {
+      (b.closed_start.get(block) or 0)..(b.closed_end.get(block) or 0)
+    } else {
+      0..0
+    }
+    for at in range {
+      if opcode(code: b.code, at) == CallNamedOpcode {
+        mut names.push(callee(code: b.code, at))
+      }
+    }
+  }
+  names
 }
 
 /// The function built: the open block ends as unreachable, as does a block never opened; a block no path from the first reaches is left empty and unreachable.
 pub fn finish(_builder: Builder) -> Routine {
-  mut opened: []BasicBlock = list_with_room(room: _builder.blocks)
-  for index in 0.._builder.blocks {
-    if index == _builder.current.value {
-      mut opened.push(BasicBlock { instructions: _builder.instructions, end: Unreachable })
-    } else {
-      mut opened.push(
-        _builder.done.get(BlockIndex(index)) or BasicBlock { instructions: [], end: Unreachable },
-      )
-    }
-  }
-  mut values := _builder.values
-  mut blocks := without_unreached(blocks: opened)
-  if _builder.slot_types.len() > 0 {
-    mut written: []BasicBlock = list_with_room(room: blocks.len())
-    for block in blocks {
-      mut written.push(
-        with_slot_words(block, slot_types: _builder.slot_types, types: _builder.types, mut values),
-      )
-    }
-    blocks = written
-  }
-  mut parameters: []ValueType = []
-  for position in 0.._builder.parameters {
-    mut parameters.push(value_type(b: _builder, value: position))
-  }
-  mut result := Word
-  for block in blocks {
-    match block.end {
-      ReturnValue(value) => if is_held_type(value_type(b: _builder, value)) {
-        result = value_type(b: _builder, value)
-      },
-      _ => {},
-    }
-  }
-  mut value_kinds: []Kind = list_with_room(room: values)
-  for value in 0..values {
-    mut value_kinds.push(_builder.kinds.get(ValueIndex(value)) or Plain)
-  }
-  Routine {
-    name: _builder.name,
-    parameters,
-    result,
-    slots: _builder.slots,
-    blocks,
-    value_kinds,
-    slot_kinds: [],
-    slot_types: _builder.slot_types,
-    result_kind: _builder.result_kind,
-    by_hand: _builder.by_hand,
-    lends: _builder.lends,
-    uncounted: _builder.uncounted,
-  }
+  decode(code: finish_code(_builder))
 }
 
-/// `blocks` with each block that no path from the first reaches emptied and ended as unreachable: the code after a `return`, `break` or `continue`, whose values were made for no use and need not fit the slots they are written to.
-fn without_unreached(blocks: []BasicBlock) -> []BasicBlock
-  ensures it.len() == blocks.len() {
-  count := blocks.len()
+/// The ends of the blocks of a builder, the open block's and those never opened `Unreachable`.
+fn ends_of(b: Builder) -> []Terminator {
+  mut ends: []Terminator = list_with_room(room: b.blocks)
+  for index in 0..b.blocks {
+    if index != b.current.value && (b.closed.get(index) or false) {
+      mut ends.push(b.ends.get(index) or Unreachable)
+    } else {
+      mut ends.push(Unreachable)
+    }
+  }
+  ends
+}
+
+/// The function built, as code (`finish`'s, encoded): its blocks in order, each one's instructions together.
+pub fn finish_code(_builder: Builder) -> Code {
+  b := _builder
+  opened := ends_of(b)
+  reached := reached_blocks(ends: opened)
+  mut code := b.code
+  room := b.code.opcodes.len()
+  code.opcodes = list_with_room(room)
+  code.defines = list_with_room(room)
+  code.gives = list_with_room(room)
+  code.first = list_with_room(room)
+  code.second = list_with_room(room)
+  code.third = list_with_room(room)
+  code.detail = list_with_room(room)
+  mut values := b.values
+  mut result := Word
+  for index in 0..opened.len() {
+    start := code.opcodes.len()
+    if reached.get(index) or false {
+      range := if index == b.current.value {
+        b.open_start..b.code.opcodes.len()
+      } else if b.closed.get(index) or false {
+        (b.closed_start.get(index) or 0)..(b.closed_end.get(index) or 0)
+      } else {
+        0..0
+      }
+      for at in range {
+        copied_with_slot_words(
+          mut code,
+          from:        b.code,
+          at,
+          value_types: b.value_types,
+          slot_types:  b.slot_types,
+          mut values,
+        )
+      }
+      end := opened.get(index) or Unreachable
+      match end {
+        ReturnValue(value) => if is_held_type(value_type(b, value)) {
+          result = value_type(b, value)
+        },
+        _ => {},
+      }
+      ended_block(mut code, start, end)
+    } else {
+      ended_block(mut code, start, end: Unreachable)
+    }
+  }
+  mut parameters: []ValueType = []
+  for position in 0..b.parameters {
+    mut parameters.push(value_type(b, value: position))
+  }
+  mut kinds: []usize = list_with_room(room: values)
+  for value in 0..values {
+    mut kinds.push(b.value_kinds.get(value) or 0)
+  }
+  code.value_kinds = kinds
+  code.slot_kinds = []
+  code.header = Routine {
+    name: b.name,
+    parameters,
+    result,
+    slots: b.slots,
+    blocks: [],
+    value_kinds: [],
+    slot_kinds: [],
+    slot_types: b.slot_types,
+    result_kind: b.result_kind,
+    by_hand: b.by_hand,
+    lends: b.lends,
+    uncounted: b.uncounted,
+  }
+  code
+}
+
+/// Which blocks a path from the first reaches, by the blocks' ends: the code after a `return`, `break` or `continue` is not reached, and its values, made for no use, need not fit the slots they are written to.
+fn reached_blocks(ends: []Terminator) -> []Bool
+  ensures it.len() == ends.len() {
+  count := ends.len()
   mut reached := filled_list(count, item: false)
   mut waiting: []usize = list_with_room(room: count)
   if count > 0 {
@@ -286,7 +412,7 @@ fn without_unreached(blocks: []BasicBlock) -> []BasicBlock
   while waiting.len() > 0 {
     at := mut waiting.pop() or 0
     if at < count {
-      for next in successors(blocks.item(at).end) {
+      for next in successors(ends.item(at)) {
         if next.value < count && !reached.item(next.value) {
           reached[next.value] = true
           mut waiting.push(next.value)
@@ -294,60 +420,48 @@ fn without_unreached(blocks: []BasicBlock) -> []BasicBlock
       }
     }
   }
-  mut kept: []BasicBlock = list_with_room(room: count)
-  mut index: usize = 0
-  for block in blocks {
-    if reached.item(index) {
-      mut kept.push(block)
-    } else {
-      mut kept.push(BasicBlock { instructions: [], end: Unreachable })
-    }
-    index += 1
-  }
-  kept
+  reached
 }
 
-/// A block whose writes of a word to a slot holding an aggregate (an atom of an option held in place) write the aggregate of that word then zeros; `values` counts the routine's values, the new ones included.
-fn with_slot_words(
-  block: BasicBlock,
+/// Copies instruction `at` of `from` to the end of `code`, whose tables are `from`'s or grown from them; a write of a word to a slot holding an aggregate (an atom of an option held in place) writes the aggregate of that word then zeros, through two new values counted in `values`.
+fn copied_with_slot_words(
+  mut code: Code,
+  from: Code,
+  at: usize,
+  value_types: []usize,
   slot_types: Dict[SlotIndex, ValueType],
-  types: IndexDict[ValueIndex, ValueType],
   mut values: usize,
-) -> BasicBlock {
-  mut instructions: []Instruction = list_with_room(room: block.instructions.len())
-  for instruction in block.instructions {
-    match instruction.operation {
-      WriteSlot { slot, value } => {
-        held := slot_types.get(slot) or Word
-        if is_aggregate(held) && (types.get(value) or Word) == Word {
-          zero := ValueIndex(values)
-          whole := ValueIndex(values + 1)
-          values += 2
-          mut instructions.push(
-            Instruction { defines: zero, gives: Word, operation: IntegerConstant(0) },
-          )
-          mut instructions.push(
-            Instruction {
-              defines: whole,
-              gives: held,
-              operation: Assemble([value] + [zero for _ in 1..words_held(held)]),
-            },
-          )
-          mut instructions.push(
-            Instruction {
-              defines: instruction.defines,
-              gives: Nothing,
-              operation: WriteSlot { slot, value: whole },
-            },
-          )
-        } else {
-          mut instructions.push(instruction)
-        }
-      },
-      _ => {
-        mut instructions.push(instruction)
-      },
+) {
+  if opcode(code: from, at) == WriteSlotOpcode {
+    slot := SlotIndex(first_of(code: from, at))
+    value := second_value(code: from, at)
+    held := slot_types.get(slot) or Word
+    if is_aggregate(held) && (value_types.get(value.value) or 0) == 0 {
+      zero := ValueIndex(values)
+      whole := ValueIndex(values + 1)
+      values += 2
+      pushed_instruction(
+        mut code,
+        instruction: Instruction { defines: zero, gives: Word, operation: IntegerConstant(0) },
+      )
+      pushed_instruction(
+        mut code,
+        instruction: Instruction {
+          defines: whole,
+          gives: held,
+          operation: Assemble([value] + [zero for _ in 1..words_held(held)]),
+        },
+      )
+      pushed_instruction(
+        mut code,
+        instruction: Instruction {
+          defines: defines(code: from, at),
+          gives: Nothing,
+          operation: WriteSlot { slot, value: whole },
+        },
+      )
+      return
     }
   }
-  BasicBlock { instructions, end: block.end }
+  copied_fields(mut code, from, at)
 }

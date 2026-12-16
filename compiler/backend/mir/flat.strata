@@ -1,0 +1,877 @@
+//! A routine of the mid-level IR as flat arrays: one entry per instruction, per block, per value and per slot, read through the functions below. `decode` gives the routine (`Routine`) the laws of the passes are stated over.
+
+use backend.mir.{
+  Routine,
+  BasicBlock,
+  Instruction,
+  Operation,
+  Terminator,
+  ValueIndex,
+  BlockIndex,
+  SlotIndex,
+  ValueType,
+  Word,
+  Kind,
+  Plain,
+  Counted,
+  ArithmeticOperator,
+  Comparison,
+  OverflowOperator,
+  VectorOperator,
+  MemoryWidth,
+  Whole,
+  IntegerConstant,
+  Extend,
+  Truncate,
+  Assemble,
+  ExtractWord,
+  InsertWord,
+  TextAddress,
+  IntegerAddress,
+  FunctionAddress,
+  GlobalAddress,
+  WordArithmetic,
+  Compare,
+  Overflows,
+  FloatRounded,
+  FloatFunction,
+  BitWord,
+  OnVectors,
+  Load,
+  Store,
+  Replace,
+  PartAddress,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  Same,
+  Take,
+  Move,
+  Unique,
+  CallNamed,
+  CallAddress,
+  Dup,
+  TakeOut,
+  Drop,
+  Retain,
+  Release,
+  DropBy,
+  Jump,
+  Branch,
+  ReturnValue,
+  ReturnNothing,
+  Unreachable,
+  WrappingAdd,
+  Equal,
+  AddOverflows,
+  Splat,
+}
+
+/// Which operation an instruction is: one for each kind of `Operation`.
+pub type Opcode =
+  | IntegerConstantOpcode
+  | ExtendOpcode
+  | TruncateOpcode
+  | AssembleOpcode
+  | ExtractWordOpcode
+  | InsertWordOpcode
+  | TextAddressOpcode
+  | IntegerAddressOpcode
+  | FunctionAddressOpcode
+  | GlobalAddressOpcode
+  | WordArithmeticOpcode
+  | CompareOpcode
+  | OverflowsOpcode
+  | FloatRoundedOpcode
+  | FloatFunctionOpcode
+  | BitWordOpcode
+  | OnVectorsOpcode
+  | LoadOpcode
+  | StoreOpcode
+  | ReplaceOpcode
+  | PartAddressOpcode
+  | ReadSlotOpcode
+  | WriteSlotOpcode
+  | SwapSlotOpcode
+  | SlotAddressOpcode
+  | SameOpcode
+  | TakeOpcode
+  | MoveOpcode
+  | UniqueOpcode
+  | CallNamedOpcode
+  | CallAddressOpcode
+  | DupOpcode
+  | TakeOutOpcode
+  | DropOpcode
+  | RetainOpcode
+  | ReleaseOpcode
+  | DropByOpcode
+
+/// How a block ends: one for each kind of `Terminator`.
+pub type Ending =
+  | JumpEnding
+  | BranchEnding
+  | ReturnValueEnding
+  | ReturnNothingEnding
+  | UnreachableEnding
+
+/// A routine as arrays. Instruction `i` is `opcodes[i]` with its fields in `defines[i]`, `gives[i]` (a number in `types`), `first[i]`, `second[i]`, `third[i]` and `detail[i]`; what each opcode keeps where is `operation_at`'s. A list of values an instruction takes is `count` numbers of `extra` from `start`; an `Int` is a number in `constants`, a name one in `names`, an operator, comparison or width one in its own list. Block `b` holds the instructions `block_start[b]` up to `block_end[b]` and ends as `endings[b]` with its fields in `end_first[b]`, `end_second[b]` and `end_third[b]`. A kind is 0 for `Plain`, else one more than the number of its release routine in `names`. `header` is the routine with no blocks and no kinds: its other fields.
+pub type Code = {
+  pub header:             Routine,
+  pub opcodes:            []Opcode,
+  pub defines:            []usize,
+  pub gives:              []usize,
+  pub first:              []usize,
+  pub second:             []usize,
+  pub third:              []usize,
+  pub detail:             []usize,
+  pub extra:              []usize,
+  pub constants:          []Int,
+  pub names:              []String,
+  pub operators:          []ArithmeticOperator,
+  pub comparisons:        []Comparison,
+  pub overflow_operators: []OverflowOperator,
+  pub vector_operators:   []VectorOperator,
+  pub widths:             []MemoryWidth,
+  pub types:              []ValueType,
+  pub block_start:        []usize,
+  pub block_end:          []usize,
+  pub endings:            []Ending,
+  pub end_first:          []usize,
+  pub end_second:         []usize,
+  pub end_third:          []usize,
+  pub value_kinds:        []usize,
+  pub slot_kinds:         []usize,
+}
+
+/// A routine with no instructions, no blocks and no kinds, its other fields `routine`'s; its first type is `Word`.
+pub fn code_with_header(routine: Routine) -> Code {
+  Code {
+    header: Routine { ...routine, blocks: [], value_kinds: [], slot_kinds: [] },
+    opcodes: [],
+    defines: [],
+    gives: [],
+    first: [],
+    second: [],
+    third: [],
+    detail: [],
+    extra: [],
+    constants: [],
+    names: [],
+    operators: [],
+    comparisons: [],
+    overflow_operators: [],
+    vector_operators: [],
+    widths: [],
+    types: [Word],
+    block_start: [],
+    block_end: [],
+    endings: [],
+    end_first: [],
+    end_second: [],
+    end_third: [],
+    value_kinds: [],
+    slot_kinds: [],
+  }
+}
+
+/// The number of `type_` in the code's types, added at the end when it is not there.
+pub fn type_number(mut code: Code, type_: ValueType) -> usize {
+  if type_ == Word {
+    return 0
+  }
+  mut at: usize = 0
+  for known in code.types {
+    if known == type_ {
+      return at
+    }
+    at += 1
+  }
+  mut code.types.push(type_)
+  at
+}
+
+/// The number of `name` in the code's names, added at the end.
+pub fn name_number(mut code: Code, name: String) -> usize {
+  mut code.names.push(name)
+  code.names.len() - 1
+}
+
+/// The number of `value` in `constants`, added at the end.
+fn constant_number(mut code: Code, value: Int) -> usize {
+  mut code.constants.push(value)
+  code.constants.len() - 1
+}
+
+/// The start in `extra` of `values`, added at the end.
+fn values_start(mut code: Code, values: []ValueIndex) -> usize {
+  start := code.extra.len()
+  for value in values {
+    mut code.extra.push(value.value)
+  }
+  start
+}
+
+/// The number of a kind: 0 for `Plain`, else one more than the number of its release routine.
+pub fn kind_number(mut code: Code, kind: Kind) -> usize {
+  match kind {
+    Plain => 0,
+    Counted { release } => name_number(mut code, name: release) + 1,
+  }
+}
+
+/// The kind numbered `number` (`kind_number`).
+pub fn kind_of_number(code: Code, number: usize) -> Kind {
+  if number == 0 {
+    Plain
+  } else {
+    Counted { release: code.names.get(number - 1) or "" }
+  }
+}
+
+/// Adds an instruction at the end: its opcode and fields.
+fn pushed_fields(
+  mut code: Code,
+  opcode: Opcode,
+  defines, gives: usize,
+  first, second, third, detail: usize,
+) {
+  mut code.opcodes.push(opcode)
+  mut code.defines.push(defines)
+  mut code.gives.push(gives)
+  mut code.first.push(first)
+  mut code.second.push(second)
+  mut code.third.push(third)
+  mut code.detail.push(detail)
+}
+
+/// 1 for true, 0 for false.
+fn bit_of(flag: Bool) -> usize {
+  if flag {
+    1
+  } else {
+    0
+  }
+}
+
+/// Adds `instruction` at the end.
+pub fn pushed_instruction(mut code: Code, instruction: Instruction) {
+  defines := instruction.defines.value
+  gives := type_number(mut code, type_: instruction.gives)
+  match instruction.operation {
+    IntegerConstant(value) => {
+      at := constant_number(mut code, value)
+      pushed_fields(mut code, opcode: IntegerConstantOpcode, defines, gives, first: at, second: 0, third: 0, detail: 0)
+    },
+    Extend { value, signed } => pushed_fields(
+      mut code,
+      opcode: ExtendOpcode,
+      defines,
+      gives,
+      first:  value.value,
+      second: bit_of(flag: signed),
+      third:  0,
+      detail: 0,
+    ),
+    Truncate(value) => pushed_fields(mut code, opcode: TruncateOpcode, defines, gives, first: value.value, second: 0, third: 0, detail: 0),
+    Assemble(parts) => {
+      start := values_start(mut code, values: parts)
+      pushed_fields(mut code, opcode: AssembleOpcode, defines, gives, first: start, second: parts.len(), third: 0, detail: 0)
+    },
+    ExtractWord { aggregate, word } => pushed_fields(
+      mut code,
+      opcode: ExtractWordOpcode,
+      defines,
+      gives,
+      first:  aggregate.value,
+      second: word,
+      third:  0,
+      detail: 0,
+    ),
+    InsertWord { aggregate, word, value } => pushed_fields(
+      mut code,
+      opcode: InsertWordOpcode,
+      defines,
+      gives,
+      first:  aggregate.value,
+      second: word,
+      third:  value.value,
+      detail: 0,
+    ),
+    TextAddress(text) => pushed_fields(mut code, opcode: TextAddressOpcode, defines, gives, first: text, second: 0, third: 0, detail: 0),
+    IntegerAddress(integer) => pushed_fields(mut code, opcode: IntegerAddressOpcode, defines, gives, first: integer, second: 0, third: 0, detail: 0),
+    FunctionAddress(function) => {
+      at := name_number(mut code, name: function)
+      pushed_fields(mut code, opcode: FunctionAddressOpcode, defines, gives, first: at, second: 0, third: 0, detail: 0)
+    },
+    GlobalAddress(cell) => {
+      at := name_number(mut code, name: cell)
+      pushed_fields(mut code, opcode: GlobalAddressOpcode, defines, gives, first: at, second: 0, third: 0, detail: 0)
+    },
+    WordArithmetic { operator, left, right } => {
+      number := code.operators.len()
+      mut code.operators.push(operator)
+      pushed_fields(
+        mut code,
+        opcode: WordArithmeticOpcode,
+        defines,
+        gives,
+        first:  left.value,
+        second: right.value,
+        third:  0,
+        detail: number,
+      )
+    },
+    Compare { comparison, left, right } => {
+      number := code.comparisons.len()
+      mut code.comparisons.push(comparison)
+      pushed_fields(
+        mut code,
+        opcode: CompareOpcode,
+        defines,
+        gives,
+        first:  left.value,
+        second: right.value,
+        third:  0,
+        detail: number,
+      )
+    },
+    Overflows { operator, signed, left, right } => {
+      number := code.overflow_operators.len()
+      mut code.overflow_operators.push(operator)
+      pushed_fields(
+        mut code,
+        opcode: OverflowsOpcode,
+        defines,
+        gives,
+        first:  left.value,
+        second: right.value,
+        third:  bit_of(flag: signed),
+        detail: number,
+      )
+    },
+    FloatRounded { value, format } => {
+      at := constant_number(mut code, value: format)
+      pushed_fields(mut code, opcode: FloatRoundedOpcode, defines, gives, first: value.value, second: 0, third: 0, detail: at)
+    },
+    FloatFunction { value, function } => {
+      at := name_number(mut code, name: function)
+      pushed_fields(mut code, opcode: FloatFunctionOpcode, defines, gives, first: value.value, second: at, third: 0, detail: 0)
+    },
+    BitWord(bit) => pushed_fields(mut code, opcode: BitWordOpcode, defines, gives, first: bit.value, second: 0, third: 0, detail: 0),
+    OnVectors { operator, operands } => {
+      number := code.vector_operators.len()
+      mut code.vector_operators.push(operator)
+      start := values_start(mut code, values: operands)
+      pushed_fields(
+        mut code,
+        opcode: OnVectorsOpcode,
+        defines,
+        gives,
+        first:  start,
+        second: operands.len(),
+        third:  0,
+        detail: number,
+      )
+    },
+    Load { address, offset, width } => {
+      number := code.widths.len()
+      mut code.widths.push(width)
+      pushed_fields(
+        mut code,
+        opcode: LoadOpcode,
+        defines,
+        gives,
+        first:  address.value,
+        second: offset,
+        third:  0,
+        detail: number,
+      )
+    },
+    Store { address, offset, value, width } => {
+      number := code.widths.len()
+      mut code.widths.push(width)
+      pushed_fields(
+        mut code,
+        opcode: StoreOpcode,
+        defines,
+        gives,
+        first:  address.value,
+        second: offset,
+        third:  value.value,
+        detail: number,
+      )
+    },
+    Replace { address, offset, value } => pushed_fields(
+      mut code,
+      opcode: ReplaceOpcode,
+      defines,
+      gives,
+      first:  address.value,
+      second: offset,
+      third:  value.value,
+      detail: 0,
+    ),
+    PartAddress { block, offset } => pushed_fields(
+      mut code,
+      opcode: PartAddressOpcode,
+      defines,
+      gives,
+      first:  block.value,
+      second: offset,
+      third:  0,
+      detail: 0,
+    ),
+    ReadSlot(slot) => pushed_fields(mut code, opcode: ReadSlotOpcode, defines, gives, first: slot.value, second: 0, third: 0, detail: 0),
+    WriteSlot { slot, value } => pushed_fields(
+      mut code,
+      opcode: WriteSlotOpcode,
+      defines,
+      gives,
+      first:  slot.value,
+      second: value.value,
+      third:  0,
+      detail: 0,
+    ),
+    SwapSlot { slot, value } => pushed_fields(
+      mut code,
+      opcode: SwapSlotOpcode,
+      defines,
+      gives,
+      first:  slot.value,
+      second: value.value,
+      third:  0,
+      detail: 0,
+    ),
+    SlotAddress(slot) => pushed_fields(mut code, opcode: SlotAddressOpcode, defines, gives, first: slot.value, second: 0, third: 0, detail: 0),
+    Same(value) => pushed_fields(mut code, opcode: SameOpcode, defines, gives, first: value.value, second: 0, third: 0, detail: 0),
+    Take(value) => pushed_fields(mut code, opcode: TakeOpcode, defines, gives, first: value.value, second: 0, third: 0, detail: 0),
+    Move(value) => pushed_fields(mut code, opcode: MoveOpcode, defines, gives, first: value.value, second: 0, third: 0, detail: 0),
+    Unique { value, copy } => {
+      at := name_number(mut code, name: copy)
+      pushed_fields(mut code, opcode: UniqueOpcode, defines, gives, first: value.value, second: at, third: 0, detail: 0)
+    },
+    CallNamed { function, arguments } => {
+      at := name_number(mut code, name: function)
+      start := values_start(mut code, values: arguments)
+      pushed_fields(
+        mut code,
+        opcode: CallNamedOpcode,
+        defines,
+        gives,
+        first:  at,
+        second: start,
+        third:  arguments.len(),
+        detail: 0,
+      )
+    },
+    CallAddress { address, arguments } => {
+      start := values_start(mut code, values: arguments)
+      pushed_fields(
+        mut code,
+        opcode: CallAddressOpcode,
+        defines,
+        gives,
+        first:  address.value,
+        second: start,
+        third:  arguments.len(),
+        detail: 0,
+      )
+    },
+    Dup(value) => pushed_fields(mut code, opcode: DupOpcode, defines, gives, first: value.value, second: 0, third: 0, detail: 0),
+    TakeOut { value, block, offset } => pushed_fields(
+      mut code,
+      opcode: TakeOutOpcode,
+      defines,
+      gives,
+      first:  value.value,
+      second: block.value,
+      third:  offset,
+      detail: 0,
+    ),
+    Drop { value, release } => {
+      at := name_number(mut code, name: release)
+      pushed_fields(mut code, opcode: DropOpcode, defines, gives, first: value.value, second: at, third: 0, detail: 0)
+    },
+    Retain(value) => pushed_fields(mut code, opcode: RetainOpcode, defines, gives, first: value.value, second: 0, third: 0, detail: 0),
+    Release { value, release } => {
+      at := name_number(mut code, name: release)
+      pushed_fields(mut code, opcode: ReleaseOpcode, defines, gives, first: value.value, second: at, third: 0, detail: 0)
+    },
+    DropBy { value, release } => pushed_fields(
+      mut code,
+      opcode: DropByOpcode,
+      defines,
+      gives,
+      first:  value.value,
+      second: release.value,
+      third:  0,
+      detail: 0,
+    ),
+  }
+}
+
+/// Copies instruction `at` of `from` to the end of `code`, as its value `defines`.
+pub fn copied_instruction(mut code: Code, from: Code, at: usize, defines: usize) {
+  pushed_instruction(
+    mut code,
+    instruction: Instruction {
+      defines: ValueIndex(defines),
+      gives: gives(code: from, at),
+      operation: operation_at(code: from, at),
+    },
+  )
+}
+
+/// Copies the fields of instruction `at` of `from` to the end of `code`, whose tables are `from`'s or grown from them, so the numbers in the fields name the same entries.
+pub fn copied_fields(mut code: Code, from: Code, at: usize) {
+  pushed_fields(
+    mut code,
+    opcode:  opcode(code: from, at),
+    defines: from.defines.get(at) or 0,
+    gives:   from.gives.get(at) or 0,
+    first:   first_of(code: from, at),
+    second:  second_of(code: from, at),
+    third:   third_of(code: from, at),
+    detail:  from.detail.get(at) or 0,
+  )
+}
+
+/// Ends the block whose instructions are those from `start` to the end with `end`, as the code's next block.
+pub fn ended_block(mut code: Code, start: usize, end: Terminator) {
+  mut code.block_start.push(start)
+  mut code.block_end.push(code.opcodes.len())
+  match end {
+    Jump(target) => pushed_ending(mut code, ending: JumpEnding, first: target.value, second: 0, third: 0),
+    Branch { condition, then, otherwise } => pushed_ending(
+      mut code,
+      ending: BranchEnding,
+      first:  condition.value,
+      second: then.value,
+      third:  otherwise.value,
+    ),
+    ReturnValue(value) => pushed_ending(mut code, ending: ReturnValueEnding, first: value.value, second: 0, third: 0),
+    ReturnNothing => pushed_ending(mut code, ending: ReturnNothingEnding, first: 0, second: 0, third: 0),
+    Unreachable => pushed_ending(mut code, ending: UnreachableEnding, first: 0, second: 0, third: 0),
+  }
+}
+
+/// Adds a block's ending and its fields at the end.
+fn pushed_ending(mut code: Code, ending: Ending, first, second, third: usize) {
+  mut code.endings.push(ending)
+  mut code.end_first.push(first)
+  mut code.end_second.push(second)
+  mut code.end_third.push(third)
+}
+
+/// `routine` as arrays.
+pub fn encode(routine: Routine) -> Code {
+  mut code := code_with_header(routine)
+  for block in routine.blocks {
+    start := code.opcodes.len()
+    for instruction in block.instructions {
+      pushed_instruction(mut code, instruction)
+    }
+    ended_block(mut code, start, end: block.end)
+  }
+  for kind in routine.value_kinds {
+    number := kind_number(mut code, kind)
+    mut code.value_kinds.push(number)
+  }
+  for kind in routine.slot_kinds {
+    number := kind_number(mut code, kind)
+    mut code.slot_kinds.push(number)
+  }
+  code
+}
+
+/// The routine `code` holds.
+pub fn decode(code: Code) -> Routine {
+  mut blocks: []BasicBlock = list_with_room(room: code.endings.len())
+  for block in 0..code.endings.len() {
+    mut instructions: []Instruction = list_with_room(room: instruction_count_of(code, block))
+    for at in instructions_of(code, block) {
+      mut instructions.push(instruction_at(code, at))
+    }
+    mut blocks.push(BasicBlock { instructions, end: terminator_at(code, block) })
+  }
+  Routine {
+    ...code.header,
+    blocks,
+    value_kinds: [kind_of_number(code, number) for number in code.value_kinds],
+    slot_kinds: [kind_of_number(code, number) for number in code.slot_kinds],
+  }
+}
+
+/// Encoding a routine keeps it: decoding the code gives it back.
+law routine_round_trip(routine: Routine)
+  holds decode(code: encode(routine)) == routine
+
+/// Encoding one instruction keeps it.
+law instruction_round_trip(routine: Routine, instruction: Instruction)
+  holds instruction_at(code: code_of_one(routine, instruction), at: 0) == instruction
+
+/// A code of `routine`'s header and the one instruction `instruction`.
+fn code_of_one(routine: Routine, instruction: Instruction) -> Code {
+  mut code := code_with_header(routine)
+  pushed_instruction(mut code, instruction)
+  code
+}
+
+/// How many blocks the code holds.
+pub fn block_count(code: Code) -> usize {
+  code.endings.len()
+}
+
+/// The instructions of `block`, by number.
+pub fn instructions_of(code: Code, block: usize) -> Range[usize] {
+  (code.block_start.get(block) or 0)..(code.block_end.get(block) or 0)
+}
+
+/// How many instructions `block` holds.
+pub fn instruction_count_of(code: Code, block: usize) -> usize {
+  start := code.block_start.get(block) or 0
+  end := code.block_end.get(block) or 0
+  if end > start {
+    end - start
+  } else {
+    0
+  }
+}
+
+/// The opcode of instruction `at`.
+pub fn opcode(code: Code, at: usize) -> Opcode {
+  code.opcodes.get(at) or IntegerConstantOpcode
+}
+
+/// The value instruction `at` defines.
+pub fn defines(code: Code, at: usize) -> ValueIndex {
+  ValueIndex(code.defines.get(at) or 0)
+}
+
+/// The type instruction `at` gives.
+pub fn gives(code: Code, at: usize) -> ValueType {
+  code.types.get(code.gives.get(at) or 0) or Word
+}
+
+/// The first field of instruction `at`.
+pub fn first_of(code: Code, at: usize) -> usize {
+  code.first.get(at) or 0
+}
+
+/// The second field of instruction `at`.
+pub fn second_of(code: Code, at: usize) -> usize {
+  code.second.get(at) or 0
+}
+
+/// The third field of instruction `at`.
+pub fn third_of(code: Code, at: usize) -> usize {
+  code.third.get(at) or 0
+}
+
+/// The first field of instruction `at` as a value.
+pub fn first_value(code: Code, at: usize) -> ValueIndex {
+  ValueIndex(first_of(code, at))
+}
+
+/// The second field of instruction `at` as a value.
+pub fn second_value(code: Code, at: usize) -> ValueIndex {
+  ValueIndex(second_of(code, at))
+}
+
+/// The third field of instruction `at` as a value.
+pub fn third_value(code: Code, at: usize) -> ValueIndex {
+  ValueIndex(third_of(code, at))
+}
+
+/// The name numbered `number`.
+pub fn name_at(code: Code, number: usize) -> String {
+  code.names.get(number) or ""
+}
+
+/// The constant numbered `number`.
+pub fn constant_at(code: Code, number: usize) -> Int {
+  code.constants.get(number) or 0
+}
+
+/// The values `count` numbers of `extra` from `start` name.
+pub fn values_at(code: Code, start, count: usize) -> []ValueIndex {
+  [ValueIndex(code.extra.get(at) or 0) for at in start..start + count]
+}
+
+/// The width of instruction `at`, a `Load` or a `Store`.
+pub fn width_of(code: Code, at: usize) -> MemoryWidth {
+  code.widths.get(code.detail.get(at) or 0) or Whole
+}
+
+/// The operator of instruction `at`, a `WordArithmetic`.
+pub fn operator_of(code: Code, at: usize) -> ArithmeticOperator {
+  code.operators.get(code.detail.get(at) or 0) or WrappingAdd
+}
+
+/// The comparison of instruction `at`, a `Compare`.
+pub fn comparison_of(code: Code, at: usize) -> Comparison {
+  code.comparisons.get(code.detail.get(at) or 0) or Equal
+}
+
+/// The arguments of instruction `at`, a call: how many.
+pub fn argument_count(code: Code, at: usize) -> usize {
+  match opcode(code, at) {
+    CallNamedOpcode => third_of(code, at),
+    CallAddressOpcode => third_of(code, at),
+    _ => 0,
+  }
+}
+
+/// The argument `position` of instruction `at`, a call.
+pub fn argument(code: Code, at: usize, position: usize) -> ValueIndex {
+  ValueIndex(code.extra.get(second_of(code, at) + position) or 0)
+}
+
+/// The name instruction `at`, a `CallNamed`, calls.
+pub fn callee(code: Code, at: usize) -> String {
+  name_at(code, number: first_of(code, at))
+}
+
+/// The operation of instruction `at`.
+pub fn operation_at(code: Code, at: usize) -> Operation {
+  first := first_of(code, at)
+  second := second_of(code, at)
+  third := third_of(code, at)
+  detail := code.detail.get(at) or 0
+  match opcode(code, at) {
+    IntegerConstantOpcode => IntegerConstant(constant_at(code, number: first)),
+    ExtendOpcode => Extend { value: ValueIndex(first), signed: second == 1 },
+    TruncateOpcode => Truncate(ValueIndex(first)),
+    AssembleOpcode => Assemble(values_at(code, start: first, count: second)),
+    ExtractWordOpcode => ExtractWord { aggregate: ValueIndex(first), word: second },
+    InsertWordOpcode => InsertWord { aggregate: ValueIndex(first), word: second, value: ValueIndex(third) },
+    TextAddressOpcode => TextAddress(first),
+    IntegerAddressOpcode => IntegerAddress(first),
+    FunctionAddressOpcode => FunctionAddress(name_at(code, number: first)),
+    GlobalAddressOpcode => GlobalAddress(name_at(code, number: first)),
+    WordArithmeticOpcode => WordArithmetic {
+      operator: operator_of(code, at),
+      left: ValueIndex(first),
+      right: ValueIndex(second),
+    },
+    CompareOpcode => Compare {
+      comparison: comparison_of(code, at),
+      left: ValueIndex(first),
+      right: ValueIndex(second),
+    },
+    OverflowsOpcode => Overflows {
+      operator: code.overflow_operators.get(detail) or AddOverflows,
+      signed: third == 1,
+      left: ValueIndex(first),
+      right: ValueIndex(second),
+    },
+    FloatRoundedOpcode => FloatRounded { value: ValueIndex(first), format: constant_at(code, number: detail) },
+    FloatFunctionOpcode => FloatFunction { value: ValueIndex(first), function: name_at(code, number: second) },
+    BitWordOpcode => BitWord(ValueIndex(first)),
+    OnVectorsOpcode => OnVectors {
+      operator: code.vector_operators.get(detail) or Splat,
+      operands: values_at(code, start: first, count: second),
+    },
+    LoadOpcode => Load { address: ValueIndex(first), offset: second, width: width_of(code, at) },
+    StoreOpcode => Store {
+      address: ValueIndex(first),
+      offset: second,
+      value: ValueIndex(third),
+      width: width_of(code, at),
+    },
+    ReplaceOpcode => Replace { address: ValueIndex(first), offset: second, value: ValueIndex(third) },
+    PartAddressOpcode => PartAddress { block: ValueIndex(first), offset: second },
+    ReadSlotOpcode => ReadSlot(SlotIndex(first)),
+    WriteSlotOpcode => WriteSlot { slot: SlotIndex(first), value: ValueIndex(second) },
+    SwapSlotOpcode => SwapSlot { slot: SlotIndex(first), value: ValueIndex(second) },
+    SlotAddressOpcode => SlotAddress(SlotIndex(first)),
+    SameOpcode => Same(ValueIndex(first)),
+    TakeOpcode => Take(ValueIndex(first)),
+    MoveOpcode => Move(ValueIndex(first)),
+    UniqueOpcode => Unique { value: ValueIndex(first), copy: name_at(code, number: second) },
+    CallNamedOpcode => CallNamed {
+      function: name_at(code, number: first),
+      arguments: values_at(code, start: second, count: third),
+    },
+    CallAddressOpcode => CallAddress {
+      address: ValueIndex(first),
+      arguments: values_at(code, start: second, count: third),
+    },
+    DupOpcode => Dup(ValueIndex(first)),
+    TakeOutOpcode => TakeOut { value: ValueIndex(first), block: ValueIndex(second), offset: third },
+    DropOpcode => Drop { value: ValueIndex(first), release: name_at(code, number: second) },
+    RetainOpcode => Retain(ValueIndex(first)),
+    ReleaseOpcode => Release { value: ValueIndex(first), release: name_at(code, number: second) },
+    DropByOpcode => DropBy { value: ValueIndex(first), release: ValueIndex(second) },
+  }
+}
+
+/// Instruction `at`.
+pub fn instruction_at(code: Code, at: usize) -> Instruction {
+  Instruction { defines: defines(code, at), gives: gives(code, at), operation: operation_at(code, at) }
+}
+
+/// How `block` ends.
+pub fn ending(code: Code, block: usize) -> Ending {
+  code.endings.get(block) or UnreachableEnding
+}
+
+/// The first field of `block`'s end: the block a jump goes to, a branch's condition, the value returned.
+pub fn end_first_of(code: Code, block: usize) -> usize {
+  code.end_first.get(block) or 0
+}
+
+/// How many blocks `block`'s end may go to.
+pub fn successor_count(code: Code, block: usize) -> usize {
+  match ending(code, block) {
+    JumpEnding => 1,
+    BranchEnding => 2,
+    _ => 0,
+  }
+}
+
+/// The block number `position` of those `block`'s end may go to.
+pub fn successor(code: Code, block: usize, position: usize) -> usize {
+  match ending(code, block) {
+    JumpEnding => end_first_of(code, block),
+    BranchEnding => if position == 0 {
+      code.end_second.get(block) or 0
+    } else {
+      code.end_third.get(block) or 0
+    },
+    _ => 0,
+  }
+}
+
+/// The end of `block`.
+pub fn terminator_at(code: Code, block: usize) -> Terminator {
+  first := end_first_of(code, block)
+  match ending(code, block) {
+    JumpEnding => Jump(BlockIndex(first)),
+    BranchEnding => Branch {
+      condition: ValueIndex(first),
+      then: BlockIndex(code.end_second.get(block) or 0),
+      otherwise: BlockIndex(code.end_third.get(block) or 0),
+    },
+    ReturnValueEnding => ReturnValue(ValueIndex(first)),
+    ReturnNothingEnding => ReturnNothing,
+    UnreachableEnding => Unreachable,
+  }
+}
+
+/// How many values the code numbers.
+pub fn value_count(code: Code) -> usize {
+  code.value_kinds.len()
+}
+
+/// The kind of `value`.
+pub fn value_kind_of(code: Code, value: ValueIndex) -> Kind {
+  kind_of_number(code, number: code.value_kinds.get(value.value) or 0)
+}
+
+/// The kind of `slot`.
+pub fn slot_kind_of(code: Code, slot: SlotIndex) -> Kind {
+  kind_of_number(code, number: code.slot_kinds.get(slot.value) or 0)
+}
