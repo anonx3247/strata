@@ -177,7 +177,7 @@ pub fn emitted(
 ) {
   frame := frame_of(routine, allocation)
   mut out := Emission {
-    instructions: [],
+    words: [],
     relocations: [],
     fixups: [],
     call_sites: [],
@@ -188,7 +188,7 @@ pub fn emitted(
   prologue(mut out, routine)
   mut starts: []usize = []
   for block in routine.blocks {
-    mut starts.push(out.instructions.len())
+    mut starts.push(out.words.len())
     for instruction in block.instructions {
       emitted_instruction(mut out, instruction)
     }
@@ -196,10 +196,10 @@ pub fn emitted(
       GoTo(target) => branch_to_block(mut out, block: target),
       BranchIf { condition, then, otherwise } => {
         load_register(mut out, register: condition, into: first_scratch())
-        mut out.fixups.push(Fixup { at: out.instructions.len(), block: then })
-        push(
+        branch_later(
           mut out,
           instruction: BranchIfZero { nonzero: true, tested: first_scratch(), distance: 0 },
+          block:       then,
         )
         branch_to_block(mut out, block: otherwise)
       },
@@ -207,22 +207,14 @@ pub fn emitted(
       Trap => push(mut out, instruction: Breakpoint),
     }
   }
-  mut words: []u32 = []
-  mut at: usize = 0
-  mut next_fixup: usize = 0
-  for instruction in out.instructions {
-    distance: s64? = match out.fixups.get(next_fixup) {
-      Some(fixup) => if fixup.at == at {
-        next_fixup += 1
-        start := starts.get(usize(fixup.block)) or 0
-        s64(Int(start) - Int(at)) except Some(0)
-      } else {
-        None
-      },
-      None => None,
+  mut words := out.words
+  for fixup in out.fixups {
+    start := starts.get(usize(fixup.block)) or 0
+    distance: s64? = s64(Int(start) - Int(fixup.at)) except Some(0)
+    if fixup.at < words.len() {
+      words[fixup.at] = encoded(instruction: branched(instruction: fixup.instruction, distance))
+      ()
     }
-    mut words.push(encoded(instruction: branched(instruction, distance)))
-    at += 1
   }
   EmittedRoutine {
     words,
@@ -243,18 +235,18 @@ type Frame = { spills: u64, cells: []u64, size: u64 }
 /// A call with a landing pad: the call instruction at `at`, the pad's block `pad`.
 type CallSite = { at: usize, pad: u32 }
 
-/// A branch whose distance is filled once every block's start is known: the instruction at `at`, to the block `block`.
-type Fixup = { at: usize, block: u32 }
+/// A branch whose distance is filled once every block's start is known: the instruction `instruction` at `at`, to the block `block`.
+type Fixup = { at: usize, block: u32, instruction: Arm64 }
 
-/// The instructions of a routine so far, their relocations by instruction index, the branches to fill in the order of their instructions, the frame, the places of the registers and the part's symbols.
+/// The encoded instructions of a routine so far, their relocations by instruction index, the branches to fill, the frame, the places of the registers and the part's symbols.
 type Emission = {
-  instructions: []Arm64,
-  relocations:  []CodeRelocation,
-  fixups:       []Fixup,
-  call_sites:   []CallSite,
-  frame:        Frame,
-  allocation:   Allocation,
-  symbols:      SymbolTable,
+  words:       []u32,
+  relocations: []CodeRelocation,
+  fixups:      []Fixup,
+  call_sites:  []CallSite,
+  frame:       Frame,
+  allocation:  Allocation,
+  symbols:     SymbolTable,
 }
 
 /// `value` rounded up to a multiple of 16.
@@ -326,20 +318,25 @@ fn link_register() -> GeneralRegister {
 
 /// Adds an instruction.
 fn push(mut out: Emission, instruction: Arm64) {
-  mut out.instructions.push(instruction)
+  mut out.words.push(encoded(instruction))
 }
 
 /// Adds an instruction the linker fills from `symbol`.
 fn push_relocated(mut out: Emission, instruction: Arm64, symbol: u32, kind: RelocationKind) {
-  offset := u32(out.instructions.len() * 4) except 0
+  offset := u32(out.words.len() * 4) except 0
   mut out.relocations.push(CodeRelocation { offset, symbol, kind })
   push(mut out, instruction)
 }
 
 /// A `b` to the start of `block`, filled later.
 fn branch_to_block(mut out: Emission, block: u32) {
-  mut out.fixups.push(Fixup { at: out.instructions.len(), block })
-  push(mut out, instruction: BranchBy { link: false, distance: 0 })
+  branch_later(mut out, instruction: BranchBy { link: false, distance: 0 }, block)
+}
+
+/// Adds a branch to the start of `block`, its distance filled once every block's start is known.
+fn branch_later(mut out: Emission, instruction: Arm64, block: u32) {
+  mut out.fixups.push(Fixup { at: out.words.len(), block, instruction })
+  push(mut out, instruction)
 }
 
 /// `into` = `from` + `amount` (or − with `subtract`), for an amount below 2^24; register 31 is the stack pointer on both sides.
@@ -1061,9 +1058,7 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
     Call { callee, pad, .. } => {
       emitted_call(mut out, callee)
       match pad {
-        Some(block) => mut out.call_sites.push(
-          CallSite { at: out.instructions.len() - 1, pad: block },
-        ),
+        Some(block) => mut out.call_sites.push(CallSite { at: out.words.len() - 1, pad: block }),
         None => {},
       }
     },
