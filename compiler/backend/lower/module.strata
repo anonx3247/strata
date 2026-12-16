@@ -104,6 +104,7 @@ use syntax.tree.{
   Alternatives,
   ListPattern,
   Requires,
+  Modifies,
   Ensures,
   Test,
   NodeKey,
@@ -478,6 +479,8 @@ type Frame = {
   /// How many loops that may run without bound are around the code (SPEC.md 10.8), and the blocks made inside one, as ranges from the first to past the last.
   looped:        usize = 0,
   looped_blocks: []LoopedBlocks = [],
+  /// In a split task's body, until its call is lowered: the call checks that its callee's footprint parts hold each counted block once (SPEC.md 9.6).
+  split_walk: Bool = false,
   /// For a lambda run a bounded number of times each time its writer runs: the writer's routine.
   bounded_in: String? = None,
   /// Whether the routine is a spawned task's body, which runs in a task of its own under no allocator.
@@ -7730,6 +7733,7 @@ fn lower_closure(
   } else {
     []
   }
+  inner.split_walk = split.len() > 0 && !l.left_out.contains(every_check())
   for binder in captured {
     if split.contains(binder) {
       mut kinds.push(Plain)
@@ -11241,6 +11245,8 @@ fn lower_function_call(
       return skip_type(mut l, mut f, expression)
     },
   }
+  walks_split := f.split_walk
+  f.split_walk = false
   narrow_key := narrow_index(l, f, key, interface, arguments)
   type_arguments_given := call_type_arguments(
     l,
@@ -11478,6 +11484,20 @@ fn lower_function_call(
     noted := call_site(function: l.function, node: l.next, routine)
     site := text_address(mut l, mut f, text: noted)
     _ := foreign_call(mut l, mut f, symbol: "strata_site_note", arguments: [site])
+  }
+  if walks_split {
+    mut walked := bound
+    for (at, place) in places.items() {
+      address := place_address(mut l, mut f, place)
+      slot := kept(mut f, value: address)
+      mut walked.insert(key: layout.parameters.get(at) or 0, value: AddressVariable { slot })
+    }
+    for (at, given) in lent.items() {
+      value := read_place(mut l, mut f, place: given)
+      slot := kept(mut f, value)
+      mut walked.insert(key: layout.parameters.get(at) or 0, value: SlotVariable { slot })
+    }
+    held_once_parts(mut l, mut f, home, interface, layout, bound: walked)
   }
   written_at := l.next
   result := emit_call_named(b: mut f.builder, gives: Word, function: entered, arguments: values)
@@ -17097,6 +17117,72 @@ fn function_parameter_modes(l: Lowering, function: Expression) -> []ParameterMod
   match unrefined(concrete(l, type_: function.type_)).form {
     FunctionType { parameters, .. } => [parameter.mode for parameter in parameters],
     _ => [],
+  }
+}
+
+/// Checks at a split task's start that each part its callee's `modifies` clauses name, read with the call's arguments `bound`, holds each counted block once (SPEC.md 9.6): a walk of the part by its type's copy routine in `WALK_HELD_ONCE`. A part of a type with no counted block, and a range of items, are not walked.
+fn held_once_parts(
+  mut l: Lowering,
+  mut f: Frame,
+  home: Home,
+  interface: Interface,
+  layout: FunctionLayout,
+  bound: Dict[usize, Variable],
+) {
+  for (clause, clause_start) in interface.contracts.zip(layout.contracts) {
+    match clause.form {
+      Modifies { places } => {
+        mut start := clause_start
+        for place in places {
+          kind := kind_read(mut l, type_: place.type_)
+          match kind {
+            Counted { release } => if !is_range_place(l, place) {
+              part := lower_default(mut l, mut f, home, start, default: place, given: bound)
+              routine := copy_routine(mut l, release)
+              mode := constant(b: mut f.builder, value: 5)
+              record := foreign_call(mut l, mut f, symbol: "strata_walk_begin", arguments: [mode])
+              _ := emit_call_named(
+                b:         mut f.builder,
+                gives:     Word,
+                function:  routine,
+                arguments: [part],
+              )
+              failed := emit_load(b: mut f.builder, gives: Word, address: record, offset: 3)
+              _ := foreign_call(mut l, mut f, symbol: "strata_walk_end", arguments: [record])
+              zero := constant(b: mut f.builder, value: 0)
+              held_once := emit_compare(
+                b:          mut f.builder,
+                gives:      Bit,
+                comparison: Equal,
+                left:       failed,
+                right:      zero,
+              )
+              held_once_word := emit_bit_word(b: mut f.builder, gives: Word, value: held_once)
+              check(
+                mut l,
+                mut f,
+                value:   held_once_word,
+                message: "a split task's part holds a block another place holds too (SPEC.md 9.6)",
+              )
+            },
+            Plain | CountedBy { .. } => {},
+          }
+          start += size(ExpressionNode(place))
+        }
+      },
+      _ => {},
+    }
+  }
+}
+
+/// Whether a `modifies` place is a range of a list's items, `xs[a..b]`.
+fn is_range_place(l: Lowering, place: Expression) -> Bool {
+  match place.form {
+    Call { arguments, .. } => match arguments.get(1) {
+      Some(key) => ranged(l, expression: key.value),
+      None => false,
+    },
+    _ => false,
   }
 }
 
