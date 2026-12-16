@@ -29,37 +29,42 @@ fn total(left: []Int, right: []Int) -&gt; Int {
 
 <h2 id="channels">Channels</h2>
 <p>Channels transmit data between tasks. By default they don't buffer: a <code>send</code> waits until a receiver takes the value. You can give them an optional capacity, so that values get buffered.</p>
-<p>Below, the second channel has a capacity of two: two values can wait in it before a <code>send</code> has to wait. <code>produce</code> sends each word; <code>measure</code> receives each and sends it on with its byte length; the scope's loop sums the lengths.</p>
+<p>Below, the second channel has a capacity of two: two values can wait in it before a <code>send</code> has to wait. <code>produce</code> sends each word; <code>measure</code> receives each and sends its byte length; the scope's loop sums the lengths. Texts don't cross tasks implicitly: the words are built with <code>arc</code> so the tasks can share them, and each word is sent as an <code>Owned</code> copy (see <a href="/docs/memory.html">Memory</a>).</p>
 <p>A <code>for</code> over a receiver waits for each message and ends when the channel closes. Since the tasks are spawned, all three loops run at once.</p>
 <pre class="strata">use std.io.Console
 
-fn produce(words: []String, out: Sender[String]) {
-  for word in words {
-    out.send(word) except return
+fn produce(words: Arc[[]String], out: Sender[Owned[String]]) {
+  for word in words.held() {
+    given := owned(word.copy())
+    out.send(move given) except return
   }
 }
 
-fn measure(texts: Receiver[String], out: Sender[(String, Int)]) {
+fn measure(texts: Receiver[Owned[String]], out: Sender[Int]) {
   for text in texts {
-    out.send((text, text.byte_len().to_int())) except return
+    out.send(text.held().byte_len().to_int()) except return
   }
 }
 
-fn main(cap console: Console) {
-  words := [&quot;a&quot;, &quot;pipeline&quot;, &quot;of&quot;, &quot;three&quot;, &quot;tasks&quot;]
-  total: Int = scope {
+fn total_length(words: Arc[[]String]) -&gt; Int {
+  scope {
     (word_tx, word_rx) := channel()
     (size_tx, size_rx) := channel(capacity: 2)
     spawn produce(words, out: word_tx)
     spawn measure(texts: word_rx, out: size_tx)
     mut sum := 0
-    for pair in size_rx {
-      console.print(f&quot;{pair.0}: {pair.1}&quot;)
-      sum += pair.1
+    for size in size_rx {
+      sum += size
     }
     sum
   }
-  console.print(f&quot;total {total}&quot;)
+}
+
+fn main(cap console: Console) {
+  words: Arc[[]String] = arc {
+    ["a", "pipeline", "of", "three", "tasks"]
+  }
+  console.print(f"total {total_length(words)}")
 }</pre>
 <p>A channel closes after its sender's last use: <code>produce</code> held <code>word_tx</code>, so it closed when <code>produce</code> ended, which stopped the loop in <code>measure</code>; likewise <code>size_tx</code> closed when <code>measure</code> ended. When the scope keeps a copy itself, say because it spawns in a loop, it closes it with <code>close()</code>. A <code>spawn</code> may also start a block:</p>
 <pre class="strata">fn lengths(words: []String) -&gt; Int {
