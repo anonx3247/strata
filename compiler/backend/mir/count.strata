@@ -1844,7 +1844,10 @@ fn followed(facts: Facts, slot: SlotIndex) -> Bool {
 
 /// The blocks each block of a routine goes to.
 fn block_successors(code: Code) -> [][]usize {
-  [[successor_at(code, block, position) for position in 0..successor_count(code, block)] for block in 0..block_count(code)]
+  [[successor_at(code, block, position) for position in 0..successor_count(
+    code,
+    block,
+  )] for block in 0..block_count(code)]
 }
 
 /// The followed slots that may hold a value where each block starts, and those live where each block ends.
