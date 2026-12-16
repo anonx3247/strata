@@ -4,6 +4,10 @@ use backend.native.portable.assembly.{
   AssemblyRoutine,
   Register,
   Virtual,
+  Argument,
+  Returned,
+  Copy,
+  Return,
   Call,
   GoTo,
   BranchIf,
@@ -20,13 +24,17 @@ pub type Place =
 /// The place of each virtual register, by its number, the callee-saved general registers the routine uses (each saved by its prologue), and how many spill cells it needs.
 pub type Allocation = { pub places: []Place, pub saved: []u8, pub spill_cells: u32 }
 
-/// The general registers a target gives the allocator: those a call may change (for registers live across no call) and those a call keeps, which a routine that uses one saves.
-pub type RegisterPools = { pub changed_by_calls: []u8, pub kept_by_calls: []u8 }
+/// The general registers a target gives the allocator: those a call may change (for registers live across no call), the ones carrying arguments and results by position (also changed by calls, given where the routine does not use them), and those a call keeps, which a routine that uses one saves.
+pub type RegisterPools = {
+  pub changed_by_calls: []u8,
+  pub arguments:        []u8,
+  pub kept_by_calls:    []u8,
+}
 
 /// The positions from the first to the last at which a virtual register is live, the instructions numbered through the blocks in order (each block's end counting as one more position); `crosses_call` when a call lies strictly inside.
 pub type Interval = { pub register: u32, pub first: usize, pub last: usize, pub crosses_call: Bool }
 
-/// A place for each virtual register of `routine`, by a linear scan over its intervals (`intervals_of`) in order of their starts, a general register free once the last interval given it has ended: a register live across a call gets one calls keep, another one calls change if one is free, else one calls keep; with none free, a spill cell of its own.
+/// A place for each virtual register of `routine`, by a linear scan over its intervals (`intervals_of`) in order of their starts, a general register free once the last interval given it has ended: a register first written by a copy takes the copy's source register when that one ends at the copy, one last read by a copy into an argument register takes that register when free; else a register live across a call gets one calls keep, another one calls change if one is free (the argument registers among them, where the routine names none inside the interval), else one calls keep; with none free, a spill cell of its own.
 pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
   ensures it.places.len() == usize(routine.registers) {
   mut places: []Place = [Spilled(0) for _ in 0..usize(routine.registers)]
@@ -41,22 +49,60 @@ pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
     }
   }
   mut used: []Bool = [false for _ in 0..32]
-  general := pools.changed_by_calls + pools.kept_by_calls
+  uses := fixed_uses(routine)
+  general := pools.changed_by_calls + pools.arguments + pools.kept_by_calls
   for interval in intervals_of(routine) {
     candidates := if interval.crosses_call {
       pools.kept_by_calls
     } else {
       general
     }
+    at := usize(interval.register)
     mut chosen: u8? = None
-    for register in candidates {
-      index := usize(register)
-      if !held.get(index) or false || (busy_until.get(index) or 0) < interval.first {
-        chosen = Some(register)
-        break
+    match uses.copied_from.get(at) or None {
+      Some(source) => if (uses.copied_at.get(at) or 0) == interval.first {
+        match source_register(source, places) {
+          Some(register) => {
+            index := usize(register)
+            if candidates.contains(register)
+              && (!held.get(index) or false || (busy_until.get(index) or 0) <= interval.first)
+              && fixed_free(uses, arguments: pools.arguments, register, interval) {
+              chosen = Some(register)
+            }
+          },
+          None => {},
+        }
+      },
+      None => {},
+    }
+    if chosen == None {
+      match copy_destination(uses, number: interval.register) {
+        Some(number) => if (uses.copied_last.get(at) or 0) == interval.last {
+          match pools.arguments.get(usize(number)) {
+            Some(register) => {
+              index := usize(register)
+              if candidates.contains(register)
+                && (!held.get(index) or false || (busy_until.get(index) or 0) < interval.first)
+                && fixed_free(uses, arguments: pools.arguments, register, interval) {
+                chosen = Some(register)
+              }
+            },
+            None => {},
+          }
+        },
+        None => {},
       }
     }
-    at := usize(interval.register)
+    if chosen == None {
+      for register in candidates {
+        index := usize(register)
+        if (!held.get(index) or false || (busy_until.get(index) or 0) < interval.first)
+          && fixed_free(uses, arguments: pools.arguments, register, interval) {
+          chosen = Some(register)
+          break
+        }
+      }
+    }
     match chosen {
       Some(register) => {
         index := usize(register)
@@ -89,14 +135,213 @@ pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
   Allocation { places, saved, spill_cells: spills }
 }
 
-/// Whether two virtual registers live at once never share a place: what makes an allocation keep the routine's meaning.
+/// Where a routine uses the argument registers below 8: for each, the positions naming it in order (a call or a write counting as written); for each virtual register the register its first write copies and that write's position, and the register a copy at its last read writes, with that read's position.
+type FixedUses = {
+  positions:   [][]usize,
+  written:     [][]Bool,
+  copied_from: []Register?,
+  copied_at:   []usize,
+  copied_to:   []Register?,
+  copied_last: []usize,
+}
+
+/// The fixed uses of `routine`, over the positions `intervals_of` numbers.
+fn fixed_uses(routine: AssemblyRoutine) -> FixedUses {
+  size := usize(routine.registers)
+  mut positions: [][]usize = [[] for _ in 0..8]
+  mut written: [][]Bool = [[] for _ in 0..8]
+  mut copied_from: []Register? = [None for _ in 0..size]
+  mut copied_at: []usize = [0 for _ in 0..size]
+  mut seen: []Bool = [false for _ in 0..size]
+  mut copied_to: []Register? = [None for _ in 0..size]
+  mut copied_last: []usize = [0 for _ in 0..size]
+  mut position: usize = 0
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction {
+        Call { .. } => {
+          for number in 0..8 {
+            fixed_use(mut positions, mut written, number, position, write: true)
+          }
+        },
+        _ => {},
+      }
+      target := match instruction {
+        Copy { into, .. } => Some(into),
+        _ => None,
+      }
+      for register in registers_read(instruction) {
+        match register {
+          Virtual(number) => {
+            index := usize(number)
+            if index < size {
+              copied_to[index] = target
+              copied_last[index] = position
+              ()
+            }
+          },
+          _ => {},
+        }
+        match fixed_number(register) {
+          Some(number) => fixed_use(mut positions, mut written, number, position, write: false),
+          None => {},
+        }
+      }
+      match register_written(instruction) {
+        Some(Virtual(number)) => {
+          index := usize(number)
+          if !seen.get(index) or true {
+            seen[index] = true
+            match instruction {
+              Copy { from, .. } => {
+                copied_from[index] = Some(from)
+                copied_at[index] = position
+                ()
+              },
+              _ => {},
+            }
+          }
+        },
+        Some(register) => match fixed_number(register) {
+          Some(number) => fixed_use(mut positions, mut written, number, position, write: true),
+          None => {},
+        },
+        None => {},
+      }
+      position += 1
+    }
+    match block.end {
+      Return { results } => {
+        for number in 0..results.min(8) {
+          fixed_use(mut positions, mut written, number, position, write: false)
+        }
+      },
+      _ => {},
+    }
+    position += 1
+  }
+  FixedUses { positions, written, copied_from, copied_at, copied_to, copied_last }
+}
+
+/// The argument register a chain of copies from virtual register `number` ends in, each copy the last read of its source and the first write of its destination, up to eight copies.
+fn copy_destination(uses: FixedUses, number: u32) -> u32? {
+  mut current := number
+  for _ in 0..8 {
+    match uses.copied_to.get(usize(current)) or None {
+      Some(Virtual(next)) => {
+        if (uses.copied_at.get(usize(next)) or 0) != (uses.copied_last.get(usize(current)) or 1) {
+          return None
+        }
+        current = next
+      },
+      Some(register) => return fixed_number(register),
+      None => return None,
+    }
+  }
+  None
+}
+
+/// The argument register below 8 that `register` names, if it names one.
+fn fixed_number(register: Register) -> u32? {
+  match register {
+    Argument(number) => if number < 8 {
+      number
+    } else {
+      None
+    },
+    Returned(number) => if number < 8 {
+      number
+    } else {
+      None
+    },
+    Virtual(_) => None,
+  }
+}
+
+/// Records a use of argument register `number` at `position`, a repeat at the same position joining the last.
+fn fixed_use(
+  mut positions: [][]usize,
+  mut written: [][]Bool,
+  number: u32,
+  position: usize,
+  write: Bool,
+) {
+  index := usize(number)
+  mut list := positions.get(index) or []
+  mut writes := written.get(index) or []
+  if list.last() == Some(position) {
+    if write && writes.len() > 0 {
+      writes[writes.len() - 1] = true
+      ()
+    }
+  } else {
+    mut list.push(position)
+    mut writes.push(write)
+  }
+  positions[index] = list
+  written[index] = writes
+  ()
+}
+
+/// Whether general register `register` is free of the routine's fixed uses over `interval`: always for one not among `arguments`; else no use of its position inside it but a read at its first position or a write at its last.
+fn fixed_free(uses: FixedUses, arguments: []u8, register: u8, interval: Interval) -> Bool {
+  mut index: usize = 0
+  while index < arguments.len() && arguments.get(index) != Some(register) {
+    index += 1
+  }
+  if index >= arguments.len() {
+    return true
+  }
+  list := uses.positions.get(index) or []
+  writes := uses.written.get(index) or []
+  mut low: usize = 0
+  mut high := list.len()
+  while low < high {
+    middle := low + (high - low) / 2
+    if (list.get(middle) or 0) < interval.first {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  mut at := low
+  while at < list.len() {
+    position := list.get(at) or 0
+    if position > interval.last {
+      return true
+    }
+    write := writes.get(at) or true
+    if !(position == interval.first && !write || position == interval.last && write) {
+      return false
+    }
+    at += 1
+  }
+  true
+}
+
+/// The general register `source` is in once placed: its own for an argument register below 8, else the one `places` gives it.
+fn source_register(source: Register, places: []Place) -> u8? {
+  match source {
+    Virtual(number) => match places.get(usize(number)) {
+      Some(InGeneral(register)) => register,
+      _ => None,
+    },
+    Argument(number) => if number < 8 {
+      u8(number) except Some(0)
+    } else {
+      None
+    },
+    Returned(_) => None,
+  }
+}
+
+/// Whether two virtual registers live at once never share a place, one written where the other is last read not counting as at once: what makes an allocation keep the routine's meaning, each instruction reading before it writes.
 pub fn no_two_live_share(routine: AssemblyRoutine, allocation: Allocation) -> Bool {
   intervals := intervals_of(routine)
   for first in intervals {
     for second in intervals {
       if first.register < second.register
-        && first.first <= second.last
-        && second.first <= first.last
+        && (first.first == second.first || first.first < second.last && second.first < first.last)
         && allocation.places.get(usize(first.register))
           == allocation.places.get(usize(second.register)) {
         return false

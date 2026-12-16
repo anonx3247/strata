@@ -176,6 +176,7 @@ pub fn selected(
     slot_widths,
     cell_of_slot,
     constants,
+    known: Dict {},
   }
   mut blocks: []Block = []
   positions := argument_positions(shapes: [shape_of(taken) for taken in routine.parameters])
@@ -203,6 +204,7 @@ pub fn selected(
   first_pad := u32(routine.blocks.len() + 1) except 0
   for block in routine.blocks {
     state.instructions = []
+    state.known = Dict {}
     mut here: Set[usize] = Set {}
     mut touched: Set[usize] = Set {}
     for instruction in block.instructions {
@@ -221,10 +223,13 @@ pub fn selected(
           pad := first_pad + (u32(pads.len()) except 0)
           if with_pad(instructions: mut state.instructions, from: start, pad) {
             body := state.instructions
+            known := state.known
             state.instructions = []
+            state.known = Dict {}
             selected_landing_pad(mut state, routine, cleanup, here, touched, kept)
             mut pads.push(Block { instructions: state.instructions, end: Trap })
             state.instructions = body
+            state.known = known
           }
         },
         None => {},
@@ -337,7 +342,7 @@ pub fn symbol_name(_name: String) -> String {
   "_" + llvm_name(_name)
 }
 
-/// What selection carries through a routine: the instructions of the block being selected, the next free virtual register, the part's symbols, the first register and the type of each value, the first register and the width of each slot (after the values'), the cell of each slot whose address is taken, and the part's constants.
+/// What selection carries through a routine: the instructions of the block being selected, the next free virtual register, the part's symbols, the first register and the type of each value, the first register and the width of each slot (after the values'), the cell of each slot whose address is taken, the part's constants, and the register holding each word the block has built.
 type SelectionState = {
   instructions: []Instruction,
   next:         u32,
@@ -348,6 +353,7 @@ type SelectionState = {
   slot_widths:  []u32,
   cell_of_slot: Dict[usize, u32],
   constants:    PartConstants,
+  known:        Dict[Int, u32],
 }
 
 /// Why the native backend does not select `routine` yet, or "".
@@ -441,11 +447,20 @@ fn fresh(mut state: SelectionState) -> Register {
   register
 }
 
-/// A fresh register holding the word `value`.
+/// A register holding the word `value`: the one the block already holds it in, else a fresh one.
 fn constant_register(mut state: SelectionState, value: Int) -> Register {
-  register := fresh(mut state)
-  mut state.instructions.push(Constant { into: register, value })
-  register
+  match state.known.get(value) {
+    Some(number) => Virtual(number),
+    None => {
+      register := fresh(mut state)
+      mut state.instructions.push(Constant { into: register, value })
+      match register {
+        Virtual(number) => mut state.known.insert(key: value, value: number),
+        _ => {},
+      }
+      register
+    },
+  }
 }
 
 /// A fresh register holding `left` `operator` `right`.
@@ -629,7 +644,20 @@ fn selected_instruction(
       mut state.instructions.push(Constant { into: targets.get(0) or into, value: low })
       mut state.instructions.push(Constant { into: targets.get(1) or into, value: high })
     } else {
-      mut state.instructions.push(Constant { into, value: in_signed_range(value, wide: false) })
+      word := in_signed_range(value, wide: false)
+      match state.known.get(word) {
+        Some(number) => {
+          state.value_bases[defines.value] = number
+          ()
+        },
+        None => {
+          mut state.instructions.push(Constant { into, value: word })
+          match into {
+            Virtual(number) => mut state.known.insert(key: word, value: number),
+            _ => {},
+          }
+        },
+      }
     },
     Extend { value, signed } => {
       low := value_register(state, value)
