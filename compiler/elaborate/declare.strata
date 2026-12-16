@@ -7,6 +7,7 @@ use syntax.walk
 use syntax.tree.{
   Id,
   Local,
+  FieldAccess,
   ModulePath,
   Definition,
   Function,
@@ -40,6 +41,7 @@ use syntax.tree.{
   Requires,
   Ensures,
   Decreases,
+  Modifies,
   Extern,
   Refinement,
 }
@@ -77,6 +79,7 @@ use syntax.written.{
   WrittenRequires,
   WrittenEnsures,
   WrittenDecreases,
+  WrittenModifies,
 }
 use elaborate.world.{
   module_of,
@@ -1042,6 +1045,21 @@ fn contracts(
         }
         Decreases { measures: stored_measures }
       },
+      WrittenModifies { places } => {
+        mut stored_places: []Expression = []
+        for place in places {
+          found := infer(mut state, written: place, expected: None).expression
+          if !is_footprint_place(state, place: found) {
+            report(
+              mut state,
+              position: place.position,
+              message:  "a `modifies` place is a `mut` parameter or a field of one, at any depth",
+            )
+          }
+          mut stored_places.push(found)
+        }
+        Modifies { places: stored_places }
+      },
     }
     leave_scope(mut state, count: mark)
     _ := count_node(mut state)
@@ -1049,6 +1067,15 @@ fn contracts(
   }
   state.in_clause = false
   stored
+}
+
+/// Whether a `modifies` place is a `mut` parameter or a field path of one (SPEC.md 2, "Footprints").
+fn is_footprint_place(state: State, place: Expression) -> Bool {
+  match place.form {
+    FieldAccess { record, .. } => is_footprint_place(state, place: record),
+    Local { binder } => state.locals.any(local -> local.binder == binder && local.mutable),
+    _ => false,
+  }
 }
 
 fn boolean(_state: State) -> Type {

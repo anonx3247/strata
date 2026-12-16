@@ -31,6 +31,7 @@ use syntax.tree.{
   Requires,
   Ensures,
   Decreases,
+  Modifies,
   C,
   Rust,
   Python,
@@ -1058,6 +1059,18 @@ fn clause_form(site: Site, clause: Clause, start: usize) -> Document {
             place: head,
             limit: 17,
           ) for measure in placed_in_order(items: measures, start)],
+          separator: ", ",
+        ),
+      ],
+    ),
+    Modifies { places } => Sequence(
+      [
+        Words("modifies "),
+        joined(
+          items:     [operand(site, part: place, place: head, limit: 17) for place in placed_in_order(
+            items: places,
+            start,
+          )],
           separator: ", ",
         ),
       ],

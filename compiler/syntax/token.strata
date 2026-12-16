@@ -104,6 +104,7 @@ pub type KeywordName =
   | KeywordHolds
   | KeywordInvariant
   | KeywordDecreases
+  | KeywordModifies
   | KeywordWhere
   | KeywordAssumed
   | KeywordBy
@@ -228,6 +229,7 @@ pub noalloc fn keyword_text(_word: KeywordName) -> String {
     KeywordHolds => "holds",
     KeywordInvariant => "invariant",
     KeywordDecreases => "decreases",
+    KeywordModifies => "modifies",
     KeywordWhere => "where",
     KeywordAssumed => "assumed",
     KeywordBy => "by",
@@ -688,6 +690,12 @@ pub fn keyword_of(source: String, start, end: usize) -> KeywordName? {
   if size == 8 && first == 100 {
     if span_is(text: source, start, end, expected: "distinct") {
       return KeywordDistinct
+    }
+    return None
+  }
+  if size == 8 && first == 109 {
+    if span_is(text: source, start, end, expected: "modifies") {
+      return KeywordModifies
     }
     return None
   }

@@ -393,6 +393,7 @@ pub type WrittenClauseForm =
   | WrittenRequires { pub condition: WrittenExpression }
   | WrittenEnsures { pub condition: WrittenExpression }
   | WrittenDecreases { pub measures: []WrittenExpression }
+  | WrittenModifies { pub places: []WrittenExpression }
 
 pub type WrittenModelDeclaration = {
   pub position: usize,
