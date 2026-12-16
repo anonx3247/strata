@@ -15,6 +15,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   Pattern,
@@ -138,6 +139,7 @@ fn definition_text(names: Dict[Id, String], module: ModulePath, definition: Defi
     Test { .. } => f"Test {name}",
     Conflict { .. } => "Conflict",
     Constant { .. } => f"Constant {name}",
+    GlobalVariable { .. } => f"GlobalVariable {name}",
     Law { .. } => f"Law {name}",
   }
 }

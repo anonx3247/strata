@@ -1,0 +1,1 @@
+`count` is another module's `global mut`: only `main` or its own module assigns it

@@ -181,6 +181,7 @@ use print.sugar_readers.{
   Indexed,
   RangeTo,
   RangeFrom,
+  WherePredicate,
   Called,
   Propagated,
   Handled,
@@ -389,6 +390,9 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
     RangeFrom { begin } => Sequence(
       [operand(site, part: begin, place: of_operand(place), limit: 10), Words("..")],
     ),
+    WherePredicate { body } => Sequence(
+      [Words("where "), operand(site, part: body, place: of_operand(place), limit: 17)],
+    ),
     Called { callee, receiver, marked, arguments } => {
       mut given := arguments
       mut parts: []Document = []
@@ -404,7 +408,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
           }
         },
         None => match callee {
-          NamedCallee(name) => match fixed_array_called(site, name, called: part.written.type_) {
+          NamedCallee(name) => match array_type_called(site, name, called: part.written.type_) {
             Some(owner) => {
               mut parts.push(
                 type_document(site, part: Placed { written: owner, start: part.start }, place),
@@ -1410,6 +1414,19 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
       match integer_spelled_type(site, generic, arguments) {
         Some(text) => return Words(text),
         None => (),
+      }
+      match (
+        arithmetic_symbol(site, written: part.written),
+        placed_in_order(items: arguments, start: part.start + expression_size(generic)),
+      ) {
+        (Some(symbol), [left, right]) => return Sequence(
+          [
+            arithmetic_operand(site, part: left, place),
+            Words(f" {symbol} "),
+            arithmetic_operand(site, part: right, place),
+          ],
+        ),
+        _ => (),
       }
       listed_arguments := placed_in_order(
         items: arguments,
@@ -2750,7 +2767,7 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       signature := signature_of(site, key) or { return false }
       if signature.target == Some("Array")
         && !signature.parameters.any(parameter -> parameter.name == "self")
-        && fixed_array_called(site, name: "Array.", called: written.type_) != None {
+        && array_type_called(site, name: "Array.", called: written.type_) != None {
         return true
       }
       if signature.generic {
@@ -2779,11 +2796,12 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       }
       anchored
     },
-    Construct { named, value } => declared_without_parameters(site, key: named)
-      || synthesizes(site, written: value)
-        && has_head(written, key: named)
-        && !has_value_parameters(site, key: named)
-        && !is_type_function(site, key: named),
+    Construct { named, value } => !is_core(site, key: named, name: "Where")
+      && (declared_without_parameters(site, key: named)
+        || synthesizes(site, written: value)
+          && has_head(written, key: named)
+          && !has_value_parameters(site, key: named)
+          && !is_type_function(site, key: named)),
     Tuple { elements } => {
       for element in elements {
         if !synthesizes(site, written: element) {
@@ -2839,9 +2857,9 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
   }
 }
 
-/// The type `[n]T` a call `Array.name(…)` with no receiver is written on,
-/// from the call's type `called`: `[4]s64.filled(element: 0)`.
-fn fixed_array_called(site: Site, name: String, called: Expression?) -> Expression? {
+/// The type `[n]T` or `[..]T` a call `Array.name(…)` with no receiver is written on,
+/// from the call's type `called`: `[4]s64.filled(element: 0)`, `[..]s64.filled(count, element: 0)`.
+fn array_type_called(site: Site, name: String, called: Expression?) -> Expression? {
   if !name.starts_with("Array.") {
     return None
   }
@@ -2851,7 +2869,7 @@ fn fixed_array_called(site: Site, name: String, called: Expression?) -> Expressi
     _ => whole,
   }
   match applied.form {
-    TypeApplication { generic, arguments } => if arguments.len() == 2
+    TypeApplication { generic, arguments } => if 1 <= arguments.len() <= 2
       && is_core_global(site, written: generic, name: "Array") {
       applied
     } else {
@@ -4255,5 +4273,36 @@ fn input_name(site: Site, part: Placed, place: Place) -> Document {
   match part.written.form {
     Local { binder } => Words(binder_name(site, index: binder)),
     _ => expression(site, part, place),
+  }
+}
+
+/// The operator a value argument computed from others is written with (SPEC.md 6.7): `m * n` is stored as core's `Mul` applied to `m` and `n`, a value of type `Int` where a contract applied is a type. None for another expression.
+fn arithmetic_symbol(site: Site, written: Expression) -> String? {
+  generic := match written.form {
+    TypeApplication { generic, arguments } => if arguments.len() == 2 {
+      generic
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  if !is_core_global(site, written: written.type_?, name: "Int") {
+    return None
+  }
+  for (name, symbol) in [("Add", "+"), ("Sub", "-"), ("Mul", "*"), ("Div", "/"), ("Rem", "%")] {
+    if is_core_global(site, written: generic, name) {
+      return symbol
+    }
+  }
+  None
+}
+
+/// An operand of a value argument's operator: in parentheses when it is computed with an operator itself.
+fn arithmetic_operand(site: Site, part: Placed, place: Place) -> Document {
+  written := type_argument(site, part, place)
+  if arithmetic_symbol(site, written: part.written) is Some(_) {
+    Sequence([Words("("), written, Words(")")])
+  } else {
+    written
   }
 }

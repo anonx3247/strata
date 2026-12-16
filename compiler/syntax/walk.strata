@@ -37,6 +37,7 @@ use syntax.tree.{
   Call,
   Conflict,
   Constant,
+  GlobalVariable,
   Construct,
   Continue,
   Debug,
@@ -398,6 +399,11 @@ fn map_definition(definition: Definition, change: (Node) -> Node) -> Definition 
     Constant { type_: declared, value } => Constant {
       type_: through(change, item: declared),
       value: through(change, item: value),
+    },
+    GlobalVariable { mutable_, type_: declared, value } => GlobalVariable {
+      mutable_,
+      type_: through(change, item: declared),
+      value: through_optional(change, item: value),
     },
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => Law {
       type_parameters: through_all(change, items: type_parameters),
@@ -924,6 +930,10 @@ fn push_definition_children(_definition: Definition, mut into: []Node) {
     Constant { type_: declared, value } => {
       mut into.push(ExpressionNode(declared))
       mut into.push(ExpressionNode(value))
+    },
+    GlobalVariable { type_: declared, value, .. } => {
+      mut into.push(ExpressionNode(declared))
+      push_optional(item: value, mut into)
     },
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
       push_nodes(items: type_parameters, mut into)

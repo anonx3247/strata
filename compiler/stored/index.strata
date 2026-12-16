@@ -21,6 +21,7 @@ use syntax.tree.{
   Law,
   Impl,
   Constant,
+  GlobalVariable,
   Test,
   Global,
   TypeApplication,
@@ -476,7 +477,7 @@ fn add_definition(
       },
       _ => add_impl(mut index, contract_, target, methods, path, source, definition, for_derives),
     },
-    Constant { .. } => {
+    Constant { .. } | GlobalVariable { .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut index.entries.insert(
         key,

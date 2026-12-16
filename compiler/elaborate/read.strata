@@ -20,6 +20,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   Global,
@@ -95,6 +96,9 @@ use elaborate.world.{
   MethodName,
   ImplInfo,
   ConstantInfo,
+  ConstantStorage,
+  GlobalStorage,
+  MutableGlobalStorage,
   generic_arguments,
   Bound,
   ContractBound,
@@ -186,6 +190,7 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
       Test { .. } => TestEntry,
       Conflict { .. } => None,
       Constant { .. } => ConstantEntry,
+      GlobalVariable { .. } => ConstantEntry,
       Law { .. } => LawEntry,
     }
     match kind {
@@ -509,6 +514,21 @@ fn read_definition(
         name,
         public: definition.public,
         type_: stored_type(context: base, expression: declared)!,
+        storage: ConstantStorage,
+      },
+    ),
+    GlobalVariable { mutable_, type_: declared, .. } => mut world.constants.insert(
+      key,
+      value: ConstantInfo {
+        key,
+        name,
+        public: definition.public,
+        type_: stored_type(context: base, expression: declared)!,
+        storage: if mutable_ {
+          MutableGlobalStorage
+        } else {
+          GlobalStorage
+        },
       },
     ),
     Extern { .. } => match function_info(context: base, definition, home: FreeFunction)! {
@@ -802,6 +822,7 @@ fn is_present_value(context: ReadContext, declared: Expression) -> Bool {
       Global { key } => Some(key) != context.type_of_types && Some(key) != context.option,
       _ => false,
     },
+    Refinement { base, .. } => is_present_value(context, declared: base),
     _ => false,
   }
 }

@@ -11,6 +11,7 @@ use syntax.tree.{
   ModulePath,
   Id,
   Definition,
+  TypeParameter,
   Expression,
   Parameter,
   ParameterMode,
@@ -25,6 +26,7 @@ use syntax.tree.{
   Target,
   TypeDefinition,
   Constant,
+  GlobalVariable,
   Integer,
   Decimal,
   LiteralNumber,
@@ -174,6 +176,7 @@ use backend.mir.{
   TextAddress,
   IntegerAddress,
   FunctionAddress,
+  GlobalAddress,
   WordArithmetic,
   Compare,
   BitWord,
@@ -390,6 +393,7 @@ use stored.numbers.{
 use stored.identity.{TypeIdentity, identity_of, same_type}
 use stored.types.{
   RecordField,
+  folded_arithmetic,
   fields_of,
   unknown_type,
   unrefined,
@@ -495,6 +499,8 @@ type InstanceKind =
   /// A function for the calls that proved its `requires` and its parameters' refinements: it checks neither on entry.
   | UncheckedInstance
   | ConstantInstance
+  /// The routine giving a `global` its written value before `main` runs (SPEC.md 2.3).
+  | GlobalStartInstance
   /// The structural `==` of the type `subject`.
   | EqualInstance { subject: Expression }
   /// Whether a value is in a named refinement.
@@ -671,16 +677,19 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
     Some(found) => if found.form is SelfType {
       l.self_type
     } else {
-      without_names(
+      folded_arithmetic(
         index: l.index,
-        type_: substituted_in(
-          bindings:  l.bindings,
-          self_type: if l.self_type.form is Hole {
-            None
-          } else {
-            l.self_type
-          },
-          type_:     found,
+        type_: without_names(
+          index: l.index,
+          type_: substituted_in(
+            bindings:  l.bindings,
+            self_type: if l.self_type.form is Hole {
+              None
+            } else {
+              l.self_type
+            },
+            type_:     found,
+          ),
         ),
       )
     },
@@ -5679,11 +5688,97 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
       },
       None => NoPlace,
     },
+    Global { key } => if global_home(l, key) is Some(_) {
+      AtAddress { address: global_cell_address(mut l, mut f, key, type_: place.type_), offset: 0 }
+    } else {
+      report(mut l, message: "an assignment to a definition that is not a `global`")
+      NoPlace
+    },
     _ => {
       report(mut l, message: "a place that is not a variable, a field or an element")
       NoPlace
     },
   }
+}
+
+/// The definition of the `global` or `global mut` named `key`, None when `key` names something else (SPEC.md 2.3).
+fn global_home(l: Lowering, key: Id) -> Home? {
+  match entry_of(index: l.index, key) {
+    Some(ConstantEntry { home }) => if home.top.form is GlobalVariable {
+      home
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The address of the one-word cell that holds the global `key`'s value, of the type `type_`; a type whose values are not one word is reported.
+fn global_cell_address(mut l: Lowering, mut f: Frame, key: Id, type_: Expression?) -> ValueIndex {
+  if machine_type(l, type_) != Word {
+    report(mut l, message: "a global whose values are wider than a word is not built yet")
+  }
+  word(b: mut f.builder, operation: GlobalAddress(routine_name(l, key, arguments: [])))
+}
+
+/// The value the global `key` holds, read where it is.
+fn read_global(mut l: Lowering, mut f: Frame, key: Id, type_: Expression?) -> ValueIndex {
+  address := global_cell_address(mut l, mut f, key, type_)
+  held := word(b: mut f.builder, operation: Load { address, offset: 0 })
+  typed_read(mut l, mut f, value: held, type_)
+}
+
+/// The routines that give each global with a written value that value, run before `main` (SPEC.md 2.3), in the order of the index's entries.
+fn global_starts(mut l: Lowering) -> []String {
+  mut keys: []Id = []
+  for (key, entry) in l.index.entries.items() {
+    match entry {
+      ConstantEntry { home } => match home.top.form {
+        GlobalVariable { value: Some(_), .. } => {
+          mut keys.push(key)
+        },
+        _ => {},
+      },
+      _ => {},
+    }
+  }
+  mut routines: []String = []
+  for key in keys {
+    match global_home(l, key) {
+      Some(home) => {
+        name := routine_name(l, key, arguments: [])
+        mut routines.push(
+          request(
+            mut l,
+            instance: Instance { name, home, arguments: [], kind: GlobalStartInstance },
+          ),
+        )
+      },
+      None => {},
+    }
+  }
+  routines
+}
+
+/// The routine that writes a global's written value in its cell; its name is the cell's.
+fn lower_global_start_instance(mut l: Lowering, instance: Instance) {
+  enter(mut l, instance)
+  mut f := new_frame(name: instance.name, parameters: 0)
+  match instance.home.top.form {
+    GlobalVariable { type_: declared, value: Some(given), .. } => {
+      l.next = size(ExpressionNode(declared))
+      if machine_type(l, type_: given.type_) != Word {
+        report(mut l, message: "a global whose values are wider than a word is not built yet")
+      }
+      lowered := lower_expression(mut l, mut f, expression: given)
+      address := word(b: mut f.builder, operation: GlobalAddress(instance.name))
+      effect(b: mut f.builder, operation: Store { address, offset: 0, value: lowered })
+    },
+    _ => report(mut l, message: "a global with no written value was asked to start"),
+  }
+  zero := constant(b: mut f.builder, value: 0)
+  finish_frame(mut l, mut f, value: zero)
+  return_frame(mut l, mut f)
 }
 
 /// The address of a whole-word field of a record held inline at a place that has an address (`inline_record_address`): the field is changed where it is, so its value is never held twice while a callee changes it. A variable's slot gives its address only for a `counted` field: a plain one is written in the slot's value, which stays out of memory.
@@ -6059,7 +6154,10 @@ fn lower_expression(mut l: Lowering, mut f: Frame, expression: Expression) -> Va
   lent_before := f.lent_back.len()
   value := match narrow_form(mut l, mut f, expression) {
     Some(narrowed) => narrowed,
-    None => lower_form(mut l, mut f, expression),
+    None => match machine_comparison(mut l, mut f, expression) {
+      Some(compared) => compared,
+      None => lower_form(mut l, mut f, expression),
+    },
   }
   if f.lent_back.len() > lent_before {
     write_back_lent(mut l, mut f, first: lent_before)
@@ -7125,6 +7223,9 @@ fn lower_global(mut l: Lowering, mut f: Frame, expression: Expression, key: Id) 
     Some(entry) => match entry {
       AtomEntry { tag, .. } => atom_of(mut l, mut f, tag, type_: expression.type_),
       ConstantEntry { home } => {
+        if home.top.form is GlobalVariable {
+          return read_global(mut l, mut f, key, type_: expression.type_)
+        }
         name := routine_name(l, key, arguments: [])
         routine := request(
           mut l,
@@ -9555,6 +9656,131 @@ fn narrow_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIn
     compare(mut f, comparison: Equal, left: left_word, right: right_word)
   }
   word(b: mut f.builder, operation: BitWord(bit))
+}
+
+/// A machine integer an `Int` operand is: `x.to_int()` of a machine integer `x` of at most 64 bits, its kind and `x`.
+fn machine_operand(l: Lowering, expression: Expression) -> (IntegerKind, Expression)? {
+  match expression.form {
+    Call { target, arguments } => {
+      key := match target {
+        Static { definition, .. } => definition,
+        Bound { method, .. } => method,
+        Dynamic { method } => method,
+        _ => return None,
+      }
+      if name_of(index: l.index, key) != "to_int"
+        || !in_core_module(index: l.index, key, module: "numbers") {
+        return None
+      }
+      if arguments.len() != 1 {
+        return None
+      }
+      operand := arguments.get(0)?.value
+      type_ := without_names(index: l.index, type_: concrete(l, type_: operand.type_?))
+      kind := integer_kind(integer_name(index: l.index, type_)?)?
+      if kind.width > 64 {
+        return None
+      }
+      (kind, operand)
+    },
+    _ => None,
+  }
+}
+
+/// Whether an integer is a value of a machine integer kind.
+fn kind_holds(kind: IntegerKind, value: Int) -> Bool {
+  if kind.signed == 1 {
+    -2 ** (kind.width.to_int() - 1) <= value < 2 ** (kind.width.to_int() - 1)
+  } else {
+    0 <= value < 2 ** kind.width.to_int()
+  }
+}
+
+/// A comparison of two `Int`s that are machine integers of one kind (`machine_operand`), or one of them and a literal of that kind, as a comparison of their words: `key.to_int() < self.len().to_int()` with `key: usize` compares the two `usize`s, making no `Int`. `to_int` keeps order (the law `to_int_keeps_order`). `None`, with nothing lowered, for any other expression; the expression's own node is left for `lower_expression` to take.
+fn machine_comparison(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex? {
+  call := int_call(l, expression)?
+  if !NARROW_COMPARISONS.contains(call.method) || call.operands.len() != 2 {
+    return None
+  }
+  first := call.operands.get(0)?
+  second := call.operands.get(1)?
+  kind := match (machine_operand(l, expression: first), machine_operand(l, expression: second)) {
+    (Some((left_kind, left_value)), Some((right_kind, right_value))) => {
+      left_type := concrete(l, type_: left_value.type_?)
+      right_type := concrete(l, type_: right_value.type_?)
+      if left_kind != right_kind
+        || integer_name(index: l.index, type_: without_names(index: l.index, type_: left_type))
+          != integer_name(index: l.index, type_: without_names(index: l.index, type_: right_type)) {
+        return None
+      }
+      left_kind
+    },
+    (Some((left_kind, _)), None) => if kind_holds(
+      kind:  left_kind,
+      value: literal_integer(expression: second)?,
+    ) {
+      left_kind
+    } else {
+      return None
+    },
+    (None, Some((right_kind, _))) => if kind_holds(
+      kind:  right_kind,
+      value: literal_integer(expression: first)?,
+    ) {
+      right_kind
+    } else {
+      return None
+    },
+    (None, None) => return None,
+  }
+  start := l.next
+  own := start + size(ExpressionNode(expression)) - 1
+  left_word := machine_word(mut l, mut f, operand: first)
+  left_slot := kept(mut f, value: left_word)
+  right_word := machine_word(mut l, mut f, operand: second)
+  left_word_again := read_slot(mut f, slot: left_slot)
+  l.next = own
+  signed := kind.signed == 1
+  less: Comparison = if signed {
+    LessSigned
+  } else {
+    LessUnsigned
+  }
+  at_most: Comparison = if signed {
+    LessOrEqualSigned
+  } else {
+    LessOrEqualUnsigned
+  }
+  bit := if call.method == "lt" {
+    compare(mut f, comparison: less, left: left_word_again, right: right_word)
+  } else if call.method == "le" {
+    compare(mut f, comparison: at_most, left: left_word_again, right: right_word)
+  } else if call.method == "gt" {
+    compare(mut f, comparison: less, left: right_word, right: left_word_again)
+  } else if call.method == "ge" {
+    compare(mut f, comparison: at_most, left: right_word, right: left_word_again)
+  } else {
+    compare(mut f, comparison: Equal, left: left_word_again, right: right_word)
+  }
+  word(b: mut f.builder, operation: BitWord(bit))
+}
+
+/// The machine word of an operand of `machine_comparison`: a literal's, or that of the machine integer `x.to_int()` converts. Its nodes, its own included, are taken.
+fn machine_word(mut l: Lowering, mut f: Frame, operand: Expression) -> ValueIndex {
+  start := l.next
+  match literal_integer(expression: operand) {
+    Some(number) => {
+      skip(mut l, node: ExpressionNode(operand))
+      return constant(b: mut f.builder, value: number)
+    },
+    None => {},
+  }
+  (_, inner) := machine_operand(l, expression: operand) or {
+    return lower_expression(mut l, mut f, expression: operand)
+  }
+  value := lower_expression(mut l, mut f, expression: inner)
+  l.next = start + size(ExpressionNode(operand))
+  value
 }
 
 /// The `Int` word of a narrow word: `2w + 1`.
@@ -12042,7 +12268,13 @@ fn lowered_under(
     }
   }
   _ := foreign_call(mut l, mut f, symbol: UNDER_BEGIN, arguments: marks)
-  value := lower_expression(mut l, mut f, expression: body)
+  first_slot := f.builder.slots
+  lowered := lower_expression(mut l, mut f, expression: body)
+  value := if counted {
+    lowered
+  } else {
+    body_variables_let_go(mut f, value: lowered, first_slot)
+  }
   ended := if counted && !is_arena(l, subject) {
     [constant(b: mut f.builder, value: 0)]
   } else {
@@ -12053,6 +12285,34 @@ fn lowered_under(
   restored := read_slot(mut f, slot: saved)
   _ := word(b: mut f.builder, operation: CallNamed { function: left, arguments: [restored] })
   value
+}
+
+/// The body's value of an allocator block with no heap of its own. When the body bound counted variables (in slots from `first_slot` on), the value is held in a slot of its own and they are let go of in a basic block of their own, so their blocks go back through the allocator's `free` before its block ends.
+fn body_variables_let_go(mut f: Frame, value: ValueIndex, first_slot: usize) -> ValueIndex {
+  mut bound: [](SlotIndex, Kind) = []
+  for (binder, variable) in f.variables.items() {
+    match variable {
+      SlotVariable { slot } => {
+        kind := f.kinds.get(binder) or Plain
+        if slot.value >= first_slot && kind is Counted && f.builder.slot_types.get(slot) is None {
+          mut bound.push((slot, kind))
+        }
+      },
+      _ => {},
+    }
+  }
+  if bound.len() == 0 {
+    return value
+  }
+  out := kept(mut f, value)
+  for (slot, kind) in bound {
+    zero := constant(b: mut f.builder, value: 0)
+    former := word(b: mut f.builder, operation: SwapSlot { slot, value: zero })
+    set_kind(b: mut f.builder, value: former, kind)
+  }
+  next := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Jump(next), next)
+  read_slot(mut f, slot: out)
 }
 
 /// The routine that closes a value of a type implementing `Resource`, or None: for a type that doesn't, or a channel's end, which the runtime closes itself.
@@ -12543,6 +12803,22 @@ fn lower_for(
     effect(b: mut f.builder, operation: WriteSlot { slot: limit, value: count })
   } else if same_key(
     left:  head_of,
+    right: core_key(index: l.index, name: "core:collections.Array"),
+  ) {
+    list = true
+    arguments := type_arguments(subject)
+    length = core_routine(mut l, name: "core:collections.length_of", arguments)
+    item = if arguments.len() > 1 {
+      core_routine(mut l, name: "core:collections.fixed_load", arguments)
+    } else {
+      core_routine(mut l, name: "core:collections.element_at", arguments)
+    }
+    zero := constant(b: mut f.builder, value: 0)
+    effect(b: mut f.builder, operation: WriteSlot { slot: counter, value: zero })
+    count := word(b: mut f.builder, operation: CallNamed { function: length, arguments: [whole] })
+    effect(b: mut f.builder, operation: WriteSlot { slot: limit, value: count })
+  } else if same_key(
+    left:  head_of,
     right: core_key(index: l.index, name: "core:channel.Receiver"),
   ) {
     // a receiver gives values until its channel has ended (SPEC.md 9.3)
@@ -12578,7 +12854,7 @@ fn lower_for(
     key_table := l.index.table
     report(
       mut l,
-      message: f"a `for` over the type {type_key(subject, table: key_table)}: only a list, a set, a dict, a range, a receiver and `simd.Chunks` are lowered yet",
+      message: f"a `for` over the type {type_key(subject, table: key_table)}: only a list, an array, a set, a dict, a range, a receiver and `simd.Chunks` are lowered yet",
     )
   }
   head := new_block(mut f.builder)
@@ -12811,21 +13087,40 @@ fn find_olds(node: Node, start: usize, mut found: []OldValue) {
   }
 }
 
-/// The values of a function's optional value parameters (`size: usize?`, SPEC.md 6.7), known while compiling: `Some(n)` for an argument `n`, `None` for one left out. Its own type parameters are the last of the layout's.
-fn know_optional_values(mut l: Lowering, layout: FunctionLayout, interface: Interface) {
-  own := interface.type_parameters.len()
-  if own > layout.type_parameters.len() {
+/// The values of the optional value parameters (`size: usize?`, SPEC.md 6.7) of a function and of the impl or contract it is in, known while compiling: `Some(n)` for an argument `n`, `None` for one left out. The layout lists the enclosing definition's type parameters, then the function's own; where the enclosing ones are not its first, the function's own only.
+fn know_optional_values(
+  mut l: Lowering,
+  layout: FunctionLayout,
+  top: Definition,
+  interface: Interface,
+) {
+  whole := enclosing_type_parameters(top) + interface.type_parameters
+  parameters := if whole.len() == layout.type_parameters.len() {
+    whole
+  } else {
+    interface.type_parameters
+  }
+  if parameters.len() > layout.type_parameters.len() {
     return
   }
-  first := layout.type_parameters.len() - own
+  first := layout.type_parameters.len() - parameters.len()
   mut position: usize = 0
-  for parameter in interface.type_parameters {
+  for parameter in parameters {
     node := layout.type_parameters.get(first + position) or 0
     position += 1
     match optional_value(index: l.index, parameter, argument: l.bindings.get(node)) {
       Some(known) => mut l.known.insert(key: node, value: known),
       None => {},
     }
+  }
+}
+
+/// The type parameters of the impl or contract a function is in; none for a free function.
+fn enclosing_type_parameters(top: Definition) -> []TypeParameter {
+  match top.form {
+    Impl { type_parameters, .. } => type_parameters,
+    Contract { type_parameters, .. } => type_parameters,
+    _ => [],
   }
 }
 
@@ -13826,7 +14121,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     mut l.bindings.insert(key: node, value: instance.arguments.get(position) or unknown_type())
     position += 1
   }
-  know_optional_values(mut l, layout, interface)
+  know_optional_values(mut l, layout, top: instance.home.top, interface)
   make_applied_types(mut l, instance)
   match instance.home.top.form {
     Impl { target, .. } => {
@@ -15166,9 +15461,12 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
 }
 
 /// The routine a program starts with: it runs `main` and gives the exit code. An `Int` is the code itself; an `Err` is 1, after its text on standard error; anything else is 0.
-fn lower_entry(mut l: Lowering, main: String, home: Home, options: String?) {
+fn lower_entry(mut l: Lowering, main: String, home: Home, options: String?, starts: []String) {
   l.instance = "strata$entry"
   mut f := new_frame(name: "strata$entry", parameters: 0)
+  for start in starts {
+    _ := word(b: mut f.builder, operation: CallNamed { function: start, arguments: [] })
+  }
   mut capabilities: []ValueIndex = []
   match interface_at(home) {
     Some(interface) => {
@@ -15312,6 +15610,7 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
       method,
     ),
     ConstantInstance => lower_constant_instance(l: mut _l, instance),
+    GlobalStartInstance => lower_global_start_instance(l: mut _l, instance),
     EqualInstance { subject } => lower_equal_instance(l: mut _l, instance, subject),
     ReleaseInstance { subject } => lower_release_instance(l: mut _l, instance, subject),
     UniqueInstance { subject } => lower_unique_instance(l: mut _l, instance, subject),
@@ -15684,8 +15983,9 @@ fn lowering_attempt(
   _ := core_routine(mut l, name: "core:numbers.int_word", arguments: [])
   options := options_routine(mut l, home)
   allocator_requested(mut l)
+  starts := global_starts(mut l)
   lower_pending(mut l)
-  lower_entry(mut l, main: entry, home, options)
+  lower_entry(mut l, main: entry, home, options, starts)
   if library is Some(_) {
     misfit := library_misfit(l, boxed, tagged, packages)
     if misfit.len() > 0 {

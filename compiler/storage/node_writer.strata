@@ -14,6 +14,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   ExpressionForm,
@@ -388,6 +389,10 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put_flags(mut writer, flags: [definition.public])
       put_id(mut writer, id: definition.id)
     },
+    GlobalVariable { mutable_, value, .. } => {
+      put_flags(mut writer, flags: [definition.public, mutable_, value is Some(_)])
+      put_id(mut writer, id: definition.id)
+    },
     Law { type_parameters, parameters, requires_: required, proof, .. } => {
       put_flags(mut writer, flags: [definition.public, required is Some(_), proof is Some(_)])
       put_id(mut writer, id: definition.id)
@@ -409,6 +414,7 @@ pub fn definition_tag(_definition: Definition) -> usize {
     Conflict { .. } => 6,
     Law { .. } => 7,
     Constant { .. } => 8,
+    GlobalVariable { .. } => 9,
   }
 }
 

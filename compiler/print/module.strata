@@ -18,6 +18,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   Global,
@@ -663,6 +664,30 @@ fn definition_form(
           place: Place { ...anywhere(), untyped: true },
         ),
       ]
+    },
+    GlobalVariable { mutable_, type_: declared, value } => {
+      keyword := if mutable_ {
+        "global mut "
+      } else {
+        "global "
+      }
+      parts += [
+        Words(visibility + keyword + name + ": "),
+        type_document(site, part: placed(written: declared, start), place: anywhere()),
+      ]
+      match value {
+        Some(given) => {
+          parts += [
+            Words(" = "),
+            expression(
+              site,
+              part:  placed(written: given, start: start + expression_size(declared)),
+              place: Place { ...anywhere(), untyped: true },
+            ),
+          ]
+        },
+        None => (),
+      }
     },
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
       mut next := start

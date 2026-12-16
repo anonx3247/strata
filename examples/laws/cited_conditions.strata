@@ -1,0 +1,73 @@
+//! Laws cited in a kernel proof whose conditions the hypotheses give only after evaluation or arithmetic.
+
+/// One axis of a reversal: a position, the axis's size, and whether it is reversed.
+pub type Reversal = { pub position: Int, pub size: Int, pub reversed: Bool }
+
+/// Whether the position lies in the axis.
+pub fn reversal_valid(_axis: Reversal) -> Bool {
+  0 <= _axis.position && _axis.position < _axis.size
+}
+
+/// The position read on the axis: counted from the end when reversed.
+pub fn read_position(_axis: Reversal) -> Int {
+  if _axis.reversed {
+    _axis.size - 1 - _axis.position
+  } else {
+    _axis.position
+  }
+}
+
+/// A reversal reads inside its axis.
+law reversal_within(_axis: Reversal)
+  requires reversal_valid(_axis)
+  holds 0 <= read_position(_axis) && read_position(_axis) < _axis.size
+  by {
+    unfold reversal_valid
+    if _axis.reversed {
+      simplify
+      arithmetic
+    } else {
+      simplify
+      arithmetic
+    }
+  }
+
+/// `reversal_within` cited where its condition is two inequalities: `simplify` unfolds `reversal_valid` and closes it.
+law reversal_within_bare(_axis: Reversal)
+  requires 0 <= _axis.position && _axis.position < _axis.size
+  holds 0 <= read_position(_axis)
+  by {
+    reversal_within(_axis)
+    simplify
+  }
+
+/// Whether every axis is valid.
+pub fn reversals_valid(_axes: []Reversal) -> Bool {
+  match _axes {
+    [] => true,
+    [a, ..rest] => reversal_valid(a) && reversals_valid(rest),
+  }
+}
+
+/// Whether every axis reads inside itself.
+pub fn reversals_within(_axes: []Reversal) -> Bool {
+  match _axes {
+    [] => true,
+    [a, ..rest] => 0 <= read_position(a) && read_position(a) < a.size && reversals_within(rest),
+  }
+}
+
+/// The inequalities a cited law states close the `Bool` comparisons of the goal.
+law all_reversals_within(_axes: []Reversal)
+  requires reversals_valid(_axes)
+  holds reversals_within(_axes)
+  by {
+    match _axes {
+      [] => simplify,
+      [a, ..rest] => {
+        reversal_within(a)
+        all_reversals_within(rest)
+        simplify
+      },
+    }
+  }

@@ -692,6 +692,19 @@ fn known_by_contract(placed: Placed) -> Bool {
   }
 }
 
+/// Whether `placed` is a law with no written proof that the ladder proved by a rung below the kernel's: the kernel may cite it on the ladder's word.
+fn ladder_proven_law(placed: Placed, lines: []Line) -> Bool {
+  match placed.function.form {
+    Law { proof: None, .. } => lines.any(line -> line.kind == LawHolds)
+      && lines.all(
+        line -> is_vacuity_check(line.kind)
+          || line.outcome.verdict is Proven { .. }
+            && !(line.outcome.verdict is Proven { rung: Kernel, .. }),
+      ),
+    _ => false,
+  }
+}
+
 /// Whether a law's lines are proven, all but its vacuity checks.
 fn law_proven(lines: []Line) -> Bool {
   lines.all(line -> is_vacuity_check(line.kind) || is_proven(line.outcome.verdict))
@@ -1064,6 +1077,7 @@ pub fn verify_packages(
     cap process,
   )
   mut contracts_proven: Set[String] = Set {}
+  mut laws_proven: Set[String] = Set {}
   for at in 0..pending.len() {
     item := pending.get(at) or continue
     verdicts := match item.kept {
@@ -1075,6 +1089,22 @@ pub fn verify_packages(
       lines:  with_the_end(lines: verdicts, callees_end: item.callees_end),
     ) {
       mut contracts_proven.insert(item.own_key)
+    }
+    mut relies_on_law := false
+    if item.kept is Some {
+      for read in match kept_definitions.get(item.own_key) {
+        Some(found) => found.depends,
+        None => [],
+      } {
+        relies_on_law = relies_on_law || read.origin.starts_with("law:")
+      }
+    } else {
+      for asked in item.stated {
+        relies_on_law = relies_on_law || lemmas_used(facts: asked.obligation.facts).len() > 0
+      }
+    }
+    if ladder_proven_law(placed: item.placed, lines: verdicts) && !relies_on_law {
+      mut laws_proven.insert(item.own_key)
     }
   }
   for at in 0..pending.len() {
@@ -1228,7 +1258,8 @@ pub fn verify_packages(
           0
         }
         found: Translator ! ProofError = match translator {
-          Some(kept) => if kept.contracts_proven == contracts_proven {
+          Some(kept) => if kept.contracts_proven == contracts_proven
+            && kept.laws_proven == laws_proven {
             kept
           } else {
             translator_for(packages)
@@ -1243,7 +1274,7 @@ pub fn verify_packages(
               0
             }
             (in_time, ready, callees_ready) := proven_after_callees(
-              prover: Translator { ...found_ready, contracts_proven },
+              prover: Translator { ...found_ready, contracts_proven, laws_proven },
               key:    own,
               ask,
               solver: settings.solver,

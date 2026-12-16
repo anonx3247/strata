@@ -1,0 +1,15 @@
+use std.io.Console
+use device
+
+fn main(cap console: Console) {
+  device.gpu = device.bump(words: 10000)
+  console.print(f"in the module: under gpu {device.made_under()}")
+  held: Bool = device.gpu {
+    mut made: []s64 = [1, 2, 3]
+    mut made.push(4)
+    device.gpu.live() > 0
+  }
+  console.print(f"in main: under gpu {held}")
+  mut ended := device.gpu
+  mut ended.close()
+}

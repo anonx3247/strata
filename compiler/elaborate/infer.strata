@@ -116,6 +116,7 @@ use syntax.written.{
   WrittenCore,
   WrittenMarked,
   WrittenLambda,
+  WrittenWherePredicate,
   WrittenRecord,
   WrittenTuple,
   WrittenList,
@@ -178,6 +179,7 @@ use syntax.written.{
   CoreRangeFrom,
   CoreSigned,
   CoreUnsigned,
+  CoreWhere,
   WrittenParameter,
   WrittenFieldValue,
   WrittenFieldGiven,
@@ -214,6 +216,9 @@ use syntax.written.{
   WrittenField,
 }
 use elaborate.world.{
+  ConstantInfo,
+  ConstantStorage,
+  MutableGlobalStorage,
   made_key,
   made_shape,
   Type,
@@ -272,6 +277,8 @@ use elaborate.value_arguments.{
   is_left_out,
 }
 use elaborate.builtin_keys.{
+  type_arithmetic_contract,
+  type_arithmetic_contracts,
   OperatorMethod,
   IntegerType,
   integer_type,
@@ -1482,6 +1489,7 @@ fn core_entry(state: State, item: CoreItem) -> Entry {
     CoreRangeFrom => Entry { key: state.core.range_from_type, public: true, kind: TypeEntry },
     CoreSigned => Entry { key: state.core.signed_integer, public: true, kind: TypeEntry },
     CoreUnsigned => Entry { key: state.core.unsigned_integer, public: true, kind: TypeEntry },
+    CoreWhere => Entry { key: state.core.where_type, public: true, kind: TypeEntry },
   }
 }
 
@@ -1745,11 +1753,64 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         message: "a value argument is too large for any value parameter's type",
       ),
     },
+    WrittenOperator { operator, operands } => match type_arithmetic_contract(
+      core: state.core,
+      operator,
+    ) {
+      Some(contract_) => match operands {
+        [left, right] => arithmetic_argument(mut state, position, contract_, left, right),
+        _ => refuse(mut state, position, message: "a value argument's operator takes two operands"),
+      },
+      None => refuse(
+        mut state,
+        position,
+        message: "a value argument computes with `+`, `-`, `*`, `/` and `%` only",
+      ),
+    },
     _ => refuse(
       mut state,
       position,
       message: "a type is expected here (type functions and value arguments other than integers are not built yet)",
     ),
+  }
+}
+
+/// A value argument computed from others, `m * n` (SPEC.md 6.7): the type `Mul[m, n]`, the operator's contract applied to its operands, a value once both are.
+fn arithmetic_argument(
+  mut state: State,
+  position: usize,
+  contract_: Id,
+  left, right: WrittenExpression,
+) -> Typed {
+  kind := type_of_types(state)
+  first := value_argument(mut state, written: left, parameter_type: None)
+  second := value_argument(mut state, written: right, parameter_type: None)
+  declared := TypeNamed { key: contract_, arguments: [first.type_, second.type_] }
+  match top(state, declared) {
+    TypeValue { value } => {
+      literal_type := TypeNamed { key: state.core.int, arguments: [] }
+      return Typed {
+        expression: make(
+          mut state,
+          position,
+          declared: literal_type,
+          form:     Integer { value: Small(value) },
+        ),
+        type_: TypeValue { value },
+      }
+    },
+    _ => (),
+  }
+  generic := make(mut state, position, declared: kind, form: Global { key: contract_ })
+  value_type := TypeNamed { key: state.core.int, arguments: [] }
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      declared: value_type,
+      form:     TypeApplication { generic, arguments: [first.expression, second.expression] },
+    ),
+    type_: declared,
   }
 }
 
@@ -2067,6 +2128,11 @@ fn value_argument(mut state: State, written: WrittenExpression, parameter_type: 
     (TypeValue { .. }, None) => (),
     (TypeGeneric { .. }, _) => (),
     (TypeVariable { .. }, _) => (),
+    (TypeNamed { key, .. }, Some(declared)) => if value_parameter
+      && !type_arithmetic_contracts(core: state.core).contains(key) {
+      message := f"a value of type `{show(state, declared)}` is expected here"
+      report(mut state, position, message)
+    },
     (_, Some(declared)) => if value_parameter {
       message := f"a value of type `{show(state, declared)}` is expected here"
       report(mut state, position, message)
@@ -2270,11 +2336,15 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
         expression: make(mut state, position, declared, form: It),
         type_: declared,
       },
-      None => refuse(
-        mut state,
-        position,
-        message: "`it` is written in a refinement, an `ensures` or a `where` arm",
-      ),
+      None => if state.locals.any(local -> local.name == "it") {
+        infer(mut state, written: written_name(position, given: "it"), expected)
+      } else {
+        refuse(
+          mut state,
+          position,
+          message: "`it` is written in a refinement, an `ensures`, a `where` arm or a `where` predicate",
+        )
+      },
     },
     WrittenMember { base, name } => member_value(mut state, position, base, name, expected),
     WrittenApply { function, arguments } => match lending(position, function, arguments) {
@@ -2327,6 +2397,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       },
     },
     WrittenLambda { parameters, body } => lambda(mut state, position, parameters, body, expected),
+    WrittenWherePredicate { body } => where_predicate(mut state, position, body, expected),
     WrittenRecord { named: record_name, fields } => record(
       mut state,
       position,
@@ -2840,9 +2911,12 @@ fn global_value(mut state: State, position: usize, entry: Entry, expected: Type?
       None => refuse(mut state, position, message: "this function is not known"),
     },
     ConstantEntry => match state.world.constants.get(key) {
-      Some(info) => Typed {
-        expression: make(mut state, position, declared: info.type_, form: Global { key }),
-        type_: info.type_,
+      Some(info) => {
+        mutable_in_task(mut state, position, info)
+        Typed {
+          expression: make(mut state, position, declared: info.type_, form: Global { key }),
+          type_: info.type_,
+        }
       },
       None => refuse(mut state, position, message: "this constant is not known"),
     },
@@ -3465,7 +3539,7 @@ fn apply(
         WrittenName { name: base_name } => if !(find_local(state, name: base_name) is Some(_)) {
           mut generic_index: usize = 0
           for generic in state.generics {
-            if generic.name == base_name {
+            if generic.name == base_name && generic.value_type is None {
               return static_call(
                 mut state,
                 position,
@@ -6371,6 +6445,66 @@ fn operation(
 /// A lambda: its parameters take the expected function type's types where
 /// none is written, and its body is checked against that type's result. It
 /// may read the variables in scope and never assigns them (SPEC.md 6.9).
+/// `where e` for an expected `Where[T]` (SPEC.md 6.7): the record `Where { predicate: (it) -> e }`, its parameter the `it` of `e`.
+fn where_predicate(
+  mut state: State,
+  position: usize,
+  body: WrittenExpression,
+  expected: Type?,
+) -> Typed {
+  wanted := match expected {
+    Some(whole) => match top(state, declared: whole) {
+      TypeNamed { key, .. } => key == state.core.where_type,
+      _ => false,
+    },
+    None => false,
+  }
+  if !wanted {
+    return refuse(
+      mut state,
+      position,
+      message: "a `where` predicate is a `Where[T]` value, so its type is written where it is used: `mask: Where[f32] = where it > 0.0`",
+    )
+  }
+  saved := state.it_type
+  state.it_type = None
+  typed := infer(
+    mut state,
+    written: written(
+      position,
+      form: WrittenRecord {
+        named: written(position, form: WrittenCore { item: CoreWhere }),
+        fields: [
+          WrittenFieldGiven {
+            position,
+            name: "predicate",
+            value: written(
+              position,
+              form: WrittenLambda {
+                parameters: [
+                  WrittenParameter {
+                    position,
+                    name: "it",
+                    doc: [],
+                    comments: [],
+                    type_: None,
+                    mode: Plain,
+                    default: None,
+                  },
+                ],
+                body,
+              },
+            ),
+          },
+        ],
+      },
+    ),
+    expected,
+  )
+  state.it_type = saved
+  typed
+}
+
 fn lambda(
   mut state: State,
   position: usize,
@@ -6553,7 +6687,17 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
       for argument in arguments {
         mut nodes.push(synthesized(mut state, position, declared: argument))
       }
-      make(mut state, position, declared: kind, form: TypeApplication { generic, arguments: nodes })
+      application_type: Type = if is_computed_value(state, declared) {
+        TypeNamed { key: state.core.int, arguments: [] }
+      } else {
+        kind
+      }
+      make(
+        mut state,
+        position,
+        declared: application_type,
+        form:     TypeApplication { generic, arguments: nodes },
+      )
     },
     TypeRecord { fields, open } => {
       mut nodes: []Field = list_with_room(room: fields.len())
@@ -7857,6 +8001,10 @@ fn assignment(
   marked: Bool,
   place, value: WrittenExpression,
 ) -> Statement {
+  match global_place(mut state, place) {
+    Some(info) => return global_assignment(mut state, position, info, place, value),
+    None => (),
+  }
   root := place_root(state, written: place)
   match root {
     Some(binding) => {
@@ -7955,6 +8103,77 @@ fn assignment(
       Evaluate { value: infer(mut state, written: value, expected: None).expression }
     },
   }
+}
+
+/// The `global` or `global mut` an assignment's place names, None when it names none (SPEC.md 2.3).
+fn global_place(mut state: State, place: WrittenExpression) -> ConstantInfo? {
+  entry := match place.form {
+    WrittenName { name } => if find_local(state, name) is Some(_) {
+      None
+    } else {
+      find_global(mut state, name)
+    },
+    WrittenMember { base, name } => match module_of(mut state, written: base) {
+      Some(module) => find_in_module(mut state, position: place.position, module, name),
+      None => None,
+    },
+    _ => None,
+  }
+  info := state.world.constants.get(entry?.key)?
+  if info.storage is ConstantStorage {
+    None
+  } else {
+    info
+  }
+}
+
+/// Reports a `global mut` reached in a spawned task's body: only the task running `main` reaches one (SPEC.md 10.4).
+fn mutable_in_task(mut state: State, position: usize, info: ConstantInfo) {
+  if state.task_depth > 0 && info.storage is MutableGlobalStorage {
+    report(
+      mut state,
+      position,
+      message: f"`{info.name}` is a `global mut`: a spawned task does not reach it",
+    )
+  }
+}
+
+/// Whether the definition at hand is the program's `main`.
+fn in_main(state: State) -> Bool {
+  state.module_id == 0 && state.names.get(state.definition) == Some("main")
+}
+
+/// `name = value` for a global: `main` assigns any global, a function of a `global mut`'s module assigns it (SPEC.md 2.3).
+fn global_assignment(
+  mut state: State,
+  position: usize,
+  info: ConstantInfo,
+  place, value: WrittenExpression,
+) -> Statement {
+  if !in_main(state) {
+    match info.storage {
+      MutableGlobalStorage => if info.key.module_id != state.module_id {
+        report(
+          mut state,
+          position,
+          message: f"`{info.name}` is another module's `global mut`: only `main` or its own module assigns it",
+        )
+      },
+      _ => report(
+        mut state,
+        position,
+        message: f"`{info.name}` is a `global`: only `main` assigns it",
+      ),
+    }
+  }
+  mutable_in_task(mut state, position, info)
+  target := make(
+    mut state,
+    position: place.position,
+    declared: info.type_,
+    form:     Global { key: info.key },
+  )
+  Assign { place: target, value: check(mut state, written: value, expected: info.type_) }
 }
 
 fn has_bracket(_written: WrittenExpression) -> Bool {
@@ -11732,5 +11951,27 @@ fn bound_named(state: State, key: Id) -> world.Bound {
         declared: TypeNamed { key, arguments: [] },
       ) or [],
     }
+  }
+}
+
+/// Whether a type is a value argument computed from others, `m * n` (SPEC.md 6.7): core's `Add`, `Sub`, `Mul`, `Div` or `Rem` applied to two values, where the same contract applied to types is a type.
+fn is_computed_value(state: State, declared: Type) -> Bool {
+  match settled(solver: state.solver, declared) {
+    TypeNamed { key, arguments } => type_arithmetic_contracts(core: state.core).contains(key)
+      && arguments.len() == 2
+      && arguments.all(argument -> is_value_argument(state, declared: argument)),
+    _ => false,
+  }
+}
+
+/// Whether a type argument is a value: a number, a value parameter, or a value computed from others.
+fn is_value_argument(state: State, declared: Type) -> Bool {
+  match settled(solver: state.solver, declared) {
+    TypeValue { .. } => true,
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => generic.value_type is Some(_),
+      None => false,
+    },
+    _ => is_computed_value(state, declared),
   }
 }

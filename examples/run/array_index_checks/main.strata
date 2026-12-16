@@ -1,0 +1,20 @@
+//! An array index `verify` does not bound is checked at run time, comparing machine integers as they are (SPEC.md 7.6): a `usize`, `u8` or `s64` index in range reads, and one past the end stops the program.
+
+use std.io.Console
+
+/// The element at `at`, an index nothing bounds.
+fn picked[I: Integer](values: [..]u32, at: I) -> u32 {
+  values[at]
+}
+
+fn main(cap console: Console) {
+  values: [..]u32 = [10, 20, 30].to_array()
+  last: usize = 2
+  small: u8 = 1
+  signed: s64 = 0
+  console.print(
+    f"{picked(values, at: last)} {picked(values, at: small)} {picked(values, at: signed)}",
+  )
+  past: usize = 3
+  console.print(f"{picked(values, at: past)}")
+}

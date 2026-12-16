@@ -1,0 +1,15 @@
+//! A law the ladder proves, with no written proof, cited by a kernel proof on the ladder's word.
+
+/// A cube of a number at least 1 is at least the number: nonlinear, proven by the ladder.
+law cube_at_least(x: Int)
+  requires x >= 1
+  holds x * x * x >= x
+
+/// Cites `cube_at_least`, which the kernel's `auto` does not prove.
+law cube_above(x: Int)
+  requires x >= 1
+  holds x * x * x + 1 > x
+  by {
+    cube_at_least(x)
+    arithmetic
+  }

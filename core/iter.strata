@@ -27,6 +27,12 @@ impl[T] Iterable[T] for []T {
   }
 }
 
+impl[T, size: usize?] Iterable[T] for [size]T {
+  fn iter(self) -> Iterator[T] {
+    ?primitive
+  }
+}
+
 impl[T] Iterable[T] for Set[T] {
   fn iter(self) -> Iterator[T] {
     ?primitive

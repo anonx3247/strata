@@ -1299,6 +1299,11 @@ fn same_elements[T, size: usize?](left, right: [size]T) -> Bool {
 }
 
 impl[T] [..]T {
+  /// An array of `count` elements, each `element`, `count` known only while running: `[..]f32.filled(count: n, element: 0.0)`.
+  pub fn filled(count: usize where it.to_int() < MEMORY_BOUND.to_int(), element: T) -> [..]T
+    ensures it.len() == count {
+    filled_block(count: word_of(count), element)
+  }
   /// The element at an index inside the array.
   pub fn element(self, _index: usize) -> T
     requires _index < self.len() {
@@ -1344,9 +1349,22 @@ fn fixed_of[T, n: usize](
 pub fn filled_array[T, n: (usize where it.to_int() < MEMORY_BOUND.to_int())](
   element: T,
 ) -> ([n]T) where length_of(it) == word_of(n) {
-  made: [n]T = blank_array(count: word_of(n))
+  filled_block(count: word_of(n), element)
+}
+
+/// An array of `count` elements, each `element`, in a block of its own.
+fn filled_block[T, size: usize?](
+  count: s64 where 0 <= it < MEMORY_BOUND
+    && match size {
+      Some(n) => it == word_of(n),
+      None => true,
+    },
+  element: T,
+) -> [size]T
+  ensures length_of(it) == count {
+  made: [size]T = blank_array(count)
   mut at: s64 = 0
-  while at < word_of(n)
+  while at < count
     invariant at >= 0 {
     retain(element)
     packed_store(buffer: elements_of(made), index: at, value: element)

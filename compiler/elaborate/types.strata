@@ -57,7 +57,13 @@ use elaborate.world.{
   Supercontract,
   FieldInfo,
 }
-use elaborate.builtin_keys.{CoreKeys, integer_type}
+use elaborate.builtin_keys.{
+  CoreKeys,
+  integer_type,
+  type_arithmetic,
+  type_arithmetic_symbol,
+  type_arithmetic_contracts,
+}
 use elaborate.value_arguments.{left_out, is_left_out}
 
 /// What unification has found: the type of each variable that has one, and
@@ -373,15 +379,36 @@ pub fn head(solver: Solver, world: World, declared: Type) -> Type {
   resolved := resolve(solver, declared)
   match resolved {
     TypeRefined { base, .. } => head(solver, world, declared: base),
-    TypeNamed { .. } => {
-      plain := unrefined(world, declared: resolved)
-      if plain == resolved {
-        resolved
-      } else {
-        head(solver, world, declared: plain)
-      }
+    TypeNamed { .. } => match known_value(solver, world, declared: resolved) {
+      Some(value) => TypeValue { value },
+      None => {
+        plain := unrefined(world, declared: resolved)
+        if plain == resolved {
+          resolved
+        } else {
+          head(solver, world, declared: plain)
+        }
+      },
     },
     _ => resolved,
+  }
+}
+
+/// The value a type argument stands for (SPEC.md 6.7): a number, or `Mul[m, n]`, `m * n` written, once both operands are known values.
+fn known_value(solver: Solver, world: World, declared: Type) -> Int?
+  decreases resolved_depth(solver, declared) {
+  match resolve(solver, declared) {
+    TypeValue { value } => value,
+    TypeNamed { key, arguments } => match arguments {
+      [first, second] => type_arithmetic(
+        world,
+        key,
+        left:  known_value(solver, world, declared: first)?,
+        right: known_value(solver, world, declared: second)?,
+      ),
+      _ => None,
+    },
+    _ => None,
   }
 }
 
@@ -1610,13 +1637,15 @@ pub fn type_expression(
       if arguments.len() == 0 {
         named
       } else {
-        as_type(
-          core,
-          form: TypeApplication {
-            generic: named,
-            arguments: type_expressions(core, binders, self_generic, items: arguments),
-          },
-        )
+        application := TypeApplication {
+          generic: named,
+          arguments: type_expressions(core, binders, self_generic, items: arguments),
+        }
+        if computes_value(core, declared) {
+          Expression { type_: as_type(core, form: Global { key: core.int }), form: application }
+        } else {
+          as_type(core, form: application)
+        }
       }
     },
     TypeRecord { fields, open } => {
@@ -1720,6 +1749,27 @@ fn type_expressions(
 pub fn type_text(world: World, generics: []String, declared: Type) -> String {
   match declared {
     TypeNamed { key, arguments } => {
+      match (type_arithmetic_symbol(world, key), arguments) {
+        (Some(symbol), [left, right]) => return match (left, right) {
+          (TypeValue { value: first }, TypeValue { value: second }) => match type_arithmetic(
+            world,
+            key,
+            left:  first,
+            right: second,
+          ) {
+            Some(value) => f"{value}",
+            None => f"{first} {symbol} {second}",
+          },
+          _ => if may_be_value(world, declared: left) && may_be_value(world, declared: right) {
+            first_text := type_text(world, generics, declared: left)
+            second_text := type_text(world, generics, declared: right)
+            f"{operand_text(text: first_text, declared: left)} {symbol} {operand_text(text: second_text, declared: right)}"
+          } else {
+            f"{name_of(world, key)}[{types_text(world, generics, items: arguments)}]"
+          },
+        },
+        _ => (),
+      }
       name := world.names.get(key) or "?"
       spelled := module_of(world, key).package == "core" && (name == "Signed" || name == "Unsigned")
       match (spelled, arguments.get(0)) {
@@ -1782,4 +1832,46 @@ fn types_text(world: World, generics: []String, items: []Type) -> String {
     mut parts.push(type_text(world, generics, declared: item))
   }
   join(parts, separator: ", ")
+}
+
+fn name_of(world: World, key: Id) -> String {
+  world.names.get(key) or "?"
+}
+
+/// Whether a type is a value argument computed from others, `m * n` (SPEC.md 6.7): core's `Add`, `Sub`, `Mul`, `Div` or `Rem` applied to two numbers, parameters or such values; stored as an `Int`, where the same contract applied to types is a type.
+fn computes_value(core: CoreKeys, declared: Type) -> Bool {
+  match declared {
+    TypeNamed { key, arguments } => type_arithmetic_contracts(core).contains(key)
+      && arguments.len() == 2
+      && arguments.all(argument -> match argument {
+        TypeValue { .. } => true,
+        TypeGeneric { .. } => true,
+        _ => computes_value(core, declared: argument),
+      }),
+    _ => false,
+  }
+}
+
+/// Whether a type argument may be a value (SPEC.md 6.7): a number, a parameter, a variable, or computed with an operator; a contract applied to it may then be an operator's value.
+fn may_be_value(world: World, declared: Type) -> Bool {
+  match declared {
+    TypeValue { .. } => true,
+    TypeGeneric { .. } => true,
+    TypeVariable { .. } => true,
+    TypeNamed { key, arguments } => arguments.len() == 2
+      && type_arithmetic_symbol(world, key) is Some(_),
+    _ => false,
+  }
+}
+
+/// An operand of a value argument's operator, written `text`: in parentheses when it is computed with an operator itself.
+fn operand_text(text: String, declared: Type) -> String {
+  match declared {
+    TypeNamed { arguments, .. } => if arguments.len() == 2 && text.contains(" ") {
+      f"({text})"
+    } else {
+      text
+    },
+    _ => text,
+  }
 }

@@ -1,0 +1,28 @@
+use std.io.Console
+
+/// A matrix whose shape is in its type.
+type Matrix[rows: usize, columns: usize] = { data: [..]f32 }
+
+/// A vector whose length is in its type.
+type Vector[length: usize] = { data: [..]f32 }
+
+/// The same elements, as one vector: the result's length is computed in the type.
+fn flatten[rows: usize, columns: usize](matrix: Matrix[rows, columns]) -> Vector[rows * columns] {
+  Vector { data: matrix.data }
+}
+
+/// An array as long as `first` and `second` together, each element `element`.
+fn joined_length[n: usize, m: usize](first: [n]s64, second: [m]s64, element: s64) -> [n + m]s64 {
+  _ := (first, second)
+  [n + m]s64.filled(element)
+}
+
+fn main(cap console: Console) {
+  matrix: Matrix[64, 10] = Matrix { data: [].to_array() }
+  flat: Vector[640] = flatten(matrix)
+  also := flat
+  first: [2]s64 = [1, 2].to_fixed_array()
+  second: [3]s64 = [3, 4, 5].to_fixed_array()
+  joined: [5]s64 = joined_length(first, second, element: 7)
+  console.print(f"{joined.len()} {joined[4]} {also.data.len()}")
+}
