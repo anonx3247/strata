@@ -46,7 +46,7 @@ pub fn alike_merged(program: Program) -> Program {
   rename := (name: String) -> merged.get(name) or name
   mut parts: Dict[String, []CountedWord] = Dict {}
   for (release, words) in program.aggregate_parts.items() {
-    mut renamed_words: []CountedWord = []
+    mut renamed_words: []CountedWord = list_with_room(room: words.len())
     for counted in words {
       mut renamed_words.push(
         CountedWord { word: counted.word, release: rename(name: counted.release) },
@@ -330,9 +330,9 @@ fn names_in(routine: Routine) -> []String {
 
 /// A routine with each name it holds of a routine or a C function (`names_in`) changed by `rename`.
 pub fn renamed(routine: Routine, rename: (String) -> String) -> Routine {
-  mut blocks: []BasicBlock = []
+  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
   for block in routine.blocks {
-    mut instructions: []Instruction = []
+    mut instructions: []Instruction = list_with_room(room: block.instructions.len())
     for instruction in block.instructions {
       mut instructions.push(
         Instruction {

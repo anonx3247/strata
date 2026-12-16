@@ -4,6 +4,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
+  Where: compiler lowering of comprehensions over ranges of narrow unsigned integers. Source: native-hello PR (#1687). Confidence: sure (reproduced with a compiler built from origin/main eefb8511b, 2026-12-16).
+
 - [ ] **a shared body's calls have no landing pad.** `backend.mir.shared` makes one body for alike instances whose release routines differ; their cleanups (SPEC.md 9.2) name the first instance's releases, so `shared_body` clears them. A task stopping in a call from a shared body leaks what that frame holds (no crash). Fix: drop through the body's release-address parameters (`DropBy`) in the pad.
   Where: backend.mir.shared, backend.llvm.builder `landing_pad`. Confidence: sure (by construction).
 
@@ -52,6 +55,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
+- [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
+  Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
+
 - [ ] **A frozen value reached through a field, or made by `region { … }`, stored in a value made before its region is accepted.** #1539 refuses the store only when the stored value is a variable bound to the region's value or a direct `region.freeze(x)` call (`region_value_stored_outside`, `region_of_value`). A field of a region's value (`mut outside.push(held.rows)`) or a value built in `region { … }` stored into an outer receiver while the region is open is not traced. SPEC.md 10.4 says `check` refuses it.
   Where: compiler elaborate (`region_of_value` in infer.strata). Confidence: likely (from reading the code, not reproduced).
 
@@ -74,6 +80,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: compiler print (expressions, sugar). Source: compiler-reorg PR #979. Confidence: confirmed.
 
 ## Core and verify
+
+- [ ] **verify cannot prove an `ensures` on a `mut` list or set after a call, so it runs at run time.** `bytes.write_unsigned` (`ensures out == old out + unsigned_bytes(value)`, or the weaker `out.len() == old out.len() + unsigned_size(value)`) and `backend.mir.count.set_held` (`ensures held.contains(slot) == now`) come back unknown: "not encoded: it rests on a `mut` argument after a call" (push, insert and remove are known by their contracts alone). Left unproven, the check runs on each call, and `old out` keeps a copy of the buffer, so every push copied it (a build ran for minutes). Both contracts were dropped in #1686. Put them back once verify proves them.
+  Where: verification encoder (`mut` arguments after a call; `Set` and `List` models for push/insert/remove). Source: compiler-allocations (#1686). Confidence: sure.
 
 - [ ] **a let-bound name in a loop's range stops the kernel's inner loop lemma.** In `verification.static.rung.nothing_known`, `count := _names.len()` with `for row in 0..count` and `for column in 0..count` (and `count` in the invariants) leaves `nothing_known_has_cell` unproven: the inner loop's lemma is not used. Writing `_names.len()` in each place proves it (9 s); `nothing_known` is written that way until this is fixed.
   Where: compiler verification, kernel loop lemmas (let-bound names in loop ranges and invariants). Source: rung1-read-once PR. Confidence: sure (bisected: removing only the binding proves `only_has_cells`).
@@ -115,3 +124,5 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **two programs of `examples/measure` no longer check.** `atomic_handles` spawns `held(handle: plain, …)` with a plain `[]Int`, and `mutex_heaps` spawns `updated(cells, …)` with a plain `[]Mutex[[]usize]`. Since plain counted values never cross tasks implicitly (SPEC.md 9.6, 2026-12-14), `check` refuses both ("a task can't capture `plain`" / "`cells`"). The refusal is right; the programs are stale: `cells` should be an `Arc` (`arc { … }`), and `atomic_handles`' "plain4" case has no valid form (a plain block from four tasks is what 9.6 forbids), so it goes or becomes an `arc` case. `tools/check.sh` builds no program of `examples/measure`, so nothing caught it.
   Where: examples/measure/atomic_handles, examples/measure/mutex_heaps; tools/check.sh (no `check` of examples/measure). Confidence: sure (refused by the shared seed at 7e7368dfe).
+
+- `tools/check.sh` "sample laws through verify": `returned_atoms.key_one_is_a_word` comes out unknown when the whole folder is verified (430 proven, 10 refuted, 6 unknown on main), but is proven when verified alone. Something in verifying the folder together (context or budget sharing) loses it.

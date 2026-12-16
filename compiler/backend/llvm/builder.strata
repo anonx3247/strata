@@ -373,25 +373,25 @@ pub fn build_plan(
 
 /// What one module is built from, all its task needs and no more: the declarations it begins with, its text and integer constants by index (of `text_count` and `integer_count`), the functions of other parts it declares, the functions it defines then those it copies (`available_externally`, the last `functions.len() - defined_count`), and the entry and the program's identity when it holds `main`.
 pub type ModulePlan = {
-  declarations:  String,
-  texts:         [](usize, String),
-  text_count:    usize,
-  integers:      [](usize, Int),
-  integer_count: usize,
-  declared:      [](String, Signature),
-  functions:     []Routine,
+  pub declarations:  String,
+  pub texts:         [](usize, String),
+  pub text_count:    usize,
+  pub integers:      [](usize, Int),
+  pub integer_count: usize,
+  pub declared:      [](String, Signature),
+  pub functions:     []Routine,
   /// The hash of each function's mid-level IR (`hash`) in decimal, as `functions` orders them.
-  digests: []String,
+  pub digests: []String,
   /// The program's index of each of `texts` and of each of `integers`, in their order: with `digests` they give the functions as numbered.
-  text_sources:    []usize,
-  integer_sources: []usize,
+  pub text_sources:    []usize,
+  pub integer_sources: []usize,
   /// The part's number of each text and integer constant its functions name, by the program's index (`numbered`): its functions name the program's.
-  text_numbers:     Dict[usize, usize] = Dict {},
-  integer_numbers:  Dict[usize, usize] = Dict {},
-  defined_count:    usize,
-  entry:            String?,
-  identity:         Int,
-  shares_instances: Bool = false,
+  pub text_numbers:     Dict[usize, usize] = Dict {},
+  pub integer_numbers:  Dict[usize, usize] = Dict {},
+  pub defined_count:    usize,
+  pub entry:            String?,
+  pub identity:         Int,
+  pub shares_instances: Bool = false,
 }
 
 /// Whether the part `position` of `plan` holds the hot functions (`PartRun.optimized`), or is the whole module of a plan with hot functions.
@@ -2414,5 +2414,54 @@ fn block_end(
     ReturnValue(value) => return_value(builder, value: operand(place, values, index: value)),
     ReturnNothing => return_nothing(builder),
     Unreachable => unreachable(builder),
+  }
+}
+
+/// The module of the routines of `plan` named in `names`, which the native backend left for LLVM, beside the definitions the declarations hold that native parts call (`strata.dup`, `strata.take`, `strata.drop`, `strata.poll` and the C crossings), made visible to the other objects of the program: it declares every other routine of the program and defines no `main`.
+pub fn fallback_plan(plan: BuildPlan, names: Set[String]) -> ModulePlan {
+  program := plan.program
+  mut functions: []Routine = []
+  mut digests: []String = []
+  mut declared: [](String, Signature) = []
+  mut at: usize = 0
+  for function in program.functions {
+    if names.contains(function.name) {
+      mut functions.push(function)
+      mut digests.push(plan.digests.get(at) or "")
+    } else {
+      match plan.signatures.get(function.name) {
+        Some(signature) => mut declared.push((function.name, signature)),
+        None => {},
+      }
+    }
+    at += 1
+  }
+  ModulePlan {
+    declarations: plan.declared.replace(
+      old_: "define internal void @strata.dup(",
+      new:  "define hidden void @strata.dup(",
+    ).replace(
+      old_: "define internal void @strata.take(",
+      new:  "define hidden void @strata.take(",
+    ).replace(
+      old_: "define internal void @strata.drop(",
+      new:  "define hidden void @strata.drop(",
+    ).replace(
+      old_: "define internal i64 @strata.poll(",
+      new:  "define hidden i64 @strata.poll(",
+    ).replace(old_: "define internal i64 @\"strata.c.", new: "define hidden i64 @\"strata.c."),
+    texts: [(index, text_) for (index, text_) in program.texts.enumerate()],
+    text_count: program.texts.len(),
+    integers: [(index, value) for (index, value) in program.integers.enumerate()],
+    integer_count: program.integers.len(),
+    declared,
+    functions,
+    digests,
+    text_sources: [index for index in 0..program.texts.len()],
+    integer_sources: [index for index in 0..program.integers.len()],
+    defined_count: functions.len(),
+    entry: None,
+    identity: plan.identity,
+    shares_instances: plan.shares_instances,
   }
 }

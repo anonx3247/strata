@@ -101,7 +101,8 @@ use stored.index.{
   ConstantEntry,
   TypeEntry,
   key_text,
-  module_text,
+  module_at,
+  module_of_key,
   head_key,
   core_key,
   entry_of,
@@ -259,7 +260,7 @@ pub fn literal(index: Index, value: Value) -> Expression ! Unevaluated {
     AtomValue(key) => Global { key },
     MemberValue { named, payload } => Construct { named, value: literal(index, value: payload)! },
     RecordValue { fields } => {
-      mut written: []FieldValue = []
+      mut written: []FieldValue = list_with_room(room: fields.len())
       for field in fields {
         mut written.push(
           FieldValue { field: field.field, value: literal(index, value: field.value)! },
@@ -276,7 +277,7 @@ pub fn literal(index: Index, value: Value) -> Expression ! Unevaluated {
 }
 
 fn literals(index: Index, values: []Value) -> []Expression ! Unevaluated {
-  mut written: []Expression = []
+  mut written: []Expression = list_with_room(room: values.len())
   for value in values {
     mut written.push(literal(index, value)!)
   }
@@ -322,7 +323,7 @@ type MethodAndReceiver = { method: Id, receiver: Id }
 /// Core's `Neg.neg` and its `self`.
 fn neg_method(index: Index) -> MethodAndReceiver? {
   contract_key := core_key(index, name: "core:ops.Neg")?
-  module := index.modules.get(module_text(key_module(index, key: contract_key)))?
+  module := module_of_key(index, key: contract_key)?
   for definition in module.definitions {
     if definition.id == contract_key {
       match definition.form {
@@ -1159,7 +1160,7 @@ fn run_statement(mut e: Evaluation, statement: Statement, start: usize) -> Flow 
 
 /// The name a key was declared with, read from its module's names: fields included.
 fn declared_name(index: Index, key: Id) -> String {
-  match index.modules.get(module_text(key_module(index, key))) {
+  match module_of_key(index, key) {
     Some(module) => module.names.get(key) or "",
     None => "",
   }
@@ -2049,7 +2050,7 @@ fn fields_of_type(
   value: Expression,
   docs: Dict[Id, String],
 ) -> Value ! Unevaluated {
-  names := match e.index.modules.get(module_text(module)) {
+  names := match module_at(index: e.index, path: module) {
     Some(found) => found.names,
     None => return NotYet { what: "a type's module the program does not hold" },
   }
@@ -2321,7 +2322,7 @@ fn zipped_fields(
 
 /// The name a key's definition or field is declared with in its module.
 fn declared_name_of(e: Evaluation, key: Id) -> String {
-  match e.index.modules.get(module_text(key_module(index: e.index, key))) {
+  match module_of_key(index: e.index, key) {
     Some(found) => found.names.get(key) or "",
     None => "",
   }
@@ -2621,7 +2622,7 @@ fn type_key_value(e: Evaluation, type_: Expression) -> Value ! Unevaluated {
     Global { key } => key_value(e, key),
     TypeApplication { generic, arguments } => {
       function := type_key_value(e, type_: generic)!
-      mut values: []Value = []
+      mut values: []Value = list_with_room(room: arguments.len())
       for argument in arguments {
         mut values.push(argument_value(e, argument)!)
       }
@@ -2727,7 +2728,7 @@ fn is_view_field(e: Evaluation, field: Id, name: String) -> Bool {
 
 /// The `///` text of a type definition, of each member it declares and of each field, by key (`number.declared_docs`).
 fn declared_docs(e: Evaluation, module: ModulePath, definition: Definition) -> Dict[Id, String] {
-  match e.index.modules.get(module_text(module)) {
+  match module_at(index: e.index, path: module) {
     Some(source) => declared_docs_of(module: source, definition),
     None => Dict {},
   }

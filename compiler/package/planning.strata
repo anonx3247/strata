@@ -335,7 +335,7 @@ fn plan_with(
   }
   mut modules: []WrittenPackageModule = []
   mut sources: []SourceModule = []
-  mut paths: []ModulePath = []
+  mut paths: []ModulePath = list_with_room(room: files.texts.len())
   for source in files.texts {
     mut paths.push(source.path)
   }
@@ -375,7 +375,7 @@ fn plan_with(
     stored:  [],
     dependencies,
   ) except problems {
-    mut messages: []Report = []
+    mut messages: []Report = list_with_room(room: problems.len())
     for found in problems {
       mut messages.push(placed_problem(drafts, sources, problem: found))
     }
@@ -383,7 +383,7 @@ fn plan_with(
   }
   settled := settled_package(fresh: elaborated, around: dependencies, stored: earlier, seed)
   whole := dependencies + [Package { name: files.name, modules: settled.modules }]
-  mut removed: []String = []
+  mut removed: []String = list_with_room(room: settled.removed.len())
   for gone in settled.removed {
     mut removed.push(dotted(gone.module) + ": " + gone.place)
   }

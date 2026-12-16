@@ -158,7 +158,7 @@ use elaborate.infer.{
   under_capability,
   close_unknowns,
 }
-use elaborate.settle.{SettleContext, settle_node, settle_type}
+use elaborate.settle.{SettleContext, settle_definition, settle_expression, settle_type}
 use elaborate.value_arguments.without_left_out
 
 /// A definition's stored interface, the bodies it still lacks, and how many
@@ -438,13 +438,10 @@ fn function_interface(
         },
       }
       context := settle_context(mut state)
-      settled := match settle_node(context, node: walk.DefinitionNode(definition)) {
-        walk.DefinitionNode(found) => found,
-        _ => definition,
-      }
+      settled := settle_definition(context, definition)
       job: BodyJob? = match body {
         Some(written_body) => {
-          mut locals: []LocalBinding = []
+          mut locals: []LocalBinding = list_with_room(room: state.locals.len())
           for binding in state.locals {
             mut locals.push(
               LocalBinding {
@@ -766,7 +763,7 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
   mut state.generics.push(
     GenericBinder { name: parameter.name, binder: placeholder, bounds: [], value_type: typed.type_ },
   )
-  mut elaborated: []Expression = []
+  mut elaborated: []Expression = list_with_room(room: written_conditions.len())
   for written_condition in written_conditions {
     mut elaborated.push(check(mut state, written: written_condition, expected: truth))
   }
@@ -857,7 +854,7 @@ fn contract_use(mut state: State, written: WrittenExpression) -> ContractUse? {
       match written.form {
         WrittenBracket { items, .. } => {
           mut nodes: []Expression = []
-          mut arguments: []Type = []
+          mut arguments: []Type = list_with_room(room: items.len())
           for item in items {
             typed := type_node(mut state, written: item)
             mut nodes.push(typed.expression)
@@ -1039,7 +1036,7 @@ fn contracts(
         Ensures { condition: ensured }
       },
       WrittenDecreases { measures } => {
-        mut stored_measures: []Expression = []
+        mut stored_measures: []Expression = list_with_room(room: measures.len())
         for measure in measures {
           mut stored_measures.push(infer(mut state, written: measure, expected: None).expression)
         }
@@ -1124,7 +1121,7 @@ fn settle_context(mut _state: State) -> SettleContext {
     remember_names(state: mut _state, position, declared: slot)
     index += 1
   }
-  mut binders: []usize = []
+  mut binders: []usize = list_with_room(room: _state.generics.len())
   for generic in _state.generics {
     mut binders.push(if generic.known {
       generic.binder + types.known_binder_mark()
@@ -1449,7 +1446,7 @@ fn sum_value(
   members: []WrittenExpression,
   shared: []WrittenField,
 ) -> Expression {
-  mut shared_ids: []Id = []
+  mut shared_ids: []Id = list_with_room(room: shared.len())
   for field in shared {
     mut shared_ids.push(draw_id(mut state, name: field.name))
   }
@@ -1646,10 +1643,7 @@ fn is_own_type(state: State, declared: Type) -> Bool {
 
 fn settled_definition(mut state: State, definition: Definition) -> Definition {
   context := settle_context(mut state)
-  match settle_node(context, node: walk.DefinitionNode(definition)) {
-    walk.DefinitionNode(settled) => settled,
-    _ => definition,
-  }
+  settle_definition(context, definition)
 }
 
 fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> Declared {
@@ -1714,7 +1708,7 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
           None => (),
         }
       }
-      mut stored_models: []tree.ModelDeclaration = []
+      mut stored_models: []tree.ModelDeclaration = list_with_room(room: models.len())
       for model in models {
         require_snake_case(
           mut state,
@@ -1749,7 +1743,7 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
         assumed_allowed: false,
       )
       state.self_as_it = false
-      mut stored_laws: []Definition = []
+      mut stored_laws: []Definition = list_with_room(room: laws.len())
       for stated in laws {
         law_id := draw_id(mut state, name: stated.name)
         mut stored_laws.push(
@@ -1885,15 +1879,12 @@ fn law_interface(
         },
       }
       context := settle_context(mut state)
-      settled := match settle_node(context, node: walk.DefinitionNode(definition)) {
-        walk.DefinitionNode(found) => found,
-        _ => definition,
-      }
+      settled := settle_definition(context, definition)
       job: BodyJob? = match proof {
         Some(steps) => if in_contract {
           None
         } else {
-          mut locals: []LocalBinding = []
+          mut locals: []LocalBinding = list_with_room(room: state.locals.len())
           for binding in state.locals {
             mut locals.push(
               LocalBinding {
@@ -2322,7 +2313,7 @@ fn check_impl(
     }
     index += 1
   }
-  mut given: []String = []
+  mut given: []String = list_with_room(room: methods.len())
   for method in methods {
     name := state.names.get(method.id) or ""
     mut given.push(name)
@@ -2597,10 +2588,7 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
       }
     }
     context := settle_context(mut state)
-    settled := match settle_node(context, node: walk.ExpressionNode(body)) {
-      walk.ExpressionNode(found) => found,
-      _ => body,
-    }
+    settled := settle_expression(context, expression: body)
     definition = with_body(definition, method: job.method, law_: job.law_, body: settled)
   }
   definition
@@ -2653,7 +2641,7 @@ fn law_proof_job(
     TypeFunction { parameters: taken, .. } => TypeFunction { parameters: taken, result: unit() },
     other => other,
   }
-  mut named: []WrittenParameter = []
+  mut named: []WrittenParameter = list_with_room(room: info.parameters.len())
   for parameter in info.parameters {
     mut named.push(
       WrittenParameter {

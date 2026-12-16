@@ -438,7 +438,7 @@ fn words_only_definition(line, symbol: String) -> ([]String)? {
 }
 
 fn extern_line(_extern: ForeignFunction) -> String {
-  mut parameters: []String = []
+  mut parameters: []String = list_with_room(room: _extern.parameters.len())
   for parameter in _extern.parameters {
     mut parameters.push(type_text(parameter))
   }

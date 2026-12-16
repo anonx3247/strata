@@ -1,0 +1,603 @@
+//! Instruction selection: a mid-level IR routine as abstract assembly. Each value is the virtual register of its index, each slot whose address is not taken a virtual register after them, each slot whose address is taken a frame cell; a call passes its arguments in `%argN` and takes its result from `%ret0`.
+
+use backend.mir.{
+  Routine,
+  ValueType,
+  ArithmeticOperator,
+  ValueIndex,
+  SlotIndex,
+  Operation,
+  Word,
+  Bit,
+  Nothing,
+  Whole,
+  Narrow,
+  WrappingAdd,
+  ShiftLeft,
+  ShiftRightUnsigned,
+  XorBits,
+  AndBits,
+  WrappingMultiply,
+  IntegerConstant,
+  TextAddress,
+  IntegerAddress,
+  FunctionAddress,
+  WordArithmetic,
+  Compare,
+  Overflows,
+  FloatRounded,
+  FloatFunction,
+  BitWord,
+  Load,
+  Store,
+  Replace,
+  PartAddress,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  Same,
+  Take,
+  Move,
+  Unique,
+  CallNamed,
+  CallAddress,
+  Dup,
+  TakeOut,
+  Drop,
+  Retain,
+  Release,
+  DropBy,
+  Jump,
+  Branch,
+  ReturnValue,
+  ReturnNothing,
+  Unreachable,
+  slot_type,
+  slot_kind,
+  is_counted,
+}
+use backend.native.portable.assembly.{
+  AssemblyRoutine,
+  SymbolTable,
+  Register,
+  Virtual,
+  Argument,
+  Returned,
+  Callee,
+  Direct,
+  Indirect,
+  Instruction,
+  Block,
+  Cell,
+  Constant,
+  Copy,
+  LoadFrom,
+  StoreTo,
+  GoTo,
+  Arithmetic,
+  CompareInto,
+  OverflowInto,
+  FloatRound,
+  FloatApply,
+  SquareRoot,
+  Floor,
+  Ceiling,
+  SymbolAddress,
+  CellAddress,
+  ThreadRegister,
+  Call,
+  BranchIf,
+  Return,
+  Trap,
+  fits,
+  symbol_number,
+}
+use backend.llvm.text.{llvm_name, in_signed_range}
+
+/// The symbols of a part's constants: of each text and each integer, by the program's index.
+pub type PartConstants = { pub texts: Dict[usize, u32], pub integers: Dict[usize, u32] }
+
+/// A routine's abstract assembly, and the part's symbols with those it names added.
+pub type Selected = { pub routine: AssemblyRoutine, pub symbols: SymbolTable }
+
+/// The abstract assembly of `routine`, its symbols numbered in `symbols`; or why the native backend does not select it yet (it is then built by LLVM).
+pub fn selected(
+  routine: Routine,
+  symbols: SymbolTable,
+  constants: PartConstants,
+) -> (Selected ! String) where match it {
+  Ok(made) => fits(routine: made.routine),
+  Err(_) => true,
+} {
+  reason := unsupported_reason(routine)
+  if reason != "" {
+    return reason
+  }
+  values := u32(routine.value_kinds.len()) except 0
+  mut cells: []Cell = []
+  mut cell_of_slot: Dict[usize, u32] = Dict {}
+  for slot in escaped_slots(routine).to_list().sorted() {
+    mut cell_of_slot.insert(key: slot, value: u32(cells.len()) except 0)
+    mut cells.push(Cell { size: 8, zeroed: is_counted(slot_kind(routine, slot: slot)) })
+  }
+  mut state := SelectionState {
+    instructions: [],
+    next: values + (u32(routine.slots) except 0),
+    symbols,
+    values,
+    cell_of_slot,
+    constants,
+  }
+  mut blocks: []Block = []
+  for at in 0..routine.parameters.len() {
+    position := u32(at) except 0
+    into := Virtual(position)
+    mut state.instructions.push(Copy { into, from: Argument(position) })
+    if routine.parameters.get(at) == Some(Bit) {
+      masked(mut state, register: into)
+    }
+  }
+  for slot in 0..routine.slots {
+    if !cell_of_slot.contains(slot) && is_counted(slot_kind(routine, slot: slot)) {
+      mut state.instructions.push(Constant { into: slot_register(state, slot: slot), value: 0 })
+    }
+  }
+  mut blocks.push(Block { instructions: state.instructions, end: GoTo(1) })
+  for block in routine.blocks {
+    state.instructions = []
+    for instruction in block.instructions {
+      problem := selected_instruction(
+        mut state,
+        into:      value_register(instruction.defines),
+        gives:     instruction.gives,
+        operation: instruction.operation,
+      )
+      if problem != "" {
+        return problem
+      }
+    }
+    end := match block.end {
+      Jump(target) => GoTo(u32(target.value + 1) except 0),
+      Branch { condition, then, otherwise } => BranchIf {
+        condition: value_register(condition),
+        then: u32(then.value + 1) except 0,
+        otherwise: u32(otherwise.value + 1) except 0,
+      },
+      ReturnValue(value) => {
+        mut state.instructions.push(Copy { into: Returned(0), from: value_register(value) })
+        Return { results: 1 }
+      },
+      ReturnNothing => Return { results: 0 },
+      Unreachable => Trap,
+    }
+    mut blocks.push(Block { instructions: state.instructions, end })
+  }
+  Selected {
+    routine: AssemblyRoutine {
+      symbol: symbol_number(table: mut state.symbols, name: symbol_name(routine.name)),
+      parameters: u32(routine.parameters.len()) except 0,
+      blocks,
+      registers: state.next,
+      cells,
+    },
+    symbols: state.symbols,
+  }
+}
+
+/// Whether the native backend passes a value of this type: a word or a bit.
+pub fn passes(_type: ValueType) -> Bool {
+  _type == Word || _type == Bit
+}
+
+/// The object's symbol of a routine or a C function named `name` in the mid-level IR: LLVM's name with Mach-O's leading underscore.
+pub fn symbol_name(_name: String) -> String {
+  "_" + llvm_name(_name)
+}
+
+/// What selection carries through a routine: the instructions of the block being selected, the next free virtual register, the part's symbols, how many values the routine has (its slots' registers follow them), the cell of each slot whose address is taken, and the part's constants.
+type SelectionState = {
+  instructions: []Instruction,
+  next:         u32,
+  symbols:      SymbolTable,
+  values:       u32,
+  cell_of_slot: Dict[usize, u32],
+  constants:    PartConstants,
+}
+
+/// Why the native backend does not select `routine` yet, or "".
+fn unsupported_reason(routine: Routine) -> String {
+  if routine.cleanups.len() > 0 {
+    return "landing pads"
+  }
+  if !routine.parameters.all(taken -> passes(taken)) {
+    return "a parameter that is not a word"
+  }
+  if !passes(routine.result) && routine.result != Nothing {
+    return "a result that is not a word"
+  }
+  for slot in 0..routine.slots {
+    if slot_type(routine, slot: slot) != Word {
+      return "a slot that is not a word"
+    }
+  }
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      if !passes(instruction.gives) && instruction.gives != Nothing {
+        return "a value that is not a word"
+      }
+    }
+  }
+  ""
+}
+
+/// The slots whose address `routine` takes.
+fn escaped_slots(routine: Routine) -> Set[usize] {
+  mut escaped: Set[usize] = Set {}
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        SlotAddress(slot) => mut escaped.insert(slot.value),
+        _ => {},
+      }
+    }
+  }
+  escaped
+}
+
+/// The virtual register of a value: its index.
+fn value_register(_index: ValueIndex) -> Register {
+  Virtual(u32(_index.value) except 0)
+}
+
+/// The virtual register of a slot whose address is not taken: after the values.
+fn slot_register(state: SelectionState, slot: SlotIndex) -> Register {
+  Virtual(state.values + (u32(slot.value) except 0))
+}
+
+/// A virtual register no instruction has written yet.
+fn fresh(mut state: SelectionState) -> Register {
+  register := Virtual(state.next)
+  state.next += 1
+  register
+}
+
+/// A fresh register holding the word `value`.
+fn constant_register(mut state: SelectionState, value: Int) -> Register {
+  register := fresh(mut state)
+  mut state.instructions.push(Constant { into: register, value })
+  register
+}
+
+/// A fresh register holding `left` `operator` `right`.
+fn combined(
+  mut state: SelectionState,
+  operator: ArithmeticOperator,
+  left, right: Register,
+) -> Register {
+  register := fresh(mut state)
+  mut state.instructions.push(Arithmetic { into: register, operator, left, right })
+  register
+}
+
+/// Keeps only the low bit of `register`: a bit another routine gave or was given, whose other bits the convention leaves unknown.
+fn masked(mut state: SelectionState, register: Register) {
+  one := constant_register(mut state, value: 1)
+  mut state.instructions.push(
+    Arithmetic { into: register, operator: AndBits, left: register, right: one },
+  )
+}
+
+/// A call of `callee` with `arguments`, its result into `into` (none for `None`); a bit result is masked.
+fn call(
+  mut state: SelectionState,
+  callee: Callee,
+  arguments: []Register,
+  into: Register?,
+  gives: ValueType,
+) {
+  mut position: u32 = 0
+  for argument in arguments {
+    mut state.instructions.push(Copy { into: Argument(position), from: argument })
+    position += 1
+  }
+  results: u32 = if into is Some(_) && gives != Nothing {
+    1
+  } else {
+    0
+  }
+  mut state.instructions.push(Call { callee, arguments: position, results })
+  match into {
+    Some(register) => if gives != Nothing {
+      mut state.instructions.push(Copy { into: register, from: Returned(0) })
+      if gives == Bit {
+        masked(mut state, register)
+      }
+    },
+    None => {},
+  }
+}
+
+/// A call of the routine or C function `name`.
+fn call_named(
+  mut state: SelectionState,
+  name: String,
+  arguments: []Register,
+  into: Register?,
+  gives: ValueType,
+) {
+  symbol := symbol_number(table: mut state.symbols, name: symbol_name(name))
+  call(mut state, callee: Direct(symbol), arguments, into, gives)
+}
+
+/// The address `offset` words after `base`, in a fresh register.
+fn word_address(mut state: SelectionState, base, offset: Register) -> Register {
+  three := constant_register(mut state, value: 3)
+  scaled := combined(mut state, operator: ShiftLeft, left: offset, right: three)
+  combined(mut state, operator: WrappingAdd, left: base, right: scaled)
+}
+
+/// The instructions of a call of one of the runtime's memory accesses that LLVM's builds take in line (`memory_access_lines`), into `into`; false for another name.
+fn in_line_access(
+  mut state: SelectionState,
+  name: String,
+  arguments: []Register,
+  into: Register,
+) -> Bool {
+  first := arguments.get(0) or Virtual(0)
+  second := arguments.get(1) or Virtual(0)
+  third := arguments.get(2) or Virtual(0)
+  if name == "strata_load" {
+    address := word_address(mut state, base: first, offset: second)
+    mut state.instructions.push(LoadFrom { into, base: address, offset: 0, width: Whole })
+    return true
+  }
+  if name == "strata_store" {
+    address := word_address(mut state, base: first, offset: second)
+    mut state.instructions.push(StoreTo { from: third, base: address, offset: 0, width: Whole })
+    mut state.instructions.push(Constant { into, value: 0 })
+    return true
+  }
+  if name == "strata_load_byte" {
+    address := combined(mut state, operator: WrappingAdd, left: first, right: second)
+    mut state.instructions.push(
+      LoadFrom { into, base: address, offset: 0, width: Narrow { size: 8, signed: false } },
+    )
+    return true
+  }
+  if name == "strata_store_byte" {
+    address := combined(mut state, operator: WrappingAdd, left: first, right: second)
+    mut state.instructions.push(
+      StoreTo { from: third, base: address, offset: 0, width: Narrow { size: 8, signed: false } },
+    )
+    mut state.instructions.push(Constant { into, value: 0 })
+    return true
+  }
+  if name == "strata_hash_mix" {
+    joined := combined(mut state, operator: XorBits, left: first, right: second)
+    factor := constant_register(mut state, value: -7046029254386353131)
+    multiplied := combined(mut state, operator: WrappingMultiply, left: joined, right: factor)
+    shift := constant_register(mut state, value: 29)
+    high := combined(mut state, operator: ShiftRightUnsigned, left: multiplied, right: shift)
+    mixed := combined(mut state, operator: XorBits, left: multiplied, right: high)
+    mask := constant_register(mut state, value: 9223372036854775807)
+    mut state.instructions.push(Arithmetic { into, operator: AndBits, left: mixed, right: mask })
+    return true
+  }
+  if name == "strata_heap_now" {
+    thread := fresh(mut state)
+    mut state.instructions.push(ThreadRegister { into: thread })
+    aligned := constant_register(mut state, value: -8)
+    slots := combined(mut state, operator: AndBits, left: thread, right: aligned)
+    key_address := fresh(mut state)
+    key_symbol := symbol_number(table: mut state.symbols, name: "_strata_heap_key")
+    mut state.instructions.push(SymbolAddress { into: key_address, symbol: key_symbol, addend: 0 })
+    key := fresh(mut state)
+    mut state.instructions.push(LoadFrom { into: key, base: key_address, offset: 0, width: Whole })
+    place := word_address(mut state, base: slots, offset: key)
+    mut state.instructions.push(LoadFrom { into, base: place, offset: 0, width: Whole })
+    return true
+  }
+  if name == "strata_store_zeros" {
+    address := word_address(mut state, base: first, offset: second)
+    three := constant_register(mut state, value: 3)
+    bytes := combined(mut state, operator: ShiftLeft, left: third, right: three)
+    call_named(mut state, name: "bzero", arguments: [address, bytes], into: None, gives: Nothing)
+    mut state.instructions.push(Constant { into, value: 0 })
+    return true
+  }
+  false
+}
+
+/// Selects one instruction of the mid-level IR, which defines `into` of type `gives`; gives why it cannot, or "".
+fn selected_instruction(
+  mut state: SelectionState,
+  into: Register,
+  gives: ValueType,
+  operation: Operation,
+) -> String {
+  match operation {
+    IntegerConstant(value) => mut state.instructions.push(
+      Constant { into, value: in_signed_range(value, wide: false) },
+    ),
+    TextAddress(text) => match state.constants.texts.get(text) {
+      Some(symbol) => mut state.instructions.push(SymbolAddress { into, symbol, addend: 8 }),
+      None => return "a text the part does not hold",
+    },
+    IntegerAddress(integer) => match state.constants.integers.get(integer) {
+      Some(symbol) => mut state.instructions.push(SymbolAddress { into, symbol, addend: 8 }),
+      None => return "an integer the part does not hold",
+    },
+    FunctionAddress(function) => {
+      symbol := symbol_number(table: mut state.symbols, name: symbol_name(function))
+      mut state.instructions.push(SymbolAddress { into, symbol, addend: 0 })
+    },
+    WordArithmetic { operator, left, right } => mut state.instructions.push(
+      Arithmetic { into, operator, left: value_register(left), right: value_register(right) },
+    ),
+    Compare { comparison, left, right } => mut state.instructions.push(
+      CompareInto { into, comparison, left: value_register(left), right: value_register(right) },
+    ),
+    Overflows { operator, signed, left, right } => mut state.instructions.push(
+      OverflowInto {
+        into,
+        operator,
+        signed,
+        left: value_register(left),
+        right: value_register(right),
+      },
+    ),
+    FloatRounded { value, format } => {
+      if format != 16 && format != 32 {
+        return "a rounding to bfloat16"
+      }
+      mut state.instructions.push(
+        FloatRound { into, from: value_register(value), format: u64(format) except 32 },
+      )
+    },
+    FloatFunction { value, function } => {
+      applied := if function == "sqrt" {
+        SquareRoot
+      } else if function == "floor" {
+        Floor
+      } else if function == "ceil" {
+        Ceiling
+      } else {
+        return "the float function " + function
+      }
+      mut state.instructions.push(
+        FloatApply { into, from: value_register(value), function: applied },
+      )
+    },
+    BitWord(bit) => mut state.instructions.push(Copy { into, from: value_register(bit) }),
+    Load { address, offset, width } => mut state.instructions.push(
+      LoadFrom { into, base: value_register(address), offset, width },
+    ),
+    Store { address, offset, value, width } => mut state.instructions.push(
+      StoreTo { from: value_register(value), base: value_register(address), offset, width },
+    ),
+    Replace { address, offset, value } => {
+      mut state.instructions.push(
+        LoadFrom { into, base: value_register(address), offset, width: Whole },
+      )
+      mut state.instructions.push(
+        StoreTo { from: value_register(value), base: value_register(address), offset, width: Whole },
+      )
+    },
+    PartAddress { block, offset } => {
+      bytes := constant_register(mut state, value: Int(offset) * 8)
+      mut state.instructions.push(
+        Arithmetic { into, operator: WrappingAdd, left: value_register(block), right: bytes },
+      )
+    },
+    ReadSlot(slot) => read_slot(mut state, into, slot),
+    WriteSlot { slot, value } => write_slot(mut state, slot, value: value_register(value)),
+    SwapSlot { slot, value } => {
+      read_slot(mut state, into, slot)
+      write_slot(mut state, slot, value: value_register(value))
+    },
+    SlotAddress(slot) => match state.cell_of_slot.get(slot.value) {
+      Some(cell) => mut state.instructions.push(CellAddress { into, cell }),
+      None => return "the address of a slot with no cell",
+    },
+    Same(value) => mut state.instructions.push(Copy { into, from: value_register(value) }),
+    Take(value) => mut state.instructions.push(Copy { into, from: value_register(value) }),
+    Move(value) => mut state.instructions.push(Copy { into, from: value_register(value) }),
+    Unique { value, copy } => call_named(
+      mut state,
+      name:      copy,
+      arguments: [value_register(value)],
+      into:      into,
+      gives:     Word,
+    ),
+    CallNamed { function, arguments } => {
+      registers := [value_register(argument) for argument in arguments]
+      if function.starts_with("strata_atomic_") {
+        return "an atomic operation"
+      }
+      if !in_line_access(mut state, name: function, arguments: registers, into) {
+        call_named(mut state, name: function, arguments: registers, into: into, gives)
+      }
+    },
+    CallAddress { address, arguments } => call(
+      mut state,
+      callee:    Indirect(value_register(address)),
+      arguments: [value_register(argument) for argument in arguments],
+      into:      into,
+      gives,
+    ),
+    Dup(value) => call_named(
+      mut state,
+      name:      "strata.dup",
+      arguments: [value_register(value)],
+      into:      None,
+      gives:     Nothing,
+    ),
+    Retain(value) => call_named(
+      mut state,
+      name:      "strata.dup",
+      arguments: [value_register(value)],
+      into:      None,
+      gives:     Nothing,
+    ),
+    TakeOut { value, block, offset } => {
+      position := constant_register(mut state, value: Int(offset))
+      call_named(
+        mut state,
+        name:      "strata.take",
+        arguments: [value_register(value), value_register(block), position],
+        into:      None,
+        gives:     Nothing,
+      )
+    },
+    Drop { value, release } => dropped(mut state, value: value_register(value), release),
+    Release { value, release } => dropped(mut state, value: value_register(value), release),
+    DropBy { value, release } => call_named(
+      mut state,
+      name:      "strata.drop",
+      arguments: [value_register(value), value_register(release)],
+      into:      None,
+      gives:     Nothing,
+    ),
+    _ => return "an operation on wide integers, aggregates or vectors",
+  }
+  ""
+}
+
+/// A call of `strata.drop` with `value` and the address of the routine `release`.
+fn dropped(mut state: SelectionState, value: Register, release: String) {
+  routine := fresh(mut state)
+  symbol := symbol_number(table: mut state.symbols, name: symbol_name(release))
+  mut state.instructions.push(SymbolAddress { into: routine, symbol, addend: 0 })
+  call_named(
+    mut state,
+    name:      "strata.drop",
+    arguments: [value, routine],
+    into:      None,
+    gives:     Nothing,
+  )
+}
+
+/// The value of a slot into `into`: its register, or its cell's word.
+fn read_slot(mut state: SelectionState, into: Register, slot: SlotIndex) {
+  match state.cell_of_slot.get(slot.value) {
+    Some(cell) => {
+      address := fresh(mut state)
+      mut state.instructions.push(CellAddress { into: address, cell })
+      mut state.instructions.push(LoadFrom { into, base: address, offset: 0, width: Whole })
+    },
+    None => mut state.instructions.push(Copy { into, from: slot_register(state, slot) }),
+  }
+}
+
+/// Writes `value` to a slot: its register, or its cell's word.
+fn write_slot(mut state: SelectionState, slot: SlotIndex, value: Register) {
+  match state.cell_of_slot.get(slot.value) {
+    Some(cell) => {
+      address := fresh(mut state)
+      mut state.instructions.push(CellAddress { into: address, cell })
+      mut state.instructions.push(StoreTo { from: value, base: address, offset: 0, width: Whole })
+    },
+    None => mut state.instructions.push(Copy { into: slot_register(state, slot), from: value }),
+  }
+}

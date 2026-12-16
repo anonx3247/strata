@@ -106,7 +106,7 @@ fn kind_text(_kind: Kind) -> String {
 
 /// The values of a list as `v1, v2`.
 fn values_text(_values: []ValueIndex) -> String {
-  mut names: []String = []
+  mut names: []String = list_with_room(room: _values.len())
   for value in _values {
     mut names.push(f"v{value.value}")
   }
@@ -238,7 +238,7 @@ pub fn routine_lines(_routine: Routine, mut lines: []String) {
 }
 
 fn extern_text(_extern: ForeignFunction) -> String {
-  mut parameters: []String = []
+  mut parameters: []String = list_with_room(room: _extern.parameters.len())
   for parameter in _extern.parameters {
     mut parameters.push(type_text(parameter))
   }

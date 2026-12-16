@@ -1526,7 +1526,7 @@ pub fn settled(solver: Solver, declared: Type) -> Type
       arguments: settled_all(solver, items: arguments),
     },
     TypeRecord { fields, open } => {
-      mut changed: []RecordField = []
+      mut changed: []RecordField = list_with_room(room: fields.len())
       for field in fields {
         mut changed.push(
           RecordField {
@@ -1541,7 +1541,7 @@ pub fn settled(solver: Solver, declared: Type) -> Type
     TypeTuple { elements } => TypeTuple { elements: settled_all(solver, items: elements) },
     TypeSum { members } => TypeSum { members: settled_all(solver, items: members) },
     TypeFunction { parameters, result } => {
-      mut changed: []FunctionParameter = []
+      mut changed: []FunctionParameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
@@ -1563,7 +1563,7 @@ pub fn settled(solver: Solver, declared: Type) -> Type
 }
 
 fn settled_all(solver: Solver, items: []Type) -> []Type {
-  mut changed: []Type = []
+  mut changed: []Type = list_with_room(room: items.len())
   for item in items {
     mut changed.push(settled(solver, declared: item))
   }
@@ -1620,7 +1620,7 @@ pub fn type_expression(
       }
     },
     TypeRecord { fields, open } => {
-      mut stored: []Field = []
+      mut stored: []Field = list_with_room(room: fields.len())
       for field in fields {
         mut stored.push(
           Field {
@@ -1642,7 +1642,7 @@ pub fn type_expression(
       form: SumType { members: type_expressions(core, binders, self_generic, items: members) },
     ),
     TypeFunction { parameters, result } => {
-      mut stored: []Parameter = []
+      mut stored: []Parameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut stored.push(
           Parameter {
@@ -1708,7 +1708,7 @@ fn type_expressions(
   self_generic: Bool,
   items: []Type,
 ) -> []Expression {
-  mut stored: []Expression = []
+  mut stored: []Expression = list_with_room(room: items.len())
   for item in items {
     mut stored.push(type_expression(core, binders, self_generic, declared: item))
   }
@@ -1737,7 +1737,7 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
       }
     },
     TypeRecord { fields, open } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: fields.len())
       for field in fields {
         mut parts.push(f"{field.name}: {type_text(world, generics, declared: field.type_)}")
       }
@@ -1748,14 +1748,14 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
     },
     TypeTuple { elements } => f"({types_text(world, generics, items: elements)})",
     TypeSum { members } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: members.len())
       for member in members {
         mut parts.push(type_text(world, generics, declared: member))
       }
       join(parts, separator: " | ")
     },
     TypeFunction { parameters, result } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: parameters.len())
       for parameter in parameters {
         mark := match parameter.mode {
           Plain => "",
@@ -1777,7 +1777,7 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
 }
 
 fn types_text(world: World, generics: []String, items: []Type) -> String {
-  mut parts: []String = []
+  mut parts: []String = list_with_room(room: items.len())
   for item in items {
     mut parts.push(type_text(world, generics, declared: item))
   }

@@ -95,7 +95,8 @@ pub type Index = {
   /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
   pub table:   Modules,
   pub entries: Dict[Id, Entry],
-  pub modules: Dict[String, Module],
+  /// Each module of the program, by its number in `table`.
+  pub modules: Dict[u32, Module],
   /// The impls of each contract, by the contract's key.
   pub impls: Dict[Id, []ImplEntry],
   /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a contract's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
@@ -524,7 +525,10 @@ pub fn build_index(_packages: []Package) -> Index {
       mut index.giving.insert(package.name)
     }
     for item in package.modules {
-      mut index.modules.insert(key: module_text(item.path), value: item.module)
+      mut index.modules.insert(
+        key:   number_of(modules: index.table, path: item.path),
+        value: item.module,
+      )
     }
   }
   for package in _packages {
@@ -599,6 +603,21 @@ noalloc fn plain_base(_type: Expression) -> Expression {
 pub fn core_key(index: Index, name: String) -> Id? {
   index.named.get(name)
 }
+
+/// The module of the program at a path.
+pub fn module_at(index: Index, path: ModulePath) -> Module? {
+  index.modules.get(number_of(modules: index.table, path))
+}
+
+/// The module a key names something of.
+pub fn module_of_key(index: Index, key: Id) -> Module? {
+  index.modules.get(key.module_id)
+}
+
+/// A key's module found by its number is the module found by its path.
+law module_of_key_is_module_at(index: Index, key: Id)
+  requires number_of(modules: index.table, path: key_module(index, key)) == key.module_id
+  holds module_of_key(index, key) == module_at(index, path: key_module(index, key))
 
 /// The path of the module a key names something of.
 pub fn key_module(index: Index, key: Id) -> ModulePath {

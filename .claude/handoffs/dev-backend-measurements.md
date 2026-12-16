@@ -1,0 +1,40 @@
+# Native backend: measurements and the convention probe (milestone 0)
+
+## Calling convention (LLVM 2026-12, `arm64-apple-macosx`, default `ccc`), read from clang -O1 output of probe signatures
+
+| shape | where LLVM puts it |
+|---|---|
+| words | x0–x7, then the stack, 8 bytes each, from [sp] at the call |
+| i128 parameter | two consecutive registers, **not** aligned to an even register (`(i64, i128)` → x0; x1, x2) |
+| i128 that does not fit in the registers left | on the stack, 16-byte aligned; the registers left are skipped (x7 stays unused) |
+| `[N x i64]` parameter | N consecutive registers when all fit; otherwise all on the stack, and every later word goes on the stack too |
+| `[12 x i64]` parameter | on the stack, in place (not by reference) |
+| `[N x i64]` result, N ≤ 8 | x0 … x(N-1) |
+| `[9 x i64]` result | through memory at the address in x8 (sret demotion) |
+| `i1` result | `and w0, w0, #1` by the callee |
+
+Probe: `scratchpad/native/probe/probe.ll`. Vectors not probed yet (deferred with SIMD).
+
+## MIR size and LLVM time (cold self-compile, fresh HOME, two runs, 2026-12-16, at 076f17878 + milestone 1)
+
+- Whole build: 21.5 s and 18.1 s wall, 59.4 s and 56.1 s user (11 carriers).
+- MIR handed to LLVM: 131 parts, 18,135 routines, 203,446 blocks, **1,936,009 instructions** (1,744,739 in -O0 parts, 174,800 in -O1 hot parts, 16,470 in the -O2 allocator part).
+- The LLVM phase (first part started to last part's object written): **4.2 s and 3.7 s wall**.
+- Per-part CPU time could not be read: a part's task takes from its start file to its end file, but tasks wait on carriers in between, so the per-part spans add up to 190–210 s and say nothing about CPU. Getting CPU per part needs a clock passed down to `part_object`.
+- Budget per MIR instruction for the target (0.8 s CPU): about 410 ns, roughly 1,500 cycles.
+
+## Milestone 1 (2026-12-16)
+
+- `STRATA_BACKEND=native strata build examples/run/hello` links and prints `hello, world`. Six routines went to the LLVM fallback part (`STRATA_NATIVE_LEFT`): four core atomics, `core:numbers.int_word` and one instance of `core:collections.get` (wide integers).
+- Of the first 12 `examples/run`, 11 match `expected.txt` and `arena_reuse` matches too, but takes 44 s. Every register is spilled to its own cell and nothing is inlined, so the code is slow. The linear scan comes in milestone 2.
+- Compiler bug found on the way: a list comprehension over a range whose end is a `u32` (`[x for x in 0..n]`, `n: u32`) gives an empty list. A `for` loop over the same range runs 5 times, and a `u64` end works. The native code uses `0..usize(n)` to avoid it.
+
+## Milestone 2: linear scan, every examples/run program against LLVM (2026-12-16)
+
+- 159 programs, each built with `STRATA_BACKEND=native` and with LLVM, run, and compared with expected.txt and exit-code.txt.
+- 155 match on both backends. capabilities and world differ from expected.txt on both (they read the environment), so they say nothing about the backend.
+- 2 differ on native alone: checks_at_call and extern_requires. A panic from a failed `requires` lists one more frame, the callee's (`in checks_at_call:main.picked`), which the LLVM build has no frame for. Not fixed yet.
+- The entry routine is under the local symbol `strata.entry`, so traces leave it out as they leave out `main`. This fixed 8 programs whose traces listed `strata$entry`.
+- Left for LLVM in every program: core:runtime's atomics and core:numbers.int_word. Collection gets with wide values are left in some programs.
+- Run time: arena_reuse takes 2.4 s native and 0.7 s LLVM (it took 44 s with every register spilled). Most programs run in 0.4 s either way.
+- The extra frame: in those two programs, the dev LLVM pipeline (`inline` with threshold 25) inlines the routine whose `requires` fails (`picked`, `labs`), so its frame is gone from the trace. A native inliner of small routines (sized by operations, copies and constants left out) made both match, but then extern_ensures and where_part_writes lost a frame (`getpid`, `grow`) that LLVM keeps. These four expected.txt files pin LLVM's inlining choices. Matching them all needs LLVM's inline cost model, so the inliner is not in this PR.
