@@ -68,7 +68,7 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
   for code in program.functions {
     mut routines.insert(code.header.name)
   }
-  code_sizes: [][]usize = [size_of(code) for code in program.functions]
+  code_sizes := [size_of(code) for code in program.functions]
   mut sizes: Dict[[]usize, usize] = Dict {}
   mut position: usize = 0
   for code in program.functions {
