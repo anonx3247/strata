@@ -271,7 +271,7 @@ pub fn file_buffer(path: String) -> Ptr ! String {
 
 /// Copies of `texts` that C reads as NUL-terminated strings, LLVM's to free (`disposed_strings`).
 pub fn c_strings(texts: []String) -> []Ptr {
-  mut made: []Ptr = []
+  mut made: []Ptr = list_with_room(room: texts.len())
   for text in texts {
     mut made.push(created_message(text))
   }

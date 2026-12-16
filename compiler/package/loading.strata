@@ -93,7 +93,7 @@ pub fn load_parsed(
     dependencies,
     numbering,
   ) except problems {
-    mut messages: []Report = []
+    mut messages: []Report = list_with_room(room: problems.len())
     for found in problems {
       mut messages.push(problem_text(source, problem: found))
     }
@@ -120,7 +120,7 @@ pub fn folder_among(path: ModulePath, modules: []ModulePath) -> []String {
 
 /// The paths of these modules.
 pub fn paths_of(_modules: []PackageModule) -> []ModulePath {
-  mut paths: []ModulePath = []
+  mut paths: []ModulePath = list_with_room(room: _modules.len())
   for module in _modules {
     mut paths.push(module.path)
   }
@@ -321,7 +321,7 @@ pub fn settled_package(
       mut removed.push(Removed { module: member.path, place })
     }
   }
-  mut modules: []PackageModule = []
+  mut modules: []PackageModule = list_with_room(room: fresh.modules.len())
   for member in fresh.modules {
     mut modules.push(
       PackageModule {

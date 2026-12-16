@@ -92,7 +92,7 @@ use stored.index.{
   ContractMethodEntry,
   entry_of,
   key_text,
-  module_text,
+  module_at,
   build_index,
   head_key,
   name_of,
@@ -2896,7 +2896,7 @@ fn list_impl_methods(mut walk: Walk) {
       Impl { contract_: of_contract, .. } => match of_contract {
         Some(written) => match head_key(written) {
           Some(contract_key) => {
-            name := match walk.logic.index.modules.get(module_text(placed.module)) {
+            name := match module_at(index: walk.logic.index, path: placed.module) {
               Some(module) => module.names.get(placed.function.id) or "",
               None => "",
             }

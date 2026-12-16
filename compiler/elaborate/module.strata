@@ -236,7 +236,7 @@ pub fn elaborate_package(
       module_id: number_of(modules: base.table, path: source.path),
     )
   }
-  mut works: []Work = []
+  mut works: []Work = list_with_room(room: ordered.len())
   for source in ordered {
     mut works.push(
       open_module(
@@ -266,7 +266,7 @@ pub fn elaborate_package(
     }
   }
   mut writtens: []WrittenModule = []
-  mut bare: []Work = []
+  mut bare: []Work = list_with_room(room: works.len())
   for work in works {
     mut writtens.push(work.written)
     mut bare.push(Work { ...work, written: no_module() })
@@ -363,7 +363,7 @@ fn kept_lends(
   ) {
     return []
   }
-  mut own: []PackageModule = []
+  mut own: []PackageModule = list_with_room(room: works.len())
   for work in works {
     mut own.push(PackageModule { path: work.path, module_id: work.module_id, module: work.module })
   }
@@ -460,7 +460,7 @@ fn lock_waits(
   if works.all(work -> work.state.lock_bodies.len() == 0) {
     return []
   }
-  mut own: []PackageModule = []
+  mut own: []PackageModule = list_with_room(room: works.len())
   for work in works {
     mut own.push(PackageModule { path: work.path, module_id: work.module_id, module: work.module })
   }
@@ -846,7 +846,7 @@ fn folder_cycles(written: WrittenPackage, known: []ModulePath, works: []Work) ->
         sorted_members := members.sorted()
         if !reported.contains(sorted_members) {
           mut reported.push(sorted_members)
-          mut shown: []String = []
+          mut shown: []String = list_with_room(room: cycle.len())
           for folder in cycle {
             mut shown.push(f"`{folder_name(folder)}` ({module_in(written, folder)})")
           }
@@ -1025,7 +1025,7 @@ fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
         annotation: None,
         form: WrittenName { name: written.name },
       }
-      mut arguments: []WrittenExpression = []
+      mut arguments: []WrittenExpression = list_with_room(room: type_parameters.len())
       for parameter in type_parameters {
         mut arguments.push(
           WrittenExpression {
@@ -1044,7 +1044,7 @@ fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
           form: WrittenBracket { base: named, items: arguments },
         }
       }
-      mut impls: []WrittenDefinition = []
+      mut impls: []WrittenDefinition = list_with_room(room: written.derives.len())
       for derive_ in written.derives {
         mut impls.push(
           WrittenDefinition {
@@ -1115,7 +1115,7 @@ fn open_module(
   mut own: Dict[String, Entry] = Dict {}
   mut names: Dict[Id, String] = Dict {}
   mut next_id := 1
-  mut definition_ids: []Id = []
+  mut definition_ids: []Id = list_with_room(room: expanded.definitions.len())
   for definition in expanded.definitions {
     id := Id { module_id, id: wrap_u32(next_id) }
     next_id += 1
@@ -1692,7 +1692,7 @@ fn with_variances(mut world: World, core: CoreKeys, works: []Work) -> []Work {
   }
   type_keys := world.types.keys()
   record_held_types(mut world, keys: type_keys)
-  mut next: []Work = []
+  mut next: []Work = list_with_room(room: works.len())
   for work in works {
     mut declared: []Declared? = []
     for found in work.type_ {
@@ -1708,7 +1708,7 @@ fn with_variances(mut world: World, core: CoreKeys, works: []Work) -> []Work {
         None => mut declared.push(None),
       }
     }
-    mut definitions: []Definition = []
+    mut definitions: []Definition = list_with_room(room: work.module.definitions.len())
     for definition in work.module.definitions {
       mut definitions.push(varied(world, path: work.path, definition))
     }

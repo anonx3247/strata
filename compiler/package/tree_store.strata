@@ -295,7 +295,7 @@ pub fn decoded_package(package: Package) -> Package? {
 
 /// Each package with its pending entry decoded; `None` when one does not read back.
 pub fn all_decoded(packages: []Package) -> ([]Package)? {
-  mut made: []Package = []
+  mut made: []Package = list_with_room(room: packages.len())
   for package in packages {
     mut made.push(decoded_package(package)?)
   }

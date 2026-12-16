@@ -48,7 +48,7 @@ pub type ShapeField = { pub name: String, pub shape: Shape }
 /// A value of `subject` that no arm matches: None when the arms cover the
 /// type.
 pub fn uncovered(world_: World, core: CoreKeys, arms: []Shape, subject: Type) -> String? {
-  mut rows: [][]Shape = []
+  mut rows: [][]Shape = list_with_room(room: arms.len())
   for arm in arms {
     mut rows.push([arm])
   }
@@ -76,7 +76,7 @@ pub fn missed(
     }
   }
   if rows.len() == 0 {
-    mut any_value: []String = []
+    mut any_value: []String = list_with_room(room: types.len())
     for _ in types {
       mut any_value.push("_")
     }
@@ -215,7 +215,7 @@ fn expanded(_rows: [][]Shape) -> [][]Shape {
   for row in _rows {
     match row.get(0) {
       Some(ShapeEither { options }) => {
-        mut each: [][]Shape = []
+        mut each: [][]Shape = list_with_room(room: options.len())
         for option in options {
           mut each.push([option] + row.drop(1))
         }
@@ -335,7 +335,7 @@ fn part_types(world_: World, core: CoreKeys, subject: Type, constructor: Constru
               TypeTuple { elements: substitute_all(declared: elements, arguments) },
             ],
             RecordPayload { fields } => {
-              mut record: []RecordField = []
+              mut record: []RecordField = list_with_room(room: fields.len())
               for field in fields {
                 mut record.push(
                   RecordField {
@@ -360,7 +360,7 @@ fn part_types(world_: World, core: CoreKeys, subject: Type, constructor: Constru
     },
     RecordConstructor => match fields_of(world: world_, declared: subject) {
       Some(fields) => {
-        mut declared: []Type = []
+        mut declared: []Type = list_with_room(room: fields.len())
         for field in fields {
           mut declared.push(field.type_)
         }
@@ -550,7 +550,7 @@ pub fn reachable(
   arm: Shape,
   subject: Type,
 ) -> Bool {
-  mut rows: [][]Shape = []
+  mut rows: [][]Shape = list_with_room(room: before.len())
   for earlier in before {
     mut rows.push([earlier])
   }

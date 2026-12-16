@@ -423,7 +423,7 @@ fn through_optional[T: Child](change: (Node) -> Node, item: T?) -> T? {
 
 /// `change` applied to each item of a list.
 fn through_all[T: Child](change: (Node) -> Node, items: []T) -> []T {
-  mut changed: []T = []
+  mut changed: []T = list_with_room(room: items.len())
   for item in items {
     mut changed.push(through(change, item))
   }
@@ -1467,7 +1467,7 @@ impl Holder for CalcStep {
 
 /// `change` applied to what each holder of a list holds.
 fn all_held_through[T: Holder](change: (Node) -> Node, items: []T) -> []T {
-  mut changed: []T = []
+  mut changed: []T = list_with_room(room: items.len())
   for item in items {
     mut changed.push(item.held_through(change))
   }

@@ -422,7 +422,7 @@ fn new_key(key: Id, maps: Dict[Id, Id]) -> Id {
 }
 
 fn new_keys(keys: []Id, maps: Dict[Id, Id]) -> []Id {
-  mut changed: []Id = []
+  mut changed: []Id = list_with_room(room: keys.len())
   for key in keys {
     mut changed.push(new_key(key, maps))
   }
@@ -473,7 +473,7 @@ fn rekeyed(
     DefinitionNode(definition) => {
       form := match definition.form {
         Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
-          mut changed: []ModelDeclaration = []
+          mut changed: []ModelDeclaration = list_with_room(room: models.len())
           for model in models {
             mut changed.push(
               ModelDeclaration { id: new_id(id: model.id, map: own), type_: model.type_ },
@@ -482,13 +482,13 @@ fn rekeyed(
           Contract { type_parameters, supercontracts, models: changed, contracts, laws, methods }
         },
         Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
-          mut changed: []ModelValue = []
+          mut changed: []ModelValue = list_with_room(room: models.len())
           for model in models {
             mut changed.push(
               ModelValue { model: new_key(key: model.model, maps), value: model.value },
             )
           }
-          mut proofs: []LawProof = []
+          mut proofs: []LawProof = list_with_room(room: laws.len())
           for stated in laws {
             mut proofs.push(LawProof { law_: new_key(key: stated.law_, maps), proof: stated.proof })
           }
@@ -516,7 +516,7 @@ fn rekeyed(
       form := match expression.form {
         Global { key } => Global { key: new_key(key, maps) },
         Call { target, arguments } => {
-          mut changed: []Argument = []
+          mut changed: []Argument = list_with_room(room: arguments.len())
           for argument in arguments {
             mut changed.push(
               Argument { parameter: new_key(key: argument.parameter, maps), value: argument.value },
@@ -526,7 +526,7 @@ fn rekeyed(
         },
         Construct { named, value } => Construct { named: new_key(key: named, maps), value },
         RecordLiteral { base, fields } => {
-          mut changed: []FieldValue = []
+          mut changed: []FieldValue = list_with_room(room: fields.len())
           for field in fields {
             mut changed.push(
               FieldValue { field: new_key(key: field.field, maps), value: field.value },
@@ -545,7 +545,7 @@ fn rekeyed(
       form := match pattern.form {
         NamedPattern { named, inner } => NamedPattern { named: new_key(key: named, maps), inner },
         RecordPattern { fields, rest } => {
-          mut changed: []FieldPattern = []
+          mut changed: []FieldPattern = list_with_room(room: fields.len())
           for field in fields {
             mut changed.push(
               FieldPattern { field: new_key(key: field.field, maps), pattern: field.pattern },
@@ -560,7 +560,7 @@ fn rekeyed(
     StatementNode(statement) => match statement {
       Unfold { functions } => StatementNode(Unfold { functions: new_keys(keys: functions, maps) }),
       Calc { first, steps } => {
-        mut changed: []CalcStep = []
+        mut changed: []CalcStep = list_with_room(room: steps.len())
         for step in steps {
           mut changed.push(
             CalcStep {

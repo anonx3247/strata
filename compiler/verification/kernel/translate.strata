@@ -120,6 +120,8 @@ use stored.index.{
   entry_of,
   name_of,
   key_text,
+  module_at,
+  module_of_key,
   module_text,
   head_key,
   core_key,
@@ -618,7 +620,7 @@ pub fn law_known(t: Translator, key: Id) -> Bool {
 }
 
 fn top_definition(t: Translator, key: Id) -> (Module, Definition)? {
-  module := t.index.modules.get(module_text(key_module(index: t.index, key)))?
+  module := module_of_key(index: t.index, key)?
   for definition in module.definitions {
     if definition.id == key {
       return (module, definition)
@@ -629,7 +631,7 @@ fn top_definition(t: Translator, key: Id) -> (Module, Definition)? {
 
 /// The name a field was declared with.
 fn field_name(t: Translator, field: Id) -> String {
-  match t.index.modules.get(module_text(key_module(index: t.index, key: field))) {
+  match module_of_key(index: t.index, key: field) {
     Some(module) => module.names.get(field) or name_of(index: t.index, key: field),
     None => name_of(index: t.index, key: field),
   }
@@ -960,7 +962,7 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
 
 /// The key of the sum of its module that declares `member` as an atom or a named member.
 fn owning_sum(t: Translator, member: Id) -> Id? {
-  module := t.index.modules.get(module_text(key_module(index: t.index, key: member)))?
+  module := module_of_key(index: t.index, key: member)?
   for definition in module.definitions {
     match definition.form {
       TypeDefinition { value, .. } => match value.form {
@@ -1258,7 +1260,7 @@ fn special_key(container: String, key: Id, table: Modules) -> String {
 
 /// The declared fields of the record type or record member `member`, with the module and definition they are written in.
 fn declared_fields(t: Translator, member: Id) -> (Module, Id, []Field)? {
-  module := t.index.modules.get(module_text(key_module(index: t.index, key: member)))?
+  module := module_of_key(index: t.index, key: member)?
   for definition in module.definitions {
     match definition.form {
       TypeDefinition { value, .. } => match value.form {
@@ -8873,7 +8875,7 @@ fn member_read(
     Function { .. } => {},
     _ => return unsupported(f"`{name}`, a method that calls back a function read with fuel,"),
   }
-  module := t.index.modules.get(module_text(home.module)) or {
+  module := module_at(index: t.index, path: home.module) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   note_read(mut t, key: home.top.id)
@@ -10012,7 +10014,7 @@ fn assert_made(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError 
       return unsupported("an `assert … by` outside a function with a body")
     },
   }
-  module := t.index.modules.get(module_text(home.module)) or {
+  module := module_at(index: t.index, path: home.module) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   note_read(mut t, key: home.top.id)
@@ -10332,7 +10334,7 @@ fn invariant_entered(mut t: Translator, key: Id, node: usize) -> Theorem ! Proof
       return unsupported(f"`{name}`, which is no function with a body,")
     },
   }
-  module := t.index.modules.get(module_text(home.module)) or {
+  module := module_at(index: t.index, path: home.module) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   layout := function_layouts(home.top).get(0) or {
@@ -10947,7 +10949,7 @@ fn written_instance_proof(
     if layouts.len() == 0 {
       return unsupported("a written proof in an impl without methods")
     }
-    module := t.index.modules.get(module_text(home.module)) or {
+    module := module_at(index: t.index, path: home.module) or {
       return unsupported("an impl whose module is not found")
     }
     match written.form {
@@ -11405,7 +11407,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       return unsupported(f"`{name}`, which is no function with a body,")
     },
   }
-  module := t.index.modules.get(module_text(home.module)) or {
+  module := module_at(index: t.index, path: home.module) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   note_read(mut t, key: home.top.id)

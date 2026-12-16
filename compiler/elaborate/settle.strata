@@ -104,7 +104,7 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
           None => None,
         } {
           Some(Some(found)) => {
-            mut settled_arguments: []Argument = []
+            mut settled_arguments: []Argument = list_with_room(room: arguments.len())
             for argument in arguments {
               mut settled_arguments.push(Argument {
                 parameter: match place_of(argument.parameter) {
@@ -175,7 +175,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
       arguments: settle_types(context, items: arguments),
     },
     TypeRecord { fields, open } => {
-      mut changed: []RecordField = []
+      mut changed: []RecordField = list_with_room(room: fields.len())
       for field in fields {
         mut changed.push(
           RecordField {
@@ -190,7 +190,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
     TypeTuple { elements } => TypeTuple { elements: settle_types(context, items: elements) },
     TypeSum { members } => TypeSum { members: settle_types(context, items: members) },
     TypeFunction { parameters, result } => {
-      mut changed: []FunctionParameter = []
+      mut changed: []FunctionParameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
@@ -215,7 +215,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
 }
 
 fn settle_types(context: SettleContext, items: []Type) -> []Type {
-  mut changed: []Type = []
+  mut changed: []Type = list_with_room(room: items.len())
   for item in items {
     mut changed.push(settle_type(context, declared: item))
   }

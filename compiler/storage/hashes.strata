@@ -44,7 +44,7 @@ pub fn hash_text(_hash: Hash) -> String {
 
 /// The entry hashes of each definition of a module at `own`.
 pub fn module_hashes(own: Own, definitions: []Definition) -> []EntryHashes {
-  mut hashes: []EntryHashes = []
+  mut hashes: []EntryHashes = list_with_room(room: definitions.len())
   for definition in definitions {
     mut hashes.push(entry_hashes(own, definition))
   }
@@ -68,7 +68,7 @@ pub fn module_hashes_from(
       None => (),
     }
   }
-  mut hashes: []EntryHashes = []
+  mut hashes: []EntryHashes = list_with_room(room: definitions.len())
   for definition in definitions {
     mut held: EntryHashes? = None
     match places.get(definition.id) {

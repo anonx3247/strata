@@ -34,7 +34,7 @@ use stored.index.{
   MemberEntry,
   AtomEntry,
   key_text,
-  module_text,
+  module_at,
   entry_of,
   head_key,
   name_of,
@@ -63,7 +63,7 @@ fn substituted_all(
   self_type: Expression?,
   types: []Expression,
 ) -> []Expression {
-  mut changed: []Expression = []
+  mut changed: []Expression = list_with_room(room: types.len())
   for item in types {
     mut changed.push(substituted_walk(bindings, self_type, type_: item))
   }
@@ -163,7 +163,7 @@ fn substituted_walk(
       form: SumType { members: substituted_all(bindings, self_type, types: members) },
     },
     FunctionType { parameters, result } => {
-      mut changed: []Parameter = []
+      mut changed: []Parameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut changed.push(
           Parameter {
@@ -183,7 +183,7 @@ fn substituted_walk(
       }
     },
     RecordType { fields, open } => {
-      mut changed: []Field = []
+      mut changed: []Field = list_with_room(room: fields.len())
       for field in fields {
         mut changed.push(
           Field {
@@ -206,7 +206,7 @@ fn substituted_walk(
 }
 
 fn joined_keys(types: []Expression, key_name: (Id) -> String) -> String {
-  mut parts: []String = []
+  mut parts: []String = list_with_room(room: types.len())
   for item in types {
     mut parts.push(type_key_naming(item, key_name))
   }
@@ -237,14 +237,14 @@ pub fn type_key_naming(_type: Expression, key_name: (Id) -> String) -> String {
     TupleType { elements } => "(" + joined_keys(types: elements, key_name) + ")",
     SumType { members } => "sum(" + joined_keys(types: members, key_name) + ")",
     FunctionType { parameters, result } => {
-      mut taken: []Expression = []
+      mut taken: []Expression = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut taken.push(parameter.type_)
       }
       "fn(" + joined_keys(types: taken, key_name) + ")" + type_key_naming(result, key_name)
     },
     RecordType { fields, .. } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: fields.len())
       for field in fields {
         mut parts.push(f"{field.id}=" + type_key_naming(field.type_, key_name))
       }
@@ -292,7 +292,7 @@ pub fn fields_of(
   bindings: Dict[usize, Expression],
   fields: []Field,
 ) -> []RecordField {
-  mut found: []RecordField = []
+  mut found: []RecordField = list_with_room(room: fields.len())
   for field in fields {
     mut found.push(
       RecordField {
@@ -327,7 +327,7 @@ fn by_name(_fields: []RecordField) -> []RecordField {
 }
 
 fn names_of(index: Index, module: ModulePath) -> Dict[Id, String] {
-  match index.modules.get(module_text(module)) {
+  match module_at(index, path: module) {
     Some(found) => found.names,
     None => Dict {},
   }

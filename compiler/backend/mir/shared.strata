@@ -251,9 +251,9 @@ type Shape = {
 
 /// The shape of a routine (`Shape`).
 fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
-  mut blocks: []BasicBlock = []
+  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
   for block in routine.blocks {
-    mut instructions: []Instruction = []
+    mut instructions: []Instruction = list_with_room(room: block.instructions.len())
     for instruction in block.instructions {
       mut instructions.push(
         Instruction {
@@ -352,9 +352,9 @@ fn shared_body(routine: Routine, routines: Set[String], columns: Columns, name: 
     ValueIndex(value.value + added)
   }
   mut column: usize = 0
-  mut blocks: []BasicBlock = []
+  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
   for block in routine.blocks {
-    mut instructions: []Instruction = []
+    mut instructions: []Instruction = list_with_room(room: block.instructions.len())
     for instruction in block.instructions {
       moved := Instruction {
         ...instruction,
