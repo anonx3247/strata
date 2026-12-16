@@ -55,6 +55,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
+- [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
+  Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
+
 - [ ] **A frozen value reached through a field, or made by `region { … }`, stored in a value made before its region is accepted.** #1539 refuses the store only when the stored value is a variable bound to the region's value or a direct `region.freeze(x)` call (`region_value_stored_outside`, `region_of_value`). A field of a region's value (`mut outside.push(held.rows)`) or a value built in `region { … }` stored into an outer receiver while the region is open is not traced. SPEC.md 10.4 says `check` refuses it.
   Where: compiler elaborate (`region_of_value` in infer.strata). Confidence: likely (from reading the code, not reproduced).
 
