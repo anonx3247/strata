@@ -463,6 +463,10 @@ type Frame = {
   bounded_in: String? = None,
   /// Whether the routine is a spawned task's body, which runs in a task of its own under no allocator.
   task_body: Bool = false,
+  /// The variables moved into an enclosing scope (`scope move`, SPEC.md 9.6), by their binders: a task captures them with no count operation.
+  moved: Set[usize] = Set {},
+  /// For a task's body: its loads of the variables moved into its scope, which nothing in the task may count.
+  lent_values: []ValueIndex = [],
   /// The locals carried as narrow words too, by their binders.
   narrow: Dict[usize, NarrowLocal] = Dict {},
   /// The ranges `mutable_range` supposes variables in while it reads the values assigned to one, by their binders.
@@ -782,6 +786,7 @@ fn bounds_noted(routine: Routine, f: Frame) -> Routine {
   }
   noted.bounded_in = f.bounded_in
   noted.task_body = f.task_body
+  noted.lent_values = f.lent_values
   noted
 }
 
@@ -7123,13 +7128,18 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
     },
     Move { value } => moved_out(mut l, mut f, value),
     Scope { body, moved } => {
+      outer_moved := f.moved
       for each in moved {
+        if each.form is (Local { binder }) {
+          mut f.moved.insert(binder)
+        }
         skip(mut l, node: ExpressionNode(each))
       }
       made := foreign_call(mut l, mut f, symbol: "strata_scope_begin", arguments: [])
       slot := kept(mut f, value: made)
       mut f.regions.push(ScopeRegion { slot })
       value := lower_expression(mut l, mut f, expression: body)
+      f.moved = outer_moved
       _ := mut f.regions.pop()
       leave_region(mut l, mut f, region: ScopeRegion { slot }, value, kind: Plain)
     },
@@ -7514,6 +7524,7 @@ fn lower_closure(
   mut offset: usize = 4
   for binder in captured {
     kind := f.kinds.get(binder) or Plain
+    lent := own_task && f.moved.contains(binder)
     match kind {
       Counted { release } => {
         _ := boxes_aggregate(mut l, release)
@@ -7524,12 +7535,22 @@ fn lower_closure(
       Some(SlotVariable { slot }) => f.builder.slot_types.get(slot) or Word,
       _ => Word,
     }
-    mut kinds.push(kind)
+    mut kinds.push(if lent {
+      Plain
+    } else {
+      kind
+    })
     for _ in 1..words_held(held) {
       mut kinds.push(Plain)
     }
     value := emit(b: mut inner.builder, gives: held, operation: Load { address: 0, offset })
     set_kind(b: mut inner.builder, value, kind)
+    if f.moved.contains(binder) {
+      mut inner.moved.insert(binder)
+    }
+    if lent {
+      mut inner.lent_values.push(value)
+    }
     slot := kept(f: mut inner, value)
     mut inner.variables.insert(key: binder, value: SlotVariable { slot })
     mut inner.kinds.insert(key: binder, value: kind)
@@ -7618,10 +7639,15 @@ fn lower_closure(
   for binder in captured {
     match f.variables.get(binder) {
       Some(variable) => {
-        value := read_variable(mut f, variable)
-        kind := f.kinds.get(binder) or Plain
-        set_kind(b: mut f.builder, value, kind)
-        mut values.push(value)
+        read := read_variable(mut f, variable)
+        if own_task && f.moved.contains(binder) {
+          lent := word(b: mut f.builder, operation: Same(read))
+          mut values.push(lent)
+        } else {
+          kind := f.kinds.get(binder) or Plain
+          set_kind(b: mut f.builder, value: read, kind)
+          mut values.push(read)
+        }
       },
       None => {},
     }

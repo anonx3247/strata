@@ -23,6 +23,7 @@ use backend.mir.{
   Instruction,
   Operation,
   ValueType,
+  Aggregate,
   Kind,
   Plain,
   Counted,
@@ -1346,6 +1347,152 @@ noalloc fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool
   true
 }
 
+/// The bit of a parameter in a mask of parameters: those from 63 on share the last bit.
+noalloc fn parameter_bit(parameter: usize) -> u64 {
+  one: u64 = 1
+  if parameter < 63 {
+    one << u64(parameter)
+  } else {
+    one << 63
+  }
+}
+
+/// The mask at an index of a list of masks: 0 past its end.
+noalloc fn mask_at(masks: []u64, at: usize) -> u64 {
+  if at < masks.len() {
+    masks.item(at)
+  } else {
+    0
+  }
+}
+
+/// The masks of several values, joined.
+pub noalloc fn masks_of(masks: []u64, values: []ValueIndex) -> u64 {
+  mut joined: u64 = 0
+  for value in values {
+    joined = joined | mask_at(masks, at: value.value)
+  }
+  joined
+}
+
+/// The parameters each value and slot of a routine is reached from, as masks (`parameter_bit`).
+pub type Reach = { pub values: []u64, pub slots: []u64 }
+
+/// A value reached from what the bits of `mask` stand for.
+pub type ReachSeed = { pub value: ValueIndex, pub mask: u64 }
+
+/// The masks (`parameter_bit`) each value and slot of a routine is reached from, starting from `seeds`: through a slot written and read, a view as another type, a word loaded or extracted from a reached block or aggregate, an aggregate built from or given a reached word, and a call's result that its callee lends or gives as a plain word (`results`) when an argument is reached. Only a value `counted` says is counted, or an aggregate, is reached.
+pub fn reach_of(
+  results: Dict[String, Kind],
+  counted: []Bool,
+  seeds: []ReachSeed,
+  routine: Routine,
+) -> Reach {
+  mut values: []u64 = filled_list(count: routine.value_kinds.len(), item: 0)
+  for seed in seeds {
+    if seed.value.value < values.len() {
+      values[seed.value.value] = values.item(seed.value.value) | seed.mask
+      ()
+    }
+  }
+  mut slots: []u64 = filled_list(count: routine.slots, item: 0)
+  mut changed := true
+  while changed {
+    changed = false
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        own := instruction.defines
+        reached: u64 = match instruction.operation {
+          ReadSlot(slot) => mask_at(masks: slots, at: slot.value),
+          WriteSlot { slot, value } => {
+            joined := mask_at(masks: slots, at: slot.value)
+              | mask_at(masks: values, at: value.value)
+            if slot.value < slots.len() && joined != slots.item(slot.value) {
+              slots[slot.value] = joined
+              changed = true
+            }
+            0
+          },
+          SwapSlot { slot, value } => {
+            joined := mask_at(masks: slots, at: slot.value)
+              | mask_at(masks: values, at: value.value)
+            if slot.value < slots.len() && joined != slots.item(slot.value) {
+              slots[slot.value] = joined
+              changed = true
+            }
+            joined
+          },
+          Same(value) => mask_at(masks: values, at: value.value),
+          Load { address, .. } => mask_at(masks: values, at: address.value),
+          ExtractWord { aggregate, .. } => mask_at(masks: values, at: aggregate.value),
+          Assemble(parts) => masks_of(masks: values, values: parts),
+          InsertWord { aggregate, value, .. } => mask_at(masks: values, at: aggregate.value)
+            | mask_at(masks: values, at: value.value),
+          CallNamed { function, arguments } => if results.get(function) is Some(Counted { .. }) {
+            0
+          } else {
+            masks_of(masks: values, values: arguments)
+          },
+          _ => 0,
+        }
+        if reached != 0
+          && own.value < values.len()
+          && (flagged(counted, own) || instruction.gives is Aggregate { .. }) {
+          joined := values.item(own.value) | reached
+          if joined != values.item(own.value) {
+            values[own.value] = joined
+            changed = true
+          }
+        }
+      }
+    }
+  }
+  Reach { values, slots }
+}
+
+/// The parameters reached by the value an operation gives a holder to, or counts: a store, a word put in place, a value made unique, and a count operation.
+noalloc fn counted_reach(reach: Reach, operation: Operation) -> u64 {
+  match operation {
+    Store { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Replace { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Unique { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Dup(value) => mask_at(masks: reach.values, at: value.value),
+    Retain(value) => mask_at(masks: reach.values, at: value.value),
+    Release { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Drop { value, .. } => mask_at(masks: reach.values, at: value.value),
+    TakeOut { value, .. } => mask_at(masks: reach.values, at: value.value),
+    _ => 0,
+  }
+}
+
+/// Whether a counted routine counts no block reached from `seeds`: no `Dup`, `Drop`, `TakeOut`, `Retain` or `Release` is of a value `reach_of` reaches from one.
+pub fn counts_nothing_reached(
+  results: Dict[String, Kind],
+  seeds: []ReachSeed,
+  routine: Routine,
+) -> Bool {
+  if routine.by_hand || seeds.len() == 0 {
+    return true
+  }
+  counted := [is_counted(kind) for kind in routine.value_kinds]
+  reach := reach_of(results, counted, seeds, routine)
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      operation := instruction.operation
+      if operation is Dup
+        || operation is Drop
+        || operation is TakeOut
+        || operation is Retain
+        || operation is Release {
+        if counted_reach(reach, operation) != 0 {
+          return false
+        }
+      }
+    }
+  }
+  true
+}
+
 /// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list, or a plain word seen as a counted value, `value_of` of a word read out of memory) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value, or a `release` written by hand, comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
 fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut written: IndexDict[SlotIndex, s64] = index_dict()
@@ -2445,6 +2592,7 @@ fn counted_from(
     looped_callees: routine.looped_callees,
     bounded_in: routine.bounded_in,
     task_body: routine.task_body,
+    lent_values: routine.lent_values,
   }
 }
 

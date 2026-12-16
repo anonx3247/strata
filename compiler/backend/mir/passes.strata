@@ -4,6 +4,7 @@ use backend.mir.Program
 use backend.mir.stages.{Stage, TranslatedStage, CountedStage, TranslatedProgram, at_stage}
 use backend.mir.model.{World, Ignored, run, agree}
 use backend.mir.count.counted_program
+use backend.mir.lent.lent_copies
 use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.parts.spread_aggregate_counts
 use backend.mir.control.simplified_control
@@ -49,7 +50,7 @@ pub fn program_after(translated: TranslatedProgram, pass: String) -> Program {
   if pass == "loop_self_tail_calls" {
     return looped
   }
-  counted := counted_program(looped)
+  counted := counted_program(lent_copies(program: looped))
   if pass == "insert_counts" {
     return counted
   }
