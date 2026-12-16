@@ -208,7 +208,7 @@ A keyword is never a name: a variable, parameter or function named like one is r
 | control flow | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` `is` |
 | values | `true` `false` `self` `Self` `it` `old` |
 | tasks | `spawn` `scope` `await` `select` `race` `supervised` |
-| contracts | `requires` `ensures` `holds` `invariant` `decreases` `where` |
+| contracts | `requires` `ensures` `holds` `invariant` `decreases` `modifies` `where` |
 | proof steps | `assumed` `by` `assume` `calc` `simplify` `once` `unfold` `witness` `arithmetic` `nonlinear` `bits` `compute` `auto` |
 
 A name may end in `_` to use a keyword's spelling: `compute_`.

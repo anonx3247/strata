@@ -256,7 +256,7 @@ pub noalloc fn keyword_use(_word: KeywordName) -> String {
     KeywordIf | KeywordElse | KeywordMatch | KeywordWhile | KeywordFor | KeywordIn | KeywordLoop | KeywordReturn | KeywordBreak | KeywordContinue | KeywordAssert | KeywordDbg | KeywordExcept | KeywordOr | KeywordIs => "control flow, as in `if`, `for` or `return`",
     KeywordTrue | KeywordFalse | KeywordSelf | KeywordSelfType | KeywordIt | KeywordOld => "a value, as in `true`, `self` or `old(x)`",
     KeywordSpawn | KeywordScope | KeywordAwait | KeywordSelect | KeywordRace | KeywordSupervised => "tasks, as in `spawn` or `await`",
-    KeywordRequires | KeywordEnsures | KeywordHolds | KeywordInvariant | KeywordDecreases | KeywordWhere => "a contract, as in `requires` or `where`",
+    KeywordRequires | KeywordEnsures | KeywordHolds | KeywordInvariant | KeywordDecreases | KeywordModifies | KeywordWhere => "a contract, as in `requires` or `where`",
     KeywordAssumed | KeywordBy | KeywordAssume | KeywordCalc | KeywordSimplify | KeywordOnce | KeywordUnfold | KeywordWitness | KeywordArithmetic | KeywordNonlinear | KeywordBits | KeywordCompute | KeywordAuto => "a proof step, as in `by compute` or `assume`",
   }
 }
