@@ -22,6 +22,8 @@ use backend.mir.{
   LessOrEqualUnsigned,
   successors,
   well_formed,
+  routines_of,
+  encode,
 }
 use backend.mir.stages.{Stage, at_stage}
 use backend.mir.model.{World, Counts, run, agree}
@@ -29,7 +31,9 @@ use backend.mir.model.{World, Counts, run, agree}
 /// A program with the control flow of each routine made simpler (`simplified_routine`).
 pub fn simplified_control(program: Program) -> Program {
   mut simplified := program
-  simplified.functions = [simplified_routine(routine) for routine in program.functions]
+  simplified.functions = [encode(routine: simplified_routine(routine)) for routine in routines_of(
+    program,
+  )]
   simplified
 }
 

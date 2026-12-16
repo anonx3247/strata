@@ -24,11 +24,18 @@ use backend.mir.{
   MaskLane,
   Nothing,
   ForeignFunction,
-  FunctionAddress,
-  Unique,
-  CallNamed,
-  Drop,
-  Release,
+  block_count,
+  instructions_of,
+  name_at,
+  opcode_at,
+  CallNamedOpcode,
+  DropOpcode,
+  FunctionAddressOpcode,
+  ReleaseOpcode,
+  UniqueOpcode,
+  first_of,
+  second_of,
+  CountedBy,
 }
 
 /// What calling a routine of the library takes: its signature, whether its result is lent, and the parameters it keeps.
@@ -140,26 +147,33 @@ fn usize_of_text(_text: String) -> usize? {
 pub fn symbols_text(program: Program) -> String {
   mut lines := ["strata-symbols 1"]
   for function in program.functions {
-    kind := match function.result_kind {
-      Plain => "-",
+    kind := match function.header.result_kind {
+      Plain | CountedBy { .. } => "-",
       Counted { release } => release,
     }
-    lends := if function.lends {
+    lends := if function.header.lends {
       "1"
     } else {
       "0"
     }
     kept := join(
-      parts:     [f"{position}" for position in [kept.value for kept in function.kept.to_list()].sorted()],
+      parts:     [f"{position}" for position in [kept.value for kept in function.header.kept.to_list()].sorted()],
       separator: ",",
     )
     parameters := join(
-      parts:     [type_text(parameter) for parameter in function.parameters],
+      parts:     [type_text(parameter) for parameter in function.header.parameters],
       separator: ",",
     )
     mut lines.push(
       join(
-        parts:     [function.name, parameters, type_text(function.result), kind, lends, kept],
+        parts:     [
+          function.header.name,
+          parameters,
+          type_text(function.header.result),
+          kind,
+          lends,
+          kept,
+        ],
         separator: "\t",
       ),
     )
@@ -301,14 +315,18 @@ pub fn library_externs(library: LibraryFacts, called: Set[String]) -> []ForeignF
 pub fn with_library_declared(program: Program, library: LibraryFacts) -> Program {
   mut named: Set[String] = Set {}
   for function in program.functions {
-    for block in function.blocks {
-      for instruction in block.instructions {
-        name := match instruction.operation {
-          FunctionAddress(taken) => taken,
-          Unique { copy, .. } => copy,
-          CallNamed { function: called, .. } => called,
-          Drop { release, .. } => release,
-          Release { release, .. } => release,
+    for block in 0..block_count(code: function) {
+      for at in instructions_of(code: function, block) {
+        name := match opcode_at(code: function, at) {
+          FunctionAddressOpcode | CallNamedOpcode => name_at(
+            code:   function,
+            number: first_of(code: function, at),
+          ),
+          UniqueOpcode => name_at(code: function, number: second_of(code: function, at)),
+          DropOpcode | ReleaseOpcode => name_at(
+            code:   function,
+            number: second_of(code: function, at),
+          ),
           _ => continue,
         }
         if library.routines.contains(name) {

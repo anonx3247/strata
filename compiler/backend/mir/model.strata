@@ -91,6 +91,7 @@ use backend.mir.{
   AddOverflows,
   SubtractOverflows,
   MultiplyOverflows,
+  routines_of,
 }
 
 /// A block of the model's memory: its 64-bit words, how many places hold it (`held_for_the_run` for a block the program holds for its whole run), and whether it was freed.
@@ -372,7 +373,7 @@ pub fn integer_address(program: Program, at: usize) -> Int {
 /// The address of a function: a number no block has, by the function's place among the program's routines then its foreign functions.
 pub fn function_address(program: Program, name: String) -> Int? {
   mut index := 1
-  for routine in program.functions {
+  for routine in routines_of(program) {
     if routine.name == name {
       return -index
     }
@@ -394,14 +395,14 @@ pub fn function_at(program: Program, address: Int) -> String? {
   }
   index := usize(-address - 1) except { return None }
   if index < program.functions.len() {
-    return (program.functions.get(index) or { return None }).name
+    return (program.functions.get(index) or { return None }).header.name
   }
   (program.externs.get(index - program.functions.len()) or { return None }).name
 }
 
 /// The routine of the program named `name`.
 pub fn routine_named(program: Program, name: String) -> Routine? {
-  for routine in program.functions {
+  for routine in routines_of(program) {
     if routine.name == name {
       return routine
     }

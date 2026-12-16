@@ -13,24 +13,16 @@ use backend.mir.{
   MemoryWidth,
   Program,
   Routine,
-  Instruction,
-  Operation,
   Terminator,
   ValueType,
   Signature,
   signatures_of,
-  slot_kind,
   is_counted,
   ArithmeticOperator,
   Comparison,
   Word,
   Wide,
   Aggregate,
-  Assemble,
-  ExtractWord,
-  InsertWord,
-  Extend,
-  Truncate,
   slot_type,
   Bit,
   Vector,
@@ -39,7 +31,6 @@ use backend.mir.{
   FloatLane,
   MaskLane,
   VectorOperator,
-  OnVectors,
   Splat,
   LaneNumbers,
   VectorAdd,
@@ -85,16 +76,6 @@ use backend.mir.{
   LessOrEqualSigned,
   LessUnsigned,
   LessOrEqualUnsigned,
-  IntegerConstant,
-  TextAddress,
-  IntegerAddress,
-  FunctionAddress,
-  GlobalAddress,
-  WordArithmetic,
-  Compare,
-  Overflows,
-  FloatRounded,
-  FloatFunction,
   FloatAdd,
   FloatSubtract,
   FloatMultiply,
@@ -106,32 +87,71 @@ use backend.mir.{
   MultiplyOverflows,
   DivideSigned,
   DivideUnsigned,
-  BitWord,
-  Load,
-  Store,
-  Replace,
-  PartAddress,
-  ReadSlot,
-  WriteSlot,
-  SwapSlot,
-  SlotAddress,
-  Same,
-  Take,
-  Move,
-  Unique,
-  CallNamed,
-  CallAddress,
-  Dup,
-  TakeOut,
-  Drop,
-  Retain,
-  Release,
-  DropBy,
   Jump,
   Branch,
   ReturnValue,
   ReturnNothing,
   Unreachable,
+  Code,
+  AssembleOpcode,
+  BitWordOpcode,
+  CallAddressOpcode,
+  CallNamedOpcode,
+  CompareOpcode,
+  DropByOpcode,
+  DropOpcode,
+  DupOpcode,
+  ExtendOpcode,
+  ExtractWordOpcode,
+  FloatFunctionOpcode,
+  FloatRoundedOpcode,
+  FunctionAddressOpcode,
+  GlobalAddressOpcode,
+  InsertWordOpcode,
+  IntegerAddressOpcode,
+  IntegerConstantOpcode,
+  LoadOpcode,
+  MoveOpcode,
+  OnVectorsOpcode,
+  OverflowsOpcode,
+  PartAddressOpcode,
+  ReadSlotOpcode,
+  ReleaseOpcode,
+  ReplaceOpcode,
+  RetainOpcode,
+  SameOpcode,
+  SlotAddressOpcode,
+  StoreOpcode,
+  SwapSlotOpcode,
+  TakeOpcode,
+  TakeOutOpcode,
+  TextAddressOpcode,
+  TruncateOpcode,
+  UniqueOpcode,
+  WordArithmeticOpcode,
+  WriteSlotOpcode,
+  block_count,
+  comparison_of,
+  constant_at,
+  defines_at,
+  first_of,
+  gives_at,
+  instructions_of,
+  name_at,
+  opcode_at,
+  operator_of,
+  overflow_operator_of,
+  second_of,
+  slot_kind_of,
+  successor_at,
+  successor_count,
+  terminator_at,
+  third_of,
+  value_count,
+  values_at,
+  vector_operator_of,
+  width_of,
+  detail_of,
 }
 use backend.mir.text.type_text
 use backend.mir.unwinding.{DropChains, shared_chain, chained}
@@ -291,11 +311,12 @@ pub type BuildPlan = {
 type RoutinePiece = { uses: FunctionUses, hash: HashedText, digest: String }
 
 /// The piece of `function`, the `position`th.
-fn routine_piece(nothing: (), position: usize, function: Routine) -> RoutinePiece {
-  digest := f"{function.hash()}"
+fn routine_piece(nothing: (), position: usize, code: Code) -> RoutinePiece {
+  function := code
+  digest := f"{code.hash()}"
   text := hashed(digest)
   RoutinePiece {
-    uses: function_uses(function),
+    uses: function_uses(code),
     hash: HashedText { text: "", hash: text.hash, power: text.power },
     digest,
   }
@@ -381,7 +402,7 @@ pub type ModulePlan = {
   pub integers:      [](usize, Int),
   pub integer_count: usize,
   pub declared:      [](String, Signature),
-  pub functions:     []Routine,
+  pub functions:     []Code,
   /// The hash of each function's mid-level IR (`hash`) in decimal, as `functions` orders them.
   pub digests: []String,
   /// The program's index of each of `texts` and of each of `integers`, in their order: with `digests` they give the functions as numbered.
@@ -476,7 +497,7 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
       None => {},
     }
   }
-  mut functions: []Routine = []
+  mut functions: []Code = []
   mut digests: []String = []
   for at in [at for at in run.from..run.to] + contents.shared {
     match program.functions.get(at) {
@@ -768,11 +789,15 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
     {
       made := function_named(
         module,
-        name:  llvm_name(function.name),
-        type_: signature_type(types, parameters: function.parameters, result: function.result),
+        name:  llvm_name(function.header.name),
+        type_: signature_type(
+          types,
+          parameters: function.header.parameters,
+          result:     function.header.result,
+        ),
       )
       add_function_attribute(function: made, attribute: types.frame_pointer)
-      if always_inlined(function.name) || function.shared {
+      if always_inlined(function.header.name) || function.header.shared {
         add_function_attribute(function: made, attribute: types.always_inline)
       }
       mut defined.push(made)
@@ -785,7 +810,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       Some(made) => {
         if index >= part.defined_count {
           set_linkage(global: made, linkage: AvailableExternallyLinkage)
-        } else if part.shares_instances && shared_between_programs(name: function.name) {
+        } else if part.shares_instances && shared_between_programs(name: function.header.name) {
           set_linkage(global: made, linkage: WeakOdrLinkage)
         }
         body(
@@ -796,7 +821,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
           integers,
           text_numbers:    part.text_numbers,
           integer_numbers: part.integer_numbers,
-          function,
+          code:            function,
           made,
         )
       },
@@ -943,8 +968,8 @@ fn unwind_stop_function(types: Types, module: LlvmModule, builder: LlvmBuilder) 
 }
 
 /// The blocks of `function` in reverse postorder from the first, so that each value is built before its uses, then the blocks no path reaches, in their order.
-fn block_order(function: Routine) -> []usize {
-  count := function.blocks.len()
+fn block_order(code: Code) -> []usize {
+  count := block_count(code)
   mut seen: []Bool = [false for _ in 0..count]
   mut finished: []usize = []
   mut stack: [](usize, usize) = []
@@ -955,22 +980,18 @@ fn block_order(function: Routine) -> []usize {
   }
   while stack.len() > 0 {
     (block, next) := stack.last() or (0, 0)
-    successors := match function.blocks.get(block) {
-      Some(found) => successors_of(end: found.end),
-      None => [],
-    }
-    match successors.get(next) {
-      Some(successor) => {
+    if block < count && next < successor_count(code, block) {
+      successor := successor_at(code, block, position: next)
+      {
         stack[stack.len() - 1] = (block, next + 1)
         if successor < count && !seen.get(successor) or true {
           seen[successor] = true
           mut stack.push((successor, 0))
         }
-      },
-      None => {
-        mut finished.push(block)
-        _ := mut stack.pop()
-      },
+      }
+    } else {
+      mut finished.push(block)
+      _ := mut stack.pop()
     }
   }
   mut order: []usize = []
@@ -1003,31 +1024,35 @@ fn body(
   builder: LlvmBuilder,
   texts, integers: []LlvmValue,
   text_numbers, integer_numbers: Dict[usize, usize],
-  function: Routine,
+  code: Code,
   made: LlvmValue,
 ) {
+  function := code.header
   entry := append_block(context: types.context, function: made)
-  blocks := [append_block(context: types.context, function: made) for _ in function.blocks]
+  blocks: []LlvmBlock = [append_block(
+    context:  types.context,
+    function: made,
+  ) for _ in 0..block_count(code)]
   position_at_end(builder, block: entry)
-  memory := slots_in_memory(function)
+  memory := slots_in_memory(code)
   mut slots: []LlvmValue = []
   for slot in 0..function.slots {
     if !flag_at(flags: memory.kept, index: slot) {
       mut slots.push(LlvmValue { pointer: null_pointer() })
       continue
     }
-    held := value_type(types, held: slot_type(routine: function, slot: SlotIndex(slot)))
+    held := value_type(types, held: slot_type(routine: function, slot: slot))
     place := stack_slot(
       builder,
       type_:     held,
-      alignment: if slot_type(routine: function, slot: SlotIndex(slot)) == Wide
-        || is_vector(slot_type(routine: function, slot: SlotIndex(slot))) {
+      alignment: if slot_type(routine: function, slot: slot) == Wide
+        || is_vector(slot_type(routine: function, slot: slot)) {
         16
       } else {
         8
       },
     )
-    if is_counted(slot_kind(routine: function, slot: SlotIndex(slot))) {
+    if is_counted(slot_kind_of(code, slot: slot)) {
       store(builder, value: zeros(held), address: place)
     }
     mut slots.push(place)
@@ -1063,9 +1088,7 @@ fn body(
     position_at_end(builder, block: unwinding.resumed)
     resume(builder, exception: load(builder, type_: landing, address: unwinding.exception))
   }
-  mut values: []LlvmValue = [LlvmValue {
-    pointer: null_pointer(),
-  } for _ in 0..function.value_kinds.len()]
+  mut values: []LlvmValue = [LlvmValue { pointer: null_pointer() } for _ in 0..value_count(code)]
   for at in 0..function.parameters.len() {
     if at < values.len() {
       values[at] = parameter(function: made, index: Int(at))
@@ -1079,11 +1102,12 @@ fn body(
       ()
     }
   }
-  for block in function.blocks {
-    for instruction in block.instructions {
-      at := instruction.defines.value
-      if at < value_types.len() && (instruction.gives == Wide || is_vector(instruction.gives)) {
-        value_types[at] = instruction.gives
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      defined := defines_at(code, at).value
+      given := gives_at(code, at)
+      if defined < value_types.len() && (given == Wide || is_vector(given)) {
+        value_types[defined] = given
         ()
       }
     }
@@ -1111,20 +1135,22 @@ fn body(
     block: 0,
   }
   mut here := BuiltHere { blocks: filled_list(count: values.len(), item: 0), block: 0 }
-  for at in block_order(function) {
-    match (function.blocks.get(at), blocks.get(at)) {
-      (Some(block), Some(llvm_block)) => {
+  for block_number in block_order(code) {
+    match blocks.get(block_number) {
+      Some(llvm_block) => {
         position_at_end(builder, block: llvm_block)
         latest.block += 1
         here.block += 1
-        for instruction in block.instructions {
-          built: LlvmValue? = if function.cleanups.get(instruction.defines) is Some(cleanup) {
+        for at in instructions_of(code, block: block_number) {
+          defined := defines_at(code, at)
+          built: LlvmValue? = if function.cleanups.get(defined) is Some(cleanup) {
             then := append_block(context: types.context, function: made)
             catch := append_block(context: types.context, function: made)
             value := instruction_value(
               place: Place { ...place, unwinding: (then, catch) },
               values,
-              instruction,
+              code,
+              at,
             )
             position_at_end(builder, block: catch)
             landing_pad(
@@ -1138,56 +1164,69 @@ fn body(
               unwinding,
               made,
               catch,
-              block: at,
+              block: block_number,
               mut pads,
             )
             position_at_end(builder, block: then)
             value
-          } else if flag_at(flags: memory.escaped, index: slot_of(instruction.operation)) {
-            instruction_value(place, values, instruction)
+          } else if flag_at(flags: memory.escaped, index: slot_of(code, at)) {
+            instruction_value(place, values, code, at)
           } else {
-            match instruction.operation {
-              ReadSlot(slot) => if latest_known(latest, slot: slot.value) {
-                operand(place, values, index: latest_value(latest, slot: slot.value))
-              } else {
-                loaded := instruction_value(place, values, instruction)
-                if loaded is Some(_) {
-                  noted_latest(mut latest, slot: slot.value, value: instruction.defines)
+            match opcode_at(code, at) {
+              ReadSlotOpcode => {
+                slot := SlotIndex(first_of(code, at))
+                if latest_known(latest, slot: slot.value) {
+                  operand(place, values, index: latest_value(latest, slot: slot.value))
+                } else {
+                  loaded := instruction_value(place, values, code, at)
+                  if loaded is Some(_) {
+                    noted_latest(mut latest, slot: slot.value, value: defined)
+                  }
+                  loaded
                 }
-                loaded
               },
-              WriteSlot { slot, value } => {
+              WriteSlotOpcode => {
+                slot := SlotIndex(first_of(code, at))
+                value := ValueIndex(second_of(code, at))
                 noted_latest(mut latest, slot: slot.value, value)
                 if flag_at(flags: memory.kept, index: slot.value) {
-                  instruction_value(place, values, instruction)
+                  instruction_value(place, values, code, at)
                 } else {
                   None
                 }
               },
-              SwapSlot { slot, value } => {
+              SwapSlotOpcode => {
+                slot := SlotIndex(first_of(code, at))
+                value := ValueIndex(second_of(code, at))
                 before: LlvmValue? = if latest_known(latest, slot: slot.value) {
                   if flag_at(flags: memory.kept, index: slot.value) {
-                    _ := instruction_value(place, values, instruction)
+                    _ := instruction_value(place, values, code, at)
                   }
                   operand(place, values, index: latest_value(latest, slot: slot.value))
                 } else {
-                  instruction_value(place, values, instruction)
+                  instruction_value(place, values, code, at)
                 }
                 noted_latest(mut latest, slot: slot.value, value)
                 before
               },
-              _ => instruction_value(place, values, instruction),
+              _ => instruction_value(place, values, code, at),
             }
           }
           match built {
-            Some(value) => if instruction.defines.value < values.len() {
-              values[instruction.defines.value] = value
-              mut here.blocks.put(index: instruction.defines.value, item: here.block)
+            Some(value) => if defined.value < values.len() {
+              values[defined.value] = value
+              mut here.blocks.put(index: defined.value, item: here.block)
             },
             None => {},
           }
         }
-        block_end(place, values, blocks, terminator: block.end, result: function.result)
+        block_end(
+          place,
+          values,
+          blocks,
+          terminator: terminator_at(code, block: block_number),
+          result:     function.result,
+        )
       },
       _ => {},
     }
@@ -1264,9 +1303,13 @@ fn drop_name(drop: PadDrop) -> String {
     Some(at) => f"{at}",
     None => "-",
   }
+  release := match drop.holder.released_by {
+    Some(release_value) => f"{drop.holder.release}@{drop.block}:{release_value.value}",
+    None => drop.holder.release,
+  }
   match drop.value {
-    Some(value) => f"v{drop.block}:{value.value}:{word}:{drop.holder.release}",
-    None => f"s{drop.holder.held}:{word}:{drop.holder.release}",
+    Some(value) => f"v{drop.block}:{value.value}:{word}:{release}",
+    None => f"s{drop.holder.held}:{word}:{release}",
   }
 }
 
@@ -1322,7 +1365,8 @@ fn landing_pad(
   }
   mut holders: []usize = []
   for holder in cleanup.drops {
-    if built_here(here, value: holder.held) || holder.held < function.parameters.len() {
+    if (built_here(here, value: holder.held) || holder.held < function.parameters.len())
+      && release_reached(here, function, holder) {
       mut holders.push(drop_key(
         mut pads,
         drop: PadDrop {
@@ -1338,8 +1382,16 @@ fn landing_pad(
     }
   }
   for holder in cleanup.slots {
+    if !release_reached(here, function, holder) {
+      continue
+    }
     if flag_at(flags: memory.kept, index: holder.held) {
-      mut holders.push(drop_key(mut pads, drop: PadDrop { holder, value: None, block: 0 }))
+      by_block := if holder.released_by is Some(_) {
+        block
+      } else {
+        0
+      }
+      mut holders.push(drop_key(mut pads, drop: PadDrop { holder, value: None, block: by_block }))
     } else {
       if latest_known(latest, slot: holder.held) {
         value := latest_value(latest, slot: holder.held)
@@ -1373,12 +1425,39 @@ fn pad_drop(place: Place, function: Routine, values: []LlvmValue, drop: PadDrop)
       builder: place.builder,
       type_:   value_type(
         types: place.types,
-        held:  slot_type(routine: function, slot: SlotIndex(drop.holder.held)),
+        held:  slot_type(routine: function, slot: drop.holder.held),
       ),
       address: slot_place(place, index: drop.holder.held),
     ),
   }
-  dropped_word(place, held, holder: drop.holder)
+  match drop.holder.released_by {
+    Some(release_value) => {
+      word := match drop.holder.word {
+        Some(at) => if type_of(value: held) != place.types.word {
+          extract_value(builder: place.builder, aggregate: held, index: Int(at))
+        } else {
+          held
+        },
+        None => held,
+      }
+      _ := call_named(
+        place,
+        name:      "strata.drop",
+        given:     place.types.void,
+        arguments: [word, as_pointer(place, value: operand(place, values, index: release_value))],
+      )
+    },
+    None => dropped_word(place, held, holder: drop.holder),
+  }
+}
+
+/// Whether the release of `holder` is in reach where the pad is: named, or held by a value the block built or a parameter.
+fn release_reached(here: BuiltHere, function: Routine, holder: CleanupDrop) -> Bool {
+  match holder.released_by {
+    Some(release_value) => built_here(here, value: release_value.value)
+      || release_value.value < function.parameters.len(),
+    None => true,
+  }
 }
 
 /// One more holder of `held`, or of its word `holder.word` when it has one and `held` is an aggregate: what a holder owed but not yet given at a call that unwinds needs before the pad's drops.
@@ -1411,46 +1490,55 @@ fn dropped_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
 type SlotsInMemory = { escaped: []Bool, kept: []Bool }
 
 /// The slot an operation reads or writes, or `usize.max` for none (`SlotAddress` counts as none: its slot is escaped).
-fn slot_of(_operation: Operation) -> usize {
-  match _operation {
-    ReadSlot(slot) => slot.value,
-    WriteSlot { slot, .. } => slot.value,
-    SwapSlot { slot, .. } => slot.value,
+fn slot_of(code: Code, at: usize) -> usize {
+  match opcode_at(code, at) {
+    ReadSlotOpcode | WriteSlotOpcode | SwapSlotOpcode => first_of(code, at),
     _ => 18446744073709551615,
   }
 }
 
 /// The slots of `function` in memory (`SlotsInMemory`).
-fn slots_in_memory(function: Routine) -> SlotsInMemory {
-  mut escaped := filled_list(count: function.slots, item: false)
-  mut kept := filled_list(count: function.slots, item: false)
-  mut written: []usize = filled_list(count: function.slots, item: 0)
+fn slots_in_memory(code: Code) -> SlotsInMemory {
+  mut escaped := filled_list(count: code.header.slots, item: false)
+  mut kept := filled_list(count: code.header.slots, item: false)
+  mut written: []usize = filled_list(count: code.header.slots, item: 0)
   mut block_number: usize = 0
-  for block in function.blocks {
+  for block_at in 0..block_count(code) {
     block_number += 1
-    for instruction in block.instructions {
-      match instruction.operation {
-        SlotAddress(slot) => if slot.value < function.slots {
-          escaped[slot.value] = true
-          kept[slot.value] = true
-          ()
-        },
-        ReadSlot(slot) => if slot.value < function.slots
-          && written.item(slot.value) != block_number {
-          kept[slot.value] = true
-          ()
-        },
-        SwapSlot { slot, .. } => if slot.value < function.slots {
-          if written.item(slot.value) != block_number {
+    for at in instructions_of(code, block: block_at) {
+      match opcode_at(code, at) {
+        SlotAddressOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          if slot.value < code.header.slots {
+            escaped[slot.value] = true
             kept[slot.value] = true
             ()
           }
-          written[slot.value] = block_number
-          ()
         },
-        WriteSlot { slot, .. } => if slot.value < function.slots {
-          written[slot.value] = block_number
-          ()
+        ReadSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          if slot.value < code.header.slots && written.item(slot.value) != block_number {
+            kept[slot.value] = true
+            ()
+          }
+        },
+        SwapSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          if slot.value < code.header.slots {
+            if written.item(slot.value) != block_number {
+              kept[slot.value] = true
+              ()
+            }
+            written[slot.value] = block_number
+            ()
+          }
+        },
+        WriteSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          if slot.value < code.header.slots {
+            written[slot.value] = block_number
+            ()
+          }
         },
         _ => {},
       }
@@ -2066,33 +2154,44 @@ fn vector_value(
 }
 
 /// Builds one instruction; the value it defines, if any.
-fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction) -> LlvmValue? {
+fn instruction_value(place: Place, values: []LlvmValue, code: Code, at: usize) -> LlvmValue? {
   builder := place.builder
   types := place.types
-  given := value_type(types, held: instruction.gives)
-  match instruction.operation {
-    IntegerConstant(value) => if instruction.gives == Wide {
-      constant_wide(integer: given, value: in_signed_range(value, wide: true))
-    } else {
-      constant_integer(integer: given, value: in_signed_range(value, wide: false))
-    },
-    Extend { value, signed } => cast(
-      builder,
-      opcode: number(if signed {
-        LLVMSEXT
+  given := value_type(types, held: gives_at(code, at))
+  match opcode_at(code, at) {
+    IntegerConstantOpcode => {
+      value := constant_at(code, number: first_of(code, at))
+      if gives_at(code, at) == Wide {
+        constant_wide(integer: given, value: in_signed_range(value, wide: true))
       } else {
-        LLVMZEXT
-      }),
-      value:  operand(place, values, index: value),
-      target: types.wide,
-    ),
-    Truncate(value) => cast(
-      builder,
-      opcode: number(LLVMTRUNC),
-      value:  operand(place, values, index: value),
-      target: types.word,
-    ),
-    Assemble(parts) => {
+        constant_integer(integer: given, value: in_signed_range(value, wide: false))
+      }
+    },
+    ExtendOpcode => {
+      value := ValueIndex(first_of(code, at))
+      signed := second_of(code, at) == 1
+      cast(
+        builder,
+        opcode: number(if signed {
+          LLVMSEXT
+        } else {
+          LLVMZEXT
+        }),
+        value:  operand(place, values, index: value),
+        target: types.wide,
+      )
+    },
+    TruncateOpcode => {
+      value := ValueIndex(first_of(code, at))
+      cast(
+        builder,
+        opcode: number(LLVMTRUNC),
+        value:  operand(place, values, index: value),
+        target: types.word,
+      )
+    },
+    AssembleOpcode => {
+      parts := values_at(code, start: first_of(code, at), count: second_of(code, at))
       mut assembled := poison(given)
       mut position := 0
       for part in parts {
@@ -2106,36 +2205,51 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       }
       assembled
     },
-    ExtractWord { aggregate, word } => extract_value(
-      builder,
-      aggregate: operand(place, values, index: aggregate),
-      index:     Int(word),
-    ),
-    InsertWord { aggregate, word, value } => insert_value(
-      builder,
-      aggregate: operand(place, values, index: aggregate),
-      value:     operand(place, values, index: value),
-      index:     Int(word),
-    ),
-    TextAddress(text) => block_address(
-      place,
-      global: place.texts.get(numbered(numbers: place.text_numbers, at: text)) or poison(
-        types.pointer,
-      ),
-    ),
-    IntegerAddress(integer) => block_address(
-      place,
-      global: place.integers.get(numbered(numbers: place.integer_numbers, at: integer)) or poison(
-        types.pointer,
-      ),
-    ),
-    GlobalAddress(cell) => cast(
-      builder,
-      opcode: number(LLVMPTRTOINT),
-      value:  global_cell(module: place.module, word: types.word, name: f"global.{cell}"),
-      target: types.word,
-    ),
-    FunctionAddress(function) => {
+    ExtractWordOpcode => {
+      aggregate := ValueIndex(first_of(code, at))
+      word := second_of(code, at)
+      extract_value(builder, aggregate: operand(place, values, index: aggregate), index: Int(word))
+    },
+    InsertWordOpcode => {
+      aggregate := ValueIndex(first_of(code, at))
+      word := second_of(code, at)
+      value := ValueIndex(third_of(code, at))
+      insert_value(
+        builder,
+        aggregate: operand(place, values, index: aggregate),
+        value:     operand(place, values, index: value),
+        index:     Int(word),
+      )
+    },
+    TextAddressOpcode => {
+      text := first_of(code, at)
+      block_address(
+        place,
+        global: place.texts.get(numbered(numbers: place.text_numbers, at: text)) or poison(
+          types.pointer,
+        ),
+      )
+    },
+    IntegerAddressOpcode => {
+      integer := first_of(code, at)
+      block_address(
+        place,
+        global: place.integers.get(
+          numbered(numbers: place.integer_numbers, at: integer),
+        ) or poison(types.pointer),
+      )
+    },
+    GlobalAddressOpcode => {
+      cell := name_at(code, number: first_of(code, at))
+      cast(
+        builder,
+        opcode: number(LLVMPTRTOINT),
+        value:  global_cell(module: place.module, word: types.word, name: f"global.{cell}"),
+        target: types.word,
+      )
+    },
+    FunctionAddressOpcode => {
+      function := name_at(code, number: first_of(code, at))
       found := function_in(module: place.module, name: llvm_name(function))
       cast(
         builder,
@@ -2144,41 +2258,54 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
         target: types.word,
       )
     },
-    WordArithmetic { operator, left, right } => if on_doubles(operator) {
-      as_word(
-        place,
-        value: binary(
+    WordArithmeticOpcode => {
+      operator := operator_of(code, at)
+      left := ValueIndex(first_of(code, at))
+      right := ValueIndex(second_of(code, at))
+      if on_doubles(operator) {
+        as_word(
+          place,
+          value: binary(
+            builder,
+            opcode: operator_code(operator),
+            left:   as_double(place, value: operand(place, values, index: left)),
+            right:  as_double(place, value: operand(place, values, index: right)),
+          ),
+        )
+      } else {
+        binary(
           builder,
           opcode: operator_code(operator),
-          left:   as_double(place, value: operand(place, values, index: left)),
-          right:  as_double(place, value: operand(place, values, index: right)),
-        ),
-      )
-    } else {
-      binary(
-        builder,
-        opcode: operator_code(operator),
-        left:   operand(place, values, index: left),
-        right:  operand(place, values, index: right),
-      )
+          left:   operand(place, values, index: left),
+          right:  operand(place, values, index: right),
+        )
+      }
     },
-    Compare { comparison, left, right } => if comparison == FloatLess
-      || comparison == FloatLessOrEqual {
-      float_compare(
-        builder,
-        predicate: predicate(comparison),
-        left:      as_double(place, value: operand(place, values, index: left)),
-        right:     as_double(place, value: operand(place, values, index: right)),
-      )
-    } else {
-      integer_compare(
-        builder,
-        predicate: predicate(comparison),
-        left:      operand(place, values, index: left),
-        right:     operand(place, values, index: right),
-      )
+    CompareOpcode => {
+      comparison := comparison_of(code, at)
+      left := ValueIndex(first_of(code, at))
+      right := ValueIndex(second_of(code, at))
+      if comparison == FloatLess || comparison == FloatLessOrEqual {
+        float_compare(
+          builder,
+          predicate: predicate(comparison),
+          left:      as_double(place, value: operand(place, values, index: left)),
+          right:     as_double(place, value: operand(place, values, index: right)),
+        )
+      } else {
+        integer_compare(
+          builder,
+          predicate: predicate(comparison),
+          left:      operand(place, values, index: left),
+          right:     operand(place, values, index: right),
+        )
+      }
     },
-    Overflows { operator, signed, left, right } => {
+    OverflowsOpcode => {
+      operator := overflow_operator_of(code, at)
+      signed := third_of(code, at) == 1
+      left := ValueIndex(first_of(code, at))
+      right := ValueIndex(second_of(code, at))
       first := operand(place, values, index: left)
       width := if typed_as(place, value: left) == Wide {
         "i128"
@@ -2210,7 +2337,9 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
         index:     1,
       )
     },
-    FloatRounded { value, format } => {
+    FloatRoundedOpcode => {
+      value := ValueIndex(first_of(code, at))
+      format := constant_at(code, number: detail_of(code, at))
       narrow := float_type(context: types.context, width: format)
       as_word(
         place,
@@ -2227,7 +2356,9 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
         ),
       )
     },
-    FloatFunction { value, function } => {
+    FloatFunctionOpcode => {
+      value := ValueIndex(first_of(code, at))
+      function := name_at(code, number: second_of(code, at))
       intrinsic := function_in(module: place.module, name: f"llvm.{function}.f64") or LlvmValue {
         pointer: null_pointer(),
       }
@@ -2241,29 +2372,39 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
         ),
       )
     },
-    BitWord(bit) => cast(
-      builder,
-      opcode: number(LLVMZEXT),
-      value:  operand(place, values, index: bit),
-      target: types.word,
-    ),
-    OnVectors { operator, operands } => vector_value(
-      place,
-      operator,
-      operands: [operand(place, values, index: taken) for taken in operands],
-      types_of: [typed_as(place, value: taken) for taken in operands],
-      gives:    instruction.gives,
-    ),
-    Load { address, offset, width } => {
-      at := memory_place(
+    BitWordOpcode => {
+      bit := ValueIndex(first_of(code, at))
+      cast(
+        builder,
+        opcode: number(LLVMZEXT),
+        value:  operand(place, values, index: bit),
+        target: types.word,
+      )
+    },
+    OnVectorsOpcode => {
+      operator := vector_operator_of(code, at)
+      operands := values_at(code, start: first_of(code, at), count: second_of(code, at))
+      vector_value(
+        place,
+        operator,
+        operands: [operand(place, values, index: taken) for taken in operands],
+        types_of: [typed_as(place, value: taken) for taken in operands],
+        gives:    gives_at(code, at),
+      )
+    },
+    LoadOpcode => {
+      address := ValueIndex(first_of(code, at))
+      offset := second_of(code, at)
+      width := width_of(code, at)
+      memory_at := memory_place(
         place,
         address: operand(place, values, index: address),
         offset:  Int(offset),
         width,
       )
       match width {
-        Whole => load(builder, type_: given, address: at, alignment: 8),
-        Unaligned => load(builder, type_: given, address: at, alignment: 1),
+        Whole => load(builder, type_: given, address: memory_at, alignment: 8),
+        Unaligned => load(builder, type_: given, address: memory_at, alignment: 1),
         Narrow { signed, .. } => cast(
           builder,
           opcode: number(if signed {
@@ -2271,7 +2412,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
           } else {
             LLVMZEXT
           }),
-          value:  load(builder, type_: memory_type(place, width), address: at),
+          value:  load(builder, type_: memory_type(place, width), address: memory_at),
           target: types.word,
         ),
         Float32 => as_word(
@@ -2279,14 +2420,18 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
           value: cast(
             builder,
             opcode: number(LLVMFPEXT),
-            value:  load(builder, type_: types.float, address: at),
+            value:  load(builder, type_: types.float, address: memory_at),
             target: types.double,
           ),
         ),
       }
     },
-    Store { address, offset, value, width } => {
-      at := memory_place(
+    StoreOpcode => {
+      address := ValueIndex(first_of(code, at))
+      offset := second_of(code, at)
+      value := ValueIndex(third_of(code, at))
+      width := width_of(code, at)
+      memory_at := memory_place(
         place,
         address: operand(place, values, index: address),
         offset:  Int(offset),
@@ -2294,8 +2439,8 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       )
       stored := operand(place, values, index: value)
       match width {
-        Whole => store(builder, value: stored, address: at, alignment: 8),
-        Unaligned => store(builder, value: stored, address: at, alignment: 1),
+        Whole => store(builder, value: stored, address: memory_at, alignment: 8),
+        Unaligned => store(builder, value: stored, address: memory_at, alignment: 1),
         Narrow { .. } => store(
           builder,
           value:   cast(
@@ -2304,7 +2449,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
             value:  stored,
             target: memory_type(place, width),
           ),
-          address: at,
+          address: memory_at,
         ),
         Float32 => store(
           builder,
@@ -2314,45 +2459,72 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
             value:  as_double(place, value: stored),
             target: types.float,
           ),
-          address: at,
+          address: memory_at,
         ),
       }
       None
     },
-    Replace { address, offset, value } => {
-      at := memory_place(
+    ReplaceOpcode => {
+      address := ValueIndex(first_of(code, at))
+      offset := second_of(code, at)
+      value := ValueIndex(third_of(code, at))
+      memory_at := memory_place(
         place,
         address: operand(place, values, index: address),
         offset:  Int(offset),
         width:   Whole,
       )
-      before := load(builder, type_: given, address: at, alignment: 8)
-      store(builder, value: operand(place, values, index: value), address: at, alignment: 8)
+      before := load(builder, type_: given, address: memory_at, alignment: 8)
+      store(builder, value: operand(place, values, index: value), address: memory_at, alignment: 8)
       before
     },
-    PartAddress { block, offset } => binary(
-      builder,
-      opcode: number(LLVMADD),
-      left:   operand(place, values, index: block),
-      right:  word_constant(place, value: Int(offset) * 8),
-    ),
-    ReadSlot(slot) => load(builder, type_: given, address: slot_place(place, index: slot.value)),
-    SwapSlot { slot, value } => {
-      at := slot_place(place, index: slot.value)
-      before := load(builder, type_: given, address: at)
-      store(builder, value: operand(place, values, index: value), address: at)
+    PartAddressOpcode => {
+      block := ValueIndex(first_of(code, at))
+      offset := second_of(code, at)
+      binary(
+        builder,
+        opcode: number(LLVMADD),
+        left:   operand(place, values, index: block),
+        right:  word_constant(place, value: Int(offset) * 8),
+      )
+    },
+    ReadSlotOpcode => {
+      slot := SlotIndex(first_of(code, at))
+      load(builder, type_: given, address: slot_place(place, index: slot.value))
+    },
+    SwapSlotOpcode => {
+      slot := SlotIndex(first_of(code, at))
+      value := ValueIndex(second_of(code, at))
+      memory_at := slot_place(place, index: slot.value)
+      before := load(builder, type_: given, address: memory_at)
+      store(builder, value: operand(place, values, index: value), address: memory_at)
       before
     },
-    Same(value) => operand(place, values, index: value),
-    Take(value) => operand(place, values, index: value),
-    Move(value) => operand(place, values, index: value),
-    Unique { value, copy } => call_named(
-      place,
-      name:      copy,
-      given:     types.word,
-      arguments: [operand(place, values, index: value)],
-    ),
-    WriteSlot { slot, value } => {
+    SameOpcode => {
+      value := ValueIndex(first_of(code, at))
+      operand(place, values, index: value)
+    },
+    TakeOpcode => {
+      value := ValueIndex(first_of(code, at))
+      operand(place, values, index: value)
+    },
+    MoveOpcode => {
+      value := ValueIndex(first_of(code, at))
+      operand(place, values, index: value)
+    },
+    UniqueOpcode => {
+      value := ValueIndex(first_of(code, at))
+      copy := name_at(code, number: second_of(code, at))
+      call_named(
+        place,
+        name:      copy,
+        given:     types.word,
+        arguments: [operand(place, values, index: value)],
+      )
+    },
+    WriteSlotOpcode => {
+      slot := SlotIndex(first_of(code, at))
+      value := ValueIndex(second_of(code, at))
       store(
         builder,
         value:   operand(place, values, index: value),
@@ -2360,26 +2532,33 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       )
       None
     },
-    SlotAddress(slot) => cast(
-      builder,
-      opcode: number(LLVMPTRTOINT),
-      value:  slot_place(place, index: slot.value),
-      target: types.word,
-    ),
-    CallNamed { function, arguments } => {
+    SlotAddressOpcode => {
+      slot := SlotIndex(first_of(code, at))
+      cast(
+        builder,
+        opcode: number(LLVMPTRTOINT),
+        value:  slot_place(place, index: slot.value),
+        target: types.word,
+      )
+    },
+    CallNamedOpcode => {
+      function := name_at(code, number: first_of(code, at))
+      arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
       made := call_named(
         place,
         name: function,
         given,
         arguments: [operand(place, values, index: argument) for argument in arguments],
       )
-      if instruction.gives == Nothing {
+      if gives_at(code, at) == Nothing {
         None
       } else {
         made
       }
     },
-    CallAddress { address, arguments } => {
+    CallAddressOpcode => {
+      address := ValueIndex(first_of(code, at))
+      arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
       passed := [operand(place, values, index: argument) for argument in arguments]
       made := called(
         place,
@@ -2387,13 +2566,14 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
         function:  as_pointer(place, value: operand(place, values, index: address)),
         arguments: passed,
       )
-      if instruction.gives == Nothing {
+      if gives_at(code, at) == Nothing {
         None
       } else {
         made
       }
     },
-    Dup(value) => {
+    DupOpcode => {
+      value := ValueIndex(first_of(code, at))
       _ := call_named(
         place,
         name:      "strata.dup",
@@ -2402,7 +2582,8 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       )
       None
     },
-    Retain(value) => {
+    RetainOpcode => {
+      value := ValueIndex(first_of(code, at))
       _ := call_named(
         place,
         name:      "strata.dup",
@@ -2411,7 +2592,10 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       )
       None
     },
-    TakeOut { value, block, offset } => {
+    TakeOutOpcode => {
+      value := ValueIndex(first_of(code, at))
+      block := ValueIndex(second_of(code, at))
+      offset := third_of(code, at)
       _ := call_named(
         place,
         name:      "strata.take",
@@ -2424,15 +2608,21 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       )
       None
     },
-    Drop { value, release } => {
+    DropOpcode => {
+      value := ValueIndex(first_of(code, at))
+      release := name_at(code, number: second_of(code, at))
       dropped(place, value: operand(place, values, index: value), release)
       None
     },
-    Release { value, release } => {
+    ReleaseOpcode => {
+      value := ValueIndex(first_of(code, at))
+      release := name_at(code, number: second_of(code, at))
       dropped(place, value: operand(place, values, index: value), release)
       None
     },
-    DropBy { value, release } => {
+    DropByOpcode => {
+      value := ValueIndex(first_of(code, at))
+      release := ValueIndex(second_of(code, at))
       _ := call_named(
         place,
         name:      "strata.drop",
@@ -2487,7 +2677,7 @@ pub fn fallback_plan(
   groups: usize where it > 0,
 ) -> ModulePlan {
   program := plan.program
-  mut functions: []Routine = []
+  mut functions: []Code = []
   mut digests: []String = []
   mut defined: Set[String] = Set {}
   mut called := set(plan.exported)
@@ -2496,12 +2686,12 @@ pub fn fallback_plan(
   mut at: usize = 0
   mut left: usize = 0
   for function in program.functions {
-    if names.contains(function.name) {
+    if names.contains(function.header.name) {
       left += 1
       if (left - 1) % groups == group {
         mut functions.push(function)
         mut digests.push(plan.digests.get(at) or "")
-        mut defined.insert(function.name)
+        mut defined.insert(function.header.name)
         match plan.uses.get(at) {
           Some(uses) => {
             for name in uses.called {

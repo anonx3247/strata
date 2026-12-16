@@ -49,6 +49,9 @@ use backend.mir.{
   DropBy,
   Retain,
   Release,
+  encode,
+  routines_of,
+  CountedBy,
 }
 use backend.mir.model.{World, Ignored, run, agree}
 
@@ -57,12 +60,13 @@ pub let SHARED_SUFFIX: String = "$shared"
 
 /// A program in which each class of routines alike but for the names they hold (`shape_of`), of at least two routines and where sharing makes fewer instructions (`worth_sharing`), is one body (`shared_body`) and an instance per routine (`instance_of`). The body is made from a routine of the class named in `hot` when there is one, else from its first.
 pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
+  decoded := routines_of(program)
   mut routines: Set[String] = Set {}
-  for routine in program.functions {
+  for routine in decoded {
     mut routines.insert(routine.name)
   }
   mut sizes: Dict[[]usize, usize] = Dict {}
-  for routine in program.functions {
+  for routine in decoded {
     if may_share(routine) {
       size := size_of(routine)
       count := sizes.get(size) or 0
@@ -72,7 +76,7 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
   mut class_of_shape: Dict[Shape, usize] = Dict {}
   mut by_class: Dict[usize, []usize] = Dict {}
   mut position: usize = 0
-  for routine in program.functions {
+  for routine in decoded {
     if may_share(routine) && (sizes.get(size_of(routine)) or 0) > 1 {
       shape := shape_of(routine, routines)
       class := match class_of_shape.get(shape) {
@@ -96,7 +100,7 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
     if class.len() < 2 {
       continue
     }
-    mut chosen := [program.functions[at] for at in class]
+    mut chosen := [decoded[at] for at in class]
     mut first: usize = 0
     mut at: usize = 0
     for routine in chosen {
@@ -140,11 +144,11 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
   }
   mut functions: []Routine = []
   mut at: usize = 0
-  for routine in program.functions {
+  for routine in decoded {
     mut functions.push(replaced.get(at) or routine)
     at += 1
   }
-  Program { ...program, functions: functions + bodies }
+  Program { ...program, functions: [encode(routine) for routine in functions + bodies] }
 }
 
 /// The numbers two routines of one shape (`shape_of`) have alike: instructions, blocks, values, slots and parameters.
@@ -311,6 +315,7 @@ fn unnamed_kind(kind: Kind) -> Kind {
   match kind {
     Counted { .. } => Counted { release: "" },
     Plain => Plain,
+    CountedBy { release } => CountedBy { release },
   }
 }
 

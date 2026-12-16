@@ -2,15 +2,28 @@
 
 use backend.mir.{
   Program,
-  Routine,
-  BasicBlock,
   Terminator,
   BlockIndex,
   Jump,
   Branch,
-  Unreachable,
-  TextAddress,
-  CallNamed,
+  encode,
+  BranchEnding,
+  Code,
+  JumpEnding,
+  TextAddressOpcode,
+  UnreachableEnding,
+  decode,
+  block_count,
+  calls_named,
+  defines_at,
+  end_first_of,
+  ending_at,
+  first_of,
+  instruction_count_of,
+  instructions_of,
+  opcode_at,
+  second_of,
+  third_of,
 }
 use backend.mir.control.unreached_removed
 use backend.mir.model.{World, Ignored, run, agree}
@@ -18,58 +31,63 @@ use backend.mir.model.{World, Ignored, run, agree}
 /// A program whose routines each keep one panic block per text (`routine_panics_merged`).
 pub fn panics_merged(program: Program) -> Program {
   mut merged := program
-  merged.functions = [routine_panics_merged(routine) for routine in program.functions]
+  merged.functions = [routine_panics_merged(code) for code in program.functions]
   merged
 }
 
 /// A routine whose panic blocks (`panic_text`) of one text are one: each jump or branch to a later one goes to the first, and the blocks left unreached are removed.
-pub fn routine_panics_merged(routine: Routine) -> Routine {
+pub fn routine_panics_merged(code: Code) -> Code {
   mut first_of_text: Dict[usize, usize] = Dict {}
   mut target: Dict[usize, usize] = Dict {}
-  mut index: usize = 0
-  for block in routine.blocks {
-    match panic_text(block) {
+  for block in 0..block_count(code) {
+    match panic_text(code, block) {
       Some(text) => match first_of_text.get(text) {
         Some(first) => {
-          mut target.insert(key: index, value: first)
+          mut target.insert(key: block, value: first)
         },
         None => {
-          mut first_of_text.insert(key: text, value: index)
+          mut first_of_text.insert(key: text, value: block)
         },
       },
       None => {},
     }
-    index += 1
   }
   if target.len() == 0 {
-    return routine
+    return code
   }
-  mut redirected := routine
-  redirected.blocks = [BasicBlock {
-    instructions: block.instructions,
-    end: redirected_end(end: block.end, target),
-  } for block in routine.blocks]
-  unreached_removed(routine: redirected)
+  mut redirected := code
+  for block in 0..block_count(code) {
+    match ending_at(code, block) {
+      JumpEnding => {
+        to := end_first_of(code, block)
+        mut redirected.end_first.put(index: block, item: target.get(to) or to)
+      },
+      BranchEnding => {
+        then := redirected.end_second.item(block)
+        otherwise := redirected.end_third.item(block)
+        mut redirected.end_second.put(index: block, item: target.get(then) or then)
+        mut redirected.end_third.put(index: block, item: target.get(otherwise) or otherwise)
+      },
+      _ => {},
+    }
+  }
+  encode(routine: unreached_removed(routine: decode(code: redirected)))
 }
 
 /// The text a block panics with, when it does nothing else: a `TextAddress`, a call of `strata_panic` with it, and `Unreachable`.
-fn panic_text(block: BasicBlock) -> usize? {
-  if block.instructions.len() != 2 || !(block.end is Unreachable) {
+fn panic_text(code: Code, block: usize) -> usize? {
+  if instruction_count_of(code, block) != 2 || ending_at(code, block) != UnreachableEnding {
     return None
   }
-  address := block.instructions[0]
-  call := block.instructions[1]
-  match address.operation {
-    TextAddress(text) => match call.operation {
-      CallNamed { function, arguments } => if function == "strata_panic"
-        && arguments == [address.defines] {
-        text
-      } else {
-        None
-      },
-      _ => None,
-    },
-    _ => None,
+  address := instructions_of(code, block).start
+  call := address + 1
+  if opcode_at(code, at: address) == TextAddressOpcode
+    && calls_named(code, at: call, name: "strata_panic")
+    && third_of(code, at: call) == 1
+    && code.extra.item(second_of(code, at: call)) == defines_at(code, at: address).value {
+    first_of(code, at: address)
+  } else {
+    None
   }
 }
 
