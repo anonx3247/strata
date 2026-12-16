@@ -4,6 +4,7 @@ use syntax.tree.{Expression, Module, ModulePath}
 use syntax.walk.without_places
 use syntax.program.{Package, PackageModule}
 use syntax.codec.{
+  TreeDecode,
   TreeWriter,
   TreeReader,
   TreeDecodeError,
@@ -99,7 +100,7 @@ pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
 /// A module read back from its bytes in the tree codec, its keys renumbered into the run `names` names.
 pub fn decoded_module(names: RunNames, module_id: u32, bytes: []u8) -> Module ! TreeDecodeError {
   (module, _) := decoded_module_types(names, module_id, bytes)!
-  Ok(module)
+  module
 }
 
 /// `decoded_module`, with the node types its tree holds, each once, by place.
@@ -117,13 +118,22 @@ pub fn decoded_module_types(
     types: [],
   }
   take_key_table(mut reader)!
-  module := Module.decode(mut reader)!
-  Ok((module, reader.types))
+  module := decoded_tree(mut reader)!
+  (module, reader.types)
+}
+
+/// A module's tree read by its derived impl.
+fn decoded_tree(mut reader: TreeReader) -> Module ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
 }
 
 /// A module of a run reads back from its bytes as itself, up to where the store put its types (`without_places`).
 pub law tree_round_trip(names: RunNames, placed: PackageModule)
-  holds match decoded_module(names, module_id: placed.module_id, bytes: encoded_module(names, placed)) {
+  holds match decoded_module(
+    names,
+    module_id: placed.module_id,
+    bytes:     encoded_module(names, placed),
+  ) {
     Ok(read) => without_places(module: read) == without_places(module: placed.module),
     Err(_) => false,
   }
