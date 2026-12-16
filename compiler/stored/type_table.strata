@@ -1,0 +1,386 @@
+//! Types as words: each type held once in a table, a type its number there, so equal types have one id.
+
+use syntax.tree.{
+  Id,
+  NodeIndex,
+  Expression,
+  ExpressionForm,
+  Parameter,
+  ParameterMode,
+  Field,
+  Local,
+  KnownType,
+  SelfType,
+  Global,
+  TypeApplication,
+  TupleType,
+  SumType,
+  FunctionType,
+  RecordType,
+  Refinement,
+  Named,
+  Hole,
+}
+use stored.identity.same_type
+
+/// A type's number in a `TypeTable`.
+pub distinct type TypeId = u32
+
+/// How many types a table holds at most: an id is a `u32`.
+pub let TYPES_BOUND: usize = 4294967295
+
+/// A function type's parameter, its type by id.
+pub type ParameterPart = {
+  pub id:      Id?,
+  pub type_:   TypeId,
+  pub mode:    ParameterMode,
+  pub default: Expression?,
+}
+
+/// A record type's field, its type by id.
+pub type FieldPart = { pub id: Id, pub public: Bool, pub type_: TypeId, pub default: Expression? }
+
+/// One type, its parts by id: hashing and comparing a node reads its own words, not its parts' trees.
+pub type TypeNode =
+  | NamedNode { pub key: Id }
+  | AppliedNode { pub generic: TypeId, pub arguments: []TypeId }
+  | TupleNode { pub elements: []TypeId }
+  | SumNode { pub members: []TypeId }
+  | FunctionNode { pub parameters: []ParameterPart, pub result: TypeId }
+  | RecordNode { pub fields: []FieldPart, pub open: Bool }
+  | ParameterNode { pub binder: NodeIndex }
+  | KnownNode { pub binder: NodeIndex }
+  | SelfNode
+  | RefinedNode { pub base: TypeId, pub predicate: Expression }
+  | NamedRefinementNode { pub id: Id, pub inner: TypeId }
+  /// Any other form a type is written in (a hole, arithmetic in a type, a value argument): kept whole.
+  | WholeNode { pub form: ExpressionForm }
+
+/// Each node once: `nodes` by id and `ids` by node.
+pub type TypeTable = { pub nodes: []TypeNode, pub ids: Dict[TypeNode, TypeId] }
+
+/// A table with no type.
+pub fn empty_types() -> TypeTable {
+  TypeTable { nodes: [], ids: Dict {} }
+}
+
+/// Whether `id` numbers a node of `table`.
+pub fn holds_type(table: TypeTable, id: TypeId) -> Bool {
+  usize(id.value) < table.nodes.len()
+}
+
+/// The node `id` numbers in `table`.
+pub fn node_of(table: TypeTable, id: TypeId) -> TypeNode
+  requires holds_type(table, id) {
+  table.nodes[usize(id.value)]
+}
+
+/// The id of `node` in `table`, if it holds it: the one `ids` gives, when its node is `node`.
+pub fn find(table: TypeTable, node: TypeNode) -> TypeId?
+  ensures it is Some(found) ==> holds_type(table, id: found) && node_of(table, id: found) == node {
+  match table.ids.get(node) {
+    Some(found) => if usize(found.value) < table.nodes.len()
+      && table.nodes[usize(found.value)] == node {
+      found
+    } else {
+      None
+    },
+    None => None,
+  }
+}
+
+/// The id of `node`, added to `table` when it lacks it.
+pub fn intern(mut table: TypeTable, node: TypeNode) -> TypeId
+  requires table.nodes.len() < TYPES_BOUND
+  ensures table.nodes.slice(from: 0, to: old table.nodes.len()) == old table.nodes
+  ensures holds_type(table, id: it) && node_of(table, id: it) == node {
+  match find(table, node) {
+    Some(found) => found,
+    None => {
+      id := TypeId(u32(table.nodes.len()) except 0)
+      mut table.nodes.push(node)
+      mut table.ids.insert(key: node, value: id)
+      id
+    },
+  }
+}
+
+/// Interning one node twice gives one id.
+law intern_twice_same(table: TypeTable, node: TypeNode)
+  requires table.nodes.len() + 1 < TYPES_BOUND
+  holds {
+    mut grown := table
+    first := intern(table: mut grown, node)
+    second := intern(table: mut grown, node)
+    first == second
+  }
+
+/// The id of a type written as an expression, its parts interned first.
+pub fn intern_type(mut table: TypeTable, type_: Expression) -> TypeId {
+  node: TypeNode = match type_.form {
+    Global { key } => NamedNode { key },
+    TypeApplication { generic, arguments } => AppliedNode {
+      generic: intern_type(mut table, type_: generic),
+      arguments: interned_all(mut table, types: arguments),
+    },
+    TupleType { elements } => TupleNode { elements: interned_all(mut table, types: elements) },
+    SumType { members } => SumNode { members: interned_all(mut table, types: members) },
+    FunctionType { parameters, result } => {
+      mut parts: []ParameterPart = list_with_room(room: parameters.len())
+      for parameter in parameters {
+        mut parts.push(
+          ParameterPart {
+            id: parameter.id,
+            type_: intern_type(mut table, type_: parameter.type_),
+            mode: parameter.mode,
+            default: parameter.default,
+          },
+        )
+      }
+      FunctionNode { parameters: parts, result: intern_type(mut table, type_: result) }
+    },
+    RecordType { fields, open } => {
+      mut parts: []FieldPart = list_with_room(room: fields.len())
+      for field in fields {
+        mut parts.push(
+          FieldPart {
+            id: field.id,
+            public: field.public,
+            type_: intern_type(mut table, type_: field.type_),
+            default: field.default,
+          },
+        )
+      }
+      RecordNode { fields: parts, open }
+    },
+    Local { binder } => ParameterNode { binder },
+    KnownType { binder } => KnownNode { binder },
+    SelfType => SelfNode,
+    Refinement { base, predicate } => RefinedNode {
+      base: intern_type(mut table, type_: base),
+      predicate,
+    },
+    Named { id, inner } => NamedRefinementNode { id, inner: intern_type(mut table, type_: inner) },
+    form => WholeNode { form },
+  }
+  if table.nodes.len() >= TYPES_BOUND {
+    return 0
+  }
+  intern(mut table, node)
+}
+
+/// The ids of `types`, in order.
+fn interned_all(mut table: TypeTable, types: []Expression) -> []TypeId {
+  mut ids: []TypeId = list_with_room(room: types.len())
+  for item in types {
+    mut ids.push(intern_type(mut table, type_: item))
+  }
+  ids
+}
+
+/// The type `id` numbers, as an expression; an id the table lacks, or a part not numbered below its type (`intern_type` numbers parts first), gives a hole.
+pub fn expression_of(table: TypeTable, id: TypeId) -> Expression
+  decreases id.value {
+  if !holds_type(table, id) {
+    return unknown_part()
+  }
+  form := match node_of(table, id) {
+    NamedNode { key } => Global { key },
+    AppliedNode { generic, arguments } => TypeApplication {
+      generic: if generic.value < id.value {
+        expression_of(table, id: generic)
+      } else {
+        unknown_part()
+      },
+      arguments: [if argument.value < id.value {
+        expression_of(table, id: argument)
+      } else {
+        unknown_part()
+      } for argument in arguments],
+    },
+    TupleNode { elements } => TupleType {
+      elements: [if element.value < id.value {
+        expression_of(table, id: element)
+      } else {
+        unknown_part()
+      } for element in elements],
+    },
+    SumNode { members } => SumType {
+      members: [if member.value < id.value {
+        expression_of(table, id: member)
+      } else {
+        unknown_part()
+      } for member in members],
+    },
+    FunctionNode { parameters, result } => FunctionType {
+      parameters: [Parameter {
+        id: part.id,
+        type_: if part.type_.value < id.value {
+          expression_of(table, id: part.type_)
+        } else {
+          unknown_part()
+        },
+        mode: part.mode,
+        default: part.default,
+      } for part in parameters],
+      result: if result.value < id.value {
+        expression_of(table, id: result)
+      } else {
+        unknown_part()
+      },
+    },
+    RecordNode { fields, open } => RecordType {
+      fields: [Field {
+        id: part.id,
+        public: part.public,
+        type_: if part.type_.value < id.value {
+          expression_of(table, id: part.type_)
+        } else {
+          unknown_part()
+        },
+        default: part.default,
+      } for part in fields],
+      open,
+    },
+    ParameterNode { binder } => Local { binder },
+    KnownNode { binder } => KnownType { binder },
+    SelfNode => SelfType,
+    RefinedNode { base, predicate } => Refinement {
+      base: if base.value < id.value {
+        expression_of(table, id: base)
+      } else {
+        unknown_part()
+      },
+      predicate,
+    },
+    NamedRefinementNode { id: named, inner } => Named {
+      id: named,
+      inner: if inner.value < id.value {
+        expression_of(table, id: inner)
+      } else {
+        unknown_part()
+      },
+    },
+    WholeNode { form } => form,
+  }
+  Expression { type_: None, form }
+}
+
+/// A type part `expression_of` cannot read.
+fn unknown_part() -> Expression {
+  Expression { type_: None, form: Hole { choices: [] } }
+}
+
+/// A type read back from its id is the same type.
+law interned_same_type(table: TypeTable, type_: Expression)
+  holds {
+    mut grown := table
+    id := intern_type(table: mut grown, type_)
+    same_type(first: expression_of(table: grown, id), second: type_)
+  }
+
+/// What a task adds to a table it reads but does not change: nodes numbered from `base_len` on, in the order added.
+pub type TypeOverlay = { pub base_len: usize, pub added: TypeTable }
+
+/// An overlay on a table of `base_len` types, with nothing added.
+pub fn overlay_on(base: TypeTable) -> TypeOverlay {
+  TypeOverlay { base_len: base.nodes.len(), added: empty_types() }
+}
+
+/// The id of `node` as the task sees it: the base's when the base holds it, else past the base in the overlay.
+pub fn intern_over(base: TypeTable, mut overlay: TypeOverlay, node: TypeNode) -> TypeId {
+  match find(table: base, node) {
+    Some(found) => found,
+    None => {
+      if overlay.added.nodes.len() >= TYPES_BOUND {
+        return 0
+      }
+      local := intern(table: mut overlay.added, node)
+      TypeId(u32(overlay.base_len + usize(local.value)) except 0)
+    },
+  }
+}
+
+/// The node an id numbers as the task sees it.
+pub fn node_over(base: TypeTable, overlay: TypeOverlay, id: TypeId) -> TypeNode? {
+  at := usize(id.value)
+  if at < overlay.base_len {
+    if at < base.nodes.len() {
+      return base.nodes[at]
+    }
+    return None
+  }
+  local := at - overlay.base_len
+  if local < overlay.added.nodes.len() {
+    overlay.added.nodes[local]
+  } else {
+    None
+  }
+}
+
+/// Adds an overlay's nodes to `table`, in order, and gives each overlay id's id there: `renumbered(ids, id)` maps an id the task gave.
+pub fn merge_overlay(mut table: TypeTable, overlay: TypeOverlay) -> []TypeId {
+  mut ids: []TypeId = list_with_room(room: overlay.added.nodes.len())
+  for node in overlay.added.nodes {
+    moved := renumbered_node(base_len: overlay.base_len, ids, node)
+    if table.nodes.len() >= TYPES_BOUND {
+      mut ids.push(TypeId(0))
+    } else {
+      mut ids.push(intern(mut table, node: moved))
+    }
+  }
+  ids
+}
+
+/// The id an overlay's task gave, in the table its overlay was merged into: below `base_len` unchanged, past it by `ids`.
+pub fn renumbered(base_len: usize, ids: []TypeId, id: TypeId) -> TypeId {
+  at := usize(id.value)
+  if at < base_len {
+    return id
+  }
+  local := at - base_len
+  if local < ids.len() {
+    ids[local]
+  } else {
+    id
+  }
+}
+
+/// `node` with its parts renumbered: its parts come before it in the overlay, so `ids` holds them.
+fn renumbered_node(base_len: usize, ids: []TypeId, node: TypeNode) -> TypeNode {
+  match node {
+    AppliedNode { generic, arguments } => AppliedNode {
+      generic: renumbered(base_len, ids, id: generic),
+      arguments: [renumbered(base_len, ids, id: argument) for argument in arguments],
+    },
+    TupleNode { elements } => TupleNode {
+      elements: [renumbered(base_len, ids, id: element) for element in elements],
+    },
+    SumNode { members } => SumNode {
+      members: [renumbered(base_len, ids, id: member) for member in members],
+    },
+    FunctionNode { parameters, result } => FunctionNode {
+      parameters: [ParameterPart {
+        ...part,
+        type_: renumbered(base_len, ids, id: part.type_),
+      } for part in parameters],
+      result: renumbered(base_len, ids, id: result),
+    },
+    RecordNode { fields, open } => RecordNode {
+      fields: [FieldPart {
+        ...part,
+        type_: renumbered(base_len, ids, id: part.type_),
+      } for part in fields],
+      open,
+    },
+    RefinedNode { base, predicate } => RefinedNode {
+      base: renumbered(base_len, ids, id: base),
+      predicate,
+    },
+    NamedRefinementNode { id, inner } => NamedRefinementNode {
+      id,
+      inner: renumbered(base_len, ids, id: inner),
+    },
+    _ => node,
+  }
+}
