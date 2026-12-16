@@ -332,6 +332,13 @@ pub type FlatDefinition = {
   pub parents: []u32,
   /// Each node's type: its place among its module's types (`PackageModule.types`) plus 1, 0 for none or not placed yet.
   pub types: []u32 = [],
+  /// Node i's own fields as words: `payloads[payload_starts[i]..payload_starts[i + 1]]`; empty until written.
+  pub payload_starts: []u32 = [],
+  pub payloads:       []u64 = [],
+  /// The texts the payloads hold, by offset.
+  pub texts: []u8 = [],
+  /// The run's module number of each module the payloads' ids name, by slot.
+  pub slots: []u32 = [],
 }
 
 /// The arrays agree with the boxed order (SPEC.md 3.1).
