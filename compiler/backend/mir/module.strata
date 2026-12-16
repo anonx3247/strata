@@ -248,13 +248,16 @@ pub type Terminator =
   /// After a call that never returns.
   | Unreachable
 
-/// A block: its instructions and its end. `parameters` are values the block defines on entry, each given by every edge into it, the edge's arguments in `arguments` by the end's successor position (`successors`).
+/// A block: its instructions and its end. `parameters` are the values the block defines on entry, each given by every edge into it, the edge's arguments in `arguments` by the end's successor position (`successors`).
 pub type BasicBlock = {
   pub instructions: []Instruction,
   pub end:          Terminator,
-  pub parameters:   []ValueIndex = [],
+  pub parameters:   []BlockParameter = [],
   pub arguments:    [][]ValueIndex = [],
 }
+
+/// A value a block defines on entry, and its type.
+pub type BlockParameter = { pub value: ValueIndex, pub gives: ValueType }
 
 pub type Routine = {
   pub name:       String,
@@ -460,7 +463,7 @@ pub type Code = {
   pub lent_from: []usize = [],
   /// Each slot's `SlotMark`, by its index; a slot past the end is unmarked.
   pub slot_marks: []SlotMark = [],
-  /// Block `b`'s parameters: `block_parameter_count[b]` numbers of `extra` from `block_parameter_start[b]`; a block past the end has none.
+  /// Block `b`'s parameters: `block_parameter_count[b]` pairs of numbers of `extra` from `block_parameter_start[b]`, each a value and the number of its type in `types`; a block past the end has none.
   pub block_parameter_start: []usize = [],
   pub block_parameter_count: []usize = [],
   /// The arguments the end of block `b` gives its successor at `position` (0 or 1): `edge_argument_count[2b + position]` numbers of `extra` from `edge_argument_start[2b + position]`; an edge past the end gives none.
@@ -2616,7 +2619,7 @@ pub fn encode(routine: Routine) -> Code {
     }
     ended_block(mut code, start, end: block.end)
     if block.parameters.len() > 0 {
-      set_block_parameters(mut code, block: block_number, values: block.parameters)
+      set_block_parameters(mut code, block: block_number, parameters: block.parameters)
     }
     mut position: usize = 0
     for arguments in block.arguments {
@@ -2694,13 +2697,16 @@ fn code_of_one(routine: Routine, instruction: Instruction) -> Code {
 }
 
 /// The parameters of `block`: none when the code gives it none.
-pub fn parameters_of(code: Code, block: usize) -> []ValueIndex {
+pub fn parameters_of(code: Code, block: usize) -> []BlockParameter {
   count := code.block_parameter_count.get(block) or 0
   if count == 0 {
     return []
   }
   start := code.block_parameter_start.get(block) or 0
-  [ValueIndex(code.extra.get(start + at) or 0) for at in 0..count]
+  [BlockParameter {
+    value: ValueIndex(code.extra.get(start + 2 * at) or 0),
+    gives: code.types.get(code.extra.get(start + 2 * at + 1) or 0) or Word,
+  } for at in 0..count]
 }
 
 /// The arguments `block`'s end gives its successor at `position`: none when the code gives none.
@@ -2714,16 +2720,21 @@ pub fn edge_arguments_of(code: Code, block, position: usize) -> []ValueIndex {
   [ValueIndex(code.extra.get(start + at) or 0) for at in 0..count]
 }
 
-/// Sets `block`'s parameters to `values`.
-pub fn set_block_parameters(mut code: Code, block: usize, values: []ValueIndex) {
+/// Sets `block`'s parameters to `parameters`.
+pub fn set_block_parameters(mut code: Code, block: usize, parameters: []BlockParameter) {
   while code.block_parameter_count.len() <= block {
     mut code.block_parameter_start.push(0)
     mut code.block_parameter_count.push(0)
   }
+  mut numbers: []usize = []
+  for parameter in parameters {
+    mut numbers.push(parameter.value.value)
+    mut numbers.push(type_number(mut code, type_: parameter.gives))
+  }
   code.block_parameter_start[block] = code.extra.len()
-  code.block_parameter_count[block] = values.len()
-  for value in values {
-    mut code.extra.push(value.value)
+  code.block_parameter_count[block] = parameters.len()
+  for number in numbers {
+    mut code.extra.push(number)
   }
 }
 
