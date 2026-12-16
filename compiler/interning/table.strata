@@ -35,8 +35,9 @@ pub fn node_of[N: Parts](table: Table[N], id: NodeId) -> N
 pub fn find[N: Parts](table: Table[N], node: N) -> NodeId?
   ensures it is Some(found) ==> holds_node(table, id: found) && node_of(table, id: found) == node {
   match table.ids.get(node) {
-    Some(found) => if usize(found.value) < table.nodes.len() && table.nodes[usize(found.value)] == node {
-      Some(found)
+    Some(found) => if usize(found.value) < table.nodes.len()
+      && table.nodes[usize(found.value)] == node {
+      found
     } else {
       None
     },
@@ -84,7 +85,7 @@ pub fn intern_over[N: Parts](base: Table[N], mut overlay: Overlay[N], node: N) -
     Some(found) => found,
     None => {
       if overlay.added.nodes.len() >= NODES_BOUND {
-        return NodeId(0)
+        return 0
       }
       local := intern(table: mut overlay.added, node)
       NodeId(u32(overlay.base_len + usize(local.value)) except 0)
@@ -166,4 +167,5 @@ pub fn keep_fact[V](mut facts: Facts[V], id: NodeId, value: V)
     mut facts.values.push(None)
   }
   facts.values[at] = Some(value)
+  ()
 }

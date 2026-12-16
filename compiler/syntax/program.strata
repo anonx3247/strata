@@ -1,6 +1,15 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
-use syntax.tree.{Expression, Module, ModulePath, Id, Modules, numbered_path, path_before, add_module}
+use syntax.tree.{
+  Expression,
+  Module,
+  ModulePath,
+  Id,
+  Modules,
+  numbered_path,
+  path_before,
+  add_module,
+}
 use syntax.written.WrittenModule
 
 /// A package as read from text: each module at its path.

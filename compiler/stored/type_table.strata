@@ -24,7 +24,6 @@ use syntax.tree.{
 use stored.identity.same_type
 use interning.table.{Table, Parts, NodeId, NODES_BOUND, intern, holds_node, node_of}
 
-
 /// A function type's parameter, its type by id.
 pub type ParameterPart = {
   pub id:      Id?,
@@ -57,14 +56,14 @@ impl Parts for TypeNode {
   fn with_parts(self, change: (NodeId) -> NodeId) -> TypeNode {
     match self {
       AppliedNode { generic, arguments } => AppliedNode {
-        generic:   change(generic),
+        generic: change(generic),
         arguments: [change(argument) for argument in arguments],
       },
       TupleNode { elements } => TupleNode { elements: [change(element) for element in elements] },
       SumNode { members } => SumNode { members: [change(member) for member in members] },
       FunctionNode { parameters, result } => FunctionNode {
         parameters: [ParameterPart { ...part, type_: change(part.type_) } for part in parameters],
-        result:     change(result),
+        result: change(result),
       },
       RecordNode { fields, open } => RecordNode {
         fields: [FieldPart { ...part, type_: change(part.type_) } for part in fields],

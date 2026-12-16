@@ -282,7 +282,11 @@ pub fn decoded_package(package: Package) -> Package? {
       },
     )
   }
-  decoded: [](Module, []Expression)? = spread(context: (names, entry.bytes), items: parts, work: decoded_part)
+  decoded: [](Module, []Expression)? = spread(
+    context: (names, entry.bytes),
+    items:   parts,
+    work:    decoded_part,
+  )
   mut placed: []PackageModule = []
   for index in 0..parts.len() {
     (module, types) := decoded[index] or { return None }
@@ -306,7 +310,11 @@ pub fn all_decoded(packages: []Package) -> ([]Package)? {
 pub type EntryPart = { pub path: ModulePath, pub module_id: u32, pub from: usize, pub to: usize }
 
 /// One module of an entry decoded.
-fn decoded_part(context: (RunNames, []u8), position: usize, part: EntryPart) -> (Module, []Expression)? {
+fn decoded_part(
+  context: (RunNames, []u8),
+  position: usize,
+  part: EntryPart,
+) -> (Module, []Expression)? {
   (names, bytes) := context
   decoded_module_types(
     names,

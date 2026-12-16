@@ -734,13 +734,13 @@ fn note_stored_types(mut l: Lowering) {
   }
   for type_ in l.stored_types {
     if type_.place != 0 && !changes_in_substitution(type_) {
-      done := concrete(l, type_)
+      done := concrete(l, type_: type_)
       mut l.by_place.insert(key: type_.place, value: done)
     }
   }
   for type_ in l.stored_types {
     if type_.place != 0 && !changes_in_substitution(type_) {
-      machine := machine_type(l, type_)
+      machine := machine_type(l, type_: type_)
       mut l.machine_by_place.insert(key: type_.place, value: machine)
     }
   }

@@ -1730,5 +1730,11 @@ impl Rewrite for PlacesCleared {
 
 /// `module` with every `place` cleared: equal to another up to where the store put their types.
 pub fn without_places(module: Module) -> Module {
-  Module { ...module, definitions: [map_definition(definition, change: PlacesCleared {}) for definition in module.definitions] }
+  Module {
+    ...module,
+    definitions: [map_definition(
+      definition,
+      change: PlacesCleared {},
+    ) for definition in module.definitions],
+  }
 }

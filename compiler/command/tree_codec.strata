@@ -27,7 +27,9 @@ fn round_trip(names: RunNames, position: usize, placed: PackageModule) -> (usize
 /// Where a module read back differs from it: the first table or definition that differs.
 pub fn difference(names: RunNames, placed: PackageModule) -> String {
   bytes := encoded_module(names, placed)
-  read := without_places(module: decoded_module(names, module_id: placed.module_id, bytes) except { return "not read" })
+  read := without_places(
+    module: decoded_module(names, module_id: placed.module_id, bytes) except { return "not read" },
+  )
   before := without_places(module: placed.module)
   if read.imports != before.imports {
     return "imports"
