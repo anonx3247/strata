@@ -98,10 +98,12 @@ use stored.index.{
   head_key,
   name_of,
   core_key,
+  Home,
 }
 use stored.types.{unrefined, type_arguments, substituted}
 use stored.layout.type_definition_parameters
 use stored.index as lower_index
+use stored.evaluate.evaluate_constant
 use stored.numbers.{IntegerKind, integer_kind}
 use storage.interim_hashes.interim_stamp
 use storage.hashes.{entry_hashes, key_names}
@@ -559,6 +561,19 @@ fn written_integer(walk: Walk, written: Expression) -> Int? {
     },
     _ => None,
   }
+}
+
+/// The integer a constant stands for: its written literal, else its value evaluated while compiling, the one lowering builds in its place.
+fn constant_integer(walk: Walk, home: Home) -> Int? {
+  match home.top.form {
+    tree.Constant { value: written, .. } => match written_integer(walk, written) {
+      Some(number) => return number,
+      None => (),
+    },
+    _ => return None,
+  }
+  evaluated := evaluate_constant(index: walk.logic.index, home) except { return None }
+  written_integer(walk, written: evaluated)
 }
 
 /// The fields of a record type, each with the type `type_`'s arguments give it; None for a type that isn't a record.
@@ -5352,12 +5367,9 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         _ => (),
       }
       match entry_of(index: walk.logic.index, key) {
-        Some(lower_index.ConstantEntry { home }) => match home.top.form {
-          tree.Constant { value: written, .. } => match written_integer(walk, written) {
-            Some(number) => return integer(terms: mut walk.logic.terms, value: number),
-            None => (),
-          },
-          _ => (),
+        Some(lower_index.ConstantEntry { home }) => match constant_integer(walk, home) {
+          Some(number) => return integer(terms: mut walk.logic.terms, value: number),
+          None => (),
         },
         _ => (),
       }

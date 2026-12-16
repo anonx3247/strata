@@ -1,0 +1,9 @@
+main.bytes node 8, requires can be met: says something (static pass)
+main.bytes node 10, integer in range: proven [static] (static pass)
+main.bytes node 11, integer in range: proven [static] (static pass)
+main.half node 10, integer in range: proven [static] (static pass)
+main.half node 10, ensures: proven [static] (static pass)
+main.main node 4, integer in range: proven [static] (static pass)
+main.main node 4, refinement written in place: proven [static] (static pass)
+6 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 0
