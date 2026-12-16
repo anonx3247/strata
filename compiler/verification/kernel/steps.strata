@@ -86,7 +86,6 @@ use verification.kernel.rewrite.{
 use verification.kernel.linear_arithmetic.{linear, linear_over}
 use verification.kernel.oracle.{nonlinear_question, answer_name}
 use verification.kernel.kept_proofs.{proof_key, kept_form, restored}
-use verification.kernel.names.KeptProof
 
 /// One line of a proof.
 pub type Step =
@@ -3394,21 +3393,6 @@ fn chained(
   }
 }
 
-/// The library with the law `name`: `statement`, proven by the proof `kept` from an earlier run, which the kernel checks; None when it is refused.
-pub fn proven_by(
-  library: Library,
-  name: String,
-  statement: NamedTerm,
-  kept: KeptProof,
-) -> (Library, Theorem)? {
-  statement_ := resolve(library, scope_: [], named: statement) except { return None }
-  proof := restored(library, kept)?
-  defined := proven_constant(environment: library.environment, statement: statement_, proof) except {
-    return None
-  }
-  (with_defined(library, name, environment: defined.0, id: defined.1), defined.2)
-}
-
 /// The library with the law `name`: `statement`, proven by `steps` with its leading binders as the variables and hypotheses, checked by `kernel_core.prove`, and added as a constant by `define`. Gives the theorem too.
 pub fn proven(
   library: Library,
@@ -3419,6 +3403,16 @@ pub fn proven(
   statement_ := resolve(library, scope_: [], named: statement)!
   whole := Goal { context: [], names: [], statement: statement_, read: None }
   key := proof_key(library, name, statement: statement_)
+  match library.stored_proofs.get(key) {
+    Some(kept) => match restored(library, kept) {
+      Some(stored) => match proven_constant(environment: library.environment, statement: statement_, proof: stored) {
+        Ok(defined) => return (with_defined(library, name, environment: defined.0, id: defined.1), defined.2),
+        Err(_) => (),
+      },
+      None => (),
+    },
+    None => (),
+  }
   reading := with_foldings(library, term: statement_) except error {
     return refused_goal(library, step: name, goal: whole, error)
   }

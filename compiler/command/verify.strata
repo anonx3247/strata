@@ -60,7 +60,7 @@ use verification.ladder.{
   kernel_seconds,
   rung_number,
 }
-use verification.kernel.names.{Library, KeptProof}
+use verification.kernel.names.Library
 use verification.kernel.stored_library.kept_library
 use verification.kernel.kept_proofs.{read_kept_proofs, keep_new_proofs}
 use verification.kernel.translate.{
@@ -878,7 +878,6 @@ pub fn verify_packages(
   mut targets: []Target = []
   mut translator: Translator? = None
   mut base_library: Library? = None
-  mut kept_proofs: Arc[Dict[String, KeptProof]]? = None
   mut ended: Dict[String, Bool] = Dict {}
   mut equations_asked: Set[String] = Set {}
   workers := workers_of(given) except problem {
@@ -1011,7 +1010,7 @@ pub fn verify_packages(
           Some(called) => {
             found := match translator {
               Some(kept) => Ok(kept),
-              None => kept_translator(packages, base: mut base_library, kept: mut kept_proofs, cap disk, cap process),
+              None => kept_translator(packages, base: mut base_library, cap disk, cap process),
             }
             match found {
               Ok(ready) => {
@@ -1283,9 +1282,9 @@ pub fn verify_packages(
             && kept.laws_proven == laws_proven {
             kept
           } else {
-            kept_translator(packages, base: mut base_library, kept: mut kept_proofs, cap disk, cap process)
+            kept_translator(packages, base: mut base_library, cap disk, cap process)
           },
-          None => kept_translator(packages, base: mut base_library, kept: mut kept_proofs, cap disk, cap process),
+          None => kept_translator(packages, base: mut base_library, cap disk, cap process),
         }
         match found {
           Ok(found_ready) => {
@@ -1789,26 +1788,23 @@ fn proven_in_time(
 fn kept_translator(
   packages: []Package,
   mut base: Library?,
-  mut kept: Arc[Dict[String, KeptProof]]?,
   cap disk: Files,
   cap process: Process,
 ) -> Translator ! ProofError {
   library := match base {
     Some(read) => read.copy(),
-    None => kept_library(cap disk, cap process)!,
-  }
-  base = Some(library.copy())
-  shared := match kept {
-    Some(read) => read,
     None => {
-      loaded: Arc[Dict[String, KeptProof]] = arc {
-        read_kept_proofs(cap disk, cap process)
+      stored := read_kept_proofs(cap disk, cap process)
+      Library {
+        ...kept_library(cap disk, cap process)!,
+        stored_proofs: arc {
+          stored
+        },
       }
-      kept = Some(loaded)
-      loaded
     },
   }
-  Translator { ...translator_from(packages, library), kept: shared }
+  base = Some(library.copy())
+  translator_from(packages, library)
 }
 
 /// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it and, when `timed`, the milliseconds at which the callees were ready. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.

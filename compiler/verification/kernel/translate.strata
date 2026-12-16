@@ -152,7 +152,6 @@ use verification.kernel.core.{
   DEFAULT_FUEL,
 }
 use verification.kernel.names.{
-  KeptProof,
   OracleQuestion,
   NamedTerm,
   Name,
@@ -192,9 +191,7 @@ use verification.kernel.decisions.{
 }
 use verification.kernel.linear_arithmetic.LARGEST_STRING_LENGTH
 use verification.kernel.steps as kernel_steps
-use verification.kernel.kept_proofs.proof_key
 use verification.kernel.steps.{
-  proven_by,
   Cases,
   MatchValue,
   Step,
@@ -296,8 +293,6 @@ pub type Translator = {
   pub contracts_proven: Set[String],
   /// The laws with no written proof that the ladder proved with no other law's statement, by key text. The kernel takes such a law, when another law's proof cites it and its own `auto` proof fails, on the word of the oracle `the ladder's proof of law NAME` (SPEC 8.4).
   pub laws_proven: Set[String],
-  /// The law proofs kept from earlier runs, by `kept_proofs.proof_key`: shared, so a copy of the translator does not copy them.
-  pub kept: Arc[Dict[String, KeptProof]],
 }
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
@@ -504,9 +499,6 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
     memory_uses: Dict {},
     contracts_proven: Set {},
     laws_proven: Set {},
-    kept: arc {
-      Dict {}
-    },
   }
 }
 
@@ -12035,30 +12027,12 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
           steps: written,
         )!
       } else {
-        kept_proof := match t.kept.get(
-          proof_key(
-            library: t.library,
-            name,
-            statement: resolve(library: t.library, scope_: [], named: for_all(binders, body: statement))!,
-          ),
-        ) {
-          Some(kept) => proven_by(
-            library: t.library,
-            name,
-            statement: for_all(binders, body: statement),
-            kept,
-          ),
-          None => None,
-        }
-        attempt: (Library, Theorem) ! ProofError = match kept_proof {
-          Some(done) => Ok(done),
-          None => proven(
-            library: t.library,
-            name,
-            statement: for_all(binders, body: statement),
-            steps:     written,
-          ),
-        }
+        attempt := proven(
+          library: t.library,
+          name,
+          statement: for_all(binders, body: statement),
+          steps:     written,
+        )
         match attempt {
           Ok(done) => done,
           Err(error) => if proof is None && t.busy.len() > 0 && t.laws_proven.contains(text) {
