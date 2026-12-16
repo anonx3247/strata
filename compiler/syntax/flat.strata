@@ -1,0 +1,521 @@
+//! A definition's nodes as arrays (SPEC.md 3.1): node i is the node of index i, in postorder with the interface first and the bodies last, its kind an atom and its children a range of indices.
+
+use syntax.tree.{
+  Definition,
+  Expression,
+  LawProof,
+  Allocated,
+  Alternatives,
+  And,
+  AnyValue,
+  Assert,
+  Assign,
+  Assume,
+  Atom,
+  Await,
+  Bind,
+  Binding,
+  Block,
+  Break,
+  Calc,
+  Call,
+  Conflict,
+  Constant,
+  Construct,
+  Continue,
+  Contract,
+  Debug,
+  Decide,
+  Decimal,
+  Decreases,
+  Ensures,
+  Evaluate,
+  Extern,
+  Fact,
+  FieldAccess,
+  For,
+  Function,
+  FunctionType,
+  Global,
+  GlobalVariable,
+  Hole,
+  If,
+  Iff,
+  Impl,
+  Implies,
+  Integer,
+  Is,
+  It,
+  KnownType,
+  Lambda,
+  Law,
+  Lemma,
+  ListLiteral,
+  ListPattern,
+  LiteralPattern,
+  Local,
+  Match,
+  MemberConstruct,
+  MemberPayload,
+  Mock,
+  Modifies,
+  Move,
+  Named,
+  NamedPattern,
+  Not,
+  Old,
+  Or,
+  Race,
+  RecordComprehension,
+  RecordLiteral,
+  RecordPattern,
+  RecordType,
+  Refinement,
+  Requires,
+  Return,
+  Scope,
+  Select,
+  SelfType,
+  SelfValue,
+  Simplify,
+  Spawn,
+  SumType,
+  Test,
+  Text,
+  Tuple,
+  TupleElement,
+  TuplePattern,
+  TupleType,
+  TypeApplication,
+  TypeDefinition,
+  TypeTest,
+  Unfold,
+  While,
+  Wildcard,
+  Witness,
+}
+use syntax.walk.{
+  Node,
+  DefinitionNode,
+  ExpressionNode,
+  PatternNode,
+  StatementNode,
+  ParameterNode,
+  TypeParameterNode,
+  FieldNode,
+  ArmNode,
+  SelectArmNode,
+  RaceArmNode,
+  ClauseNode,
+  children,
+  push_children,
+}
+
+/// What a node is: one atom for each form of a definition, an expression, a pattern, a statement and a clause, and for each other kind of node.
+pub type NodeKind =
+  | FunctionKind
+  | ExternKind
+  | TypeDefinitionKind
+  | ContractKind
+  | ImplKind
+  | TestKind
+  | ConflictKind
+  | ConstantKind
+  | GlobalVariableKind
+  | LawKind
+  | IntegerLiteralKind
+  | DecimalKind
+  | TextKind
+  | LocalKind
+  | GlobalKind
+  | KnownTypeKind
+  | SelfTypeKind
+  | CallKind
+  | LambdaKind
+  | ConstructKind
+  | RecordLiteralKind
+  | RecordComprehensionKind
+  | MemberConstructKind
+  | TupleKind
+  | ListLiteralKind
+  | FieldAccessKind
+  | TupleElementKind
+  | BlockKind
+  | IfKind
+  | MatchKind
+  | ReturnKind
+  | BreakKind
+  | ContinueKind
+  | AndKind
+  | OrKind
+  | ImpliesKind
+  | IffKind
+  | NotKind
+  | IsKind
+  | ScopeKind
+  | SpawnKind
+  | AwaitKind
+  | SelectKind
+  | RaceKind
+  | AllocatedKind
+  | MoveKind
+  | ItKind
+  | SelfValueKind
+  | MockKind
+  | OldKind
+  | RecordTypeKind
+  | TupleTypeKind
+  | NamedKind
+  | AtomTypeKind
+  | SumTypeKind
+  | FunctionTypeKind
+  | RefinementKind
+  | TypeApplicationKind
+  | HoleKind
+  | AnyValueKind
+  | WildcardKind
+  | BindingKind
+  | LiteralPatternKind
+  | NamedPatternKind
+  | RecordPatternKind
+  | ListPatternKind
+  | TuplePatternKind
+  | TypeTestKind
+  | MemberPayloadKind
+  | AlternativesKind
+  | BindKind
+  | AssignKind
+  | WhileKind
+  | ForKind
+  | AssertKind
+  | DebugKind
+  | EvaluateKind
+  | SimplifyKind
+  | FactKind
+  | UnfoldKind
+  | WitnessKind
+  | AssumeKind
+  | LemmaKind
+  | CalcKind
+  | DecideKind
+  | ParameterKind
+  | TypeParameterKind
+  | FieldKind
+  | ArmKind
+  | SelectArmKind
+  | RaceArmKind
+  | RequiresKind
+  | EnsuresKind
+  | DecreasesKind
+  | ModifiesKind
+
+/// The kind of a node.
+pub fn kind_of(_node: Node) -> NodeKind {
+  match _node {
+    DefinitionNode(definition) => match definition.form {
+      Function { .. } => FunctionKind,
+      Extern { .. } => ExternKind,
+      TypeDefinition { .. } => TypeDefinitionKind,
+      Contract { .. } => ContractKind,
+      Impl { .. } => ImplKind,
+      Test { .. } => TestKind,
+      Conflict { .. } => ConflictKind,
+      Constant { .. } => ConstantKind,
+      GlobalVariable { .. } => GlobalVariableKind,
+      Law { .. } => LawKind,
+    },
+    ExpressionNode(expression) => match expression.form {
+      Integer { .. } => IntegerLiteralKind,
+      Decimal { .. } => DecimalKind,
+      Text { .. } => TextKind,
+      Local { .. } => LocalKind,
+      Global { .. } => GlobalKind,
+      KnownType { .. } => KnownTypeKind,
+      SelfType => SelfTypeKind,
+      Call { .. } => CallKind,
+      Lambda { .. } => LambdaKind,
+      Construct { .. } => ConstructKind,
+      RecordLiteral { .. } => RecordLiteralKind,
+      RecordComprehension { .. } => RecordComprehensionKind,
+      MemberConstruct { .. } => MemberConstructKind,
+      Tuple { .. } => TupleKind,
+      ListLiteral { .. } => ListLiteralKind,
+      FieldAccess { .. } => FieldAccessKind,
+      TupleElement { .. } => TupleElementKind,
+      Block { .. } => BlockKind,
+      If { .. } => IfKind,
+      Match { .. } => MatchKind,
+      Return { .. } => ReturnKind,
+      Break { .. } => BreakKind,
+      Continue => ContinueKind,
+      And { .. } => AndKind,
+      Or { .. } => OrKind,
+      Implies { .. } => ImpliesKind,
+      Iff { .. } => IffKind,
+      Not { .. } => NotKind,
+      Is { .. } => IsKind,
+      Scope { .. } => ScopeKind,
+      Spawn { .. } => SpawnKind,
+      Await { .. } => AwaitKind,
+      Select { .. } => SelectKind,
+      Race { .. } => RaceKind,
+      Allocated { .. } => AllocatedKind,
+      Move { .. } => MoveKind,
+      It => ItKind,
+      SelfValue => SelfValueKind,
+      Mock { .. } => MockKind,
+      Old { .. } => OldKind,
+      RecordType { .. } => RecordTypeKind,
+      TupleType { .. } => TupleTypeKind,
+      Named { .. } => NamedKind,
+      Atom { .. } => AtomTypeKind,
+      SumType { .. } => SumTypeKind,
+      FunctionType { .. } => FunctionTypeKind,
+      Refinement { .. } => RefinementKind,
+      TypeApplication { .. } => TypeApplicationKind,
+      Hole { .. } => HoleKind,
+      AnyValue => AnyValueKind,
+    },
+    PatternNode(pattern) => match pattern.form {
+      Wildcard => WildcardKind,
+      Binding { .. } => BindingKind,
+      LiteralPattern { .. } => LiteralPatternKind,
+      NamedPattern { .. } => NamedPatternKind,
+      RecordPattern { .. } => RecordPatternKind,
+      ListPattern { .. } => ListPatternKind,
+      TuplePattern { .. } => TuplePatternKind,
+      TypeTest { .. } => TypeTestKind,
+      MemberPayload { .. } => MemberPayloadKind,
+      Alternatives { .. } => AlternativesKind,
+    },
+    StatementNode(statement) => match statement {
+      Bind { .. } => BindKind,
+      Assign { .. } => AssignKind,
+      While { .. } => WhileKind,
+      For { .. } => ForKind,
+      Assert { .. } => AssertKind,
+      Debug { .. } => DebugKind,
+      Evaluate { .. } => EvaluateKind,
+      Simplify { .. } => SimplifyKind,
+      Fact { .. } => FactKind,
+      Unfold { .. } => UnfoldKind,
+      Witness { .. } => WitnessKind,
+      Assume { .. } => AssumeKind,
+      Lemma { .. } => LemmaKind,
+      Calc { .. } => CalcKind,
+      Decide { .. } => DecideKind,
+    },
+    ParameterNode(_) => ParameterKind,
+    TypeParameterNode(_) => TypeParameterKind,
+    FieldNode(_) => FieldKind,
+    ArmNode(_) => ArmKind,
+    SelectArmNode(_) => SelectArmKind,
+    RaceArmNode(_) => RaceArmKind,
+    ClauseNode(clause) => match clause.form {
+      Requires { .. } => RequiresKind,
+      Ensures { .. } => EnsuresKind,
+      Decreases { .. } => DecreasesKind,
+      Modifies { .. } => ModifiesKind,
+    },
+  }
+}
+
+/// A definition's nodes in SPEC.md 3.1 order: node i's kind, children and parent, as indices.
+pub type FlatDefinition = {
+  /// Each node boxed, for readers not yet on the arrays.
+  pub nodes: []Node,
+  pub kinds: []NodeKind,
+  /// Node i's children are `children[child_starts[i]..child_starts[i + 1]]`; one more start than nodes.
+  pub child_starts: []u32,
+  pub children:     []u32,
+  /// Each node's parent's index plus 1, 0 for the definition's own node; a body's root has the node of the definition whose body it is.
+  pub parents: []u32,
+}
+
+/// The arrays agree with the boxed order (SPEC.md 3.1).
+law flat_nodes_are_numbered(_definition: Definition)
+  holds flatten(_definition).nodes.len() == flatten(_definition).kinds.len()
+    && flatten(_definition).parents.len() == flatten(_definition).nodes.len()
+    && flatten(_definition).child_starts.len() == flatten(_definition).nodes.len() + 1
+  by ?hole
+
+/// SPEC.md 3.1 `children_first`: a child's index is below its parent's.
+law flat_children_first(_definition: Definition, at, k: usize)
+  requires at < flatten(_definition).nodes.len()
+    && usize(flatten(_definition).child_starts.item(at)) + k
+      < usize(flatten(_definition).child_starts.item(at + 1))
+  holds usize(
+    flatten(_definition).children.item(usize(flatten(_definition).child_starts.item(at)) + k),
+  )
+    < at
+  by ?hole
+
+/// The flat form of a definition: its interface in postorder, ending with the definition itself, then each body in postorder.
+pub fn flatten(_definition: Definition) -> FlatDefinition {
+  mut flat := FlatDefinition { nodes: [], kinds: [], child_starts: [0], children: [], parents: [] }
+  mut bodies: []Expression = []
+  mut owners: []u32 = []
+  mut pending: []Node = []
+  mut found: []u32 = []
+  _ := add_postorder(
+    node: DefinitionNode(_definition),
+    mut flat,
+    mut bodies,
+    mut owners,
+    mut pending,
+    mut found,
+  )
+  mut place: usize = 0
+  for body in bodies {
+    mut none: []Expression = []
+    mut no_owners: []u32 = []
+    root := add_postorder(
+      node: ExpressionNode(body),
+      mut flat,
+      bodies: mut none,
+      owners: mut no_owners,
+      mut pending,
+      mut found,
+    )
+    mut flat.parents.put(index: usize(root), item: (owners.get(place) or 0) + 1)
+    place += 1
+  }
+  flat
+}
+
+/// Adds the nodes below `node` and then `node` to `flat`, in postorder, and gives `node`'s index. Each body left out goes to `bodies`, its owner's index to `owners`; `found` is scratch room for children's indices.
+fn add_postorder(
+  node: Node,
+  mut flat: FlatDefinition,
+  mut bodies: []Expression,
+  mut owners: []u32,
+  mut pending: []Node,
+  mut found: []u32,
+) -> u32 {
+  had := bodies.len()
+  start := pending.len()
+  push_interface_children(node, mut bodies, mut pending)
+  end := pending.len()
+  own_bodies := bodies.len() - had
+  for _ in 0..own_bodies {
+    mut owners.push(0)
+  }
+  mark := found.len()
+  for at in start..end {
+    child := pending.item(at)
+    placed := add_postorder(node: child, mut flat, mut bodies, mut owners, mut pending, mut found)
+    mut found.push(placed)
+  }
+  index := wrap_u32(flat.nodes.len())
+  mut flat.nodes.push(node)
+  mut flat.kinds.push(kind_of(node))
+  mut flat.parents.push(0)
+  for at in mark..found.len() {
+    child := found.item(at)
+    mut flat.children.push(child)
+    mut flat.parents.put(index: usize(child), item: index + 1)
+  }
+  mut flat.child_starts.push(wrap_u32(flat.children.len()))
+  while found.len() > mark {
+    _ := mut found.pop()
+  }
+  for body in 0..own_bodies {
+    if had + body < owners.len() {
+      mut owners.put(index: had + body, item: index)
+    }
+  }
+  index
+}
+
+/// Appends a node's children to `pending`: a definition's `interface_children`, any other node's `children`.
+pub fn push_interface_children(node: Node, mut bodies: []Expression, mut pending: []Node) {
+  match node {
+    DefinitionNode(definition) => {
+      for child in interface_children(definition, mut bodies) {
+        mut pending.push(child)
+      }
+    },
+    _ => push_children(node, into: mut pending),
+  }
+}
+
+/// A definition's children with each body left out, and those bodies in
+/// order. A body is a function's or a test's `body`, a law's proof, and an
+/// impl's proof of a law (SPEC.md 4.4).
+fn interface_children(definition: Definition, mut bodies: []Expression) -> []Node {
+  match definition.form {
+    Function { type_parameters, parameters, result, contracts, body, .. } => {
+      match body {
+        Some(expression) => mut bodies.push(expression),
+        None => (),
+      }
+      children(
+        DefinitionNode(
+          Definition {
+            id: definition.id,
+            public: definition.public,
+            form: Function { type_parameters, parameters, result, contracts, body: None },
+          },
+        ),
+      )
+    },
+    Test { parameters, body, .. } => {
+      mut bodies.push(body)
+      mut kept: []Node = list_with_room(room: parameters.len())
+      for parameter in parameters {
+        mut kept.push(ParameterNode(parameter))
+      }
+      kept
+    },
+    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
+      match proof {
+        Some(expression) => mut bodies.push(expression),
+        None => (),
+      }
+      children(
+        DefinitionNode(
+          Definition {
+            id: definition.id,
+            public: definition.public,
+            form: Law {
+              type_parameters,
+              parameters,
+              requires_: required,
+              holds_: held,
+              proof: None,
+            },
+          },
+        ),
+      )
+    },
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
+      mut unproven: []LawProof = list_with_room(room: laws.len())
+      for stated in laws {
+        match stated.proof {
+          Some(expression) => mut bodies.push(expression),
+          None => (),
+        }
+        mut unproven.push(LawProof { law_: stated.law_, proof: None })
+      }
+      children(
+        DefinitionNode(
+          Definition {
+            id: definition.id,
+            public: definition.public,
+            form: Impl {
+              type_parameters,
+              contract_: implemented,
+              target,
+              models,
+              laws: unproven,
+              derived_,
+              for_derives,
+              methods,
+            },
+          },
+        ),
+      )
+    },
+    _ => children(DefinitionNode(definition)),
+  }
+}
