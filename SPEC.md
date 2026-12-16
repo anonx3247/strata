@@ -3377,6 +3377,18 @@ fn total_length(points: ROA[[..]Vec3]) -> f32 {
   - `rows.lanes()` iterates over `rows[c]` for each chunk, to read: with `fold` and `map` it gives sums and new columns.
   - Columns of a fixed-size `ROA` start apart by a size that isn't a multiple of 4 KiB, so they don't share cache sets; a heap one is allocated the same way. This is layout, not a change to the program.
 - `simd.update(mut rows, f: (Lanes[T]) -> Lanes[T])`, `simd.map` and `simd.fold` are written in Strata over `chunks` and `lanes`, for the common one-input cases. Several inputs use a `chunks` loop.
+- **`Flat[T]`** (a tree as columns; user, 2026-12-17; draft, open points marked **open**). `Flat[T]` is a core type function, built like `ROA`, for a recursive type `T`. It holds a tree of `T` values as columns with no box per node. A node is a `NodeId[T]`, a `u32` index.
+  - **Node types.** The nodes are the values of `T` and of every type in its recursive family: the types that reach `T` through their fields and that `T` reaches. For the compiler's `Expression`, the family is `Expression`, `Pattern`, `Statement`, `Parameter`, `Arm`, …, as in section 3.1. Each record member of a family sum, and each family record, is one **node kind**. `kinds: []u8` holds each node's kind.
+  - **Columns.** Each node kind has its own row table, a `ROA` of its fields (**open**: one table per kind, with `rows: []u32` giving a node's row in its table, or one column per field over all nodes, sparse). A field's column type comes from the field's type:
+    - a family type becomes a `NodeId`;
+    - `F?` of a family type becomes a `NodeId?`, held as one word with 0 for none (ids start at 1);
+    - `[]F` of a family type becomes a range of the shared column `children: []NodeId`;
+    - any other type is stored as it is.
+  - **Building.** `tree.push(node)` appends a node and gives its id. Its children are ids already given, so children come before their parent (section 3.1's postorder) without being sorted.
+  - **Reading.** `tree[i]` reads node `i` as a `View[T]`: the same members and field names as `T`, with each family field an id. So `match tree[i] { Call { target, arguments } => … }` is written as for `T`, and `arguments` holds ids. A view has no boxes; reading it reads `kinds[i]` and node `i`'s row. **Open:** `View[T]` needs a type function that makes a sum whose members are *new* types named after `T`'s members. `Sum { members }` takes only existing types today. Such members would belong to the made type, as a made field does.
+  - **Changing.** `tree[i] = view` rewrites node `i` in place when the columns are held once, as `ROA`'s `rows[i] = row` does. A rewrite that keeps the shape keeps every id.
+  - **Per-node values.** A record `T` over a sum (`Expression = { type_, form }`) keeps its non-family fields as per-node columns. **Open:** a field that names the family but is not a child, such as `Expression.type_` (a type, shared in the module's types), is stored as its place: the `types` column (section 3.1). This needs a way to mark such a field.
+  - It replaces the compiler's hand-written flat forms (`syntax.flat`, its payload columns and its builder) once elaboration, settling and type places build and read `Flat[Expression]`.
 
 ### 12.14 Laws
 
