@@ -1411,6 +1411,19 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
         Some(text) => return Words(text),
         None => (),
       }
+      match (
+        arithmetic_symbol(site, written: part.written),
+        placed_in_order(items: arguments, start: part.start + expression_size(generic)),
+      ) {
+        (Some(symbol), [left, right]) => return Sequence(
+          [
+            arithmetic_operand(site, part: left, place),
+            Words(f" {symbol} "),
+            arithmetic_operand(site, part: right, place),
+          ],
+        ),
+        _ => (),
+      }
       listed_arguments := placed_in_order(
         items: arguments,
         start: part.start + expression_size(generic),
@@ -4255,5 +4268,36 @@ fn input_name(site: Site, part: Placed, place: Place) -> Document {
   match part.written.form {
     Local { binder } => Words(binder_name(site, index: binder)),
     _ => expression(site, part, place),
+  }
+}
+
+/// The operator a value argument computed from others is written with (SPEC.md 6.7): `m * n` is stored as core's `Mul` applied to `m` and `n`, a value of type `Int` where a contract applied is a type. None for another expression.
+fn arithmetic_symbol(site: Site, written: Expression) -> String? {
+  generic := match written.form {
+    TypeApplication { generic, arguments } => if arguments.len() == 2 {
+      generic
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  if !is_core_global(site, written: written.type_?, name: "Int") {
+    return None
+  }
+  for (name, symbol) in [("Add", "+"), ("Sub", "-"), ("Mul", "*"), ("Div", "/"), ("Rem", "%")] {
+    if is_core_global(site, written: generic, name) {
+      return symbol
+    }
+  }
+  None
+}
+
+/// An operand of a value argument's operator: in parentheses when it is computed with an operator itself.
+fn arithmetic_operand(site: Site, part: Placed, place: Place) -> Document {
+  written := type_argument(site, part, place)
+  if arithmetic_symbol(site, written: part.written) is Some(_) {
+    Sequence([Words("("), written, Words(")")])
+  } else {
+    written
   }
 }

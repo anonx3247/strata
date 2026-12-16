@@ -35,6 +35,7 @@ use stored.index.{
   AtomEntry,
   key_text,
   module_at,
+  core_key,
   entry_of,
   head_key,
   name_of,
@@ -795,4 +796,102 @@ fn four_bytes(_digest: []u8, offset: usize where it <= 4) -> u32 {
     value = value << 8 | u32(byte)
   }
   value
+}
+
+/// A type with each value argument computed from known values worked out (SPEC.md 6.7): `Vector[Mul[64, 10]]`, `64 * 10` written, is `Vector[640]`.
+pub fn folded_arithmetic(index: Index, type_: Expression) -> Expression {
+  if !may_fold(type_) {
+    return type_
+  }
+  match type_.form {
+    TypeApplication { generic, arguments } => {
+      mut folded: []Expression = []
+      for argument in arguments {
+        mut folded.push(folded_arithmetic(index, type_: argument))
+      }
+      match folded_value(index, generic, operands: folded) {
+        Some(value) => return value,
+        None => (),
+      }
+      Expression { type_: type_.type_, form: TypeApplication { generic, arguments: folded } }
+    },
+    TupleType { elements } => {
+      mut folded: []Expression = []
+      for element in elements {
+        mut folded.push(folded_arithmetic(index, type_: element))
+      }
+      Expression { type_: type_.type_, form: TupleType { elements: folded } }
+    },
+    _ => type_,
+  }
+}
+
+/// Whether `folded_arithmetic` may change a type: it applies a type to two or more arguments, at its top or in a type argument or a tuple's element.
+noalloc fn may_fold(_type: Expression) -> Bool {
+  match _type.form {
+    TypeApplication { arguments, .. } => {
+      if arguments.len() >= 2 {
+        return true
+      }
+      for argument in arguments {
+        if may_fold(argument) {
+          return true
+        }
+      }
+      false
+    },
+    TupleType { elements } => {
+      for element in elements {
+        if may_fold(element) {
+          return true
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+/// The value of `left op right`, `key` the core contract `op` calls (`core:ops.Mul` for `*`); None for another key, or a quotient or remainder by zero.
+fn arithmetic_value(index: Index, key: Id, left, right: Int) -> Int? {
+  if Some(key) == core_key(index, name: "core:ops.Add") {
+    return left + right
+  }
+  if Some(key) == core_key(index, name: "core:ops.Sub") {
+    return left - right
+  }
+  if Some(key) == core_key(index, name: "core:ops.Mul") {
+    return left * right
+  }
+  if right == 0 {
+    return None
+  }
+  if Some(key) == core_key(index, name: "core:ops.Div") {
+    return left / right
+  }
+  if Some(key) == core_key(index, name: "core:ops.Rem") {
+    return left % right
+  }
+  None
+}
+
+/// `generic` applied to `operands` as a value, when `generic` is a core contract an arithmetic operator calls and both operands are numbers.
+fn folded_value(index: Index, generic: Expression, operands: []Expression) -> Expression? {
+  key := match generic.form {
+    Global { key } => key,
+    _ => return None,
+  }
+  if operands.len() != 2 {
+    return None
+  }
+  left := match operands[0].form {
+    Integer { value: Small(number) } => number,
+    _ => return None,
+  }
+  right := match operands[1].form {
+    Integer { value: Small(number) } => number,
+    _ => return None,
+  }
+  value := arithmetic_value(index, key, left, right)?
+  Expression { type_: operands[0].type_, form: Integer { value: Small(value) } }
 }
