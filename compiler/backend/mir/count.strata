@@ -23,6 +23,7 @@ use backend.mir.{
   Instruction,
   Operation,
   ValueType,
+  Aggregate,
   Kind,
   Plain,
   Counted,
@@ -168,6 +169,15 @@ law owned_freed_once(program: Program, routine: Routine)
       keeping: kept_parameters(program),
       routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
     )
+
+/// Nothing reached from a parameter a routine does not keep is counted (SPEC.md 10.1): a value reached from one gets no `Dup`, `Drop`, `TakeOut`, `Retain` or `Release`, but in a routine that can't keep the parameter (`borrowed_counted`). So a borrowed value's blocks keep their counts while a call runs, which `scope move` needs (SPEC.md 9.6).
+law borrowed_never_counted(program: Program, routine: Routine)
+  requires program.functions.contains(routine)
+  holds counts_nothing_borrowed(
+    results: result_kinds(program),
+    exempt:  borrowed_counted(program).get(routine.name) or { Set {} },
+    routine: counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
+  )
 
 /// Whether no `Dup` or `TakeOut` of a routine is of a value whose kind is released by one of `owned`.
 pub fn holds_no_owned_twice(owned: Set[String], routine: Routine) -> Bool {
@@ -504,7 +514,7 @@ fn counted_with(_program: Program, context: CountingContext) -> Program {
   results := context.results
   counting := Counting {
     results,
-    keeping: keeping_of(_program, results, library: context.library),
+    keeping: keeping_of(_program, results, library: context.library).kept,
     parts: _program.aggregate_parts,
     finishes: context.finishes,
     owning: owning_of(results),
@@ -579,12 +589,12 @@ law counted_program_counts_each(program: Program, routine: Routine)
     ),
   )
 
-/// The routines whose parameters stay borrowed whatever they do with them: one whose address is taken or that code with counts written by hand calls (the caller gives no holder), one that lends its result, and the entry.
+/// The routines whose parameters stay borrowed whatever they do with them: one whose address is taken or that code with counts written by hand calls (the caller gives no holder), one that lends its result, a refinement's check (`strata$refined…`, whose calls pass their argument along, `passes_along`), and the entry.
 fn always_borrowing(_program: Program) -> Set[String] {
   mut names: Set[String] = Set {}
   mut names.insert(_program.entry)
   for function in _program.functions {
-    if function.lends {
+    if function.lends || function.name.starts_with("strata$refined") {
       mut names.insert(function.name)
     }
     for block in function.blocks {
@@ -613,6 +623,8 @@ type HandOffs = {
   calls:   []Handing,
   /// How each block ends (`block_ends`).
   ends: []BlockEnd = [],
+  /// The parameters read outside the first block: given a holder there, one would be let go of at its end.
+  read_later: IndexSet[ValueIndex] = index_set(),
 }
 
 /// A call argument that is the parameters `parameters`, in block `block`: given if the callee keeps the argument at `position`.
@@ -635,6 +647,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
   }
   mut own_slots: IndexDict[SlotIndex, IndexSet[ValueIndex]] = index_dict()
   mut refused: IndexSet[ValueIndex] = index_set()
+  mut read_later: IndexSet[ValueIndex] = index_set()
   mut given_of: []IndexSet[ValueIndex] = []
   mut calls: []Handing = []
   mut at: usize = 0
@@ -645,6 +658,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
         for parameter in 0..count {
           if reads_value(instruction.operation, value: parameter) {
             mut refused.insert(ValueIndex(parameter))
+            mut read_later.insert(ValueIndex(parameter))
           }
         }
       }
@@ -712,6 +726,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
       ReturnValue(value) => {
         if at > 0 && value.value < count {
           mut refused.insert(value)
+          mut read_later.insert(value)
         }
         if is_counted(direct.result_kind) && !direct.lends {
           mut given.insert_all(parameters_in(of: parameters_of, key: value))
@@ -720,6 +735,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
       Branch { condition, .. } => {
         if at > 0 && condition.value < count {
           mut refused.insert(condition)
+          mut read_later.insert(condition)
         }
       },
       _ => {},
@@ -727,7 +743,7 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
     mut given_of.push(given)
     at += 1
   }
-  HandOffs { refused, given: given_of, calls, ends: block_ends(direct) }
+  HandOffs { refused, given: given_of, calls, ends: block_ends(direct), read_later }
 }
 
 /// How each block of a routine ends (`BlockEnd`), by its index.
@@ -855,17 +871,53 @@ pub fn library_misuse(_program: Program, library: Dict[String, LibraryRoutine]) 
   None
 }
 
-/// The parameters each routine of a program keeps (SPEC.md 10.1): a counted parameter the routine gives to a place on every path to a return, so that a caller's holder is handed over where the routine would take one of its own. A routine that hands a parameter to a keeping callee keeps it too: the least such sets, found with a worklist that revisits a routine's callers when the routine keeps more.
+/// The parameters each routine of a program keeps (SPEC.md 10.1): a counted parameter the routine gives to a place on every path to a return, so that a caller's holder is handed over where the routine would take one of its own; and one from which the routine reaches a value it gives a holder of its own (`borrowed_giving`), so that nothing reached from a parameter it does not keep is counted (law `borrowed_never_counted`). A routine that hands a parameter to a keeping callee keeps it too: the least such sets, found with a worklist that revisits a routine's callers when the routine keeps more.
 pub fn kept_parameters(_program: Program) -> Dict[String, Set[ValueIndex]] {
-  keeping_of(_program, results: result_kinds(_program))
+  keeping_of(_program, results: result_kinds(_program)).kept
 }
 
-/// `kept_parameters`: the routines prepared spread over the carriers (`prepared`), then the worklist.
+/// The parameters a routine gives a holder of a value reached from, but can't keep (`KeptParameters`).
+pub fn borrowed_counted(_program: Program) -> Dict[String, Set[ValueIndex]] {
+  keeping_of(_program, results: result_kinds(_program)).counted_anyway
+}
+
+/// The parameters each routine keeps, and those it gives a holder of a reached value but can't keep: a routine whose address is taken, called by code counted by hand, the entry or one lending its result (`always_borrowing`), a parameter read outside the first block, or one a caller gives a value of no known kind.
+type KeptParameters = {
+  kept:           Dict[String, Set[ValueIndex]],
+  counted_anyway: Dict[String, Set[ValueIndex]],
+}
+
+/// The parameters of a routine of `count` parameters whose bit is in `mask` (`parameter_bit`).
+fn parameters_of_mask(mask: u64, count: usize) -> []ValueIndex {
+  mut found: []ValueIndex = []
+  for parameter in 0..count {
+    if mask & parameter_bit(parameter) != 0 {
+      mut found.push(ValueIndex(parameter))
+    }
+  }
+  found
+}
+
+/// The parameters reached by a value a routine gives a holder of, as far as `keeping` says of its callees.
+fn borrowed_given(giving: BorrowedGiving, keeping: Dict[String, Set[ValueIndex]]) -> u64 {
+  mut given := giving.given
+  for call in giving.calls {
+    match keeping.get(call.function) {
+      Some(kept) => if kept.contains(ValueIndex(call.position)) {
+        given = given | call.reached
+      },
+      None => {},
+    }
+  }
+  given
+}
+
+/// `kept_parameters` and `borrowed_counted`: the routines prepared spread over the carriers (`prepared`), then the worklist.
 fn keeping_of(
   _program: Program,
   results: Dict[String, Kind],
   library: Dict[String, LibraryRoutine] = Dict {},
-) -> Dict[String, Set[ValueIndex]] {
+) -> KeptParameters {
   preparing := Preparing { results, borrowing: always_borrowing(_program) }
   prepared_all: []Prepared = spread(context: preparing, items: _program.functions, work: prepared)
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
@@ -879,6 +931,7 @@ fn keeping_of(
   mut direct_of: []Routine = []
   mut hand_offs_of: []HandOffs = []
   mut candidates_of: [][]ValueIndex = []
+  mut giving_of: []BorrowedGiving = []
   mut callers: Dict[String, Set[usize]] = Dict {}
   mut index: usize = 0
   for each in prepared_all {
@@ -900,6 +953,12 @@ fn keeping_of(
       mut those.insert(index)
       mut callers.insert(key: call.function, value: those)
     }
+    for call in each.borrowed.calls {
+      mut those: Set[usize] = callers.get(call.function) or { Set {} }
+      mut those.insert(index)
+      mut callers.insert(key: call.function, value: those)
+    }
+    mut giving_of.push(each.borrowed)
     mut hand_offs_of.push(each.hand_offs)
     mut candidates_of.push(candidates)
     index += 1
@@ -935,6 +994,32 @@ fn keeping_of(
               grew = true
             }
           }
+          if !function.by_hand && !preparing.borrowing.contains(function.name) {
+            unknown_here: Set[ValueIndex] = unknown.get(function.name) or { Set {} }
+            mut giving := giving_of.get(at) or BorrowedGiving { given: 0, calls: [] }
+            if kept.len() > 0 {
+              giving = borrowed_giving_kept(results, kept, routine: function)
+            }
+            mut more := true
+            while more {
+              more = false
+              given := borrowed_given(giving, keeping)
+              for parameter in parameters_of_mask(mask: given, count: function.parameters.len()) {
+                if !kept.contains(parameter)
+                  && !found.read_later.contains(parameter)
+                  && !unknown_here.contains(parameter)
+                  && is_counted(function.value_kinds.get(parameter.value) or Plain) {
+                  mut kept.insert(parameter)
+                  more = true
+                  grew = true
+                }
+              }
+              if more {
+                giving = borrowed_giving_kept(results, kept, routine: function)
+              }
+            }
+            mut giving_of.put(index: at, item: giving)
+          }
           if grew {
             mut keeping.insert(key: function.name, value: kept)
             calling: Set[usize] = callers.get(function.name) or { Set {} }
@@ -951,7 +1036,36 @@ fn keeping_of(
       None => {},
     }
   }
-  keeping
+  mut counted_anyway: Dict[String, Set[ValueIndex]] = Dict {}
+  mut position: usize = 0
+  for function in _program.functions {
+    giving := giving_of.get(position) or BorrowedGiving { given: 0, calls: [] }
+    given := borrowed_given(giving, keeping)
+    if given != 0 && !function.by_hand {
+      kept: Set[ValueIndex] = keeping.get(function.name) or { Set {} }
+      mut left: Set[ValueIndex] = Set {}
+      for parameter in parameters_of_mask(mask: given, count: function.parameters.len()) {
+        if !kept.contains(parameter) {
+          mut left.insert(parameter)
+        }
+      }
+      if left.len() > 0 {
+        mut counted_anyway.insert(key: function.name, value: left)
+      }
+    }
+    position += 1
+  }
+  KeptParameters { kept: keeping, counted_anyway }
+}
+
+/// `borrowed_giving` of a routine that keeps the parameters `kept`.
+fn borrowed_giving_kept(
+  results: Dict[String, Kind],
+  kept: Set[ValueIndex],
+  routine: Routine,
+) -> BorrowedGiving {
+  facts := complete_kinds(results, kept, routine)
+  borrowed_giving(facts, direct: without_copies(facts, routine))
 }
 
 /// What finding the kept parameters takes from the whole program: its routines' result kinds, and the routines that keep no parameter (`always_borrowing`).
@@ -963,6 +1077,8 @@ type Prepared = {
   hand_offs: HandOffs,
   unknown:   Dict[String, Set[ValueIndex]],
   held:      []ValueIndex,
+  /// What it does with values reached from its parameters, none of them kept (`borrowed_giving`).
+  borrowed: BorrowedGiving = BorrowedGiving { given: 0, calls: [] },
 }
 
 /// `Prepared` for `routine`, at `position` in the program.
@@ -971,12 +1087,22 @@ fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared
   direct := without_copies(facts, routine)
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
   unknown_arguments(facts, routine, mut unknown)
-  if routine.by_hand || preparing.borrowing.contains(routine.name) {
+  if routine.by_hand {
     return Prepared {
       direct,
       hand_offs: HandOffs { refused: index_set(), given: [], calls: [] },
       unknown,
       held: [],
+    }
+  }
+  borrowed := borrowed_giving(facts, direct)
+  if preparing.borrowing.contains(routine.name) {
+    return Prepared {
+      direct,
+      hand_offs: HandOffs { refused: index_set(), given: [], calls: [] },
+      unknown,
+      held: [],
+      borrowed,
     }
   }
   found := hand_offs(facts, direct)
@@ -987,7 +1113,7 @@ fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared
       mut held.push(ValueIndex(parameter))
     }
   }
-  Prepared { direct, hand_offs: found, unknown, held }
+  Prepared { direct, hand_offs: found, unknown, held, borrowed }
 }
 
 /// What the pass knows of a routine before it rewrites it: each counted value's and slot's kind, the values that are never a block's address, the slots only lent a parameter, the slots whose address is taken, and the parameters the routine keeps.
@@ -1323,6 +1449,196 @@ noalloc fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool
   for argument in _arguments {
     if !flagged(lasting, argument) && !flagged(never, argument) {
       return false
+    }
+  }
+  true
+}
+
+/// The bit of a parameter in a mask of parameters: those from 63 on share the last bit.
+noalloc fn parameter_bit(parameter: usize) -> u64 {
+  one: u64 = 1
+  if parameter < 63 {
+    one << u64(parameter)
+  } else {
+    one << 63
+  }
+}
+
+/// The mask at an index of a list of masks: 0 past its end.
+noalloc fn mask_at(masks: []u64, at: usize) -> u64 {
+  if at < masks.len() {
+    masks.item(at)
+  } else {
+    0
+  }
+}
+
+/// The masks of several values, joined.
+noalloc fn masks_of(masks: []u64, values: []ValueIndex) -> u64 {
+  mut joined: u64 = 0
+  for value in values {
+    joined = joined | mask_at(masks, at: value.value)
+  }
+  joined
+}
+
+/// The parameters each value and slot of a routine is reached from, as masks (`parameter_bit`).
+type Reach = { values: []u64, slots: []u64 }
+
+/// The parameters of `from` each value and slot of a routine is reached from: through a slot written and read, a view as another type, a word loaded or extracted from a reached block or aggregate, an aggregate built from or given a reached word, and a call's result that its callee lends or gives as a plain word (`results`) when an argument is reached. Only a value `counted` says is counted, or an aggregate, is reached.
+fn reach_of(results: Dict[String, Kind], counted: []Bool, from: u64, routine: Routine) -> Reach {
+  mut values: []u64 = filled_list(count: routine.value_kinds.len(), item: 0)
+  for parameter in 0..routine.parameters.len() {
+    bit := parameter_bit(parameter)
+    if from & bit != 0 && parameter < values.len() && flagged(counted, ValueIndex(parameter)) {
+      values[parameter] = bit
+    }
+  }
+  mut slots: []u64 = filled_list(count: routine.slots, item: 0)
+  mut changed := true
+  while changed {
+    changed = false
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        own := instruction.defines
+        reached: u64 = match instruction.operation {
+          ReadSlot(slot) => mask_at(masks: slots, at: slot.value),
+          WriteSlot { slot, value } => {
+            joined := mask_at(masks: slots, at: slot.value) | mask_at(masks: values, at: value.value)
+            if slot.value < slots.len() && joined != slots.item(slot.value) {
+              slots[slot.value] = joined
+              changed = true
+            }
+            0
+          },
+          SwapSlot { slot, value } => {
+            joined := mask_at(masks: slots, at: slot.value) | mask_at(masks: values, at: value.value)
+            if slot.value < slots.len() && joined != slots.item(slot.value) {
+              slots[slot.value] = joined
+              changed = true
+            }
+            joined
+          },
+          Same(value) => mask_at(masks: values, at: value.value),
+          Load { address, .. } => mask_at(masks: values, at: address.value),
+          ExtractWord { aggregate, .. } => mask_at(masks: values, at: aggregate.value),
+          Assemble(parts) => masks_of(masks: values, values: parts),
+          InsertWord { aggregate, value, .. } => mask_at(masks: values, at: aggregate.value)
+            | mask_at(masks: values, at: value.value),
+          CallNamed { function, arguments } => if results.get(function) is Some(Counted { .. }) {
+            0
+          } else {
+            masks_of(masks: values, values: arguments)
+          },
+          _ => 0,
+        }
+        if reached != 0
+          && own.value < values.len()
+          && (flagged(counted, own) || instruction.gives is Aggregate { .. }) {
+          joined := values.item(own.value) | reached
+          if joined != values.item(own.value) {
+            values[own.value] = joined
+            changed = true
+          }
+        }
+      }
+    }
+  }
+  Reach { values, slots }
+}
+
+/// What a routine does with values reached from its parameters (`reach_of`), whatever its callees keep: the parameters reached by a value given a holder of its own other than by a call, and the reached arguments of each call, given one when the callee keeps the argument.
+type BorrowedGiving = { given: u64, calls: []ReachedArgument }
+
+/// A call argument reached from the parameters `reached`, at `position` of a call of `function`.
+type ReachedArgument = { function: String, position: usize, reached: u64 }
+
+/// `BorrowedGiving` of a routine (its `facts` and the routine without copies), from its counted parameters it does not keep. A value is given a holder where the pass would give it one: written to a counted slot not only lent (`facts.lent`), swapped into a counted slot, stored, put in place of a word, made unique, returned as a held result, or counted by hand.
+fn borrowed_giving(facts: Facts, direct: Routine) -> BorrowedGiving {
+  mut from: u64 = 0
+  for parameter in 0..direct.parameters.len() {
+    if facts.values.contains(ValueIndex(parameter)) && !facts.kept.contains(ValueIndex(parameter)) {
+      from = from | parameter_bit(parameter)
+    }
+  }
+  if from == 0 {
+    return BorrowedGiving { given: 0, calls: [] }
+  }
+  reach := reach_of(results: facts.results, counted: facts.values.counted, from, routine: direct)
+  mut given: u64 = 0
+  mut calls: []ReachedArgument = []
+  for block in direct.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        WriteSlot { slot, value } => if facts.slots.contains(slot) && !facts.lent.contains(slot) {
+          given = given | mask_at(masks: reach.values, at: value.value)
+        },
+        SwapSlot { slot, value } => if facts.slots.contains(slot) {
+          given = given | mask_at(masks: reach.values, at: value.value)
+        },
+        CallNamed { function, arguments } => {
+          mut position: usize = 0
+          for argument in arguments {
+            reached := mask_at(masks: reach.values, at: argument.value)
+            if reached != 0 {
+              mut calls.push(ReachedArgument { function, position, reached })
+            }
+            position += 1
+          }
+        },
+        _ => {
+          given = given | counted_reach(reach, operation: instruction.operation)
+        },
+      }
+    }
+    match block.end {
+      ReturnValue(value) => if is_counted(direct.result_kind) && !direct.lends {
+        given = given | mask_at(masks: reach.values, at: value.value)
+      },
+      _ => {},
+    }
+  }
+  BorrowedGiving { given, calls }
+}
+
+/// The parameters reached by the value an operation gives a holder to, or counts: a store, a word put in place, a value made unique, and a count operation.
+noalloc fn counted_reach(reach: Reach, operation: Operation) -> u64 {
+  match operation {
+    Store { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Replace { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Unique { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Dup(value) => mask_at(masks: reach.values, at: value.value),
+    Retain(value) => mask_at(masks: reach.values, at: value.value),
+    Release { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Drop { value, .. } => mask_at(masks: reach.values, at: value.value),
+    TakeOut { value, .. } => mask_at(masks: reach.values, at: value.value),
+    _ => 0,
+  }
+}
+
+/// Whether a counted routine counts no block reached from a counted parameter it does not keep, but from those of `exempt` (`borrowed_counted`): no `Dup`, `Drop`, `TakeOut`, `Retain` or `Release` is of a value `reach_of` reaches from one.
+pub fn counts_nothing_borrowed(results: Dict[String, Kind], exempt: Set[ValueIndex], routine: Routine) -> Bool {
+  counted := [is_counted(kind) for kind in routine.value_kinds]
+  mut from: u64 = 0
+  for parameter in 0..routine.parameters.len() {
+    if flagged(counted, ValueIndex(parameter))
+      && !routine.kept.contains(ValueIndex(parameter))
+      && !exempt.contains(ValueIndex(parameter)) {
+      from = from | parameter_bit(parameter)
+    }
+  }
+  if routine.by_hand || from == 0 {
+    return true
+  }
+  reach := reach_of(results, counted, from, routine)
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      operation := instruction.operation
+      if operation is Dup || operation is Drop || operation is TakeOut || operation is Retain || operation is Release {
+        if counted_reach(reach, operation) != 0 {
+          return false
+        }
+      }
     }
   }
   true
@@ -1972,6 +2288,7 @@ fn counted_block(
     position += 1
   }
   returns := block.end is ReturnValue || block.end is ReturnNothing
+  lent_reads := block_reads(results: facts.results, block)
   mut held := start
   mut r.next_block(count: block.instructions.len())
   if first {
@@ -2118,7 +2435,8 @@ fn counted_block(
                   facts,
                   mut r,
                   value: argument,
-                  sole:  uses.number(argument, otherwise: 0) == 1,
+                  sole:  uses.number(argument, otherwise: 0) == 1
+                    && hands_over(reads: lent_reads, argument, position),
                 )
               }
               at += 1
@@ -2207,6 +2525,103 @@ fn counted_block(
     },
   }
   BasicBlock { instructions: r.instructions, end: block.end }
+}
+
+/// The reads of a block, for handing a caller's holder to a callee that keeps it (`hands_over`): for each value, where each value lent from it is read (a word loaded or extracted from it, a view of it as another type, a call's result its callee lends (`results`) given it, and so on from those, the value itself included), and the values each is a view of (`Same`, `Move`). The block's end is at `instructions.len()`.
+type BlockReads = {
+  reads:   IndexDict[ValueIndex, []LentRead],
+  aliases: IndexDict[ValueIndex, []ValueIndex],
+}
+
+/// A read of `value` at `position`.
+type LentRead = { position: Int, value: ValueIndex }
+
+/// `BlockReads` of a block.
+fn block_reads(results: Dict[String, Kind], block: BasicBlock) -> BlockReads {
+  mut roots: IndexDict[ValueIndex, []ValueIndex] = index_dict()
+  mut aliases: IndexDict[ValueIndex, []ValueIndex] = index_dict()
+  mut reads: IndexDict[ValueIndex, []LentRead] = index_dict()
+  mut position: Int = 0
+  for instruction in block.instructions {
+    for read in values_read(instruction.operation) {
+      note_read(mut reads, roots, read, position)
+    }
+    match instruction.operation {
+      Same(value) | Move(value) => {
+        mut views := [value]
+        for each in aliases.get(value) or [] {
+          mut views.push(each)
+        }
+        mut aliases.insert(key: instruction.defines, value: views)
+      },
+      _ => {},
+    }
+    sources: []ValueIndex = match instruction.operation {
+      Load { address, .. } => [address],
+      ExtractWord { aggregate, .. } => [aggregate],
+      Same(value) | Move(value) => [value],
+      CallNamed { function, arguments } => if results.get(function) is Some(Counted { .. }) {
+        []
+      } else {
+        arguments
+      },
+      _ => [],
+    }
+    if sources.len() > 0 {
+      mut found: []ValueIndex = []
+      for source in sources {
+        mut found.push(source)
+        for root in roots.get(source) or [] {
+          mut found.push(root)
+        }
+      }
+      mut roots.insert(key: instruction.defines, value: found)
+    }
+    position += 1
+  }
+  ended: []ValueIndex = match block.end {
+    ReturnValue(value) => [value],
+    Branch { condition, .. } => [condition],
+    _ => [],
+  }
+  for read in ended {
+    note_read(mut reads, roots, read, position)
+  }
+  BlockReads { reads, aliases }
+}
+
+/// Notes a read of `read` at `position`, as a read of it and of each value it is lent from.
+fn note_read(
+  mut reads: IndexDict[ValueIndex, []LentRead],
+  roots: IndexDict[ValueIndex, []ValueIndex],
+  read: ValueIndex,
+  position: Int,
+) {
+  mut keys := [read]
+  for root in roots.get(read) or [] {
+    mut keys.push(root)
+  }
+  for key in keys {
+    mut found: []LentRead = reads.get(key) or []
+    mut found.push(LentRead { position, value: read })
+    mut reads.insert(key, value: found)
+  }
+}
+
+/// Whether a call at `position` may be handed the caller's own holder of its argument `argument`: nothing lent from the argument, or from a value it is a view of, is read after the call, nor by the call as another argument. A callee may let go of a value it keeps before it returns.
+fn hands_over(reads: BlockReads, argument: ValueIndex, position: Int) -> Bool {
+  mut related := [argument]
+  for each in reads.aliases.get(argument) or [] {
+    mut related.push(each)
+  }
+  for value in related {
+    for read in reads.reads.get(value) or [] {
+      if read.position > position || (read.position == position && read.value != argument) {
+        return false
+      }
+    }
+  }
+  true
 }
 
 /// A routine with its count operations (the module's first lines say where each goes). `results` gives the kind of each routine's counted result: a caller holds one. `keeping` gives the parameters each routine keeps. A routine whose counts are written by hand is given its kinds and nothing else.

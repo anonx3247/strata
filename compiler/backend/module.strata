@@ -25,7 +25,14 @@ use backend.lower.{
   library_mismatch,
   every_check,
 }
-use backend.mir.count.{counted_program, library_misuse, finished_routine}
+use backend.mir.count.{
+  counted_program,
+  library_misuse,
+  finished_routine,
+  borrowed_counted,
+  counts_nothing_borrowed,
+  result_kinds,
+}
 use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.library.{
   LibraryFacts,
@@ -778,7 +785,23 @@ fn finished_program(
   checks_mir: Bool = false,
 ) -> Program ! []Report {
   finished := if checks_mir {
-    counted := counted_program(self_tail_calls_looped(program: lowered), library)
+    looped := self_tail_calls_looped(program: lowered)
+    counted := counted_program(looped, library)
+    anyway := borrowed_counted(looped)
+    results := result_kinds(looped)
+    mut counting_borrowed: []Report = []
+    for routine in counted.functions {
+      if !counts_nothing_borrowed(results, exempt: anyway.get(routine.name) or { Set {} }, routine) {
+        mut counting_borrowed.push(
+          Unplaced {
+            message: f"backend: `{routine.name}` counts a block reached from a parameter it does not keep",
+          },
+        )
+      }
+    }
+    if counting_borrowed.len() > 0 {
+      return Err(counting_borrowed)
+    }
     if !well_formed(counted) {
       return Err(
         [
