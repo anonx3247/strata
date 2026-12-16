@@ -927,9 +927,12 @@ pub fn finish_code(_builder: Builder) -> Code {
   opened := ends_of(b)
   reached := reached_blocks(ends: opened)
   mut code := b.code
-  room := b.code.opcodes.len()
-  code.opcodes = list_with_room(room)
-  code.words = list_with_room(room: 3 * room)
+  code.block_start = list_with_room(room: opened.len())
+  code.block_end = list_with_room(room: opened.len())
+  code.endings = list_with_room(room: opened.len())
+  code.end_first = list_with_room(room: opened.len())
+  code.end_second = list_with_room(room: opened.len())
+  code.end_third = list_with_room(room: opened.len())
   mut values := b.values
   mut result := Word
   for index in 0..opened.len() {
@@ -942,15 +945,18 @@ pub fn finish_code(_builder: Builder) -> Code {
       } else {
         0..0
       }
-      for at in range {
-        copied_with_slot_words(
-          mut code,
-          from: b.code,
-          at,
-          value_types: b.value_types,
-          slot_types:  b.slot_types,
-          mut values,
-        )
+      widened := range.any(at -> widens_slot_word(code: b.code, at, value_types: b.value_types, slot_types: b.slot_types))
+      if widened {
+        for at in range {
+          copied_with_slot_words(
+            mut code,
+            from: b.code,
+            at,
+            value_types: b.value_types,
+            slot_types:  b.slot_types,
+            mut values,
+          )
+        }
       }
       end := opened.get(index) or Unreachable
       match end {
@@ -959,7 +965,12 @@ pub fn finish_code(_builder: Builder) -> Code {
         },
         _ => {},
       }
-      ended_block(mut code, start, end)
+      if widened {
+        ended_block(mut code, start, end)
+      } else {
+        ended_block(mut code, start: range.start, end)
+        mut code.block_end.put(index: index, item: range.end)
+      }
     } else {
       ended_block(mut code, start, end: Unreachable)
     }
@@ -1013,6 +1024,18 @@ fn reached_blocks(ends: []Terminator) -> []Bool
     }
   }
   reached
+}
+
+/// Whether instruction `at` writes a word to a slot holding an aggregate, which `copied_with_slot_words` widens.
+fn widens_slot_word(
+  code: Code,
+  at: usize,
+  value_types: []usize,
+  slot_types: Dict[SlotIndex, ValueType],
+) -> Bool {
+  opcode_at(code, at) == WriteSlotOpcode
+    && is_aggregate(slot_types.get(SlotIndex(first_of(code, at))) or Word)
+    && (value_types.get(second_value(code, at).value) or 0) == 0
 }
 
 /// Copies instruction `at` of `from` to the end of `code`, whose tables are `from`'s or grown from them; a write of a word to a slot holding an aggregate (an atom of an option held in place) writes the aggregate of that word then zeros, through two new values counted in `values`.

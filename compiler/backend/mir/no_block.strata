@@ -3,7 +3,6 @@
 use backend.mir.{
   first_of,
   Program,
-  routines_of,
   CallAddressOpcode,
   CallNamedOpcode,
   Code,
@@ -188,9 +187,9 @@ pub fn allocating_routines(program: Program) -> Dict[String, Allocation] {
 pub fn noalloc_routines(program: Program) -> Set[String] {
   allocating := allocating_routines(program)
   mut found: Set[String] = Set {}
-  for routine in routines_of(program) {
-    if !allocating.contains(routine.name) {
-      mut found.insert(routine.name)
+  for code in program.functions {
+    if !allocating.contains(code.header.name) {
+      mut found.insert(code.header.name)
     }
   }
   found
@@ -231,7 +230,8 @@ pub fn noalloc_problems(program: Program) -> []String {
   }
   allocating := allocating_routines(program)
   mut problems: []String = []
-  for routine in routines_of(program) {
+  for code in program.functions {
+    routine := code.header
     if is_marked(name: routine.name, marked: program.noalloc_marked)
       && allocating.contains(routine.name) {
       mut problems.push(

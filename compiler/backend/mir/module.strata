@@ -423,8 +423,6 @@ pub type Code = {
   pub extra:     []usize,
   pub constants: []Int,
   pub names:     []String,
-  /// The number of each name in `names`.
-  pub name_numbers:       Dict[String, usize] = Dict {},
   pub operators:          []ArithmeticOperator,
   pub comparisons:        []Comparison,
   pub overflow_operators: []OverflowOperator,
@@ -1601,22 +1599,11 @@ pub fn type_number(mut code: Code, type_: ValueType) -> usize {
   at
 }
 
-/// The number of `name` in the code's names, added at the end.
+/// The number of `name` in the code's names, added at the end: one name may have several numbers.
 pub fn name_number(mut code: Code, name: String) -> usize {
-  match code.name_numbers.get(name) {
-    Some(number) => number,
-    None => {
-      number := code.names.len()
-      mut code.names.push(name)
-      mut code.name_numbers.insert(key: name, value: number)
-      number
-    },
-  }
-}
-
-/// The name number of the callee of instruction `at`, a `CallNamed`: equal callees of a routine have equal numbers.
-pub fn callee_number(code: Code, at: usize) -> usize {
-  first_of(code, at)
+  number := code.names.len()
+  mut code.names.push(name)
+  number
 }
 
 /// What the landing pad of the call defining `value` lets go of, if it has one.
