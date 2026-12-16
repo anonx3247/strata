@@ -1318,3 +1318,25 @@ fn counted_to_zero(count: Int) -> Int
 law counted_below_zero()
   holds counted_to_zero(count: -1) == counted_to_zero(count: -2) + 1
   by simplify
+
+/// Whether a size grown from `source` to `result` is valid: from 1 when broadcast, else kept.
+fn grown_valid(source, result: Int, broadcast: Bool) -> Bool {
+  if broadcast {
+    source == 1
+  } else {
+    source == result
+  }
+}
+
+/// False when not broadcast and `source == result == 2`: the split gives `source == result` there, not `source == 1`.
+law grown_from_one(source, result: Int, broadcast: Bool)
+  requires grown_valid(source, result, broadcast)
+  holds source == 1
+  by {
+    if broadcast {
+      simplify
+    } else {
+      simplify
+      arithmetic
+    }
+  }
