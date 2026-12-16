@@ -88,7 +88,7 @@ fn main(cap console: Console) {
   right: []f64 = [4.0, 5.0, 6.0]
   console.print(f"dot {dot(left: left.to_array(), right: right.to_array())}")
   spread := scaled(spread: Spread { xs: splat(1.5), count: 2, ys: splat(2.0) }, factor: 2.0)
-  console.print(f"spread {sum(spread.xs)} {sum(spread.ys)} {spread.count} {sum(1e1 - spread.xs)}")
+  console.print(f"spread {sum(spread.xs)} {sum(spread.ys)} {spread.count} {sum(10.0 - spread.xs)}")
   mut tops := left.to_array()
   quotients(mut tops, right: right.to_array())
   three_listed: []s32 = [5, 6, 7]

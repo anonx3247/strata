@@ -321,7 +321,8 @@ fn decimal_digits(_natural: []u8) -> []Int {
   mut low_first: []Int = []
   mut rest := without_high_zeros(_natural)
   mut bound := 3 * rest.len()
-  while rest.len() > 0 && bound > 0 {
+  while rest.len() > 0 && bound > 0
+    decreases bound {
     division := divide(natural: rest, divisor: 10)
     mut low_first.push(division.remainder)
     rest = division.quotient
@@ -332,7 +333,8 @@ fn decimal_digits(_natural: []u8) -> []Int {
   }
   mut digits: []Int = []
   mut count := low_first.len()
-  while count > 0 {
+  while count > 0
+    invariant count <= low_first.len() {
     count -= 1
     mut digits.push(low_first[count])
   }
@@ -394,13 +396,11 @@ pub law decimals_positional_unless_exponent_saves_four(digits: LiteralNumber, ex
   holds render_decimal(digits, exponent) == positional_decimal(digits, exponent)
     || render_decimal(digits, exponent).byte_len() + 4
       <= positional_decimal(digits, exponent).byte_len()
-  by ?proof_of_decimals_positional_unless_exponent_saves_four
 
 /// Section 1.11: a decimal the lexer reads prints back to the same value.
 pub law decimals_round_trip(_text: String, digits: LiteralNumber, exponent: Int)
   requires decimal_value(_text) == Some(DecimalToken { digits, exponent })
   holds decimal_value(render_decimal(digits, exponent)) == decimal_value(_text)
-  by ?proof_of_decimals_round_trip
 
 /// The digits of `digits` without trailing zeros, and the exponent that
 /// keeps their value.
@@ -409,7 +409,8 @@ fn without_trailing_zeros(digits: LiteralNumber, exponent: Int) -> ([]Int, Int) 
   mut count := written.len().to_int()
   mut scale := exponent
   while count > 1 && written[count - 1] == 0
-    invariant count <= written.len().to_int() {
+    invariant count <= written.len().to_int()
+    decreases count {
     count -= 1
     scale += 1
   }
@@ -424,12 +425,12 @@ pub fn positional_decimal(digits: LiteralNumber, exponent: Int) -> String {
     return "0.0"
   }
   if scale >= 0 {
-    return digits_text(written) + repeated(text: "0", count: scale) + ".0"
+    return digits_text(written) + "0".repeat(scale) + ".0"
   }
   if 0 - scale < count {
     return digits_text(written[0..count + scale]) + "." + digits_text(written[count + scale..count])
   }
-  "0." + repeated(text: "0", count: 0 - scale - count) + digits_text(written)
+  "0." + "0".repeat(0 - scale - count) + digits_text(written)
 }
 
 /// The shortest text with an exponent that writes `digits * 10 ** exponent`.
@@ -462,21 +463,23 @@ pub fn exponent_decimal(digits: LiteralNumber, exponent: Int) -> String {
 
 /// A small integer in decimal, with `-` when negative.
 fn integer_text(_value: Int) -> String {
-  if _value < 0 {
-    return "-" + integer_text(0 - _value)
+  sign := if _value < 0 {
+    "-"
+  } else {
+    ""
   }
-  mut low_first := [_value % 10]
-  mut rest := _value / 10
+  magnitude := if _value < 0 {
+    0 - _value
+  } else {
+    _value
+  }
+  mut low_first := [magnitude % 10]
+  mut rest := magnitude / 10
   while rest > 0 {
     mut low_first.push(rest % 10)
     rest /= 10
   }
-  join(parts: [character_text(48 + digit) for digit in low_first.reversed()], separator: "")
-}
-
-/// `text` written `count` times.
-fn repeated(text: String, count: Int) -> String {
-  join(parts: [text for _ in 0..count], separator: "")
+  sign + join(parts: [character_text(48 + digit) for digit in low_first.reversed()], separator: "")
 }
 
 /// A string literal in its canonical form.
