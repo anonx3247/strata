@@ -27,6 +27,7 @@ grep -q "doubled_at_least .*, law: proven \[kernel" "$out/laws.txt" || { echo "F
 grep -q "sum_to_at_least .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a function that calls itself at an integer is not read by the kernel"; failed=1; }
 grep -q "all_reversals_within .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a cited law's condition is not met from the hypotheses, or its inequalities do not close a Bool comparison"; failed=1; }
 grep -q "cube_above .*, law: proven \[kernel\] on the word of the ladder's proof of law" "$out/laws.txt" || { echo "FAIL a law the ladder proved is not cited by a kernel proof"; failed=1; }
+grep -q "grown_from_at_most .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a split on a Bool does not reach the hypotheses that name it"; failed=1; }
 grep -q "hops_within_fuel .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a function read with fuel has no equation"; failed=1; }
 grep -q "row_cells_count .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a generic law by induction over an integer is not proven by the kernel"; failed=1; }
 grep -q "appended_at .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a generic law that indexes a list of its type parameter is not proven by the kernel"; failed=1; }

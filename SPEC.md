@@ -2124,6 +2124,7 @@ relation   = "==" | "<" | "<=" | ">" | ">=" ;
 | `assume p` | takes `p` as a hypothesis; the goal becomes `p ==> goal` |
 | `assume` | closes the goal by trusting it: allowed only in capability code and c_bindings modules (section 11.2), and listed by `verify --assumed` |
 | `lemma h: p by …` | proves `p` and names it `h` for the rest of the proof |
+| `if c { … } else { … }` | splits on the `Bool` value `c`: in each branch `c` is `true` (`false`) in the goal and in every hypothesis that names it |
 | `calc { a == b by … < c }` | a chain of equalities and inequalities, each step with its own proof |
 | `arithmetic` | linear integer arithmetic, after simplifying the facts |
 | `nonlinear`, `bits` | nonlinear arithmetic, bit vectors (Z3 as a named oracle) |

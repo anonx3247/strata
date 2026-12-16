@@ -1183,8 +1183,18 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         } else {
           fails_proof
         }
-        inner := run(library, goal: extended(goal, name, statement: hypothesis), steps: steps_)!
-        mut cases.push(Lambda { domain: hypothesis, body: inner })
+        branch_goal := extended(goal, name, statement: hypothesis)
+        carried := fresh_facts(
+          goal:  branch_goal,
+          found: decided_hypotheses(
+            library,
+            goal:      branch_goal,
+            condition: resolved.0,
+            value:     constructor,
+          ),
+        )
+        inner := run(library, goal: with_facts(goal: branch_goal, facts: carried), steps: steps_)!
+        mut cases.push(Lambda { domain: hypothesis, body: using_facts(facts: carried, inner) })
       }
       motive := Lambda {
         domain: bool,
@@ -1214,6 +1224,53 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       )
     },
   }
+}
+
+/// Each hypothesis of `goal` that names `condition`, with `value` in its place, carried by the goal's last hypothesis `condition == value` (in the scope of all but that one). Gives each statement and its proof in the goal's context.
+fn decided_hypotheses(library: Library, goal: Goal, condition, value: Term) -> [](Term, Term) {
+  bool := library.table.get("Bool") or { return [] }
+  size := goal.context.len()
+  if size == 0 {
+    return []
+  }
+  subject := lift(term: condition, amount: 1, cutoff: 0)
+  decided := lift(term: value, amount: 1, cutoff: 0)
+  mut found: [](Term, Term) = []
+  for position in 0..size - 1 {
+    stated := lift(term: goal.context[position], amount: size - position, cutoff: 0)
+    body := abstracted(term: stated, target: subject, depth: 0)
+    if body == lift(term: stated, amount: 1, cutoff: 0) {
+      continue
+    }
+    level := sort_of(
+      environment: library.environment,
+      context:     goal.context,
+      term:        stated,
+      fuel:        DEFAULT_FUEL,
+    ) except error { continue }
+    motive := Lambda {
+      domain: bool,
+      body: Lambda {
+        domain: equal(
+          level:   0,
+          carrier: bool,
+          left:    lift(term: subject, amount: 1, cutoff: 0),
+          right:   Variable(0),
+        ),
+        body: lift(term: body, amount: 1, cutoff: 0),
+      },
+    }
+    mut found.push(
+      (
+        replaced(term: stated, target: subject, value: decided),
+        apply(
+          function:  EqualRecursor { level: 0, motive_level: level },
+          arguments: [bool, subject, motive, Variable(size - 1 - position), decided, Variable(0)],
+        ),
+      ),
+    )
+  }
+  found
 }
 
 /// What the goal's `Bool` hypotheses and conjunctions say, one fact each: `Bool.and(x, y) == true` gives `x == true` and `y == true`, `And(p, q)` gives `p` and `q`, a decided order of two integers its inequality, and `!(a <= b)` gives `b + 1 <= a`. Gives each new fact's statement and proof in the goal's context.
