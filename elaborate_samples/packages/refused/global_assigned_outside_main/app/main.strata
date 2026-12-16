@@ -1,0 +1,13 @@
+use std.io.Console
+
+global name: String
+
+fn rename() {
+  name = "other"
+}
+
+fn main(cap console: Console) {
+  name = "first"
+  rename()
+  console.print(name)
+}

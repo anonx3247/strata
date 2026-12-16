@@ -216,6 +216,8 @@ type DefinitionForm =
   | Test { pub integration_: Bool, pub parameters: []Parameter, pub body: Expression }
   | Conflict { pub ours: Definition, pub theirs: Definition }
   | Constant { pub type_: Expression, pub value: Expression }
+  /// `global name: T` or `global mut name: T`, with its first value if written (SPEC.md 2.3).
+  | GlobalVariable { pub mutable_: Bool, pub type_: Expression, pub value: Expression? }
   | Law {
     pub type_parameters: []TypeParameter,
     pub parameters:      []Parameter,

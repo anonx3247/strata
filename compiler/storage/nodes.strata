@@ -12,6 +12,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   Local,
@@ -259,6 +260,10 @@ fn push_definition_children(_definition: Definition, mut nodes: []Node) {
       mut nodes.push(ExpressionNode(declared))
       mut nodes.push(ExpressionNode(value))
     },
+    GlobalVariable { type_: declared, value, .. } => {
+      mut nodes.push(ExpressionNode(declared))
+      add_optional(mut nodes, expression: value)
+    },
     Law { type_parameters, parameters, requires_: required, holds_: held, .. } => {
       add_type_parameters(mut nodes, parameters: type_parameters)
       add_parameters(mut nodes, parameters)
@@ -372,6 +377,7 @@ fn add_bodies(mut found: []Expression, definition: Definition) {
     Extern { .. } => (),
     TypeDefinition { .. } => (),
     Constant { .. } => (),
+    GlobalVariable { .. } => (),
   }
 }
 

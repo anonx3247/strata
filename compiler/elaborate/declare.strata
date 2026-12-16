@@ -15,6 +15,7 @@ use syntax.tree.{
   Impl,
   Test,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   Global,
@@ -57,6 +58,7 @@ use syntax.written.{
   WrittenImpl,
   WrittenTest,
   WrittenConstant,
+  WrittenGlobal,
   WrittenLaw,
   WrittenLawProof,
   WrittenLambda,
@@ -252,6 +254,43 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
         id,
         public: written.public,
         form: Constant { type_: typed.expression, value: stored_value },
+      }
+      Declared {
+        definition: settled_definition(mut state, definition),
+        jobs: [],
+        nodes: state.next_node,
+      }
+    },
+    WrittenGlobal { mutable_, type_: declared, value } => {
+      require_snake_case(
+        mut state,
+        position: written.position,
+        what:     "a global",
+        name:     written.name,
+      )
+      typed := type_node(mut state, written: declared)
+      stored_value := match value {
+        Some(given) => Some(
+          if state.expressions {
+            check(mut state, written: given, expected: typed.type_)
+          } else {
+            make(
+              mut state,
+              position: written.position,
+              declared: typed.type_,
+              form:     Hole { choices: [] },
+            )
+          },
+        ),
+        None => None,
+      }
+      index := count_node(mut state)
+      document(mut state, index, doc: written.doc)
+      comment(mut state, index, lines: written.comments)
+      definition := Definition {
+        id,
+        public: written.public,
+        form: GlobalVariable { mutable_, type_: typed.expression, value: stored_value },
       }
       Declared {
         definition: settled_definition(mut state, definition),

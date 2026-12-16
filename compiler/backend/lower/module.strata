@@ -25,6 +25,7 @@ use syntax.tree.{
   Target,
   TypeDefinition,
   Constant,
+  GlobalVariable,
   Integer,
   Decimal,
   LiteralNumber,
@@ -174,6 +175,7 @@ use backend.mir.{
   TextAddress,
   IntegerAddress,
   FunctionAddress,
+  GlobalAddress,
   WordArithmetic,
   Compare,
   BitWord,
@@ -493,6 +495,8 @@ type InstanceKind =
   /// A function for the calls that proved its `requires` and its parameters' refinements: it checks neither on entry.
   | UncheckedInstance
   | ConstantInstance
+  /// The routine giving a `global` its written value before `main` runs (SPEC.md 2.3).
+  | GlobalStartInstance
   /// The structural `==` of the type `subject`.
   | EqualInstance { subject: Expression }
   /// Whether a value is in a named refinement.
@@ -5524,11 +5528,97 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
       },
       None => NoPlace,
     },
+    Global { key } => if global_home(l, key) is Some(_) {
+      AtAddress { address: global_cell_address(mut l, mut f, key, type_: place.type_), offset: 0 }
+    } else {
+      report(mut l, message: "an assignment to a definition that is not a `global`")
+      NoPlace
+    },
     _ => {
       report(mut l, message: "a place that is not a variable, a field or an element")
       NoPlace
     },
   }
+}
+
+/// The definition of the `global` or `global mut` named `key`, None when `key` names something else (SPEC.md 2.3).
+fn global_home(l: Lowering, key: Id) -> Home? {
+  match entry_of(index: l.index, key) {
+    Some(ConstantEntry { home }) => if home.top.form is GlobalVariable {
+      home
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The address of the one-word cell that holds the global `key`'s value, of the type `type_`; a type whose values are not one word is reported.
+fn global_cell_address(mut l: Lowering, mut f: Frame, key: Id, type_: Expression?) -> ValueIndex {
+  if machine_type(l, type_) != Word {
+    report(mut l, message: "a global whose values are wider than a word is not built yet")
+  }
+  word(b: mut f.builder, operation: GlobalAddress(routine_name(l, key, arguments: [])))
+}
+
+/// The value the global `key` holds, read where it is.
+fn read_global(mut l: Lowering, mut f: Frame, key: Id, type_: Expression?) -> ValueIndex {
+  address := global_cell_address(mut l, mut f, key, type_)
+  held := word(b: mut f.builder, operation: Load { address, offset: 0 })
+  typed_read(mut l, mut f, value: held, type_)
+}
+
+/// The routines that give each global with a written value that value, run before `main` (SPEC.md 2.3), in the order of the index's entries.
+fn global_starts(mut l: Lowering) -> []String {
+  mut keys: []Id = []
+  for (key, entry) in l.index.entries.items() {
+    match entry {
+      ConstantEntry { home } => match home.top.form {
+        GlobalVariable { value: Some(_), .. } => {
+          mut keys.push(key)
+        },
+        _ => {},
+      },
+      _ => {},
+    }
+  }
+  mut routines: []String = []
+  for key in keys {
+    match global_home(l, key) {
+      Some(home) => {
+        name := routine_name(l, key, arguments: [])
+        mut routines.push(
+          request(
+            mut l,
+            instance: Instance { name, home, arguments: [], kind: GlobalStartInstance },
+          ),
+        )
+      },
+      None => {},
+    }
+  }
+  routines
+}
+
+/// The routine that writes a global's written value in its cell; its name is the cell's.
+fn lower_global_start_instance(mut l: Lowering, instance: Instance) {
+  enter(mut l, instance)
+  mut f := new_frame(name: instance.name, parameters: 0)
+  match instance.home.top.form {
+    GlobalVariable { type_: declared, value: Some(given), .. } => {
+      l.next = size(ExpressionNode(declared))
+      if machine_type(l, type_: given.type_) != Word {
+        report(mut l, message: "a global whose values are wider than a word is not built yet")
+      }
+      lowered := lower_expression(mut l, mut f, expression: given)
+      address := word(b: mut f.builder, operation: GlobalAddress(instance.name))
+      effect(b: mut f.builder, operation: Store { address, offset: 0, value: lowered })
+    },
+    _ => report(mut l, message: "a global with no written value was asked to start"),
+  }
+  zero := constant(b: mut f.builder, value: 0)
+  finish_frame(mut l, mut f, value: zero)
+  return_frame(mut l, mut f)
 }
 
 /// The address of a whole-word field of a record held inline at a place that has an address (`inline_record_address`): the field is changed where it is, so its value is never held twice while a callee changes it. A variable's slot gives its address only for a `counted` field: a plain one is written in the slot's value, which stays out of memory.
@@ -6969,6 +7059,9 @@ fn lower_global(mut l: Lowering, mut f: Frame, expression: Expression, key: Id) 
     Some(entry) => match entry {
       AtomEntry { tag, .. } => atom_of(mut l, mut f, tag, type_: expression.type_),
       ConstantEntry { home } => {
+        if home.top.form is GlobalVariable {
+          return read_global(mut l, mut f, key, type_: expression.type_)
+        }
         name := routine_name(l, key, arguments: [])
         routine := request(
           mut l,
@@ -14998,9 +15091,12 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
 }
 
 /// The routine a program starts with: it runs `main` and gives the exit code. An `Int` is the code itself; an `Err` is 1, after its text on standard error; anything else is 0.
-fn lower_entry(mut l: Lowering, main: String, home: Home, options: String?) {
+fn lower_entry(mut l: Lowering, main: String, home: Home, options: String?, starts: []String) {
   l.instance = "strata$entry"
   mut f := new_frame(name: "strata$entry", parameters: 0)
+  for start in starts {
+    _ := word(b: mut f.builder, operation: CallNamed { function: start, arguments: [] })
+  }
   mut capabilities: []ValueIndex = []
   match interface_at(home) {
     Some(interface) => {
@@ -15144,6 +15240,7 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
       method,
     ),
     ConstantInstance => lower_constant_instance(l: mut _l, instance),
+    GlobalStartInstance => lower_global_start_instance(l: mut _l, instance),
     EqualInstance { subject } => lower_equal_instance(l: mut _l, instance, subject),
     ReleaseInstance { subject } => lower_release_instance(l: mut _l, instance, subject),
     UniqueInstance { subject } => lower_unique_instance(l: mut _l, instance, subject),
@@ -15510,8 +15607,9 @@ fn lowering_attempt(
   _ := core_routine(mut l, name: "core:numbers.int_word", arguments: [])
   options := options_routine(mut l, home)
   allocator_requested(mut l)
+  starts := global_starts(mut l)
   lower_pending(mut l)
-  lower_entry(mut l, main: entry, home, options)
+  lower_entry(mut l, main: entry, home, options, starts)
   if library is Some(_) {
     misfit := library_misfit(l, boxed, tagged, packages)
     if misfit.len() > 0 {

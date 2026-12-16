@@ -214,6 +214,9 @@ use syntax.written.{
   WrittenField,
 }
 use elaborate.world.{
+  ConstantInfo,
+  ConstantStorage,
+  MutableGlobalStorage,
   made_key,
   made_shape,
   Type,
@@ -2840,9 +2843,12 @@ fn global_value(mut state: State, position: usize, entry: Entry, expected: Type?
       None => refuse(mut state, position, message: "this function is not known"),
     },
     ConstantEntry => match state.world.constants.get(key) {
-      Some(info) => Typed {
-        expression: make(mut state, position, declared: info.type_, form: Global { key }),
-        type_: info.type_,
+      Some(info) => {
+        mutable_in_task(mut state, position, info)
+        Typed {
+          expression: make(mut state, position, declared: info.type_, form: Global { key }),
+          type_: info.type_,
+        }
       },
       None => refuse(mut state, position, message: "this constant is not known"),
     },
@@ -7857,6 +7863,10 @@ fn assignment(
   marked: Bool,
   place, value: WrittenExpression,
 ) -> Statement {
+  match global_place(mut state, place) {
+    Some(info) => return global_assignment(mut state, position, info, place, value),
+    None => (),
+  }
   root := place_root(state, written: place)
   match root {
     Some(binding) => {
@@ -7955,6 +7965,77 @@ fn assignment(
       Evaluate { value: infer(mut state, written: value, expected: None).expression }
     },
   }
+}
+
+/// The `global` or `global mut` an assignment's place names, None when it names none (SPEC.md 2.3).
+fn global_place(mut state: State, place: WrittenExpression) -> ConstantInfo? {
+  entry := match place.form {
+    WrittenName { name } => if find_local(state, name) is Some(_) {
+      None
+    } else {
+      find_global(mut state, name)
+    },
+    WrittenMember { base, name } => match module_of(mut state, written: base) {
+      Some(module) => find_in_module(mut state, position: place.position, module, name),
+      None => None,
+    },
+    _ => None,
+  }
+  info := state.world.constants.get(entry?.key)?
+  if info.storage is ConstantStorage {
+    None
+  } else {
+    info
+  }
+}
+
+/// Reports a `global mut` reached in a spawned task's body: only the task running `main` reaches one (SPEC.md 10.4).
+fn mutable_in_task(mut state: State, position: usize, info: ConstantInfo) {
+  if state.task_depth > 0 && info.storage is MutableGlobalStorage {
+    report(
+      mut state,
+      position,
+      message: f"`{info.name}` is a `global mut`: a spawned task does not reach it",
+    )
+  }
+}
+
+/// Whether the definition at hand is the program's `main`.
+fn in_main(state: State) -> Bool {
+  state.module_id == 0 && state.names.get(state.definition) == Some("main")
+}
+
+/// `name = value` for a global: `main` assigns any global, a function of a `global mut`'s module assigns it (SPEC.md 2.3).
+fn global_assignment(
+  mut state: State,
+  position: usize,
+  info: ConstantInfo,
+  place, value: WrittenExpression,
+) -> Statement {
+  if !in_main(state) {
+    match info.storage {
+      MutableGlobalStorage => if info.key.module_id != state.module_id {
+        report(
+          mut state,
+          position,
+          message: f"`{info.name}` is another module's `global mut`: only `main` or its own module assigns it",
+        )
+      },
+      _ => report(
+        mut state,
+        position,
+        message: f"`{info.name}` is a `global`: only `main` assigns it",
+      ),
+    }
+  }
+  mutable_in_task(mut state, position, info)
+  target := make(
+    mut state,
+    position: place.position,
+    declared: info.type_,
+    form:     Global { key: info.key },
+  )
+  Assign { place: target, value: check(mut state, written: value, expected: info.type_) }
 }
 
 fn has_bracket(_written: WrittenExpression) -> Bool {
