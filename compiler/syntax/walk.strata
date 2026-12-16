@@ -128,87 +128,14 @@ pub type Node =
   | RaceArmNode(RaceArm)
   | ClauseNode(Clause)
 
-/// A change to each kind of node: what the walk applies to every child, by its own type.
-pub contract Rewrite {
-  /// The definition `_definition` changed.
-  fn definition(self, _definition: Definition) -> Definition
-  /// The expression `_expression` changed.
-  fn expression(self, _expression: Expression) -> Expression
-  /// The pattern `_pattern` changed.
-  fn pattern(self, _pattern: Pattern) -> Pattern
-  /// The statement `_statement` changed.
-  fn statement(self, _statement: Statement) -> Statement
-  /// The parameter `_parameter` changed.
-  fn parameter(self, _parameter: Parameter) -> Parameter
-  /// The type parameter `_type_parameter` changed.
-  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter
-  /// The field `_field` changed.
-  fn field(self, _field: Field) -> Field
-  /// The arm `_arm` changed.
-  fn arm(self, _arm: Arm) -> Arm
-  /// The select arm `_select_arm` changed.
-  fn select_arm(self, _select_arm: SelectArm) -> SelectArm
-  /// The race arm `_race_arm` changed.
-  fn race_arm(self, _race_arm: RaceArm) -> RaceArm
-  /// The clause `_clause` changed.
-  fn clause(self, _clause: Clause) -> Clause
-}
-
-/// A change of nodes as a rewrite: a child the change turns into another kind is left as it was.
-pub type NodeChange = { pub change: (Node) -> Node }
-
-impl Rewrite for NodeChange {
-  fn definition(self, _definition: Definition) -> Definition {
-    changed_item(change: self.change, item: _definition)
-  }
-  fn expression(self, _expression: Expression) -> Expression {
-    changed_item(change: self.change, item: _expression)
-  }
-  fn pattern(self, _pattern: Pattern) -> Pattern {
-    changed_item(change: self.change, item: _pattern)
-  }
-  fn statement(self, _statement: Statement) -> Statement {
-    changed_item(change: self.change, item: _statement)
-  }
-  fn parameter(self, _parameter: Parameter) -> Parameter {
-    changed_item(change: self.change, item: _parameter)
-  }
-  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
-    changed_item(change: self.change, item: _type_parameter)
-  }
-  fn field(self, _field: Field) -> Field {
-    changed_item(change: self.change, item: _field)
-  }
-  fn arm(self, _arm: Arm) -> Arm {
-    changed_item(change: self.change, item: _arm)
-  }
-  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
-    changed_item(change: self.change, item: _select_arm)
-  }
-  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
-    changed_item(change: self.change, item: _race_arm)
-  }
-  fn clause(self, _clause: Clause) -> Clause {
-    changed_item(change: self.change, item: _clause)
-  }
-}
-
-/// `change` applied to an item as a node; a result of another kind leaves the item as it was.
-fn changed_item[T: Child](change: (Node) -> Node, item: T) -> T {
-  item.or_from(change(item.node()))
-}
-
 /// An item passed through the identity is itself, for every kind of node.
 law through_identity[T: Child](_item: T)
-  holds through(change: NodeChange { change: child -> child }, item: _item) == _item
-  by {
-    unfold through, changed_item
-    simplify
-  }
+  holds through(change: child -> child, item: _item) == _item
+  by simplify
 
 /// The items of a list passed through the identity are themselves, for every kind of node.
 law through_all_identity[T: Child](_items: []T)
-  holds through_all(change: NodeChange { change: child -> child }, items: _items) == _items
+  holds through_all(change: child -> child, items: _items) == _items
   by {
     match _items {
       [] => compute,
@@ -221,7 +148,7 @@ law through_all_identity[T: Child](_items: []T)
 
 /// An item that may be absent, passed through the identity, is itself.
 law through_optional_identity[T: Child](_item: T?)
-  holds through_optional(change: NodeChange { change: child -> child }, item: _item) == _item
+  holds through_optional(change: child -> child, item: _item) == _item
   by {
     match _item {
       _ => simplify by through_identity,
@@ -229,8 +156,7 @@ law through_optional_identity[T: Child](_item: T?)
   }
 
 law map_statement_identity(_statement: Statement)
-  holds map_statement(statement: _statement, change: NodeChange { change: child -> child })
-    == _statement
+  holds map_statement(statement: _statement, change: child -> child) == _statement
   by {
     match _statement {
       _ => simplify by through_identity, through_all_identity, through_optional_identity, all_held_through_identity,
@@ -238,7 +164,7 @@ law map_statement_identity(_statement: Statement)
   }
 
 law map_pattern_identity(_pattern: Pattern)
-  holds map_pattern(pattern: _pattern, change: NodeChange { change: child -> child }) == _pattern
+  holds map_pattern(pattern: _pattern, change: child -> child) == _pattern
   by {
     match _pattern {
       { form, .. } => {
@@ -250,8 +176,7 @@ law map_pattern_identity(_pattern: Pattern)
   }
 
 law map_expression_identity(_expression: Expression)
-  holds map_expression(expression: _expression, change: NodeChange { change: child -> child })
-    == _expression
+  holds map_expression(expression: _expression, change: child -> child) == _expression
   by {
     match _expression {
       { form, .. } => {
@@ -268,8 +193,7 @@ law map_expression_identity(_expression: Expression)
   }
 
 law map_definition_identity(_definition: Definition)
-  holds map_definition(definition: _definition, change: NodeChange { change: child -> child })
-    == _definition
+  holds map_definition(definition: _definition, change: child -> child) == _definition
   by {
     match _definition {
       { form, .. } => {
@@ -335,104 +259,79 @@ law map_identity(_node: Node)
 /// `children` gives them. A child `change` turns into a node of another kind
 /// is left as it was.
 pub fn map_children(node: Node, change: (Node) -> Node) -> Node {
-  rewrite := NodeChange { change }
   match node {
-    DefinitionNode(definition) => DefinitionNode(map_definition(definition, change: rewrite)),
-    ExpressionNode(expression) => ExpressionNode(map_expression(expression, change: rewrite)),
-    PatternNode(pattern) => PatternNode(map_pattern(pattern, change: rewrite)),
-    StatementNode(statement) => StatementNode(map_statement(statement, change: rewrite)),
-    ParameterNode(parameter) => ParameterNode(map_parameter(parameter, change: rewrite)),
-    TypeParameterNode(type_parameter) => TypeParameterNode(
-      map_type_parameter(type_parameter, change: rewrite),
-    ),
-    FieldNode(field) => FieldNode(map_field(field, change: rewrite)),
-    ArmNode(arm) => ArmNode(map_arm(arm, change: rewrite)),
-    SelectArmNode(select_arm) => SelectArmNode(map_select_arm(select_arm, change: rewrite)),
-    RaceArmNode(race_arm) => RaceArmNode(map_race_arm(race_arm, change: rewrite)),
-    ClauseNode(clause) => ClauseNode(map_clause(clause, change: rewrite)),
-  }
-}
-
-/// A parameter with `change` applied to each of its children.
-pub fn map_parameter[R: Rewrite](parameter: Parameter, change: R) -> Parameter {
-  Parameter {
-    id: parameter.id,
-    type_: through(change, item: parameter.type_),
-    mode: parameter.mode,
-    default: through_optional(change, item: parameter.default),
-  }
-}
-
-/// A type parameter with `change` applied to each of its children.
-pub fn map_type_parameter[R: Rewrite](type_parameter: TypeParameter, change: R) -> TypeParameter {
-  TypeParameter {
-    type_: through(change, item: type_parameter.type_),
-    bounds: through_all(change, items: type_parameter.bounds),
-    variance: type_parameter.variance,
-    default: through_optional(change, item: type_parameter.default),
-  }
-}
-
-/// A field with `change` applied to each of its children.
-pub fn map_field[R: Rewrite](field: Field, change: R) -> Field {
-  Field {
-    id: field.id,
-    public: field.public,
-    type_: through(change, item: field.type_),
-    default: through_optional(change, item: field.default),
-  }
-}
-
-/// An arm with `change` applied to each of its children.
-pub fn map_arm[R: Rewrite](arm: Arm, change: R) -> Arm {
-  Arm {
-    pattern: through(change, item: arm.pattern),
-    condition: through_optional(change, item: arm.condition),
-    body: through(change, item: arm.body),
-    generator: match arm.generator {
-      Some(generator) => ArmGenerator {
-        pattern: through(change, item: generator.pattern),
-        iterable: through(change, item: generator.iterable),
+    DefinitionNode(definition) => DefinitionNode(map_definition(definition, change)),
+    ExpressionNode(expression) => ExpressionNode(map_expression(expression, change)),
+    PatternNode(pattern) => PatternNode(map_pattern(pattern, change)),
+    StatementNode(statement) => StatementNode(map_statement(statement, change)),
+    ParameterNode(parameter) => ParameterNode(
+      Parameter {
+        id: parameter.id,
+        type_: through(change, item: parameter.type_),
+        mode: parameter.mode,
+        default: through_optional(change, item: parameter.default),
       },
-      None => None,
-    },
+    ),
+    TypeParameterNode(type_parameter) => TypeParameterNode(
+      TypeParameter {
+        type_: through(change, item: type_parameter.type_),
+        bounds: through_all(change, items: type_parameter.bounds),
+        variance: type_parameter.variance,
+        default: through_optional(change, item: type_parameter.default),
+      },
+    ),
+    FieldNode(field) => FieldNode(
+      Field {
+        id: field.id,
+        public: field.public,
+        type_: through(change, item: field.type_),
+        default: through_optional(change, item: field.default),
+      },
+    ),
+    ArmNode(arm) => ArmNode(
+      Arm {
+        pattern: through(change, item: arm.pattern),
+        condition: through_optional(change, item: arm.condition),
+        body: through(change, item: arm.body),
+        generator: match arm.generator {
+          Some(generator) => ArmGenerator {
+            pattern: through(change, item: generator.pattern),
+            iterable: through(change, item: generator.iterable),
+          },
+          None => None,
+        },
+      },
+    ),
+    SelectArmNode(arm) => SelectArmNode(
+      SelectArm {
+        operation: through(change, item: arm.operation),
+        binding: through_optional(change, item: arm.binding),
+        body: through(change, item: arm.body),
+      },
+    ),
+    RaceArmNode(arm) => RaceArmNode(
+      RaceArm {
+        supervised_: arm.supervised_,
+        task: through(change, item: arm.task),
+        binding: through_optional(change, item: arm.binding),
+        body: through(change, item: arm.body),
+      },
+    ),
+    ClauseNode(clause) => ClauseNode(
+      Clause {
+        assumed_: clause.assumed_,
+        form: match clause.form {
+          Requires { condition } => Requires { condition: through(change, item: condition) },
+          Ensures { condition } => Ensures { condition: through(change, item: condition) },
+          Decreases { measures } => Decreases { measures: through_all(change, items: measures) },
+          Modifies { places } => Modifies { places: through_all(change, items: places) },
+        },
+      },
+    ),
   }
 }
 
-/// A select arm with `change` applied to each of its children.
-pub fn map_select_arm[R: Rewrite](select_arm: SelectArm, change: R) -> SelectArm {
-  SelectArm {
-    operation: through(change, item: select_arm.operation),
-    binding: through_optional(change, item: select_arm.binding),
-    body: through(change, item: select_arm.body),
-  }
-}
-
-/// A race arm with `change` applied to each of its children.
-pub fn map_race_arm[R: Rewrite](race_arm: RaceArm, change: R) -> RaceArm {
-  RaceArm {
-    supervised_: race_arm.supervised_,
-    task: through(change, item: race_arm.task),
-    binding: through_optional(change, item: race_arm.binding),
-    body: through(change, item: race_arm.body),
-  }
-}
-
-/// A clause with `change` applied to each of its children.
-pub fn map_clause[R: Rewrite](clause: Clause, change: R) -> Clause {
-  Clause {
-    assumed_: clause.assumed_,
-    form: match clause.form {
-      Requires { condition } => Requires { condition: through(change, item: condition) },
-      Ensures { condition } => Ensures { condition: through(change, item: condition) },
-      Decreases { measures } => Decreases { measures: through_all(change, items: measures) },
-      Modifies { places } => Modifies { places: through_all(change, items: places) },
-    },
-  }
-}
-
-/// A definition with `change` applied to each of its children.
-pub fn map_definition[R: Rewrite](definition: Definition, change: R) -> Definition {
+fn map_definition(definition: Definition, change: (Node) -> Node) -> Definition {
   form := match definition.form {
     Function { type_parameters, parameters, result, contracts, body, noalloc_ } => Function {
       type_parameters: through_all(change, items: type_parameters),
@@ -511,13 +410,13 @@ pub fn map_definition[R: Rewrite](definition: Definition, change: R) -> Definiti
   Definition { id: definition.id, public: definition.public, form }
 }
 
-/// `change` applied to an item.
-fn through[T: Child, R: Rewrite](change: R, item: T) -> T {
-  item.rewritten(change)
+/// `change` applied to an item; a result of another kind leaves the item as it was.
+pub fn through[T: Child](change: (Node) -> Node, item: T) -> T {
+  item.or_from(change(item.node()))
 }
 
 /// `change` applied to an item that may be absent.
-fn through_optional[T: Child, R: Rewrite](change: R, item: T?) -> T? {
+fn through_optional[T: Child](change: (Node) -> Node, item: T?) -> T? {
   match item {
     Some(held) => Some(through(change, item: held)),
     None => None,
@@ -525,7 +424,7 @@ fn through_optional[T: Child, R: Rewrite](change: R, item: T?) -> T? {
 }
 
 /// `change` applied to each item of a list.
-fn through_all[T: Child, R: Rewrite](change: R, items: []T) -> []T {
+fn through_all[T: Child](change: (Node) -> Node, items: []T) -> []T {
   mut changed: []T = list_with_room(room: items.len())
   for item in items {
     mut changed.push(through(change, item))
@@ -533,8 +432,7 @@ fn through_all[T: Child, R: Rewrite](change: R, items: []T) -> []T {
   changed
 }
 
-/// An expression with `change` applied to each of its children.
-pub fn map_expression[R: Rewrite](expression: Expression, change: R) -> Expression {
+fn map_expression(expression: Expression, change: (Node) -> Node) -> Expression {
   form := match expression.form {
     Integer { value } => Integer { value },
     Decimal { digits, exponent } => Decimal { digits, exponent },
@@ -670,8 +568,7 @@ pub fn map_expression[R: Rewrite](expression: Expression, change: R) -> Expressi
   Expression { type_: expression.type_, form }
 }
 
-/// A pattern with `change` applied to each of its children.
-pub fn map_pattern[R: Rewrite](pattern: Pattern, change: R) -> Pattern {
+fn map_pattern(pattern: Pattern, change: (Node) -> Node) -> Pattern {
   form := match pattern.form {
     Wildcard => Wildcard,
     Binding { mutable } => Binding { mutable },
@@ -701,8 +598,7 @@ pub fn map_pattern[R: Rewrite](pattern: Pattern, change: R) -> Pattern {
   Pattern { type_: pattern.type_, form }
 }
 
-/// A statement with `change` applied to each of its children.
-pub fn map_statement[R: Rewrite](statement: Statement, change: R) -> Statement {
+fn map_statement(statement: Statement, change: (Node) -> Node) -> Statement {
   match statement {
     Bind { pattern, value } => Bind {
       pattern: through(change, item: pattern),
@@ -757,9 +653,9 @@ fn kept(change: (Node) -> Node, node: Node) -> Node {
 
 /// An item passed through a change is, as a node, its node kept or changed.
 law through_kept[T: Child](change: (Node) -> Node, item: T)
-  holds through(change: NodeChange { change }, item).node() == kept(change, node: item.node())
+  holds through(change, item).node() == kept(change, node: item.node())
   by {
-    unfold kept, through, changed_item
+    unfold kept
     simplify
   }
 
@@ -792,7 +688,7 @@ law map_append(left, right: []Node, change: (Node) -> Node)
 
 /// An item that may be absent, against its node.
 law optional_kept[T: Child](change: (Node) -> Node, item: T?)
-  holds optional_node(through_optional(change: NodeChange { change }, item))
+  holds optional_node(through_optional(change, item))
     == [kept(change, node: child) for child in optional_node(item)]
   by {
     match item {
@@ -802,7 +698,7 @@ law optional_kept[T: Child](change: (Node) -> Node, item: T?)
 
 /// The children of a definition with its children changed are its children, each kept or changed.
 law definition_children_kept(change: (Node) -> Node, definition: Definition)
-  holds definition_children(map_definition(definition, change: NodeChange { change }))
+  holds definition_children(map_definition(definition, change))
     == [kept(change, node: child) for child in definition_children(definition)]
   by {
     match definition {
@@ -815,7 +711,7 @@ law definition_children_kept(change: (Node) -> Node, definition: Definition)
   }
 
 law expression_children_kept(change: (Node) -> Node, expression: Expression)
-  holds expression_children(map_expression(expression, change: NodeChange { change }))
+  holds expression_children(map_expression(expression, change))
     == [kept(change, node: child) for child in expression_children(expression)]
   by {
     match expression {
@@ -833,7 +729,7 @@ law expression_children_kept(change: (Node) -> Node, expression: Expression)
   }
 
 law pattern_children_kept(change: (Node) -> Node, pattern: Pattern)
-  holds pattern_children(map_pattern(pattern, change: NodeChange { change }))
+  holds pattern_children(map_pattern(pattern, change))
     == [kept(change, node: child) for child in pattern_children(pattern)]
   by {
     match pattern {
@@ -846,7 +742,7 @@ law pattern_children_kept(change: (Node) -> Node, pattern: Pattern)
   }
 
 law statement_children_kept(change: (Node) -> Node, statement: Statement)
-  holds statement_children(map_statement(statement, change: NodeChange { change }))
+  holds statement_children(map_statement(statement, change))
     == [kept(change, node: child) for child in statement_children(statement)]
   by {
     match statement {
@@ -1262,22 +1158,13 @@ pub contract Child: Eq {
   /// A value read from a node is, as a node, that node when it is of the value's kind, else the value's own.
   law node_read(value: Self, other: Node)
     holds value.or_from(other).node() == same_kind(other, own: value.node())
-  /// A value rewritten by a change of nodes is the value passed through the change.
-  law rewritten_by_node_change(value: Self, change: (Node) -> Node)
-    holds value.rewritten(change: NodeChange { change }) == value.or_from(change(value.node()))
   /// The value as a node.
   fn node(self) -> Node
   /// The value `_node` holds when it is of this kind, else `self`.
   fn or_from(self, _node: Node) -> Self
-  /// The value with `change` applied to it as its kind.
-  fn rewritten[R: Rewrite](self, change: R) -> Self
 }
 
 impl Child for Definition {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> Definition {
-    change.definition(self)
-  }
   fn node(self) -> Node {
     DefinitionNode(self)
   }
@@ -1290,10 +1177,6 @@ impl Child for Definition {
 }
 
 impl Child for Expression {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> Expression {
-    change.expression(self)
-  }
   fn node(self) -> Node {
     ExpressionNode(self)
   }
@@ -1306,10 +1189,6 @@ impl Child for Expression {
 }
 
 impl Child for Pattern {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> Pattern {
-    change.pattern(self)
-  }
   fn node(self) -> Node {
     PatternNode(self)
   }
@@ -1322,10 +1201,6 @@ impl Child for Pattern {
 }
 
 impl Child for Statement {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> Statement {
-    change.statement(self)
-  }
   fn node(self) -> Node {
     StatementNode(self)
   }
@@ -1338,10 +1213,6 @@ impl Child for Statement {
 }
 
 impl Child for Parameter {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> Parameter {
-    change.parameter(self)
-  }
   fn node(self) -> Node {
     ParameterNode(self)
   }
@@ -1354,10 +1225,6 @@ impl Child for Parameter {
 }
 
 impl Child for TypeParameter {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> TypeParameter {
-    change.type_parameter(self)
-  }
   fn node(self) -> Node {
     TypeParameterNode(self)
   }
@@ -1370,10 +1237,6 @@ impl Child for TypeParameter {
 }
 
 impl Child for Field {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> Field {
-    change.field(self)
-  }
   fn node(self) -> Node {
     FieldNode(self)
   }
@@ -1387,10 +1250,6 @@ impl Child for Field {
 
 /// An arm comprehension's pattern and list, before the arm's own children: the arm's pattern reads the variable they bind.
 impl Child for Arm {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> Arm {
-    change.arm(self)
-  }
   fn node(self) -> Node {
     ArmNode(self)
   }
@@ -1403,10 +1262,6 @@ impl Child for Arm {
 }
 
 impl Child for SelectArm {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> SelectArm {
-    change.select_arm(self)
-  }
   fn node(self) -> Node {
     SelectArmNode(self)
   }
@@ -1419,10 +1274,6 @@ impl Child for SelectArm {
 }
 
 impl Child for RaceArm {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> RaceArm {
-    change.race_arm(self)
-  }
   fn node(self) -> Node {
     RaceArmNode(self)
   }
@@ -1435,10 +1286,6 @@ impl Child for RaceArm {
 }
 
 impl Child for Clause {
-  law rewritten_by_node_change by simplify
-  fn rewritten[R: Rewrite](self, change: R) -> Clause {
-    change.clause(self)
-  }
   fn node(self) -> Node {
     ClauseNode(self)
   }
@@ -1469,7 +1316,7 @@ fn same_kind(other, own: Node) -> Node {
 
 /// A list passed through a change, against its nodes: one law for every kind of node.
 law nodes_kept[T: Child](change: (Node) -> Node, items: []T)
-  holds [item.node() for item in through_all(change: NodeChange { change }, items)]
+  holds [item.node() for item in through_all(change, items)]
     == [kept(change, node: child) for child in [item.node() for item in items]]
   by {
     match items {
@@ -1485,15 +1332,15 @@ law nodes_kept[T: Child](change: (Node) -> Node, items: []T)
 contract Holder: Eq {
   /// A holder with its nodes passed through the identity is itself.
   law identity_through(_holder: Self)
-    holds _holder.held_through(change: NodeChange { change: child -> child }) == _holder
+    holds _holder.held_through(change: child -> child) == _holder
   /// The nodes of a holder passed through a change are its nodes, each kept or changed.
   law held_kept(change: (Node) -> Node, holder: Self)
-    holds holder.held_through(change: NodeChange { change }).held()
+    holds holder.held_through(change).held()
       == [kept(change, node: child) for child in holder.held()]
   /// The nodes the holder holds, in order.
   fn held(self) -> []Node
   /// The holder with `change` applied to each node it holds.
-  fn held_through[R: Rewrite](self, change: R) -> Self
+  fn held_through(self, change: (Node) -> Node) -> Self
 }
 
 impl Holder for ModelDeclaration {
@@ -1506,7 +1353,7 @@ impl Holder for ModelDeclaration {
   fn held(self) -> []Node {
     [self.type_.node()]
   }
-  fn held_through[R: Rewrite](self, change: R) -> ModelDeclaration {
+  fn held_through(self, change: (Node) -> Node) -> ModelDeclaration {
     ModelDeclaration { id: self.id, type_: through(change, item: self.type_) }
   }
 }
@@ -1521,7 +1368,7 @@ impl Holder for ModelValue {
   fn held(self) -> []Node {
     [self.value.node()]
   }
-  fn held_through[R: Rewrite](self, change: R) -> ModelValue {
+  fn held_through(self, change: (Node) -> Node) -> ModelValue {
     ModelValue { model: self.model, value: through(change, item: self.value) }
   }
 }
@@ -1544,7 +1391,7 @@ impl Holder for LawProof {
   fn held(self) -> []Node {
     optional_node(self.proof)
   }
-  fn held_through[R: Rewrite](self, change: R) -> LawProof {
+  fn held_through(self, change: (Node) -> Node) -> LawProof {
     LawProof { law_: self.law_, proof: through_optional(change, item: self.proof) }
   }
 }
@@ -1559,7 +1406,7 @@ impl Holder for Argument {
   fn held(self) -> []Node {
     [self.value.node()]
   }
-  fn held_through[R: Rewrite](self, change: R) -> Argument {
+  fn held_through(self, change: (Node) -> Node) -> Argument {
     Argument { parameter: self.parameter, value: through(change, item: self.value) }
   }
 }
@@ -1574,7 +1421,7 @@ impl Holder for FieldValue {
   fn held(self) -> []Node {
     [self.value.node()]
   }
-  fn held_through[R: Rewrite](self, change: R) -> FieldValue {
+  fn held_through(self, change: (Node) -> Node) -> FieldValue {
     FieldValue { field: self.field, value: through(change, item: self.value) }
   }
 }
@@ -1589,7 +1436,7 @@ impl Holder for FieldPattern {
   fn held(self) -> []Node {
     [self.pattern.node()]
   }
-  fn held_through[R: Rewrite](self, change: R) -> FieldPattern {
+  fn held_through(self, change: (Node) -> Node) -> FieldPattern {
     FieldPattern { field: self.field, pattern: through(change, item: self.pattern) }
   }
 }
@@ -1612,7 +1459,7 @@ impl Holder for CalcStep {
   fn held(self) -> []Node {
     [self.value.node()] + optional_node(self.proof)
   }
-  fn held_through[R: Rewrite](self, change: R) -> CalcStep {
+  fn held_through(self, change: (Node) -> Node) -> CalcStep {
     CalcStep {
       relation: self.relation,
       value: through(change, item: self.value),
@@ -1622,7 +1469,7 @@ impl Holder for CalcStep {
 }
 
 /// `change` applied to what each holder of a list holds.
-fn all_held_through[T: Holder, R: Rewrite](change: R, items: []T) -> []T {
+fn all_held_through[T: Holder](change: (Node) -> Node, items: []T) -> []T {
   mut changed: []T = list_with_room(room: items.len())
   for item in items {
     mut changed.push(item.held_through(change))
@@ -1643,7 +1490,7 @@ fn all_held[T: Holder](_items: []T) -> []Node {
 
 /// The holders of a list passed through the identity are themselves, for every kind of holder.
 law all_held_through_identity[T: Holder](_items: []T)
-  holds all_held_through(change: NodeChange { change: child -> child }, items: _items) == _items
+  holds all_held_through(change: child -> child, items: _items) == _items
   by {
     match _items {
       [] => compute,
@@ -1656,7 +1503,7 @@ law all_held_through_identity[T: Holder](_items: []T)
 
 /// The nodes of a list of holders passed through a change are its nodes, each kept or changed: one law for every kind of holder.
 law all_held_kept[T: Holder](change: (Node) -> Node, items: []T)
-  holds all_held(all_held_through(change: NodeChange { change }, items))
+  holds all_held(all_held_through(change, items))
     == [kept(change, node: child) for child in all_held(items)]
   by {
     match items {

@@ -8087,9 +8087,13 @@ fn leave_region(
 ) -> ValueIndex {
   match region {
     ScopeRegion { slot, .. } => {
+      // the body's block ends before the wait, so what it lends its calls is let go of before the scope's tasks are waited for
+      out := kept(mut f, value)
+      waiting := new_block(mut f.builder)
+      end_block(b: mut f.builder, end: Jump(waiting), next: waiting)
       scope_handle := read_slot(mut f, slot)
       _ := foreign_call(mut l, mut f, symbol: "strata_scope_end", arguments: [scope_handle])
-      value
+      read_slot(mut f, slot: out)
     },
     ArenaRegion { slot, inputs, before, first } => {
       // whether the body holds the value counted, read before the inputs, which count nothing until then, get their counts back
