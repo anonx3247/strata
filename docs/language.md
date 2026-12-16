@@ -175,6 +175,8 @@ fn total(left: []Int, right: []Int) -> Int {
 
 Constants (`let`) are evaluated while compiling, and so are type functions: a type is a value there, so a `type` can compute a new type from another's fields (`examples/run/type_functions`). `extern c fn` declares a C function, with contracts the caller must meet; `strata bind-c HEADER` writes the declarations of a header.
 
+A package links C libraries named in strata.toml's `[native]` (`link = ["m"]`, passed as `-lm`). `[native]` compiles no sources: build the package's own C or Objective-C into a library first, with a Makefile or the like.
+
 ```strata
 extern c pure fn labs(_number: s64 where it >= 0) -> s64 where it >= 0
 ```
