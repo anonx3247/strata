@@ -141,7 +141,7 @@ pub fn entry_bytes(package: Package, key: []u8, dependencies: []Package) -> []u8
   mut file: []u8 = list_with_room(room: writer.out.len() + 24)
   for word in [NEVER_COUNTED, u64(writer.out.len()), u64(writer.out.len())] {
     for shift in [0, 8, 16, 24, 32, 40, 48, 56] {
-      mut file.push(u8((word >> shift) & 255) except 0)
+      mut file.push(u8(word >> shift & 255) except 0)
     }
   }
   mut file.append(writer.out)
@@ -154,7 +154,7 @@ let NEVER_COUNTED: u64 = 18446744069414584320
 /// An entry's bytes read where they lie in its file, mapped: the file is the block of a list of bytes (`entry_bytes`).
 pub fn mapped_entry(store: Store, files_hash: []u8, cap disk: Files) -> []u8 ! String {
   file := map_file(path: entry_path(store, files_hash), cap disk)!
-  if file.length < 24 || word_at(file, offset: 16) + 24 != u64(file.length) except 0 {
+  if file.length < 24 || word_at(file, offset: 16) + 24 != (u64(file.length) except 0) {
     return "a store entry of the wrong length"
   }
   bytes_list(file)
@@ -255,7 +255,7 @@ pub fn stored_package(
   for index in 0..paths.len() {
     length_number := take_number(mut reader) except { return None }
     length := usize(length_number)
-    reader.at = reader.at + (8 - reader.at % 8) % 8
+    reader.at += (8 - reader.at % 8) % 8
     if length > bytes.len() - reader.at {
       return None
     }

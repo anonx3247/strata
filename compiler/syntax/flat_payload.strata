@@ -66,7 +66,7 @@ use syntax.walk.{
   ClauseNode,
   without_places,
 }
-use syntax.flat.FlatDefinition
+use syntax.flat.{FlatDefinition, NodeKind}
 use syntax.codec.{
   TreeDecodeError,
   EndOfBytes,
@@ -1030,7 +1030,7 @@ impl FlatEncode for Target {
       },
       Bound { type_parameter, method } => {
         put_word(mut writer, word: 1)
-        put_word(mut writer, word: u64(type_parameter))
+        Int(type_parameter).put_field(mut writer)
         put_id(mut writer, key: method)
       },
       Dynamic { method } => {
@@ -1052,9 +1052,9 @@ impl FlatDecode for Target {
       written_as := taken(mut reader)!
       Static { definition, written_as }
     } else if place == 1 {
-      type_parameter: usize = taken(mut reader)!
+      type_parameter := taken(mut reader)!
       method := taken(mut reader)!
-      Bound { type_parameter: node_index(Int(type_parameter)), method }
+      Bound { type_parameter: node_index(type_parameter), method }
     } else if place == 2 {
       Dynamic { method: taken(mut reader)! }
     } else if place == 3 {
@@ -1098,6 +1098,11 @@ impl FlatDecode for LiteralNumber {
     close_read(mut reader)
     Ok(number)
   }
+}
+
+/// The node kind numbered `number`.
+pub fn kind_of_number(number: u64) -> NodeKind ! TreeDecodeError {
+  Numbered.atom_of_number(number)
 }
 
 /// An atom's place among its sum's members, and the atom of a place.

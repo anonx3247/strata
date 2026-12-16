@@ -3,11 +3,7 @@
 use syntax.tree.{Expression, Module, ModulePath}
 use syntax.walk.without_places
 use syntax.program.{Package, PackageModule}
-use syntax.codec.{
-  TreeDecodeError,
-  packed_key,
-  named_key_text,
-}
+use syntax.codec.{TreeDecodeError, packed_key, named_key_text}
 use storage.hashes.key_names
 use storage.flat_part.{flat_part, read_flat_part, PartReading}
 
