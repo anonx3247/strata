@@ -404,7 +404,7 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
           }
         },
         None => match callee {
-          NamedCallee(name) => match fixed_array_called(site, name, called: part.written.type_) {
+          NamedCallee(name) => match array_type_called(site, name, called: part.written.type_) {
             Some(owner) => {
               mut parts.push(
                 type_document(site, part: Placed { written: owner, start: part.start }, place),
@@ -2743,7 +2743,7 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       signature := signature_of(site, key) or { return false }
       if signature.target == Some("Array")
         && !signature.parameters.any(parameter -> parameter.name == "self")
-        && fixed_array_called(site, name: "Array.", called: written.type_) != None {
+        && array_type_called(site, name: "Array.", called: written.type_) != None {
         return true
       }
       if signature.generic {
@@ -2832,9 +2832,9 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
   }
 }
 
-/// The type `[n]T` a call `Array.name(…)` with no receiver is written on,
-/// from the call's type `called`: `[4]s64.filled(element: 0)`.
-fn fixed_array_called(site: Site, name: String, called: Expression?) -> Expression? {
+/// The type `[n]T` or `[..]T` a call `Array.name(…)` with no receiver is written on,
+/// from the call's type `called`: `[4]s64.filled(element: 0)`, `[..]s64.filled(count, element: 0)`.
+fn array_type_called(site: Site, name: String, called: Expression?) -> Expression? {
   if !name.starts_with("Array.") {
     return None
   }
@@ -2844,7 +2844,7 @@ fn fixed_array_called(site: Site, name: String, called: Expression?) -> Expressi
     _ => whole,
   }
   match applied.form {
-    TypeApplication { generic, arguments } => if arguments.len() == 2
+    TypeApplication { generic, arguments } => if 1 <= arguments.len() <= 2
       && is_core_global(site, written: generic, name: "Array") {
       applied
     } else {

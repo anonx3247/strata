@@ -1210,6 +1210,16 @@ fn parse_parenthesized(mut _p: Parser) -> WrittenExpression ! ParseError {
 /// `[a, b]`, or the comprehension `[e for x in xs where c]`.
 fn parse_list(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
+  if array_type_starts(_p) {
+    written := parse_list_type(mut _p)!
+    return match member_after_type(written) {
+      Some((array, member)) => expression(
+        position,
+        form: WrittenMember { base: array, name: member },
+      ),
+      None => written,
+    }
+  }
   advance(mut _p)
   was := enter(mut _p)
   mut elements: []WrittenExpression = []
@@ -1263,9 +1273,22 @@ fn type_starts(_p: Parser) -> Bool {
   identifier_ahead(p: ahead, offset: 0)
 }
 
+/// Whether `[..]` starts the type `[..]T` in an expression (`[..]f32.filled`): a type touches its `]`.
+fn array_type_starts(_p: Parser) -> Bool {
+  if !punctuation_ahead(p: _p, offset: 1, mark: MarkRange)
+    || !punctuation_ahead(p: _p, offset: 2, mark: MarkCloseBracket) {
+    return false
+  }
+  mut ahead := _p
+  advance(mut ahead)
+  advance(mut ahead)
+  advance(mut ahead)
+  touching(ahead) && type_starts(ahead)
+}
+
 /// The type and the member named after it, where a type read after `[n]`
 /// ends in a lowercase name: `s64.filled` is `s64` and `filled`, and
-/// `[4]s64.filled` is `[4]s64` and `filled`. Types are capitalized or core's,
+/// `[4]s64.filled` is `[4]s64` and `filled`, `[..]s64.filled` is `[..]s64` and `filled`. Types are capitalized or core's,
 /// so a lowercase last name is never one.
 fn member_after_type(_written: WrittenExpression) -> (WrittenExpression, String)? {
   match _written.form {
@@ -1278,6 +1301,10 @@ fn member_after_type(_written: WrittenExpression) -> (WrittenExpression, String)
       (WrittenCore { item: CoreArray }, Some(element), Some(size)) => {
         (inner, member) := member_after_type(element)?
         (desugared(position: _written.position, sugar: FixedArrayType { inner, size }), member)
+      },
+      (WrittenCore { item: CoreArray }, Some(element), None) => {
+        (inner, member) := member_after_type(element)?
+        (desugared(position: _written.position, sugar: ArrayType { inner }), member)
       },
       _ => None,
     },
