@@ -635,6 +635,29 @@ pub fn type_arithmetic(world: World, key: Id, left, right: Int) -> Int? {
   }
 }
 
+/// `left op right` for `key`, core's `Add`, `Sub`, `Mul`, `Div` or `Rem` contract; None for another key, or a quotient or remainder by zero.
+pub fn core_arithmetic(core: CoreKeys, key: Id, left, right: Int) -> Int? {
+  if key == core.add.contract_ {
+    return left + right
+  }
+  if key == core.subtract.contract_ {
+    return left - right
+  }
+  if key == core.multiply.contract_ {
+    return left * right
+  }
+  if right == 0 {
+    return None
+  }
+  if key == core.divide.contract_ {
+    return left / right
+  }
+  if key == core.remainder.contract_ {
+    return left % right
+  }
+  None
+}
+
 /// The operator a type argument applying core's `Add`, `Sub`, `Mul`, `Div` or `Rem` is written with (SPEC.md 6.7); None for another key.
 pub fn type_arithmetic_symbol(world: World, key: Id) -> String? {
   names := world.module_names.get(core_module("ops"))?

@@ -59,6 +59,7 @@ use elaborate.world.{
 }
 use elaborate.builtin_keys.{
   CoreKeys,
+  core_arithmetic,
   integer_type,
   type_arithmetic,
   type_arithmetic_symbol,
@@ -1642,6 +1643,24 @@ pub fn type_expression(
           arguments: type_expressions(core, binders, self_generic, items: arguments),
         }
         if computes_value(core, declared) {
+          match application {
+            TypeApplication { arguments: [first, second], .. } => match (first.form, second.form) {
+              (Integer { value: Small(left) }, Integer { value: Small(right) }) => match core_arithmetic(
+                core,
+                key,
+                left,
+                right,
+              ) {
+                Some(value) => return Expression {
+                  type_: as_type(core, form: Global { key: core.int }),
+                  form: Integer { value: Small(value) },
+                },
+                None => (),
+              },
+              _ => (),
+            },
+            _ => (),
+          }
           Expression { type_: as_type(core, form: Global { key: core.int }), form: application }
         } else {
           as_type(core, form: application)

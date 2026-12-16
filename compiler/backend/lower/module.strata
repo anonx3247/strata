@@ -580,6 +580,8 @@ type Lowering = {
   definition:   Id,
   next:         usize,
   bindings:     Dict[usize, Expression],
+  /// `binds_a_number(bindings)`, kept beside them: whether `concrete` works out arithmetic in types.
+  binds_numbers: Bool = false,
   /// What `Self` is in the definition being walked.
   self_type: Expression,
   instance:  String,
@@ -677,24 +679,44 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
     Some(found) => if found.form is SelfType {
       l.self_type
     } else {
-      folded_arithmetic(
+      named := without_names(
         index: l.index,
-        type_: without_names(
-          index: l.index,
-          type_: substituted_in(
-            bindings:  l.bindings,
-            self_type: if l.self_type.form is Hole {
-              None
-            } else {
-              l.self_type
-            },
-            type_:     found,
-          ),
+        type_: substituted_in(
+          bindings:  l.bindings,
+          self_type: if l.self_type.form is Hole {
+            None
+          } else {
+            l.self_type
+          },
+          type_:     found,
         ),
       )
+      if l.binds_numbers {
+        folded_arithmetic(index: l.index, type_: named)
+      } else {
+        named
+      }
     },
     None => unknown_type(),
   }
+}
+
+/// Binds the type parameter `key` to `value` in `l.bindings`, keeping `l.binds_numbers`.
+fn bind(mut l: Lowering, key: usize, value: Expression) {
+  if value.form is Integer {
+    l.binds_numbers = true
+  }
+  mut l.bindings.insert(key, value)
+}
+
+/// Whether a value parameter is bound to a number: only then can arithmetic in a type (`Vector[rows * columns]`) be worked out.
+fn binds_a_number(_bindings: Dict[usize, Expression]) -> Bool {
+  for bound in _bindings.values() {
+    if bound.form is Integer {
+      return true
+    }
+  }
+  false
 }
 
 fn new_frame(name: String, parameters: usize) -> Frame {
@@ -5368,6 +5390,7 @@ fn check_in_definition(
   l.source = module_at(index: l.index, path: module) or source
   l.definition = top.id
   l.bindings = Dict {}
+  l.binds_numbers = binds_a_number(l.bindings)
   f.variables = Dict {}
   check_refinement(mut l, mut f, declared: placed.declared, start: placed.start, slot, what)
   l.module = module_
@@ -5376,6 +5399,7 @@ fn check_in_definition(
   l.function = function
   l.next = next
   l.bindings = bindings
+  l.binds_numbers = binds_a_number(l.bindings)
   f.variables = variables
 }
 
@@ -5384,7 +5408,7 @@ fn lower_refinement_instance(mut l: Lowering, instance: Instance) {
   enter(mut l, instance)
   mut position: usize = 0
   for node in type_definition_parameters(instance.home.top) {
-    mut l.bindings.insert(key: node, value: instance.arguments.get(position) or unknown_type())
+    bind(mut l, key: node, value: instance.arguments.get(position) or unknown_type())
     position += 1
   }
   mut f := new_frame(name: instance.name, parameters: 1)
@@ -6391,6 +6415,7 @@ fn lower_known_match(
               chosen = known_arm(mut l, mut f, arm, value, chosen)
               l.known = saved
               l.bindings = saved_bindings
+              l.binds_numbers = binds_a_number(l.bindings)
             },
             _ => report(mut l, message: "an arm comprehension's pattern does not take an item"),
           }
@@ -6561,10 +6586,10 @@ fn bind_known_types(mut l: Lowering, locals: Dict[usize, KnownValue]) {
       Some(value) => match value.form {
         TypeValue(named) => {
           held := concrete(l, type_: named)
-          mut l.bindings.insert(key: binder, value: held)
+          bind(mut l, key: binder, value: held)
         },
         _ => match field_type_of(l, value) {
-          Some(named) => mut l.bindings.insert(key: binder, value: named),
+          Some(named) => bind(mut l, key: binder, value: named),
           None => (),
         },
       },
@@ -6685,6 +6710,7 @@ fn lower_record_comprehension(
     }
     l.known = saved
     l.bindings = saved_bindings
+    l.binds_numbers = binds_a_number(l.bindings)
   }
   l.next = value_start + size(ExpressionNode(value))
   mut values: []ValueIndex = []
@@ -6727,9 +6753,10 @@ fn lower_member_construct(
     (Some(MemberEntry { tag, .. }), Some(given)) => {
       inner := payload_type(index: l.index, type_: named, key) or unknown_type()
       saved_bindings := l.bindings
-      mut l.bindings.insert(key: member_node, value: inner)
+      bind(mut l, key: member_node, value: inner)
       value := lower_expression(mut l, mut f, expression: given)
       l.bindings = saved_bindings
+      l.binds_numbers = binds_a_number(l.bindings)
       held := wrapper_of(l, member: key, payload: inner)
       wrap(mut l, mut f, tag, value, held)
     },
@@ -6793,6 +6820,7 @@ fn lower_unrolled_for(
     end_block(b: mut f.builder, end: Jump(again), next: again)
     l.known = saved
     l.bindings = saved_bindings
+    l.binds_numbers = binds_a_number(l.bindings)
   }
   end_block(b: mut f.builder, end: Jump(after), next: after)
   l.next = body_start + size(ExpressionNode(body))
@@ -9054,6 +9082,7 @@ fn lower_default(
   l.definition = home.top.id
   l.next = start
   l.bindings = Dict {}
+  l.binds_numbers = binds_a_number(l.bindings)
   f.variables = given
   value := lower_expression(mut l, mut f, expression: default)
   l.module = module
@@ -9062,6 +9091,7 @@ fn lower_default(
   l.function = function
   l.next = next
   l.bindings = bindings
+  l.binds_numbers = binds_a_number(l.bindings)
   f.variables = variables
   value
 }
@@ -11437,6 +11467,7 @@ fn lower_generated_arms(
     lower_arm(mut l, mut f, subject, subject_, result, done, arm)
     l.known = saved
     l.bindings = saved_bindings
+    l.binds_numbers = binds_a_number(l.bindings)
   }
   l.next = arm_end
 }
@@ -11599,7 +11630,7 @@ fn member_generated_arm(
       Ok(Some(locals)) => {
         l.known = locals
         for binder in locals.keys() {
-          mut l.bindings.insert(key: binder, value: member)
+          bind(mut l, key: binder, value: member)
         }
         l.next = arm_start
         skip(mut l, node: PatternNode(arm.pattern))
@@ -11610,6 +11641,7 @@ fn member_generated_arm(
         picked = Some(lower_expression(mut l, mut f, expression: arm.body))
         l.known = saved
         l.bindings = saved_bindings
+        l.binds_numbers = binds_a_number(l.bindings)
       },
       _ => report(mut l, message: "an arm comprehension's pattern does not take an item"),
     }
@@ -11833,7 +11865,7 @@ fn lower_pattern(
       match head_key(named) {
         Some(key) => {
           inner := payload_type(index: l.index, type_: named, key) or unknown_type()
-          mut l.bindings.insert(key: member_node, value: inner)
+          bind(mut l, key: member_node, value: inner)
           lower_pattern(
             mut l,
             mut f,
@@ -13059,6 +13091,7 @@ fn enter(mut l: Lowering, instance: Instance) {
   l.function = key_text(function_key(home: instance.home), table: l.index.table)
   l.next = 0
   l.bindings = Dict {}
+  l.binds_numbers = binds_a_number(l.bindings)
   l.self_type = unknown_type()
   l.instance = instance.name
   l.lambdas = 0
@@ -14118,7 +14151,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   }
   mut position: usize = 0
   for node in layout.type_parameters {
-    mut l.bindings.insert(key: node, value: instance.arguments.get(position) or unknown_type())
+    bind(mut l, key: node, value: instance.arguments.get(position) or unknown_type())
     position += 1
   }
   know_optional_values(mut l, layout, top: instance.home.top, interface)
