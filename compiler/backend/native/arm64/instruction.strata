@@ -409,7 +409,7 @@ pub fn encoded(instruction: Arm64) -> u32 {
     Atomic { operation, value, source, base } => {
       opcode: u64 = match operation {
         AtomicLoad => 3370122240,
-        AtomicStore => 3365928960,
+        AtomicStore => 3365927936,
         AtomicSwap => 4175462400,
         AtomicAdd => 4175429632,
         AtomicCompareSwap => 3370187776,
@@ -623,7 +623,7 @@ pub fn decoded(_word: u32) -> Arm64? {
   if w == 3558866976 {
     return Breakpoint
   }
-  if w & 4294966272 == 3370122240 || w & 4294966272 == 3365928960 {
+  if w & 4294966272 == 3370122240 || w & 4294966272 == 3365927936 {
     return Atomic {
       operation: if w & 4294966272 == 3370122240 {
         AtomicLoad
