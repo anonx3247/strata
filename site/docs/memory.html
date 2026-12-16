@@ -17,10 +17,11 @@ mut ys.push(4) // ys is copied here, since xs still holds the list</pre>
 <p>Counting costs an increment and a decrement per reference. When the compiler sees that a value has one holder, it changes it in place and leaves the counting out.</p>
 <h2 id="allocators">Allocators</h2>
 <p>An allocator is a value that decides where blocks are made and how they are counted. <code>a { body }</code> runs a block under the allocator <code>a</code>: every value the body makes, including in the functions it calls, is made by <code>a</code>. Naming the values the body reads, <code>a (x, y) { body }</code>, seals the block: it reads only those, and changes nothing outside.</p>
+<p>What a block gives back is made directly in the memory around it (the task's heap, or an enclosing arena) from the start, never made inside the allocator and then copied out. The exception is a pool, whose whole point is that its value stays in it.</p>
 <p>Core gives four allocators: <code>arena()</code>, <code>pool()</code>, <code>frozen()</code> and <code>arc</code>. Anyone can write their own by implementing the <code>Allocator</code> contract. An allocator you make has to be closed, like a file: <code>mut a.close()</code> gives its memory back, and <code>check</code> refuses a path that forgets to.</p>
 <h2 id="arenas">Arenas</h2>
 <p>An arena counts nothing. The values made inside it are never counted or freed one by one: when its block ends, all of them go in one step. Making a value still costs what it costs on the heap; what an arena saves is the counting and the freeing.</p>
-<p>The block's value is built outside the arena from the start, so it survives the block, and the arena is emptied for the next block. So the best use of an arena is a unit of work that makes many short-lived values and gives back one result: one request, one file parsed, one frame. Below, the lines of the log are split inside the arena, and only two numbers come out.</p>
+<p>Since the block's value is already outside the arena, the arena is emptied for the next block. So the best use of an arena is a unit of work that makes many short-lived values and gives back one result: one request, one file parsed, one frame. Below, the lines of the log are split inside the arena, and only two numbers come out.</p>
 <p><code>arena()</code> grows as it needs; <code>arena(size: mebibytes(8))</code> reserves its whole size up front. An arena used for a single block can be made in its head, and is closed when the block ends: <code>arena() (log) { … }</code>.</p>
 <pre class="strata">type Summary = { errors: Int, longest: Int }
 
@@ -53,9 +54,9 @@ fn summarise(log: String) -&gt; Summary {
 }</pre>
 <h2 id="owned">Owned values</h2>
 <p>Owned values work like values under Rust's borrow checker: an owned value has a single owner at any moment, and giving it to another place takes the <code>move</code> keyword. <code>owned(value)</code> makes one. Below, once <code>numbers</code> has been moved into the channel, it can no longer be used in the rest of the function. Sending an <code>Owned</code> value to another task hands it over without a copy. Ownership is deep: everything an <code>Owned</code> value holds has that one owner too, so the whole value moves at once.</p>
-<pre class="strata">fn total(numbers: Owned[[]Int]) -&gt; Int {
+<pre class="strata">fn total(numbers: []Int) -&gt; Int {
   mut sum := 0
-  for number in numbers.held() {
+  for number in numbers {
     sum += number
   }
   sum
@@ -66,7 +67,7 @@ fn hand_over(numbers: Owned[[]Int], out: Sender[Owned[[]Int]]) -&gt; Int {
   out.send(move numbers) except {}
   sum
 }</pre>
-<p><code>total(numbers)</code> only reads <code>numbers</code> (through <code>held()</code>), so it is still ours afterwards. A function that keeps what it is given (stores it, sends it or returns it) has to be given it with <code>move</code>; the compiler reads that from its body, and says so at the call.</p>
+<p><code>total</code> knows nothing about ownership: it takes a plain <code>[]Int</code>, and an <code>Owned</code> value is lent to it with no mark, since the value comes back when the call ends. A function that keeps what it is given (stores it, sends it or returns it) has to be given it with <code>move</code>, as <code>send</code> is here; the compiler reads that from the function's body, never its signature, and says so at the call.</p>
 <h2 id="refs">Shared references</h2>
 <p>Shared references are for when several places need to refer to one value. Changing a value normally copies it if anything else refers to it; a <code>Ref</code> is never copied: every <code>mutate</code>, through any of its references, changes the same original value, and each of them sees the change.</p>
 <pre class="strata">fn count_errors(lines: []String, mut errors: Ref[Int]) {
