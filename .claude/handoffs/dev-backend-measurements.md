@@ -15,9 +15,13 @@
 
 Probe: `scratchpad/native/probe/probe.ll`. Vectors not probed yet (deferred with SIMD).
 
-## MIR size and per-part LLVM time
+## MIR size and LLVM time (cold self-compile, fresh HOME, two runs, 2026-12-16, at 076f17878 + milestone 1)
 
-Not measured yet: needs a cold self-compile (asked for first).
+- Whole build: 21.5 s and 18.1 s wall, 59.4 s and 56.1 s user (11 carriers).
+- MIR handed to LLVM: 131 parts, 18,135 routines, 203,446 blocks, **1,936,009 instructions** (1,744,739 in -O0 parts, 174,800 in -O1 hot parts, 16,470 in the -O2 allocator part).
+- The LLVM phase (first part started to last part's object written): **4.2 s and 3.7 s wall**.
+- Per-part CPU time could not be read: a part's task takes from its start file to its end file, but tasks wait on carriers in between, so the per-part spans add up to 190–210 s and say nothing about CPU. Getting CPU per part needs a clock passed down to `part_object`.
+- Budget per MIR instruction for the target (0.8 s CPU): about 410 ns, roughly 1,500 cycles.
 
 ## Milestone 1 (2026-12-16)
 
