@@ -31,6 +31,41 @@ use backend.mir.{
   words_held,
   Compare,
   NotEqual,
+  Extend,
+  Truncate,
+  ExtractWord,
+  InsertWord,
+  TextAddress,
+  IntegerAddress,
+  FunctionAddress,
+  GlobalAddress,
+  WordArithmetic,
+  Overflows,
+  FloatRounded,
+  FloatFunction,
+  BitWord,
+  OnVectors,
+  Load,
+  Store,
+  PartAddress,
+  SlotAddress,
+  Take,
+  Move,
+  Unique,
+  CallNamed,
+  CallAddress,
+  Dup,
+  TakeOut,
+  Drop,
+  Retain,
+  Release,
+  DropBy,
+  ArithmeticOperator,
+  Comparison,
+  OverflowOperator,
+  VectorOperator,
+  MemoryWidth,
+  Whole,
 }
 use backend.mir.flat.{
   Code,
@@ -39,6 +74,43 @@ use backend.mir.flat.{
   kind_number,
   kind_of_number,
   pushed_instruction,
+  pushed_integer_constant,
+  pushed_extend,
+  pushed_truncate,
+  pushed_assemble,
+  pushed_extract_word,
+  pushed_insert_word,
+  pushed_text_address,
+  pushed_integer_address,
+  pushed_function_address,
+  pushed_global_address,
+  pushed_word_arithmetic,
+  pushed_compare,
+  pushed_overflows,
+  pushed_float_rounded,
+  pushed_float_function,
+  pushed_bit_word,
+  pushed_on_vectors,
+  pushed_load,
+  pushed_store,
+  pushed_replace,
+  pushed_part_address,
+  pushed_read_slot,
+  pushed_write_slot,
+  pushed_swap_slot,
+  pushed_slot_address,
+  pushed_same,
+  pushed_take,
+  pushed_move,
+  pushed_unique,
+  pushed_call_named,
+  pushed_call_address,
+  pushed_dup,
+  pushed_take_out,
+  pushed_drop,
+  pushed_retain,
+  pushed_release,
+  pushed_drop_by,
   copied_fields,
   ended_block,
   decode,
@@ -51,12 +123,14 @@ use backend.mir.flat.{
   IntegerConstantOpcode,
   ReadSlotOpcode,
   SameOpcode,
-  ExtendOpcode,
+  gives_number,
+  set_gives,
+  made_sign_extension,
   WriteSlotOpcode,
   CallNamedOpcode,
 }
 
-/// A function being built, as flat code (`Code`): the instructions of every block closed so far and of the open one, `current`, whose instructions are those of `code` from `open_start` on. A closed block's are `closed_start[b]` up to `closed_end[b]`, and it ends with `ends[b]`. `value_types`, `value_kinds` and `defined_at` are by value: a number in `code.types`, a kind's number (`kind_number`), and the instruction that defines it, `NOT_DEFINED` for a parameter.
+/// A function being built, as flat code (`Code`): the instructions of every block closed so far and of the open one, `current`, whose instructions are those of `code` from `open_start` on. A closed block's are `closed_start[b]` up to `closed_end[b]`, and it ends with `ends[b]`. `value_types` is by value, a number in `code.types`; `value_kinds` by value up to the last one given a kind (`kind_number`), 0 past it.
 pub type Builder = {
   pub name:         String,
   pub parameters:   usize,
@@ -77,12 +151,8 @@ pub type Builder = {
   closed_end:   []usize,
   ends:         []Terminator,
   value_types:  []usize,
-  value_kinds:  []usize,
-  defined_at:   []usize,
+  value_kinds:  []usize = [],
 }
-
-/// The instruction that defines a parameter: none.
-let NOT_DEFINED: usize = 18446744073709551615
 
 /// A builder of a function of `parameters` word parameters, its block 0 open.
 pub fn new_builder(name: String, parameters: usize) -> Builder {
@@ -113,15 +183,16 @@ pub fn new_builder(name: String, parameters: usize) -> Builder {
     closed_end: [0],
     ends: [Unreachable],
     value_types: filled_list(count: parameters, item: 0),
-    value_kinds: filled_list(count: parameters, item: 0),
-    defined_at: filled_list(count: parameters, item: NOT_DEFINED),
   }
 }
 
 /// Says a value is counted, with its type's release routine. A value already given a kind keeps it.
 pub fn set_kind(mut b: Builder, value: ValueIndex, kind: Kind) {
-  if kind is Counted && (b.value_kinds.get(value.value) or 1) == 0 {
+  if kind is Counted && value.value < b.values && (b.value_kinds.get(value.value) or 0) == 0 {
     number := kind_number(code: mut b.code, kind)
+    while b.value_kinds.len() <= value.value {
+      mut b.value_kinds.push(0)
+    }
     mut b.value_kinds.put(index: value.value, item: number)
     ()
   }
@@ -134,7 +205,7 @@ pub fn built_kind(b: Builder, value: ValueIndex) -> Kind {
 
 /// The type of a value of the function being built.
 pub fn value_type(b: Builder, value: ValueIndex) -> ValueType {
-  b.code.types.get(b.value_types.get(value.value) or 0) or Word
+  b.code.types.item(b.value_types.item(value.value))
 }
 
 /// Says the parameter at `position` is of the type `type_`.
@@ -146,58 +217,428 @@ pub fn set_parameter_type(mut b: Builder, position: usize, type_: ValueType) {
   }
 }
 
-/// The type an instruction that is said to give a word gives: a slot's value has the slot's type, and a `Same` its operand's.
-fn settled_type(b: Builder, gives: ValueType, operation: Operation) -> ValueType {
-  if gives != Word {
-    return gives
-  }
+/// Numbers the value the next instruction of the open block defines, of the type numbered `type_`.
+fn started(mut b: Builder, type_: usize) -> ValueIndex {
+  made := ValueIndex(b.values)
+  b.values = made.value + 1
+  mut b.value_types.push(type_)
+  made
+}
+
+/// Adds an instruction to the open block; the value it defines. A value written to a slot gives the slot its type; an instruction said to give a word that reads a slot gives the slot's type, and a `Same` or `Replace` its operand's.
+pub fn emit(mut b: Builder, gives: ValueType, operation: Operation) -> ValueIndex {
   match operation {
-    ReadSlot(slot) => b.slot_types.get(slot) or Word,
-    SwapSlot { slot, .. } => b.slot_types.get(slot) or Word,
-    Same(value) => value_type(b, value),
-    Replace { value, .. } => value_type(b, value),
-    _ => Word,
+    IntegerConstant(value) => emit_integer_constant(mut b, gives, value: value),
+    Extend { value, signed } => emit_extend(mut b, gives, value: value, signed: signed),
+    Truncate(value) => emit_truncate(mut b, gives, value: value),
+    Assemble(parts) => emit_assemble(mut b, gives, parts: parts),
+    ExtractWord { aggregate, word } => emit_extract_word(mut b, gives, aggregate: aggregate, word: word),
+    InsertWord { aggregate, word, value } => emit_insert_word(mut b, gives, aggregate: aggregate, word: word, value: value),
+    TextAddress(text) => emit_text_address(mut b, gives, text: text),
+    IntegerAddress(integer) => emit_integer_address(mut b, gives, integer: integer),
+    FunctionAddress(function) => emit_function_address(mut b, gives, function: function),
+    GlobalAddress(cell) => emit_global_address(mut b, gives, cell: cell),
+    WordArithmetic { operator, left, right } => emit_word_arithmetic(mut b, gives, operator: operator, left: left, right: right),
+    Compare { comparison, left, right } => emit_compare(mut b, gives, comparison: comparison, left: left, right: right),
+    Overflows { operator, signed, left, right } => emit_overflows(mut b, gives, operator: operator, signed: signed, left: left, right: right),
+    FloatRounded { value, format } => emit_float_rounded(mut b, gives, value: value, format: format),
+    FloatFunction { value, function } => emit_float_function(mut b, gives, value: value, function: function),
+    BitWord(value) => emit_bit_word(mut b, gives, value: value),
+    OnVectors { operator, operands } => emit_on_vectors(mut b, gives, operator: operator, operands: operands),
+    Load { address, offset, width } => emit_load(mut b, gives, address: address, offset: offset, width: width),
+    Store { address, offset, value, width } => emit_store(mut b, gives, address: address, offset: offset, value: value, width: width),
+    Replace { address, offset, value } => emit_replace(mut b, gives, address: address, offset: offset, value: value),
+    PartAddress { block, offset } => emit_part_address(mut b, gives, block: block, offset: offset),
+    ReadSlot(slot) => emit_read_slot(mut b, gives, slot: slot),
+    WriteSlot { slot, value } => emit_write_slot(mut b, gives, slot: slot, value: value),
+    SwapSlot { slot, value } => emit_swap_slot(mut b, gives, slot: slot, value: value),
+    SlotAddress(slot) => emit_slot_address(mut b, gives, slot: slot),
+    Same(value) => emit_same(mut b, gives, value: value),
+    Take(value) => emit_take(mut b, gives, value: value),
+    Move(value) => emit_move(mut b, gives, value: value),
+    Unique { value, copy } => emit_unique(mut b, gives, value: value, copy: copy),
+    CallNamed { function, arguments } => emit_call_named(mut b, gives, function: function, arguments: arguments),
+    CallAddress { address, arguments } => emit_call_address(mut b, gives, address: address, arguments: arguments),
+    Dup(value) => emit_dup(mut b, gives, value: value),
+    TakeOut { value, block, offset } => emit_take_out(mut b, gives, value: value, block: block, offset: offset),
+    Drop { value, release } => emit_drop(mut b, gives, value: value, release: release),
+    Retain(value) => emit_retain(mut b, gives, value: value),
+    Release { value, release } => emit_release(mut b, gives, value: value, release: release),
+    DropBy { value, release } => emit_drop_by(mut b, gives, value: value, release: release),
   }
 }
 
-/// Adds an instruction to the open block; the value it defines. A value written to a slot gives the slot its type.
-pub fn emit(mut b: Builder, gives: ValueType, operation: Operation) -> ValueIndex {
-  match operation {
-    WriteSlot { slot, value } => if is_held_type(value_type(b, value))
-      && value_type(b, value) != Word {
-      mut b.slot_types.insert(key: slot, value: value_type(b, value))
-    },
-    SwapSlot { slot, value } => if is_held_type(value_type(b, value))
-      && value_type(b, value) != Word {
-      mut b.slot_types.insert(key: slot, value: value_type(b, value))
-    },
-    _ => {},
+/// Adds a `IntegerConstant` giving `gives` to the open block; the value it defines.
+pub fn emit_integer_constant(mut b: Builder, gives: ValueType, value: Int) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_integer_constant(code: mut b.code, defines: made.value, gives: type_, value: value)
+  made
+}
+
+/// Adds a `Extend` giving `gives` to the open block; the value it defines.
+pub fn emit_extend(mut b: Builder, gives: ValueType, value: ValueIndex, signed: Bool) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_extend(code: mut b.code, defines: made.value, gives: type_, value: value, signed: signed)
+  made
+}
+
+/// Adds a `Truncate` giving `gives` to the open block; the value it defines.
+pub fn emit_truncate(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_truncate(code: mut b.code, defines: made.value, gives: type_, value: value)
+  made
+}
+
+/// Adds a `Assemble` giving `gives` to the open block; the value it defines.
+pub fn emit_assemble(mut b: Builder, gives: ValueType, parts: []ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_assemble(code: mut b.code, defines: made.value, gives: type_, parts: parts)
+  made
+}
+
+/// Adds a `ExtractWord` giving `gives` to the open block; the value it defines.
+pub fn emit_extract_word(mut b: Builder, gives: ValueType, aggregate: ValueIndex, word: usize) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_extract_word(code: mut b.code, defines: made.value, gives: type_, aggregate: aggregate, word: word)
+  made
+}
+
+/// Adds a `InsertWord` giving `gives` to the open block; the value it defines.
+pub fn emit_insert_word(mut b: Builder, gives: ValueType, aggregate: ValueIndex, word: usize, value: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_insert_word(code: mut b.code, defines: made.value, gives: type_, aggregate: aggregate, word: word, value: value)
+  made
+}
+
+/// Adds a `TextAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_text_address(mut b: Builder, gives: ValueType, text: usize) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_text_address(code: mut b.code, defines: made.value, gives: type_, text: text)
+  made
+}
+
+/// Adds a `IntegerAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_integer_address(mut b: Builder, gives: ValueType, integer: usize) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_integer_address(code: mut b.code, defines: made.value, gives: type_, integer: integer)
+  made
+}
+
+/// Adds a `FunctionAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_function_address(mut b: Builder, gives: ValueType, function: String) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_function_address(code: mut b.code, defines: made.value, gives: type_, function: function)
+  made
+}
+
+/// Adds a `GlobalAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_global_address(mut b: Builder, gives: ValueType, cell: String) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_global_address(code: mut b.code, defines: made.value, gives: type_, cell: cell)
+  made
+}
+
+/// Adds a `WordArithmetic` giving `gives` to the open block; the value it defines.
+pub fn emit_word_arithmetic(mut b: Builder, gives: ValueType, operator: ArithmeticOperator, left: ValueIndex, right: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_word_arithmetic(code: mut b.code, defines: made.value, gives: type_, operator: operator, left: left, right: right)
+  made
+}
+
+/// Adds a `Compare` giving `gives` to the open block; the value it defines.
+pub fn emit_compare(mut b: Builder, gives: ValueType, comparison: Comparison, left: ValueIndex, right: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_compare(code: mut b.code, defines: made.value, gives: type_, comparison: comparison, left: left, right: right)
+  made
+}
+
+/// Adds a `Overflows` giving `gives` to the open block; the value it defines.
+pub fn emit_overflows(mut b: Builder, gives: ValueType, operator: OverflowOperator, signed: Bool, left: ValueIndex, right: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_overflows(code: mut b.code, defines: made.value, gives: type_, operator: operator, signed: signed, left: left, right: right)
+  made
+}
+
+/// Adds a `FloatRounded` giving `gives` to the open block; the value it defines.
+pub fn emit_float_rounded(mut b: Builder, gives: ValueType, value: ValueIndex, format: Int) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_float_rounded(code: mut b.code, defines: made.value, gives: type_, value: value, format: format)
+  made
+}
+
+/// Adds a `FloatFunction` giving `gives` to the open block; the value it defines.
+pub fn emit_float_function(mut b: Builder, gives: ValueType, value: ValueIndex, function: String) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_float_function(code: mut b.code, defines: made.value, gives: type_, value: value, function: function)
+  made
+}
+
+/// Adds a `BitWord` giving `gives` to the open block; the value it defines.
+pub fn emit_bit_word(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_bit_word(code: mut b.code, defines: made.value, gives: type_, value: value)
+  made
+}
+
+/// Adds a `OnVectors` giving `gives` to the open block; the value it defines.
+pub fn emit_on_vectors(mut b: Builder, gives: ValueType, operator: VectorOperator, operands: []ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_on_vectors(code: mut b.code, defines: made.value, gives: type_, operator: operator, operands: operands)
+  made
+}
+
+/// Adds a `Load` giving `gives` to the open block; the value it defines.
+pub fn emit_load(mut b: Builder, gives: ValueType, address: ValueIndex, offset: usize, width: MemoryWidth = Whole) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_load(code: mut b.code, defines: made.value, gives: type_, address: address, offset: offset, width: width)
+  made
+}
+
+/// Adds a `Store` giving `gives` to the open block; the value it defines.
+pub fn emit_store(mut b: Builder, gives: ValueType, address: ValueIndex, offset: usize, value: ValueIndex, width: MemoryWidth = Whole) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_store(code: mut b.code, defines: made.value, gives: type_, address: address, offset: offset, value: value, width: width)
+  made
+}
+
+/// Adds a `Replace` giving `gives` to the open block; the value it defines.
+pub fn emit_replace(mut b: Builder, gives: ValueType, address: ValueIndex, offset: usize, value: ValueIndex) -> ValueIndex {
+  settled := if gives != Word {
+    gives
+  } else {
+    value_type(b, value)
   }
-  settled := settled_type(b, gives, operation)
-  made := ValueIndex(b.values)
-  b.values = made.value + 1
-  at := b.code.opcodes.len()
-  pushed_instruction(code: mut b.code, instruction: Instruction { defines: made, gives: settled, operation })
-  mut b.value_types.push(b.code.gives.get(at) or 0)
-  mut b.value_kinds.push(0)
-  mut b.defined_at.push(at)
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_replace(code: mut b.code, defines: made.value, gives: type_, address: address, offset: offset, value: value)
+  made
+}
+
+/// Adds a `PartAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_part_address(mut b: Builder, gives: ValueType, block: ValueIndex, offset: usize) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_part_address(code: mut b.code, defines: made.value, gives: type_, block: block, offset: offset)
+  made
+}
+
+/// Adds a `ReadSlot` giving `gives` to the open block; the value it defines.
+pub fn emit_read_slot(mut b: Builder, gives: ValueType, slot: SlotIndex) -> ValueIndex {
+  settled := if gives != Word {
+    gives
+  } else {
+    b.slot_types.get(slot) or Word
+  }
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_read_slot(code: mut b.code, defines: made.value, gives: type_, slot: slot)
+  made
+}
+
+/// Adds a `WriteSlot` giving `gives` to the open block; the value it defines.
+pub fn emit_write_slot(mut b: Builder, gives: ValueType, slot: SlotIndex, value: ValueIndex) -> ValueIndex {
+  if is_held_type(value_type(b, value)) && value_type(b, value) != Word {
+    mut b.slot_types.insert(key: slot, value: value_type(b, value))
+  }
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_write_slot(code: mut b.code, defines: made.value, gives: type_, slot: slot, value: value)
+  made
+}
+
+/// Adds a `SwapSlot` giving `gives` to the open block; the value it defines.
+pub fn emit_swap_slot(mut b: Builder, gives: ValueType, slot: SlotIndex, value: ValueIndex) -> ValueIndex {
+  if is_held_type(value_type(b, value)) && value_type(b, value) != Word {
+    mut b.slot_types.insert(key: slot, value: value_type(b, value))
+  }
+  settled := if gives != Word {
+    gives
+  } else {
+    b.slot_types.get(slot) or Word
+  }
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_swap_slot(code: mut b.code, defines: made.value, gives: type_, slot: slot, value: value)
+  made
+}
+
+/// Adds a `SlotAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_slot_address(mut b: Builder, gives: ValueType, slot: SlotIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_slot_address(code: mut b.code, defines: made.value, gives: type_, slot: slot)
+  made
+}
+
+/// Adds a `Same` giving `gives` to the open block; the value it defines.
+pub fn emit_same(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  settled := if gives != Word {
+    gives
+  } else {
+    value_type(b, value)
+  }
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_same(code: mut b.code, defines: made.value, gives: type_, value: value)
+  made
+}
+
+/// Adds a `Take` giving `gives` to the open block; the value it defines.
+pub fn emit_take(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_take(code: mut b.code, defines: made.value, gives: type_, value: value)
+  made
+}
+
+/// Adds a `Move` giving `gives` to the open block; the value it defines.
+pub fn emit_move(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_move(code: mut b.code, defines: made.value, gives: type_, value: value)
+  made
+}
+
+/// Adds a `Unique` giving `gives` to the open block; the value it defines.
+pub fn emit_unique(mut b: Builder, gives: ValueType, value: ValueIndex, copy: String) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_unique(code: mut b.code, defines: made.value, gives: type_, value: value, copy: copy)
+  made
+}
+
+/// Adds a `CallNamed` giving `gives` to the open block; the value it defines.
+pub fn emit_call_named(mut b: Builder, gives: ValueType, function: String, arguments: []ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_call_named(code: mut b.code, defines: made.value, gives: type_, function: function, arguments: arguments)
+  made
+}
+
+/// Adds a `CallAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_call_address(mut b: Builder, gives: ValueType, address: ValueIndex, arguments: []ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_call_address(code: mut b.code, defines: made.value, gives: type_, address: address, arguments: arguments)
+  made
+}
+
+/// Adds a `Dup` giving `gives` to the open block; the value it defines.
+pub fn emit_dup(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_dup(code: mut b.code, defines: made.value, gives: type_, value: value)
+  made
+}
+
+/// Adds a `TakeOut` giving `gives` to the open block; the value it defines.
+pub fn emit_take_out(mut b: Builder, gives: ValueType, value: ValueIndex, block: ValueIndex, offset: usize) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_take_out(code: mut b.code, defines: made.value, gives: type_, value: value, block: block, offset: offset)
+  made
+}
+
+/// Adds a `Drop` giving `gives` to the open block; the value it defines.
+pub fn emit_drop(mut b: Builder, gives: ValueType, value: ValueIndex, release: String) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_drop(code: mut b.code, defines: made.value, gives: type_, value: value, release: release)
+  made
+}
+
+/// Adds a `Retain` giving `gives` to the open block; the value it defines.
+pub fn emit_retain(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_retain(code: mut b.code, defines: made.value, gives: type_, value: value)
+  made
+}
+
+/// Adds a `Release` giving `gives` to the open block; the value it defines.
+pub fn emit_release(mut b: Builder, gives: ValueType, value: ValueIndex, release: String) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_release(code: mut b.code, defines: made.value, gives: type_, value: value, release: release)
+  made
+}
+
+/// Adds a `DropBy` giving `gives` to the open block; the value it defines.
+pub fn emit_drop_by(mut b: Builder, gives: ValueType, value: ValueIndex, release: ValueIndex) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_drop_by(code: mut b.code, defines: made.value, gives: type_, value: value, release: release)
   made
 }
 
 /// The instruction of the open block that defines `value`, if one does.
 fn defined_in_open(b: Builder, value: ValueIndex) -> usize? {
-  at := b.defined_at.get(value.value) or NOT_DEFINED
-  if at != NOT_DEFINED && at >= b.open_start && at < b.code.opcodes.len() {
-    at
-  } else {
-    None
+  mut at := b.code.opcodes.len()
+  while at > b.open_start {
+    at -= 1
+    if defines(code: b.code, at) == value {
+      return at
+    }
   }
+  None
 }
 
 /// Whether a value of the open block is a word constant.
 pub fn is_word_constant(b: Builder, value: ValueIndex) -> Bool {
   match defined_in_open(b, value) {
-    Some(at) => (b.code.gives.get(at) or 1) == 0 && opcode(code: b.code, at) == IntegerConstantOpcode,
+    Some(at) => gives_number(code: b.code, at) == 0 && opcode(code: b.code, at) == IntegerConstantOpcode,
     None => false,
   }
 }
@@ -208,7 +649,7 @@ pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
     return
   }
   at := defined_in_open(b, value) or { return }
-  if (b.code.gives.get(at) or 1) != 0 {
+  if gives_number(code: b.code, at) != 0 {
     return
   }
   match opcode(code: b.code, at) {
@@ -216,42 +657,31 @@ pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
       mut b.slot_types.insert(key: SlotIndex(first_of(code: b.code, at)), value: type_)
     },
     SameOpcode => if type_ == Wide && value_type(b, value: first_value(code: b.code, at)) == Word {
-      mut b.code.opcodes.put(index: at, item: ExtendOpcode)
-      mut b.code.second.put(index: at, item: 1)
+      made_sign_extension(code: mut b.code, at)
       ()
     },
     _ => {},
   }
   number := type_number(code: mut b.code, type_)
-  mut b.code.gives.put(index: at, item: number)
+  set_gives(code: mut b.code, at, gives: number)
   mut b.value_types.put(index: value.value, item: number)
   ()
 }
 
 /// The integer `value` as a value of the type `type_`: a word or a wide integer.
 pub fn typed_constant[N: Integer](mut b: Builder, value: N, type_: ValueType) -> ValueIndex {
-  emit(mut b, gives: type_, operation: IntegerConstant(value.to_int()))
-}
-
-/// Adds an instruction that gives a word.
-pub fn word(mut b: Builder, operation: Operation) -> ValueIndex {
-  emit(mut b, gives: Word, operation)
-}
-
-/// Adds an instruction that gives nothing.
-pub fn effect(mut b: Builder, operation: Operation) {
-  _ := emit(mut b, gives: Nothing, operation)
+  emit_integer_constant(mut b, gives: type_, value: value.to_int())
 }
 
 /// The word `value`.
 pub fn constant[N: Integer](mut b: Builder, value: N) -> ValueIndex {
-  emit(mut b, gives: Word, operation: IntegerConstant(value.to_int()))
+  emit_integer_constant(mut b, gives: Word, value: value.to_int())
 }
 
 /// The bit that says a word is not 0.
 pub fn truth(mut b: Builder, word: ValueIndex) -> ValueIndex {
   zero := constant(mut b, value: 0)
-  emit(mut b, gives: Bit, operation: Compare { comparison: NotEqual, left: word, right: zero })
+  emit_compare(mut b, gives: Bit, comparison: NotEqual, left: word, right: zero)
 }
 
 /// A new block, not yet started; its index.
@@ -334,12 +764,7 @@ pub fn finish_code(_builder: Builder) -> Code {
   mut code := b.code
   room := b.code.opcodes.len()
   code.opcodes = list_with_room(room)
-  code.defines = list_with_room(room)
-  code.gives = list_with_room(room)
-  code.first = list_with_room(room)
-  code.second = list_with_room(room)
-  code.third = list_with_room(room)
-  code.detail = list_with_room(room)
+  code.words = list_with_room(room: 3 * room)
   mut values := b.values
   mut result := Word
   for index in 0..opened.len() {
