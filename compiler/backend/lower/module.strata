@@ -15065,8 +15065,8 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
                     },
                     _ => member_shapes(l, type_: member, mut found),
                   }
-                  return
                 }
+                return
               },
               _ => {},
             }
