@@ -1,0 +1,42 @@
+//! A library reading a `Where`'s view (SPEC.md 6.7): the comparisons it can run as one step, the rest by calling the predicate.
+
+use std.io.Console
+
+/// The view as text, as a library would turn it into its own nodes.
+fn shown(view: Predicate[f32]) -> String {
+  match view {
+    Compare { comparison, left, right } => f"{operand(side: left)} {symbol(comparison)} {operand(side: right)}",
+    Both { left, right } => f"({shown(view: left)}) and ({shown(view: right)})",
+    Either { left, right } => f"({shown(view: left)}) or ({shown(view: right)})",
+    Negated(inner) => f"not ({shown(view: inner)})",
+    Opaque(_) => "opaque",
+  }
+}
+
+fn operand(side: Operand[f32]) -> String {
+  match side {
+    It => "it",
+    Constant(fixed) => f"{fixed}",
+  }
+}
+
+fn symbol(comparison: Comparison) -> String {
+  match comparison {
+    Equal => "==",
+    NotEqual => "!=",
+    Less => "<",
+    LessOrEqual => "<=",
+    Greater => ">",
+    GreaterOrEqual => ">=",
+  }
+}
+
+fn main(cap console: Console) {
+  limit: f32 = 1.5
+  between: Where[f32] = where it > limit && it <= 3.0
+  outside: Where[f32] = where it != 0.0 || it < -1.0
+  rounded: Where[f32] = where it * 2.0 > limit
+  for mask in [between, outside, rounded] {
+    console.print(f"{shown(view: mask.view)}: {mask.view.evaluate(2.0)} {mask.accepts(2.0)}")
+  }
+}

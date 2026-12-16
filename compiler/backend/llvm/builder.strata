@@ -89,6 +89,7 @@ use backend.mir.{
   TextAddress,
   IntegerAddress,
   FunctionAddress,
+  GlobalAddress,
   WordArithmetic,
   Compare,
   Overflows,
@@ -154,6 +155,7 @@ use backend.llvm.text.{
   HashedText,
 }
 use backend.llvm.llvm_c.{
+  global_cell,
   LlvmContext,
   LlvmModule,
   LlvmType,
@@ -539,7 +541,7 @@ pub fn part_key(part: ModulePlan, settings: String) -> String {
     Some(entry) => mut lines.push(f"entry {entry} {part.identity}"),
     None => {},
   }
-  hexadecimal(sha256(join(parts: lines, separator: "\n").bytes()))
+  join(parts: lines, separator: "\n").bytes() |> sha256 |> hexadecimal
 }
 
 /// The module of `part` built, written as IR text to `dump_path` unless it is "", through `passes` and compiled to the object `object_path` at `generation`, in a context of its own; linked first with the bitcode file `bitcode_path` unless it is ""; a problem, or "".
@@ -2072,6 +2074,12 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       global: place.integers.get(numbered(numbers: place.integer_numbers, at: integer)) or poison(
         types.pointer,
       ),
+    ),
+    GlobalAddress(cell) => cast(
+      builder,
+      opcode: number(LLVMPTRTOINT),
+      value:  global_cell(module: place.module, word: types.word, name: f"global.{cell}"),
+      target: types.word,
     ),
     FunctionAddress(function) => {
       found := function_in(module: place.module, name: llvm_name(function))

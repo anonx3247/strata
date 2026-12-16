@@ -1,4 +1,4 @@
-//! Settles a definition once its types are found: every node's type goes from its slot into the tree as a stored expression, and each call left for later gets its target. Done through `map_children`.
+//! Settles a definition once its types are found: every node's type goes from its slot into the tree as a stored expression, and each call left for later gets its target. Done through the walk's `Rewrite`.
 
 use syntax.tree.{DEFERRED_MODULE, place_of}
 use syntax.tree.{
@@ -11,8 +11,29 @@ use syntax.tree.{
   Argument,
   Pattern,
   Definition,
+  Statement,
+  Parameter,
+  TypeParameter,
+  Field,
+  Arm,
+  SelectArm,
+  RaceArm,
+  Clause,
 }
-use syntax.walk.{Node, DefinitionNode, ExpressionNode, PatternNode, map_children}
+use syntax.walk.{
+  Rewrite,
+  map_definition,
+  map_expression,
+  map_pattern,
+  map_statement,
+  map_parameter,
+  map_type_parameter,
+  map_field,
+  map_arm,
+  map_select_arm,
+  map_race_arm,
+  map_clause,
+}
 use elaborate.world.{
   Type,
   TypeNamed,
@@ -45,33 +66,56 @@ pub type SettleContext = {
   pub settling: []usize,
 }
 
+/// A definition with everything in it settled.
 pub fn settle_definition(context: SettleContext, definition: Definition) -> Definition {
-  match settle_node(context, node: DefinitionNode(definition)) {
-    DefinitionNode(settled) => settled,
-    _ => definition,
-  }
+  context.definition(definition)
 }
 
-/// A node with everything below it settled.
-pub fn settle_node(context: SettleContext, node: Node) -> Node {
-  match map_children(node, change: child -> settle_node(context, node: child)) {
-    ExpressionNode(expression) => {
-      form := settle_form(context, form: expression.form)
-      is_type_of_types := match form {
-        Global { key } => key == context.core.type_of_types,
-        _ => false,
-      }
-      typed := if is_type_of_types {
-        None
-      } else {
-        settle_typed(context, typed: expression.type_)
-      }
-      ExpressionNode(Expression { type_: typed, form })
-    },
-    PatternNode(pattern) => PatternNode(
-      Pattern { type_: settle_typed(context, typed: pattern.type_), form: pattern.form },
-    ),
-    other => other,
+impl Rewrite for SettleContext {
+  fn definition(self, _definition: Definition) -> Definition {
+    map_definition(definition: _definition, change: self)
+  }
+  fn expression(self, _expression: Expression) -> Expression {
+    below := map_expression(expression: _expression, change: self)
+    form := settle_form(context: self, form: below.form)
+    is_type_of_types := match form {
+      Global { key } => key == self.core.type_of_types,
+      _ => false,
+    }
+    typed := if is_type_of_types {
+      None
+    } else {
+      settle_typed(context: self, typed: below.type_)
+    }
+    Expression { type_: typed, form }
+  }
+  fn pattern(self, _pattern: Pattern) -> Pattern {
+    below := map_pattern(pattern: _pattern, change: self)
+    Pattern { type_: settle_typed(context: self, typed: below.type_), form: below.form }
+  }
+  fn statement(self, _statement: Statement) -> Statement {
+    map_statement(statement: _statement, change: self)
+  }
+  fn parameter(self, _parameter: Parameter) -> Parameter {
+    map_parameter(parameter: _parameter, change: self)
+  }
+  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
+    map_type_parameter(type_parameter: _type_parameter, change: self)
+  }
+  fn field(self, _field: Field) -> Field {
+    map_field(field: _field, change: self)
+  }
+  fn arm(self, _arm: Arm) -> Arm {
+    map_arm(arm: _arm, change: self)
+  }
+  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
+    map_select_arm(select_arm: _select_arm, change: self)
+  }
+  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
+    map_race_arm(race_arm: _race_arm, change: self)
+  }
+  fn clause(self, _clause: Clause) -> Clause {
+    map_clause(clause: _clause, change: self)
   }
 }
 
@@ -104,7 +148,7 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
           None => None,
         } {
           Some(Some(found)) => {
-            mut settled_arguments: []Argument = []
+            mut settled_arguments: []Argument = list_with_room(room: arguments.len())
             for argument in arguments {
               mut settled_arguments.push(Argument {
                 parameter: match place_of(argument.parameter) {
@@ -161,10 +205,7 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
 }
 
 pub fn settle_expression(context: SettleContext, expression: Expression) -> Expression {
-  match settle_node(context, node: ExpressionNode(expression)) {
-    ExpressionNode(settled) => settled,
-    _ => expression,
-  }
+  context.expression(expression)
 }
 
 /// A type with the expression of each refinement in it settled.
@@ -175,7 +216,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
       arguments: settle_types(context, items: arguments),
     },
     TypeRecord { fields, open } => {
-      mut changed: []RecordField = []
+      mut changed: []RecordField = list_with_room(room: fields.len())
       for field in fields {
         mut changed.push(
           RecordField {
@@ -190,7 +231,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
     TypeTuple { elements } => TypeTuple { elements: settle_types(context, items: elements) },
     TypeSum { members } => TypeSum { members: settle_types(context, items: members) },
     TypeFunction { parameters, result } => {
-      mut changed: []FunctionParameter = []
+      mut changed: []FunctionParameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
@@ -215,7 +256,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
 }
 
 fn settle_types(context: SettleContext, items: []Type) -> []Type {
-  mut changed: []Type = []
+  mut changed: []Type = list_with_room(room: items.len())
   for item in items {
     mut changed.push(settle_type(context, declared: item))
   }

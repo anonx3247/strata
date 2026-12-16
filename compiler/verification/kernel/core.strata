@@ -1,7 +1,10 @@
 //! The trusted part of the kernel (SPEC.md section 8.5): the terms of a dependent type theory, type inference, reduction and conversion, inductive types with their recursors, the built-in equality, integers and axioms, and the three ways to add a constant. Constants are numbered; it holds no names.
 
+use syntax.codec.{TreeEncode, TreeDecode}
+
 /// A term. Variables are de Bruijn indices: `Variable(0)` is the nearest binder.
-pub type Term =
+pub derive TreeEncode, TreeDecode for
+type Term =
   | Sort(usize)
   | Variable(usize)
   | Pi { pub domain: Term, pub body: Term }
@@ -30,7 +33,8 @@ pub type Term =
   | IntegerRecursorStep(usize)
 
 /// The facts about the built-in integers that are taken without proof. `axiom_statement` gives each one's statement.
-pub type IntegerAxiom =
+pub derive TreeEncode, TreeDecode for
+type IntegerAxiom =
   | AddAssociative
   | AddCommutative
   | AddZero
@@ -81,10 +85,13 @@ pub type InductiveGroup = {
 }
 
 /// A constant: its type, its value when defined, the oracle that claimed it when admitted, and the oracle constants its value rests on.
+derive TreeEncode, TreeDecode for
 type ConstantEntry = { statement: Term, value: Term?, oracle: String?, basis: []usize }
 
+derive TreeEncode, TreeDecode for
 type ConstructorEntry = { statement: Term, fields: []Term, recursive: []usize? }
 
+derive TreeEncode, TreeDecode for
 type InductiveEntry = {
   statement:    Term,
   parameters:   []Term,
@@ -93,8 +100,9 @@ type InductiveEntry = {
   constructors: []ConstructorEntry,
 }
 
-/// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one.
-pub type Environment = { constants: []ConstantEntry, inductives: []InductiveEntry }
+/// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one; the store gives back one they made, unchecked (`stored_library`).
+pub derive TreeEncode, TreeDecode for
+type Environment = { constants: []ConstantEntry, inductives: []InductiveEntry }
 
 /// A statement with a proof the kernel checked, and the names of the oracles the proof rests on. Only `prove` makes one.
 pub type Theorem = { statement: Term, proof: Term, basis: []String }
@@ -1282,6 +1290,11 @@ pub fn define(
 ) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   check(environment, context: [], term: value, expected: statement, fuel: DEFAULT_FUEL)!
+  with_checked_constant(environment, statement, value)
+}
+
+/// The environment with a constant of the type `statement` and the value `value`, which `check` has accepted in that environment; and the constant's id.
+fn with_checked_constant(environment: Environment, statement, value: Term) -> (Environment, usize) {
   id := environment.constants.len()
   (
     Environment {
@@ -1299,6 +1312,27 @@ pub fn define(
     id,
   )
 }
+
+/// `prove`, and the environment with the theorem as a new constant (as `define` gives it), checking the proof once.
+pub fn proven_constant(
+  environment: Environment,
+  statement, proof: Term,
+) -> (Environment, usize, Theorem) ! KernelError {
+  theorem := prove(environment, statement, proof)!
+  defined := with_checked_constant(environment, statement, value: proof)
+  (defined.0, defined.1, theorem)
+}
+
+/// `proven_constant` gives what `prove` and `define` give apart.
+law proven_constant_is_prove_and_define(
+  environment, larger: Environment,
+  statement, proof: Term,
+  id: usize,
+  theorem: Theorem,
+)
+  requires proven_constant(environment, statement, proof) == Ok((larger, id, theorem))
+  holds prove(environment, statement, proof) == Ok(theorem)
+    && define(environment, statement, value: proof) == Ok((larger, id))
 
 /// Whether `term` is a sort under any number of `Pi`s, without reducing it.
 fn ends_in_sort(_term: Term) -> Bool {

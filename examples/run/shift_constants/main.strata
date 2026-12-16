@@ -1,0 +1,41 @@
+//! Constants made with shifts are evaluated while compiling; each prints beside the same shift run by the program.
+
+use std.io.Console
+
+let LIMIT: usize = 1 << 60
+
+let TOP: u8 = 3 << 7
+
+let GONE: u32 = 1 << 40
+
+let HALF: s64 = -9 >> 1
+
+let SIGN: s8 = -100 >> 9
+
+fn shifted_usize(value, count: usize) -> usize {
+  value << count
+}
+
+fn shifted_u8(value, count: u8) -> u8 {
+  value << count
+}
+
+fn shifted_u32(value, count: u32) -> u32 {
+  value << count
+}
+
+fn halved_s64(value, count: s64) -> s64 {
+  value >> count
+}
+
+fn halved_s8(value, count: s8) -> s8 {
+  value >> count
+}
+
+fn main(cap console: Console) {
+  console.print(f"{LIMIT} {shifted_usize(value: 1, count: 60)}")
+  console.print(f"{TOP} {shifted_u8(value: 3, count: 7)}")
+  console.print(f"{GONE} {shifted_u32(value: 1, count: 40)}")
+  console.print(f"{HALF} {halved_s64(value: -9, count: 1)}")
+  console.print(f"{SIGN} {halved_s8(value: -100, count: 9)}")
+}

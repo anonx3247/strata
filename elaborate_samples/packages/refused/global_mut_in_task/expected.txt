@@ -1,0 +1,1 @@
+`hits` is a `global mut`: a spawned task does not reach it

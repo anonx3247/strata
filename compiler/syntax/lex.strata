@@ -36,6 +36,7 @@ use syntax.token.{
   KeywordBy,
   KeywordDbg,
   KeywordDecreases,
+  KeywordModifies,
   KeywordDerive,
   KeywordElse,
   KeywordEnsures,
@@ -1400,7 +1401,7 @@ noalloc fn continues_before(_kind: TokenKind) -> Bool {
 /// The keywords that continue the line before them (section 1.10).
 noalloc fn is_continuing_keyword(_word: KeywordName) -> Bool {
   match _word {
-    KeywordElse | KeywordOr | KeywordExcept | KeywordWith | KeywordWhere | KeywordRequires | KeywordEnsures | KeywordHolds | KeywordDecreases | KeywordInvariant | KeywordBy | KeywordAs => true,
+    KeywordElse | KeywordOr | KeywordExcept | KeywordWith | KeywordWhere | KeywordRequires | KeywordEnsures | KeywordHolds | KeywordDecreases | KeywordModifies | KeywordInvariant | KeywordBy | KeywordAs => true,
     _ => false,
   }
 }
@@ -1419,7 +1420,7 @@ pub type SpelledToken = {
 
 /// The tokens of `source` as it spells them.
 pub fn spelled(_tokens: []Token, source: String) -> []SpelledToken {
-  mut result: []SpelledToken = []
+  mut result: []SpelledToken = list_with_room(room: _tokens.len())
   for token in _tokens {
     mut interpolations: [][]SpelledToken = []
     kind: TokenKind = match token.kind {
@@ -1548,6 +1549,25 @@ pub fn literal_value(_text: String) -> LiteralNumber? {
     Ok(read) => match read.kind {
       IntegerToken(number) => if read.end == _text.byte_len() {
         number
+      } else {
+        None
+      },
+      _ => None,
+    },
+    Err(_) => None,
+  }
+}
+
+/// The token of a decimal literal's text; `None` when the text is no
+/// decimal literal.
+pub fn decimal_value(_text: String) -> TokenKind? {
+  if !digit_at(source: _text, position: 0) {
+    return None
+  }
+  match read_number(source: _text, start: 0, integer_only: false) {
+    Ok(read) => match read.kind {
+      DecimalToken { .. } => if read.end == _text.byte_len() {
+        read.kind
       } else {
         None
       },

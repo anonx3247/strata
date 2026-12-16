@@ -60,9 +60,12 @@ use verification.ladder.{
   kernel_seconds,
   rung_number,
 }
+use verification.kernel.names.Library
+use verification.kernel.stored_library.kept_library
 use verification.kernel.translate.{
   Translator,
-  translator_for,
+  translator_from,
+  with_strings_of,
   recursion_equations_proven,
   prove_with,
   restricted_to,
@@ -692,6 +695,19 @@ fn known_by_contract(placed: Placed) -> Bool {
   }
 }
 
+/// Whether `placed` is a law with no written proof that the ladder proved by a rung below the kernel's: the kernel may cite it on the ladder's word.
+fn ladder_proven_law(placed: Placed, lines: []Line) -> Bool {
+  match placed.function.form {
+    Law { proof: None, .. } => lines.any(line -> line.kind == LawHolds)
+      && lines.all(
+        line -> is_vacuity_check(line.kind)
+          || line.outcome.verdict is Proven { .. }
+            && !(line.outcome.verdict is Proven { rung: Kernel, .. }),
+      ),
+    _ => false,
+  }
+}
+
 /// Whether a law's lines are proven, all but its vacuity checks.
 fn law_proven(lines: []Line) -> Bool {
   lines.all(line -> is_vacuity_check(line.kind) || is_proven(line.outcome.verdict))
@@ -860,6 +876,7 @@ pub fn verify_packages(
   mut replayed_entries: []CachedVerdict = []
   mut targets: []Target = []
   mut translator: Translator? = None
+  mut base_library: Library? = None
   mut ended: Dict[String, Bool] = Dict {}
   mut equations_asked: Set[String] = Set {}
   workers := workers_of(given) except problem {
@@ -980,7 +997,7 @@ pub fn verify_packages(
           Some(called) => if calls_itself(mut walk, key: callee) {
             found := match translator {
               Some(kept) => Ok(kept),
-              None => translator_for(packages),
+              None => kept_translator(packages, base: mut base_library, cap disk, cap process),
             }
             match found {
               Ok(ready) => {
@@ -1064,6 +1081,7 @@ pub fn verify_packages(
     cap process,
   )
   mut contracts_proven: Set[String] = Set {}
+  mut laws_proven: Set[String] = Set {}
   for at in 0..pending.len() {
     item := pending.get(at) or continue
     verdicts := match item.kept {
@@ -1075,6 +1093,22 @@ pub fn verify_packages(
       lines:  with_the_end(lines: verdicts, callees_end: item.callees_end),
     ) {
       mut contracts_proven.insert(item.own_key)
+    }
+    mut relies_on_law := false
+    if item.kept is Some {
+      for read in match kept_definitions.get(item.own_key) {
+        Some(found) => found.depends,
+        None => [],
+      } {
+        relies_on_law = relies_on_law || read.origin.starts_with("law:")
+      }
+    } else {
+      for asked in item.stated {
+        relies_on_law = relies_on_law || lemmas_used(facts: asked.obligation.facts).len() > 0
+      }
+    }
+    if ladder_proven_law(placed: item.placed, lines: verdicts) && !relies_on_law {
+      mut laws_proven.insert(item.own_key)
     }
   }
   for at in 0..pending.len() {
@@ -1140,6 +1174,7 @@ pub fn verify_packages(
     walk.stamp = item.stamp
     mut decided: []Line = []
     mut asked_at: usize = 0
+    mut kernel_times: []String = []
     mut used_kernel := false
     mut kernel_reads: Dict[Int, []OriginStamp] = Dict {}
     for line in reached {
@@ -1221,24 +1256,42 @@ pub fn verify_packages(
           None => (),
         }
         used_kernel = true
+        library_started := if timed {
+          milliseconds(cap process)
+        } else {
+          0
+        }
         found: Translator ! ProofError = match translator {
-          Some(kept) => if kept.contracts_proven == contracts_proven {
+          Some(kept) => if kept.contracts_proven == contracts_proven
+            && kept.laws_proven == laws_proven {
             kept
           } else {
-            translator_for(packages)
+            kept_translator(packages, base: mut base_library, cap disk, cap process)
           },
-          None => translator_for(packages),
+          None => kept_translator(packages, base: mut base_library, cap disk, cap process),
         }
         match found {
           Ok(found_ready) => {
-            (in_time, ready) := proven_after_callees(
-              prover: Translator { ...found_ready, contracts_proven },
+            library_ready := if timed {
+              milliseconds(cap process)
+            } else {
+              0
+            }
+            (in_time, ready, callees_ready) := proven_after_callees(
+              prover: Translator { ...found_ready, contracts_proven, laws_proven },
               key:    own,
               ask,
               solver: settings.solver,
+              timed,
               cap process,
               cap clock,
             )
+            if timed {
+              own_done := milliseconds(cap process)
+              mut kernel_times.push(
+                f"  {name} node {line.node}: {library_ready - library_started} ms library, {callees_ready - library_ready} ms callees, {own_done - callees_ready} ms own",
+              )
+            }
             proven := match in_time {
               Some(done) => done.verdict,
               None => Unknown { reason: KernelTimedOut { seconds: Int(kernel_seconds()) } },
@@ -1402,6 +1455,9 @@ pub fn verify_packages(
         cap console,
         line: f"  {name}: {decided.len()} obligations, {walked - started} ms to state, {finished - walked} ms to decide",
       )
+      for shown_time in kernel_times {
+        say(quiet, cap console, line: shown_time)
+      }
     }
   }
   runs := if replaying {
@@ -1702,15 +1758,31 @@ fn proven_in_time(
   }
 }
 
-/// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
+/// The translator for `packages` from the base library: `base` once it is read, else the store's (`kept_library`), kept in `base` for the next.
+fn kept_translator(
+  packages: []Package,
+  mut base: Library?,
+  cap disk: Files,
+  cap process: Process,
+) -> Translator ! ProofError {
+  library := match base {
+    Some(read) => read.copy(),
+    None => kept_library(cap disk, cap process)!,
+  }
+  base = Some(library.copy())
+  translator_from(packages, library)
+}
+
+/// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it and, when `timed`, the milliseconds at which the callees were ready. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
 fn proven_after_callees(
   prover: Translator,
   key: Id,
   ask: KernelAsk,
   solver: String,
+  timed: Bool,
   cap process: Process,
   cap clock: Clock,
-) -> (KernelProof?, Translator) {
+) -> (KernelProof?, Translator, Int) {
   if ask is WholeLaw {
     narrow := with_callees_proven(
       prover: restricted_to(t: prover, key),
@@ -1719,19 +1791,29 @@ fn proven_after_callees(
       cap process,
       cap clock,
     )
+    callees_ready := if timed {
+      milliseconds(cap process)
+    } else {
+      0
+    }
     match proven_in_time(prover: narrow, key, ask, solver, cap process, cap clock) {
       Some(done) => if !(done.verdict is Unknown { .. }) {
-        return (Some(done), prover)
+        return (Some(done), with_strings_of(t: prover, proved: done.prover), callees_ready)
       },
       None => {
-        return (None, prover)
+        return (None, prover, callees_ready)
       },
     }
   }
   ready := with_callees_proven(prover, key, solver, cap process, cap clock)
+  callees_ready := if timed {
+    milliseconds(cap process)
+  } else {
+    0
+  }
   match proven_in_time(prover: ready, key, ask, solver, cap process, cap clock) {
-    Some(done) => (Some(done), done.prover),
-    None => (None, ready),
+    Some(done) => (Some(done), done.prover, callees_ready),
+    None => (None, ready, callees_ready),
   }
 }
 

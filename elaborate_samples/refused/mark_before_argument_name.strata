@@ -1,0 +1,9 @@
+// expect: the mark goes after the argument's name: write `array: mut value`
+fn fill(mut array: []s64) {
+  mut array.push(1)
+}
+
+fn main() {
+  mut output: []s64 = []
+  fill(mut array: output)
+}

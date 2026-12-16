@@ -32,6 +32,7 @@ use backend.mir.{
   TextAddress,
   IntegerAddress,
   FunctionAddress,
+  GlobalAddress,
   WordArithmetic,
   Compare,
   Overflows,
@@ -742,6 +743,9 @@ pub fn run_instruction(
     },
     TextAddress(at) => defined(machine, defines, words: [text_address(at)]),
     IntegerAddress(at) => defined(machine, defines, words: [integer_address(program, at)]),
+    GlobalAddress(cell) => Ended {
+      outcome: Stuck { why: f"the global cell {cell}, which the model does not hold" },
+    },
     FunctionAddress(name) => {
       address := function_address(program, name) or {
         return Ended { outcome: Stuck { why: f"no routine or foreign function {name}" } }

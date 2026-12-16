@@ -1,0 +1,7 @@
+// expect: a `modifies` place is a `mut` parameter or a field of one, at any depth
+type Counter = { count: Int }
+
+fn read_only(counter: Counter) -> Int
+  modifies counter.count {
+  counter.count
+}

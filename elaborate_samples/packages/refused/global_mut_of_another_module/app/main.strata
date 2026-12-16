@@ -1,0 +1,11 @@
+use std.io.Console
+use counter
+
+fn bump() {
+  counter.count = counter.count + 1
+}
+
+fn main(cap console: Console) {
+  bump()
+  console.print(f"{counter.count}")
+}

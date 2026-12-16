@@ -55,10 +55,16 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **`STRATA_ALLOCATIONS` counts nothing.** It is meant to list the routines that allocate most, but a cold `build compiler` run with it prints only "allocated 0 MB in all; the routines that allocated most:". `runtime.c` sets `count_sites` when the variable is set,, and nothing reads it.
   Where: runtime (`count_sites`, `list_sites`) and the Strata allocator in core. Source: inline-records step B (#1387). Confidence: sure (on origin/main at 14041709, 2026-12-13).
 
+- [ ] **a block under an allocator with no heap of its own that gives a tuple makes its blocks elsewhere.** With `examples/run/bump_block`'s `Bump`, `pair: (Bool, usize) = b { mut made: []s64 = [1, 2, 3]; mut made.push(4); (b.live() > 0, made.len()) }` gives `(false, 4)`, while the same body giving `b.live() > 0` alone gives `true`; afterwards `b.live()` is not 0, so `close`'s `requires` fails. The same with a `global` allocator.
+  Where: compiler lowering of `Allocated` (`lowered_under`) for a result that is a block. Source: grada-globals. Confidence: sure (reproduced at 2026-12-16).
+
 ## Elaborate
 
 - [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
   Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
+- [ ] **globals: the checks SPEC.md 2.3 names are partly built.** Built: parse, print, `main` assigning any global, a `global mut`'s module assigning it, other assignments refused, a `global mut` named in a `spawn` body refused, reads and writes in a one-word cell, start values before `main`, a global allocator (`tensor.device { … }`). Not built: that `main` assigns each global with no start value before a call that may read it, and only once (an unset global reads as the word 0); a start value reading another global; a `global mut` reached by another module through `cap` (section 6.9) or by a function a task calls (section 10.4), and its rules in arenas and freezing (10.4, 10.11); globals wider than a word (refused at build); start values under `strata test` (its entry runs none); the MIR model (`backend.mir.model`) stops at a global's cell.
+  Where: elaborate.infer (`global_assignment`, `mutable_in_task`), backend.lower (`global_starts`, `lower_entry`). Source: grada-globals. Confidence: sure.
+
 
 - [ ] **A frozen value reached through a field, or made by `region { … }`, stored in a value made before its region is accepted.** #1539 refuses the store only when the stored value is a variable bound to the region's value or a direct `region.freeze(x)` call (`region_value_stored_outside`, `region_of_value`). A field of a region's value (`mut outside.push(held.rows)`) or a value built in `region { … }` stored into an outer receiver while the region is open is not traced. SPEC.md 10.4 says `check` refuses it.
   Where: compiler elaborate (`region_of_value` in infer.strata). Confidence: likely (from reading the code, not reproduced).
@@ -80,11 +86,20 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: compiler print (static calls on a machine integer type). Source: no-wrap-usize PR. Confidence: confirmed.
 - [ ] **The printer writes a distinct type's literal with an unresolvable path.** Reprinting `compiler/backend/mir/count.strata`, where `BlockIndex` was not imported, wrote `backend.mir.BlockIndex(1)`, which the checker can't resolve. The file's own import fixed it there. The printer should write a name the module can resolve, adding the import or writing the path through an existing one.
   Where: compiler print (expressions, sugar). Source: compiler-reorg PR #979. Confidence: confirmed.
+- [ ] **`fmt` refuses four examples: the printed text does not check.** `strata fmt` on each says "the printer's text of this package does not check" and writes nothing. The shared seed gives the same problems:
+  - `examples/run/floats` 40:84 and 40:108: "no conversion gives a `f64` from a `_`".
+  - `examples/run/reals` 27:79 "no conversion gives a `Real` from a `_`", 28:20 and 28:31 "no conversion gives a `Int` from a `_`".
+  - `examples/run/static_methods` 59:12, 60:14: "no `found` is in scope" (`u8.found(wanted: true)` printed without its type, like the `usize` entries above).
+  - `examples/run/several_words` 66:5 "`Some[Wrapped]` is not a record", 66:45 "no `c` is in scope" (the pattern `Some(Wrapped { c, .. })`).
+  Where: compiler print (conversions written without their type, static calls, record patterns inside a variant). Source: decimal-positional PR #1704. Confidence: sure (reproduced with the shared seed, 2026-12-16).
 
 ## Core and verify
 
 - [ ] **`checked_add` and `checked_mul` of `u128` fail an `ensures`; `checked_add`, `checked_sub` and `checked_mul` of `s128` give `None`.** `fn f(a, b: u128) -> u128? { a.checked_mul(b) }` with `a: 18446744073709551616, b: 18446744073709551615` panics "an `ensures` is false"; `(3: s128).checked_mul(-7)` prints `None`. The same with LLVM and with the native backend.
   Where: `Self.checked` of `core/numbers.strata` for wide integers. Source: native-self branch. Confidence: sure (2026-12-16).
+- [ ] **verify cannot prove an `ensures` on a `mut` list or set after a call, so it runs at run time.** `bytes.write_unsigned` (`ensures out == old out + unsigned_bytes(value)`, or the weaker `out.len() == old out.len() + unsigned_size(value)`) and `backend.mir.count.set_held` (`ensures held.contains(slot) == now`) come back unknown: "not encoded: it rests on a `mut` argument after a call" (push, insert and remove are known by their contracts alone). Left unproven, the check runs on each call, and `old out` keeps a copy of the buffer, so every push copied it (a build ran for minutes). Both contracts were dropped in #1686. Put them back once verify proves them.
+  Where: verification encoder (`mut` arguments after a call; `Set` and `List` models for push/insert/remove). Source: compiler-allocations (#1686). Confidence: sure.
+
 - [ ] **a let-bound name in a loop's range stops the kernel's inner loop lemma.** In `verification.static.rung.nothing_known`, `count := _names.len()` with `for row in 0..count` and `for column in 0..count` (and `count` in the invariants) leaves `nothing_known_has_cell` unproven: the inner loop's lemma is not used. Writing `_names.len()` in each place proves it (9 s); `nothing_known` is written that way until this is fixed.
   Where: compiler verification, kernel loop lemmas (let-bound names in loop ranges and invariants). Source: rung1-read-once PR. Confidence: sure (bisected: removing only the binding proves `only_has_cells`).
 
@@ -116,6 +131,14 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a record literal that breaks a field refinement is accepted inside a law or proof.** `strata check` accepts `Sized { size: 0 }` (with `size: Int where it != 0`) in a law's statement or proof step; in a function body it is an obligation. The kernel's refinement oracle (#1647) is taken for goal variables only, so such a literal can't reach it (laws-refused `built_zero_contradiction`), but the literal itself should be an obligation or refused.
   Where: compiler checker for law bodies and proof steps. Confidence: sure (reproduced with a scratch package).
 
+- [ ] **The round-trip laws of number literals are not proven.** `numbers_round_trip` (a `?proof` hole) and `decimals_round_trip` (stated, `verify` gives unknown) in `compiler/print/tokens.strata`: the prover can't show that the lexer's `read_number` (`literal_value`, `decimal_value`) inverts `digits_text`/`decimal_digits` (division of byte naturals); it knows `read_number`, `byte_at`, `digits_text` and `decimal_digits` by their contracts alone.
+  Where: compiler verification (lemmas on `natural_of_digits` and `divide`, strings as byte sequences). Source: decimal-positional PR #1704. Confidence: sure (verify on #1704, 2026-12-16).
+- [ ] **`for_all` and `exists` are not built.** SPEC.md 12 states them for contracts and laws; `where for_all((x: T) -> …)` gives "no `for_all` is in scope". So `Where[T]`'s invariant `view.evaluate(x) == predicate(x)` (SPEC.md 6.7) can't be written on the type.
+  Where: core and the verifier's quantifiers. Source: where-view PR. Confidence: sure (seed of 2026-12-16).
+
+- [ ] **obligations inside a lambda's body are not checked by `verify`.** `(y) -> (y >= limit: Bool where it == view.eval(y))`, false at `y == limit`, gives no obligation at all, so a `where`'s view can't be checked at the site that makes it either.
+  Where: verification, lambda bodies. Source: where-view PR. Confidence: sure (seed of 2026-12-16).
+
 ## Runtime
 
 - [ ] **a task's record is 8-byte aligned, and `Task` asks for 16.** `strata_task_spawn` takes the record from `record_taken(TASK_RECORD_BYTES)` (core.pages' `strata_record_taken`, 8-byte aligned) and accesses it as a `Task`, which requires 16-byte alignment. Under the address sanitizer's undefined-behaviour checks, 17 of the C tests fail with "member access within misaligned address … for type 'Task'" at `runtime/tasks.c` `strata_task_spawn` (`runtime/tests/run.sh asan`: blocking_order, carriers, many, memory_regions, own_thread, ping_pong, pipeline, race, select, spawn_await, spawn_cost, stress, supervised, value_compacted, value_handed, virtual_clock, waiting_outside). Plain, tsan and seeded runs pass.
@@ -125,3 +148,5 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **two programs of `examples/measure` no longer check.** `atomic_handles` spawns `held(handle: plain, …)` with a plain `[]Int`, and `mutex_heaps` spawns `updated(cells, …)` with a plain `[]Mutex[[]usize]`. Since plain counted values never cross tasks implicitly (SPEC.md 9.6, 2026-12-14), `check` refuses both ("a task can't capture `plain`" / "`cells`"). The refusal is right; the programs are stale: `cells` should be an `Arc` (`arc { … }`), and `atomic_handles`' "plain4" case has no valid form (a plain block from four tasks is what 9.6 forbids), so it goes or becomes an `arc` case. `tools/check.sh` builds no program of `examples/measure`, so nothing caught it.
   Where: examples/measure/atomic_handles, examples/measure/mutex_heaps; tools/check.sh (no `check` of examples/measure). Confidence: sure (refused by the shared seed at 7e7368dfe).
+
+- `tools/check.sh` "sample laws through verify": `returned_atoms.key_one_is_a_word` comes out unknown when the whole folder is verified (430 proven, 10 refuted, 6 unknown on main), but is proven when verified alone. Something in verifying the folder together (context or budget sharing) loses it.

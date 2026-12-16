@@ -46,6 +46,29 @@ fn piped(start: Int) -> Int {
   step(start) |> step |> scale(factor: 3) |> step
 }
 
+/// A scaling step, called on a receiver.
+type Scaler = { factor: Int }
+
+impl Scaler {
+  fn applied(self, _value: Int) -> Int {
+    _value * self.factor
+  }
+}
+
+fn piped_on_receivers(start: Int, first, second: Scaler) -> Int {
+  first.applied(start) |> step |> second.applied
+}
+
+fn nested_on_a_call_chain(start: Int) -> Int {
+  start.max(1).min(step(step(start)))
+}
+
+fn pushed_on_a_marked_receiver(start: Int) -> []Int {
+  mut values: []Int = []
+  mut values.push(step(step(start)))
+  values
+}
+
 fn nested(start: Int) -> Int {
   scale(step(step(start)), factor: 3) + step(scale(step(start)))
 }

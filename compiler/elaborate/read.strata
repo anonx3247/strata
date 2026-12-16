@@ -20,6 +20,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   Global,
@@ -95,6 +96,9 @@ use elaborate.world.{
   MethodName,
   ImplInfo,
   ConstantInfo,
+  ConstantStorage,
+  GlobalStorage,
+  MutableGlobalStorage,
   generic_arguments,
   Bound,
   ContractBound,
@@ -186,6 +190,7 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
       Test { .. } => TestEntry,
       Conflict { .. } => None,
       Constant { .. } => ConstantEntry,
+      GlobalVariable { .. } => ConstantEntry,
       Law { .. } => LawEntry,
     }
     match kind {
@@ -320,7 +325,7 @@ fn read_definition(
         },
       }
       mut variances: []tree.Variance = []
-      mut parameter_types: []Type = []
+      mut parameter_types: []Type = list_with_room(room: type_parameters.len())
       for parameter in type_parameters {
         mut variances.push(parameter.variance)
         mut parameter_types.push(stored_type(context: base, expression: parameter.type_)!)
@@ -364,7 +369,7 @@ fn read_definition(
           ),
           TypeApplication { generic, arguments: written } => match generic.form {
             Global { key: parent } => {
-              mut given: []Type = []
+              mut given: []Type = list_with_room(room: written.len())
               for argument in written {
                 mut given.push(stored_type(context, expression: argument)!)
               }
@@ -375,7 +380,7 @@ fn read_definition(
           _ => (),
         }
       }
-      mut stored_models: []ModelInfo = []
+      mut stored_models: []ModelInfo = list_with_room(room: models.len())
       for model_declaration in models {
         mut stored_models.push(
           ModelInfo {
@@ -509,6 +514,21 @@ fn read_definition(
         name,
         public: definition.public,
         type_: stored_type(context: base, expression: declared)!,
+        storage: ConstantStorage,
+      },
+    ),
+    GlobalVariable { mutable_, type_: declared, .. } => mut world.constants.insert(
+      key,
+      value: ConstantInfo {
+        key,
+        name,
+        public: definition.public,
+        type_: stored_type(context: base, expression: declared)!,
+        storage: if mutable_ {
+          MutableGlobalStorage
+        } else {
+          GlobalStorage
+        },
       },
     ),
     Extern { .. } => match function_info(context: base, definition, home: FreeFunction)! {
@@ -557,7 +577,7 @@ fn function_info(
       Some(signature_info(context, definition, parameters, result: TypeTuple { elements: [] })!),
     ),
     Function { parameters, result, body, .. } => {
-      mut read: []ParameterInfo = []
+      mut read: []ParameterInfo = list_with_room(room: parameters.len())
       for parameter in parameters {
         id := parameter.id or no_key()
         mut read.push(
@@ -602,7 +622,7 @@ fn signature_info(
   parameters: []Parameter,
   result: Type,
 ) -> FunctionInfo ! String {
-  mut read: []ParameterInfo = []
+  mut read: []ParameterInfo = list_with_room(room: parameters.len())
   for parameter in parameters {
     id := parameter.id or no_key()
     mut read.push(
@@ -678,7 +698,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
       None => "`Self` outside a contract or an impl",
     },
     RecordType { fields, open } => {
-      mut read: []RecordField = []
+      mut read: []RecordField = list_with_room(room: fields.len())
       for field in fields {
         mut read.push(
           RecordField {
@@ -721,7 +741,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
 }
 
 fn stored_types(context: ReadContext, expressions: []Expression) -> []Type ! String {
-  mut read: []Type = []
+  mut read: []Type = list_with_room(room: expressions.len())
   for expression in expressions {
     mut read.push(stored_type(context, expression)!)
   }
@@ -802,12 +822,13 @@ fn is_present_value(context: ReadContext, declared: Expression) -> Bool {
       Global { key } => Some(key) != context.type_of_types && Some(key) != context.option,
       _ => false,
     },
+    Refinement { base, .. } => is_present_value(context, declared: base),
     _ => false,
   }
 }
 
 fn stored_fields(context: ReadContext, fields: []Field) -> []FieldInfo ! String {
-  mut read: []FieldInfo = []
+  mut read: []FieldInfo = list_with_room(room: fields.len())
   for field in fields {
     mut read.push(
       FieldInfo {

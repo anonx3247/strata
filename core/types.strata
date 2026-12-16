@@ -60,6 +60,73 @@ pub type Option[T] =
   | Some(T)
   | None
 
+/// A predicate over `T` as a value (SPEC.md 6.7): `where e`, `e` over `it`, is `Where { predicate: (it) -> e, view }`, `view` the predicate as a tree a library can read.
+pub type Where[T] = { pub predicate: (T) -> Bool, pub view: Predicate[T] }
+
+impl[T] Where[T] {
+  /// Whether `_value` meets the predicate.
+  pub fn accepts(self, _value: T) -> Bool {
+    self.predicate(_value)
+  }
+}
+
+/// A comparison a `Predicate` makes between two operands.
+pub type Comparison =
+  | Equal
+  | NotEqual
+  | Less
+  | LessOrEqual
+  | Greater
+  | GreaterOrEqual
+
+/// One side of a comparison: the value tested, or a value fixed when the `where` was made.
+pub type Operand[T] =
+  | It
+  | Constant(T)
+
+/// A `where` predicate as a tree (SPEC.md 6.7): comparisons of the value with constants, joined by `&&`, `||` and `!`; any other part is `Opaque`, a function.
+pub type Predicate[T] =
+  | Compare { pub comparison: Comparison, pub left: Operand[T], pub right: Operand[T] }
+  | Both { pub left: Predicate[T], pub right: Predicate[T] }
+  | Either { pub left: Predicate[T], pub right: Predicate[T] }
+  | Negated(Predicate[T])
+  | Opaque((T) -> Bool)
+
+impl[T] Operand[T] {
+  /// The operand's value when `_value` is tested.
+  pub fn value(self, _value: T) -> T {
+    match self {
+      It => _value,
+      Constant(fixed) => fixed,
+    }
+  }
+}
+
+impl[T: Ord] Predicate[T] {
+  /// Whether `_value` meets the tree: a `where` keeps `view.evaluate(x) == predicate(x)`.
+  pub fn evaluate(self, _value: T) -> Bool
+    decreases self {
+    match self {
+      Compare { comparison, left, right } => {
+        a := left.value(_value)
+        b := right.value(_value)
+        match comparison {
+          Equal => a == b,
+          NotEqual => a != b,
+          Less => a < b,
+          LessOrEqual => a <= b,
+          Greater => a > b,
+          GreaterOrEqual => a >= b,
+        }
+      },
+      Both { left, right } => left.evaluate(_value) && right.evaluate(_value),
+      Either { left, right } => left.evaluate(_value) || right.evaluate(_value),
+      Negated(inner) => !inner.evaluate(_value),
+      Opaque(tested) => tested(_value),
+    }
+  }
+}
+
 /// A success, or an error.
 pub type Result[T, E] =
   | Ok(T)

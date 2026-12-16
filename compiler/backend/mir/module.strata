@@ -156,6 +156,8 @@ pub type Operation =
   | IntegerAddress(usize)
   /// The address of the function `function`.
   | FunctionAddress(String)
+  /// The address of the program's one-word cell named `cell`, zero when the run starts: it holds a `global`'s value (SPEC.md 2.3).
+  | GlobalAddress(String)
   /// Arithmetic on two words, or two wide integers, that keeps the low bits of the operands' width.
   | WordArithmetic { pub operator: ArithmeticOperator, pub left: ValueIndex, pub right: ValueIndex }
   /// A comparison of two words or of two wide integers, a bit.
@@ -557,6 +559,7 @@ fn instruction_fits(
     TextAddress(text) => instruction.gives == Word && text < program.texts.len(),
     IntegerAddress(integer) => instruction.gives == Word && integer < program.integers.len(),
     FunctionAddress(function_) => instruction.gives == Word && signatures.contains(function_),
+    GlobalAddress(_) => instruction.gives == Word,
     WordArithmetic { left, right, .. } => same_integers(
       function,
       defined,
@@ -872,11 +875,6 @@ fn fits_among(program: Program, signatures: Dict[String, Signature], function: R
   true
 }
 
-/// Whether a slot is among those that may hold a value at a point of a routine: the ones `held` gives `true`.
-pub fn may_hold(held: Dict[SlotIndex, Bool], slot: SlotIndex) -> Bool {
-  held.get(slot) or false
-}
-
 /// The blocks a block's end goes to.
 pub fn successors(_end: Terminator) -> []BlockIndex {
   match _end {
@@ -887,24 +885,25 @@ pub fn successors(_end: Terminator) -> []BlockIndex {
 }
 
 /// What one instruction does to the slots that may hold a value: a counted value written to a counted slot is held, a plain one leaves the slot holding nothing, and a slot whose address is taken may be given a value by whoever has the address.
-pub fn held_step(routine: Routine, mut held: Dict[SlotIndex, Bool], operation: Operation) {
+pub fn held_step(routine: Routine, mut held: Set[SlotIndex], operation: Operation) {
   match operation {
     WriteSlot { slot, value } => {
       if is_counted(slot_kind(routine, slot)) && is_counted(value_kind(routine, value)) {
-        mut held.insert(key: slot, value: true)
+        mut held.insert(slot)
       }
     },
     SwapSlot { slot, value } => {
       if is_counted(slot_kind(routine, slot)) {
-        now := is_counted(value_kind(routine, value))
-        if may_hold(held, slot) != now {
-          mut held.insert(key: slot, value: now)
+        if is_counted(value_kind(routine, value)) {
+          mut held.insert(slot)
+        } else {
+          mut held.remove(slot)
         }
       }
     },
     SlotAddress(slot) => {
-      if is_counted(slot_kind(routine, slot)) && !may_hold(held, slot) {
-        mut held.insert(key: slot, value: true)
+      if is_counted(slot_kind(routine, slot)) {
+        mut held.insert(slot)
       }
     },
     _ => {},
@@ -912,26 +911,23 @@ pub fn held_step(routine: Routine, mut held: Dict[SlotIndex, Bool], operation: O
 }
 
 /// The slots of a routine that may hold a value where each block starts: those a path to the block gave a counted value and did not take it out of again, and those whose address a path took.
-pub fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
-  mut starts: []Dict[SlotIndex, Bool] = []
-  for _ in _routine.blocks {
-    mut starts.push(Dict {})
-  }
+pub fn held_at_starts(_routine: Routine) -> []Set[SlotIndex] {
+  mut starts: []Set[SlotIndex] = filled_list(count: _routine.blocks.len(), item: Set {})
   mut changed := true
   while changed {
     changed = false
     mut index: usize = 0
     for block in _routine.blocks {
-      mut held: Dict[SlotIndex, Bool] = starts.get(index) or { Dict {} }
+      mut held := starts.item(index)
       for instruction in block.instructions {
         held_step(routine: _routine, mut held, operation: instruction.operation)
       }
       for target in successors(block.end) {
-        mut known: Dict[SlotIndex, Bool] = starts.get(target.value) or { Dict {} }
+        mut known := starts.item(target.value)
         mut grew := false
-        for slot in held.keys() {
-          if may_hold(held, slot) && !may_hold(held: known, slot) {
-            mut known.insert(key: slot, value: true)
+        for slot in held {
+          if !known.contains(slot) {
+            mut known.insert(slot)
             grew = true
           }
         }
@@ -1017,7 +1013,7 @@ fn block_balances(
   routine: Routine,
   places: Set[SlotIndex],
   block: BasicBlock,
-  start: Dict[SlotIndex, Bool],
+  start: Set[SlotIndex],
   first: Bool,
 ) -> Bool {
   mut held := start
@@ -1052,7 +1048,7 @@ fn block_balances(
       SlotAddress(_) => {
         mut unique.insert(own)
       },
-      WriteSlot { slot, .. } => if is_counted(slot_kind(routine, slot)) && may_hold(held, slot) {
+      WriteSlot { slot, .. } => if is_counted(slot_kind(routine, slot)) && held.contains(slot) {
         return false
       },
       Unique { .. } => {
@@ -1085,10 +1081,8 @@ fn block_balances(
     _ => {},
   }
   if returns {
-    for slot in held.keys() {
-      if may_hold(held, slot) {
-        return false
-      }
+    if held.len() > 0 {
+      return false
     }
   }
   for owed in credits.values() {
@@ -1235,7 +1229,7 @@ pub fn counts_balance(
         routine,
         places,
         block,
-        start: starts.get(index) or { Dict {} },
+        start: starts.item(index),
         first: index == 0,
       ) {
       return false
@@ -1385,9 +1379,9 @@ fn settled_routine(routine: Routine, signatures: Dict[String, Signature]) -> Rou
   mut changed := true
   while changed {
     changed = false
-    mut settled_blocks: []BasicBlock = []
+    mut settled_blocks: []BasicBlock = list_with_room(room: blocks.len())
     for block in blocks {
-      mut instructions: []Instruction = []
+      mut instructions: []Instruction = list_with_room(room: block.instructions.len())
       for instruction in block.instructions {
         mut gives := instruction.gives
         if gives == Word {

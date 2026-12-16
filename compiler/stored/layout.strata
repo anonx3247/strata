@@ -84,7 +84,7 @@ fn lay_interface(
   }
   result := next
   next += size(ExpressionNode(interface.result))
-  mut contracts: []usize = []
+  mut contracts: []usize = list_with_room(room: interface.contracts.len())
   for clause in interface.contracts {
     mut contracts.push(next)
     next += size(ClauseNode(clause))
@@ -160,7 +160,7 @@ fn test_layout(_parameters: []Parameter) -> FunctionLayout {
   mut next: usize = 0
   mut parameters: []usize = []
   mut parameter_types: []usize = []
-  mut defaults: []usize? = []
+  mut defaults: []usize? = list_with_room(room: _parameters.len())
   for parameter in _parameters {
     mut parameter_types.push(next)
     mut defaults.push(None)
@@ -275,6 +275,18 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
     position += 1
   }
   layouts
+}
+
+/// The node of each type parameter of a function defined at the top of a module.
+pub fn function_type_parameters(_top: Definition) -> []usize {
+  mut nodes: []usize = []
+  match _top.form {
+    Function { type_parameters, .. } => {
+      _ := type_parameter_nodes(type_parameters, start: 0, mut nodes)
+    },
+    _ => {},
+  }
+  nodes
 }
 
 /// The node of each type parameter of a type definition.

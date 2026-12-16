@@ -56,7 +56,7 @@ A heap value (a list, a string, a record holding them) is reference counted: a c
 
 ## Functions
 
-Arguments are named at the call, unless the parameter's name starts with `_`, or the variable passed has the parameter's name. A parameter changed by the function is `mut`, and so is the argument at the call. A function is generic over `[T]`, with bounds `[T: Ord]`; each type it is called with gets its own compiled copy.
+Arguments are named at the call, unless the parameter's name starts with `_`, or the variable passed has the parameter's name. A parameter changed by the function is `mut`, and so is the argument at the call. A function is generic over `[T]`, with bounds `[T: Ord]`; each type it is called with gets its own compiled copy. Its type and value arguments are inferred from the arguments and the expected type, or written after its name in parameter order, `zeros[4]()`, `copies[f64, 2](element: 0.5)`; any left out at the end are inferred.
 
 ```strata
 fn smaller[T: Ord](left, right: T) -> T {
@@ -175,6 +175,8 @@ fn total(left: []Int, right: []Int) -> Int {
 
 Constants (`let`) are evaluated while compiling, and so are type functions: a type is a value there, so a `type` can compute a new type from another's fields (`examples/run/type_functions`). `extern c fn` declares a C function, with contracts the caller must meet; `strata bind-c HEADER` writes the declarations of a header.
 
+A package links C libraries named in strata.toml's `[native]` (`link = ["m"]`, passed as `-lm`). `[native]` compiles no sources: build the package's own C or Objective-C into a library first, with a Makefile or the like.
+
 ```strata
 extern c pure fn labs(_number: s64 where it >= 0) -> s64 where it >= 0
 ```
@@ -193,6 +195,23 @@ test doubling {
   assert double(3) == 6
 }
 ```
+
+## Keywords
+
+A keyword is never a name: a variable, parameter or function named like one is refused, and the error says what the keyword is for. The list is `keyword_text` in `compiler/syntax/token.strata`; `keyword_use` there gives each one's group.
+
+| For | Keywords |
+|---|---|
+| definitions | `fn` `type` `distinct` `contract` `trait` `impl` `test` `integration` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `derived` `let` |
+| marks on a function | `with` `blocking` `pure` `noalloc` `ghost` |
+| marks on a parameter, argument or variable | `mut` `cap` `move` |
+| control flow | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` `is` |
+| values | `true` `false` `self` `Self` `it` `old` |
+| tasks | `spawn` `scope` `await` `select` `race` `supervised` |
+| contracts | `requires` `ensures` `holds` `invariant` `decreases` `modifies` `where` |
+| proof steps | `assumed` `by` `assume` `calc` `simplify` `once` `unfold` `witness` `arithmetic` `nonlinear` `bits` `compute` `auto` |
+
+A name may end in `_` to use a keyword's spelling: `compute_`.
 
 ## Not built yet
 

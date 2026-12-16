@@ -1,0 +1,122 @@
+//! Options held with no block: of a sum of atoms (in the word, with its tag), of a sum of words (as the word itself), nested, in lists and dicts, compared and written.
+
+use std.io.Console
+
+type Color =
+  | Red
+  | Green
+
+fn pick(xs: []Bool, i: usize) -> Bool? {
+  xs.get(i)
+}
+
+fn main(cap console: Console) {
+  xs: []Bool = [true, false]
+  console.print(f"{pick(xs, i: 0)} {pick(xs, i: 1)} {pick(xs, i: 5)}")
+  match pick(xs, i: 1) {
+    Some(false) => console.print("some false"),
+    Some(true) => console.print("some true"),
+    None => console.print("none"),
+  }
+  cs: []Color = [Red, Green]
+  match cs.get(1) {
+    Some(Green) => console.print("green"),
+    _ => console.print("other"),
+  }
+  o: Color? = Red
+  console.print(f"{o == Some(Red)} {o == None} {[o, None, Some(Green)]}")
+  mut d: Dict[s64, Bool] = Dict {}
+  mut d.insert(key: 3, value: true)
+  console.print(f"{d.get(3)} {d.get(4)} {d.get(3) or false}")
+  shapes(cap console)
+  kinds(cap console)
+  tokens(cap console)
+  generic_sums(cap console)
+}
+
+type Shape =
+  | Circle(s64)
+  | Empty
+  | Named { name: String }
+  | Big(Int)
+
+fn shapes(cap console: Console) {
+  xs: []Shape = [Circle(3), Empty, Named { name: "n" }, Big(5)]
+  for i in 0..5 {
+    match xs.get(i) {
+      Some(Circle(r)) => console.print(f"circle {r}"),
+      Some(Empty) => console.print("empty"),
+      Some(Named { name }) => console.print(f"named {name}"),
+      Some(Big(n)) => console.print(f"big {n}"),
+      None => console.print("none"),
+    }
+  }
+  mut d: Dict[String, Shape] = Dict {}
+  mut d.insert(key: "e", value: Empty)
+  mut d.insert(key: "c", value: Circle(7))
+  console.print(
+    f"{d.get("e")} {d.get("c")} {d.get("z")} {d.get("e") == Some(Empty)} {d.get("z") == None}",
+  )
+  nested: Shape?? = Some(None)
+  n2: Shape?? = Some(Some(Empty))
+  console.print(f"{nested} {n2} {[d.get("e"), None]}")
+}
+
+type Kind =
+  | Plain
+  | Counted { release: String }
+
+fn pick_kind(xs: []Kind, i: usize) -> Kind? {
+  xs.get(i)
+}
+
+fn kinds(cap console: Console) {
+  xs: []Kind = [Plain, Counted { release: "r" }]
+  console.print(f"{pick_kind(xs, i: 0)} {pick_kind(xs, i: 1)} {pick_kind(xs, i: 4)}")
+  nested(cap console)
+}
+
+fn nested(cap console: Console) {
+  bindings: []Kind? = [None, Plain, Counted { release: "x" }]
+  for i in 0..4 {
+    match bindings.get(i) {
+      Some(Some(bound)) => console.print(f"bound {bound}"),
+      Some(None) => console.print("unbound"),
+      None => console.print("out"),
+    }
+  }
+}
+
+type Token =
+  | Word(String)
+  | Mark(String)
+
+fn tokens(cap console: Console) {
+  words: []Token = [Word("f"), Mark("(")]
+  console.print(
+    f"{words.get(1) == Some(Mark("("))} {words.get(0) == Some(Mark("("))} {words.get(2) == None}",
+  )
+}
+
+type Pair[A, B] =
+  | Left(A)
+  | Right(B)
+  | Neither
+
+fn generic_sums(cap console: Console) {
+  results: [](s64 ! String) = [1, "no"]
+  console.print(f"{results.get(0)} {results.get(1)} {results.get(2)}")
+  console.print(
+    f"{results.get(0) == Some(Ok(1))} {results.get(1) == Some(Err("no"))} {results.get(0) == Some(Err("no"))}",
+  )
+  pairs: []Pair[String, u8] = ["l", 2, Neither]
+  for i in 0..4 {
+    match pairs.get(i) {
+      Some(Left(text)) => console.print(f"left {text}"),
+      Some(Right(n)) => console.print(f"right {n}"),
+      Some(Neither) => console.print("neither"),
+      None => console.print("none"),
+    }
+  }
+  console.print(f"{pairs.get(2) == Some(Neither)} {pairs.get(1) == Some(Right(2))}")
+}

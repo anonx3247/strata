@@ -36,6 +36,7 @@ use verification.kernel.core.{
   equal,
   less_equal,
   prove,
+  proven_constant,
   constructor_count,
   field_count,
   constant_value,
@@ -60,6 +61,7 @@ use verification.kernel.names.{
   refused_goal,
   refused,
   with_constant,
+  with_defined,
 }
 use verification.kernel.rewrite.{
   Rewrite,
@@ -693,6 +695,9 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
   rest: []Step = steps.drop(1)
   match steps[0] {
     Simplify { laws, once_only } => {
+      if read_count(goal) < goal.context.len() {
+        return run(library, goal: read_hypotheses(library, goal), steps)
+      }
       lemmas := loop_lemma_facts(library, goal)
       if lemmas.len() > 0 {
         return run(library, goal, steps: lemmas + steps)
@@ -1181,8 +1186,18 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         } else {
           fails_proof
         }
-        inner := run(library, goal: extended(goal, name, statement: hypothesis), steps: steps_)!
-        mut cases.push(Lambda { domain: hypothesis, body: inner })
+        branch_goal := extended(goal, name, statement: hypothesis)
+        carried := fresh_facts(
+          goal:  branch_goal,
+          found: decided_hypotheses(
+            library,
+            goal:      branch_goal,
+            condition: resolved.0,
+            value:     constructor,
+          ),
+        )
+        inner := run(library, goal: with_facts(goal: branch_goal, facts: carried), steps: steps_)!
+        mut cases.push(Lambda { domain: hypothesis, body: using_facts(facts: carried, inner) })
       }
       motive := Lambda {
         domain: bool,
@@ -1212,6 +1227,53 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
       )
     },
   }
+}
+
+/// Each hypothesis of `goal` that names `condition`, with `value` in its place, carried by the goal's last hypothesis `condition == value` (in the scope of all but that one). Gives each statement and its proof in the goal's context.
+fn decided_hypotheses(library: Library, goal: Goal, condition, value: Term) -> [](Term, Term) {
+  bool := library.table.get("Bool") or { return [] }
+  size := goal.context.len()
+  if size == 0 {
+    return []
+  }
+  subject := lift(term: condition, amount: 1, cutoff: 0)
+  decided := lift(term: value, amount: 1, cutoff: 0)
+  mut found: [](Term, Term) = []
+  for position in 0..size - 1 {
+    stated := lift(term: goal.context[position], amount: size - position, cutoff: 0)
+    body := abstracted(term: stated, target: subject, depth: 0)
+    if body == lift(term: stated, amount: 1, cutoff: 0) {
+      continue
+    }
+    level := sort_of(
+      environment: library.environment,
+      context:     goal.context,
+      term:        stated,
+      fuel:        DEFAULT_FUEL,
+    ) except error { continue }
+    motive := Lambda {
+      domain: bool,
+      body: Lambda {
+        domain: equal(
+          level:   0,
+          carrier: bool,
+          left:    lift(term: subject, amount: 1, cutoff: 0),
+          right:   Variable(0),
+        ),
+        body: lift(term: body, amount: 1, cutoff: 0),
+      },
+    }
+    mut found.push(
+      (
+        replaced(term: stated, target: subject, value: decided),
+        apply(
+          function:  EqualRecursor { level: 0, motive_level: level },
+          arguments: [bool, subject, motive, Variable(size - 1 - position), decided, Variable(0)],
+        ),
+      ),
+    )
+  }
+  found
 }
 
 /// What the goal's `Bool` hypotheses and conjunctions say, one fact each: `Bool.and(x, y) == true` gives `x == true` and `y == true`, `And(p, q)` gives `p` and `q`, a decided order of two integers its inequality, and `!(a <= b)` gives `b + 1 <= a`. Gives each new fact's statement and proof in the goal's context.
@@ -3309,16 +3371,8 @@ pub fn proven(
     binders: binder_names(statement),
     steps,
   ) except error { return ProofError { ...error, step: f"{name}: {error.step}" } }
-  match prove(environment: library.environment, statement: statement_, proof) {
-    Ok(theorem) => {
-      library_ := with_constant(
-        library,
-        name,
-        statement: statement_of(theorem),
-        value:     proof_of(theorem),
-      )!
-      (library_, theorem)
-    },
+  match proven_constant(environment: library.environment, statement: statement_, proof) {
+    Ok(defined) => (with_defined(library, name, environment: defined.0, id: defined.1), defined.2),
     Err(error) => refused_goal(library, step: f"the kernel's check of {name}", goal: whole, error),
   }
 }
@@ -3426,6 +3480,23 @@ fn field_refinement_met(library: Library, goal: Goal, condition: Term) -> Term? 
 }
 
 /// A fact with each leading condition met that is one of the goal's hypotheses, a part of one that is a conjunction (up to evaluation), or that linear arithmetic proves from them: a law's `requires` is no longer the caller's to state.
+/// A proof of a cited law's condition in `goal`'s context, by the steps an obligation is first tried with: linear arithmetic, then `simplify` with the hypotheses, then both.
+fn condition_proven(library: Library, goal: Goal, condition: Term) -> Term? {
+  asked := Goal { ...goal, statement: condition }
+  match linear(library, goal: asked) {
+    Ok(proof) => return proof,
+    Err(_) => {},
+  }
+  simplifying := Simplify { laws: [], once_only: false }
+  for attempt in [[simplifying], [simplifying, Decide(Arithmetic)]] {
+    match run(library, goal: asked, steps: attempt) {
+      Ok(proof) => return proof,
+      Err(_) => {},
+    }
+  }
+  None
+}
+
 fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term, Term) {
   mut proof := term
   mut current := statement
@@ -3488,18 +3559,12 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
           },
           None => {},
         }
-        condition_stated := beta_reduced(term: domain)
-        (head, _) := spine(condition_stated)
-        (order, _) := spine(less_equal(left: IntegerLiteral(0), right: IntegerLiteral(0)))
-        if head != order {
-          return (proof, current)
-        }
-        match linear(library, goal: Goal { ...goal, statement: condition_stated }) {
-          Ok(condition) => {
+        match condition_proven(library, goal, condition: beta_reduced(term: domain)) {
+          Some(condition) => {
             proof = Apply { function: proof, argument: condition }
             current = conclusion
           },
-          Err(_) => {
+          None => {
             return (proof, current)
           },
         }

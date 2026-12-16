@@ -1,0 +1,78 @@
+//! `modifies` footprints: a function changes only the parts of its `mut` parameters it names, and its callers keep what they knew of the rest.
+
+pub type Table = { pub size: Int, pub names: []String }
+
+pub type World = { pub types: Table, pub names: Table, pub round: Int }
+
+/// Changes the type table alone.
+fn settle_types(mut world: World)
+  modifies world.types {
+  world.types.size += 1
+  mut world.types.names.push("type")
+}
+
+/// Changes the name table's size alone.
+fn count_name(mut world: World)
+  modifies world.names.size {
+  world.names.size += 1
+}
+
+/// The round is kept through both callees: each names a part apart from it.
+fn settled(given: World) -> World
+  ensures it.round == given.round && it.names.names == given.names.names {
+  mut world := given
+  settle_types(mut world)
+  count_name(mut world)
+  world
+}
+
+/// Counts names `times` times; its own recursive call is known by the footprint alone.
+fn count_names(mut world: World, times: u8)
+  modifies world.names.size
+  decreases times {
+  if times > 0 {
+    world.names.size += 1
+    count_names(mut world, times: times - 1)
+  }
+}
+
+/// The round and the types are kept through a call known by its footprint.
+fn counted_many(given: World, times: u8) -> World
+  ensures it.round == given.round && it.types == given.types {
+  mut world := given
+  count_names(mut world, times)
+  world
+}
+
+/// A `mut` parameter left out of the footprint is unchanged.
+fn first_grows(mut first, second: World)
+  modifies first {
+  first.round += 1
+}
+
+/// The second world is kept through a call naming only the first.
+fn second_kept(a, b: World) -> Bool where it {
+  mut first := a
+  mut second := b
+  first_grows(mut first, mut second)
+  second == b
+}
+
+/// Not proven: writes the round, outside the footprint.
+fn settle_and_count(mut world: World)
+  modifies world.types {
+  world.types.size += 1
+  world.round += 1
+}
+
+/// Not proven: writes the names' list, a field beside the footprint's `size`.
+fn names_beside_size(mut world: World)
+  modifies world.names.size {
+  mut world.names.names.push("name")
+}
+
+/// Not proven: changes a `mut` parameter the footprint leaves out.
+fn second_changed(mut first, second: World)
+  modifies first {
+  second.round += 1
+}

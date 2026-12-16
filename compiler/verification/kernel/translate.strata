@@ -114,12 +114,15 @@ use stored.index.{
   Index,
   FunctionEntry,
   PrimitiveEntry,
+  ContractMethodEntry,
   ImplEntry,
   Home,
   build_index,
   entry_of,
   name_of,
   key_text,
+  module_at,
+  module_of_key,
   module_text,
   head_key,
   core_key,
@@ -287,6 +290,8 @@ pub type Translator = {
   memory_uses: Dict[String, Int],
   /// The functions known by their contract, by key text: a function with a loop or one that calls itself, whose `ensures` and termination the ladder proved. The kernel takes one with a loop as a function of which it knows only its `ensures`, and one that calls itself as its definition and its `ensures` (`ensures_known`), on the word of the oracle `the ladder's proof of F's ensures`.
   pub contracts_proven: Set[String],
+  /// The laws with no written proof that the ladder proved with no other law's statement, by key text. The kernel takes such a law, when another law's proof cites it and its own `auto` proof fails, on the word of the oracle `the ladder's proof of law NAME` (SPEC 8.4).
+  pub laws_proven: Set[String],
 }
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
@@ -397,7 +402,11 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
 
 /// The translator for some stored packages, core among them, starting from the base library.
 pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
-  library := decision_library()!
+  translator_from(_packages, library: decision_library()!)
+}
+
+/// The translator for some stored packages, core among them, starting from `library`, the base library.
+pub fn translator_from(_packages: []Package, library: Library) -> Translator {
   index := build_index(_packages)
   mut types: Dict[String, TypeInfo] = Dict {}
   mut members: Dict[String, MemberInfo] = Dict {}
@@ -488,6 +497,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     named: None,
     memory_uses: Dict {},
     contracts_proven: Set {},
+    laws_proven: Set {},
   }
 }
 
@@ -618,7 +628,7 @@ pub fn law_known(t: Translator, key: Id) -> Bool {
 }
 
 fn top_definition(t: Translator, key: Id) -> (Module, Definition)? {
-  module := t.index.modules.get(module_text(key_module(index: t.index, key)))?
+  module := module_of_key(index: t.index, key)?
   for definition in module.definitions {
     if definition.id == key {
       return (module, definition)
@@ -629,7 +639,7 @@ fn top_definition(t: Translator, key: Id) -> (Module, Definition)? {
 
 /// The name a field was declared with.
 fn field_name(t: Translator, field: Id) -> String {
-  match t.index.modules.get(module_text(key_module(index: t.index, key: field))) {
+  match module_of_key(index: t.index, key: field) {
     Some(module) => module.names.get(field) or name_of(index: t.index, key: field),
     None => name_of(index: t.index, key: field),
   }
@@ -960,7 +970,7 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
 
 /// The key of the sum of its module that declares `member` as an atom or a named member.
 fn owning_sum(t: Translator, member: Id) -> Id? {
-  module := t.index.modules.get(module_text(key_module(index: t.index, key: member)))?
+  module := module_of_key(index: t.index, key: member)?
   for definition in module.definitions {
     match definition.form {
       TypeDefinition { value, .. } => match value.form {
@@ -1258,7 +1268,7 @@ fn special_key(container: String, key: Id, table: Modules) -> String {
 
 /// The declared fields of the record type or record member `member`, with the module and definition they are written in.
 fn declared_fields(t: Translator, member: Id) -> (Module, Id, []Field)? {
-  module := t.index.modules.get(module_text(key_module(index: t.index, key: member)))?
+  module := module_of_key(index: t.index, key: member)?
   for definition in module.definitions {
     match definition.form {
       TypeDefinition { value, .. } => match value.form {
@@ -1853,6 +1863,19 @@ fn string_ready(mut t: Translator) -> NamedTerm ! ProofError {
   }
   t.library = with_string_operations(library: t.library)!
   string
+}
+
+/// `t` with core's `String` and its operations (`string_ready`) when `proved` has them: a law proven over only the members it names (`restricted_to`) leaves its own translator, and this keeps its strings for the laws after it.
+pub fn with_strings_of(t, proved: Translator) -> Translator {
+  if !(proved.library.table.get("String.contains") is Some(_))
+    || t.library.table.get("String.contains") is Some(_) {
+    return t
+  }
+  mut ready := t
+  match string_ready(t: mut ready) {
+    Ok(_) => ready,
+    Err(_) => t,
+  }
 }
 
 /// The library's model of core's text function `name` called with `count` arguments, or "".
@@ -4950,12 +4973,13 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
         if operator != "" {
           return operation(mut t, mut f, operator, arguments, type_: e.type_)
         }
+        own := method_type_items(mut t, f, method, arguments, type_: e.type_)!
         operands := values(mut t, mut f, arguments)!
         Applied {
           function: Name(
             f"{bound_name(frame: f, binder: type_parameter.to_int())}.{name_of(index: t.index, key: method)}",
           ),
-          arguments: operands,
+          arguments: own + operands,
         }
       },
       Value { function } => {
@@ -8873,7 +8897,7 @@ fn member_read(
     Function { .. } => {},
     _ => return unsupported(f"`{name}`, a method that calls back a function read with fuel,"),
   }
-  module := t.index.modules.get(module_text(home.module)) or {
+  module := module_at(index: t.index, path: home.module) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   note_read(mut t, key: home.top.id)
@@ -9466,15 +9490,36 @@ fn dictionary(
       for clause in contracts {
         frame.next += size(ClauseNode(clause)).to_int()
       }
+      layouts := function_layouts(found.1)
+      mut position: usize = 0
       for method in methods {
         match method.form {
-          Function { parameters, result, .. } => {
+          Function { type_parameters: own, parameters, result, .. } => {
+            method_name := f"{name}.{found.0.names.get(method.id) or "method"}"
+            nodes := match layouts.get(position) {
+              Some(layout) => layout.type_parameters,
+              None => [],
+            }
+            if nodes.len() < own.len() {
+              return unsupported("a contract method whose type parameters have no layout")
+            }
+            mut generics: [](String, NamedTerm) = []
+            for index in 0..own.len() {
+              node := nodes[nodes.len() - own.len() + index].to_int()
+              generic := f"{method_name}.{index}"
+              mut frame.binders.insert(key: node, value: generic)
+              mut generics.push((generic, Name("Type")))
+              for own_bound in own[index].bounds {
+                generics += dictionary(mut t, name: generic, bound: own_bound, with_laws: false)!
+              }
+            }
             mut built := type_term(mut t, frame, type_: result)!
             for parameter in parameters.reversed() {
               domain := type_term(mut t, frame, type_: parameter.type_)!
               built = implies(condition: domain, conclusion: built)
             }
-            mut binders.push((f"{name}.{found.0.names.get(method.id) or "method"}", built))
+            mut binders.push((method_name, for_all(binders: generics, body: built)))
+            position += 1
           },
           _ => {},
         }
@@ -10012,7 +10057,7 @@ fn assert_made(mut t: Translator, key: Id, node: usize) -> Theorem ! ProofError 
       return unsupported("an `assert … by` outside a function with a body")
     },
   }
-  module := t.index.modules.get(module_text(home.module)) or {
+  module := module_at(index: t.index, path: home.module) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   note_read(mut t, key: home.top.id)
@@ -10332,7 +10377,7 @@ fn invariant_entered(mut t: Translator, key: Id, node: usize) -> Theorem ! Proof
       return unsupported(f"`{name}`, which is no function with a body,")
     },
   }
-  module := t.index.modules.get(module_text(home.module)) or {
+  module := module_at(index: t.index, path: home.module) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   layout := function_layouts(home.top).get(0) or {
@@ -10904,12 +10949,49 @@ fn instance(
           )
         }
         function := function_added(mut t, key: method)!
-        mut replaced.insert(key: binder.0, value: Name(function))
-        mut arguments.push(Name(function))
+        made := method_at_impl(t, function, method, stated: binder.1)
+        mut replaced.insert(key: binder.0, value: made)
+        mut arguments.push(made)
       },
     }
   }
   arguments
+}
+
+/// An impl's method as its contract's dictionary states it (`stated`): the function itself, or, for a method with type parameters of its own, the function given the types and the dictionaries it keeps.
+fn method_at_impl(t: Translator, function: String, method: Id, stated: NamedTerm) -> NamedTerm {
+  taken := t.taken.get(key_text(method, table: t.index.table)) or { return Name(function) }
+  mut generics: [](String, NamedTerm) = []
+  mut rest := stated
+  while generics.len() < taken.len() {
+    match rest {
+      ForAll { name, domain, body } => {
+        if name == "_" {
+          return Name(function)
+        }
+        mut generics.push((name, domain))
+        rest = body
+      },
+      _ => {
+        return Name(function)
+      },
+    }
+  }
+  if generics.len() == 0 {
+    return Name(function)
+  }
+  mut kept: []NamedTerm = []
+  for position in 0..generics.len() {
+    if taken[position] {
+      mut kept.push(Name(generics[position].0))
+    }
+  }
+  body: NamedTerm = if kept.len() == 0 {
+    Name(function)
+  } else {
+    Applied { function: Name(function), arguments: kept }
+  }
+  function_of(binders: generics, body)
 }
 
 /// The steps that prove a contract's law at an impl: the impl's written `law … by` proof, its parameters named as the statement names them, or `auto` when the impl writes none.
@@ -10947,7 +11029,7 @@ fn written_instance_proof(
     if layouts.len() == 0 {
       return unsupported("a written proof in an impl without methods")
     }
-    module := t.index.modules.get(module_text(home.module)) or {
+    module := module_at(index: t.index, path: home.module) or {
       return unsupported("an impl whose module is not found")
     }
     match written.form {
@@ -10987,6 +11069,51 @@ fn written_instance_proof(
     }
   }
   Ok([step_decide(4)])
+}
+
+/// The arguments a call of a contract's method gives for the method's own type parameters, each type then its bounds' dictionaries, as `dictionary` states the method.
+fn method_type_items(
+  mut t: Translator,
+  f: Frame,
+  method: Id,
+  arguments: []Argument,
+  type_: Expression?,
+) -> []NamedTerm ! ProofError {
+  home := match entry_of(index: t.index, key: method) {
+    Some(ContractMethodEntry { home, .. }) => home,
+    _ => {
+      return Ok([])
+    },
+  }
+  shape := interfaces(home.top).get(home.method) or { return Ok([]) }
+  if shape.type_parameters.len() == 0 {
+    return Ok([])
+  }
+  layout := function_layouts(home.top).get(home.method) or {
+    return unsupported("a contract method whose type parameters have no layout")
+  }
+  nodes := layout.type_parameters
+  if nodes.len() < shape.type_parameters.len() {
+    return unsupported("a contract method whose type parameters have no layout")
+  }
+  own := call_types(
+    type_parameters: [node.to_int() for node in nodes.slice(
+      from: nodes.len() - shape.type_parameters.len(),
+      to:   nodes.len(),
+    )],
+    parameters:      shape.parameters,
+    arguments,
+    result:    shape.result,
+    call_type: type_,
+  )!
+  generic_arguments(
+    mut t,
+    f,
+    generics:    shape.type_parameters,
+    actuals:     own,
+    with_laws:   false,
+    with_values: false,
+  )
 }
 
 /// The arguments a call gives for its callee's type parameters: each type, then its bounds' dictionaries. A type parameter of the caller passes the caller's own dictionary; any other type passes its impl's.
@@ -11405,7 +11532,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       return unsupported(f"`{name}`, which is no function with a body,")
     },
   }
-  module := t.index.modules.get(module_text(home.module)) or {
+  module := module_at(index: t.index, path: home.module) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   note_read(mut t, key: home.top.id)
@@ -11897,12 +12024,19 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
           steps: written,
         )!
       } else {
-        proven(
+        match proven(
           library: t.library,
           name,
           statement: for_all(binders, body: statement),
           steps:     written,
-        )!
+        ) {
+          Ok(done) => done,
+          Err(error) => if proof is None && t.busy.len() > 0 && t.laws_proven.contains(text) {
+            ladder_law(library: t.library, name, binders, statement)!
+          } else {
+            return error
+          },
+        }
       }
       t.library = result.0
       mut t.laws.insert(key: text, value: result.1)
@@ -11910,6 +12044,34 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
     },
     _ => unsupported(f"`{name}`, which is no law,"),
   }
+}
+
+/// The law `name` stating `statement` for all `binders`, cited by another law's proof, on the word of the oracle `the ladder's proof of law NAME`: a constant `NAME.by_ladder` admitted with that statement, and the theorem it gives.
+fn ladder_law(
+  library: Library,
+  name: String,
+  binders: [](String, NamedTerm),
+  statement: NamedTerm,
+) -> (Library, Theorem) ! ProofError {
+  admitted_name := f"{name}.by_ladder"
+  whole := for_all(binders, body: statement)
+  admitted := with_admitted(
+    library,
+    oracle:    f"the ladder's proof of law {name}",
+    name:      admitted_name,
+    statement: whole,
+  )!
+  proven(
+    library: admitted,
+    name,
+    statement: whole,
+    steps:     [
+      kernel_steps.Fact {
+        name: "",
+        proof: call(function: admitted_name, arguments: [Name(binder.0) for binder in binders]),
+      },
+    ],
+  )
 }
 
 /// A law whose written proof calls the law itself at smaller integers, proven by `Integer.strong_induction` over one of its integer parameters: the first one for which the kernel accepts the proof. In the proof, a call of the law is `induction.again`: the law's statement for the call's arguments, given the parameter there is at least 0 and below its value here. The `fixed` binders (a generic law's types and their dictionaries) stay the same through the induction, whose motive is then a proposition.

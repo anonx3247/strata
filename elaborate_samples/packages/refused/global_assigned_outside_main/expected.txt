@@ -1,0 +1,1 @@
+`name` is a `global`: only `main` assigns it

@@ -64,50 +64,63 @@ pub type CoreKeys = {
   pub foreign_error: Id,
   pub list:          Id,
   /// `Array[T]`, written `[..]T` (SPEC.md 12.6).
-  pub array:                Id,
-  pub dict:                 Id,
-  pub set:                  Id,
-  pub range_type:           Id,
-  pub signed_integer:       Id,             // `Signed[n]`: the signed machine integers of width `n`
-  pub unsigned_integer:     Id,             // `Unsigned[n]`
-  pub usize:                Id,             // `usize`: distinct from `Unsigned[64]`
-  pub int:                  Id,             // `Int`: an integer of any size
-  pub real:                 Id,             // `Real`: an exact rational
-  pub floats:               []Id,
-  pub range_inclusive_type: Id,
-  pub range_to_type:        Id,
-  pub range_from_type:      Id,
-  pub debug_text:           OperatorMethod,
-  pub capability:           Id,             // the contract every capability contract is under
-  pub iterable:             Id,             // `Iterable` and `Iterator`: what `for` goes through
-  pub iterator:             Id,
-  pub hash:                 OperatorMethod,
-  pub task:                 Id,             // tasks and channels (SPEC.md 12.8)
-  pub panic_type:           Id,
-  pub placement:            Id,
-  pub bytes:                Id,             // a size of memory: a spawn's stack
-  pub sender:               Id,
-  pub receiver:             Id,
-  pub reply:                Id,
-  pub deadline:             Id,
-  pub no_receiver:          Id,
-  pub resource_close:       OperatorMethod, // `Resource.close`: what a value with a duty is closed by
-  pub allocator_close:      OperatorMethod, // `Allocator.close`: an allocator carries the duty to close it too (SPEC.md 10.3)
-  pub own_heap:             Id,             // `OwnHeap`: an allocator whose block switches the running heap; one without is called for each block (SPEC.md 10.3)
-  pub sealed_heap:          Id,             // `SealedHeap`: an allocator whose block is sealed and whose value leaves it, an arena (SPEC.md 10.3)
-  pub owned:                Id,             // `Owned`: a value moved, never copied
-  pub frozen_value:         Id,             // `Frozen`: a value frozen in a region, which reads through (SPEC.md 10.4)
-  pub arc_value:            Id,             // `Arc`: a value counted atomically, which reads through (SPEC.md 10.5)
-  pub vector:               Id,             // `Vector` and `Mask`: SIMD values held in registers, plain data (SPEC.md 9.6)
-  pub mask:                 Id,
-  pub make_owned:           Id,             // `owned`: its value's contents are owned or cross tasks (SPEC.md 10.7)
-  pub crosses:              Id,             // `Crosses`: a type parameter whose values cross tasks (SPEC.md 9.6)
-  pub copied:               Id,             // `x.copy()` of a type with no `copy` of its own: a deep copy (SPEC.md 9.6)
-  pub make_channel:         Id,             // `channel` and `reply_channel`: what they carry crosses tasks (SPEC.md 9.6)
-  pub make_reply_channel:   Id,
-  pub frozen_region:        Id,             // `FrozenRegion`: its values are used only before it closes (SPEC.md 10.4)
-  pub atomic_heap:          Id,             // `AtomicHeap`: an allocator whose block gives an `Arc` (SPEC.md 10.5)
-  pub freezing_heap:        Id,             // `FreezingHeap`: an allocator whose block gives a `Frozen` (SPEC.md 10.4)
+  pub array:                       Id,
+  pub dict:                        Id,
+  pub set:                         Id,
+  pub range_type:                  Id,
+  pub signed_integer:              Id,             // `Signed[n]`: the signed machine integers of width `n`
+  pub unsigned_integer:            Id,             // `Unsigned[n]`
+  pub usize:                       Id,             // `usize`: distinct from `Unsigned[64]`
+  pub int:                         Id,             // `Int`: an integer of any size
+  pub real:                        Id,             // `Real`: an exact rational
+  pub floats:                      []Id,
+  pub range_inclusive_type:        Id,
+  pub range_to_type:               Id,
+  pub range_from_type:             Id,
+  pub where_type:                  Id,
+  pub predicate_compare:           Id,
+  pub predicate_both:              Id,
+  pub predicate_either:            Id,
+  pub predicate_negated:           Id,
+  pub predicate_opaque:            Id,
+  pub operand_it:                  Id,
+  pub operand_constant:            Id,
+  pub comparison_equal:            Id,
+  pub comparison_less:             Id,
+  pub comparison_less_or_equal:    Id,
+  pub comparison_greater:          Id,
+  pub comparison_greater_or_equal: Id,
+  pub debug_text:                  OperatorMethod,
+  pub capability:                  Id,             // the contract every capability contract is under
+  pub iterable:                    Id,             // `Iterable` and `Iterator`: what `for` goes through
+  pub iterator:                    Id,
+  pub hash:                        OperatorMethod,
+  pub task:                        Id,             // tasks and channels (SPEC.md 12.8)
+  pub panic_type:                  Id,
+  pub placement:                   Id,
+  pub bytes:                       Id,             // a size of memory: a spawn's stack
+  pub sender:                      Id,
+  pub receiver:                    Id,
+  pub reply:                       Id,
+  pub deadline:                    Id,
+  pub no_receiver:                 Id,
+  pub resource_close:              OperatorMethod, // `Resource.close`: what a value with a duty is closed by
+  pub allocator_close:             OperatorMethod, // `Allocator.close`: an allocator carries the duty to close it too (SPEC.md 10.3)
+  pub own_heap:                    Id,             // `OwnHeap`: an allocator whose block switches the running heap; one without is called for each block (SPEC.md 10.3)
+  pub sealed_heap:                 Id,             // `SealedHeap`: an allocator whose block is sealed and whose value leaves it, an arena (SPEC.md 10.3)
+  pub owned:                       Id,             // `Owned`: a value moved, never copied
+  pub frozen_value:                Id,             // `Frozen`: a value frozen in a region, which reads through (SPEC.md 10.4)
+  pub arc_value:                   Id,             // `Arc`: a value counted atomically, which reads through (SPEC.md 10.5)
+  pub vector:                      Id,             // `Vector` and `Mask`: SIMD values held in registers, plain data (SPEC.md 9.6)
+  pub mask:                        Id,
+  pub make_owned:                  Id,             // `owned`: its value's contents are owned or cross tasks (SPEC.md 10.7)
+  pub crosses:                     Id,             // `Crosses`: a type parameter whose values cross tasks (SPEC.md 9.6)
+  pub copied:                      Id,             // `x.copy()` of a type with no `copy` of its own: a deep copy (SPEC.md 9.6)
+  pub make_channel:                Id,             // `channel` and `reply_channel`: what they carry crosses tasks (SPEC.md 9.6)
+  pub make_reply_channel:          Id,
+  pub frozen_region:               Id,             // `FrozenRegion`: its values are used only before it closes (SPEC.md 10.4)
+  pub atomic_heap:                 Id,             // `AtomicHeap`: an allocator whose block gives an `Arc` (SPEC.md 10.5)
+  pub freezing_heap:               Id,             // `FreezingHeap`: an allocator whose block gives a `Frozen` (SPEC.md 10.4)
   /// `Ref` and `Weak` (SPEC.md 10.6): handles with identity, with no `==` or hash, that don't cross tasks.
   pub reference: Id,
   /// `Mutex` (SPEC.md 10.8): holds a channel's ends, and carries no duty to close: the last copy let go of closes them.
@@ -177,6 +190,29 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   )
   range_to_type := lookup(world: _world, module: "collections", name: "RangeTo", mut missing)
   range_from_type := lookup(world: _world, module: "collections", name: "RangeFrom", mut missing)
+  where_type := lookup(world: _world, module: "types", name: "Where", mut missing)
+  predicate_compare := lookup(world: _world, module: "types", name: "Compare", mut missing)
+  predicate_both := lookup(world: _world, module: "types", name: "Both", mut missing)
+  predicate_either := lookup(world: _world, module: "types", name: "Either", mut missing)
+  predicate_negated := lookup(world: _world, module: "types", name: "Negated", mut missing)
+  predicate_opaque := lookup(world: _world, module: "types", name: "Opaque", mut missing)
+  operand_it := lookup(world: _world, module: "types", name: "It", mut missing)
+  operand_constant := lookup(world: _world, module: "types", name: "Constant", mut missing)
+  comparison_equal := lookup(world: _world, module: "types", name: "Equal", mut missing)
+  comparison_less := lookup(world: _world, module: "types", name: "Less", mut missing)
+  comparison_less_or_equal := lookup(
+    world:  _world,
+    module: "types",
+    name:   "LessOrEqual",
+    mut missing,
+  )
+  comparison_greater := lookup(world: _world, module: "types", name: "Greater", mut missing)
+  comparison_greater_or_equal := lookup(
+    world:  _world,
+    module: "types",
+    name:   "GreaterOrEqual",
+    mut missing,
+  )
   debug_text := find_method(
     world:  _world,
     module: "text",
@@ -351,6 +387,19 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     range_inclusive_type,
     range_to_type,
     range_from_type,
+    where_type,
+    predicate_compare,
+    predicate_both,
+    predicate_either,
+    predicate_negated,
+    predicate_opaque,
+    operand_it,
+    operand_constant,
+    comparison_equal,
+    comparison_less,
+    comparison_less_or_equal,
+    comparison_greater,
+    comparison_greater_or_equal,
     debug_text,
     capability,
     iterable,
@@ -564,4 +613,81 @@ pub fn is_built_in_contract(world: World, key: Id) -> Bool {
       None => false,
     }
   })
+}
+
+/// The value of a type argument `left op right` (SPEC.md 6.7) once both operands are known: `key` is the core contract the operator calls (`Add`, `Sub`, `Mul`, `Div` or `Rem`), which names the operation in the type. None for another key, or for a quotient or remainder by zero.
+pub fn type_arithmetic(world: World, key: Id, left, right: Int) -> Int? {
+  match type_arithmetic_symbol(world, key)? {
+    "+" => left + right,
+    "-" => left - right,
+    "*" => left * right,
+    "/" => if right == 0 {
+      None
+    } else {
+      left / right
+    },
+    "%" => if right == 0 {
+      None
+    } else {
+      left % right
+    },
+    _ => None,
+  }
+}
+
+/// `left op right` for `key`, core's `Add`, `Sub`, `Mul`, `Div` or `Rem` contract; None for another key, or a quotient or remainder by zero.
+pub fn core_arithmetic(core: CoreKeys, key: Id, left, right: Int) -> Int? {
+  if key == core.add.contract_ {
+    return left + right
+  }
+  if key == core.subtract.contract_ {
+    return left - right
+  }
+  if key == core.multiply.contract_ {
+    return left * right
+  }
+  if right == 0 {
+    return None
+  }
+  if key == core.divide.contract_ {
+    return left / right
+  }
+  if key == core.remainder.contract_ {
+    return left % right
+  }
+  None
+}
+
+/// The operator a type argument applying core's `Add`, `Sub`, `Mul`, `Div` or `Rem` is written with (SPEC.md 6.7); None for another key.
+pub fn type_arithmetic_symbol(world: World, key: Id) -> String? {
+  names := world.module_names.get(core_module("ops"))?
+  for (name, symbol) in [("Add", "+"), ("Sub", "-"), ("Mul", "*"), ("Div", "/"), ("Rem", "%")] {
+    if names.get(name)?.key == key {
+      return symbol
+    }
+  }
+  None
+}
+
+/// The core contract an arithmetic operator in a type argument calls (`m * n` calls `Mul`), which a type argument `Mul[m, n]` holds: None for an operator that is not `+`, `-`, `*`, `/` or `%`.
+pub fn type_arithmetic_contract(core: CoreKeys, operator: Operator) -> Id? {
+  match operator {
+    OperatorAdd => core.add.contract_,
+    OperatorSubtract => core.subtract.contract_,
+    OperatorMultiply => core.multiply.contract_,
+    OperatorDivide => core.divide.contract_,
+    OperatorRemainder => core.remainder.contract_,
+    _ => None,
+  }
+}
+
+/// The core contracts `type_arithmetic_contract` gives.
+pub fn type_arithmetic_contracts(core: CoreKeys) -> []Id {
+  [
+    core.add.contract_,
+    core.subtract.contract_,
+    core.multiply.contract_,
+    core.divide.contract_,
+    core.remainder.contract_,
+  ]
 }
