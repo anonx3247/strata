@@ -15,3 +15,4 @@ unbound
 bound Plain
 bound Counted { release: x }
 out
+true false true

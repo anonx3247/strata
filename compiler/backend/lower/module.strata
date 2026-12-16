@@ -2899,7 +2899,7 @@ fn plain_scalar(l: Lowering, type_: Expression, depth: usize) -> Bool {
   atoms_only(l, type_: plain) || held_inline(l, type_: plain, depth: depth + 1)
 }
 
-/// Whether `Some` of a type can be held as the payload itself (`AsPayload`): a named sum, not `distinct`, not of atoms only, not an option nor one that lists `None`, whose values are one word.
+/// Whether `Some` of a type can be held as the payload itself (`AsPayload`): a named sum with no type parameters (a member written as a type names its sum without them), not `distinct`, not of atoms only, not an option nor one whose members, its unions' included, are `None` or `Some`, whose values are one word.
 fn payload_in_word(l: Lowering, type_: Expression) -> Bool {
   key := head_key(type_) or { return false }
   if atoms_only(l, type_)
@@ -2907,14 +2907,18 @@ fn payload_in_word(l: Lowering, type_: Expression) -> Bool {
     || same_key(left: key, right: core_key(index: l.index, name: "core:types.Option")) {
     return false
   }
-  none := core_key(index: l.index, name: "core:types.None") or { return false }
   match entry_of(index: l.index, key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
-      TypeDefinition { distinct_: false, value, .. } => match unrefined(value).form {
-        SumType { members } => !members.any(member -> match member.form {
-          Atom { id } => id == none,
-          _ => false,
-        }),
+      TypeDefinition { distinct_: false, type_parameters, value } => match unrefined(value).form {
+        SumType { .. } => {
+          if type_parameters.len() > 0 {
+            return false
+          }
+          mut shapes: []MemberShape = []
+          member_shapes(l, type_, found: mut shapes)
+          none := none_tag(l)
+          !shapes.any(shape -> shape.atom && shape.tag == none || shape.name == "Some")
+        },
         _ => false,
       },
       _ => false,
@@ -2923,10 +2927,11 @@ fn payload_in_word(l: Lowering, type_: Expression) -> Bool {
   }
 }
 
-/// The sum a type is one atom of, when it is one: `Some` of the atom is held as `Some` of its sum is, so that the two compare.
+/// The sum a type is one member of, when it is one (an atom, or a member as `Some(CMark("("))` types it): `Some` of the member is held as `Some` of its sum is, so that the two compare.
 fn atom_owner(l: Lowering, type_: Expression) -> Expression? {
   match entry_of(index: l.index, key: head_key(type_)?) {
     Some(AtomEntry { owner, .. }) => Expression { type_: None, form: Global { key: owner.id } },
+    Some(MemberEntry { owner, .. }) => Expression { type_: None, form: Global { key: owner.id } },
     _ => None,
   }
 }

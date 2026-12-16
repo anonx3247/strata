@@ -30,6 +30,7 @@ fn main(cap console: Console) {
   console.print(f"{d.get(3)} {d.get(4)} {d.get(3) or false}")
   shapes(cap console)
   kinds(cap console)
+  tokens(cap console)
 }
 
 type Shape =
@@ -83,4 +84,15 @@ fn nested(cap console: Console) {
       None => console.print("out"),
     }
   }
+}
+
+type Token =
+  | Word(String)
+  | Mark(String)
+
+fn tokens(cap console: Console) {
+  words: []Token = [Word("f"), Mark("(")]
+  console.print(
+    f"{words.get(1) == Some(Mark("("))} {words.get(0) == Some(Mark("("))} {words.get(2) == None}",
+  )
 }
