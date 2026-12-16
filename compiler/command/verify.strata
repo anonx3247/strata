@@ -60,9 +60,12 @@ use verification.ladder.{
   kernel_seconds,
   rung_number,
 }
+use verification.kernel.names.Library
+use verification.kernel.stored_library.kept_library
 use verification.kernel.translate.{
   Translator,
-  translator_for,
+  translator_from,
+  with_strings_of,
   recursion_equations_proven,
   prove_with,
   restricted_to,
@@ -873,6 +876,7 @@ pub fn verify_packages(
   mut replayed_entries: []CachedVerdict = []
   mut targets: []Target = []
   mut translator: Translator? = None
+  mut base_library: Library? = None
   mut ended: Dict[String, Bool] = Dict {}
   mut equations_asked: Set[String] = Set {}
   workers := workers_of(given) except problem {
@@ -993,7 +997,7 @@ pub fn verify_packages(
           Some(called) => if calls_itself(mut walk, key: callee) {
             found := match translator {
               Some(kept) => Ok(kept),
-              None => translator_for(packages),
+              None => kept_translator(packages, base: mut base_library, cap disk, cap process),
             }
             match found {
               Ok(ready) => {
@@ -1262,9 +1266,9 @@ pub fn verify_packages(
             && kept.laws_proven == laws_proven {
             kept
           } else {
-            translator_for(packages)
+            kept_translator(packages, base: mut base_library, cap disk, cap process)
           },
-          None => translator_for(packages),
+          None => kept_translator(packages, base: mut base_library, cap disk, cap process),
         }
         match found {
           Ok(found_ready) => {
@@ -1754,6 +1758,21 @@ fn proven_in_time(
   }
 }
 
+/// The translator for `packages` from the base library: `base` once it is read, else the store's (`kept_library`), kept in `base` for the next.
+fn kept_translator(
+  packages: []Package,
+  mut base: Library?,
+  cap disk: Files,
+  cap process: Process,
+) -> Translator ! ProofError {
+  library := match base {
+    Some(read) => read.copy(),
+    None => kept_library(cap disk, cap process)!,
+  }
+  base = Some(library.copy())
+  translator_from(packages, library)
+}
+
 /// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it and, when `timed`, the milliseconds at which the callees were ready. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
 fn proven_after_callees(
   prover: Translator,
@@ -1779,7 +1798,7 @@ fn proven_after_callees(
     }
     match proven_in_time(prover: narrow, key, ask, solver, cap process, cap clock) {
       Some(done) => if !(done.verdict is Unknown { .. }) {
-        return (Some(done), prover, callees_ready)
+        return (Some(done), with_strings_of(t: prover, proved: done.prover), callees_ready)
       },
       None => {
         return (None, prover, callees_ready)

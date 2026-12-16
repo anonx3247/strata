@@ -1,0 +1,80 @@
+//! The kernel's base library kept in the store (SPEC.md 8.5): `decision_library` checked once per prover hash, written to `~/.cache/strata/store`, and read back without checking by later runs of the same prover.
+
+use std.fs.Files
+use std.process.Process
+use syntax.codec.{TreeWriter, TreeReader, TreeDecode, TreeDecodeError, put_text, take_text}
+use verification.kernel.names.{Library, ProofError}
+use verification.kernel.decisions.decision_library
+use verification.prover_hash.prover_hash
+
+/// The first text of a kept library, naming its layout.
+let LIBRARY_FORMAT: String = "strata kernel library 1"
+
+/// A library's bytes: the format, the prover's hash, then the library in the tree codec.
+pub fn library_bytes(library: Library) -> []u8 {
+  mut writer := TreeWriter {
+    out: [],
+    own_module: 0,
+    module_paths: [],
+    key_names: Dict {},
+    types: Dict {},
+  }
+  put_text(mut writer, text: LIBRARY_FORMAT)
+  put_text(mut writer, text: prover_hash())
+  library.encode(mut writer)
+  writer.out
+}
+
+/// The library `bytes` hold, when they are a whole library of this format written by this prover.
+pub fn library_of_bytes(bytes: []u8) -> Library? {
+  mut reader := TreeReader {
+    bytes,
+    at: 0,
+    own_module: 0,
+    module_numbers: Dict {},
+    named_keys: Dict {},
+    types: [],
+  }
+  format := take_text(mut reader) except { return None }
+  hash := take_text(mut reader) except { return None }
+  if format != LIBRARY_FORMAT || hash != prover_hash() {
+    return None
+  }
+  library := decoded_library(mut reader) except { return None }
+  if reader.at != bytes.len() {
+    return None
+  }
+  library
+}
+
+/// The library at the reader's place.
+fn decoded_library(mut reader: TreeReader) -> Library ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+/// The base library: read from the store when this prover kept it there, else checked by `decision_library` and kept. `STRATA_STORE=off`, or no `HOME`, checks it each time.
+pub fn kept_library(cap disk: Files, cap process: Process) -> Library ! ProofError {
+  home := process.variable("HOME") or { return decision_library() }
+  if process.variable("STRATA_STORE") == Some("off") {
+    return decision_library()
+  }
+  folder := home + "/.cache/strata/store"
+  path := f"{folder}/kernel-library-{prover_hash()}"
+  match disk.read_bytes(path) {
+    Ok(bytes) => match library_of_bytes(bytes) {
+      Some(kept) => return kept,
+      None => (),
+    },
+    Err(_) => (),
+  }
+  library := decision_library()!
+  _ := disk.make_folder(folder)
+  written := path + ".writing"
+  match disk.write_bytes(path: written, contents: library_bytes(library)) {
+    Ok(_) => {
+      _ := disk.rename(from: written, to: path)
+    },
+    Err(_) => (),
+  }
+  library
+}

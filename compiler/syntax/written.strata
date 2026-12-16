@@ -178,6 +178,18 @@ pub type CoreItem =
   | CoreSigned
   | CoreUnsigned
   | CoreWhere
+  | CoreCompare
+  | CoreBoth
+  | CoreEither
+  | CoreNegated
+  | CoreOpaque
+  | CoreOperandIt
+  | CoreConstant
+  | CoreEqual
+  | CoreLess
+  | CoreLessOrEqual
+  | CoreGreater
+  | CoreGreaterOrEqual
 
 /// A parameter; `declared` is None for `self` and for a lambda's parameter
 /// with no type.
