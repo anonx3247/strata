@@ -9245,7 +9245,13 @@ fn lower_call(
         Some(entry) => match entry {
           ContractMethodEntry { implemented, name, home, .. } => {
             values := lower_method_arguments(mut l, mut f, home, arguments)
-            call_method(mut l, mut f, implemented, name, subject, values, method_arguments: [])
+            method_arguments := bound_method_arguments(
+              mut l,
+              home,
+              arguments,
+              result: expression.type_,
+            )
+            call_method(mut l, mut f, implemented, name, subject, values, method_arguments)
           },
           _ => {
             report(mut l, message: "a call of a bound's method that is not a contract's")
