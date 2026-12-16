@@ -4,10 +4,9 @@ use elaborate.types
 use syntax.tree
 use syntax.tree.numbered_path
 use syntax.walk
-use syntax.flat.flatten_expression
 use syntax.flat.TestKind
 use syntax.flat_builder
-use syntax.flat_builder.{FlatBuilder, empty_builder, record_flat, own_body}
+use syntax.flat_builder.{FlatBuilder, empty_builder, record_subtree, own_body}
 use syntax.tree.{
   Id,
   Local,
@@ -870,9 +869,14 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
 
 /// Records a stored expression's nodes from `at` on, and gives how many there are.
 fn record_stored(mut state: State, at: usize, expression: Expression) -> usize {
-  copied := flatten_expression(expression)
-  record_flat(builder: mut state.builder, base: at, flat: copied)
-  copied.kinds.len()
+  mut pending: []walk.Node = []
+  after := record_subtree(
+    builder: mut state.builder,
+    node:    walk.ExpressionNode(expression),
+    next:    at,
+    mut pending,
+  )
+  after - at
 }
 
 fn kind_type(_state: State) -> Type {

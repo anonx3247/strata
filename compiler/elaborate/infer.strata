@@ -8,8 +8,7 @@ use elaborate.types
 use stored.types.structural_id
 use elaborate.world
 use syntax.walk
-use syntax.flat.flatten_expression
-use syntax.flat_builder.record_flat
+use syntax.flat_builder.record_subtree
 use syntax.tree.{
   Id,
   ModulePath,
@@ -7063,10 +7062,14 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
       )
     },
     TypeRefined { source, .. } => {
-      copied := flatten_expression(source)
+      mut pending: []walk.Node = []
       base := state.next_node
-      record_flat(builder: mut state.builder, base, flat: copied)
-      state.next_node += copied.kinds.len()
+      state.next_node = record_subtree(
+        builder: mut state.builder,
+        node:    walk.ExpressionNode(source),
+        next:    base,
+        mut pending,
+      )
       source
     },
     TypeValue { value } => {

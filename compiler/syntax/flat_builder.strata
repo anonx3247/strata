@@ -1,6 +1,7 @@
 //! Builds a definition's flat form from each node's kind and child count, recorded by index in any order as elaboration numbers the nodes.
 
-use syntax.flat.{FlatDefinition, NodeKind, IntegerLiteralKind}
+use syntax.flat.{FlatDefinition, NodeKind, IntegerLiteralKind, kind_of}
+use syntax.walk.{Node, push_children}
 
 /// Each node's kind and child count by index, and the owner of each body in the order the bodies are numbered.
 pub type FlatBuilder = { pub kinds: []NodeKind, pub child_counts: []u32, pub body_owners: []u32 }
@@ -20,13 +21,26 @@ pub fn record(mut builder: FlatBuilder, index: usize, kind: NodeKind, child_coun
   mut builder.child_counts.put(index, item: u32(child_count) except 0)
 }
 
-/// Records the nodes of `flat` at `base` onwards.
-pub fn record_flat(mut builder: FlatBuilder, base: usize, flat: FlatDefinition) {
-  for (at, kind) in flat.kinds.enumerate() {
-    first := flat.child_starts.get(at) or 0
-    last := flat.child_starts.get(at + 1) or 0
-    record(mut builder, index: base + at, kind, child_count: usize(last - first))
+/// Records `node` and the nodes below it in postorder from `next` on, with `pending` as scratch room for children; gives the index after the last.
+pub fn record_subtree(
+  mut builder: FlatBuilder,
+  node: Node,
+  next: usize,
+  mut pending: []Node,
+) -> usize {
+  start := pending.len()
+  push_children(node, into: mut pending)
+  end := pending.len()
+  mut at := next
+  for place in start..end {
+    child := pending.item(place)
+    at = record_subtree(mut builder, node: child, next: at, mut pending)
   }
+  while pending.len() > start {
+    _ := mut pending.pop()
+  }
+  record(mut builder, index: at, kind: kind_of(node), child_count: end - start)
+  at + 1
 }
 
 /// Records that the next body numbered belongs to the definition node `owner`.

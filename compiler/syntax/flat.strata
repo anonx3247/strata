@@ -3,6 +3,7 @@
 use syntax.tree.{
   Definition,
   Expression,
+  Pattern,
   LawProof,
   Allocated,
   ArmGenerator,
@@ -226,70 +227,8 @@ pub fn kind_of(_node: Node) -> NodeKind {
       GlobalVariable { .. } => GlobalVariableKind,
       Law { .. } => LawKind,
     },
-    ExpressionNode(expression) => match expression.form {
-      Integer { .. } => IntegerLiteralKind,
-      Decimal { .. } => DecimalKind,
-      Text { .. } => TextKind,
-      Local { .. } => LocalKind,
-      Global { .. } => GlobalKind,
-      KnownType { .. } => KnownTypeKind,
-      SelfType => SelfTypeKind,
-      Call { .. } => CallKind,
-      Lambda { .. } => LambdaKind,
-      Construct { .. } => ConstructKind,
-      RecordLiteral { .. } => RecordLiteralKind,
-      RecordComprehension { .. } => RecordComprehensionKind,
-      MemberConstruct { .. } => MemberConstructKind,
-      Tuple { .. } => TupleKind,
-      ListLiteral { .. } => ListLiteralKind,
-      FieldAccess { .. } => FieldAccessKind,
-      TupleElement { .. } => TupleElementKind,
-      Block { .. } => BlockKind,
-      If { .. } => IfKind,
-      Match { .. } => MatchKind,
-      Return { .. } => ReturnKind,
-      Break { .. } => BreakKind,
-      Continue => ContinueKind,
-      And { .. } => AndKind,
-      Or { .. } => OrKind,
-      Implies { .. } => ImpliesKind,
-      Iff { .. } => IffKind,
-      Not { .. } => NotKind,
-      Is { .. } => IsKind,
-      Scope { .. } => ScopeKind,
-      Spawn { .. } => SpawnKind,
-      Await { .. } => AwaitKind,
-      Select { .. } => SelectKind,
-      Race { .. } => RaceKind,
-      Allocated { .. } => AllocatedKind,
-      Move { .. } => MoveKind,
-      It => ItKind,
-      SelfValue => SelfValueKind,
-      Mock { .. } => MockKind,
-      Old { .. } => OldKind,
-      RecordType { .. } => RecordTypeKind,
-      TupleType { .. } => TupleTypeKind,
-      Named { .. } => NamedKind,
-      Atom { .. } => AtomTypeKind,
-      SumType { .. } => SumTypeKind,
-      FunctionType { .. } => FunctionTypeKind,
-      Refinement { .. } => RefinementKind,
-      TypeApplication { .. } => TypeApplicationKind,
-      Hole { .. } => HoleKind,
-      AnyValue => AnyValueKind,
-    },
-    PatternNode(pattern) => match pattern.form {
-      Wildcard => WildcardKind,
-      Binding { .. } => BindingKind,
-      LiteralPattern { .. } => LiteralPatternKind,
-      NamedPattern { .. } => NamedPatternKind,
-      RecordPattern { .. } => RecordPatternKind,
-      ListPattern { .. } => ListPatternKind,
-      TuplePattern { .. } => TuplePatternKind,
-      TypeTest { .. } => TypeTestKind,
-      MemberPayload { .. } => MemberPayloadKind,
-      Alternatives { .. } => AlternativesKind,
-    },
+    ExpressionNode(expression) => expression_kind(expression),
+    PatternNode(pattern) => pattern_kind(pattern),
     StatementNode(statement) => match statement {
       Bind { .. } => BindKind,
       Assign { .. } => AssignKind,
@@ -319,6 +258,78 @@ pub fn kind_of(_node: Node) -> NodeKind {
       Decreases { .. } => DecreasesKind,
       Modifies { .. } => ModifiesKind,
     },
+  }
+}
+
+/// The kind of an expression node.
+pub fn expression_kind(_expression: Expression) -> NodeKind {
+  match _expression.form {
+    Integer { .. } => IntegerLiteralKind,
+    Decimal { .. } => DecimalKind,
+    Text { .. } => TextKind,
+    Local { .. } => LocalKind,
+    Global { .. } => GlobalKind,
+    KnownType { .. } => KnownTypeKind,
+    SelfType => SelfTypeKind,
+    Call { .. } => CallKind,
+    Lambda { .. } => LambdaKind,
+    Construct { .. } => ConstructKind,
+    RecordLiteral { .. } => RecordLiteralKind,
+    RecordComprehension { .. } => RecordComprehensionKind,
+    MemberConstruct { .. } => MemberConstructKind,
+    Tuple { .. } => TupleKind,
+    ListLiteral { .. } => ListLiteralKind,
+    FieldAccess { .. } => FieldAccessKind,
+    TupleElement { .. } => TupleElementKind,
+    Block { .. } => BlockKind,
+    If { .. } => IfKind,
+    Match { .. } => MatchKind,
+    Return { .. } => ReturnKind,
+    Break { .. } => BreakKind,
+    Continue => ContinueKind,
+    And { .. } => AndKind,
+    Or { .. } => OrKind,
+    Implies { .. } => ImpliesKind,
+    Iff { .. } => IffKind,
+    Not { .. } => NotKind,
+    Is { .. } => IsKind,
+    Scope { .. } => ScopeKind,
+    Spawn { .. } => SpawnKind,
+    Await { .. } => AwaitKind,
+    Select { .. } => SelectKind,
+    Race { .. } => RaceKind,
+    Allocated { .. } => AllocatedKind,
+    Move { .. } => MoveKind,
+    It => ItKind,
+    SelfValue => SelfValueKind,
+    Mock { .. } => MockKind,
+    Old { .. } => OldKind,
+    RecordType { .. } => RecordTypeKind,
+    TupleType { .. } => TupleTypeKind,
+    Named { .. } => NamedKind,
+    Atom { .. } => AtomTypeKind,
+    SumType { .. } => SumTypeKind,
+    FunctionType { .. } => FunctionTypeKind,
+    Refinement { .. } => RefinementKind,
+    TypeApplication { .. } => TypeApplicationKind,
+    Hole { .. } => HoleKind,
+    AnyValue => AnyValueKind,
+  }
+}
+
+/// The kind of a pattern node.
+pub fn pattern_kind(_pattern: Pattern) -> NodeKind {
+  match _pattern.form {
+    Wildcard => WildcardKind,
+    Binding { .. } => BindingKind,
+    LiteralPattern { .. } => LiteralPatternKind,
+    NamedPattern { .. } => NamedPatternKind,
+    RecordPattern { .. } => RecordPatternKind,
+    ListPattern { .. } => ListPatternKind,
+    TuplePattern { .. } => TuplePatternKind,
+    TypeTest { .. } => TypeTestKind,
+    MemberPayload { .. } => MemberPayloadKind,
+    Alternatives { .. } => AlternativesKind,
   }
 }
 
@@ -664,21 +675,3 @@ law child_count_is_children(node: Node)
     _ => child_count(node) == children(node).len(),
   }
   by ?hole
-
-/// The flat form of an expression alone: its nodes in postorder, the expression last.
-pub fn flatten_expression(_expression: Expression) -> FlatDefinition {
-  mut flat := FlatDefinition { nodes: [], kinds: [], child_starts: [0], children: [], parents: [] }
-  mut bodies: []Expression = []
-  mut owners: []u32 = []
-  mut pending: []Node = []
-  mut found: []u32 = []
-  _ := add_postorder(
-    node: ExpressionNode(_expression),
-    mut flat,
-    mut bodies,
-    mut owners,
-    mut pending,
-    mut found,
-  )
-  flat
-}

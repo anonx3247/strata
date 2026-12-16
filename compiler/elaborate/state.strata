@@ -17,8 +17,8 @@ use syntax.tree.{
   Global,
 }
 use syntax.program.Problem
-use syntax.flat.{kind_of, child_count, expression_child_count}
-use syntax.walk.{Node, PatternNode, ExpressionNode}
+use syntax.flat.{kind_of, child_count, expression_child_count, expression_kind, pattern_kind}
+use syntax.walk.{Node, PatternNode}
 use syntax.flat_builder.{FlatBuilder, empty_builder, record}
 use syntax.sugar.integer_spelling
 use elaborate.world.{World, Type, Entry, with_derived_name}
@@ -463,7 +463,12 @@ pub fn make_pattern(
 ) -> MadePattern {
   index := count_node(mut state)
   pattern := Pattern { type_: slot(mut state, position, declared), form }
-  record_node(mut state, index, node: PatternNode(pattern))
+  record(
+    builder: mut state.builder,
+    index,
+    kind:        pattern_kind(pattern),
+    child_count: child_count(PatternNode(pattern)),
+  )
   MadePattern { pattern, index }
 }
 
@@ -920,7 +925,7 @@ pub fn make(mut state: State, position: usize, declared: Type, form: ExpressionF
   record(
     builder: mut state.builder,
     index,
-    kind:        kind_of(ExpressionNode(made)),
+    kind:        expression_kind(made),
     child_count: expression_child_count(made),
   )
   made
