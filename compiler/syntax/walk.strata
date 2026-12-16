@@ -1271,6 +1271,23 @@ pub fn size(_node: Node) -> usize where it >= 1 && it < 9223372036854775808 {
   total
 }
 
+/// `size`, counted with one list of pending nodes for the whole walk instead of a list of children per node.
+pub fn counted_size(_node: Node) -> usize {
+  mut pending := [_node]
+  mut at: usize = 0
+  while at < pending.len() {
+    node := pending.item(at)
+    at += 1
+    push_children(node, into: mut pending)
+  }
+  pending.len()
+}
+
+/// Counting with one pending list gives the size.
+law counted_size_is_size(_node: Node)
+  holds counted_size(_node) == size(_node)
+  by ?hole
+
 /// A kind of node: a value of the tree that is a `Node` of its own kind, and is read back from one.
 pub contract Child: Eq {
   /// A value read back from its own node is the value.

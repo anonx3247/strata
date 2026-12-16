@@ -52,6 +52,14 @@ fn collect(node: Node, mut ordered: []Node, mut bodies: []Expression, mut pendin
   mut ordered.push(node)
 }
 
+/// A definition's nodes, from its flat form when `flats` holds one at `place`.
+pub fn nodes_at(flats: []FlatDefinition, place: usize, definition: Definition) -> []Node {
+  match flats.get(place) {
+    Some(flat) => flat.nodes,
+    None => nodes(definition),
+  }
+}
+
 /// The index of the definition's own node: the last of its interface.
 pub fn own_index(_definition: Definition) -> usize {
   mut ordered: []Node = []

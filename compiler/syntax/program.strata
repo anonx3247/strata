@@ -1,5 +1,6 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
+use syntax.flat.FlatDefinition
 use syntax.tree.{
   Expression,
   Module,
@@ -58,6 +59,8 @@ pub type PackageModule = {
   pub module:    Module,
   /// The node types its stored tree holds, each once, by place (`type_key_of_place`); empty when it was not read from the store.
   pub types: []Expression = [],
+  /// Each definition's flat form, by place, as elaboration made it; empty when not made. Whoever changes `module`'s definitions gives `[]`.
+  pub flats: []FlatDefinition = [],
 }
 
 /// Something wrong at a byte offset of a module's text.

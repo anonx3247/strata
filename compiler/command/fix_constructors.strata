@@ -115,7 +115,7 @@ pub fn fix(
       if result.module != member.module && !changed.contains(member.path) {
         mut changed.push(member.path)
       }
-      mut next.push(PackageModule { ...member, module: result.module })
+      mut next.push(PackageModule { ...member, module: result.module, flats: [] })
     }
     mut name_ := "?"
     mut home := numbered_path(package: "", path: [])
