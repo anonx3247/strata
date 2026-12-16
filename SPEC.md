@@ -2115,7 +2115,7 @@ relation   = "==" | "<" | "<=" | ">" | ">=" ;
 | step | does |
 |---|---|
 | `simplify by l1, l2` | rewrites the goal with the named laws, and the definitions in scope, until nothing changes; `simplify once by l` rewrites once |
-| `l(a, b)` | a law, or a named hypothesis, at those arguments: on a line, adds its statement as a fact; as the last line, or as `by l(a, b)`, closes the goal when its statement matches it, its `requires` becoming goals |
+| `l(a, b)` | a law, or a named hypothesis, at those arguments: on a line, adds its statement as a fact; as the last line, or as `by l(a, b)`, closes the goal when its statement matches it. Each of its `requires` is met from the hypotheses: as one of them, by arithmetic, or by `simplify` (then arithmetic); one left unmet stays in the fact as its condition |
 | `unfold f` | replaces calls of `f` by its body |
 | `witness e` | gives the value for an `exists` |
 | `assume p` | takes `p` as a hypothesis; the goal becomes `p ==> goal` |
