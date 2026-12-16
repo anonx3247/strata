@@ -1843,13 +1843,20 @@ fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
           2
         },
       },
-      None => if is_core(l, type_: plain, name: "core:types.Bool") {
+      None => if held_as_bool(l, type_: plain) {
         PackedElement { width: Narrow { size: 8, signed: false }, bytes: 1 }
       } else {
         PackedElement { width: Whole, bytes: 8 }
       },
     },
   }
+}
+
+/// Whether a type's values are `Bool`'s, 0 or 1 in a word: `Bool`, or one of its atoms `True` and `False`, which a literal's type may be where a type argument is inferred from it.
+fn held_as_bool(l: Lowering, type_: Expression) -> Bool {
+  is_core(l, type_, name: "core:types.Bool")
+    || is_core(l, type_, name: "core:types.True")
+    || is_core(l, type_, name: "core:types.False")
 }
 
 /// The memory format of a float type narrower than a word, as `FloatRounded` numbers them: 16 for `f16`, 17 for `bf16`, 32 for `f32`; `None` for any other type.
@@ -1934,7 +1941,7 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     },
     None => {},
   }
-  if is_core(l, type_: plain, name: "core:types.Bool") {
+  if held_as_bool(l, type_: plain) {
     return ListItem { width: Narrow { size: 8, signed: false }, bit_width: 8, signed: false }
   }
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
