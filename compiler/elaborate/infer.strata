@@ -3691,18 +3691,23 @@ fn written_instantiation(
   position: usize,
   info: FunctionInfo,
   items: []WrittenExpression,
-) -> []Type {
+) -> []Type
+  ensures it.len() == info.generics {
   if items.len() > info.generics {
     message := f"`{info.name}` takes {info.generics} type and value arguments, and {items.len()} are written"
     report(mut state, position, message)
   }
   mut given: []Type = []
-  for item in items {
-    if given.len() < info.generics {
-      mut given.push(annotation_type(mut state, written: item))
+  mut index: usize = 0
+  while index < info.generics
+    invariant given.len() == index && index <= info.generics {
+    match items.get(index) {
+      Some(item) => mut given.push(annotation_type(mut state, written: item)),
+      None => mut given.push(variable(mut state)),
     }
+    index += 1
   }
-  given + fresh_types(mut state, count: info.generics - given.len())
+  given
 }
 
 /// The type `sN` or `uN` spells, written as `Signed[N]` or `Unsigned[N]` of core (SPEC.md 7.3), read with no node made.

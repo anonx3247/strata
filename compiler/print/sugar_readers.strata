@@ -72,6 +72,7 @@ use print.settings.{
   binder_name,
   is_closed,
   generics_in,
+  fixed_generics_in,
   expression_size,
 }
 use elaborate.world.{Type, TypeFunction, FunctionInfo}
@@ -465,7 +466,7 @@ pub fn named_arguments(
   mut position: usize = 0
   mut in_result: []usize = []
   match callee_of(site, target) {
-    Some(info) => generics_in(declared: info.result, found: mut in_result),
+    Some(info) => fixed_generics_in(core: site.core, declared: info.result, found: mut in_result),
     None => (),
   }
   for argument in arguments {
