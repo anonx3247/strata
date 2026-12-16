@@ -6,6 +6,16 @@ use parallel.spread.spread
 use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
+use backend.mir.slot_flow.{
+  SlotRows,
+  empty_rows,
+  add_slot,
+  remove_slot,
+  has_slot,
+  row_slots,
+  live_rows,
+  held_rows,
+}
 use backend.mir.parts.{routine_typed_after_counting, routine_counts_spread}
 use backend.mir.control.simplified_routine
 use backend.mir.unwinding.{routine_cleanups, program_unwinds, Unwinds}
@@ -142,6 +152,7 @@ use backend.mir.{
   routines_of,
   CountedBy,
   DropBy,
+  second_value,
 }
 
 /// The routine `counted` gives balances: on every path to a return each value the routine came to hold is given to one place or dropped once, a value given to a place it was only lent is first given a holder, a parameter the routine does not keep is never dropped without one, a `WriteSlot` is only to a slot holding nothing, and no slot is left holding a value.
@@ -1831,90 +1842,66 @@ fn followed(facts: Facts, slot: SlotIndex) -> Bool {
   facts.slots.contains(slot) && !facts.lent.contains(slot) && !facts.pinned.contains(slot)
 }
 
-/// The followed slots a block reads before it writes them, and those it writes.
-type BlockSlots = { reads: []SlotIndex, writes: Set[SlotIndex] }
-
-fn block_slots(facts: Facts, code: Code, block: usize) -> BlockSlots {
-  mut reads: []SlotIndex = []
-  mut read: Set[SlotIndex] = Set {}
-  mut writes: Set[SlotIndex] = Set {}
-  for at in instructions_of(code, block) {
-    match opcode_at(code, at) {
-      ReadSlotOpcode => {
-        slot := SlotIndex(first_of(code, at))
-        if followed(facts, slot) && !writes.contains(slot) && !read.contains(slot) {
-          mut read.insert(slot)
-          mut reads.push(slot)
-        }
-      },
-      SwapSlotOpcode => {
-        slot := SlotIndex(first_of(code, at))
-        if followed(facts, slot) {
-          if !writes.contains(slot) && !read.contains(slot) {
-            mut read.insert(slot)
-            mut reads.push(slot)
-          }
-          mut writes.insert(slot)
-        }
-      },
-      WriteSlotOpcode => {
-        slot := SlotIndex(first_of(code, at))
-        if followed(facts, slot) {
-          mut writes.insert(slot)
-        }
-      },
-      _ => {},
-    }
-  }
-  BlockSlots { reads, writes }
+/// The blocks each block of a routine goes to.
+fn block_successors(code: Code) -> [][]usize {
+  [[successor_at(code, block, position) for position in 0..successor_count(code, block)] for block in 0..block_count(code)]
 }
 
-/// The followed slots that are read on some path from the start of each block before they are written: the slots live there.
-fn live_at_starts(facts: Facts, code: Code) -> []Set[SlotIndex] {
-  summaries: []BlockSlots = [block_slots(facts, code, block) for block in 0..block_count(code)]
-  mut live := [set(summary.reads) for summary in summaries]
+/// The followed slots that may hold a value where each block starts, and those live where each block ends.
+type SlotFlow = { starts: []Set[SlotIndex], afters: []Set[SlotIndex] }
+
+/// The rows of `rows` as sets of slots.
+fn row_sets(rows: SlotRows, count: usize) -> []Set[SlotIndex] {
+  [set([SlotIndex(slot) for slot in row_slots(rows, row)]) for row in 0..count]
+}
+
+/// The slot flow of a routine (`SlotFlow`), found in one walk of its blocks and two worklists over bit rows: the followed slots live at a block's start are those read on some path from it before they are written; a slot may hold a value where a block starts when a path to it wrote it a counted value and it stayed live.
+fn slot_flow(facts: Facts, code: Code) -> SlotFlow {
   count := block_count(code)
-  mut changed := true
-  while changed {
-    changed = false
-    mut back := count
-    while back > 0 {
-      back -= 1
-      mut start := live.item(back)
-      mut grew := false
-      written := summaries.item(back).writes
-      for position in 0..successor_count(code, block: back) {
-        target := BlockIndex(successor_at(code, block: back, position))
-        if target.value < count {
-          for slot in live.item(target.value).to_list() {
-            if !written.contains(slot) && !start.contains(slot) {
-              mut start.insert(slot)
-              grew = true
-            }
+  slots := code.header.slots
+  targets := block_successors(code)
+  mut reads := empty_rows(count, slots)
+  mut writes := empty_rows(count, slots)
+  mut set_rows := empty_rows(count, slots)
+  mut cleared := empty_rows(count, slots)
+  for row in 0..count {
+    for at in instructions_of(code, block: row) {
+      opcode := opcode_at(code, at)
+      if opcode == ReadSlotOpcode || opcode == WriteSlotOpcode || opcode == SwapSlotOpcode {
+        slot := SlotIndex(first_of(code, at))
+        if followed(facts, slot) {
+          if opcode != WriteSlotOpcode && !has_slot(writes, row, slot: slot.value) {
+            add_slot(mut reads, row, slot: slot.value)
+          }
+          if opcode != ReadSlotOpcode {
+            add_slot(mut writes, row, slot: slot.value)
+            note_written(
+              mut set_rows,
+              mut cleared,
+              row,
+              slot: slot.value,
+              held: facts.values.contains(second_value(code, at)),
+            )
           }
         }
       }
-      if grew {
-        live[back] = start
-        changed = true
+    }
+  }
+  live := live_rows(successors: targets, reads, writes)
+  mut afters := empty_rows(count, slots)
+  for block in 0..count {
+    for target in targets.item(block) {
+      if target < count {
+        for word in 0..live.width {
+          at := block * live.width + word
+          joined := afters.words.item(at) | live.words.item(target * live.width + word)
+          mut afters.words.put(index: at, item: joined)
+        }
       }
     }
   }
-  live
-}
-
-/// The followed slots live where a block ends: those live at the start of a block it goes to.
-fn live_after(live: []Set[SlotIndex], code: Code, block: usize) -> Set[SlotIndex] {
-  mut after: Set[SlotIndex] = Set {}
-  for position in 0..successor_count(code, block) {
-    target := BlockIndex(successor_at(code, block, position))
-    if target.value < live.len() {
-      for slot in live.item(target.value).to_list() {
-        mut after.insert(slot)
-      }
-    }
-  }
-  after
+  held := held_rows(successors: targets, set: set_rows, cleared, mask: afters, masked: true)
+  SlotFlow { starts: row_sets(rows: held, count), afters: row_sets(rows: afters, count) }
 }
 
 /// Puts `slot` in `held` when `now`, else takes it out.
@@ -1926,73 +1913,15 @@ fn set_held(mut held: Set[SlotIndex], slot: SlotIndex, now: Bool) {
   }
 }
 
-/// What a block's instructions do to the followed slots that may hold a value, as the pass will leave them: a counted value written is held; a slot not live after the block is let go of at its end.
-fn held_through(
-  facts: Facts,
-  code: Code,
-  block: usize,
-  start, after: Set[SlotIndex],
-) -> Set[SlotIndex] {
-  mut held := start
-  for at in instructions_of(code, block) {
-    match opcode_at(code, at) {
-      WriteSlotOpcode => {
-        slot := SlotIndex(first_of(code, at))
-        value := ValueIndex(second_of(code, at))
-        if followed(facts, slot) {
-          set_held(mut held, slot, now: facts.values.contains(value))
-        }
-      },
-      SwapSlotOpcode => {
-        slot := SlotIndex(first_of(code, at))
-        value := ValueIndex(second_of(code, at))
-        if followed(facts, slot) {
-          set_held(mut held, slot, now: facts.values.contains(value))
-        }
-      },
-      _ => {},
-    }
+/// Notes that block `row` last wrote `slot` a value it holds (`held`), or one it doesn't.
+fn note_written(mut set_rows, cleared: SlotRows, row, slot: usize, held: Bool) {
+  if held {
+    add_slot(mut set_rows, row, slot)
+    remove_slot(mut cleared, row, slot)
+  } else {
+    remove_slot(mut set_rows, row, slot)
+    add_slot(mut cleared, row, slot)
   }
-  for slot in held {
-    if !after.contains(slot) {
-      mut held.remove(slot)
-    }
-  }
-  held
-}
-
-/// The followed slots that may hold a value where each block starts; `afters` holds the slots live where each block ends.
-fn held_at_starts(facts: Facts, code: Code, afters: []Set[SlotIndex]) -> []Set[SlotIndex] {
-  count := block_count(code)
-  mut starts: []Set[SlotIndex] = filled_list(count, item: Set {})
-  mut changed := true
-  while changed {
-    changed = false
-    mut index: usize = 0
-    for block in 0..block_count(code) {
-      held := held_through(facts, code, block, start: starts.item(index), after: afters.item(index))
-      for position in 0..successor_count(code, block) {
-        target := BlockIndex(successor_at(code, block, position))
-        if target.value >= count {
-          continue
-        }
-        mut known := starts.item(target.value)
-        mut grew := false
-        for slot in held {
-          if !known.contains(slot) {
-            mut known.insert(slot)
-            grew = true
-          }
-        }
-        if grew {
-          starts[target.value] = known
-          changed = true
-        }
-      }
-      index += 1
-    }
-  }
-  starts
 }
 
 /// A value read out of a block the rewritten block holds, given to a slot with its holder owed: the holder is given where the rewritten block ends, by taking the word out of the block when one place holds it.
@@ -2719,10 +2648,10 @@ fn counted_flat(
 /// `counted_from` on the flat form: each block is rewritten at the end of the code.
 fn counted_code(facts: Facts, code: Code, keeping: Dict[String, Set[ValueIndex]]) -> Code {
   kept := facts.kept
-  live := live_at_starts(facts, code)
+  flow := slot_flow(facts, code)
+  afters := flow.afters
+  starts := flow.starts
   count := block_count(code)
-  afters: []Set[SlotIndex] = [live_after(live, code, block) for block in 0..count]
-  starts := held_at_starts(facts, code, afters)
   slots := code.header.slots
   mut r := rewrite_for(values: value_count(code), slots, code)
   mut last: BlockNumbers[SlotIndex] = block_numbers(count: slots)

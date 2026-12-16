@@ -909,7 +909,11 @@ integration test the_checks_of_the_laws_find_a_tree_that_breaks_them(cap disk: F
       }
     }
     mut modules.push(
-      program.PackageModule { ...module, module: tree.Module { ...module.module, definitions } },
+      program.PackageModule {
+        ...module,
+        module: tree.Module { ...module.module, definitions },
+        flats: [],
+      },
     )
   }
   found := violations(dependencies: [core], stored: Package { name: stored.name, modules })

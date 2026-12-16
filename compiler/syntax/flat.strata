@@ -330,6 +330,8 @@ pub type FlatDefinition = {
   pub children:     []u32,
   /// Each node's parent's index plus 1, 0 for the definition's own node; a body's root has the node of the definition whose body it is.
   pub parents: []u32,
+  /// Each node's type: its place among its module's types (`PackageModule.types`) plus 1, 0 for none or not placed yet.
+  pub types: []u32 = [],
 }
 
 /// The arrays agree with the boxed order (SPEC.md 3.1).
@@ -406,7 +408,7 @@ fn add_postorder(
     placed := add_postorder(node: child, mut flat, mut bodies, mut owners, mut pending, mut found)
     mut found.push(placed)
   }
-  index := wrap_u32(flat.nodes.len())
+  index := u32(flat.nodes.len()) except 0
   mut flat.nodes.push(node)
   mut flat.kinds.push(kind_of(node))
   mut flat.parents.push(0)
@@ -415,7 +417,7 @@ fn add_postorder(
     mut flat.children.push(child)
     mut flat.parents.put(index: usize(child), item: index + 1)
   }
-  mut flat.child_starts.push(wrap_u32(flat.children.len()))
+  mut flat.child_starts.push(u32(flat.children.len()) except 0)
   while found.len() > mark {
     _ := mut found.pop()
   }

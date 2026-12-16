@@ -112,7 +112,8 @@ use elaborate.world.{
 }
 use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
 use elaborate.read.{read_names, read_module}
-use syntax.number.{nodes, node_count}
+use syntax.number.nodes_at
+use syntax.flat.{FlatDefinition, flatten}
 use elaborate.trivial.{callable_functions, only_builds, literal_text}
 use syntax.walk.{ExpressionNode, PatternNode}
 use elaborate.state.{
@@ -133,6 +134,7 @@ use elaborate.purity.waiting_functions
 use elaborate.constants.constant_problems
 use stored.index.build_index
 use parallel.spread.spread
+use syntax.places.placed_flat_module
 
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.
@@ -152,6 +154,8 @@ type Work = {
   referenced: []ModulePath,
   /// Once finished: its functions that only build a value (`builders_of`).
   builders: []Problem,
+  /// Once finished: each definition's flat form, by place.
+  flats: []FlatDefinition,
 }
 
 /// Elaborates core, then a package against it: core's stored modules and the
@@ -330,21 +334,37 @@ pub fn elaborate_package(
   if problems.len() > 0 {
     return problems
   }
-  mut modules: []PackageModule = []
+  mut unplaced: []PackageModule = []
   for source in written.modules {
     for work in finished {
       if work.path == source.path {
-        mut modules.push(
-          PackageModule { path: work.path, module_id: work.module_id, module: work.module },
+        mut unplaced.push(
+          PackageModule {
+            path: work.path,
+            module_id: work.module_id,
+            module: work.module,
+            flats: work.flats,
+          },
         )
       }
     }
   }
+  modules: []PackageModule = spread(context: (), items: unplaced, work: with_places)
   refused := constant_problems(written, modules, dependencies)
   if refused.len() > 0 {
     return refused
   }
   Package { name: written.name, modules }
+}
+
+/// A module elaborated, with its node types placed (`placed_flat_module`). Its flat forms keep the nodes as elaboration finished them; their places are in `types`.
+fn with_places(context: (), position: usize, placed: PackageModule) -> PackageModule {
+  (module, placed_types, flats) := placed_flat_module(
+    module_id: placed.module_id,
+    module:    placed.module,
+    flats:     placed.flats,
+  )
+  PackageModule { ...placed, module, types: placed_types, flats }
 }
 
 /// The calls that lend an `Owned` variable, with no `move`, to a parameter its callee keeps (SPEC.md 10.7), and that give a lambda capturing what can't cross tasks to a parameter its callee gives to a task (SPEC.md 9.6), each as a problem.
@@ -366,7 +386,14 @@ fn kept_lends(
   }
   mut own: []PackageModule = list_with_room(room: works.len())
   for work in works {
-    mut own.push(PackageModule { path: work.path, module_id: work.module_id, module: work.module })
+    mut own.push(
+      PackageModule {
+        path: work.path,
+        module_id: work.module_id,
+        module: work.module,
+        flats: work.flats,
+      },
+    )
   }
   mut keeping := keeping_of(
     world,
@@ -468,7 +495,14 @@ fn lock_waits(
   }
   mut own: []PackageModule = list_with_room(room: works.len())
   for work in works {
-    mut own.push(PackageModule { path: work.path, module_id: work.module_id, module: work.module })
+    mut own.push(
+      PackageModule {
+        path: work.path,
+        module_id: work.module_id,
+        module: work.module,
+        flats: work.flats,
+      },
+    )
   }
   waiting := waiting_functions(dependencies + [Package { name: package_name, modules: own }])
   mut problems: []Problem = []
@@ -565,6 +599,7 @@ fn passes(writtens: []WrittenModule, given: Passes) -> Passed {
           path: finished_early.path,
           module_id: finished_early.module_id,
           module: finished_early.module,
+          flats: finished_early.flats,
         },
       )
     }
@@ -656,7 +691,11 @@ fn finished_apart(against: Against, at: usize, work: Work) -> Work {
   carried(
     Work {
       ...finished,
-      referenced: referenced_modules(finished.module, table: against.seen.table),
+      referenced: referenced_modules(
+        finished.module,
+        flats: finished.flats,
+        table: against.seen.table,
+      ),
       builders: builders_of(world: against.seen, work: finished),
     },
   )
@@ -1366,6 +1405,7 @@ fn open_module(
     },
     referenced: [],
     builders: [],
+    flats: [],
   }
 }
 
@@ -1904,6 +1944,7 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
   state.world = seen
   state.core = core
   mut definitions: []Definition = []
+  mut flats: []FlatDefinition = []
   mut ordinal: usize = 0
   for written in work.written.definitions {
     id := work.definition_ids.get(ordinal) or Id { module_id: work.module_id, id: 1 }
@@ -1913,14 +1954,16 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
     }
     match finished {
       Some(definition) => {
-        if node_count(definition) != state.next_node && state.problems.len() == 0 {
+        flat := flatten(definition)
+        if flat.nodes.len() != state.next_node && state.problems.len() == 0 {
           value := Problem {
             module: work.path,
             position: written.position,
-            message: f"internal: `{written.name}` was given {state.next_node} node indices and has {node_count(definition)} nodes",
+            message: f"internal: `{written.name}` was given {state.next_node} node indices and has {flat.nodes.len()} nodes",
           }
           mut state.problems.push(value)
         }
+        mut flats.push(flat)
         mut definitions.push(definition)
       },
       None => (),
@@ -1969,6 +2012,7 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
       docs: state.docs,
       comments: state.comments,
     },
+    flats,
   }
 }
 
@@ -2190,11 +2234,18 @@ fn package_problems(
 
 /// The modules a stored module refers to by key, outside the types of its
 /// nodes.
-pub fn referenced_modules(_module: Module, table: Modules) -> []ModulePath {
+pub fn referenced_modules(
+  _module: Module,
+  flats: []FlatDefinition,
+  table: Modules,
+) -> []ModulePath {
   mut found: []ModulePath = []
   mut seen: Set[ModulePath] = Set {}
+  mut place: usize = 0
   for definition in _module.definitions {
-    for node in nodes(definition) {
+    ordered := nodes_at(flats, place, definition)
+    place += 1
+    for node in ordered {
       mut keys: []Id = []
       match node {
         ExpressionNode(expression) => match expression.form {
@@ -2696,8 +2747,8 @@ fn named_in(declared: Type, mut found: []Id) {
 pub fn unused_members(stored: Package) -> []String {
   mut used: Set[Id] = Set {}
   for module in stored.modules {
-    for definition in module.module.definitions {
-      for node in nodes(definition) {
+    for (place, definition) in module.module.definitions.enumerate() {
+      for node in nodes_at(flats: module.flats, place, definition) {
         match node {
           ExpressionNode(expression) => match expression.form {
             Global { key } => mut used.insert(key),

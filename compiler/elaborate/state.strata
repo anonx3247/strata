@@ -473,7 +473,10 @@ fn slot(mut state: State, position: usize, declared: Type) -> Expression? {
   number := state.slots.len() + 1
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
-  Expression { type_: None, form: Atom { id: Id { module_id: NO_MODULE, id: wrap_u32(number) } } }
+  Expression {
+    type_: None,
+    form: Atom { id: Id { module_id: NO_MODULE, id: u32(number & 4294967295) except 0 } },
+  }
 }
 
 /// Records the name of the node at `index`: a binder with no id, or a hole.
@@ -892,7 +895,7 @@ pub fn deferred_type(mut state: State, position: usize, kind, declared: Type) ->
     mut state,
     position,
     declared: kind,
-    form:     Global { key: Id { module_id: DEFERRED_MODULE, id: wrap_u32(number) } },
+    form:     Global { key: Id { module_id: DEFERRED_MODULE, id: u32(number & 4294967295) except 0 } },
   )
 }
 

@@ -18,7 +18,7 @@ use syntax.tree.{
 }
 use syntax.program.Package
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
-use syntax.number.nodes
+use syntax.number.nodes_at
 use stored.index.head_key
 
 /// What is known of one function: whether it is impure by itself, and the
@@ -147,14 +147,14 @@ pub fn waiting_functions(_packages: []Package) -> Set[Id] {
   mut waiting: Set[Id] = Set {}
   for package in _packages {
     for module in package.modules {
-      for definition in module.module.definitions {
+      for (place, definition) in module.module.definitions.enumerate() {
         match definition.form {
           Extern { .. } => if waits_on_a_task(module.module.names.get(definition.id) or "") {
             mut waiting.insert(definition.id)
           },
           _ => (),
         }
-        for node in nodes(definition) {
+        for node in nodes_at(flats: module.flats, place, definition) {
           match node {
             DefinitionNode(inner) => match inner.form {
               Function { body: Some(expression), .. } => if waits_by_itself(
@@ -244,12 +244,13 @@ fn methods_of(
 fn reach_of(
   path: ModulePath,
   definition: Definition,
+  ordered: []Node,
   names: Dict[Id, String],
   trusting: Bool,
   mut reaches: []Reach,
   mut externs: []Id,
 ) {
-  for node in nodes(definition) {
+  for node in ordered {
     match node {
       DefinitionNode(inner) => match inner.form {
         Function { parameters, body, .. } => {
@@ -322,11 +323,12 @@ fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Id) {
   mut implemented: []NamedMethod = []
   for package in _packages {
     for module in package.modules {
-      for definition in module.module.definitions {
+      for (place, definition) in module.module.definitions.enumerate() {
         reach_of(
           path: module.path,
           definition,
-          names: module.module.names,
+          ordered: nodes_at(flats: module.flats, place, definition),
+          names:   module.module.names,
           trusting,
           mut reaches,
           mut externs,
