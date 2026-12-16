@@ -392,6 +392,7 @@ use stored.numbers.{
 }
 use stored.identity.{TypeIdentity, identity_of, same_type}
 use stored.types.{
+  changes_in_substitution,
   RecordField,
   folded_arithmetic,
   fields_of,
@@ -631,6 +632,12 @@ type Lowering = {
   made: Set[String] = Set {},
   /// The keys of the types `note_held_in_types` looked into.
   types_seen: Set[TypeIdentity] = Set {},
+  /// `concrete` of each closed type read from the store (one with no type parameter, `Self` or refinement where substitution looks), by its place (`Expression.place`): the same in every instance, worked out once before the waves.
+  by_place: Dict[u64, Expression] = Dict {},
+  /// `machine_type` of each closed type read from the store, by its place: worked out with `by_place`, once the attempt's tables are made.
+  machine_by_place: Dict[u64, ValueType] = Dict {},
+  /// The node types the packages' stored trees hold, each once per module (`PackageModule.types`).
+  stored_types: []Expression = [],
   /// The routines a precompiled library defines (`lower_library`), by name: asked for, they are called, not lowered.
   library: Set[String] = Set {},
   /// Whether a function takes its parameter as a view (`takes_view`), by `view_key`; a function being looked into counts as taking it.
@@ -682,6 +689,8 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
   match type_ {
     Some(found) => if found.form is SelfType {
       l.self_type
+    } else if found.place != 0 && !l.binds_numbers && l.by_place.get(found.place) is Some(done) {
+      done
     } else {
       named := without_names(
         index: l.index,
@@ -702,6 +711,38 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
       }
     },
     None => unknown_type(),
+  }
+}
+
+/// The node types the packages' stored trees hold, module by module.
+fn stored_types_of(packages: []Package) -> []Expression {
+  mut found: []Expression = []
+  for package in packages {
+    for placed in package.modules {
+      for type_ in placed.types {
+        mut found.push(type_)
+      }
+    }
+  }
+  found
+}
+
+/// Puts `concrete` and `machine_type` of each closed stored type in `l.by_place` and `l.machine_by_place`, when they are empty: the attempt's tables are made by then.
+fn note_stored_types(mut l: Lowering) {
+  if l.by_place.len() > 0 {
+    return
+  }
+  for type_ in l.stored_types {
+    if type_.place != 0 && !changes_in_substitution(type_) {
+      done := concrete(l, type_)
+      mut l.by_place.insert(key: type_.place, value: done)
+    }
+  }
+  for type_ in l.stored_types {
+    if type_.place != 0 && !changes_in_substitution(type_) {
+      machine := machine_type(l, type_)
+      mut l.machine_by_place.insert(key: type_.place, value: machine)
+    }
   }
 }
 
@@ -1369,6 +1410,14 @@ fn whole_slot(_index: usize) -> FieldSlot {
 fn machine_type(l: Lowering, type_: Expression?) -> ValueType {
   match type_ {
     Some(given) => {
+      if given.place != 0 && !l.binds_numbers {
+        match l.machine_by_place.get(given.place) {
+          Some(known) => {
+            return known
+          },
+          None => {},
+        }
+      }
       plain := without_names(index: l.index, type_: concrete(l, type_: given))
       match vector_value_type(l, type_: plain) {
         Some(vector) => {
@@ -15683,6 +15732,7 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
 
 /// Lowers the instances asked for, in waves: each wave's instances lowered apart from what the waves before found, spread over the carriers (`spread_fold`), then merged in their order as they come in, which asks for the next wave's in the order lowering them one by one would.
 fn lower_pending(mut _l: Lowering) {
+  note_stored_types(l: mut _l)
   mut position: usize = 0
   while position < _l.pending.len() {
     wave := _l.pending.slice(from: position, to: _l.pending.len())
@@ -16377,6 +16427,7 @@ fn started_lowering(
       None => {},
     }
   }
+  l.stored_types = stored_types_of(packages)
   l
 }
 

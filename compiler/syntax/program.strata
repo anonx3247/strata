@@ -1,6 +1,6 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
-use syntax.tree.{Module, ModulePath, Id, Modules, numbered_path, path_before, add_module}
+use syntax.tree.{Expression, Module, ModulePath, Id, Modules, numbered_path, path_before, add_module}
 use syntax.written.WrittenModule
 
 /// A package as read from text: each module at its path.
@@ -43,7 +43,13 @@ pub type StoreMark = {
 }
 
 /// A stored module, its path and its number in the build (SPEC.md 3.1), which every id it declares carries.
-pub type PackageModule = { pub path: ModulePath, pub module_id: u32, pub module: Module }
+pub type PackageModule = {
+  pub path:      ModulePath,
+  pub module_id: u32,
+  pub module:    Module,
+  /// The node types its stored tree holds, each once, by place (`type_key_of_place`); empty when it was not read from the store.
+  pub types: []Expression = [],
+}
 
 /// Something wrong at a byte offset of a module's text.
 pub type Problem = {
