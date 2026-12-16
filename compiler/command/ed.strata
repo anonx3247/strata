@@ -1,0 +1,700 @@
+//! `ed` (SPEC.md 14.1): a definition edited at a terminal, in full, with
+//! what surrounds it under it: what it depends on, what uses it, and the
+//! tests and laws that name it. Keys are vi's (`std.term.text`); `space s`
+//! picks another definition, `space j` one around it, `gd` goes to the one
+//! named under the cursor, and `ctrl-s` stores the text through `edit`,
+//! only when the package checks with it.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use std.term.{Terminal, KeyReader, NEW_READER, next_key, measured_size, write_commands}
+use std.term.keys.{Character, Control}
+use std.term.style.{rendered, Command, Write, MoveTo, ClearScreen, Span, Style, Basic, Paint, PLAIN}
+use std.term.pick.{cut_to, DEFINITION_PREVIEW}
+use std.term.text.{
+  Text,
+  Insert,
+  Unhandled,
+  GoTo,
+  text_of,
+  joined,
+  edited,
+  shown_column,
+  word_at_cursor,
+}
+use syntax.tree.{Id, Definition, numbered_path}
+use syntax.number.nodes
+use syntax.program.{Package, PackageModule}
+use storage.nodes.own_keys
+use storage.renumber.definition_place
+use storage.store.name_of
+use package.loading.names_world
+use package.planning.{Change, dotted}
+use print.print_definition
+use print.settings.{Settings, default_settings}
+use print.highlight.highlighted
+use command.line.{Options, LoadedProgram, load, load_around, report_problems, settings_of}
+use command.view.{selected_in, interface_of}
+use command.refs.uses_lines
+use command.doc.mentions_of
+use command.find.found_lines
+use command.edit.{edit_under_lock, seed_of}
+use command.pick.{picked_line, picking, first_field, definition_preview}
+
+/// The definition being edited: where it is, and what surrounds it.
+type Focus = {
+  /// `module.name`, as a selector names it.
+  selector: String,
+  /// The module's dotted path.
+  module: String,
+  /// Its text when it was opened or last stored.
+  stored: String,
+  /// The lines under it, highlighted.
+  around: []String,
+  /// The selectors of the definitions around it, for `space j`.
+  targets: []String,
+}
+
+/// The editor's state between keys.
+type Session = {
+  focus:    Focus,
+  text:     Text,
+  problems: []String,
+  message:  String,
+  leader:   Bool,
+  scroll:   usize,
+  quitting: Bool,
+}
+
+/// The theme's colors: the status line, the headings over what surrounds the definition, and problems.
+let STATUS_STYLE: Style = Style { ...PLAIN, reverse: true }
+
+let HEADING_STYLE: Style = Style { ...PLAIN, foreground: Basic { index: 4 }, bold: true }
+
+let PROBLEM_STYLE: Style = Style { ...PLAIN, foreground: Basic { index: 1 } }
+
+/// Enters the terminal's other screen, and leaves it.
+let ENTER_SCREEN: String = "\u{1b}[?1049h"
+
+let LEAVE_SCREEN: String = "\u{1b}[?1049l"
+
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Int {
+  if !terminal.is_terminal() {
+    console.print_error("strata ed: edits at a terminal; `strata edit` takes text piped in")
+    return 2
+  }
+  mut loaded := load(options, cap disk, cap process) except messages {
+    return report_problems(problems: messages, cap console)
+  }
+  selector := match options.extras.get(0) {
+    Some(given) => given,
+    None => picked_name(options, loaded, cap console, cap disk, cap process, cap terminal) or {
+      return 130
+    },
+  }
+  settings := settings_of(options)
+  focus := focus_of(loaded, selector, settings) or {
+    console.print_error(f"strata ed: `{selector}` names no definition of the package")
+    return 2
+  }
+  raw := terminal.raw_mode() except problem {
+    console.print_error("strata ed: " + problem.message)
+    return 1
+  }
+  mut reader := NEW_READER
+  _ := terminal.write(ENTER_SCREEN)
+  editing(
+    options,
+    mut loaded,
+    focus,
+    settings,
+    mut reader,
+    cap console,
+    cap disk,
+    cap process,
+    cap terminal,
+  )
+  _ := terminal.write(LEAVE_SCREEN)
+  raw.close()
+  0
+}
+
+/// The keys read and the screen drawn until the editor is left.
+fn editing(
+  options: Options,
+  mut loaded: LoadedProgram,
+  focus: Focus,
+  settings: Settings,
+  mut reader: KeyReader,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) {
+  size := measured_size(mut reader, cap terminal) except return
+  rows := match usize(size.rows) {
+    Ok(count) => count.max(3),
+    Err(_) => 24,
+  }
+  columns := match usize(size.columns) {
+    Ok(count) => count.max(20),
+    Err(_) => 80,
+  }
+  mut session := opened(focus)
+  loop {
+    session = Session { ...session, scroll: scrolled(session, rows: rows - 1) }
+    write_commands(screen(session, rows, columns), cap terminal) except return
+    key := match next_key(mut reader, cap terminal) {
+      Ok(Some(key)) => key,
+      _ => return,
+    }
+    if session.leader {
+      session = Session { ...session, message: "", leader: false }
+      match key {
+        Character { text } => {
+          if text == "s" {
+            match picked_name_here(
+              options,
+              loaded,
+              mut reader,
+              cap console,
+              cap disk,
+              cap process,
+              cap terminal,
+            ) {
+              Some(name) => {
+                session = moved_to(session, loaded, selector: name, settings)
+              },
+              None => (),
+            }
+          } else if text == "j" {
+            match picked_around(
+              focus: session.focus,
+              loaded,
+              mut reader,
+              cap console,
+              cap disk,
+              cap terminal,
+            ) {
+              Some(name) => {
+                session = moved_to(session, loaded, selector: name, settings)
+              },
+              None => (),
+            }
+          } else if text == "w" {
+            session = stored(options, mut loaded, session, settings, cap disk, cap process)
+          } else if text == "x" {
+            session = Session { ...opened(session.focus), message: "changes dropped" }
+          } else if text == "q" {
+            return
+          } else {
+            session = Session {
+              ...session,
+              message: f"space {text}: no such command (s, j, w, x, q)",
+            }
+          }
+        },
+        _ => (),
+      }
+    } else {
+      (text, done) := edited(session.text, key, rows: rows - 1)
+      session = Session { ...session, text, quitting: false }
+      match done {
+        GoTo { letter } => if letter == "d" {
+          word := word_at_cursor(text)
+          match named_here(loaded, word) {
+            Some(name) => {
+              session = moved_to(session, loaded, selector: name, settings)
+            },
+            None => {
+              session = Session {
+                ...session,
+                message: f"no definition of the package is named `{word}`",
+              }
+            },
+          }
+        } else {
+          session = Session { ...session, message: f"g{letter}: no such command" }
+        },
+        Unhandled { key: unhandled } => match unhandled {
+          Character { text: letter } => if letter == " " {
+            session = Session {
+              ...session,
+              message: "space: s pick, j around, w store, x drop, q quit",
+              leader: true,
+            }
+          } else if letter == "q" {
+            if !session.text.changed || session.quitting {
+              return
+            }
+            session = Session {
+              ...session,
+              message: "not stored: q again to leave, ctrl-s to store",
+              quitting: true,
+            }
+          },
+          Control { letter } => if letter == 115 {
+            session = stored(options, mut loaded, session, settings, cap disk, cap process)
+          } else if letter == 99 {
+            if !session.text.changed || session.quitting {
+              return
+            }
+            session = Session {
+              ...session,
+              message: "not stored: ctrl-c again to leave, ctrl-s to store",
+              quitting: true,
+            }
+          },
+          _ => (),
+        },
+        _ => (),
+      }
+    }
+  }
+}
+
+/// A session on a definition: its stored text, the cursor at its start.
+fn opened(_focus: Focus) -> Session {
+  focus := _focus
+  Session {
+    focus,
+    text: text_of(focus.stored),
+    problems: [],
+    message: "",
+    leader: false,
+    scroll: 0,
+    quitting: false,
+  }
+}
+
+/// The session moved to another definition, unless the text has changes not stored.
+fn moved_to(
+  session: Session,
+  loaded: LoadedProgram,
+  selector: String,
+  settings: Settings,
+) -> Session {
+  if session.text.changed {
+    return Session {
+      ...session,
+      message: "not stored: ctrl-s to store, space x to drop the changes",
+    }
+  }
+  match focus_of(loaded, selector, settings) {
+    Some(focus) => opened(focus),
+    None => Session { ...session, message: f"`{selector}` names no definition of the package" },
+  }
+}
+
+/// The text stored through `edit`: the package read again and the
+/// definition opened again when it checks, its problems shown when not.
+fn stored(
+  options: Options,
+  mut loaded: LoadedProgram,
+  session: Session,
+  settings: Settings,
+  cap disk: Files,
+  cap process: Process,
+) -> Session {
+  if !session.text.changed {
+    return Session { ...session, message: "nothing to store" }
+  }
+  around := load_around(options, cap disk, cap process) except reports {
+    return Session {
+      ...session,
+      problems: [report.text() for report in reports],
+      message: "not stored",
+    }
+  }
+  package := name_of(folder: options.folder, name: around.name, cap disk) except problem {
+    return Session { ...session, message: "not stored: " + problem }
+  }
+  change := Change {
+    module: numbered_path(package, path: session.focus.module.split(".")),
+    text: joined(session.text) + "\n",
+    removals: [],
+  }
+  result := edit_under_lock(
+    folder:       options.folder,
+    name:         around.name,
+    changes:      [change],
+    dependencies: around.packages,
+    seed:         seed_of(given: None, cap process),
+    cap disk,
+    cap process,
+  )
+  match result {
+    Ok(_) => {
+      loaded = load(options, cap disk, cap process) except reports {
+        return Session {
+          ...session,
+          problems: [report.text() for report in reports],
+          message: "stored; the package does not load",
+        }
+      }
+      selector := renamed_selector(session) or session.focus.selector
+      match focus_of(loaded, selector, settings) {
+        Some(focus) => {
+          reopened := opened(focus)
+          Session {
+            ...reopened,
+            text: Text {
+              ...reopened.text,
+              row: session.text.row.min(reopened.text.lines.len() - 1),
+              column: 0,
+            },
+            message: "stored",
+          }
+        },
+        None => Session {
+          ...session,
+          text: Text { ...session.text, changed: false },
+          problems: [],
+          message: "stored",
+        },
+      }
+    },
+    Err(reports) => Session {
+      ...session,
+      problems: [report.text() for report in reports],
+      message: f"not stored: {reports.len()} problems",
+    },
+  }
+}
+
+/// The selector of the definition after a store that renamed it: its
+/// module and the name its first declaring line gives.
+fn renamed_selector(session: Session) -> String? {
+  for line in session.text.lines {
+    trimmed := line.trimmed()
+    if !trimmed.starts_with("///") && !trimmed.starts_with("#") && trimmed != "" {
+      words := trimmed.split(" ")
+      mut at: usize = 0
+      while at < words.len()
+        && [
+          "pub",
+          "pure",
+          "fn",
+          "type",
+          "law",
+          "contract",
+          "let",
+          "extern",
+          "c",
+          "distinct",
+        ].contains(words[at]) {
+        at += 1
+      }
+      word := words.get(at)?
+      mut end: usize = 0
+      while end < word.byte_len() && is_name_byte(word.byte_at(end)) {
+        end += 1
+      }
+      if end == 0 {
+        return None
+      }
+      return session.focus.module + "." + word.slice(from: 0, to: end)
+    }
+  }
+  None
+}
+
+fn is_name_byte(_byte: u8) -> Bool {
+  _byte >= 97 && _byte <= 122
+    || _byte >= 65 && _byte <= 90
+    || _byte >= 48 && _byte <= 57
+    || _byte == 95
+}
+
+/// The first line in view: moved as little as needed to show the cursor in `rows` lines.
+fn scrolled(session: Session, rows: usize) -> usize {
+  row := session.text.row
+  if row < session.scroll {
+    row
+  } else if rows > 0 && row - session.scroll >= rows {
+    row - (rows - 1)
+  } else {
+    session.scroll
+  }
+}
+
+/// The whole screen: the text, its problems, what surrounds it, and the status line, the cursor at its place in the text.
+fn screen(session: Session, rows, columns: usize) -> []Command {
+  paint := Paint { on: true }
+  mut document := [highlighted(line, paint) for line in session.text.lines]
+  for problem in session.problems {
+    mut document.push(styled(problem, style: PROBLEM_STYLE))
+  }
+  document += session.focus.around
+  mut out: []Command = [ClearScreen]
+  height := rows - 1
+  mut line: usize = 0
+  while line < height && session.scroll + line < document.len() {
+    mut out.push(MoveTo { row: line, column: 0 })
+    mut out.push(
+      Write { span: Span { text: cut_to(document[session.scroll + line], columns), style: PLAIN } },
+    )
+    line += 1
+  }
+  mode := if session.text.mode == Insert {
+    " INSERT "
+  } else {
+    " NORMAL "
+  }
+  changed := if session.text.changed {
+    " [+]"
+  } else {
+    ""
+  }
+  status := mode + " " + session.focus.selector + changed + "   " + session.message
+  mut out.push(MoveTo { row: height, column: 0 })
+  mut out.push(
+    Write { span: Span { text: cut_to(pad(status, width: columns), columns), style: STATUS_STYLE } },
+  )
+  cursor_row := session.text.row - session.scroll.min(session.text.row)
+  mut out.push(
+    MoveTo {
+      row: cursor_row.min(height - (1: usize).min(height)),
+      column: shown_column(session.text).min(columns - 1),
+    },
+  )
+  out
+}
+
+/// A text in a style, as escape codes.
+fn styled(_text: String, style: Style) -> String {
+  rendered([Write { span: Span { text: _text, style } }], paint: Paint { on: true })
+}
+
+/// A text with spaces after it up to a width.
+fn pad(_text: String, width: usize) -> String {
+  if _text.byte_len() >= width {
+    _text
+  } else {
+    _text + " ".repeat((width - _text.byte_len()).to_int())
+  }
+}
+
+/// The definition a selector names, with what surrounds it.
+fn focus_of(loaded: LoadedProgram, selector: String, settings: Settings) -> Focus? {
+  program := loaded.packages
+  own := program.last()?
+  world := names_world(program)
+  for member in own.modules {
+    module := dotted(member.path)
+    for definition in selected_in(member, world, selector, prefix: module + ".") {
+      place := definition_place(path: member.path, module: member.module, world, definition)
+      full := module + "." + place
+      (around, targets) := surroundings(loaded, own, member, definition, selector: full, settings)
+      return Focus {
+        selector: full,
+        module,
+        stored: without_last_newline(
+          print_definition(module: member, program, settings, definition),
+        ),
+        around,
+        targets,
+      }
+    }
+  }
+  None
+}
+
+/// What surrounds a definition, as lines under it, and the selectors of the definitions they show.
+fn surroundings(
+  loaded: LoadedProgram,
+  own: Package,
+  member: PackageModule,
+  definition: Definition,
+  selector: String,
+  settings: Settings,
+) -> ([]String, []String) {
+  program := loaded.packages
+  world := names_world(program)
+  paint := Paint { on: true }
+  mut used: []Id = []
+  for node in nodes(definition) {
+    for key in own_keys(node) {
+      if key != definition.id && !used.contains(key) {
+        mut used.push(key)
+      }
+    }
+  }
+  mut lines: []String = []
+  mut targets: []String = []
+  mut depends: []String = []
+  for other in own.modules {
+    for candidate in other.module.definitions {
+      if used.contains(candidate.id) {
+        mut targets.push(
+          dotted(other.path)
+            + "."
+            + definition_place(path: other.path, module: other.module, world, definition: candidate),
+        )
+        text := print_definition(
+          module: other,
+          program,
+          settings,
+          definition: interface_of(candidate),
+        )
+        depends += [highlighted(line, paint) for line in without_last_newline(text).split("\n")]
+      }
+    }
+  }
+  if depends.len() > 0 {
+    lines += ["", styled("── depends on", style: HEADING_STYLE)] + depends
+  }
+  uses := uses_lines(loaded, selector, used_by: true, paint: Paint { on: false }) or []
+  if uses.len() > 0 {
+    lines += ["", styled("── used by", style: HEADING_STYLE)] + ["  " + place for place in uses]
+    targets += uses
+  }
+  mut checks: []String = []
+  for wanted_laws in [false, true] {
+    for mention in mentions_of(program, own, world, settings, key: definition.id, wanted_laws) {
+      mut checks.push(mention.module + "." + mention.name)
+    }
+  }
+  if checks.len() > 0 {
+    lines += ["", styled("── tests and laws", style: HEADING_STYLE)]
+      + ["  " + name for name in checks]
+    targets += checks
+  }
+  _ := member
+  (lines, targets)
+}
+
+/// The definition of the package a name under the cursor names: in the focus's module first.
+fn named_here(loaded: LoadedProgram, word: String) -> String? {
+  if word == "" {
+    return None
+  }
+  own := loaded.packages.last()?
+  world := names_world(loaded.packages)
+  for member in own.modules {
+    module := dotted(member.path)
+    if selected_in(member, world, selector: word, prefix: module + ".").len() > 0 {
+      return module + "." + word
+    }
+  }
+  None
+}
+
+/// A definition of the package picked before the editor starts.
+fn picked_name(
+  options: Options,
+  loaded: LoadedProgram,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> String? {
+  lines := names_of(options, cap disk, cap process)
+  settings := settings_of(options)
+  chosen := picked_line(
+    lines,
+    preview: (line, asked, cap files, cap out) -> definition_preview(
+      loaded,
+      command: "view",
+      name:    first_field(line),
+      asked,
+      settings,
+      console: cap out,
+    ),
+    start:   DEFINITION_PREVIEW,
+    cap console,
+    cap disk,
+    cap terminal,
+  )?
+  first_field(chosen)
+}
+
+/// A definition of the package picked inside the editor (`space s`).
+fn picked_name_here(
+  options: Options,
+  loaded: LoadedProgram,
+  mut reader: KeyReader,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> String? {
+  lines := names_of(options, cap disk, cap process)
+  settings := settings_of(options)
+  chosen := picking(
+    lines,
+    preview: (line, asked, cap files, cap out) -> definition_preview(
+      loaded,
+      command: "view",
+      name:    first_field(line),
+      asked,
+      settings,
+      console: cap out,
+    ),
+    start:   DEFINITION_PREVIEW,
+    mut reader,
+    cap console,
+    cap disk,
+    cap terminal,
+  )?
+  first_field(chosen)
+}
+
+/// A definition around the focus picked inside the editor (`space j`).
+fn picked_around(
+  focus: Focus,
+  loaded: LoadedProgram,
+  mut reader: KeyReader,
+  cap console: Console,
+  cap disk: Files,
+  cap terminal: Terminal,
+) -> String? {
+  if focus.targets.len() == 0 {
+    return None
+  }
+  settings := default_settings()
+  chosen := picking(
+    lines:   focus.targets,
+    preview: (line, asked, cap files, cap out) -> definition_preview(
+      loaded,
+      command: "view",
+      name:    first_field(line),
+      asked,
+      settings,
+      console: cap out,
+    ),
+    start:   DEFINITION_PREVIEW,
+    mut reader,
+    cap console,
+    cap disk,
+    cap terminal,
+  )?
+  first_field(chosen)
+}
+
+/// The package's own names, as `find` lists them.
+fn names_of(options: Options, cap disk: Files, cap process: Process) -> []String {
+  found_lines(
+    options,
+    wanted:   "",
+    own_only: true,
+    paint:    Paint { on: true },
+    cap disk,
+    cap process,
+  ) except { return [] }
+}
+
+fn without_last_newline(_text: String) -> String {
+  if _text.ends_with("\n") {
+    _text.slice(from: 0, to: _text.byte_len() - 1)
+  } else {
+    _text
+  }
+}
