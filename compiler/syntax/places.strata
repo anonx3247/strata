@@ -15,13 +15,11 @@ use syntax.tree.{
   Clause,
   type_key_of_place,
 }
+use syntax.flat.{FlatDefinition, flatten}
 use syntax.walk.{
-  Node,
   Rewrite,
-  DefinitionNode,
   ExpressionNode,
   PatternNode,
-  push_children,
   map_definition,
   map_expression,
   map_pattern,
@@ -38,9 +36,28 @@ use syntax.walk.{
 /// The node types of a module, each once, by place, and the place of each by the type.
 pub type PlacedTypes = { pub types: []Expression, pub places: Dict[Expression, u64] }
 
-/// `module` with each node type given its place, and its types by place.
-pub fn placed_module(module_id: u32, module: Module) -> (Module, []Expression) {
-  placed := placed_types(module_id, module)
+/// `module` with each node type given its place, its types by place, and its definitions' flat forms with those places in `types`. Types are numbered in node order, definition by definition; a definition with no flat form at its place is flattened here.
+pub fn placed_flat_module(
+  module_id: u32,
+  module: Module,
+  flats: []FlatDefinition,
+) -> (Module, []Expression, []FlatDefinition) {
+  mut placed := PlacedTypes { types: [], places: Dict {} }
+  mut given_flats: []FlatDefinition = list_with_room(room: module.definitions.len())
+  for (at, definition) in module.definitions.enumerate() {
+    mut flat := flats.get(at) or flatten(definition)
+    mut types: []u32 = list_with_room(room: flat.nodes.len())
+    for node in flat.nodes {
+      type_ := match node {
+        ExpressionNode(expression) => expression.type_,
+        PatternNode(pattern) => pattern.type_,
+        _ => None,
+      }
+      mut types.push(place_type(mut placed, module_id, type_))
+    }
+    flat.types = types
+    mut given_flats.push(flat)
+  }
   given := PlacesGiven { places: placed.places }
   (
     Module {
@@ -48,37 +65,24 @@ pub fn placed_module(module_id: u32, module: Module) -> (Module, []Expression) {
       definitions: [map_definition(definition, change: given) for definition in module.definitions],
     },
     placed.types,
+    given_flats,
   )
 }
 
-/// Each node type of `module`, numbered in the order a walk of its definitions meets it.
-fn placed_types(module_id: u32, module: Module) -> PlacedTypes {
-  mut placed := PlacedTypes { types: [], places: Dict {} }
-  mut waiting: []Node = []
-  for definition in module.definitions {
-    mut waiting.push(DefinitionNode(definition))
-  }
-  while waiting.len() > 0 {
-    node := mut waiting.pop() or break
-    match node {
-      ExpressionNode(expression) => place_type(mut placed, module_id, type_: expression.type_),
-      PatternNode(pattern) => place_type(mut placed, module_id, type_: pattern.type_),
-      _ => {},
-    }
-    push_children(node, into: mut waiting)
-  }
-  placed
-}
-
-/// Gives `type_` a place when it has none yet.
-fn place_type(mut placed: PlacedTypes, module_id: u32, type_: Expression?) {
+/// Gives `type_` a place when it has none yet, and gives its place plus 1 as `FlatDefinition.types` holds it; 0 for none.
+fn place_type(mut placed: PlacedTypes, module_id: u32, type_: Expression?) -> u32 {
   match type_ {
-    Some(held) => if placed.places.get(held) is None {
-      place := type_key_of_place(module: module_id, place: placed.types.len())
-      mut placed.places.insert(key: held, value: place)
-      mut placed.types.push(Expression { ...held, place })
+    Some(held) => match placed.places.get(held) {
+      Some(place) => u32(place & 4294967295) except 0,
+      None => {
+        number := placed.types.len() + 1
+        place := type_key_of_place(module: module_id, place: placed.types.len())
+        mut placed.places.insert(key: held, value: place)
+        mut placed.types.push(Expression { ...held, place })
+        u32(number) except 0
+      },
     },
-    None => {},
+    None => 0,
   }
 }
 
