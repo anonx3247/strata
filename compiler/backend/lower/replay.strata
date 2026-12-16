@@ -1,8 +1,8 @@
 //! Which instances a lowering attempt must lower again when the attempt before it tagged more records (`lower_indexed`): those whose definition or type arguments name a type whose layout may hang on a newly tagged record. The others are reused as the attempt before lowered them. Goes when whole-program tagging goes.
 
-use syntax.tree.{Expression, Definition, Id, Global}
+use syntax.tree.{Expression, Id, Global}
 use syntax.walk.{Node, children, ExpressionNode, DefinitionNode}
-use stored.index.{Index, TypeEntry}
+use stored.index.{Index, TypeEntry, MemberEntry}
 
 /// Whether a node, or one under it, names one of `keys` in its form or its type.
 pub fn mentions(node: Node, keys: Set[Id]) -> Bool {
@@ -57,13 +57,16 @@ pub fn type_mentions(type_: Expression, keys: Set[Id]) -> Bool {
   false
 }
 
-/// The keys of the type definitions whose layout may hang on one of `changed`: those, and each type definition that names one of them, at any depth.
+/// The keys of the type definitions and sum members whose layout may hang on one of `changed`: those, and each that names one of them, at any depth.
 pub fn reaching(index: Index, changed: Set[Id]) -> Set[Id] {
   mut types: []TypeDefinitionKey = []
   for (key, entry) in index.entries.items() {
     match entry {
       TypeEntry { definition, .. } => {
-        mut types.push(TypeDefinitionKey { key, definition })
+        mut types.push(TypeDefinitionKey { key, node: DefinitionNode(definition) })
+      },
+      MemberEntry { inner, .. } => {
+        mut types.push(TypeDefinitionKey { key, node: ExpressionNode(inner) })
       },
       _ => {},
     }
@@ -74,7 +77,7 @@ pub fn reaching(index: Index, changed: Set[Id]) -> Set[Id] {
     grew = false
     for type_ in types {
       if !reached.contains(type_.key)
-        && mentions(node: DefinitionNode(type_.definition), keys: reached) {
+        && mentions(node: type_.node, keys: reached) {
         mut reached.insert(type_.key)
         grew = true
       }
@@ -83,8 +86,8 @@ pub fn reaching(index: Index, changed: Set[Id]) -> Set[Id] {
   reached
 }
 
-/// A type definition with its key.
-type TypeDefinitionKey = { key: Id, definition: Definition }
+/// A type definition or a sum's member, with its key: the node its layout is read from.
+type TypeDefinitionKey = { key: Id, node: Node }
 
 /// The ids of the top-level definitions of the program that name one of `reached`.
 pub fn reached_definitions(index: Index, reached: Set[Id]) -> Set[Id] {
