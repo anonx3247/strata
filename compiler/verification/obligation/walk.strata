@@ -891,7 +891,10 @@ fn fresh(mut walk: Walk, frame: Frame, node: usize?, role: String, sort: Sort) -
     || role.starts_with("in pass")
     || role.starts_with("after the loop")
     || role == "left the loop"
-  if role == "parameter" || role == "rest of a list" || of_an_item && frame.depth == 0 {
+  if role == "parameter"
+    || role == "rest of a list"
+    || role == "a pass of a split loop"
+    || of_an_item && frame.depth == 0 {
     return term
   }
   doubt := if of_a_loop && frame.depth == 0 {
@@ -4551,9 +4554,27 @@ fn settle_self_calls(mut walk: Walk) {
 /// Makes the obligation at `at` among `walk.stated` hold: a self-call proven to end by a size its measure counts.
 fn settle_as_proven(mut walk: Walk, at: Int) {
   if 0 <= at < walk.stated.len().to_int() {
-    walk.stated[at].obligation.goal = walk.yes
-    walk.stated[at].obligation.facts = []
-    walk.stated[at].blocked = None
+    {
+      binder_16 := Stated {
+        ...walk.stated[at],
+        obligation: Obligation { ...walk.stated[at].obligation, goal: walk.yes },
+      }
+      walk.stated[at] = binder_16
+      ()
+    }
+    {
+      binder_42 := Stated {
+        ...walk.stated[at],
+        obligation: Obligation { ...walk.stated[at].obligation, facts: [] },
+      }
+      walk.stated[at] = binder_42
+      ()
+    }
+    {
+      binder_67 := Stated { ...walk.stated[at], blocked: None }
+      walk.stated[at] = binder_67
+      ()
+    }
     mut walk.soft.remove(at)
   }
 }
@@ -7836,6 +7857,7 @@ fn footprint(
   mut frame: Frame,
   signature: Signature,
   layout: Layout,
+  by_law: Bool,
 ) -> Dict[Int, [][]FootprintStep]? {
   mut found: Dict[Int, [][]FootprintStep] = Dict {}
   mut any := false
@@ -7847,7 +7869,7 @@ fn footprint(
         for written in places {
           match footprint_path(walk, place: written, start) {
             Some((binder, written_path)) => {
-              path := read_steps(mut walk, mut frame, written: written_path)
+              path := read_steps(mut walk, mut frame, written: written_path, by_law)
               mut known := found.get(binder) or []
               mut known.push(path)
               mut found.insert(key: binder, value: known)
@@ -7900,8 +7922,13 @@ fn footprint_path(walk: Walk, place: Expression, start: usize?) -> (Int, []Writt
   }
 }
 
-/// The steps of a written path with each key read in `frame`'s values on entry, as the index `as_index` gives it, up to a key of another sort: the path then names the whole list.
-fn read_steps(mut walk: Walk, mut frame: Frame, written: []WrittenStep) -> []FootprintStep {
+/// The steps of a written path with each key read in `frame`'s values on entry (through `as_index` when `by_law`), up to a key of another sort: the path then names the whole list.
+fn read_steps(
+  mut walk: Walk,
+  mut frame: Frame,
+  written: []WrittenStep,
+  by_law: Bool,
+) -> []FootprintStep {
   mut steps: []FootprintStep = []
   for step in written {
     match step {
@@ -7909,7 +7936,9 @@ fn read_steps(mut walk: Walk, mut frame: Frame, written: []WrittenStep) -> []Foo
       KeyStep { key, start, width } => {
         mut reader := Frame { ...frame, env: frame.before, emit: false }
         read := eval(mut walk, frame: mut reader, expression: key, start)
-        step_read := footprint_key(mut walk, mut frame, key: read, width) or { return steps }
+        step_read := footprint_key(mut walk, mut frame, key: read, width, by_law) or {
+          return steps
+        }
         mut steps.push(step_read)
       },
     }
@@ -7917,10 +7946,23 @@ fn read_steps(mut walk: Walk, mut frame: Frame, written: []WrittenStep) -> []Foo
   steps
 }
 
+/// An index of a footprint: `value` as `as_index` gives it when `by_law`, to match the terms of a write; `value` itself otherwise, as tasks' writes compare (each below its list's length).
+fn footprint_index(mut walk: Walk, mut frame: Frame, value: Int, by_law: Bool) -> Int? {
+  if by_law {
+    return index_by_law(mut walk, mut frame, value)
+  }
+  value
+}
+
 /// The step of an index read as `key`: one item for an integer, the items from its `start` up to its `end` for a range; None for a key of another sort.
-fn footprint_key(mut walk: Walk, mut frame: Frame, key, width: Int) -> FootprintStep? {
+fn footprint_key(
+  mut walk: Walk,
+  mut frame: Frame,
+  key, width: Int,
+  by_law: Bool,
+) -> FootprintStep? {
   if sort_at(walk, term: key) == IntegerSort {
-    return IntoItem { index: index_by_law(mut walk, mut frame, value: key)?, width }
+    return IntoItem { index: footprint_index(mut walk, mut frame, value: key, by_law)?, width }
   }
   datatype := datatype_at(walk, term: key)?
   declaration := datatype_named(terms: walk.logic.terms, name: datatype)?
@@ -7945,8 +7987,8 @@ fn footprint_key(mut walk: Walk, mut frame: Frame, key, width: Int) -> Footprint
     return None
   }
   IntoItems {
-    start: index_by_law(mut walk, mut frame, value: start)?,
-    end: index_by_law(mut walk, mut frame, value: end)?,
+    start: footprint_index(mut walk, mut frame, value: start, by_law)?,
+    end: footprint_index(mut walk, mut frame, value: end, by_law)?,
     width,
   }
 }
@@ -8204,7 +8246,7 @@ fn split_task(mut walk: Walk, mut frame: Frame, spawned: SplitSpawn) -> SplitTas
     }
   }
   callee.before = callee.env
-  named := footprint(mut walk, frame: mut callee, signature, layout)
+  named := footprint(mut walk, frame: mut callee, signature, layout, by_law: false)
   for fact in callee.facts {
     mut frame.facts.push(fact)
   }
@@ -8381,15 +8423,9 @@ fn oblige_within_footprint(
   )
 }
 
-/// The first use in `node` of the parameter `binder` outside the places `named`, as text: a place rooted at it that extends none of them. A write of an item, `xs[k] = v`, is a use of the item, not of `xs`.
+/// The first use in `node` of the parameter `binder` outside the places `named`, as text: a place rooted at it that extends none of them.
 fn used_outside(walk: Walk, node: Node, binder: Int, named: []Expression) -> String? {
   match node {
-    StatementNode(Assign { place, value }) => match index_parts(walk, expression: value) {
-      Some((list, _)) => if same_place(walk, place, other: list) {
-        return used_outside(walk, node: ExpressionNode(value), binder, named)
-      },
-      None => (),
-    },
     ExpressionNode(expression) => if is_place_form(walk, expression)
       && root_local(expression) == Some(binder) {
       if named.any(written -> extends_place(walk, place: expression, named: written)) {
@@ -8500,7 +8536,7 @@ fn kept_outside_footprint(
   node: usize?,
 ) -> []Int {
   mut kept: []Int = []
-  paths := footprint(mut walk, mut frame, signature, layout) or { return kept }
+  paths := footprint(mut walk, mut frame, signature, layout, by_law: true) or { return kept }
   for (parameter, binder) in signature.parameters.zip(layout.parameters) {
     if parameter.mode == Mutable {
       named := paths.get(binder) or []
