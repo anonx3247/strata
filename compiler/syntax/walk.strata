@@ -623,7 +623,10 @@ pub fn map_expression[R: Rewrite](expression: Expression, change: R) -> Expressi
       subject: through(change, item: subject),
       pattern: through(change, item: pattern),
     },
-    Scope { body } => Scope { body: through(change, item: body) },
+    Scope { body, moved } => Scope {
+      body: through(change, item: body),
+      moved: through_all(change, items: moved),
+    },
     Spawn { given, supervised_, stack, on, task } => Spawn {
       given: through_all(change, items: given),
       supervised_,
@@ -1109,7 +1112,10 @@ fn push_expression_children(_expression: Expression, mut into: []Node) {
       mut into.push(ExpressionNode(subject))
       mut into.push(PatternNode(pattern))
     },
-    Scope { body } => mut into.push(ExpressionNode(body)),
+    Scope { body, moved } => {
+      push_nodes(items: moved, mut into)
+      mut into.push(ExpressionNode(body))
+    },
     Spawn { given, stack, on, task, .. } => {
       push_nodes(items: given, mut into)
       push_optional(item: stack, mut into)

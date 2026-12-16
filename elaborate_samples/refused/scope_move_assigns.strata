@@ -1,0 +1,8 @@
+// expect: `names` is moved into this scope (`scope move`): it is read-only until the scope's end, so it can't be assigned
+fn f() -> usize {
+  mut names := ["a", "b"]
+  scope move names {
+    names = []
+  }
+  names.len()
+}

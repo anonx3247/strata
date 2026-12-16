@@ -7122,7 +7122,10 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
       }
     },
     Move { value } => moved_out(mut l, mut f, value),
-    Scope { body } => {
+    Scope { body, moved } => {
+      for each in moved {
+        skip(mut l, node: ExpressionNode(each))
+      }
       made := foreign_call(mut l, mut f, symbol: "strata_scope_begin", arguments: [])
       slot := kept(mut f, value: made)
       mut f.regions.push(ScopeRegion { slot })

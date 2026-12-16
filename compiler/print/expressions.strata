@@ -869,17 +869,34 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         pattern_form(site, pattern, start: part.start + expression_size(subject), head: place.head),
       ],
     ),
-    Scope { body } => Sequence(
-      [
-        Words("scope "),
+    Scope { body, moved } => {
+      mut pieces: []Document = [Words("scope ")]
+      mut next := part.start
+      if moved.len() > 0 {
+        mut pieces.push(Words("move "))
+        mut first := true
+        for each in moved {
+          if !first {
+            mut pieces.push(Words(", "))
+          }
+          first = false
+          mut pieces.push(
+            expression(site, part: placed(written: each, start: next), place: inside(place)),
+          )
+          next += expression_size(each)
+        }
+        mut pieces.push(Words(" "))
+      }
+      mut pieces.push(
         block_form(
           site,
-          part:  placed(written: body, start: part.start),
+          part:  placed(written: body, start: next),
           place: inside(place),
           lined: true,
         ),
-      ],
-    ),
+      )
+      Sequence(pieces)
+    },
     Spawn { given: moved, supervised_, stack, on, task } => {
       mut options: []Document = []
       (given_site, next_given) := with_inlined(site, given: moved, start: part.start)

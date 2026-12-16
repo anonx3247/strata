@@ -1,0 +1,6 @@
+// expect: `scope move` names variables
+fn f() -> Int {
+  scope move ["a"] {
+    1
+  }
+}
