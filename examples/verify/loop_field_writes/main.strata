@@ -1,0 +1,101 @@
+//! A loop changes only the fields of a record local that it writes: the other fields keep their values through it.
+
+pub type Run = { pub count: Int, pub done: Bool, pub marks: []Int }
+
+/// Counting and marking leave `done` as it was.
+fn counted(given: Run, steps: u8) -> Run
+  ensures it.done == given.done {
+  mut run := given
+  for _ in 0..steps {
+    run.count += 1
+    mut run.marks.push(run.count)
+  }
+  run
+}
+
+/// Marking leaves the count as it was.
+fn marked(given: Run, steps: u8) -> Run
+  ensures it.count == given.count {
+  mut run := given
+  mut left := steps
+  while left > 0
+    decreases left {
+    mut run.marks.push(1)
+    left -= 1
+  }
+  run
+}
+
+/// Not proven: the loop writes the count.
+fn counted_keeps_count(given: Run, steps: u8) -> Run
+  ensures it.count == given.count {
+  mut run := given
+  for _ in 0..steps {
+    run.count += 1
+  }
+  run
+}
+
+/// Not proven: the loop writes the whole run.
+fn replaced_keeps_done(given: Run, steps: u8) -> Run
+  ensures it.done == given.done {
+  mut run := given
+  for _ in 0..steps {
+    run = Run { ...run, done: true }
+  }
+  run
+}
+
+fn finish(mut run: Run) {
+  run.done = true
+}
+
+/// Not proven: `finish` takes the whole run.
+fn finished_keeps_done(given: Run, steps: u8) -> Run
+  ensures it.done == given.done {
+  mut run := given
+  for _ in 0..steps {
+    finish(mut run)
+  }
+  run
+}
+
+fn raise(mut count: Int) {
+  count += 1
+}
+
+/// Not proven: `raise` takes the count.
+fn raised_keeps_count(given: Run, steps: u8) -> Run
+  ensures it.count == given.count {
+  mut run := given
+  for _ in 0..steps {
+    raise(count: mut run.count)
+  }
+  run
+}
+
+pub type Span = { pub start: Int, pub end: Int }
+
+pub type Ruler = { pub span: Span, pub label: Int }
+
+/// Not proven: the loop writes a part of the span.
+fn stretched_keeps_span(given: Ruler, steps: u8) -> Ruler
+  ensures it.span == given.span {
+  mut ruler := given
+  for _ in 0..steps {
+    ruler.span.end += 1
+  }
+  ruler
+}
+
+/// Writing a part of the span keeps the label.
+fn stretched_keeps_label(given: Ruler, steps: u8) -> Ruler
+  ensures it.label == given.label {
+  mut ruler := given
+  for _ in 0..steps {
+    ruler.span.end += 1
+  }
+  ruler
+}
+
+fn main() {}

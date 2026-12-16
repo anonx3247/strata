@@ -1239,3 +1239,52 @@ law filled_keeps_level(given: Gauge, steps: usize)
 law first_is_last(_items: []Int)
   requires _items.len() > 0
   holds _items.first() == _items.last()
+
+/// False: a slice backwards is empty, not one item long.
+law backward_slice_has_one(_items: []Int)
+  requires _items.len() > 2
+  holds _items.slice(from: 2, to: 1).len() == 1
+
+/// False: the slice from 1 does not keep the first item.
+law slice_keeps_first(_items: []Int)
+  requires _items.len() > 1
+  holds _items.slice(from: 1, to: _items.len())[0] == _items[0]
+
+/// Whether `n` is odd, by counting down two at a time.
+fn odd_counted(_n: usize) -> Bool
+  decreases _n {
+  if _n < 2 {
+    return _n == 1
+  }
+  odd_counted(_n - 2)
+}
+
+/// Whether `n` is a positive odd number.
+fn positive_odd(_n: usize) -> Bool {
+  _n > 0 && odd_counted(_n)
+}
+
+/// False: 1 is positive and odd.
+law one_is_not_positive_odd()
+  holds !positive_odd(1)
+
+/// False for `a == b + 1`: the negation says only `b < a`.
+law negated_order_is_far_above(a, b: Int)
+  requires !(a <= b)
+  holds b + 1 < a
+  by arithmetic
+
+/// The larger of two lengths.
+fn longer(first, second: usize) -> usize {
+  first.max(second)
+}
+
+/// False: the larger of 3 and 5 is 5.
+law larger_is_first()
+  holds longer(first: 3, second: 5) == 3
+  by compute
+
+/// False: the smaller of -2 and 4 is -2.
+law smaller_is_second()
+  holds (-2).min(4) == 4
+  by compute

@@ -27,7 +27,7 @@ use verification.kernel.core.{
   equal,
   DEFAULT_FUEL,
 }
-use verification.kernel.names.{Library, ProofError, Goal, failed, refused_goal}
+use verification.kernel.names.{Library, Folding, ProofError, Goal, failed, refused_goal}
 
 /// One rewrite of a statement: `left == right` at `carrier`, proven by `equation`, and the statement with `left` replaced by the variable 0.
 pub type Rewrite = {
@@ -73,20 +73,36 @@ pub fn normalize_fully(environment: Environment, term: Term, fuel: u64) -> Term 
   }
 }
 
-/// What a rewrite is looking for, for `normalize_for` to leave in sight: heads (each with how many arguments it takes, any number when negative), and laws' left sides; and the functions never opened for them, whose equations are rewritten with instead.
-pub type Wanted = { heads: [](Term, Int), patterns: []Pattern, closed: []Term }
+/// What a rewrite is looking for, for `normalize_for` to leave in sight: heads (each with how many arguments it takes, any number when negative), and laws' left sides; and the functions never opened for them, whose equations are rewritten with instead; `known`, the definitions already read, passed to `normalize`.
+pub type Wanted = {
+  heads:     [](Term, Int),
+  patterns:  []Pattern,
+  closed:    []Term,
+  pub known: []Folding = [],
+}
 
 /// The wanted terms that are headed by one of `heads`.
 pub fn wanted_heads(_heads: [](Term, Int)) -> Wanted {
   Wanted { heads: _heads, patterns: [], closed: [] }
 }
 
-/// A definition that may be folded back: the constant, how many arguments its value takes, and its value's body reduced at the head, with those arguments as the innermost variables.
-type Folding = { constant: usize, variables: usize, pattern: Term }
+/// `term` in normal form, a definition unfolded only where that computes: a call whose value stops at a recursor on a value that is no constructor stays the call, and the recursor a recursive function leaves behind is written as the function again. Equal to `term` by definition. A definition `known` holds is not read again: its foldings are taken from there.
+pub fn normalize(
+  environment: Environment,
+  term: Term,
+  fuel: u64,
+  known: []Folding = [],
+) -> Term ! KernelError {
+  mut foldings: []Folding = []
+  note_all(environment, term, mut foldings, known)!
+  settled(environment, term, fuel, mut foldings, known)
+}
 
-/// `term` in normal form, a definition unfolded only where that computes: a call whose value stops at a recursor on a value that is no constructor stays the call, and the recursor a recursive function leaves behind is written as the function again. Equal to `term` by definition.
-pub fn normalize(environment: Environment, term: Term, fuel: u64) -> Term ! KernelError {
-  normalized(environment, term, fuel)
+/// `library` knowing the definitions `term` names, so `normalize` given its `foldings` reads each of them once.
+pub fn with_foldings(library: Library, term: Term) -> Library ! KernelError {
+  mut foldings := library.foldings
+  note_all(environment: library.environment, term, mut foldings, known: [])!
+  Library { ...library, foldings }
 }
 
 /// `normalize`, also writing back as calls the recursors left by the definitions `noting` names.
@@ -95,13 +111,14 @@ pub fn normalize_noting(
   term: Term,
   fuel: u64,
   noting: []Term,
+  known: []Folding = [],
 ) -> Term ! KernelError {
   mut foldings: []Folding = []
   for noted_term in noting {
-    note_all(environment, term: noted_term, mut foldings)!
+    note_all(environment, term: noted_term, mut foldings, known)!
   }
-  note_all(environment, term, mut foldings)!
-  settled(environment, term, fuel, mut foldings)
+  note_all(environment, term, mut foldings, known)!
+  settled(environment, term, fuel, mut foldings, known)
 }
 
 /// `normalize`, then each call outside the binders opened (written as its value) where what it waits for is one of `wanted`: a rewrite of that term may let the call compute.
@@ -111,7 +128,7 @@ pub fn normalize_for(
   fuel: u64,
   wanted: Wanted,
 ) -> Term ! KernelError {
-  mut current := normalize(environment, term, fuel)!
+  mut current := normalize(environment, term, fuel, known: wanted.known)!
   mut rounds := 0
   while rounds < 50 {
     rounds += 1
@@ -141,7 +158,7 @@ pub fn opened_once(environment: Environment, term: Term, wanted: Wanted) -> Term
           (inner_head, inner) := spine(reduced)
           mut result := inner_head
           for argument in inner {
-            normal := normalize(environment, term: argument, fuel: 1000)!
+            normal := normalize(environment, term: argument, fuel: 1000, known: wanted.known)!
             result = Apply { function: result, argument: normal }
           }
           return Ok(Some(result))
@@ -177,23 +194,21 @@ pub fn opened_once(environment: Environment, term: Term, wanted: Wanted) -> Term
   Ok(None)
 }
 
-/// `term` in normal form: see `normalize`.
-fn normalized(environment: Environment, term: Term, fuel: u64) -> Term ! KernelError {
-  mut foldings: []Folding = []
-  note_all(environment, term, mut foldings)!
-  settled(environment, term, fuel, mut foldings)
-}
-
 /// Notes every definition `term` names, and those their values name.
-fn note_all(environment: Environment, term: Term, mut foldings: []Folding) -> () ! KernelError {
+fn note_all(
+  environment: Environment,
+  term: Term,
+  mut foldings: []Folding,
+  known: []Folding,
+) -> () ! KernelError {
   mut waiting := [term]
   while waiting.len() > 0 {
     match mut waiting.pop() {
       Some(Constant(id)) => {
-        if !foldings.any(known -> known.constant == id) {
+        if !foldings.any(folding -> folding.constant == id) {
           match constant_value(environment, id)! {
             Some(value) => {
-              noted(environment, id, value, mut foldings)!
+              noted(environment, id, value, mut foldings, known)!
               mut waiting.push(value)
             },
             None => {},
@@ -272,7 +287,7 @@ fn holds_wanted(environment: Environment, term: Term, wanted: Wanted, depth: Int
   for pattern in wanted.patterns {
     (pattern_head, count) := head_and_count(pattern.left)
     if may_match(head: pattern_head, count, term) {
-      match normalize(environment, term, fuel: 1000) {
+      match normalize(environment, term, fuel: 1000, known: wanted.known) {
         Ok(normal) => {
           if instance(pattern, subject: normal) is Some(_) {
             return true
@@ -349,14 +364,20 @@ fn is_waiting(_term: Term) -> Bool {
   }
 }
 
-/// Notes the constant `id` as one that may be folded back, when its value is a function whose body waits for a value.
+/// Notes the constant `id` as one that may be folded back, when its value is a function whose body waits for a value; taken from `known` when it holds `id`.
 fn noted(
   environment: Environment,
   id: usize,
   value: Term,
   mut foldings: []Folding,
+  known: []Folding,
 ) -> () ! KernelError {
-  if foldings.any(known -> known.constant == id) {
+  if foldings.any(folding -> folding.constant == id) {
+    return ()
+  }
+  copied := known.filter(folding -> folding.constant == id)
+  if copied.len() > 0 {
+    foldings += copied
     return ()
   }
   mut body := value
@@ -379,7 +400,9 @@ fn noted(
     (head, arguments) := spine(pattern)
     mut settled_arguments: []Term = []
     for argument in arguments {
-      mut settled_arguments.push(normalize_arguments(environment, term: argument, mut foldings)!)
+      mut settled_arguments.push(
+        normalize_arguments(environment, term: argument, mut foldings, known)!,
+      )
     }
     settled_pattern := apply(function: head, arguments: settled_arguments)
     if settled_pattern != pattern {
@@ -396,13 +419,14 @@ fn normalize_arguments(
   environment: Environment,
   term: Term,
   mut foldings: []Folding,
+  known: []Folding,
 ) -> Term ! KernelError {
   match term {
     Lambda { domain, body } => Lambda {
-      domain: normalize_with(environment, term: domain, mut foldings)!,
-      body: normalize_arguments(environment, term: body, mut foldings)!,
+      domain: normalize_with(environment, term: domain, mut foldings, known)!,
+      body: normalize_arguments(environment, term: body, mut foldings, known)!,
     },
-    _ => normalize_with(environment, term, mut foldings),
+    _ => normalize_with(environment, term, mut foldings, known),
   }
 }
 
@@ -411,9 +435,10 @@ fn normalize_with(
   environment: Environment,
   term: Term,
   mut foldings: []Folding,
+  known: []Folding,
 ) -> Term ! KernelError {
-  note_all(environment, term, mut foldings)!
-  settled(environment, term, fuel: 1000, mut foldings)
+  note_all(environment, term, mut foldings, known)!
+  settled(environment, term, fuel: 1000, mut foldings, known)
 }
 
 /// The call of a noted definition that `term`, an elimination waiting for its value, is the value of.
@@ -462,11 +487,12 @@ fn with_settled_arguments(
   term: Term,
   fuel: u64,
   mut foldings: []Folding,
+  known: []Folding,
 ) -> Term ! KernelError {
   (head, arguments) := spine(term)
   mut result := head
   for argument in arguments {
-    normal := settled(environment, term: argument, fuel: fuel - 1, mut foldings)!
+    normal := settled(environment, term: argument, fuel: fuel - 1, mut foldings, known)!
     result = Apply { function: result, argument: normal }
   }
   result
@@ -477,6 +503,7 @@ fn settled(
   term: Term,
   fuel: u64,
   mut foldings: []Folding,
+  known: []Folding,
 ) -> Term ! KernelError {
   if fuel <= 0 {
     return OutOfFuel
@@ -487,7 +514,7 @@ fn settled(
     Constant(id) => {
       match constant_value(environment, id)! {
         Some(value) => {
-          noted(environment, id, value, mut foldings)!
+          noted(environment, id, value, mut foldings, known)!
         },
         None => {},
       }
@@ -496,28 +523,28 @@ fn settled(
   }
   if is_waiting(reduced) {
     own := match head {
-      Constant(id) => foldings.filter(known -> known.constant == id),
+      Constant(id) => foldings.filter(folding -> folding.constant == id),
       _ => [],
     }
     match folded_back(reduced, foldings: own + foldings) {
       Some(call) => {
-        return with_settled_arguments(environment, term: call, fuel, mut foldings)
+        return with_settled_arguments(environment, term: call, fuel, mut foldings, known)
       },
       None => {},
     }
   }
   match reduced {
     Pi { domain, body } => {
-      normal_domain := settled(environment, term: domain, fuel: fuel - 1, mut foldings)!
-      normal_body := settled(environment, term: body, fuel: fuel - 1, mut foldings)!
+      normal_domain := settled(environment, term: domain, fuel: fuel - 1, mut foldings, known)!
+      normal_body := settled(environment, term: body, fuel: fuel - 1, mut foldings, known)!
       Pi { domain: normal_domain, body: normal_body }
     },
     Lambda { domain, body } => {
-      normal_domain := settled(environment, term: domain, fuel: fuel - 1, mut foldings)!
-      normal_body := settled(environment, term: body, fuel: fuel - 1, mut foldings)!
+      normal_domain := settled(environment, term: domain, fuel: fuel - 1, mut foldings, known)!
+      normal_body := settled(environment, term: body, fuel: fuel - 1, mut foldings, known)!
       Lambda { domain: normal_domain, body: normal_body }
     },
-    Apply { .. } => with_settled_arguments(environment, term: reduced, fuel, mut foldings),
+    Apply { .. } => with_settled_arguments(environment, term: reduced, fuel, mut foldings, known),
     _ => reduced,
   }
 }
@@ -780,6 +807,7 @@ fn instance(pattern: Pattern, subject: Term) -> ([]Term?)? {
 /// The arguments of a law's instance with each hypothesis it left open taken from `hypotheses` (normal statements and their proofs, in the goal's context), else proven by `settle`; `None` when one is neither.
 fn discharged(
   environment: Environment,
+  known: []Folding,
   pattern: Pattern,
   partial: []Term?,
   hypotheses: [](Term, Term),
@@ -796,7 +824,7 @@ fn discharged(
         for step in 0..position {
           domain = instantiate(body: domain, value: arguments[step], depth: position - 1 - step)
         }
-        wanted := match normalize(environment, term: domain, fuel: 1000) {
+        wanted := match normalize(environment, term: domain, fuel: 1000, known) {
           Ok(normal) => normal,
           Err(_) => {
             return None
@@ -981,7 +1009,12 @@ fn stated_form(library: Library, statement: Term) -> Term ! KernelError {
   if kept_folded(library).any(kept -> holds_term(term: statement, part: kept)) {
     statement
   } else {
-    normalize(environment: library.environment, term: statement, fuel: 1000)
+    normalize(
+      environment: library.environment,
+      term:        statement,
+      fuel:        1000,
+      known:       library.foldings,
+    )
   }
 }
 
@@ -1070,6 +1103,7 @@ pub fn hypothesis_instance(
           environment: library.environment,
           term:        premise,
           fuel:        1000,
+          known:       library.foldings,
         ) except error { return None }
         mut found: Term? = None
         for fact in known {
@@ -1138,6 +1172,7 @@ pub fn hypothesis_statements(library: Library, goal: Goal) -> []Term? {
       environment: library.environment,
       term:        lift(term: goal.context[position], amount: size - position, cutoff: 0),
       fuel:        1000,
+      known:       library.foldings,
     ) {
       Ok(normal) => {
         mut statements.push(Some(normal))
@@ -1219,12 +1254,13 @@ pub fn simplified(
       }
     }
   }
-  wanted := Wanted { heads, patterns: general, closed }
+  wanted := Wanted { heads, patterns: general, closed, known: library.foldings }
   mut statement := normalize_noting(
     environment,
     term:   goal.statement,
     fuel:   1000,
     noting: goal.context,
+    known:  library.foldings,
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
   level := sort_of(
     environment,
@@ -1283,7 +1319,14 @@ pub fn simplified(
                 }
               }
             }
-            arguments := discharged(environment, pattern, partial, hypotheses, settle) or continue
+            arguments := discharged(
+              environment,
+              known: library.foldings,
+              pattern,
+              partial,
+              hypotheses,
+              settle,
+            ) or continue
             equation := apply(function: pattern.proof, arguments)
             rewrite := rewrite_with(library, goal, statement, equation, level)!
             match rewrite {
@@ -1332,9 +1375,12 @@ pub fn rewrite_with(
     term:    equation,
     fuel:    DEFAULT_FUEL,
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
-  normal := normalize(environment, term: found_statement, fuel: 1000) except error {
-    return refused_goal(library, step: "simplify", goal, error)
-  }
+  normal := normalize(
+    environment,
+    term:  found_statement,
+    fuel:  1000,
+    known: library.foldings,
+  ) except error { return refused_goal(library, step: "simplify", goal, error) }
   match equality_sides(normal) {
     Some(sides) => {
       if same_term(sides.1, sides.2) {
@@ -1351,8 +1397,9 @@ pub fn rewrite_with(
       }
       next := normalize(
         environment,
-        term: instantiate(body, value: sides.2, depth: 0),
-        fuel: 1000,
+        term:  instantiate(body, value: sides.2, depth: 0),
+        fuel:  1000,
+        known: library.foldings,
       ) except error { return refused_goal(library, step: "simplify", goal, error) }
       if same_term(next, statement) {
         return Ok(None)
