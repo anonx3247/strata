@@ -1443,7 +1443,8 @@ fn asks_for_block(l: Lowering, f: Frame, key: Id) -> Bool {
   if f.builder.name.starts_with("core:runtime.") || f.builder.name.starts_with("core:pages.") {
     return false
   }
-  if !in_core_module(index: l.index, key, module: "runtime") && !in_core_module(index: l.index, key, module: "pages") {
+  if !in_core_module(index: l.index, key, module: "runtime")
+    && !in_core_module(index: l.index, key, module: "pages") {
     return false
   }
   [
