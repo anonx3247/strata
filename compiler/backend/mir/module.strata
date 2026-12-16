@@ -2857,7 +2857,11 @@ pub fn value_kind_of(code: Code, value: ValueIndex) -> Kind {
 
 /// The kind of `slot`.
 pub fn slot_kind_of(code: Code, slot: SlotIndex) -> Kind {
-  kind_of_number(code, number: code.slot_kinds.item(slot.value))
+  if slot.value < code.slot_kinds.len() {
+    kind_of_number(code, number: code.slot_kinds.item(slot.value))
+  } else {
+    Plain
+  }
 }
 
 /// How many values instruction `at` reads (`values_read`'s, without making a list).

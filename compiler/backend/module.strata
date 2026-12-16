@@ -18,7 +18,6 @@ use backend.mir.{
   first_misfit,
   Code,
   encode,
-  routines_of,
   decode,
 }
 use backend.lower.{
@@ -842,20 +841,20 @@ fn finished_at(parts: Dict[String, []CountedWord], position: usize, code: Code) 
 
 /// The routines of core's page allocator, and every routine they call, run with no allocation: no count operation, no call through an address, and no call of a foreign function but the words-only ones of `allocator_foreign`. A problem's message, or `None`.
 fn allocating_allocator(program: Program) -> String? {
-  mut routines: Dict[String, Routine] = Dict {}
-  for routine in routines_of(program) {
-    mut routines.insert(key: routine.name, value: routine)
+  mut routines: Dict[String, Code] = Dict {}
+  for code in program.functions {
+    mut routines.insert(key: code.header.name, value: code)
   }
   mut waiting: []String = []
-  for routine in routines_of(program) {
-    if routine.name.starts_with("core:pages.") {
-      mut waiting.push(routine.name)
+  for code in program.functions {
+    if code.header.name.starts_with("core:pages.") {
+      mut waiting.push(code.header.name)
     }
   }
   mut seen := set(waiting)
   while waiting.len() > 0 {
     name := mut waiting.pop() or break
-    routine := routines.get(name) or continue
+    routine := decode(code: routines.get(name) or continue)
     for block in routine.blocks {
       for instruction in block.instructions {
         match instruction.operation {

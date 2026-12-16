@@ -133,8 +133,8 @@ fn retargeted(results: Dict[String, Kind], routine: Routine, mut lending: Lendin
 
 /// Whether a routine of `program` is a task body that reads a moved variable.
 fn has_tasks_lending(program: Program) -> Bool {
-  for routine in routines_of(program) {
-    if routine.lent_values.len() > 0 {
+  for code in program.functions {
+    if code.header.lent_values.len() > 0 {
       return true
     }
   }

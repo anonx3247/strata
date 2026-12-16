@@ -3,7 +3,6 @@
 use bytes.word_hash.text_hash
 use backend.mir.{
   Program,
-  Routine,
   ValueType,
   ForeignFunction,
   Crossing,
@@ -30,14 +29,20 @@ use backend.mir.{
   FloatLane,
   MaskLane,
   Nothing,
-  TextAddress,
-  IntegerAddress,
-  FunctionAddress,
-  Unique,
-  CallNamed,
-  Drop,
-  Release,
   Code,
+  CallNamedOpcode,
+  DropOpcode,
+  FunctionAddressOpcode,
+  IntegerAddressOpcode,
+  ReleaseOpcode,
+  TextAddressOpcode,
+  UniqueOpcode,
+  block_count,
+  first_of,
+  instructions_of,
+  name_at,
+  opcode_at,
+  second_of,
 }
 
 fn type_text(_type: ValueType) -> String {
@@ -1131,25 +1136,7 @@ pub fn part_contents(
   }
 }
 
-/// The texts and integers `function` takes the address of, and the functions it calls or takes the address of, added to `texts`, `integers` and `called`.
-fn uses_of(function: Routine, mut texts, integers: Set[usize], mut called: Set[String]) {
-  for block in function.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        TextAddress(text) => mut texts.insert(text),
-        IntegerAddress(integer) => mut integers.insert(integer),
-        FunctionAddress(name) => mut called.insert(name),
-        CallNamed { function: name, arguments: _ } => mut called.insert(name),
-        Unique { value: _, copy } => mut called.insert(copy),
-        Drop { value: _, release } => mut called.insert(release),
-        Release { value: _, release } => mut called.insert(release),
-        _ => {},
-      }
-    }
-  }
-}
-
-/// The texts, integers and functions a function uses (`uses_of`), and whether it is copied into the parts that call it: small enough (`shared_size_limit`), or shared.
+/// The texts, integers and functions a function uses, and whether it is copied into the parts that call it: small enough (`shared_size_limit`), or shared.
 pub type FunctionUses = {
   pub texts:    []usize,
   pub integers: []usize,
@@ -1160,28 +1147,33 @@ pub type FunctionUses = {
 }
 
 /// The uses of `function`.
-pub fn function_uses(function: Routine) -> FunctionUses {
+pub fn function_uses(code: Code) -> FunctionUses {
   mut texts: Set[usize] = Set {}
   mut integers: Set[usize] = Set {}
   mut called: Set[String] = Set {}
-  uses_of(function, mut texts, mut integers, mut called)
+  mut count: usize = 0
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      count += 1
+      match opcode_at(code, at) {
+        TextAddressOpcode => mut texts.insert(first_of(code, at)),
+        IntegerAddressOpcode => mut integers.insert(first_of(code, at)),
+        FunctionAddressOpcode | CallNamedOpcode => mut called.insert(name_at(code, number: first_of(code, at))),
+        UniqueOpcode | DropOpcode | ReleaseOpcode => mut called.insert(name_at(code, number: second_of(code, at))),
+        _ => {},
+      }
+    }
+  }
+  shared := code.header.shared
   FunctionUses {
     texts: texts.to_list(),
     integers: integers.to_list(),
     called: called.to_list(),
-    small: function.shared || instruction_count(function) <= shared_size_limit(),
-    everywhere: function.shared,
+    small: shared || count <= shared_size_limit(),
+    everywhere: shared,
   }
 }
 
-/// The instructions of a function, over its blocks.
-fn instruction_count(function: Routine) -> usize {
-  mut count: usize = 0
-  for block in function.blocks {
-    count += block.instructions.len()
-  }
-  count
-}
 
 /// The most instructions a function may have to be copied into the other parts, as `available_externally`, so that their calls of it may be inlined.
 fn shared_size_limit() -> usize {
