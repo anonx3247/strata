@@ -1,0 +1,315 @@
+//! The build's types: one table of every module's types, each placed type's id, and substitution worked out once per type and bindings.
+
+use syntax.tree.{Expression, Hole, NodeIndex}
+use syntax.program.Package
+use interning.table.{
+  Table,
+  Overlay,
+  Parts,
+  NodeId,
+  empty_table,
+  overlay_on,
+  intern_over,
+  node_over,
+  merge_overlay,
+  renumbered,
+}
+use stored.type_table.{
+  TypeNode,
+  ParameterPart,
+  FieldPart,
+  AppliedNode,
+  TupleNode,
+  SumNode,
+  FunctionNode,
+  RecordNode,
+  ParameterNode,
+  KnownNode,
+  SelfNode,
+  RefinedNode,
+  NamedRefinementNode,
+  WholeNode,
+  intern_type,
+}
+
+/// What each type parameter is bound to, by its binder's node, in the binders' order: one list of a table.
+pub type BindingsNode = { pub binders: []NodeIndex, pub arguments: []NodeId }
+
+/// Bindings' arguments renumbered.
+impl Parts for BindingsNode {
+  fn with_parts(self, change: (NodeId) -> NodeId) -> BindingsNode {
+    BindingsNode {
+      binders: self.binders,
+      arguments: [change(argument) for argument in self.arguments],
+    }
+  }
+}
+
+/// The build's types: frozen while tasks read them.
+pub type Types = {
+  pub table:    Table[TypeNode],
+  pub bindings: Table[BindingsNode],
+  /// The result of `subst`, by the type and the bindings, for those worked out before the tasks that read it.
+  pub substituted: Dict[(NodeId, NodeId), NodeId],
+  /// Each placed type's id, by its module's number, then by its place.
+  pub module_ids: [][]NodeId,
+}
+
+/// What one task adds to `Types`: types and bindings past the frozen tables, and its own substitutions.
+pub type TypesOverlay = {
+  pub types:       Overlay[TypeNode],
+  pub bindings:    Overlay[BindingsNode],
+  pub substituted: Dict[(NodeId, NodeId), NodeId],
+}
+
+/// The ids of each package module's types, interned in the packages' order: the ids are the same on every run.
+pub fn types_of_packages(packages: []Package) -> Types {
+  mut table: Table[TypeNode] = empty_table()
+  mut module_ids: [][]NodeId = []
+  for package in packages {
+    for placed in package.modules {
+      module := usize(placed.module_id)
+      while module_ids.len() <= module
+        decreases module + 1 - module_ids.len() {
+        mut module_ids.push([])
+      }
+      mut ids: []NodeId = list_with_room(room: placed.types.len())
+      for type_ in placed.types {
+        mut ids.push(intern_type(mut table, type_: Expression { ...type_, place: 0 }))
+      }
+      module_ids[module] = ids
+      ()
+    }
+  }
+  Types { table, bindings: empty_table(), substituted: Dict {}, module_ids }
+}
+
+/// The id of a type by its place (`Expression.place`), when it has one: a lookup, no walk.
+pub fn id_of_place(types: Types, place: u64) -> NodeId? {
+  if place == 0 {
+    return None
+  }
+  module := usize(place >> 32)
+  index := usize((place & 4294967295) - 1)
+  ids := types.module_ids.get(module)?
+  ids.get(index)
+}
+
+/// An overlay on `types` with nothing added.
+pub fn types_overlay(types: Types) -> TypesOverlay {
+  TypesOverlay {
+    types: overlay_on(base: types.table),
+    bindings: overlay_on(base: types.bindings),
+    substituted: Dict {},
+  }
+}
+
+/// The id of a bindings list, as the task sees it.
+pub fn bindings_of(
+  types: Types,
+  mut overlay: TypesOverlay,
+  binders: []NodeIndex,
+  arguments: []NodeId,
+) -> NodeId {
+  intern_over(
+    base:    types.bindings,
+    overlay: mut overlay.bindings,
+    node:    BindingsNode { binders, arguments },
+  )
+}
+
+/// `type_` with each type parameter replaced by what `bindings` binds it to (a hole when it binds nothing), `Self` by `self_type` when given, and each refinement by its base: `substituted_in` on ids, worked out once per type, bindings and `Self`.
+pub fn subst(
+  types: Types,
+  mut overlay: TypesOverlay,
+  type_, bindings: NodeId,
+  self_type: NodeId?,
+) -> NodeId {
+  match self_type {
+    None => match subst_known(types, type_, bindings) {
+      Some(known) => {
+        return known
+      },
+      None => match overlay.substituted.get((type_, bindings)) {
+        Some(done) => {
+          return done
+        },
+        None => {},
+      },
+    },
+    Some(_) => {},
+  }
+  binding := node_over(
+    base:    types.bindings,
+    overlay: overlay.bindings,
+    id:      bindings,
+  ) or BindingsNode { binders: [], arguments: [] }
+  result := subst_walk(types, mut overlay, type_, binding, self_type)
+  if self_type is None {
+    mut overlay.substituted.insert(key: (type_, bindings), value: result)
+  }
+  result
+}
+
+/// `subst` as worked out before the task: read-only, for code that cannot change its overlay.
+pub fn subst_known(types: Types, type_, bindings: NodeId) -> NodeId? {
+  types.substituted.get((type_, bindings))
+}
+
+/// `subst_walk` of each id.
+fn subst_all(
+  types: Types,
+  mut overlay: TypesOverlay,
+  ids: []NodeId,
+  binding: BindingsNode,
+  self_type: NodeId?,
+) -> []NodeId {
+  mut changed: []NodeId = list_with_room(room: ids.len())
+  for id in ids {
+    mut changed.push(subst_walk(types, mut overlay, type_: id, binding, self_type))
+  }
+  changed
+}
+
+/// The argument `binding` gives `binder`, or a hole.
+fn bound(
+  types: Types,
+  mut overlay: TypesOverlay,
+  binding: BindingsNode,
+  binder: NodeIndex,
+) -> NodeId {
+  mut at: usize = 0
+  while at < binding.binders.len()
+    decreases binding.binders.len() - at {
+    if binding.binders[at] == binder {
+      return binding.arguments.get(at) or hole_id(types, mut overlay)
+    }
+    at += 1
+  }
+  hole_id(types, mut overlay)
+}
+
+/// The id of the type lowering could not find (`unknown_type`).
+fn hole_id(types: Types, mut overlay: TypesOverlay) -> NodeId {
+  intern_over(
+    base:    types.table,
+    overlay: mut overlay.types,
+    node:    WholeNode { form: Hole { choices: [] } },
+  )
+}
+
+/// `substituted_walk` on ids.
+fn subst_walk(
+  types: Types,
+  mut overlay: TypesOverlay,
+  type_: NodeId,
+  binding: BindingsNode,
+  self_type: NodeId?,
+) -> NodeId {
+  node := node_over(base: types.table, overlay: overlay.types, id: type_) or { return type_ }
+  changed: TypeNode = match node {
+    ParameterNode { binder } => {
+      return bound(types, mut overlay, binding, binder)
+    },
+    KnownNode { binder } => {
+      return bound(types, mut overlay, binding, binder)
+    },
+    SelfNode => {
+      return self_type or type_
+    },
+    RefinedNode { base, .. } => {
+      return subst_walk(types, mut overlay, type_: base, binding, self_type)
+    },
+    AppliedNode { generic, arguments } => AppliedNode {
+      generic,
+      arguments: subst_all(types, mut overlay, ids: arguments, binding, self_type),
+    },
+    TupleNode { elements } => TupleNode {
+      elements: subst_all(types, mut overlay, ids: elements, binding, self_type),
+    },
+    SumNode { members } => SumNode {
+      members: subst_all(types, mut overlay, ids: members, binding, self_type),
+    },
+    FunctionNode { parameters, result } => {
+      mut parts: []ParameterPart = list_with_room(room: parameters.len())
+      for part in parameters {
+        mut parts.push(
+          ParameterPart {
+            ...part,
+            type_: subst_walk(types, mut overlay, type_: part.type_, binding, self_type),
+          },
+        )
+      }
+      FunctionNode {
+        parameters: parts,
+        result: subst_walk(types, mut overlay, type_: result, binding, self_type),
+      }
+    },
+    RecordNode { fields, open } => {
+      mut parts: []FieldPart = list_with_room(room: fields.len())
+      for part in fields {
+        mut parts.push(
+          FieldPart {
+            ...part,
+            type_: subst_walk(types, mut overlay, type_: part.type_, binding, self_type),
+          },
+        )
+      }
+      RecordNode { fields: parts, open }
+    },
+    NamedRefinementNode { id, inner } => NamedRefinementNode {
+      id,
+      inner: subst_walk(types, mut overlay, type_: inner, binding, self_type),
+    },
+    _ => {
+      return type_
+    },
+  }
+  intern_over(base: types.table, overlay: mut overlay.types, node: changed)
+}
+
+/// What merging an overlay gives: the id in the merged tables of each type and bindings past the frozen ones.
+pub type TypesRenumbering = {
+  pub base_types:    usize,
+  pub types:         []NodeId,
+  pub base_bindings: usize,
+  pub bindings:      []NodeId,
+}
+
+/// Adds an overlay to `types`, in the task's order: its types, its bindings and its substitutions, renumbered.
+pub fn merge_types(mut types: Types, overlay: TypesOverlay) -> TypesRenumbering {
+  type_ids := merge_overlay(table: mut types.table, overlay: overlay.types)
+  binding_parts: Overlay[BindingsNode] = Overlay {
+    base_len: overlay.bindings.base_len,
+    added: Table {
+      nodes: [node.with_parts(
+        change: id -> renumbered(base_len: overlay.types.base_len, ids: type_ids, id),
+      ) for node in overlay.bindings.added.nodes],
+      ids: Dict {},
+    },
+  }
+  binding_ids := merge_overlay(table: mut types.bindings, overlay: binding_parts)
+  renumbering := TypesRenumbering {
+    base_types: overlay.types.base_len,
+    types: type_ids,
+    base_bindings: overlay.bindings.base_len,
+    bindings: binding_ids,
+  }
+  for ((type_, bindings), result) in overlay.substituted.items() {
+    key := (renumbered_type(renumbering, id: type_), renumbered_bindings(renumbering, id: bindings))
+    if types.substituted.get(key) is None {
+      mut types.substituted.insert(key, value: renumbered_type(renumbering, id: result))
+    }
+  }
+  renumbering
+}
+
+/// A type id a task gave, in the merged table.
+pub fn renumbered_type(renumbering: TypesRenumbering, id: NodeId) -> NodeId {
+  renumbered(base_len: renumbering.base_types, ids: renumbering.types, id)
+}
+
+/// A bindings id a task gave, in the merged table.
+pub fn renumbered_bindings(renumbering: TypesRenumbering, id: NodeId) -> NodeId {
+  renumbered(base_len: renumbering.base_bindings, ids: renumbering.bindings, id)
+}
