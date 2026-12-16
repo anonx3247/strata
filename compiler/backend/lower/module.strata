@@ -16204,7 +16204,7 @@ fn lower_pending(mut _l: Lowering) {
     Err(_) => 1,
   }
   mut position: usize = 0
-  mut context: Arc[Lowering] = lowering_context(mut _l)
+  mut context := lowering_context(mut _l)
   mut merged_since: usize = 0
   scope {
     (finished, done) := batches_ended(capacity: Int(workers))
@@ -16778,7 +16778,7 @@ fn settle_order(mut l: Lowering) {
   mut integers: []Int = []
   mut routines: []Code = list_with_room(room: by_name.len())
   for name in by_name.keys().sorted() {
-    routine := by_name.get(name) or { continue }
+    routine := by_name.get(name) or continue
     mut renumbered := routine
     for at in 0..routine.opcodes.len() {
       match opcode_at(code: routine, at) {
