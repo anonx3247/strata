@@ -16203,8 +16203,8 @@ fn lower_indexed(
       left_out,
       checks_invariants,
       debug,
-      boxed:    more_boxed,
-      tagged:   more_tagged,
+      boxed:  more_boxed,
+      tagged: more_tagged,
       library,
       previous: Replay { boxed, tagged, lowered },
     ),
@@ -16328,8 +16328,8 @@ fn lowering_attempt(
   }
   if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
     return Again {
-      boxed:   boxed.union(l.confused),
-      tagged:  tagged.union(l.needs_tag),
+      boxed: boxed.union(l.confused),
+      tagged: tagged.union(l.needs_tag),
       lowered: l.lowered_apart,
     }
   }
