@@ -1,0 +1,1257 @@
+//! A flat node's own fields as words (the payload columns of `syntax.flat`): every field of its form but its children, which are nodes of their own, and its type, which is `FlatDefinition.types`.
+//! A node's words are its fields in a fixed order for its kind, one word each, so field k of node i is `payloads[payload_starts[i] + k]`: a number, a flag, an id (its slot above its number), a text (its offset in `texts` above its length). A field of a variable size (a list, an option, a record or a sum that is not a node) is one word too, the offset from the node's first word of its words, which come after the node's fixed fields in the generic impls' layout (SPEC.md 6.6): a record its fields in order, a sum its member's place then its fields, a list its length then its items, an option 0 or 1 then its item. A child node is no word at all.
+
+use syntax.tree.{
+  Definition,
+  Expression,
+  Pattern,
+  Statement,
+  Parameter,
+  TypeParameter,
+  Field,
+  Arm,
+  SelectArm,
+  RaceArm,
+  Clause,
+  Id,
+  Module,
+  Target,
+  Static,
+  Bound,
+  Dynamic,
+  Value,
+  LiteralNumber,
+  Small,
+  Large,
+  node_index,
+  Constant,
+  SelfType,
+  ArmGenerator,
+  Bind,
+  Assign,
+  While,
+  For,
+  Assert,
+  Debug,
+  Evaluate,
+  Simplify,
+  Fact,
+  Unfold,
+  Witness,
+  Assume,
+  Lemma,
+  Calc,
+  Decide,
+  Procedure,
+  CalcStep,
+  DefinitionForm,
+  ExpressionForm,
+  PatternForm,
+  ParameterMode,
+  Variance,
+  ClauseForm,
+}
+use syntax.walk.{
+  Node,
+  DefinitionNode,
+  ExpressionNode,
+  PatternNode,
+  StatementNode,
+  ParameterNode,
+  TypeParameterNode,
+  FieldNode,
+  ArmNode,
+  SelectArmNode,
+  RaceArmNode,
+  ClauseNode,
+  without_places,
+}
+use syntax.flat.FlatDefinition
+use syntax.codec.{
+  TreeDecodeError,
+  EndOfBytes,
+  UnknownPlace,
+  UnknownModule,
+  InvalidText,
+  UnknownType,
+}
+use core.text.append_text
+
+/// What payloads are written to: the words and texts of the definition written, the modules its ids name by slot, and the node being written.
+pub type PayloadWriter = {
+  pub words: []u64 = [],
+  pub texts: []u8 = [],
+  /// The run's module number of each slot, in the order first named.
+  pub slots:   []u32 = [],
+  pub slot_of: Dict[u32, u32] = Dict {},
+  /// How deep inside a field of variable size the writer is: 0 at the node's fixed fields.
+  pub depth: usize = 0,
+  /// Whether the next sum written is the node's form, whose member its kind names.
+  pub form_level: Bool = false,
+  /// The words of the node's fields of variable size, written after its fixed fields.
+  pub tail: []u64 = [],
+  /// Where in `words` each fixed field naming a place in `tail` is.
+  pub patches:    []usize = [],
+  pub node_start: usize = 0,
+}
+
+/// What a node is read from: the definition's words and texts, its slots, the module's types, the node's first word, and its children by kind, each taken in field order.
+pub type PayloadReader = {
+  pub words: []u64,
+  pub texts: []u8,
+  pub slots: []u32,
+  pub at:    usize,
+  pub start: usize,
+  depth:     usize = 0,
+  /// Where the fixed fields go on once a field of variable size is read.
+  resume: usize = 0,
+  /// The member of the node's form its kind names, when the next sum read is the form.
+  form_place:          usize? = None,
+  pub definitions:     []Definition = [],
+  pub expressions:     []Expression = [],
+  pub patterns:        []Pattern = [],
+  pub statements:      []Statement = [],
+  pub parameters:      []Parameter = [],
+  pub type_parameters: []TypeParameter = [],
+  pub fields:          []Field = [],
+  pub arms:            []Arm = [],
+  pub select_arms:     []SelectArm = [],
+  pub race_arms:       []RaceArm = [],
+  pub clauses:         []Clause = [],
+  /// How many of each kind's children are taken, in the order of the lists above.
+  taken: []usize = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+}
+
+/// A value of a node's fields written as words; a child node writes nothing.
+pub contract FlatEncode {
+  fn put_field(self, mut writer: PayloadWriter)
+}
+
+/// A value of a node's fields read back from words; a child node is the next child of its kind.
+pub contract FlatDecode {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError
+}
+
+/// Opens the next node: its fields follow.
+pub fn open_node(mut writer: PayloadWriter) {
+  writer.node_start = writer.words.len()
+  writer.tail = []
+  writer.patches = []
+  writer.depth = 0
+}
+
+/// Closes the node: its fields of variable size go after its fixed ones.
+pub fn close_node(mut writer: PayloadWriter) {
+  fixed := u64(writer.words.len() - writer.node_start)
+  for at in writer.patches {
+    writer.words[at] += fixed
+    ()
+  }
+  mut writer.words.append(writer.tail)
+  writer.tail = []
+  writer.patches = []
+}
+
+/// Writes one word as the node's next field, or inside the field of variable size being written.
+pub fn put_word(mut writer: PayloadWriter, word: u64) {
+  if writer.depth == 0 {
+    mut writer.words.push(word)
+  } else {
+    mut writer.tail.push(word)
+  }
+}
+
+/// Writes an id as one word: its module's slot above its number.
+pub fn put_id(mut writer: PayloadWriter, key: Id) {
+  slot := slot_of(mut writer, module_id: key.module_id)
+  put_word(mut writer, word: (u64(slot) << 32) + u64(key.id))
+}
+
+/// Writes a text as one word: its offset in `texts` above its length.
+pub fn put_text(mut writer: PayloadWriter, text: String) {
+  word := (u64(writer.texts.len()) << 32) + u64(text.byte_len())
+  put_word(mut writer, word)
+  append_text(bytes: mut writer.texts, text)
+}
+
+/// Writes a whole number of magnitude below 2^62 as one word: twice it, or twice its magnitude less 1 when it is negative.
+pub fn put_number(
+  mut writer: PayloadWriter,
+  value: Int where -4611686018427387904 < it < 4611686018427387904,
+) {
+  word := if value < 0 {
+    (u64(-value) except 0) * 2 - 1
+  } else {
+    (u64(value) except 0) * 2
+  }
+  put_word(mut writer, word)
+}
+
+/// Begins a field of variable size: at the node's fixed fields, one word for where its words are.
+fn open_field(mut writer: PayloadWriter) {
+  if writer.depth == 0 {
+    mut writer.patches.push(writer.words.len())
+    mut writer.words.push(u64(writer.tail.len()))
+  }
+  writer.depth += 1
+}
+
+/// Ends a field of variable size.
+fn close_field(mut writer: PayloadWriter) {
+  writer.depth -= 1
+}
+
+/// The slot of a module number, given one when first named.
+fn slot_of(mut writer: PayloadWriter, module_id: u32) -> u32 {
+  match writer.slot_of.get(module_id) {
+    Some(slot) => slot,
+    None => {
+      slot := u32(writer.slots.len()) except 0
+      mut writer.slots.push(module_id)
+      mut writer.slot_of.insert(key: module_id, value: slot)
+      slot
+    },
+  }
+}
+
+/// Reads one word: the node's next fixed field, or the next word of the field of variable size being read.
+pub fn take_word(mut reader: PayloadReader) -> u64 ! TreeDecodeError {
+  word := reader.words.get(reader.at) or { return EndOfBytes }
+  reader.at += 1
+  word
+}
+
+/// Begins reading a field of variable size: at the node's fixed fields, goes to its words.
+fn open_read(mut reader: PayloadReader) -> () ! TreeDecodeError {
+  if reader.depth == 0 {
+    offset := take_word(mut reader)!
+    reader.resume = reader.at
+    reader.at = reader.start + usize(offset)
+  }
+  reader.depth += 1
+  ()
+}
+
+/// Ends reading a field of variable size: back at the node's fixed fields once out of every one.
+fn close_read(mut reader: PayloadReader) {
+  reader.depth -= 1
+  if reader.depth == 0 {
+    reader.at = reader.resume
+  }
+}
+
+/// The id a word names, through the slots.
+fn id_of_word(slots: []u32, word: u64) -> Id ! TreeDecodeError {
+  module_id := slots.get(usize(word >> 32)) or { return UnknownModule }
+  Id { module_id, id: u32(word & 4294967295) except 0 }
+}
+
+/// The text a word names in `texts`.
+fn text_of_word(texts: []u8, word: u64) -> String ! TreeDecodeError {
+  from := usize(word >> 32)
+  length := usize(word & 4294967295)
+  if from > texts.len() || length > texts.len() - from {
+    return EndOfBytes
+  }
+  text_of_bytes(texts.slice(from, to: from + length)) except { return InvalidText }
+}
+
+/// The whole number a word holds (`put_number`).
+pub fn number_of_word(word: u64) -> Int {
+  if word % 2 == 1 {
+    -(Int(word / 2) + 1)
+  } else {
+    Int(word / 2)
+  }
+}
+
+/// Field `k` of node `node` as its word.
+pub fn word_field(flat: FlatDefinition, node, k: usize) -> u64 {
+  start := flat.payload_starts.get(node) or 0
+  flat.payloads.get(usize(start) + k) or 0
+}
+
+/// Field `k` of node `node` as an id.
+pub fn id_field(flat: FlatDefinition, node, k: usize) -> Id? {
+  id_of_word(slots: flat.slots, word: word_field(flat, node, k)) except { return None }
+}
+
+/// Field `k` of node `node` as a text.
+pub fn text_field(flat: FlatDefinition, node, k: usize) -> String? {
+  text_of_word(texts: flat.texts, word: word_field(flat, node, k)) except { return None }
+}
+
+/// Node `node`'s type: its place among its module's types plus 1, 0 for none.
+pub fn type_place(flat: FlatDefinition, node: usize) -> u32 {
+  flat.types.get(node) or 0
+}
+
+/// The next value of a type read back.
+fn taken[T: FlatDecode](mut reader: PayloadReader) -> T ! TreeDecodeError {
+  T.take_field(mut reader)
+}
+
+/// Writes a node's own fields: its children write nothing.
+pub fn put_node_payload(mut writer: PayloadWriter, node: Node) {
+  open_node(mut writer)
+  match node {
+    DefinitionNode(definition) => {
+      put_id(mut writer, key: definition.id)
+      definition.public.put_field(mut writer)
+      writer.form_level = true
+      definition.form.put_field(mut writer)
+    },
+    ExpressionNode(expression) => {
+      writer.form_level = true
+      expression.form.put_field(mut writer)
+    },
+    PatternNode(pattern) => {
+      writer.form_level = true
+      pattern.form.put_field(mut writer)
+    },
+    StatementNode(statement) => put_statement(mut writer, statement),
+    ParameterNode(parameter) => {
+      parameter.mode.put_field(mut writer)
+      (parameter.default is Some(_)).put_field(mut writer)
+      parameter.id.put_field(mut writer)
+    },
+    TypeParameterNode(type_parameter) => {
+      type_parameter.bounds.len().put_field(mut writer)
+      type_parameter.variance.put_field(mut writer)
+      (type_parameter.default is Some(_)).put_field(mut writer)
+    },
+    FieldNode(field) => {
+      put_id(mut writer, key: field.id)
+      field.public.put_field(mut writer)
+      (field.default is Some(_)).put_field(mut writer)
+    },
+    ArmNode(arm) => {
+      (arm.condition is Some(_)).put_field(mut writer)
+      (arm.generator is Some(_)).put_field(mut writer)
+    },
+    SelectArmNode(arm) => (arm.binding is Some(_)).put_field(mut writer),
+    RaceArmNode(arm) => {
+      arm.supervised_.put_field(mut writer)
+      (arm.binding is Some(_)).put_field(mut writer)
+    },
+    ClauseNode(clause) => {
+      clause.assumed_.put_field(mut writer)
+      writer.form_level = true
+      clause.form.put_field(mut writer)
+    },
+  }
+  close_node(mut writer)
+}
+
+/// The first `NodeKind` number of each kind of node that has a form (`syntax.walk.kind`): its form's member is its number less this.
+fn first_kind_of(class: Int) -> u64 {
+  if class == 0 {
+    0
+  } else if class == 1 {
+    10
+  } else if class == 2 {
+    60
+  } else if class == 3 {
+    70
+  } else {
+    91
+  }
+}
+
+/// A node of kind number `kind` read back from its words and the children the reader holds; `types` are its module's types by place, `placed` its entry of `FlatDefinition.types`.
+pub fn take_node_payload(
+  mut reader: PayloadReader,
+  kind: u64,
+  types: []Expression,
+  placed: u32,
+) -> Node ! TreeDecodeError {
+  class := node_class(kind)
+  if class <= 2 {
+    reader.form_place = Some(usize(kind - first_kind_of(class)))
+  }
+  type_: Expression? = if placed == 0 {
+    None
+  } else {
+    Some(types.get(usize(placed - 1)) or { return UnknownType })
+  }
+  if class == 0 {
+    word := take_word(mut reader)!
+    id := id_of_word(slots: reader.slots, word)!
+    public := taken(mut reader)!
+    form: DefinitionForm = taken(mut reader)!
+    return DefinitionNode(Definition { id, public, form })
+  }
+  if class == 1 {
+    form: ExpressionForm = taken(mut reader)!
+    return ExpressionNode(Expression { type_, form, place: 0 })
+  }
+  if class == 2 {
+    form: PatternForm = taken(mut reader)!
+    return PatternNode(Pattern { type_, form })
+  }
+  if class == 3 {
+    reader.form_place = None
+    return StatementNode(take_statement(mut reader, place: kind - 70)!)
+  }
+  reader.form_place = None
+  if class == 4 {
+    mode: ParameterMode = taken(mut reader)!
+    has_default := taken(mut reader)!
+    id := taken(mut reader)!
+    parameter_type := taken(mut reader)!
+    default := optional_expression(mut reader, present: has_default)!
+    return ParameterNode(Parameter { id, type_: parameter_type, mode, default })
+  }
+  if class == 5 {
+    bound_count := taken(mut reader)!
+    variance: Variance = taken(mut reader)!
+    has_default := taken(mut reader)!
+    named := taken(mut reader)!
+    bounds := expressions(mut reader, count: bound_count)!
+    default := optional_expression(mut reader, present: has_default)!
+    return TypeParameterNode(TypeParameter { type_: named, bounds, variance, default })
+  }
+  if class == 6 {
+    word := take_word(mut reader)!
+    id := id_of_word(slots: reader.slots, word)!
+    public := taken(mut reader)!
+    has_default := taken(mut reader)!
+    field_type := taken(mut reader)!
+    default := optional_expression(mut reader, present: has_default)!
+    return FieldNode(Field { id, public, type_: field_type, default })
+  }
+  if class == 7 {
+    has_condition := taken(mut reader)!
+    has_generator := taken(mut reader)!
+    generator: ArmGenerator? = if has_generator {
+      pattern := taken(mut reader)!
+      iterable := taken(mut reader)!
+      ArmGenerator { pattern, iterable }
+    } else {
+      None
+    }
+    pattern := taken(mut reader)!
+    condition := optional_expression(mut reader, present: has_condition)!
+    body := taken(mut reader)!
+    return ArmNode(Arm { pattern, condition, body, generator })
+  }
+  if class == 8 {
+    has_binding := taken(mut reader)!
+    operation := taken(mut reader)!
+    binding := optional_pattern(mut reader, present: has_binding)!
+    body := taken(mut reader)!
+    return SelectArmNode(SelectArm { operation, binding, body })
+  }
+  if class == 9 {
+    supervised_ := taken(mut reader)!
+    has_binding := taken(mut reader)!
+    task := taken(mut reader)!
+    binding := optional_pattern(mut reader, present: has_binding)!
+    body := taken(mut reader)!
+    return RaceArmNode(RaceArm { supervised_, task, binding, body })
+  }
+  assumed_ := taken(mut reader)!
+  reader.form_place = Some(usize(kind - first_kind_of(class: 10)))
+  form: ClauseForm = taken(mut reader)!
+  ClauseNode(Clause { assumed_, form })
+}
+
+/// Writes a statement's own fields: its kind names its member.
+fn put_statement(mut writer: PayloadWriter, statement: Statement) {
+  match statement {
+    Bind { .. } | Assign { .. } | Debug { .. } | Evaluate { .. } | Fact { .. } | Witness { .. } | Lemma { .. } => (),
+    While { invariants, decreases_: decreasing, .. } => {
+      invariants.len().put_field(mut writer)
+      decreasing.len().put_field(mut writer)
+    },
+    For { invariants, decreases_: decreasing, unrolled, .. } => {
+      invariants.len().put_field(mut writer)
+      decreasing.len().put_field(mut writer)
+      unrolled.put_field(mut writer)
+    },
+    Assert { proof, .. } => (proof is Some(_)).put_field(mut writer),
+    Simplify { laws, once_ } => {
+      laws.len().put_field(mut writer)
+      once_.put_field(mut writer)
+    },
+    Unfold { functions } => functions.put_field(mut writer),
+    Assume { condition } => (condition is Some(_)).put_field(mut writer),
+    Calc { steps, .. } => steps.put_field(mut writer),
+    Decide { procedure } => procedure.put_field(mut writer),
+  }
+}
+
+/// A statement of member `place` read back from its words and its children.
+fn take_statement(mut reader: PayloadReader, place: u64) -> Statement ! TreeDecodeError {
+  if place == 0 {
+    pattern := taken(mut reader)!
+    value := taken(mut reader)!
+    return Bind { pattern, value }
+  }
+  if place == 1 {
+    target := taken(mut reader)!
+    value := taken(mut reader)!
+    return Assign { place: target, value }
+  }
+  if place == 2 {
+    invariant_count := taken(mut reader)!
+    decreasing_count := taken(mut reader)!
+    condition := taken(mut reader)!
+    invariants := expressions(mut reader, count: invariant_count)!
+    decreasing := expressions(mut reader, count: decreasing_count)!
+    body := taken(mut reader)!
+    return While { condition, invariants, decreases_: decreasing, body }
+  }
+  if place == 3 {
+    invariant_count := taken(mut reader)!
+    decreasing_count := taken(mut reader)!
+    unrolled := taken(mut reader)!
+    pattern := taken(mut reader)!
+    iterable := taken(mut reader)!
+    invariants := expressions(mut reader, count: invariant_count)!
+    decreasing := expressions(mut reader, count: decreasing_count)!
+    body := taken(mut reader)!
+    return For { pattern, iterable, invariants, decreases_: decreasing, unrolled, body }
+  }
+  if place == 4 {
+    has_proof := taken(mut reader)!
+    condition := taken(mut reader)!
+    proof := optional_expression(mut reader, present: has_proof)!
+    return Assert { condition, proof }
+  }
+  if place == 5 {
+    return Debug { value: taken(mut reader)! }
+  }
+  if place == 6 {
+    return Evaluate { value: taken(mut reader)! }
+  }
+  if place == 7 {
+    law_count := taken(mut reader)!
+    once_ := taken(mut reader)!
+    laws := expressions(mut reader, count: law_count)!
+    return Simplify { laws, once_ }
+  }
+  if place == 8 {
+    return Fact { law_: taken(mut reader)! }
+  }
+  if place == 9 {
+    functions := taken(mut reader)!
+    return Unfold { functions }
+  }
+  if place == 10 {
+    return Witness { value: taken(mut reader)! }
+  }
+  if place == 11 {
+    has_condition := taken(mut reader)!
+    condition := optional_expression(mut reader, present: has_condition)!
+    return Assume { condition }
+  }
+  if place == 12 {
+    condition := taken(mut reader)!
+    proof := taken(mut reader)!
+    return Lemma { condition, proof }
+  }
+  if place == 13 {
+    first := taken(mut reader)!
+    steps: []CalcStep = taken(mut reader)!
+    return Calc { first, steps }
+  }
+  if place == 14 {
+    procedure: Procedure = taken(mut reader)!
+    return Decide { procedure }
+  }
+  UnknownPlace
+}
+
+/// The next `count` expression children.
+fn expressions(mut reader: PayloadReader, count: usize) -> []Expression ! TreeDecodeError {
+  mut items: []Expression = list_with_room(room: count)
+  for _ in 0..count {
+    mut items.push(taken(mut reader)!)
+  }
+  items
+}
+
+/// The next expression child when `present`.
+fn optional_expression(mut reader: PayloadReader, present: Bool) -> Expression? ! TreeDecodeError {
+  if present {
+    Ok(Some(taken(mut reader)!))
+  } else {
+    Ok(None)
+  }
+}
+
+/// The next pattern child when `present`.
+fn optional_pattern(mut reader: PayloadReader, present: Bool) -> Pattern? ! TreeDecodeError {
+  if present {
+    Ok(Some(taken(mut reader)!))
+  } else {
+    Ok(None)
+  }
+}
+
+/// Gives a child to the reader, in the list of its kind.
+pub fn give_child(mut reader: PayloadReader, child: Node) {
+  match child {
+    DefinitionNode(item) => mut reader.definitions.push(item),
+    ExpressionNode(item) => mut reader.expressions.push(item),
+    PatternNode(item) => mut reader.patterns.push(item),
+    StatementNode(item) => mut reader.statements.push(item),
+    ParameterNode(item) => mut reader.parameters.push(item),
+    TypeParameterNode(item) => mut reader.type_parameters.push(item),
+    FieldNode(item) => mut reader.fields.push(item),
+    ArmNode(item) => mut reader.arms.push(item),
+    SelectArmNode(item) => mut reader.select_arms.push(item),
+    RaceArmNode(item) => mut reader.race_arms.push(item),
+    ClauseNode(item) => mut reader.clauses.push(item),
+  }
+}
+
+/// Puts the children given in walk order (`syntax.walk.push_children`) in field order, for the one kind whose walk differs from its fields' order: a scope walks what it moves first and holds its body first. `kind` is the node's `NodeKind` as a number.
+pub fn children_in_field_order(mut reader: PayloadReader, kind: u64) {
+  if kind == SCOPE_KIND && reader.expressions.len() > 1 {
+    last := reader.expressions.len() - 1
+    reader.expressions = reader.expressions.slice(from: last, to: last + 1)
+      + reader.expressions.slice(from: 0, to: last)
+  }
+}
+
+/// `ScopeKind`'s number.
+let SCOPE_KIND: u64 = 39
+
+/// The kind of node (`syntax.walk.kind`) of a `NodeKind`'s number: the kinds of each node come in its order.
+pub fn node_class(kind: u64) -> Int where 0 <= it <= 10 {
+  if kind < 10 {
+    0
+  } else if kind < 60 {
+    1
+  } else if kind < 70 {
+    2
+  } else if kind < 85 {
+    3
+  } else if kind < 91 {
+    Int(kind) - 81
+  } else {
+    10
+  }
+}
+
+/// The next child of a kind: `kind` is its list's place in `taken`.
+fn next_child[T](items: []T, mut reader: PayloadReader, kind: usize) -> T ! TreeDecodeError {
+  at := reader.taken[kind]
+  item := items.get(at) or { return Err(EndOfBytes) }
+  reader.taken[kind] = at + 1
+  Ok(item)
+}
+
+impl FlatEncode for Definition {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Definition {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.definitions
+    next_child(items, mut reader, kind: 0)
+  }
+}
+
+impl FlatEncode for Expression {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Expression {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.expressions
+    next_child(items, mut reader, kind: 1)
+  }
+}
+
+impl FlatEncode for Pattern {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Pattern {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.patterns
+    next_child(items, mut reader, kind: 2)
+  }
+}
+
+impl FlatEncode for Statement {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Statement {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.statements
+    next_child(items, mut reader, kind: 3)
+  }
+}
+
+impl FlatEncode for Parameter {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Parameter {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.parameters
+    next_child(items, mut reader, kind: 4)
+  }
+}
+
+impl FlatEncode for TypeParameter {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for TypeParameter {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.type_parameters
+    next_child(items, mut reader, kind: 5)
+  }
+}
+
+impl FlatEncode for Field {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Field {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.fields
+    next_child(items, mut reader, kind: 6)
+  }
+}
+
+impl FlatEncode for Arm {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Arm {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.arms
+    next_child(items, mut reader, kind: 7)
+  }
+}
+
+impl FlatEncode for SelectArm {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for SelectArm {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.select_arms
+    next_child(items, mut reader, kind: 8)
+  }
+}
+
+impl FlatEncode for RaceArm {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for RaceArm {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.race_arms
+    next_child(items, mut reader, kind: 9)
+  }
+}
+
+impl FlatEncode for Clause {
+  fn put_field(self, mut writer: PayloadWriter) {}
+}
+
+impl FlatDecode for Clause {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    items := reader.clauses
+    next_child(items, mut reader, kind: 10)
+  }
+}
+
+impl FlatEncode for Id {
+  fn put_field(self, mut writer: PayloadWriter) {
+    put_id(mut writer, key: self)
+  }
+}
+
+impl FlatDecode for Id {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    word := take_word(mut reader)!
+    id_of_word(slots: reader.slots, word)
+  }
+}
+
+impl FlatEncode for String {
+  fn put_field(self, mut writer: PayloadWriter) {
+    put_text(mut writer, text: self)
+  }
+}
+
+impl FlatDecode for String {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    word := take_word(mut reader)!
+    text_of_word(texts: reader.texts, word)
+  }
+}
+
+impl FlatEncode for Bool {
+  fn put_field(self, mut writer: PayloadWriter) {
+    put_word(
+      mut writer,
+      word: if self {
+        1
+      } else {
+        0
+      },
+    )
+  }
+}
+
+impl FlatDecode for Bool {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    Ok(take_word(mut reader)! == 1)
+  }
+}
+
+impl FlatEncode for usize {
+  fn put_field(self, mut writer: PayloadWriter) {
+    put_word(mut writer, word: u64(self))
+  }
+}
+
+impl FlatDecode for usize {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    word := take_word(mut reader)!
+    Ok(usize(word))
+  }
+}
+
+impl FlatEncode for u8 {
+  fn put_field(self, mut writer: PayloadWriter) {
+    put_word(mut writer, word: u64(self))
+  }
+}
+
+impl FlatDecode for u8 {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    word := take_word(mut reader)!
+    u8(word) except { return Err(UnknownPlace) }
+  }
+}
+
+impl FlatEncode for u32 {
+  fn put_field(self, mut writer: PayloadWriter) {
+    put_word(mut writer, word: u64(self))
+  }
+}
+
+impl FlatDecode for u32 {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    word := take_word(mut reader)!
+    u32(word) except { return Err(UnknownPlace) }
+  }
+}
+
+impl FlatEncode for u64 {
+  fn put_field(self, mut writer: PayloadWriter) {
+    put_word(mut writer, word: self)
+  }
+}
+
+impl FlatDecode for u64 {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    take_word(mut reader)
+  }
+}
+
+/// A whole number: a field of variable size, its sign then its magnitude, since a number may need the whole word.
+impl FlatEncode for Int {
+  fn put_field(self, mut writer: PayloadWriter) {
+    open_field(mut writer)
+    if self < 0 {
+      put_word(mut writer, word: 1)
+      put_word(mut writer, word: u64(-self) except 0)
+    } else {
+      put_word(mut writer, word: 0)
+      put_word(mut writer, word: u64(self) except 0)
+    }
+    close_field(mut writer)
+  }
+}
+
+impl FlatDecode for Int {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    open_read(mut reader)!
+    negative := take_word(mut reader)! == 1
+    word := take_word(mut reader)!
+    close_read(mut reader)
+    magnitude := Int(word)
+    if negative {
+      Ok(-magnitude)
+    } else {
+      Ok(magnitude)
+    }
+  }
+}
+
+impl[T: FlatEncode] FlatEncode for []T {
+  fn put_field(self, mut writer: PayloadWriter) {
+    open_field(mut writer)
+    put_word(mut writer, word: u64(self.len()))
+    for item in self {
+      item.put_field(mut writer)
+    }
+    close_field(mut writer)
+  }
+}
+
+impl[T: FlatDecode] FlatDecode for []T {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    open_read(mut reader)!
+    word := take_word(mut reader)!
+    count := usize(word)
+    if count > reader.words.len() + reader.texts.len() + 64 {
+      return Err(EndOfBytes)
+    }
+    mut items: []T = list_with_room(room: count)
+    for _ in 0..count {
+      mut items.push(T.take_field(mut reader)!)
+    }
+    close_read(mut reader)
+    Ok(items)
+  }
+}
+
+impl[T: FlatEncode] FlatEncode for T? {
+  fn put_field(self, mut writer: PayloadWriter) {
+    open_field(mut writer)
+    match self {
+      Some(held) => {
+        put_word(mut writer, word: 1)
+        held.put_field(mut writer)
+      },
+      None => put_word(mut writer, word: 0),
+    }
+    close_field(mut writer)
+  }
+}
+
+impl[T: FlatDecode] FlatDecode for T? {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    open_read(mut reader)!
+    held: T? = if take_word(mut reader)! == 1 {
+      Some(T.take_field(mut reader)!)
+    } else {
+      None
+    }
+    close_read(mut reader)
+    Ok(held)
+  }
+}
+
+derived impl[T: Record] FlatEncode for T {
+  fn put_field(self, mut writer: PayloadWriter) {
+    open_field(mut writer)
+    for f in T.fields {
+      f.get(self).put_field(mut writer)
+    }
+    close_field(mut writer)
+  }
+}
+
+derived impl[T: Record] FlatDecode for T {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    open_read(mut reader)!
+    value: T = T { f: FlatDecode.take_field(mut reader)! for f in T.fields }
+    close_read(mut reader)
+    Ok(value)
+  }
+}
+
+derived impl[T: Sum] FlatEncode for T {
+  fn put_field(self, mut writer: PayloadWriter) {
+    form := writer.form_level
+    writer.form_level = false
+    match self {
+      m(payload) => {
+        if !form {
+          put_word(mut writer, word: u64(i))
+        }
+        payload.put_field(mut writer)
+      } for (i, m) in T.members.enumerate(),
+      m => {
+        if !form {
+          put_word(mut writer, word: u64(i))
+        }
+        match m.kind {
+          RecordKind { fields } => {
+            for f in fields {
+              f.get(self).put_field(mut writer)
+            }
+          },
+          BuiltinKind => self.put_field(mut writer),
+          AtomKind => (),
+          WrapperKind => (),
+        }
+      } for (i, m) in T.members.enumerate(),
+    }
+  }
+}
+
+derived impl[T: Sum] FlatDecode for T {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    given := reader.form_place
+    reader.form_place = None
+    place := match given {
+      Some(member) => member,
+      None => {
+        word := take_word(mut reader)!
+        usize(word)
+      },
+    }
+    match place {
+      i => match m.kind {
+        AtomKind => m,
+        WrapperKind => m(FlatDecode.take_field(mut reader)!),
+        RecordKind { fields } => m { f: FlatDecode.take_field(mut reader)! for f in fields },
+        BuiltinKind => FlatDecode.take_field(mut reader)!,
+      } for (i, m) in T.members.enumerate(),
+      _ => Err(UnknownPlace),
+    }
+  }
+}
+
+/// A call's target: a sum of members with fields, so a field of variable size, written by hand since a generic sum is written in place (its form's, or an atom's one word).
+impl FlatEncode for Target {
+  fn put_field(self, mut writer: PayloadWriter) {
+    open_field(mut writer)
+    match self {
+      Static { definition, written_as } => {
+        put_word(mut writer, word: 0)
+        put_id(mut writer, key: definition)
+        written_as.put_field(mut writer)
+      },
+      Bound { type_parameter, method } => {
+        put_word(mut writer, word: 1)
+        type_parameter.put_field(mut writer)
+        put_id(mut writer, key: method)
+      },
+      Dynamic { method } => {
+        put_word(mut writer, word: 2)
+        put_id(mut writer, key: method)
+      },
+      Value { .. } => put_word(mut writer, word: 3),
+    }
+    close_field(mut writer)
+  }
+}
+
+impl FlatDecode for Target {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    open_read(mut reader)!
+    place := take_word(mut reader)!
+    target: Target = if place == 0 {
+      definition := taken(mut reader)!
+      written_as := taken(mut reader)!
+      Static { definition, written_as }
+    } else if place == 1 {
+      type_parameter := taken(mut reader)!
+      method := taken(mut reader)!
+      Bound { type_parameter: node_index(type_parameter), method }
+    } else if place == 2 {
+      Dynamic { method: taken(mut reader)! }
+    } else if place == 3 {
+      Value { function: taken(mut reader)! }
+    } else {
+      return Err(UnknownPlace)
+    }
+    close_read(mut reader)
+    Ok(target)
+  }
+}
+
+/// A literal number: a field of variable size, written by hand as `Target` is.
+impl FlatEncode for LiteralNumber {
+  fn put_field(self, mut writer: PayloadWriter) {
+    open_field(mut writer)
+    match self {
+      Small(value) => {
+        put_word(mut writer, word: 0)
+        value.put_field(mut writer)
+      },
+      Large(bytes) => {
+        put_word(mut writer, word: 1)
+        bytes.put_field(mut writer)
+      },
+    }
+    close_field(mut writer)
+  }
+}
+
+impl FlatDecode for LiteralNumber {
+  fn take_field(mut reader: PayloadReader) -> Self ! TreeDecodeError {
+    open_read(mut reader)!
+    place := take_word(mut reader)!
+    number: LiteralNumber = if place == 0 {
+      Small(taken(mut reader)!)
+    } else {
+      bytes := taken(mut reader)!
+      Large(bytes)
+    }
+    close_read(mut reader)
+    Ok(number)
+  }
+}
+
+/// An atom's place among its sum's members, and the atom of a place.
+pub contract Numbered {
+  fn atom_number(self) -> u64
+  fn atom_of_number(_number: u64) -> Self ! TreeDecodeError
+}
+
+derived impl[T: Sum] Numbered for T {
+  fn atom_number(self) -> u64 {
+    match self {
+      m => u64(i) for (i, m) in T.members.enumerate(),
+    }
+  }
+  fn atom_of_number(_number: u64) -> Self ! TreeDecodeError {
+    match usize(_number) {
+      i => match m.kind {
+        AtomKind => m,
+        WrapperKind => return Err(UnknownPlace),
+        RecordKind { .. } => return Err(UnknownPlace),
+        BuiltinKind => return Err(UnknownPlace),
+      } for (i, m) in T.members.enumerate(),
+      _ => Err(UnknownPlace),
+    }
+  }
+}
+
+/// The flat form with its payload columns filled: each node's own fields written by `writer`, whose words and texts it takes; its slots are the writer's so far, the module's once every definition is written.
+pub fn with_payloads(flat: FlatDefinition, mut writer: PayloadWriter) -> FlatDefinition {
+  writer.words = list_with_room(room: flat.nodes.len() * 3)
+  writer.texts = []
+  mut starts: []u32 = list_with_room(room: flat.nodes.len() + 1)
+  mut starts.push(0)
+  for node in flat.nodes {
+    put_node_payload(mut writer, node)
+    mut starts.push(u32(writer.words.len()) except 0)
+  }
+  FlatDefinition {
+    ...flat,
+    payload_starts: starts,
+    payloads: writer.words,
+    texts: writer.texts,
+    slots: writer.slots,
+  }
+}
+
+/// The definition a flat form with payload columns holds, its boxes built again bottom-up into `nodes`; `types` are its module's types by place. Every node but the definitions comes first, in index order; then the definitions, each after its bodies, which elaboration leaves out of its children (`syntax.flat.flatten`).
+pub fn unflattened(flat: FlatDefinition, types: []Expression) -> FlatDefinition ! TreeDecodeError {
+  count := flat.parents.len()
+  mut built: []Node = list_with_room(room: count)
+  for at in 0..count {
+    if node_class(kind: flat.kinds[at].atom_number()) == 0 {
+      mut built.push(DefinitionNode(EMPTY_DEFINITION))
+      continue
+    }
+    node := rebuilt_node(flat, types, at, bodies: [], built)!
+    mut built.push(node)
+  }
+  for at in 0..count {
+    if node_class(kind: flat.kinds[at].atom_number()) == 0 {
+      mut bodies: []usize = []
+      for root in at + 1..count {
+        if usize(flat.parents[root]) == at + 1 && !is_child(flat, parent: at, child: root) {
+          mut bodies.push(root)
+        }
+      }
+      node := rebuilt_node(flat, types, at, bodies, built)!
+      built[at] = node
+      ()
+    }
+  }
+  FlatDefinition { ...flat, nodes: built }
+}
+
+/// Whether `child` is among `parent`'s children.
+fn is_child(flat: FlatDefinition, parent, child: usize) -> Bool {
+  for place in usize(flat.child_starts[parent])..usize(flat.child_starts[parent + 1]) {
+    if usize(flat.children[place]) == child {
+      return true
+    }
+  }
+  false
+}
+
+/// Node `at` built from its words and its children's boxes in `built`, then the bodies' roots for a definition's own node.
+fn rebuilt_node(
+  flat: FlatDefinition,
+  types: []Expression,
+  at: usize,
+  bodies: []usize,
+  built: []Node,
+) -> Node ! TreeDecodeError {
+  kind := flat.kinds[at].atom_number()
+  start := usize(flat.payload_starts[at])
+  mut reader := PayloadReader {
+    words: flat.payloads,
+    texts: flat.texts,
+    slots: flat.slots,
+    at: start,
+    start,
+  }
+  for place in usize(flat.child_starts[at])..usize(flat.child_starts[at + 1]) {
+    give_child(mut reader, child: built[usize(flat.children[place])])
+  }
+  for body in bodies {
+    give_child(mut reader, child: built[body])
+  }
+  children_in_field_order(mut reader, kind)
+  take_node_payload(mut reader, kind, types, placed: type_place(flat, node: at))
+}
+
+/// What stands for a definition's own node until it is built.
+let EMPTY_DEFINITION: Definition = Definition {
+  id: Id { module_id: 0, id: 0 },
+  public: false,
+  form: Constant {
+    type_: Expression { type_: None, form: SelfType, place: 0 },
+    value: Expression { type_: None, form: SelfType, place: 0 },
+  },
+}
+
+/// Whether `types` hold each node's type at its place in `flat.types`, as its module's types do once its places are settled (`syntax.places`).
+pub fn types_at_places(flat: FlatDefinition, types: []Expression) -> Bool {
+  ?hole
+}
+
+/// `with_payloads` as a value: the writer's state after it is left out.
+pub fn payloads_of(flat: FlatDefinition, writer: PayloadWriter) -> FlatDefinition {
+  mut written := writer
+  with_payloads(flat, writer: mut written)
+}
+
+/// A definition's flat form read back with its boxes is the definition, up to where its types are kept: `unflattened` undoes `with_payloads`.
+law unflatten_round_trip(flat: FlatDefinition, writer: PayloadWriter, types: []Expression)
+  requires types_at_places(flat, types) && usize(flat.own_node) < flat.nodes.len()
+  holds match unflattened(flat: payloads_of(flat, writer), types) {
+    Ok(read) => match (read.nodes.get(usize(read.own_node)), flat.nodes.get(usize(flat.own_node))) {
+      (Some(DefinitionNode(rebuilt)), Some(DefinitionNode(original))) => without_places(
+        module: Module { ...EMPTY_MODULE, definitions: [rebuilt] },
+      )
+        == without_places(module: Module { ...EMPTY_MODULE, definitions: [original] }),
+      _ => false,
+    },
+    Err(_) => false,
+  }
+  by ?hole
+
+/// A module of no definitions, names, docs or comments.
+let EMPTY_MODULE: Module = Module {
+  doc: [],
+  imports: [],
+  definitions: [],
+  names: Dict {},
+  local_names: Dict {},
+  docs: Dict {},
+  comments: Dict {},
+}

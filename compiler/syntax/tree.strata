@@ -1,5 +1,6 @@
 //! The stored tree of SPEC.md section 3: every node and its fields.
 
+use syntax.flat_payload.{FlatEncode, FlatDecode}
 use syntax.codec.{
   TreeEncode,
   TreeDecode,
@@ -167,7 +168,7 @@ pub fn number_of(modules: Modules, path: ModulePath) -> u32 {
 pub derive TreeEncode, TreeDecode for
 type Definition = { pub id: Id, pub public: Bool, pub form: DefinitionForm }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type DefinitionForm =
   | Function {
     pub type_parameters: []TypeParameter,
@@ -364,7 +365,7 @@ pub fn take_type(mut reader: TreeReader) -> Expression? ! TreeDecodeError {
   Ok(Some(held))
 }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type ExpressionForm =
   | Integer { pub value: LiteralNumber }
   | Decimal { pub digits: LiteralNumber, pub exponent: Int }
@@ -458,7 +459,7 @@ type Target =
   | Dynamic { pub method: Id }
   | Value { pub function: Expression }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type Argument = { pub parameter: Id, pub value: Expression }
 
 pub derive TreeEncode, TreeDecode for
@@ -469,13 +470,13 @@ type Parameter = {
   pub default: Expression?,
 }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type ParameterMode =
   | Plain
   | Mutable
   | Capability
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type FieldValue = { pub field: Id, pub value: Expression }
 
 pub derive TreeEncode, TreeDecode for
@@ -510,7 +511,7 @@ type Statement =
 
 pub type Pattern = { pub type_: Expression?, pub form: PatternForm }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type PatternForm =
   | Wildcard
   | Binding { pub mutable: Bool }
@@ -545,13 +546,13 @@ impl TreeDecode for Pattern {
   }
 }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type FieldPattern = { pub field: Id, pub pattern: Pattern }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type CalcStep = { pub relation: Id, pub value: Expression, pub proof: Expression? }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type Procedure =
   | Arithmetic
   | Nonlinear
@@ -569,7 +570,7 @@ type Arm = {
 }
 
 /// The `for pattern in iterable` of an arm comprehension.
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type ArmGenerator = { pub pattern: Pattern, pub iterable: Expression }
 
 pub derive TreeEncode, TreeDecode for
@@ -586,7 +587,7 @@ type RaceArm = {
 pub derive TreeEncode, TreeDecode for
 type Field = { pub id: Id, pub public: Bool, pub type_: Expression, pub default: Expression? }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type Variance =
   | Covariant
   | Contravariant
@@ -595,27 +596,27 @@ type Variance =
 pub derive TreeEncode, TreeDecode for
 type Clause = { pub assumed_: Bool, pub form: ClauseForm }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type ClauseForm =
   | Requires { pub condition: Expression }
   | Ensures { pub condition: Expression }
   | Decreases { pub measures: []Expression }
   | Modifies { pub places: []Expression }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type ForeignLanguage =
   | C
   | Rust
   | Python
   | TypeScript
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type ModelDeclaration = { pub id: Id, pub type_: Expression }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type ModelValue = { pub model: Id, pub value: Expression }
 
-pub derive TreeEncode, TreeDecode for
+pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type LawProof = { pub law_: Id, pub proof: Expression? }
 
 /// A node of a module: its definition's id and its index.
