@@ -31,6 +31,7 @@ fn main(cap console: Console) {
   shapes(cap console)
   kinds(cap console)
   tokens(cap console)
+  generic_sums(cap console)
 }
 
 type Shape =
@@ -95,4 +96,27 @@ fn tokens(cap console: Console) {
   console.print(
     f"{words.get(1) == Some(Mark("("))} {words.get(0) == Some(Mark("("))} {words.get(2) == None}",
   )
+}
+
+type Pair[A, B] =
+  | Left(A)
+  | Right(B)
+  | Neither
+
+fn generic_sums(cap console: Console) {
+  results: [](s64 ! String) = [1, "no"]
+  console.print(f"{results.get(0)} {results.get(1)} {results.get(2)}")
+  console.print(
+    f"{results.get(0) == Some(Ok(1))} {results.get(1) == Some(Err("no"))} {results.get(0) == Some(Err("no"))}",
+  )
+  pairs: []Pair[String, u8] = ["l", 2, Neither]
+  for i in 0..4 {
+    match pairs.get(i) {
+      Some(Left(text)) => console.print(f"left {text}"),
+      Some(Right(n)) => console.print(f"right {n}"),
+      Some(Neither) => console.print("neither"),
+      None => console.print("none"),
+    }
+  }
+  console.print(f"{pairs.get(2) == Some(Neither)} {pairs.get(1) == Some(Right(2))}")
 }
