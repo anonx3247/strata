@@ -1,0 +1,28 @@
+//! The build target's facts as constants (SPEC.md 7.7): the compiler gives each for the target it builds for.
+
+/// The bits of a machine word: 64 on arm64, 32 on a 32-bit target.
+pub let WORD_BITS: s64 = word_bits()
+
+/// The bytes of a machine word, and of a pointer, which lies on it.
+pub let WORD_BYTES: s64 = WORD_BITS / 8
+
+/// The bytes of a cache line: 128 on Apple's arm64 cores, 64 on most others. Values written by different tasks that share a line slow each other down (false sharing): `align CACHE_LINE` keeps them apart (SPEC.md 10.2).
+pub let CACHE_LINE: s64 = cache_line_bytes()
+
+/// The bytes of the operating system's page: 16384 on macOS arm64, 4096 on most others. What memory is mapped and given back in.
+pub let SYSTEM_PAGE_BYTES: s64 = system_page_bytes()
+
+/// The target's word size in bits: the compiler gives the build target's while compiling, in place of this body, which is arm64 macOS's.
+fn word_bits() -> s64 where it == 32 || it == 64 {
+  64
+}
+
+/// The target's cache line in bytes: the compiler gives the build target's while compiling, in place of this body, which is arm64 macOS's.
+fn cache_line_bytes() -> s64 where it == 64 || it == 128 {
+  128
+}
+
+/// The target's system page in bytes: the compiler gives the build target's while compiling, in place of this body, which is arm64 macOS's.
+fn system_page_bytes() -> s64 where it == 4096 || it == 16384 {
+  16384
+}
