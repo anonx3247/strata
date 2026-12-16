@@ -8577,8 +8577,7 @@ fn spawn_task(
   scope_: SlotIndex?,
   closure: ValueIndex,
   result: Expression,
-  is_supervised: Bool,
-  is_split: Bool,
+  is_supervised, is_split: Bool,
   stack, placement: SlotIndex?,
 ) -> ValueIndex {
   kind := kind_of(mut l, given: result)
