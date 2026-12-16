@@ -339,7 +339,8 @@ type ExpressionForm =
   | Iff { pub left: Expression, pub right: Expression }
   | Not { pub value: Expression }
   | Is { pub subject: Expression, pub pattern: Pattern }
-  | Scope { pub body: Expression }
+  // `moved`: the variables `scope move a, b { … }` hands to the scope's tasks, read-only (SPEC.md 9.6)
+  | Scope { pub body: Expression, pub moved: []Expression = [] }
   // `given`: the binds of the spawned call's arguments the spawner evaluates and moves in (SPEC.md 9.6), read in `task` by their binders
   | Spawn {
     pub given:       []Statement = [],

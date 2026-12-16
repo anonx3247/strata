@@ -23,6 +23,7 @@ use backend.mir.{
   Instruction,
   Operation,
   ValueType,
+  Aggregate,
   Kind,
   Plain,
   Counted,
@@ -502,13 +503,15 @@ fn with_library_results(
 /// `counted_program`, given its context.
 fn counted_with(_program: Program, context: CountingContext) -> Program {
   results := context.results
+  (keeping, prepared_all) := keeping_and_prepared(_program, results, library: context.library)
   counting := Counting {
     results,
-    keeping: keeping_of(_program, results, library: context.library),
+    keeping,
     parts: _program.aggregate_parts,
     finishes: context.finishes,
     owning: owning_of(results),
     unwinds: program_unwinds(program: _program),
+    prepared: prepared_all,
   }
   Program {
     functions: spread(context: counting, items: _program.functions, work: counted_at),
@@ -534,6 +537,8 @@ type Counting = {
   owning: Set[String],
   /// What the program's calls may unwind (`program_unwinds`).
   unwinds: Unwinds,
+  /// Each routine's facts and copies left out as finding the kept parameters had them (`prepared`), by position: `counted_at` takes them for a routine that keeps nothing.
+  prepared: []Prepared = [],
 }
 
 /// The routines whose result kind `results` gives counted.
@@ -549,10 +554,11 @@ fn owning_of(results: Dict[String, Kind]) -> Set[String] {
 
 /// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
 fn counted_at(counting: Counting, position: usize, function: Routine) -> Routine {
-  mut counted_routine := counted(
-    results: counting.results,
-    keeping: counting.keeping,
-    routine: function,
+  mut counted_routine := counted_reusing(
+    results:  counting.results,
+    keeping:  counting.keeping,
+    prepared: counting.prepared.get(position),
+    routine:  function,
   )
   counted_routine.cleanups = routine_cleanups(
     owning:  counting.owning,
@@ -866,6 +872,15 @@ fn keeping_of(
   results: Dict[String, Kind],
   library: Dict[String, LibraryRoutine] = Dict {},
 ) -> Dict[String, Set[ValueIndex]] {
+  keeping_and_prepared(_program, results, library).0
+}
+
+/// `keeping_of`, with each routine's `Prepared`, by position.
+fn keeping_and_prepared(
+  _program: Program,
+  results: Dict[String, Kind],
+  library: Dict[String, LibraryRoutine] = Dict {},
+) -> (Dict[String, Set[ValueIndex]], []Prepared) {
   preparing := Preparing { results, borrowing: always_borrowing(_program) }
   prepared_all: []Prepared = spread(context: preparing, items: _program.functions, work: prepared)
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
@@ -951,7 +966,7 @@ fn keeping_of(
       None => {},
     }
   }
-  keeping
+  (keeping, prepared_all)
 }
 
 /// What finding the kept parameters takes from the whole program: its routines' result kinds, and the routines that keep no parameter (`always_borrowing`).
@@ -959,6 +974,9 @@ type Preparing = { results: Dict[String, Kind], borrowing: Set[String] }
 
 /// What finding the kept parameters needs of one routine: the routine without copies, its hand-offs, the parameters of callees it passes a value of no known kind (`unknown_arguments`), and its counted parameters that it does not refuse to keep.
 type Prepared = {
+  /// `complete_kinds` of the routine, keeping nothing.
+  facts: Facts,
+  /// `without_copies` of `facts` and the routine.
   direct:    Routine,
   hand_offs: HandOffs,
   unknown:   Dict[String, Set[ValueIndex]],
@@ -973,6 +991,7 @@ fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared
   unknown_arguments(facts, routine, mut unknown)
   if routine.by_hand || preparing.borrowing.contains(routine.name) {
     return Prepared {
+      facts,
       direct,
       hand_offs: HandOffs { refused: index_set(), given: [], calls: [] },
       unknown,
@@ -987,7 +1006,7 @@ fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared
       mut held.push(ValueIndex(parameter))
     }
   }
-  Prepared { direct, hand_offs: found, unknown, held }
+  Prepared { facts, direct, hand_offs: found, unknown, held }
 }
 
 /// What the pass knows of a routine before it rewrites it: each counted value's and slot's kind, the values that are never a block's address, the slots only lent a parameter, the slots whose address is taken, and the parameters the routine keeps.
@@ -1323,6 +1342,152 @@ noalloc fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool
   for argument in _arguments {
     if !flagged(lasting, argument) && !flagged(never, argument) {
       return false
+    }
+  }
+  true
+}
+
+/// The bit of a parameter in a mask of parameters: those from 63 on share the last bit.
+noalloc fn parameter_bit(parameter: usize) -> u64 {
+  one: u64 = 1
+  if parameter < 63 {
+    one << u64(parameter)
+  } else {
+    one << 63
+  }
+}
+
+/// The mask at an index of a list of masks: 0 past its end.
+noalloc fn mask_at(masks: []u64, at: usize) -> u64 {
+  if at < masks.len() {
+    masks.item(at)
+  } else {
+    0
+  }
+}
+
+/// The masks of several values, joined.
+pub noalloc fn masks_of(masks: []u64, values: []ValueIndex) -> u64 {
+  mut joined: u64 = 0
+  for value in values {
+    joined = joined | mask_at(masks, at: value.value)
+  }
+  joined
+}
+
+/// The parameters each value and slot of a routine is reached from, as masks (`parameter_bit`).
+pub type Reach = { pub values: []u64, pub slots: []u64 }
+
+/// A value reached from what the bits of `mask` stand for.
+pub type ReachSeed = { pub value: ValueIndex, pub mask: u64 }
+
+/// The masks (`parameter_bit`) each value and slot of a routine is reached from, starting from `seeds`: through a slot written and read, a view as another type, a word loaded or extracted from a reached block or aggregate, an aggregate built from or given a reached word, and a call's result that its callee lends or gives as a plain word (`results`) when an argument is reached. Only a value `counted` says is counted, or an aggregate, is reached.
+pub fn reach_of(
+  results: Dict[String, Kind],
+  counted: []Bool,
+  seeds: []ReachSeed,
+  routine: Routine,
+) -> Reach {
+  mut values: []u64 = filled_list(count: routine.value_kinds.len(), item: 0)
+  for seed in seeds {
+    if seed.value.value < values.len() {
+      values[seed.value.value] = values.item(seed.value.value) | seed.mask
+      ()
+    }
+  }
+  mut slots: []u64 = filled_list(count: routine.slots, item: 0)
+  mut changed := true
+  while changed {
+    changed = false
+    for block in routine.blocks {
+      for instruction in block.instructions {
+        own := instruction.defines
+        reached: u64 = match instruction.operation {
+          ReadSlot(slot) => mask_at(masks: slots, at: slot.value),
+          WriteSlot { slot, value } => {
+            joined := mask_at(masks: slots, at: slot.value)
+              | mask_at(masks: values, at: value.value)
+            if slot.value < slots.len() && joined != slots.item(slot.value) {
+              slots[slot.value] = joined
+              changed = true
+            }
+            0
+          },
+          SwapSlot { slot, value } => {
+            joined := mask_at(masks: slots, at: slot.value)
+              | mask_at(masks: values, at: value.value)
+            if slot.value < slots.len() && joined != slots.item(slot.value) {
+              slots[slot.value] = joined
+              changed = true
+            }
+            joined
+          },
+          Same(value) => mask_at(masks: values, at: value.value),
+          Load { address, .. } => mask_at(masks: values, at: address.value),
+          ExtractWord { aggregate, .. } => mask_at(masks: values, at: aggregate.value),
+          Assemble(parts) => masks_of(masks: values, values: parts),
+          InsertWord { aggregate, value, .. } => mask_at(masks: values, at: aggregate.value)
+            | mask_at(masks: values, at: value.value),
+          CallNamed { function, arguments } => if results.get(function) is Some(Counted { .. }) {
+            0
+          } else {
+            masks_of(masks: values, values: arguments)
+          },
+          _ => 0,
+        }
+        if reached != 0
+          && own.value < values.len()
+          && (flagged(counted, own) || instruction.gives is Aggregate { .. }) {
+          joined := values.item(own.value) | reached
+          if joined != values.item(own.value) {
+            values[own.value] = joined
+            changed = true
+          }
+        }
+      }
+    }
+  }
+  Reach { values, slots }
+}
+
+/// The parameters reached by the value an operation gives a holder to, or counts: a store, a word put in place, a value made unique, and a count operation.
+noalloc fn counted_reach(reach: Reach, operation: Operation) -> u64 {
+  match operation {
+    Store { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Replace { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Unique { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Dup(value) => mask_at(masks: reach.values, at: value.value),
+    Retain(value) => mask_at(masks: reach.values, at: value.value),
+    Release { value, .. } => mask_at(masks: reach.values, at: value.value),
+    Drop { value, .. } => mask_at(masks: reach.values, at: value.value),
+    TakeOut { value, .. } => mask_at(masks: reach.values, at: value.value),
+    _ => 0,
+  }
+}
+
+/// Whether a counted routine counts no block reached from `seeds`: no `Dup`, `Drop`, `TakeOut`, `Retain` or `Release` is of a value `reach_of` reaches from one.
+pub fn counts_nothing_reached(
+  results: Dict[String, Kind],
+  seeds: []ReachSeed,
+  routine: Routine,
+) -> Bool {
+  if routine.by_hand || seeds.len() == 0 {
+    return true
+  }
+  counted := [is_counted(kind) for kind in routine.value_kinds]
+  reach := reach_of(results, counted, seeds, routine)
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      operation := instruction.operation
+      if operation is Dup
+        || operation is Drop
+        || operation is TakeOut
+        || operation is Retain
+        || operation is Release {
+        if counted_reach(reach, operation) != 0 {
+          return false
+        }
+      }
     }
   }
   true
@@ -2339,6 +2504,23 @@ pub fn counted(
   counted_from(facts, direct: without_copies(facts, routine), keeping, routine)
 }
 
+/// `counted`, taking the facts and copies left out from `prepared` when the routine keeps nothing: `prepared` found them keeping nothing too.
+fn counted_reusing(
+  results: Dict[String, Kind],
+  keeping: Dict[String, Set[ValueIndex]],
+  prepared: Prepared?,
+  routine: Routine,
+) -> Routine {
+  match prepared {
+    Some(found) => if !routine.by_hand && keeping.get(routine.name) is None {
+      counted_from(facts: found.facts, direct: found.direct, keeping, routine)
+    } else {
+      counted(results, keeping, routine)
+    },
+    None => counted(results, keeping, routine),
+  }
+}
+
 /// `counted`, given the routine's facts and the routine without copies those facts give.
 fn counted_from(
   facts: Facts,
@@ -2410,6 +2592,7 @@ fn counted_from(
     looped_callees: routine.looped_callees,
     bounded_in: routine.bounded_in,
     task_body: routine.task_body,
+    lent_values: routine.lent_values,
   }
 }
 
@@ -3263,3 +3446,37 @@ law counts_are_invisible(translated: TranslatedProgram, world: World, steps: Int
     second: run(program: counted_program(translated), world, counts: Ignored, steps),
   )
   by ?proof_of_counts_are_invisible
+
+/// A routine that keeps nothing counts the same from the facts and copies left out found keeping nothing (as `prepared` has them) as from its own.
+law reused_facts_count_alike(
+  results: Dict[String, Kind],
+  keeping: Dict[String, Set[ValueIndex]],
+  hand_offs: HandOffs,
+  unknown: Dict[String, Set[ValueIndex]],
+  held: []ValueIndex,
+  routine: Routine,
+)
+  requires !routine.by_hand && keeping.get(routine.name) is None
+  holds counted_reusing(
+    results,
+    keeping,
+    prepared: Prepared {
+      facts: complete_kinds(results, kept: Set {}, routine),
+      direct: without_copies(facts: complete_kinds(results, kept: Set {}, routine), routine),
+      hand_offs,
+      unknown,
+      held,
+    },
+    routine,
+  )
+    == counted(results, keeping, routine)
+
+/// `prepared` finds a routine's facts keeping nothing, and the copies left out those facts give.
+law prepared_keeps_nothing(preparing: Preparing, position: usize, routine: Routine)
+  holds prepared(preparing, position, routine).facts
+    == complete_kinds(results: preparing.results, kept: Set {}, routine)
+    && prepared(preparing, position, routine).direct
+      == without_copies(
+        facts: complete_kinds(results: preparing.results, kept: Set {}, routine),
+        routine,
+      )

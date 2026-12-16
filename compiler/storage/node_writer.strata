@@ -691,7 +691,12 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_head(mut writer, tag, typed)
       put(mut writer, value: choices.len())
     },
-    Scope { .. } => put_head(mut writer, tag, typed),
+    Scope { moved, .. } => if moved.len() == 0 {
+      put_head(mut writer, tag, typed)
+    } else {
+      put_flagged_head(mut writer, tag, flags: [true], typed)
+      put(mut writer, value: moved.len())
+    },
     Spawn { given, supervised_, stack, on, .. } => {
       put_flagged_head(
         mut writer,

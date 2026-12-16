@@ -1,0 +1,30 @@
+//! `scope move` (SPEC.md 9.6): a list of words handed to four tasks read-only, each reading it in place; at the scope's end it is the parent's again.
+
+use std.io.Console
+
+/// The bytes of the words from `first`, every `step`th.
+fn bytes_from(words: []String, first, step: usize) -> usize {
+  mut total: usize = 0
+  mut at := first
+  while at < words.len()
+    invariant at >= 0 {
+    total += words[at].byte_len()
+    at += step
+  }
+  total
+}
+
+fn main(cap console: Console) {
+  words := [f"word {index}" for index in 0..1000]
+  totals: []usize = scope move words {
+    tasks: []Task[usize] = [(spawn bytes_from(words, first: task, step: 4)) for task in 0..4]
+    [await task for task in tasks]
+  }
+  mut sum: usize = 0
+  for total in totals {
+    sum += total
+  }
+  console.print(f"tasks: {totals.len()}")
+  console.print(f"bytes: {sum}")
+  console.print(f"the last word: {words[999]}")
+}

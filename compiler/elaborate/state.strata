@@ -88,6 +88,7 @@ pub type State = {
   pub arc_bounds:        []ArcBound = [],       // the variables bound to an `arc { … }`: each is refused once its value is found to reach no task (SPEC.md 10.5)
   pub pending_captures:  []PendingCapture = [], // the variables `owned(...)` takes: each is refused once another holder of its value is found (SPEC.md 10.7)
   pub pending_owned:     []PendingOwned = [],
+  pub scope_moved:       []ScopeMoved = [],     // the variables an open `scope move` holds read-only (SPEC.md 9.6)
   pub region_values:     []RegionValue = [],    // the variables bound to a frozen region's values, and the regions closed so far, each with where (SPEC.md 10.4)
   pub closed_regions:    []usize = [],
   pub region_reads:      []usize = [],          // the regions read so far, and the variables assigned or given as `mut`, for `region_parts_kept`
@@ -157,7 +158,12 @@ pub type PartGiven = {
   pub callee_name:    String,
   pub parameter_name: String,
   pub argument:       String,
+  /// Whether `argument` is a variable moved into a scope (`scope move`, SPEC.md 9.6) rather than a frozen region's value.
+  pub moved: Bool = false,
 }
+
+/// A variable `scope move` hands to a scope's tasks, read-only until the scope's end (SPEC.md 9.6).
+pub type ScopeMoved = { pub binder: usize, pub name: String }
 
 pub type OwnedLend = {
   pub callee:         Id,
@@ -383,11 +389,11 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.spawning_names = []
   state.capture_floor = 1000000
   state.region_values = []
+  state.scope_moved = []
   state.closed_regions = []
   state.region_reads = []
   state.written_binders = []
   state.region_tasks = []
-  state.parts_given = []
   state.lambda_holds = false
   state.holding_names = []
   state.argument_name = false

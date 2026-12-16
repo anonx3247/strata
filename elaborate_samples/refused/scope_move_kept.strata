@@ -1,0 +1,13 @@
+// expect: `remembered` keeps its parameter `names` (it stores, sends, returns or moves it), and `names` is moved into this scope (`scope move`), and nothing may keep a part of it
+fn remembered(names: []String, mut seen: [][]String) {
+  mut seen.push(names)
+}
+
+fn f() -> usize {
+  names := ["a", "b"]
+  mut seen: [][]String = []
+  scope move names {
+    remembered(names, mut seen)
+  }
+  seen.len()
+}
