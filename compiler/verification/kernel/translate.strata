@@ -11210,7 +11210,7 @@ fn truncated_remainder_bounds(mut t: Translator) -> () ! ProofError {
   ()
 }
 
-/// The kernel's function for a primitive of core's `Int` that has one, by the name core declares it with.
+/// The kernel's function for a primitive of one of core's integer types that has one, by the name core declares it with.
 fn integer_primitive(_primitive: String) -> String? {
   if _primitive == "Div.Int.div" {
     "Integer.divide"
@@ -11218,9 +11218,18 @@ fn integer_primitive(_primitive: String) -> String? {
     "Integer.remainder"
   } else if _primitive == ".Int.abs" {
     "Integer.distance"
+  } else if integer_typed(_primitive, method: "max") {
+    "Integer.maximum"
+  } else if integer_typed(_primitive, method: "min") {
+    "Integer.minimum"
   } else {
     None
   }
+}
+
+/// Whether `_primitive` is `method` of an integer type, whose values the kernel reads as integers.
+fn integer_typed(_primitive, method: String) -> Bool {
+  [".Int.", ".usize.", ".Signed.", ".Unsigned."].any(home -> _primitive == home + method)
 }
 
 /// Whether a term names `name`.

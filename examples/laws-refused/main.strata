@@ -1267,3 +1267,18 @@ fn positive_odd(_n: usize) -> Bool {
 /// False: 1 is positive and odd.
 law one_is_not_positive_odd()
   holds !positive_odd(1)
+
+/// The larger of two lengths.
+fn longer(first, second: usize) -> usize {
+  first.max(second)
+}
+
+/// False: the larger of 3 and 5 is 5.
+law larger_is_first()
+  holds longer(first: 3, second: 5) == 3
+  by compute
+
+/// False: the smaller of -2 and 4 is -2.
+law smaller_is_second()
+  holds (-2).min(4) == 4
+  by compute
