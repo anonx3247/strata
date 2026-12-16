@@ -267,6 +267,8 @@ pub type Routine = {
   pub shared: Bool = false,
   /// Whether the routine is a spawned task's body: it runs in a task of its own, under no allocator, so a block under an allocator that names it keeps it as it is (SPEC.md 10.3).
   pub task_body: Bool = false,
+  /// The values nothing may count, as they reach blocks of variables moved into a scope (`scope move`, SPEC.md 9.6): a task body's reads of them, a lent copy's parameters given one.
+  pub lent_values: []ValueIndex = [],
   /// What each call's landing pad lets go of when the callee unwinds (SPEC.md 9.2), by the value the call defines. A call absent from it has no pad.
   pub cleanups: Dict[ValueIndex, Cleanup] = Dict {},
 }

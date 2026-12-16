@@ -1,0 +1,141 @@
+//! Lent copies (SPEC.md 9.6, "Moved into a scope"): a task's body calls `F$lent`, a copy of `F`, where it gives `F` a value reached from a variable moved into its scope, and so does each copy where it gives a callee a value reached from a parameter given one. The copies are counted as any routine; `values_counting_moved` names a routine whose counting would still change a moved value's counts.
+
+use backend.mir.{Program, Routine, BasicBlock, Instruction, Kind, ValueIndex, CallNamed, is_counted}
+use backend.mir.count.{ReachSeed, reach_of, masks_of, result_kinds, counts_nothing_reached}
+
+/// The name of the lent copy of the routine `name`.
+pub fn lent_name(name: String) -> String {
+  name + "$lent"
+}
+
+/// A program whose task bodies call lent copies with the values they read of moved variables, with those copies added, each once. A copy's `lent_values` are its parameters given such a value at some call.
+pub fn lent_copies(program: Program) -> Program {
+  if !has_tasks_lending(program) {
+    return program
+  }
+  results := result_kinds(program)
+  mut position: Dict[String, usize] = Dict {}
+  mut at: usize = 0
+  for routine in program.functions {
+    if !routine.by_hand {
+      mut position.insert(key: routine.name, value: at)
+    }
+    at += 1
+  }
+  mut functions := program.functions
+  mut lending := Lending { position, reached: Dict {}, order: [], queue: [] }
+  for index in 0..functions.len() {
+    routine := program.functions.item(index)
+    if routine.lent_values.len() > 0 {
+      functions[index] = retargeted(results, routine, mut lending)
+      ()
+    }
+  }
+  mut copies: Dict[String, Routine] = Dict {}
+  mut next: usize = 0
+  while next < lending.queue.len() {
+    name := lending.queue.item(next)
+    next += 1
+    match position.get(name) {
+      Some(index) => {
+        mut copy := program.functions.item(index)
+        copy.name = lent_name(name)
+        copy.lent_values = (lending.reached.get(name) or { Set {} }).to_list()
+        mut copies.insert(key: name, value: retargeted(results, routine: copy, mut lending))
+      },
+      None => {},
+    }
+  }
+  for name in lending.order {
+    match copies.get(name) {
+      Some(copy) => mut functions.push(copy),
+      None => {},
+    }
+  }
+  mut copied := program
+  copied.functions = functions
+  copied
+}
+
+/// The routines that may have lent copies, by name, with their positions; the parameters of each given a lent value so far; the routines in the order first given one; and those to copy again.
+type Lending = {
+  position: Dict[String, usize],
+  reached:  Dict[String, Set[ValueIndex]],
+  order:    []String,
+  queue:    []String,
+}
+
+/// `routine` with each call given a value reached from its `lent_values` calling the callee's lent copy, each callee whose reached parameters grew queued in `lending`.
+fn retargeted(results: Dict[String, Kind], routine: Routine, mut lending: Lending) -> Routine {
+  counted := [is_counted(kind) for kind in routine.value_kinds]
+  seeds := [ReachSeed { value, mask: 1 } for value in routine.lent_values]
+  reach := reach_of(results, counted, seeds, routine)
+  mut blocks: []BasicBlock = []
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, arguments } => {
+          if lending.position.contains(function)
+            && masks_of(masks: reach.values, values: arguments) != 0 {
+            before: Set[ValueIndex] = lending.reached.get(function) or { Set {} }
+            mut grown := before
+            mut place: usize = 0
+            for argument in arguments {
+              if masks_of(masks: reach.values, values: [argument]) != 0 {
+                mut grown.insert(ValueIndex(place))
+              }
+              place += 1
+            }
+            if grown.len() > before.len() {
+              if before.len() == 0 {
+                mut lending.order.push(function)
+              }
+              mut lending.reached.insert(key: function, value: grown)
+              mut lending.queue.push(function)
+            }
+            mut instructions.push(
+              Instruction {
+                ...instruction,
+                operation: CallNamed { function: lent_name(name: function), arguments },
+              },
+            )
+          } else {
+            mut instructions.push(instruction)
+          }
+        },
+        _ => mut instructions.push(instruction),
+      }
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  mut changed := routine
+  changed.blocks = blocks
+  changed
+}
+
+/// Whether a routine of `program` is a task body that reads a moved variable.
+fn has_tasks_lending(program: Program) -> Bool {
+  for routine in program.functions {
+    if routine.lent_values.len() > 0 {
+      return true
+    }
+  }
+  false
+}
+
+/// The routines of a counted program that count a value reached from their `lent_values`: a task body's reads of moved variables, a lent copy's parameters given one.
+pub fn values_counting_moved(program: Program) -> []String {
+  if !has_tasks_lending(program) {
+    return []
+  }
+  results := result_kinds(program)
+  mut found: []String = []
+  for routine in program.functions {
+    seeds := [ReachSeed { value, mask: 1 } for value in routine.lent_values]
+    if !counts_nothing_reached(results, seeds, routine) {
+      mut found.push(routine.name)
+    }
+  }
+  found
+}
