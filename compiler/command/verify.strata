@@ -604,7 +604,7 @@ fn decided_one(
 }
 
 /// The definitions in an order where each law comes before every definition that calls it; otherwise in their own order.
-fn law_ordered(walk: Walk, placed: []Placed) -> []Placed {
+fn law_ordered(mut walk: Walk, placed: []Placed) -> []Placed {
   table := walk.logic.index.table
   mut by_key: Dict[String, Placed] = Dict {}
   for item in placed {
@@ -613,14 +613,14 @@ fn law_ordered(walk: Walk, placed: []Placed) -> []Placed {
   mut ordered: []Placed = []
   mut placed_keys: Set[String] = Set {}
   for item in placed {
-    place_after_laws(walk, by_key, item, mut placed_keys, mut ordered)
+    place_after_laws(mut walk, by_key, item, mut placed_keys, mut ordered)
   }
   ordered
 }
 
 /// Adds `item` to `ordered` after the laws it calls that are among `by_key`, each added once.
 fn place_after_laws(
-  walk: Walk,
+  mut walk: Walk,
   by_key: Dict[String, Placed],
   item: Placed,
   mut placed_keys: Set[String],
@@ -631,9 +631,9 @@ fn place_after_laws(
     return
   }
   mut placed_keys.insert(key)
-  for stated_law in lemmas_reached(walk, placed: item) {
+  for stated_law in lemmas_reached(mut walk, placed: item) {
     match by_key.get(stated_law) {
-      Some(found) => place_after_laws(walk, by_key, item: found, mut placed_keys, mut ordered),
+      Some(found) => place_after_laws(mut walk, by_key, item: found, mut placed_keys, mut ordered),
       None => (),
     }
   }
@@ -660,7 +660,7 @@ fn laws_relied_on(mut walk: Walk, placed: []Placed, selector: String?) -> Set[St
     key := mut waiting.pop() or break
     match by_key.get(key) {
       Some(item) => {
-        for stated_law in lemmas_reached(walk, placed: item) {
+        for stated_law in lemmas_reached(mut walk, placed: item) {
           if !found.contains(stated_law) {
             mut found.insert(stated_law)
             mut waiting.push(stated_law)
@@ -883,7 +883,8 @@ pub fn verify_packages(
     console.print_error("strata verify: " + problem)
     return 1
   }
-  placed_ones := law_ordered(walk, placed: provable(walk, package))
+  provable_ones := provable(walk, package)
+  placed_ones := law_ordered(mut walk, placed: provable_ones)
   supporting := laws_relied_on(mut walk, placed: placed_ones, selector)
   mut proven_laws: Dict[String, Bool] = Dict {}
   mut law_names: Dict[String, String] = Dict {}

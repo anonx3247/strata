@@ -199,6 +199,10 @@ pub type Walk = {
   pub code:          String,
   pub stamp:         String,
   pub non_recursive: Dict[String, Bool],
+  /// The functions each definition calls by name, by key text (`direct_calls`).
+  pub direct_calls: Dict[String, []String] = Dict {},
+  /// The laws each definition reaches (`lemmas_reached`), by key text.
+  pub laws_reached: Dict[String, []String] = Dict {},
   /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
   pub items: Dict[Int, Int],
   /// The list each rest of a list pattern with items before it was taken from: the rest is a shorter part of the list.
@@ -2790,8 +2794,11 @@ fn called(node: Node, mut found: []String, table: Modules) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Call { target, .. } => match target {
-        Static { definition, .. } => if !found.contains(key_text(definition, table)) {
-          mut found.push(key_text(definition, table))
+        Static { definition, .. } => {
+          text := key_text(definition, table)
+          if !found.contains(text) {
+            mut found.push(text)
+          }
         },
         _ => (),
       },
@@ -3057,13 +3064,7 @@ fn reached_from(mut walk: Walk, from: String) -> Set[String] {
     key := mut waiting.pop() or break
     match walk.places.get(key) {
       Some(placed) => {
-        mut callees: []String = []
-        called(
-          node:  DefinitionNode(placed.function),
-          found: mut callees,
-          table: walk.logic.index.table,
-        )
-        for callee in callees {
+        for callee in direct_calls(mut walk, placed) {
           if !reached.contains(callee) {
             mut reached.insert(callee)
             mut waiting.push(callee)
@@ -3091,16 +3092,18 @@ fn law_hash(mut walk: Walk, stated_law: String) -> String {
 }
 
 /// The laws a definition calls by name, and those the functions it calls reach, through functions only: a law's own laws are its own to reach. Each once.
-pub fn lemmas_reached(walk: Walk, placed: Placed) -> []String {
-  table := walk.logic.index.table
+pub fn lemmas_reached(mut walk: Walk, placed: Placed) -> []String {
+  own := key_text(placed.function.id, table: walk.logic.index.table)
+  match walk.laws_reached.get(own) {
+    Some(known) => return known,
+    None => (),
+  }
   mut laws: []String = []
   mut seen: Set[String] = Set {}
   mut waiting := [placed]
   while waiting.len() > 0 {
     current := mut waiting.pop() or break
-    mut callees: []String = []
-    called(node: DefinitionNode(current.function), found: mut callees, table)
-    for callee in callees {
+    for callee in direct_calls(mut walk, placed: current) {
       if !seen.contains(callee) {
         mut seen.insert(callee)
         match walk.places.get(callee) {
@@ -3114,7 +3117,21 @@ pub fn lemmas_reached(walk: Walk, placed: Placed) -> []String {
       }
     }
   }
+  mut walk.laws_reached.insert(key: own, value: laws)
   laws
+}
+
+/// The functions and laws a definition calls by name anywhere in it (contracts, statement, body or proof), each once; kept in `walk.direct_calls`.
+fn direct_calls(mut walk: Walk, placed: Placed) -> []String {
+  own := key_text(placed.function.id, table: walk.logic.index.table)
+  match walk.direct_calls.get(own) {
+    Some(known) => return known,
+    None => (),
+  }
+  mut callees: []String = []
+  called(node: DefinitionNode(placed.function), found: mut callees, table: walk.logic.index.table)
+  mut walk.direct_calls.insert(key: own, value: callees)
+  callees
 }
 
 /// Whether a proof may read a function's body: it is non-recursive (SPEC.md 8.3), so its body has no `while` loop and no call leads back to it. A call in the body is known by its callee's contract, or by its callee's body under this same rule, so the function ends wherever its callees do.
