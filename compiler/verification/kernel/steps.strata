@@ -1214,7 +1214,7 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
   }
 }
 
-/// What the goal's `Bool` hypotheses and conjunctions say, one fact each: `Bool.and(x, y) == true` gives `x == true` and `y == true`, `And(p, q)` gives `p` and `q`, and a decided order of two integers its inequality. Gives each new fact's statement and proof in the goal's context.
+/// What the goal's `Bool` hypotheses and conjunctions say, one fact each: `Bool.and(x, y) == true` gives `x == true` and `y == true`, `And(p, q)` gives `p` and `q`, a decided order of two integers its inequality, and `!(a <= b)` gives `b + 1 <= a`. Gives each new fact's statement and proof in the goal's context.
 fn bool_facts(library: Library, goal: Goal) -> [](Term, Term) {
   mut found: [](Term, Term) = []
   size := goal.context.len()
@@ -1368,6 +1368,18 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
         ]
       },
       _ => {},
+    }
+  }
+  if stated.len() == 1 && Some(stated_head) == table.get("Not") {
+    (compared, sides) := spine(stated[0])
+    if compared == LessEqual && sides.len() == 2 {
+      denied := table.get("Integer.less_equal_denied") or { return [] }
+      return [
+        (
+          less_equal(left: add(left: sides[1], right: IntegerLiteral(1)), right: sides[0]),
+          apply(function: denied, arguments: sides + [proof]),
+        ),
+      ]
     }
   }
   if stated.len() == 2 && Some(stated_head) == table.get("Or") {

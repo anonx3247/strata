@@ -24,6 +24,11 @@ law larger_is_at_least(a, b: Int)
     }
   }
 
+law negated_order_is_above(a, b: Int)
+  requires !(a <= b) && !(b + 2 < a)
+  holds b < a <= b + 2
+  by arithmetic
+
 law literal_past_a_word(_a: Int)
   holds 18446744073709551616 + 1 == 18446744073709551617
   by compute

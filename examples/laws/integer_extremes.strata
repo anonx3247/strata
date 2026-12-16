@@ -1,0 +1,15 @@
+//! `max` and `min` of the integer types read by the kernel: `Integer.maximum` and `Integer.minimum`.
+
+/// The smaller of two integers, computed.
+law smaller_integer()
+  holds (-2).min(4) == -2
+  by compute
+
+/// The deeper of a function's parts and its result.
+fn deeper(parts, result: usize) -> usize {
+  parts.max(result)
+}
+
+law deeper_of_two()
+  holds deeper(parts: 2, result: 4) == 4
+  by compute
