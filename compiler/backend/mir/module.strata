@@ -134,8 +134,8 @@ pub type MemoryWidth =
   | Whole
   /// An integer of `size` (8, 16 or 32) bits, held in a word extended by its sign when `signed`, else by zeros.
   | Narrow { pub size: usize, pub signed: Bool }
-  /// A double held in a word, kept in memory as a 32-bit float.
-  | Float32
+  /// A double held in a word, kept in memory as a float of the format `format` (16, 17 for bf16, 32), at its own size: rounded to it when stored.
+  | NarrowFloat { pub format: usize }
   /// A whole word at an address that may lie on any byte.
   | Unaligned
 

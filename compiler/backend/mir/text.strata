@@ -4,7 +4,7 @@ use backend.mir.{
   MemoryWidth,
   Whole,
   Narrow,
-  Float32,
+  NarrowFloat,
   Unaligned,
   ValueIndex,
   Program,
@@ -280,7 +280,11 @@ fn width_text(width: MemoryWidth) -> String {
     } else {
       f" u{size}"
     },
-    Float32 => " f32",
+    NarrowFloat { format } => if format == 17 {
+      " bf16"
+    } else {
+      f" f{format}"
+    },
     Unaligned => " unaligned",
   }
 }
