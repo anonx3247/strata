@@ -1,6 +1,15 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
-use backend.mir.slot_flow.{empty_rows, add_slot, remove_slot, row_slots, held_rows}
+use backend.mir.slot_flow.{
+  SlotRows,
+  empty_rows,
+  add_slot,
+  remove_slot,
+  has_slot,
+  row_slots,
+  row_of,
+  held_rows,
+}
 
 /// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), several words held together (a record held in place: the words one after another in memory), a truth bit, SIMD lanes, or nothing.
 pub type ValueType =
@@ -889,25 +898,25 @@ pub fn successors(_end: Terminator) -> []BlockIndex {
 }
 
 /// What one instruction does to the slots that may hold a value: a counted value written to a counted slot is held, a plain one leaves the slot holding nothing, and a slot whose address is taken may be given a value by whoever has the address.
-pub fn held_step(routine: Routine, mut held: Set[SlotIndex], operation: Operation) {
+pub fn held_step(routine: Routine, mut held: SlotRows, operation: Operation) {
   match operation {
     WriteSlot { slot, value } => {
       if is_counted(slot_kind(routine, slot)) && is_counted(value_kind(routine, value)) {
-        mut held.insert(slot)
+        add_slot(mut held, row: 0, slot: slot.value)
       }
     },
     SwapSlot { slot, value } => {
       if is_counted(slot_kind(routine, slot)) {
         if is_counted(value_kind(routine, value)) {
-          mut held.insert(slot)
+          add_slot(mut held, row: 0, slot: slot.value)
         } else {
-          mut held.remove(slot)
+          remove_slot(mut held, row: 0, slot: slot.value)
         }
       }
     },
     SlotAddress(slot) => {
       if is_counted(slot_kind(routine, slot)) {
-        mut held.insert(slot)
+        add_slot(mut held, row: 0, slot: slot.value)
       }
     },
     _ => {},
@@ -915,7 +924,7 @@ pub fn held_step(routine: Routine, mut held: Set[SlotIndex], operation: Operatio
 }
 
 /// The slots of a routine that may hold a value where each block starts: those a path to the block gave a counted value and did not take it out of again, and those whose address a path took.
-pub fn held_at_starts(_routine: Routine) -> []Set[SlotIndex] {
+pub fn held_at_starts(_routine: Routine) -> SlotRows {
   count := _routine.blocks.len()
   mut set_rows := empty_rows(count, slots: _routine.slots)
   mut cleared := empty_rows(count, slots: _routine.slots)
@@ -953,8 +962,7 @@ pub fn held_at_starts(_routine: Routine) -> []Set[SlotIndex] {
     row += 1
   }
   targets := [[target.value for target in successors(block.end)] for block in _routine.blocks]
-  held := held_rows(successors: targets, set: set_rows, cleared, mask: set_rows, masked: false)
-  [set([SlotIndex(slot) for slot in row_slots(held, row: index)]) for index in 0..count]
+  held_rows(successors: targets, set: set_rows, cleared, mask: set_rows, masked: false)
 }
 
 /// Adds `change` to the holders a block has of a counted value.
@@ -1028,7 +1036,7 @@ fn block_balances(
   routine: Routine,
   places: Set[SlotIndex],
   block: BasicBlock,
-  start: Set[SlotIndex],
+  start: SlotRows,
   first: Bool,
 ) -> Bool {
   mut held := start
@@ -1063,7 +1071,8 @@ fn block_balances(
       SlotAddress(_) => {
         mut unique.insert(own)
       },
-      WriteSlot { slot, .. } => if is_counted(slot_kind(routine, slot)) && held.contains(slot) {
+      WriteSlot { slot, .. } => if is_counted(slot_kind(routine, slot))
+        && has_slot(held, row: 0, slot: slot.value) {
         return false
       },
       Unique { .. } => {
@@ -1096,7 +1105,7 @@ fn block_balances(
     _ => {},
   }
   if returns {
-    if held.len() > 0 {
+    if row_slots(held, row: 0).len() > 0 {
       return false
     }
   }
@@ -1244,7 +1253,7 @@ pub fn counts_balance(
         routine,
         places,
         block,
-        start: starts.item(index),
+        start: row_of(starts, row: index),
         first: index == 0,
       ) {
       return false

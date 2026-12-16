@@ -7,6 +7,7 @@ use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
 use backend.mir.slot_flow.{
+  row_of,
   SlotRows,
   empty_rows,
   add_slot,
@@ -797,6 +798,7 @@ fn given_on_every_path(
           mask = mask | (bit_of.get(parameter) or 0)
         }
         gives[at] = mask
+        ()
       },
       None => {},
     }
@@ -816,19 +818,28 @@ fn given_on_every_path(
       }
     }
   }
-  mut every: []u64 = filled_list(count, item: wanted)
+  mut every := filled_list(count, item: wanted)
   mut changed := true
   while changed {
     changed = false
     mut back := count
     while back > 0 {
       back -= 1
-      ended: u64 = match hand_offs.ends.item(back) {
-        Settled(settled) => if settled { wanted } else { 0 },
+      ended := match hand_offs.ends.item(back) {
+        Settled(settled) => if settled {
+          wanted
+        } else {
+          0
+        },
         Follows(nexts) => {
           mut all := wanted
           for next in nexts {
-            all = all & if next.value < count { every.item(next.value) } else { 0 }
+            all = all
+              & if next.value < count {
+                every.item(next.value)
+              } else {
+                0
+              }
           }
           all
         },
@@ -944,7 +955,7 @@ fn keeping_and_prepared(
       None => {},
     }
     for call in each.hand_offs.calls {
-      mut those: [](usize, usize) = callers.get(call.function) or []
+      mut those := callers.get(call.function) or []
       mut those.push((index, call.position))
       mut callers.insert(key: call.function, value: those)
     }
@@ -982,7 +993,11 @@ fn keeping_and_prepared(
         mut newly: []usize = []
         mut start: usize = 0
         while start < open.len() {
-          end := if start + 64 < open.len() { start + 64 } else { open.len() }
+          end := if start + 64 < open.len() {
+            start + 64
+          } else {
+            open.len()
+          }
           chunk := [open.item(k) for k in start..end]
           mask := given_on_every_path(hand_offs: found, keeping, candidates: chunk)
           one: u64 = 1
@@ -1740,12 +1755,7 @@ fn block_successors(routine: Routine) -> [][]usize {
 }
 
 /// The followed slots that may hold a value where each block starts, and those live where each block ends.
-type SlotFlow = { starts: []Set[SlotIndex], afters: []Set[SlotIndex] }
-
-/// The rows of `rows` as sets of slots.
-fn row_sets(rows: SlotRows, count: usize) -> []Set[SlotIndex] {
-  [set([SlotIndex(slot) for slot in row_slots(rows, row)]) for row in 0..count]
-}
+type SlotFlow = { starts: SlotRows, afters: SlotRows }
 
 /// The slot flow of a routine (`SlotFlow`), found in one walk of its blocks and two worklists over bit rows: the followed slots live at a block's start are those read on some path from it before they are written; a slot may hold a value where a block starts when a path to it wrote it a counted value and it stayed live.
 fn slot_flow(facts: Facts, routine: Routine) -> SlotFlow {
@@ -1810,15 +1820,15 @@ fn slot_flow(facts: Facts, routine: Routine) -> SlotFlow {
     }
   }
   held := held_rows(successors: targets, set: set_rows, cleared, mask: afters, masked: true)
-  SlotFlow { starts: row_sets(rows: held, count), afters: row_sets(rows: afters, count) }
+  SlotFlow { starts: held, afters }
 }
 
-/// Puts `slot` in `held` when `now`, else takes it out.
-fn set_held(mut held: Set[SlotIndex], slot: SlotIndex, now: Bool) {
+/// Puts `slot` in the one row of `held` when `now`, else takes it out.
+fn set_held(mut held: SlotRows, slot: usize, now: Bool) {
   if now {
-    mut held.insert(slot)
+    add_slot(mut held, row: 0, slot)
   } else {
-    mut held.remove(slot)
+    remove_slot(mut held, row: 0, slot)
   }
 }
 
@@ -2082,7 +2092,7 @@ fn counted_block(
   routine: Routine,
   block: BasicBlock,
   first: Bool,
-  start, after: Set[SlotIndex],
+  start, after: SlotRows,
   mut r: Rewrite,
   mut last, reads: BlockNumbers[SlotIndex],
   mut uses: BlockNumbers[ValueIndex],
@@ -2146,15 +2156,15 @@ fn counted_block(
     match instruction.operation {
       ReadSlot(slot) => {
         if followed(facts, slot)
-          && held.contains(slot)
-          && !after.contains(slot)
+          && has_slot(held, row: 0, slot: slot.value)
+          && !has_slot(after, row: 0, slot: slot.value)
           && last.number(slot, otherwise: -1) == position
           && reads.number(slot, otherwise: 0) == 1 {
           zero := add(mut r, gives: Word, operation: IntegerConstant(0))
           mut r.instructions.push(
             Instruction { defines: own, gives: Word, operation: SwapSlot { slot, value: zero } },
           )
-          mut held.remove(slot)
+          remove_slot(mut held, row: 0, slot: slot.value)
           hold(facts, mut r, value: own)
           match r.slot_carried_on(slot) {
             Some(on) => {
@@ -2197,7 +2207,7 @@ fn counted_block(
             Some(carried) => mut r.carry_slot(slot, on: carried),
             None => mut r.drop_slot_carried(slot),
           }
-          if facts.pinned.contains(slot) || held.contains(slot) {
+          if facts.pinned.contains(slot) || has_slot(held, row: 0, slot: slot.value) {
             former := add(mut r, gives: Word, operation: SwapSlot { slot, value })
             kind := facts.slots.kind(slot)
             mut r.made.insert(key: former, value: kind)
@@ -2206,7 +2216,7 @@ fn counted_block(
             mut r.instructions.push(instruction)
           }
           if followed(facts, slot) {
-            set_held(mut held, slot, now: facts.values.contains(value))
+            set_held(mut held, slot: slot.value, now: facts.values.contains(value))
           }
         } else {
           mut r.instructions.push(instruction)
@@ -2222,7 +2232,7 @@ fn counted_block(
           mut r.instructions.push(instruction)
           hold(facts, mut r, value: own)
           if followed(facts, slot) {
-            set_held(mut held, slot, now: facts.values.contains(value))
+            set_held(mut held, slot: slot.value, now: facts.values.contains(value))
           }
         } else {
           mut r.instructions.push(instruction)
@@ -2330,9 +2340,9 @@ fn counted_block(
         },
         _ => {},
       }
-      for slot in held {
-        if !after.contains(slot) {
-          let_go(facts, mut r, slot)
+      for slot in row_slots(held, row: 0) {
+        if !has_slot(after, row: 0, slot) {
+          let_go(facts, mut r, slot: slot)
         }
       }
       if returns {
@@ -2536,8 +2546,8 @@ fn counted_from(
       routine,
       block,
       first: index == 0,
-      start: starts.item(index),
-      after: afters.item(index),
+      start: row_of(starts, row: index),
+      after: row_of(afters, row: index),
       mut r,
       mut last,
       mut reads,

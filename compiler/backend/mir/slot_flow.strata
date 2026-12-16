@@ -41,6 +41,12 @@ pub noalloc fn has_slot(_rows: SlotRows, row, slot: usize) -> Bool {
   at < _rows.words.len() && _rows.words.item(at) & one << u64(slot % 64) != 0
 }
 
+/// Row `row` of `rows`, alone.
+pub fn row_of(_rows: SlotRows, row: usize) -> SlotRows {
+  width := _rows.width
+  SlotRows { width, words: [_rows.words.item(row * width + word) for word in 0..width] }
+}
+
 /// The slots of row `row`, from the lowest.
 pub fn row_slots(_rows: SlotRows, row: usize) -> []usize {
   mut slots: []usize = []
