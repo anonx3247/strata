@@ -1566,3 +1566,25 @@ pub fn moved_block(mut code: Code, block, start: usize) {
   mut code.block_start.put(index: block, item: start)
   mut code.block_end.put(index: block, item: past)
 }
+
+/// Copies instruction `from` over instruction `to`.
+pub fn copied_within(mut code: Code, from, to: usize) {
+  kind := opcode_at(code, at: from)
+  first_word := code.words.item(3 * from)
+  second_word := code.words.item(3 * from + 1)
+  third_word := code.words.item(3 * from + 2)
+  mut code.opcodes.put(index: to, item: kind)
+  mut code.words.put(index: 3 * to, item: first_word)
+  mut code.words.put(index: 3 * to + 1, item: second_word)
+  mut code.words.put(index: 3 * to + 2, item: third_word)
+}
+
+/// Keeps the first `count` instructions.
+pub fn truncated(mut code: Code, count: usize) {
+  while code.opcodes.len() > count {
+    _ := mut code.opcodes.pop()
+    _ := mut code.words.pop()
+    _ := mut code.words.pop()
+    _ := mut code.words.pop()
+  }
+}
