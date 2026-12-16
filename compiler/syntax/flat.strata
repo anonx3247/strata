@@ -330,6 +330,8 @@ pub type FlatDefinition = {
   pub children:     []u32,
   /// Each node's parent's index plus 1, 0 for the definition's own node; a body's root has the node of the definition whose body it is.
   pub parents: []u32,
+  /// Each node's type: its place among its module's types (`PackageModule.types`) plus 1, 0 for none or not placed yet.
+  pub types: []u32 = [],
 }
 
 /// The arrays agree with the boxed order (SPEC.md 3.1).
