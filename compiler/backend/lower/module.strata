@@ -15340,7 +15340,8 @@ fn lower_unique_instance(mut l: Lowering, instance: Instance, subject: Expressio
   header := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [0, minus_one])
   half := constant(b: mut f.builder, value: 32)
   count := operate(mut f, operator: ShiftRightSigned, left: header, right: half)
-  counted_once := compare(mut f, comparison: Equal, left: count, right: one)
+  once_more := constant(b: mut f.builder, value: 1)
+  counted_once := compare(mut f, comparison: Equal, left: count, right: once_more)
   end_block(
     b:    mut f.builder,
     end:  Branch { condition: counted_once, then: exit, otherwise: shared },
