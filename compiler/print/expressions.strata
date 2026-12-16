@@ -3440,7 +3440,6 @@ fn is_proof_step(_statement: Statement) -> Bool {
 /// `mut a.b[i].c = v`: the assignment a block of statements is the stored
 /// form of, when the block assigns a nested place.
 fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document? {
-  site := without_types(typed_site)
   match part.written.form {
     Block { statements, result } => {
       if !is_unit(result) || statements.len() == 0 {
@@ -3452,8 +3451,15 @@ fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document?
         mut starts.push(next)
         next += statement_size(statement)
       }
-      place_read := read_place(site, statements, starts, index: 0, around)?
-      if place_read.steps == 0 {
+      read_first := read_first_values(site: typed_site, statements, starts)
+      (inlined_site, _) := with_inlined(
+        site:  typed_site,
+        given: statements.slice(from: 0, to: read_first),
+        start: part.start,
+      )
+      site := without_types(inlined_site)
+      place_read := read_place(site, statements, starts, index: read_first, around)?
+      if place_read.steps == 0 && read_first == 0 {
         return None
       }
       match read(site, part: place_read.value, chained: false) {
@@ -3464,7 +3470,7 @@ fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document?
           return Sequence(
             [
               Words(place_read.place + " " + symbol + "= "),
-              expression(site: typed_site, part: right, place: around),
+              expression(site: inlined_site, part: right, place: around),
             ],
           )
         },
@@ -3473,12 +3479,32 @@ fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document?
       Sequence(
         [
           Words(place_read.place + " = "),
-          expression(site: typed_site, part: place_read.value, place: around),
+          expression(site: inlined_site, part: place_read.value, place: around),
         ],
       )
     },
     _ => None,
   }
+}
+
+/// How many statements of an item set in place come first, each binding a value read before the set (SPEC.md 2.8, `p.f[i] = v`) under a binder no program named: all but the last, an `Index.set` evaluated; else 0.
+fn read_first_values(site: Site, statements: []Statement, starts: []usize) -> usize {
+  count := statements.len() - 1
+  if count == 0 || !(statements.get(count) is Some(Evaluate { .. })) {
+    return 0
+  }
+  for at in 0..count {
+    match statements.get(at) {
+      Some(Bind { pattern, .. }) => match pattern.form {
+        Binding { .. } => if local_name(site, index: starts.get(at) or 0) != None {
+          return 0
+        },
+        _ => return 0,
+      },
+      _ => return 0,
+    }
+  }
+  count
 }
 
 /// The place the statements from `index` on assign, and the value: the
