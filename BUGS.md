@@ -75,6 +75,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Core and verify
 
+- [ ] **verify cannot prove an `ensures` on a `mut` list or set after a call, so it runs at run time.** `bytes.write_unsigned` (`ensures out == old out + unsigned_bytes(value)`, or the weaker `out.len() == old out.len() + unsigned_size(value)`) and `backend.mir.count.set_held` (`ensures held.contains(slot) == now`) come back unknown: "not encoded: it rests on a `mut` argument after a call" (push, insert and remove are known by their contracts alone). Left unproven, the check runs on each call, and `old out` keeps a copy of the buffer, so every push copied it (a build ran for minutes). Both contracts were dropped in #1686. Put them back once verify proves them.
+  Where: verification encoder (`mut` arguments after a call; `Set` and `List` models for push/insert/remove). Source: compiler-allocations (#1686). Confidence: sure.
+
 - [ ] **a let-bound name in a loop's range stops the kernel's inner loop lemma.** In `verification.static.rung.nothing_known`, `count := _names.len()` with `for row in 0..count` and `for column in 0..count` (and `count` in the invariants) leaves `nothing_known_has_cell` unproven: the inner loop's lemma is not used. Writing `_names.len()` in each place proves it (9 s); `nothing_known` is written that way until this is fixed.
   Where: compiler verification, kernel loop lemmas (let-bound names in loop ranges and invariants). Source: rung1-read-once PR. Confidence: sure (bisected: removing only the binding proves `only_has_cells`).
 
