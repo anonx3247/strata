@@ -1076,6 +1076,7 @@ fn body(
   for (at, taken) in function.parameters.enumerate() {
     if at < value_types.len() && (taken == Wide || is_vector(taken)) {
       value_types[at] = taken
+      ()
     }
   }
   for block in function.blocks {
@@ -1083,6 +1084,7 @@ fn body(
       at := instruction.defines.value
       if at < value_types.len() && (instruction.gives == Wide || is_vector(instruction.gives)) {
         value_types[at] = instruction.gives
+        ()
       }
     }
   }
@@ -1116,7 +1118,7 @@ fn body(
         latest.block += 1
         here.block += 1
         for instruction in block.instructions {
-          built := if function.cleanups.get(instruction.defines) is Some(cleanup) {
+          built: LlvmValue? = if function.cleanups.get(instruction.defines) is Some(cleanup) {
             then := append_block(context: types.context, function: made)
             catch := append_block(context: types.context, function: made)
             value := instruction_value(
@@ -1146,7 +1148,7 @@ fn body(
           } else {
             match instruction.operation {
               ReadSlot(slot) => if latest_known(latest, slot: slot.value) {
-                Some(operand(place, values, index: latest_value(latest, slot: slot.value)))
+                operand(place, values, index: latest_value(latest, slot: slot.value))
               } else {
                 loaded := instruction_value(place, values, instruction)
                 if loaded is Some(_) {
@@ -1202,11 +1204,13 @@ fn latest_known(latest: Latest, slot: usize) -> Bool {
 
 /// The value the block being built last gave `slot`, when `latest_known`.
 fn latest_value(latest: Latest, slot: usize) -> ValueIndex {
-  ValueIndex(if slot < latest.values.len() {
-    latest.values.item(slot)
-  } else {
-    0
-  })
+  ValueIndex(
+    if slot < latest.values.len() {
+      latest.values.item(slot)
+    } else {
+      0
+    },
+  )
 }
 
 /// Notes that the block being built gave `slot` the value `value`.
@@ -1429,18 +1433,24 @@ fn slots_in_memory(function: Routine) -> SlotsInMemory {
         SlotAddress(slot) => if slot.value < function.slots {
           escaped[slot.value] = true
           kept[slot.value] = true
+          ()
         },
-        ReadSlot(slot) => if slot.value < function.slots && written.item(slot.value) != block_number {
+        ReadSlot(slot) => if slot.value < function.slots
+          && written.item(slot.value) != block_number {
           kept[slot.value] = true
+          ()
         },
         SwapSlot { slot, .. } => if slot.value < function.slots {
           if written.item(slot.value) != block_number {
             kept[slot.value] = true
+            ()
           }
           written[slot.value] = block_number
+          ()
         },
         WriteSlot { slot, .. } => if slot.value < function.slots {
           written[slot.value] = block_number
+          ()
         },
         _ => {},
       }
