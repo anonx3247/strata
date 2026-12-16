@@ -248,180 +248,314 @@ fn access_opcode(load: Bool, access: Access) -> u64 {
 
 /// The encoding of an instruction.
 pub fn encoded(instruction: Arm64) -> u32 {
-  word(encoding: match instruction {
-    MoveWide { keep, inverted, into, piece, shift } => {
-      opcode: u64 = if keep {
-        4068474880
-      } else if inverted {
-        2457862144
-      } else {
-        3531603968
-      }
-      opcode | shift % 4 << 21 | piece % 65536 << 5 | field(into)
-    },
-    AddImmediate { subtract, set_flags, into, from, amount, high } => {
-      opcode: u64 = match (subtract, set_flags) {
-        (false, false) => 2432696320,
-        (true, false) => 3506438144,
-        (false, true) => 2969567232,
-        (true, true) => 4043309056,
-      }
-      shifted: u64 = if high {
-        4194304
-      } else {
-        0
-      }
-      opcode | shifted | amount % 4096 << 10 | field(from) << 5 | field(into)
-    },
-    Registers { operation, into, left, right } => {
-      opcode: u64 = match operation {
-        AddRegisters => 2332033024,
-        SubtractRegisters => 3405774848,
-        AddSettingFlags => 2868903936,
-        SubtractSettingFlags => 3942645760,
-        AndRegisters => 2315255808,
-        OrRegisters => 2852126720,
-        ExclusiveOrRegisters => 3388997632,
-        ShiftLeftBy => 2596282368,
-        ShiftRightUnsignedBy => 2596283392,
-        ShiftRightSignedBy => 2596284416,
-        DivideSignedBy => 2596277248,
-        DivideUnsignedBy => 2596276224,
-        MultiplyHighSigned => 2604694528,
-        MultiplyHighUnsigned => 2613083136,
-      }
-      opcode | field(right) << 16 | field(left) << 5 | field(into)
-    },
-    CompareSignOf { left, right } => 3951034368
-      | field(right) << 16
-      | 63 << 10
-      | field(left) << 5
-      | 31,
-    MultiplyAdd { into, left, right, added } => 2600468480
-      | field(right) << 16
-      | field(added) << 10
-      | field(left) << 5
-      | field(into),
-    SetIf { into, condition } => 2592080896
+  match instruction {
+    MoveWide { keep, inverted, into, piece, shift } => move_wide_word(
+      keep,
+      inverted,
+      into,
+      piece,
+      shift,
+    ),
+    AddImmediate { subtract, set_flags, into, from, amount, high } => add_immediate_word(
+      subtract,
+      set_flags,
+      into,
+      from,
+      amount,
+      high,
+    ),
+    Registers { operation, into, left, right } => registers_word(operation, into, left, right),
+    CompareSignOf { left, right } => compare_sign_of_word(left, right),
+    MultiplyAdd { into, left, right, added } => multiply_add_word(into, left, right, added),
+    SetIf { into, condition } => set_if_word(into, condition),
+    LoadStore { load, access, value, base, offset } => load_store_word(
+      load,
+      access,
+      value,
+      base,
+      offset,
+    ),
+    FloatLoadStore { load, double, value, base, offset } => float_load_store_word(
+      load,
+      double,
+      value,
+      base,
+      offset,
+    ),
+    PairOnStack { load, first, second } => pair_on_stack_word(load, first, second),
+    BranchBy { link, distance } => branch_by_word(link, distance),
+    BranchIf { condition, distance } => branch_if_word(condition, distance),
+    BranchIfZero { nonzero, tested, distance } => branch_if_zero_word(nonzero, tested, distance),
+    BranchTo { link, returns, target } => branch_to_word(link, returns, target),
+    PageAddress { into } => page_address_word(into),
+    ThreadPointer { into } => thread_pointer_word(into),
+    FloatMove { to_float, general, float } => float_move_word(to_float, general, float),
+    FloatArithmetic { operation, into, left, right } => float_arithmetic_word(
+      operation,
+      into,
+      left,
+      right,
+    ),
+    FloatCompare { left, right } => float_compare_word(left, right),
+    FloatUnary { function, into, from } => float_unary_word(function, into, from),
+    FloatConvert { into, from, into_size, from_size } => float_convert_word(
+      into,
+      from,
+      into_size,
+      from_size,
+    ),
+    Breakpoint => breakpoint_word(),
+    Atomic { operation, value, source, base } => atomic_word(operation, value, source, base),
+  }
+}
+
+/// The word of `MoveWide`, made from its fields without building the instruction.
+pub fn move_wide_word(keep, inverted: Bool, into: GeneralRegister, piece, shift: u64) -> u32 {
+  opcode: u64 = if keep {
+    4068474880
+  } else if inverted {
+    2457862144
+  } else {
+    3531603968
+  }
+  word(encoding: opcode | shift % 4 << 21 | piece % 65536 << 5 | field(into))
+}
+
+/// The word of `AddImmediate`, made from its fields without building the instruction.
+pub fn add_immediate_word(
+  subtract, set_flags: Bool,
+  into, from: GeneralRegister,
+  amount: u64,
+  high: Bool,
+) -> u32 {
+  opcode: u64 = match (subtract, set_flags) {
+    (false, false) => 2432696320,
+    (true, false) => 3506438144,
+    (false, true) => 2969567232,
+    (true, true) => 4043309056,
+  }
+  shifted: u64 = if high {
+    4194304
+  } else {
+    0
+  }
+  word(encoding: opcode | shifted | amount % 4096 << 10 | field(from) << 5 | field(into))
+}
+
+/// The word of `Registers`, made from its fields without building the instruction.
+pub fn registers_word(operation: RegisterOperation, into, left, right: GeneralRegister) -> u32 {
+  opcode: u64 = match operation {
+    AddRegisters => 2332033024,
+    SubtractRegisters => 3405774848,
+    AddSettingFlags => 2868903936,
+    SubtractSettingFlags => 3942645760,
+    AndRegisters => 2315255808,
+    OrRegisters => 2852126720,
+    ExclusiveOrRegisters => 3388997632,
+    ShiftLeftBy => 2596282368,
+    ShiftRightUnsignedBy => 2596283392,
+    ShiftRightSignedBy => 2596284416,
+    DivideSignedBy => 2596277248,
+    DivideUnsignedBy => 2596276224,
+    MultiplyHighSigned => 2604694528,
+    MultiplyHighUnsigned => 2613083136,
+  }
+  word(encoding: opcode | field(right) << 16 | field(left) << 5 | field(into))
+}
+
+/// The word of `CompareSignOf`, made from its fields without building the instruction.
+pub fn compare_sign_of_word(left, right: GeneralRegister) -> u32 {
+  word(encoding: 3951034368 | field(right) << 16 | 63 << 10 | field(left) << 5 | 31)
+}
+
+/// The word of `MultiplyAdd`, made from its fields without building the instruction.
+pub fn multiply_add_word(into, left, right, added: GeneralRegister) -> u32 {
+  word(
+    encoding: 2600468480 | field(right) << 16 | field(added) << 10 | field(left) << 5 | field(into),
+  )
+}
+
+/// The word of `SetIf`, made from its fields without building the instruction.
+pub fn set_if_word(into: GeneralRegister, condition: Condition) -> u32 {
+  word(
+    encoding: 2592080896
       | 31 << 16
       | condition_code(opposite(condition)) << 12
       | 31 << 5
       | field(into),
-    LoadStore { load, access, value, base, offset } => 956301312
+  )
+}
+
+/// The word of `LoadStore`, made from its fields without building the instruction.
+pub fn load_store_word(
+  load: Bool,
+  access: Access,
+  value, base: GeneralRegister,
+  offset: u64,
+) -> u32 {
+  word(
+    encoding: 956301312
       | access_size(access) << 30
       | access_opcode(load, access) << 22
       | offset % 4096 << 10
       | field(base) << 5
       | field(value),
-    FloatLoadStore { load, double, value, base, offset } => {
-      size: u64 = if double {
-        3
-      } else {
-        2
-      }
-      loaded: u64 = if load {
-        1
-      } else {
-        0
-      }
-      1023410176
-        | size << 30
-        | loaded << 22
-        | offset % 4096 << 10
-        | field(base) << 5
-        | float_field(value)
-    },
-    PairOnStack { load, first, second } => {
-      if load {
-        2831155200 | 2 << 15 | field(second) << 10 | 31 << 5 | field(first)
-      } else {
-        2843738112 | 126 << 15 | field(second) << 10 | 31 << 5 | field(first)
-      }
-    },
-    BranchBy { link, distance } => {
-      opcode: u64 = if link {
-        2483027968
-      } else {
-        335544320
-      }
-      opcode | signed_bits(distance, width: 26)
-    },
-    BranchIf { condition, distance } => 1409286144
-      | signed_bits(distance, width: 19) << 5
-      | condition_code(condition),
-    BranchIfZero { nonzero, tested, distance } => {
-      opcode: u64 = if nonzero {
-        3036676096
-      } else {
-        3019898880
-      }
-      opcode | signed_bits(distance, width: 19) << 5 | field(tested)
-    },
-    BranchTo { link, returns, target } => {
-      opcode: u64 = if returns {
-        3596550144
-      } else if link {
-        3594452992
-      } else {
-        3592355840
-      }
-      opcode | field(target) << 5
-    },
-    PageAddress { into } => 2415919104 | field(into),
-    ThreadPointer { into } => 3577466976 | field(into),
-    FloatMove { to_float, general, float } => if to_float {
-      2657550336 | field(GeneralRegister { number: general }) << 5 | float_field(float)
-    } else {
-      2657484800 | float_field(float) << 5 | field(GeneralRegister { number: general })
-    },
-    FloatArithmetic { operation, into, left, right } => {
-      opcode: u64 = match operation {
-        FloatAddition => 509618176,
-        FloatSubtraction => 509622272,
-        FloatMultiplication => 509609984,
-        FloatDivision => 509614080,
-      }
-      opcode | float_field(right) << 16 | float_field(left) << 5 | float_field(into)
-    },
-    FloatCompare { left, right } => 509616128 | float_field(right) << 16 | float_field(left) << 5,
-    FloatUnary { function, into, from } => {
-      opcode: u64 = match function {
-        SquareRootOf => 509722624,
-        FloorOf => 509952000,
-        CeilingOf => 509919232,
-      }
-      opcode | float_field(from) << 5 | float_field(into)
-    },
-    FloatConvert { into, from, into_size, from_size } => {
-      kind: u64 = match from_size {
-        64 => 1,
-        32 => 0,
-        _ => 3,
-      }
-      target: u64 = match into_size {
-        64 => 1,
-        32 => 0,
-        _ => 3,
-      }
-      505561088 | kind << 22 | target << 15 | float_field(from) << 5 | float_field(into)
-    },
-    Breakpoint => 3558866976,
-    Atomic { operation, value, source, base } => {
-      opcode: u64 = match operation {
-        AtomicLoad => 3370122240,
-        AtomicStore => 3365927936,
-        AtomicSwap => 4175462400,
-        AtomicAdd => 4175429632,
-        AtomicCompareSwap => 3370187776,
-      }
-      sourced := match operation {
-        AtomicLoad => 0,
-        AtomicStore => 0,
-        _ => field(source) << 16,
-      }
-      opcode | sourced | field(base) << 5 | field(value)
-    },
+  )
+}
+
+/// The word of `FloatLoadStore`, made from its fields without building the instruction.
+pub fn float_load_store_word(
+  load, double: Bool,
+  value: u8,
+  base: GeneralRegister,
+  offset: u64,
+) -> u32 {
+  size: u64 = if double {
+    3
+  } else {
+    2
+  }
+  loaded: u64 = if load {
+    1
+  } else {
+    0
+  }
+  word(
+    encoding: 1023410176
+      | size << 30
+      | loaded << 22
+      | offset % 4096 << 10
+      | field(base) << 5
+      | float_field(value),
+  )
+}
+
+/// The word of `PairOnStack`, made from its fields without building the instruction.
+pub fn pair_on_stack_word(load: Bool, first, second: GeneralRegister) -> u32 {
+  word(encoding: if load {
+    2831155200 | 2 << 15 | field(second) << 10 | 31 << 5 | field(first)
+  } else {
+    2843738112 | 126 << 15 | field(second) << 10 | 31 << 5 | field(first)
   })
+}
+
+/// The word of `BranchBy`, made from its fields without building the instruction.
+pub fn branch_by_word(link: Bool, distance: s64) -> u32 {
+  opcode: u64 = if link {
+    2483027968
+  } else {
+    335544320
+  }
+  word(encoding: opcode | signed_bits(distance, width: 26))
+}
+
+/// The word of `BranchIf`, made from its fields without building the instruction.
+pub fn branch_if_word(condition: Condition, distance: s64) -> u32 {
+  word(encoding: 1409286144 | signed_bits(distance, width: 19) << 5 | condition_code(condition))
+}
+
+/// The word of `BranchIfZero`, made from its fields without building the instruction.
+pub fn branch_if_zero_word(nonzero: Bool, tested: GeneralRegister, distance: s64) -> u32 {
+  opcode: u64 = if nonzero {
+    3036676096
+  } else {
+    3019898880
+  }
+  word(encoding: opcode | signed_bits(distance, width: 19) << 5 | field(tested))
+}
+
+/// The word of `BranchTo`, made from its fields without building the instruction.
+pub fn branch_to_word(link, returns: Bool, target: GeneralRegister) -> u32 {
+  opcode: u64 = if returns {
+    3596550144
+  } else if link {
+    3594452992
+  } else {
+    3592355840
+  }
+  word(encoding: opcode | field(target) << 5)
+}
+
+/// The word of `PageAddress`, made from its fields without building the instruction.
+pub fn page_address_word(into: GeneralRegister) -> u32 {
+  word(encoding: 2415919104 | field(into))
+}
+
+/// The word of `ThreadPointer`, made from its fields without building the instruction.
+pub fn thread_pointer_word(into: GeneralRegister) -> u32 {
+  word(encoding: 3577466976 | field(into))
+}
+
+/// The word of `FloatMove`, made from its fields without building the instruction.
+pub fn float_move_word(to_float: Bool, general, float: u8) -> u32 {
+  word(encoding: if to_float {
+    2657550336 | field(GeneralRegister { number: general }) << 5 | float_field(float)
+  } else {
+    2657484800 | float_field(float) << 5 | field(GeneralRegister { number: general })
+  })
+}
+
+/// The word of `FloatArithmetic`, made from its fields without building the instruction.
+pub fn float_arithmetic_word(operation: FloatOperation, into, left, right: u8) -> u32 {
+  opcode: u64 = match operation {
+    FloatAddition => 509618176,
+    FloatSubtraction => 509622272,
+    FloatMultiplication => 509609984,
+    FloatDivision => 509614080,
+  }
+  word(encoding: opcode | float_field(right) << 16 | float_field(left) << 5 | float_field(into))
+}
+
+/// The word of `FloatCompare`, made from its fields without building the instruction.
+pub fn float_compare_word(left, right: u8) -> u32 {
+  word(encoding: 509616128 | float_field(right) << 16 | float_field(left) << 5)
+}
+
+/// The word of `FloatUnary`, made from its fields without building the instruction.
+pub fn float_unary_word(function: FloatFunctionKind, into, from: u8) -> u32 {
+  opcode: u64 = match function {
+    SquareRootOf => 509722624,
+    FloorOf => 509952000,
+    CeilingOf => 509919232,
+  }
+  word(encoding: opcode | float_field(from) << 5 | float_field(into))
+}
+
+/// The word of `FloatConvert`, made from its fields without building the instruction.
+pub fn float_convert_word(into, from: u8, into_size, from_size: u64) -> u32 {
+  kind: u64 = match from_size {
+    64 => 1,
+    32 => 0,
+    _ => 3,
+  }
+  target: u64 = match into_size {
+    64 => 1,
+    32 => 0,
+    _ => 3,
+  }
+  word(encoding: 505561088 | kind << 22 | target << 15 | float_field(from) << 5 | float_field(into))
+}
+
+/// The word of `Breakpoint`, made from its fields without building the instruction.
+pub fn breakpoint_word() -> u32 {
+  word(encoding: 3558866976)
+}
+
+/// The word of `Atomic`, made from its fields without building the instruction.
+pub fn atomic_word(operation: AtomicOperation, value, source, base: GeneralRegister) -> u32 {
+  opcode: u64 = match operation {
+    AtomicLoad => 3370122240,
+    AtomicStore => 3365927936,
+    AtomicSwap => 4175462400,
+    AtomicAdd => 4175429632,
+    AtomicCompareSwap => 3370187776,
+  }
+  sourced := match operation {
+    AtomicLoad => 0,
+    AtomicStore => 0,
+    _ => field(source) << 16,
+  }
+  word(encoding: opcode | sourced | field(base) << 5 | field(value))
 }
 
 /// The instruction a word encodes, among those `encoded` writes; `None` for another word.

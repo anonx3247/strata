@@ -74,7 +74,26 @@ use backend.native.portable.assembly.{
 }
 use backend.native.portable.allocate.{Allocation, Spilled, InGeneral, RegisterPools}
 use backend.native.arm64.instruction.{
-  Atomic,
+  add_immediate_word,
+  atomic_word,
+  branch_by_word,
+  branch_to_word,
+  breakpoint_word,
+  compare_sign_of_word,
+  float_arithmetic_word,
+  float_compare_word,
+  float_convert_word,
+  float_load_store_word,
+  float_move_word,
+  float_unary_word,
+  load_store_word,
+  move_wide_word,
+  multiply_add_word,
+  page_address_word,
+  pair_on_stack_word,
+  registers_word,
+  set_if_word,
+  thread_pointer_word,
   AtomicLoad,
   AtomicStore,
   AtomicSwap,
@@ -85,7 +104,6 @@ use backend.native.arm64.instruction.{
   Condition,
   RegisterOperation,
   FloatOperation,
-  Breakpoint,
   IfEqual,
   IfNotEqual,
   IfHigherOrSame,
@@ -100,25 +118,8 @@ use backend.native.arm64.instruction.{
   Word32,
   Halfword,
   Byte,
-  MoveWide,
-  AddImmediate,
-  Registers,
-  CompareSignOf,
-  MultiplyAdd,
-  SetIf,
-  LoadStore,
-  FloatLoadStore,
-  PairOnStack,
   BranchBy,
   BranchIfZero,
-  BranchTo,
-  PageAddress,
-  ThreadPointer,
-  FloatMove,
-  FloatArithmetic,
-  FloatCompare,
-  FloatUnary,
-  FloatConvert,
   AddRegisters,
   SubtractRegisters,
   AddSettingFlags,
@@ -204,7 +205,7 @@ pub fn emitted(
         branch_to_block(mut out, block: otherwise)
       },
       Return { .. } => epilogue(mut out),
-      Trap => push(mut out, instruction: Breakpoint),
+      Trap => put(mut out, word: breakpoint_word()),
     }
   }
   mut words := out.words
@@ -321,6 +322,18 @@ fn push(mut out: Emission, instruction: Arm64) {
   mut out.words.push(encoded(instruction))
 }
 
+/// Adds an instruction already encoded.
+fn put(mut out: Emission, word: u32) {
+  mut out.words.push(word)
+}
+
+/// Adds an encoded instruction the linker fills from `symbol`.
+fn put_relocated(mut out: Emission, word, symbol: u32, kind: RelocationKind) {
+  offset := u32(out.words.len() * 4) except 0
+  mut out.relocations.push(CodeRelocation { offset, symbol, kind })
+  put(mut out, word)
+}
+
 /// Adds an instruction the linker fills from `symbol`.
 fn push_relocated(mut out: Emission, instruction: Arm64, symbol: u32, kind: RelocationKind) {
   offset := u32(out.words.len() * 4) except 0
@@ -345,30 +358,30 @@ fn add_amount(mut out: Emission, into, from: GeneralRegister, amount: u64, subtr
   low := amount % 4096
   mut source := from
   if high > 0 {
-    push(
+    put(
       mut out,
-      instruction: AddImmediate {
+      word: add_immediate_word(
         subtract,
         set_flags: false,
         into,
-        from: source,
+        from:   source,
         amount: high,
-        high: true,
-      },
+        high:   true,
+      ),
     )
     source = into
   }
   if low > 0 || high == 0 {
-    push(
+    put(
       mut out,
-      instruction: AddImmediate {
+      word: add_immediate_word(
         subtract,
         set_flags: false,
         into,
-        from: source,
+        from:   source,
         amount: low,
-        high: false,
-      },
+        high:   false,
+      ),
     )
   }
 }
@@ -385,7 +398,7 @@ fn materialized(mut out: Emission, into: GeneralRegister, value: Int) {
   for shift in 0..4 {
     piece := pattern >> shift * 16 & 65535
     if piece != 0 || shift == 3 && first {
-      push(mut out, instruction: MoveWide { keep: !first, inverted: false, into, piece, shift })
+      put(mut out, word: move_wide_word(keep: !first, inverted: false, into, piece, shift))
       first = false
     }
   }
@@ -394,15 +407,15 @@ fn materialized(mut out: Emission, into: GeneralRegister, value: Int) {
 /// A load or store of the doubleword `value` at the stack pointer plus `bytes`.
 fn stack_access(mut out: Emission, load: Bool, value: GeneralRegister, bytes: u64) {
   if bytes / 8 < 4096 {
-    push(
+    put(
       mut out,
-      instruction: LoadStore {
+      word: load_store_word(
         load,
         access: Doubleword,
         value,
-        base: register_thirty_one(),
+        base:   register_thirty_one(),
         offset: bytes / 8,
-      },
+      ),
     )
   } else {
     add_amount(
@@ -412,15 +425,9 @@ fn stack_access(mut out: Emission, load: Bool, value: GeneralRegister, bytes: u6
       amount:   bytes,
       subtract: false,
     )
-    push(
+    put(
       mut out,
-      instruction: LoadStore {
-        load,
-        access: Doubleword,
-        value,
-        base: address_scratch(),
-        offset: 0,
-      },
+      word: load_store_word(load, access: Doubleword, value, base: address_scratch(), offset: 0),
     )
   }
 }
@@ -436,14 +443,9 @@ fn spill_offset(out: Emission, number: u32) -> u64 {
 
 /// `mov into, from` of general registers (`orr into, xzr, from`).
 fn moved(mut out: Emission, into, from: GeneralRegister) {
-  push(
+  put(
     mut out,
-    instruction: Registers {
-      operation: OrRegisters,
-      into,
-      left: register_thirty_one(),
-      right: from,
-    },
+    word: registers_word(operation: OrRegisters, into, left: register_thirty_one(), right: from),
   )
 }
 
@@ -460,15 +462,15 @@ fn load_register(mut out: Emission, register: Register, into: GeneralRegister) {
     Argument(position) => if position < 8 {
       moved(mut out, into, from: GeneralRegister { number: u8(position) except 0 })
     } else {
-      push(
+      put(
         mut out,
-        instruction: LoadStore {
-          load: true,
+        word: load_store_word(
+          load:   true,
           access: Doubleword,
-          value: into,
-          base: frame_pointer(),
+          value:  into,
+          base:   frame_pointer(),
           offset: 2 + u64(position - 8),
-        },
+        ),
       )
     },
     Returned(position) => moved(
@@ -504,29 +506,29 @@ fn store_register(mut out: Emission, register: Register, from: GeneralRegister) 
 
 /// The prologue: the frame record saved and pointed to, the frame made, the zeroed cells cleared.
 fn prologue(mut out: Emission, routine: AssemblyRoutine) {
-  push(
+  put(
     mut out,
-    instruction: PairOnStack { load: false, first: frame_pointer(), second: link_register() },
+    word: pair_on_stack_word(load: false, first: frame_pointer(), second: link_register()),
   )
-  push(
+  put(
     mut out,
-    instruction: AddImmediate {
-      subtract: false,
+    word: add_immediate_word(
+      subtract:  false,
       set_flags: false,
-      into: frame_pointer(),
-      from: register_thirty_one(),
-      amount: 0,
-      high: false,
-    },
+      into:      frame_pointer(),
+      from:      register_thirty_one(),
+      amount:    0,
+      high:      false,
+    ),
   )
   for first in saved_pairs(saved: out.allocation.saved) {
-    push(
+    put(
       mut out,
-      instruction: PairOnStack {
-        load: false,
-        first: GeneralRegister { number: first + 1 },
+      word: pair_on_stack_word(
+        load:   false,
+        first:  GeneralRegister { number: first + 1 },
         second: GeneralRegister { number: first },
-      },
+      ),
     )
   }
   size := out.frame.size
@@ -556,35 +558,35 @@ fn prologue(mut out: Emission, routine: AssemblyRoutine) {
 /// The epilogue: the stack pointer back at the saved pairs, the pairs and the frame record restored, the return.
 fn epilogue(mut out: Emission) {
   pairs := saved_pairs(saved: out.allocation.saved)
-  push(
+  put(
     mut out,
-    instruction: AddImmediate {
-      subtract: true,
+    word: add_immediate_word(
+      subtract:  true,
       set_flags: false,
-      into: register_thirty_one(),
-      from: frame_pointer(),
-      amount: u64(pairs.len()) * 16,
-      high: false,
-    },
+      into:      register_thirty_one(),
+      from:      frame_pointer(),
+      amount:    u64(pairs.len()) * 16,
+      high:      false,
+    ),
   )
   mut at := pairs.len()
   while at > 0 {
     at -= 1
     first := pairs.get(at) or 19
-    push(
+    put(
       mut out,
-      instruction: PairOnStack {
-        load: true,
-        first: GeneralRegister { number: first + 1 },
+      word: pair_on_stack_word(
+        load:   true,
+        first:  GeneralRegister { number: first + 1 },
         second: GeneralRegister { number: first },
-      },
+      ),
     )
   }
-  push(
+  put(
     mut out,
-    instruction: PairOnStack { load: true, first: frame_pointer(), second: link_register() },
+    word: pair_on_stack_word(load: true, first: frame_pointer(), second: link_register()),
   )
-  push(mut out, instruction: BranchTo { link: false, returns: true, target: link_register() })
+  put(mut out, word: branch_to_word(link: false, returns: true, target: link_register()))
 }
 
 /// The register operation of an integer operator, or `None` for a multiplication or a float operator.
@@ -631,11 +633,11 @@ fn condition_of(comparison: Comparison) -> Condition {
 
 /// The general register `from` moved to the double register `float`, or back.
 fn to_float(mut out: Emission, float: u8, from: GeneralRegister) {
-  push(mut out, instruction: FloatMove { to_float: true, general: from.number, float })
+  put(mut out, word: float_move_word(to_float: true, general: from.number, float))
 }
 
 fn from_float(mut out: Emission, into: GeneralRegister, float: u8) {
-  push(mut out, instruction: FloatMove { to_float: false, general: into.number, float })
+  put(mut out, word: float_move_word(to_float: false, general: into.number, float))
 }
 
 /// The access of a memory width, and how many bytes one unit of its offset is.
@@ -675,14 +677,14 @@ fn access_place(
     return (base, units)
   }
   materialized(mut out, into: offset_scratch(), value: Int(units * unit_bytes(width)))
-  push(
+  put(
     mut out,
-    instruction: Registers {
+    word: registers_word(
       operation: AddRegisters,
-      into: address_scratch(),
-      left: base,
-      right: offset_scratch(),
-    },
+      into:      address_scratch(),
+      left:      base,
+      right:     offset_scratch(),
+    ),
   )
   (address_scratch(), 0)
 }
@@ -708,30 +710,25 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       first_held := source(mut out, register: left, scratch: first_scratch())
       second_held := source(mut out, register: right, scratch: second_scratch())
       match register_operation(operator) {
-        Some(operation) => push(
+        Some(operation) => put(
           mut out,
-          instruction: Registers {
-            operation,
-            into: result_held,
-            left: first_held,
-            right: second_held,
-          },
+          word: registers_word(operation, into: result_held, left: first_held, right: second_held),
         ),
         None => match float_operation(operator) {
           Some(operation) => {
             to_float(mut out, float: 0, from: first_held)
             to_float(mut out, float: 1, from: second_held)
-            push(mut out, instruction: FloatArithmetic { operation, into: 0, left: 0, right: 1 })
+            put(mut out, word: float_arithmetic_word(operation, into: 0, left: 0, right: 1))
             from_float(mut out, into: result_held, float: 0)
           },
-          None => push(
+          None => put(
             mut out,
-            instruction: MultiplyAdd {
-              into: result_held,
-              left: first_held,
+            word: multiply_add_word(
+              into:  result_held,
+              left:  first_held,
               right: second_held,
               added: register_thirty_one(),
-            },
+            ),
           ),
         },
       }
@@ -744,19 +741,19 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       if comparison == FloatLess || comparison == FloatLessOrEqual {
         to_float(mut out, float: 0, from: first_held)
         to_float(mut out, float: 1, from: second_held)
-        push(mut out, instruction: FloatCompare { left: 0, right: 1 })
+        put(mut out, word: float_compare_word(left: 0, right: 1))
       } else {
-        push(
+        put(
           mut out,
-          instruction: Registers {
+          word: registers_word(
             operation: SubtractSettingFlags,
-            into: register_thirty_one(),
-            left: first_held,
-            right: second_held,
-          },
+            into:      register_thirty_one(),
+            left:      first_held,
+            right:     second_held,
+          ),
         )
       }
-      push(mut out, instruction: SetIf { into: result_held, condition: condition_of(comparison) })
+      put(mut out, word: set_if_word(into: result_held, condition: condition_of(comparison)))
       finish(mut out, register: into, held: result_held)
     },
     OverflowInto { into, operator, signed, left, right } => {
@@ -764,14 +761,14 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       load_register(mut out, register: right, into: second_scratch())
       condition: Condition = match operator {
         AddOverflows => {
-          push(
+          put(
             mut out,
-            instruction: Registers {
+            word: registers_word(
               operation: AddSettingFlags,
-              into: register_thirty_one(),
-              left: first_scratch(),
-              right: second_scratch(),
-            },
+              into:      register_thirty_one(),
+              left:      first_scratch(),
+              right:     second_scratch(),
+            ),
           )
           if signed {
             IfOverflowSet
@@ -780,14 +777,14 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
           }
         },
         SubtractOverflows => {
-          push(
+          put(
             mut out,
-            instruction: Registers {
+            word: registers_word(
               operation: SubtractSettingFlags,
-              into: register_thirty_one(),
-              left: first_scratch(),
-              right: second_scratch(),
-            },
+              into:      register_thirty_one(),
+              left:      first_scratch(),
+              right:     second_scratch(),
+            ),
           )
           if signed {
             IfOverflowSet
@@ -797,65 +794,59 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
         },
         MultiplyOverflows => {
           if signed {
-            push(
+            put(
               mut out,
-              instruction: MultiplyAdd {
-                into: result_scratch(),
-                left: first_scratch(),
+              word: multiply_add_word(
+                into:  result_scratch(),
+                left:  first_scratch(),
                 right: second_scratch(),
                 added: register_thirty_one(),
-              },
+              ),
             )
-            push(
+            put(
               mut out,
-              instruction: Registers {
+              word: registers_word(
                 operation: MultiplyHighSigned,
-                into: fourth_scratch(),
-                left: first_scratch(),
-                right: second_scratch(),
-              },
+                into:      fourth_scratch(),
+                left:      first_scratch(),
+                right:     second_scratch(),
+              ),
             )
-            push(
+            put(
               mut out,
-              instruction: CompareSignOf { left: fourth_scratch(), right: result_scratch() },
+              word: compare_sign_of_word(left: fourth_scratch(), right: result_scratch()),
             )
           } else {
-            push(
+            put(
               mut out,
-              instruction: Registers {
+              word: registers_word(
                 operation: MultiplyHighUnsigned,
-                into: fourth_scratch(),
-                left: first_scratch(),
-                right: second_scratch(),
-              },
+                into:      fourth_scratch(),
+                left:      first_scratch(),
+                right:     second_scratch(),
+              ),
             )
-            push(
+            put(
               mut out,
-              instruction: Registers {
+              word: registers_word(
                 operation: SubtractSettingFlags,
-                into: register_thirty_one(),
-                left: fourth_scratch(),
-                right: register_thirty_one(),
-              },
+                into:      register_thirty_one(),
+                left:      fourth_scratch(),
+                right:     register_thirty_one(),
+              ),
             )
           }
           IfNotEqual
         },
       }
-      push(mut out, instruction: SetIf { into: result_scratch(), condition })
+      put(mut out, word: set_if_word(into: result_scratch(), condition))
       store_register(mut out, register: into, from: result_scratch())
     },
     FloatRound { into, from, format } => {
       load_register(mut out, register: from, into: first_scratch())
       to_float(mut out, float: 0, from: first_scratch())
-      push(
-        mut out,
-        instruction: FloatConvert { into: 0, from: 0, into_size: format, from_size: 64 },
-      )
-      push(
-        mut out,
-        instruction: FloatConvert { into: 0, from: 0, into_size: 64, from_size: format },
-      )
+      put(mut out, word: float_convert_word(into: 0, from: 0, into_size: format, from_size: 64))
+      put(mut out, word: float_convert_word(into: 0, from: 0, into_size: 64, from_size: format))
       from_float(mut out, into: result_scratch(), float: 0)
       store_register(mut out, register: into, from: result_scratch())
     },
@@ -867,7 +858,7 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
         Floor => FloorOf,
         Ceiling => CeilingOf,
       }
-      push(mut out, instruction: FloatUnary { function: applied, into: 0, from: 0 })
+      put(mut out, word: float_unary_word(function: applied, into: 0, from: 0))
       from_float(mut out, into: result_scratch(), float: 0)
       store_register(mut out, register: into, from: result_scratch())
     },
@@ -876,28 +867,28 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       first_held := source(mut out, register: base, scratch: first_scratch())
       (address, units) := access_place(mut out, base: first_held, offset, width)
       if width == Float32 {
-        push(
+        put(
           mut out,
-          instruction: FloatLoadStore {
-            load: true,
+          word: float_load_store_word(
+            load:   true,
             double: false,
-            value: 0,
-            base: address,
+            value:  0,
+            base:   address,
             offset: units,
-          },
+          ),
         )
-        push(mut out, instruction: FloatConvert { into: 0, from: 0, into_size: 64, from_size: 32 })
+        put(mut out, word: float_convert_word(into: 0, from: 0, into_size: 64, from_size: 32))
         from_float(mut out, into: result_held, float: 0)
       } else {
-        push(
+        put(
           mut out,
-          instruction: LoadStore {
-            load: true,
+          word: load_store_word(
+            load:   true,
             access: access_of(width),
-            value: result_held,
-            base: address,
+            value:  result_held,
+            base:   address,
             offset: units,
-          },
+          ),
         )
       }
       finish(mut out, register: into, held: result_held)
@@ -908,68 +899,58 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       (address, units) := access_place(mut out, base: first_held, offset, width)
       if width == Float32 {
         to_float(mut out, float: 0, from: second_held)
-        push(mut out, instruction: FloatConvert { into: 0, from: 0, into_size: 32, from_size: 64 })
-        push(
+        put(mut out, word: float_convert_word(into: 0, from: 0, into_size: 32, from_size: 64))
+        put(
           mut out,
-          instruction: FloatLoadStore {
-            load: false,
+          word: float_load_store_word(
+            load:   false,
             double: false,
-            value: 0,
-            base: address,
+            value:  0,
+            base:   address,
             offset: units,
-          },
+          ),
         )
       } else {
-        push(
+        put(
           mut out,
-          instruction: LoadStore {
-            load: false,
+          word: load_store_word(
+            load:   false,
             access: access_of(width),
-            value: second_held,
-            base: address,
+            value:  second_held,
+            base:   address,
             offset: units,
-          },
+          ),
         )
       }
     },
     SymbolAddress { into, symbol, addend } => {
       result_held := target(out, register: into, scratch: result_scratch())
       if out.symbols.defined.contains(symbol) {
-        push_relocated(
+        put_relocated(mut out, word: page_address_word(into: result_held), symbol, kind: Page21)
+        put_relocated(
           mut out,
-          instruction: PageAddress { into: result_held },
-          symbol,
-          kind: Page21,
-        )
-        push_relocated(
-          mut out,
-          instruction: AddImmediate {
-            subtract: false,
+          word: add_immediate_word(
+            subtract:  false,
             set_flags: false,
-            into: result_held,
-            from: result_held,
-            amount: 0,
-            high: false,
-          },
+            into:      result_held,
+            from:      result_held,
+            amount:    0,
+            high:      false,
+          ),
           symbol,
           kind: PageOffset12,
         )
       } else {
-        push_relocated(
+        put_relocated(mut out, word: page_address_word(into: result_held), symbol, kind: GotPage21)
+        put_relocated(
           mut out,
-          instruction: PageAddress { into: result_held },
-          symbol,
-          kind: GotPage21,
-        )
-        push_relocated(
-          mut out,
-          instruction: LoadStore {
-            load: true,
+          word: load_store_word(
+            load:   true,
             access: Doubleword,
-            value: result_held,
-            base: result_held,
+            value:  result_held,
+            base:   result_held,
             offset: 0,
-          },
+          ),
           symbol,
           kind: GotPageOffset12,
         )
@@ -986,70 +967,70 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       finish(mut out, register: into, held: result_held)
     },
     ThreadRegister { into } => {
-      push(mut out, instruction: ThreadPointer { into: result_scratch() })
+      put(mut out, word: thread_pointer_word(into: result_scratch()))
       store_register(mut out, register: into, from: result_scratch())
     },
     Atomically { into, operation, base, operand, expected } => {
       address := source(mut out, register: base, scratch: first_scratch())
       no_register := GeneralRegister { number: 31 }
       match operation {
-        AtomicRead => push(
+        AtomicRead => put(
           mut out,
-          instruction: Atomic {
+          word: atomic_word(
             operation: AtomicLoad,
-            value: result_scratch(),
-            source: no_register,
-            base: address,
-          },
+            value:     result_scratch(),
+            source:    no_register,
+            base:      address,
+          ),
         ),
         AtomicWrite => {
           stored := source(mut out, register: operand, scratch: second_scratch())
-          push(
+          put(
             mut out,
-            instruction: Atomic {
+            word: atomic_word(
               operation: AtomicStore,
-              value: stored,
-              source: no_register,
-              base: address,
-            },
+              value:     stored,
+              source:    no_register,
+              base:      address,
+            ),
           )
           materialized(mut out, into: result_scratch(), value: 0)
         },
         AtomicExchange => {
           given := source(mut out, register: operand, scratch: second_scratch())
-          push(
+          put(
             mut out,
-            instruction: Atomic {
+            word: atomic_word(
               operation: AtomicSwap,
-              value: result_scratch(),
-              source: given,
-              base: address,
-            },
+              value:     result_scratch(),
+              source:    given,
+              base:      address,
+            ),
           )
         },
         AtomicAddition => {
           given := source(mut out, register: operand, scratch: second_scratch())
-          push(
+          put(
             mut out,
-            instruction: Atomic {
+            word: atomic_word(
               operation: AtomicAdd,
-              value: result_scratch(),
-              source: given,
-              base: address,
-            },
+              value:     result_scratch(),
+              source:    given,
+              base:      address,
+            ),
           )
         },
         AtomicCompareExchange => {
           replacement := source(mut out, register: operand, scratch: second_scratch())
           load_register(mut out, register: expected, into: result_scratch())
-          push(
+          put(
             mut out,
-            instruction: Atomic {
+            word: atomic_word(
               operation: AtomicCompareSwap,
-              value: replacement,
-              source: result_scratch(),
-              base: address,
-            },
+              value:     replacement,
+              source:    result_scratch(),
+              base:      address,
+            ),
           )
         },
       }
@@ -1068,15 +1049,15 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
 /// A call of `callee`: a branch with link to the symbol, or to the address a register holds.
 fn emitted_call(mut out: Emission, callee: Callee) {
   match callee {
-    Direct(symbol) => push_relocated(
+    Direct(symbol) => put_relocated(
       mut out,
-      instruction: BranchBy { link: true, distance: 0 },
+      word: branch_by_word(link: true, distance: 0),
       symbol,
       kind: Branch26,
     ),
     Indirect(register) => {
       load_register(mut out, register, into: offset_scratch())
-      push(mut out, instruction: BranchTo { link: true, returns: false, target: offset_scratch() })
+      put(mut out, word: branch_to_word(link: true, returns: false, target: offset_scratch()))
     },
   }
 }
