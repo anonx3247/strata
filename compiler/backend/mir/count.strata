@@ -2688,8 +2688,9 @@ pub fn counted(
     return routine
   }
   kept: Set[ValueIndex] = keeping.get(routine.name) or { Set {} }
-  facts := complete_kinds(results, kept, code: encode(routine))
-  counted_from(facts, code: without_copies(facts, code: encode(routine)), keeping, routine)
+  code := encode(routine)
+  facts := complete_kinds(results, kept, code)
+  counted_from(facts, code: without_copies(facts, code), keeping, routine)
 }
 
 /// `counted`, taking the facts and copies left out from `prepared` when the routine keeps nothing: `prepared` found them keeping nothing too.
