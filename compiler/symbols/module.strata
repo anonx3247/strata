@@ -1,0 +1,113 @@
+//! Names as words: each text interned once in a table, a symbol its number there.
+
+/// A text's number in a `Symbols` table.
+pub distinct type Symbol = u32
+
+/// How many texts a table holds at most: a symbol plus one is a `u32`.
+pub let SYMBOLS_BOUND: usize = 4294967295
+
+/// Interned texts: `texts` by their symbols, and an open-addressed index over them (`slots`, a symbol plus one, 0 for a free slot).
+pub type Symbols = { texts: []String, slots: []u32 }
+
+/// A table with no text.
+pub fn empty_symbols() -> Symbols {
+  Symbols { texts: [], slots: filled_list(count: 64, item: 0) }
+}
+
+/// The text `symbol` names in `table`.
+pub fn text_of(table: Symbols, symbol: Symbol) -> String
+  requires usize(symbol.value) < table.texts.len() {
+  table.texts[usize(symbol.value)]
+}
+
+/// Whether `symbol` names a text of `table`.
+pub fn holds_symbol(table: Symbols, symbol: Symbol) -> Bool {
+  usize(symbol.value) < table.texts.len()
+}
+
+/// The symbol of `text` in `table`, if the table holds it: a probe from the text's hash to the first free slot.
+pub fn find(table: Symbols, text: String) -> Symbol?
+  ensures it is Some(found)
+    ==> holds_symbol(table, symbol: found) && text_of(table, symbol: found) == text {
+  room := table.slots.len()
+  if room == 0 {
+    return None
+  }
+  start := usize(text.hash() % u64(room))
+  for probe in 0..room {
+    slot := table.slots[(start + probe) % room]
+    if slot == 0 {
+      return None
+    }
+    number := slot - 1
+    if usize(number) < table.texts.len() && table.texts[usize(number)] == text {
+      return Symbol(number)
+    }
+  }
+  None
+}
+
+/// The symbol of `text` in `table`, added when the table lacks it.
+pub fn intern(mut table: Symbols, text: String) -> Symbol
+  ensures old table.texts.len() >= SYMBOLS_BOUND
+    || holds_symbol(table, symbol: it) && text_of(table, symbol: it) == text {
+  match find(table, text) {
+    Some(found) => found,
+    None => {
+      number := u32(table.texts.len()) except 0
+      mut table.texts.push(text)
+      if table.texts.len() * 2 > table.slots.len() {
+        table.slots = index_of(texts: table.texts, room: table.texts.len() * 4)
+      } else {
+        at := free_slot(slots: table.slots, text)
+        mut table.slots.put(index: at, item: number + 1)
+      }
+      number
+    },
+  }
+}
+
+/// The place `text` takes in `slots`: the first free one from its hash on.
+fn free_slot(slots: []u32, text: String) -> usize
+  ensures slots.len() == 0 || it < slots.len() {
+  room := slots.len()
+  if room == 0 {
+    return 0
+  }
+  start := usize(text.hash() % u64(room))
+  for probe in 0..room {
+    at := (start + probe) % room
+    if slots[at] == 0 {
+      return at
+    }
+  }
+  start
+}
+
+/// An index of `room` slots over `texts`, each at its free slot.
+fn index_of(texts: []String, room: usize where it > 0) -> []u32 {
+  mut slots: []u32 = filled_list(count: room, item: 0)
+  for (number, text) in texts.enumerate() {
+    at := free_slot(slots, text)
+    mut slots.put(index: at, item: u32(number + 1) except 0)
+  }
+  slots
+}
+
+/// A symbol keeps its text when more are interned.
+law intern_keeps_texts(table: Symbols, symbol: Symbol, text: String)
+  requires holds_symbol(table, symbol)
+  holds {
+    mut grown := table
+    _ := intern(table: mut grown, text)
+    text_of(table: grown, symbol) == text_of(table, symbol)
+  }
+
+/// Interning one text twice gives one symbol.
+law intern_twice_same(table: Symbols, text: String)
+  holds {
+    mut grown := table
+    first := intern(table: mut grown, text)
+    second := intern(table: mut grown, text)
+    first == second
+  }
