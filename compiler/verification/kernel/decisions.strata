@@ -756,7 +756,10 @@ pub fn decision_library() -> Library ! ProofError {
   integers := full_library()!
   booleans := with_bool_lemmas(integers)!
   decisions := with_integer_decisions(booleans)!
-  divided := with_kept_folded(library: with_division(decisions)!, names: ["Integer.divide", "Integer.remainder"])
+  divided := with_kept_folded(
+    library: with_division(decisions)!,
+    names:   ["Integer.divide", "Integer.remainder"],
+  )
   listed := with_list_functions(divided)!
   counted := with_counting(listed)!
   appended := with_count_append(library: counted)!

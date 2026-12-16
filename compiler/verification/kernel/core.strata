@@ -970,11 +970,11 @@ fn unfoldable_head(environment: Environment, term: Term, fuel: Int) -> usize? ! 
   (head, arguments) := spine(term)
   match head {
     Constant(id) => if delta_step(environment, id, arguments, fuel)! is Some(_) {
-      Some(id)
+      Ok(Some(id))
     } else {
-      None
+      Ok(None)
     },
-    _ => None,
+    _ => Ok(None),
   }
 }
 
@@ -982,13 +982,18 @@ fn unfoldable_head(environment: Environment, term: Term, fuel: Int) -> usize? ! 
 fn unfolded_once(environment: Environment, term: Term, fuel: Int) -> Term ! KernelError {
   (head, arguments) := spine(term)
   match head {
-    Constant(id) => (delta_step(environment, id, arguments, fuel)!) or term,
+    Constant(id) => delta_step(environment, id, arguments, fuel)! or Ok(term),
     _ => term,
   }
 }
 
 /// The constant `id` applied to `arguments` with its value in its place: `None` when it has none, or when it is opaque and an argument does not reduce to an integer literal.
-fn delta_step(environment: Environment, id: usize, arguments: []Term, fuel: Int) -> Term? ! KernelError {
+fn delta_step(
+  environment: Environment,
+  id: usize,
+  arguments: []Term,
+  fuel: Int,
+) -> Term? ! KernelError {
   value := constant_value(environment, id)! or { return Ok(None) }
   if environment.opaque.contains(id) {
     for argument in arguments {

@@ -1397,52 +1397,49 @@ fn contradiction(
   target, lower_sum, upper_sum, proof: Term,
   mut atoms: []Term,
 ) -> Term ! ProofError {
-    shift := multiply(left: IntegerLiteral(-1), right: lower_sum)
-    shifted := apply(
-      function:  Axiom(LessEqualAdd),
-      arguments: [lower_sum, upper_sum, shift, proof],
-    )
-    zero := IntegerLiteral(0)
-    negative := IntegerLiteral(found.form.constant)
-    match ring_equal(tools, left: zero, right: add(left: lower_sum, right: shift), mut atoms) {
-      Some(left_equal) => match ring_equal(
-        tools,
-        left:  negative,
-        right: add(left: upper_sum, right: shift),
-        mut atoms,
-      ) {
-        Some(right_equal) => apply(
-          function:  LiteralNotLessEqual { left: 0, right: found.form.constant, level: 0 },
-          arguments: [
-            apply(
-              function:  tools.rewritten,
-              arguments: [
-                add(left: lower_sum, right: shift),
-                zero,
-                add(left: upper_sum, right: shift),
-                negative,
-                left_equal,
-                right_equal,
-                shifted,
-              ],
-            ),
-            target,
-          ],
-        ),
-        None => failed(
-          library,
-          step: "arithmetic",
-          goal,
-          reason: "the combination found doesn't add up",
-        ),
-      },
+  shift := multiply(left: IntegerLiteral(-1), right: lower_sum)
+  shifted := apply(function: Axiom(LessEqualAdd), arguments: [lower_sum, upper_sum, shift, proof])
+  zero := IntegerLiteral(0)
+  negative := IntegerLiteral(found.form.constant)
+  match ring_equal(tools, left: zero, right: add(left: lower_sum, right: shift), mut atoms) {
+    Some(left_equal) => match ring_equal(
+      tools,
+      left:  negative,
+      right: add(left: upper_sum, right: shift),
+      mut atoms,
+    ) {
+      Some(right_equal) => apply(
+        function:  LiteralNotLessEqual { left: 0, right: found.form.constant, level: 0 },
+        arguments: [
+          apply(
+            function:  tools.rewritten,
+            arguments: [
+              add(left: lower_sum, right: shift),
+              zero,
+              add(left: upper_sum, right: shift),
+              negative,
+              left_equal,
+              right_equal,
+              shifted,
+            ],
+          ),
+          target,
+        ],
+      ),
       None => failed(
         library,
         step: "arithmetic",
         goal,
         reason: "the combination found doesn't add up",
       ),
-    }
+    },
+    None => failed(
+      library,
+      step: "arithmetic",
+      goal,
+      reason: "the combination found doesn't add up",
+    ),
+  }
 }
 
 /// The proof of `left <= right` by cases on `LessEqualTotal`: where `right + 1 <= left`, that bound with `bounds` refutes itself by `found`, the combination that has the goal's negation last. Whole numbers are what make the negation `right + 1 <= left`, so no rounding is left.
@@ -1474,7 +1471,11 @@ fn by_totality(
     },
   )
   target := lift(term: less_equal(left, right), amount: 1, cutoff: 0)
-  (lower_sum, upper_sum, proof) := summed(tools, bounds: inner_bounds, combination: found.combination)
+  (lower_sum, upper_sum, proof) := summed(
+    tools,
+    bounds:      inner_bounds,
+    combination: found.combination,
+  )
   refuted := contradiction(
     library,
     goal,

@@ -1331,7 +1331,9 @@ fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
     table.get("Integer.division_identity"),
     table.get("equal_symmetric"),
   ) {
-    (Some(divide), Some(remainder), Some(identity), Some(symmetric)) => if heads.contains(remainder) {
+    (Some(divide), Some(remainder), Some(identity), Some(symmetric)) => if heads.contains(
+      remainder,
+    ) {
       mut divisions: [](Term, Term, Term) = []
       for term in terms {
         remainders_in(term, heads: [divide], depth: 0, found: mut divisions)
@@ -3715,9 +3717,12 @@ fn equation_facts(library: Library, goal: Goal) -> [](Term, Term) {
         continue
       }
       law_ := library.table.get(equation) or continue
-      statement := infer(environment, context: goal.context, term: law_, fuel: DEFAULT_FUEL) except {
-        continue
-      }
+      statement := infer(
+        environment,
+        context: goal.context,
+        term:    law_,
+        fuel:    DEFAULT_FUEL,
+      ) except continue
       count := binder_count(statement) - 1
       mut calls: [][]Term = []
       for term in terms {
@@ -3725,21 +3730,22 @@ fn equation_facts(library: Library, goal: Goal) -> [](Term, Term) {
       }
       for arguments in calls {
         applied := apply(function: law_, arguments)
-        condition_type := infer(environment, context: goal.context, term: applied, fuel: DEFAULT_FUEL) except {
-          continue
-        }
+        condition_type := infer(
+          environment,
+          context: goal.context,
+          term:    applied,
+          fuel:    DEFAULT_FUEL,
+        ) except continue
         match condition_type {
-          Pi { domain, body } => if !(equality_sides(body) is Some((Integer, _, _))) {
-            ()
-          } else {
+          Pi { domain, body } => if !(equality_sides(body) is Some((Integer, _, _))) {} else {
             match linear(library, goal: Goal { ...goal, statement: domain }) {
-            Ok(condition_proof) => mut facts.push(
-              (
-                instantiate(body, value: condition_proof, depth: 0),
-                apply(function: applied, arguments: [condition_proof]),
+              Ok(condition_proof) => mut facts.push(
+                (
+                  instantiate(body, value: condition_proof, depth: 0),
+                  apply(function: applied, arguments: [condition_proof]),
+                ),
               ),
-            ),
-            Err(_) => (),
+              Err(_) => (),
             }
           },
           _ => (),
