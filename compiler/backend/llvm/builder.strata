@@ -2417,7 +2417,7 @@ fn block_end(
   }
 }
 
-/// The module of group `group` of `groups` of the routines of `plan` named in `names`, which the native backend left for LLVM (the `n`th of them in the program's order goes to group `n % groups`). Group 0 also makes visible to the other objects of the program the definitions the declarations hold that native parts call (`strata.dup`, `strata.take`, `strata.drop`, `strata.poll` and the C crossings); the other groups keep their own copies internal. It declares every other routine of the program and defines no `main`.
+/// The module of group `group` of `groups` of the routines of `plan` named in `names`, which the native backend left for LLVM (the `n`th of them in the program's order goes to group `n % groups`). Group 0 also makes visible to the other objects of the program the definitions the declarations hold that native parts call (`strata.dup`, `strata.take`, `strata.drop`, `strata.poll` and the C crossings); the other groups keep their own copies internal. It declares the routines its own call and the program's exported ones, holds the constants its own use, and defines no `main`.
 pub fn fallback_plan(
   plan: BuildPlan,
   names: Set[String],
@@ -2427,26 +2427,73 @@ pub fn fallback_plan(
   program := plan.program
   mut functions: []Routine = []
   mut digests: []String = []
-  mut declared: [](String, Signature) = []
+  mut defined: Set[String] = Set {}
+  mut called := set(plan.exported)
+  mut used_texts: Set[usize] = Set {}
+  mut used_integers: Set[usize] = Set {}
   mut at: usize = 0
   mut left: usize = 0
   for function in program.functions {
-    mine := if names.contains(function.name) {
+    if names.contains(function.name) {
       left += 1
-      (left - 1) % groups == group
-    } else {
-      false
-    }
-    if mine {
-      mut functions.push(function)
-      mut digests.push(plan.digests.get(at) or "")
-    } else {
-      match plan.signatures.get(function.name) {
-        Some(signature) => mut declared.push((function.name, signature)),
-        None => {},
+      if (left - 1) % groups == group {
+        mut functions.push(function)
+        mut digests.push(plan.digests.get(at) or "")
+        mut defined.insert(function.name)
+        match plan.uses.get(at) {
+          Some(uses) => {
+            for name in uses.called {
+              mut called.insert(name)
+            }
+            for text in uses.texts {
+              mut used_texts.insert(text)
+            }
+            for integer in uses.integers {
+              mut used_integers.insert(integer)
+            }
+          },
+          None => {},
+        }
       }
     }
     at += 1
+  }
+  mut declared: [](String, Signature) = []
+  for name in called.to_list().sorted() {
+    if !defined.contains(name) {
+      match plan.signatures.get(name) {
+        Some(signature) => mut declared.push((name, signature)),
+        None => {},
+      }
+    }
+  }
+  mut text_numbers: Dict[usize, usize] = Dict {}
+  mut texts: [](usize, String) = []
+  mut text_sources: []usize = []
+  for index in used_texts.to_list().sorted() {
+    match program.texts.get(index) {
+      Some(text_) => {
+        number := texts.len()
+        mut text_numbers.insert(key: index, value: number)
+        mut texts.push((number, text_))
+        mut text_sources.push(index)
+      },
+      None => {},
+    }
+  }
+  mut integer_numbers: Dict[usize, usize] = Dict {}
+  mut integers: [](usize, Int) = []
+  mut integer_sources: []usize = []
+  for index in used_integers.to_list().sorted() {
+    match program.integers.get(index) {
+      Some(value) => {
+        number := integers.len()
+        mut integer_numbers.insert(key: index, value: number)
+        mut integers.push((number, value))
+        mut integer_sources.push(index)
+      },
+      None => {},
+    }
   }
   ModulePlan {
     declarations: if group == 0 {
@@ -2466,15 +2513,17 @@ pub fn fallback_plan(
     } else {
       plan.declared
     },
-    texts: [(index, text_) for (index, text_) in program.texts.enumerate()],
-    text_count: program.texts.len(),
-    integers: [(index, value) for (index, value) in program.integers.enumerate()],
-    integer_count: program.integers.len(),
+    texts,
+    text_count: texts.len(),
+    integers,
+    integer_count: integers.len(),
     declared,
     functions,
     digests,
-    text_sources: [index for index in 0..program.texts.len()],
-    integer_sources: [index for index in 0..program.integers.len()],
+    text_sources,
+    integer_sources,
+    text_numbers,
+    integer_numbers,
     defined_count: functions.len(),
     entry: None,
     identity: plan.identity,

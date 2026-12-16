@@ -253,7 +253,7 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
           register: u32(number) except 0,
           first,
           last,
-          crosses_call: calls.any(call -> call > first && call < last),
+          crosses_call: call_between(calls, after: first, before: last),
         },
       )
     }
@@ -277,4 +277,22 @@ fn widen(mut firsts, lasts: []usize, mut seen: []Bool, number: u32, at: usize) {
   }
   seen[index] = true
   ()
+}
+
+/// Whether a position of `calls` (in increasing order) lies strictly between `after` and `before`: the first call past `after`, by binary search, is before `before`.
+fn call_between(calls: []usize, after, before: usize) -> Bool {
+  mut low: usize = 0
+  mut high := calls.len()
+  while low < high {
+    middle := low + (high - low) / 2
+    if (calls.get(middle) or 0) <= after {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  match calls.get(low) {
+    Some(call) => call < before,
+    None => false,
+  }
 }

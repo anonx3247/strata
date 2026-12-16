@@ -1060,7 +1060,7 @@ fn native_link(
       path := fallbacks.get(group) or ""
       mut handles.push(
         spawn fallback_object(
-          plan: shared_plan,
+          plan:  shared_plan,
           names: shared_left,
           group,
           groups,

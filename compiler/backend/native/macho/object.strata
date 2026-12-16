@@ -73,7 +73,9 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
   mut string_offsets: []u32 = [0 for _ in contents.symbols]
   for index in 0..contents.symbols.len() {
     string_offsets[index] = u32(strings.len()) except 0
-    strings += (contents.symbols.get(index) or empty_symbol()).name.bytes()
+    for byte in (contents.symbols.get(index) or empty_symbol()).name.bytes() {
+      mut strings.push(byte)
+    }
     mut strings.push(0)
   }
   while strings.len() % 8 != 0 {

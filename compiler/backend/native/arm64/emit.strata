@@ -195,24 +195,15 @@ pub fn emitted(
       Trap => push(mut out, instruction: Breakpoint),
     }
   }
+  mut distances: Dict[usize, s64] = Dict {}
   for fixup in out.fixups {
     start := starts.get(usize(fixup.block)) or 0
-    target := Int(start)
-    distance := s64(target - Int(fixup.at)) except 0
-    match out.instructions.get(fixup.at) {
-      Some(BranchIfZero { nonzero, tested, .. }) => {
-        out.instructions[fixup.at] = BranchIfZero { nonzero, tested, distance }
-        ()
-      },
-      Some(BranchBy { link, .. }) => {
-        out.instructions[fixup.at] = BranchBy { link, distance }
-        ()
-      },
-      _ => {},
-    }
+    mut distances.insert(key: fixup.at, value: s64(Int(start) - Int(fixup.at)) except 0)
   }
   EmittedRoutine {
-    words: [encoded(instruction) for instruction in out.instructions],
+    words: [encoded(
+      instruction: branched(instruction, distance: distances.get(at)),
+    ) for (at, instruction) in out.instructions.enumerate()],
     relocations: out.relocations,
     unwind_encoding: frame_encoding(pairs: saved_pairs(saved: allocation.saved)),
     exception_table: exception_table(call_sites: out.call_sites, starts),
@@ -537,8 +528,12 @@ fn prologue(mut out: Emission, routine: AssemblyRoutine) {
   mut at: usize = 0
   for cell in routine.cells {
     if cell.zeroed {
-      bytes := out.frame.cells.get(at) or 0
-      stack_access(mut out, load: false, value: register_thirty_one(), bytes)
+      first := out.frame.cells.get(at) or 0
+      mut word: u64 = 0
+      while word * 8 < u64(cell.size) {
+        stack_access(mut out, load: false, value: register_thirty_one(), bytes: first + word * 8)
+        word += 1
+      }
     }
     at += 1
   }
@@ -1112,4 +1107,16 @@ fn unsigned_leb128(mut out: []u8, value: u64) {
     rest /= 128
   }
   mut out.push(u8(rest) except 0)
+}
+
+/// `instruction` with its branch distance `distance`, when it is a branch filled after layout.
+fn branched(instruction: Arm64, distance: s64?) -> Arm64 {
+  match distance {
+    Some(filled) => match instruction {
+      BranchIfZero { nonzero, tested, .. } => BranchIfZero { nonzero, tested, distance: filled },
+      BranchBy { link, .. } => BranchBy { link, distance: filled },
+      _ => instruction,
+    },
+    None => instruction,
+  }
 }
