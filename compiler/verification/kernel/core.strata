@@ -1,7 +1,10 @@
 //! The trusted part of the kernel (SPEC.md section 8.5): the terms of a dependent type theory, type inference, reduction and conversion, inductive types with their recursors, the built-in equality, integers and axioms, and the three ways to add a constant. Constants are numbered; it holds no names.
 
+use syntax.codec.{TreeEncode, TreeDecode}
+
 /// A term. Variables are de Bruijn indices: `Variable(0)` is the nearest binder.
-pub type Term =
+pub derive TreeEncode, TreeDecode for
+type Term =
   | Sort(usize)
   | Variable(usize)
   | Pi { pub domain: Term, pub body: Term }
@@ -30,7 +33,8 @@ pub type Term =
   | IntegerRecursorStep(usize)
 
 /// The facts about the built-in integers that are taken without proof. `axiom_statement` gives each one's statement.
-pub type IntegerAxiom =
+pub derive TreeEncode, TreeDecode for
+type IntegerAxiom =
   | AddAssociative
   | AddCommutative
   | AddZero
@@ -81,10 +85,13 @@ pub type InductiveGroup = {
 }
 
 /// A constant: its type, its value when defined, the oracle that claimed it when admitted, and the oracle constants its value rests on.
+derive TreeEncode, TreeDecode for
 type ConstantEntry = { statement: Term, value: Term?, oracle: String?, basis: []usize }
 
+derive TreeEncode, TreeDecode for
 type ConstructorEntry = { statement: Term, fields: []Term, recursive: []usize? }
 
+derive TreeEncode, TreeDecode for
 type InductiveEntry = {
   statement:    Term,
   parameters:   []Term,
@@ -93,8 +100,9 @@ type InductiveEntry = {
   constructors: []ConstructorEntry,
 }
 
-/// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one.
-pub type Environment = { constants: []ConstantEntry, inductives: []InductiveEntry }
+/// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one; the store gives back one they made, unchecked (`stored_library`).
+pub derive TreeEncode, TreeDecode for
+type Environment = { constants: []ConstantEntry, inductives: []InductiveEntry }
 
 /// A statement with a proof the kernel checked, and the names of the oracles the proof rests on. Only `prove` makes one.
 pub type Theorem = { statement: Term, proof: Term, basis: []String }

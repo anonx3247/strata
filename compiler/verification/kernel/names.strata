@@ -1,5 +1,6 @@
 //! Terms written with names, and the library that knows what each name is: the untrusted name table outside `kernel_core`. Every term made here is checked by the kernel when it is used.
 
+use syntax.codec.{TreeEncode, TreeDecode}
 use verification.kernel.core.{
   Term,
   Sort,
@@ -104,7 +105,8 @@ pub type NamedArm = { pub names: []String, pub body: NamedTerm }
 pub type MemberCase = { pub inductive: String, pub motive: NamedTerm, pub arms: []NamedArm }
 
 /// The environment, with a name for each of its constants, types and constructors.
-pub type Library = {
+pub derive TreeEncode, TreeDecode for
+type Library = {
   pub environment:       Environment,
   pub table:             Dict[String, Term],
   pub constant_names:    []String,
@@ -117,7 +119,8 @@ pub type Library = {
 }
 
 /// A definition that may be folded back: the constant, how many arguments its value takes, and its value's body reduced at the head, with those arguments as the innermost variables.
-pub type Folding = { pub constant: usize, pub variables: usize, pub pattern: Term }
+pub derive TreeEncode, TreeDecode for
+type Folding = { pub constant: usize, pub variables: usize, pub pattern: Term }
 
 /// Why a proof or a definition was refused: the step that failed, the goal it was given, and the reason.
 pub type ProofError = {
