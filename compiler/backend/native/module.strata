@@ -92,7 +92,7 @@ pub fn native_part(part: ModulePlan) -> NativePart {
       value: Placed { section: ConstantSection, offset: u64(constants.len()), external: false },
     )
     put_words(out: mut constants, values: [never_counted_header(), 0, u64(text_.byte_len())])
-    constants += text_.bytes()
+    mut constants.append(text_.bytes())
     mut text_symbols.insert(key: part.text_sources.get(at) or number, value: symbol)
     at += 1
   }
@@ -225,7 +225,7 @@ pub fn native_part(part: ModulePlan) -> NativePart {
           external: false,
         },
       )
-      exception_tables += made.exception_table
+      mut exception_tables.append(made.exception_table)
       (Some(symbol_number(table: mut symbols, name: "___gcc_personality_v0")), Some(table_symbol))
     } else {
       (None, None)
