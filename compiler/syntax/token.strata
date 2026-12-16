@@ -245,6 +245,20 @@ pub noalloc fn keyword_text(_word: KeywordName) -> String {
   }
 }
 
+/// What a keyword is for, said in an error when it is written as a name.
+pub noalloc fn keyword_use(_word: KeywordName) -> String {
+  match _word {
+    KeywordFn | KeywordType | KeywordDistinct | KeywordContract | KeywordTrait | KeywordImpl | KeywordTest | KeywordIntegration | KeywordLaw | KeywordLemma | KeywordExtern | KeywordPub | KeywordUse | KeywordAs | KeywordMock | KeywordDerive | KeywordDerived | KeywordLet => "a definition's start, as in `fn`, `type`, `impl`, `law` or `use` (docs/language.md, Keywords)",
+    KeywordWith | KeywordBlocking | KeywordPure | KeywordNoalloc | KeywordGhost => "a mark on a function, as in `pure fn` or `noalloc fn`",
+    KeywordMut | KeywordCap | KeywordMove => "a mark on a parameter, argument or variable, as in `mut x` or `cap console`",
+    KeywordIf | KeywordElse | KeywordMatch | KeywordWhile | KeywordFor | KeywordIn | KeywordLoop | KeywordReturn | KeywordBreak | KeywordContinue | KeywordAssert | KeywordDbg | KeywordExcept | KeywordOr | KeywordIs => "control flow, as in `if`, `for` or `return`",
+    KeywordTrue | KeywordFalse | KeywordSelf | KeywordSelfType | KeywordIt | KeywordOld => "a value, as in `true`, `self` or `old(x)`",
+    KeywordSpawn | KeywordScope | KeywordAwait | KeywordSelect | KeywordRace | KeywordSupervised => "tasks, as in `spawn` or `await`",
+    KeywordRequires | KeywordEnsures | KeywordHolds | KeywordInvariant | KeywordDecreases | KeywordWhere => "a contract, as in `requires` or `where`",
+    KeywordAssumed | KeywordBy | KeywordAssume | KeywordCalc | KeywordSimplify | KeywordOnce | KeywordUnfold | KeywordWitness | KeywordArithmetic | KeywordNonlinear | KeywordBits | KeywordCompute | KeywordAuto => "a proof step, as in `by compute` or `assume`",
+  }
+}
+
 /// The text of a punctuation mark.
 pub noalloc fn punctuation_text(_mark: PunctuationMark) -> String {
   match _mark {

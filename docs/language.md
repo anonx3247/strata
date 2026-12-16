@@ -194,6 +194,23 @@ test doubling {
 }
 ```
 
+## Keywords
+
+A keyword is never a name: a variable, parameter or function named like one is refused, and the error says what the keyword is for. The list is `keyword_text` in `compiler/syntax/token.strata`; `keyword_use` there gives each one's group.
+
+| For | Keywords |
+|---|---|
+| definitions | `fn` `type` `distinct` `contract` `trait` `impl` `test` `integration` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `derived` `let` |
+| marks on a function | `with` `blocking` `pure` `noalloc` `ghost` |
+| marks on a parameter, argument or variable | `mut` `cap` `move` |
+| control flow | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` `is` |
+| values | `true` `false` `self` `Self` `it` `old` |
+| tasks | `spawn` `scope` `await` `select` `race` `supervised` |
+| contracts | `requires` `ensures` `holds` `invariant` `decreases` `where` |
+| proof steps | `assumed` `by` `assume` `calc` `simplify` `once` `unfold` `witness` `arithmetic` `nonlinear` `bits` `compute` `auto` |
+
+A name may end in `_` to use a keyword's spelling: `compute_`.
+
 ## Not built yet
 
 The larger gaps:

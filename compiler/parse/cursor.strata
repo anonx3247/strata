@@ -22,6 +22,7 @@ use syntax.token.{
   KeywordName,
   PunctuationMark,
   keyword_text,
+  keyword_use,
   punctuation_text,
   token_text,
   token_is,
@@ -346,7 +347,7 @@ pub fn expect_identifier(mut p: Parser, what: String) -> String ! ParseError {
     },
     Keyword(word) => ParseError {
       position: here(p),
-      message: f"expected {what}, found the keyword `{keyword_text(word)}`: a keyword is never a name, so this takes another one",
+      message: f"expected {what}, found the keyword `{keyword_text(word)}` ({keyword_use(word)}): a keyword is never a name, so this takes another one",
     },
     _ => unexpected(p, expected: what),
   }
