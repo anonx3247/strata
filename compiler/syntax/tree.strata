@@ -237,7 +237,17 @@ type TypeParameter = {
 }
 
 /// An expression with its type; only core's `Type` itself has none.
-pub type Expression = { pub type_: Expression?, pub form: ExpressionForm }
+pub type Expression = {
+  pub type_: Expression?,
+  pub form:  ExpressionForm,
+  /// Where a type read from the store was written in its module (`type_key_of_place`), else 0: lowering keeps what it works out of the type under this word.
+  pub place: u64 = 0,
+}
+
+/// The word naming the type at `place` among those module `module` wrote: never 0.
+pub fn type_key_of_place(module: u32, place: usize) -> u64 {
+  (u64(module) << 32) + u64(place) + 1
+}
 
 /// An expression is written with its type shared (`put_type`).
 impl TreeEncode for Expression {
@@ -300,7 +310,11 @@ pub fn take_type(mut reader: TreeReader) -> Expression? ! TreeDecodeError {
     held := reader.types.get(usize(place)) or { return UnknownType }
     return Ok(Some(held))
   }
-  held := Expression.decode(mut reader)!
+  read_type := Expression.decode(mut reader)!
+  held := Expression {
+    ...read_type,
+    place: type_key_of_place(module: reader.own_module, place: reader.types.len()),
+  }
   mut reader.types.push(held)
   Ok(Some(held))
 }

@@ -10,20 +10,27 @@ use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module, path
 use parallel.spread.spread
 use package.current.load_current
 use command.edit.say_problems
+use syntax.walk.without_places
 use command.line.{Options, load_around, report_problems}
 
 /// One module's check of `tree_round_trip`: its byte count, and whether it read back equal.
 fn round_trip(names: RunNames, position: usize, placed: PackageModule) -> (usize, Bool) {
   bytes := encoded_module(names, placed)
   read := decoded_module(names, module_id: placed.module_id, bytes)
-  (bytes.len(), read == Ok(placed.module))
+  same := match read {
+    Ok(module) => without_places(module) == without_places(module: placed.module),
+    Err(_) => false,
+  }
+  (bytes.len(), same)
 }
 
 /// Where a module read back differs from it: the first table or definition that differs.
 pub fn difference(names: RunNames, placed: PackageModule) -> String {
   bytes := encoded_module(names, placed)
-  read := decoded_module(names, module_id: placed.module_id, bytes) except { return "not read" }
-  before := placed.module
+  read := without_places(
+    module: decoded_module(names, module_id: placed.module_id, bytes) except { return "not read" },
+  )
+  before := without_places(module: placed.module)
   if read.imports != before.imports {
     return "imports"
   }
