@@ -129,6 +129,11 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **The round-trip laws of number literals are not proven.** `numbers_round_trip` (a `?proof` hole) and `decimals_round_trip` (stated, `verify` gives unknown) in `compiler/print/tokens.strata`: the prover can't show that the lexer's `read_number` (`literal_value`, `decimal_value`) inverts `digits_text`/`decimal_digits` (division of byte naturals); it knows `read_number`, `byte_at`, `digits_text` and `decimal_digits` by their contracts alone.
   Where: compiler verification (lemmas on `natural_of_digits` and `divide`, strings as byte sequences). Source: decimal-positional PR #1704. Confidence: sure (verify on #1704, 2026-12-16).
+- [ ] **`for_all` and `exists` are not built.** SPEC.md 12 states them for contracts and laws; `where for_all((x: T) -> …)` gives "no `for_all` is in scope". So `Where[T]`'s invariant `view.evaluate(x) == predicate(x)` (SPEC.md 6.7) can't be written on the type.
+  Where: core and the verifier's quantifiers. Source: where-view PR. Confidence: sure (seed of 2026-12-16).
+
+- [ ] **obligations inside a lambda's body are not checked by `verify`.** `(y) -> (y >= limit: Bool where it == view.eval(y))`, false at `y == limit`, gives no obligation at all, so a `where`'s view can't be checked at the site that makes it either.
+  Where: verification, lambda bodies. Source: where-view PR. Confidence: sure (seed of 2026-12-16).
 
 ## Runtime
 

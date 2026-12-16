@@ -1,0 +1,3 @@
+(it > 1.5) and (it <= 3.0): true true
+(not (it == 0.0)) or (it < -1.0): true true
+opaque: true true

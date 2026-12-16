@@ -811,12 +811,12 @@ pub fn read_range(site: Site, part: Placed) -> Reading? {
   }
 }
 
-/// `where e`: the body, when a record literal is of core's `Where` and its one field is a lambda over `it`.
+/// `where e`: the body, when a record literal is of core's `Where` and its first field, of two, is a lambda over `it` (the second, `view`, is made from it).
 pub fn read_where_predicate(site: Site, part: Placed) -> Reading? {
   match part.written.form {
     Construct { named, value } => match value.form {
       RecordLiteral { base, fields } => {
-        if base is Some(_) || fields.len() != 1 || !is_core(site, key: named, name: "Where") {
+        if base is Some(_) || fields.len() != 2 || !is_core(site, key: named, name: "Where") {
           return None
         }
         match fields.get(0)?.value.form {
