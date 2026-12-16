@@ -7774,42 +7774,53 @@ fn kept_outside_footprint(
 ) -> []Int {
   mut kept: []Int = []
   paths := footprint(signature) or { return kept }
-  mut at: usize = 0
-  for parameter in signature.parameters {
-    if parameter.mode == Mutable && at < layout.parameters.len() {
-      binder := layout.parameters[at]
+  for (parameter, binder) in signature.parameters.zip(layout.parameters) {
+    if parameter.mode == Mutable {
+      named := paths.get(binder) or []
+      mut longest: usize = 0
+      for path in named {
+        if path.len() > longest {
+          longest = path.len()
+        }
+      }
       match (frame.env.get(binder), frame.before.get(binder)) {
         (Some(now), Some(entry)) => kept_parts(
           mut walk,
           frame,
           now,
           entry,
-          paths: paths.get(binder) or [],
+          paths: named,
+          longest,
           node,
           mut kept,
         ),
         _ => (),
       }
     }
-    at += 1
   }
   kept
 }
 
-/// Adds to `kept` the equalities of `now` and `entry` off `paths`: none when a path is empty (the whole value may change); the whole when there is no path; else, field by field of the record, those no path enters, and the parts off the paths' rests in those some path enters.
+/// Adds to `kept` the equalities of `now` and `entry` off `paths`, none longer than `longest`: none when a path is empty (the whole value may change); the whole when there is no path; else, field by field of the record, those no path enters, and the parts off the paths' rests in those some path enters.
 fn kept_parts(
   mut walk: Walk,
   frame: Frame,
   now, entry: Int,
   paths: [][]String,
+  longest: usize,
   node: usize?,
   mut kept: []Int,
-) {
+)
+  decreases longest {
   if paths.any(path -> path.len() == 0) {
     return
   }
   if paths.len() == 0 {
     mut kept.push(same_or_unknown(mut walk, frame, now, entry, node))
+    return
+  }
+  if longest == 0 {
+    mut kept.push(fresh(mut walk, frame, node, role: "a part off the footprint", sort: BooleanSort))
     return
   }
   datatype := datatype_at(walk, term: now) or return
@@ -7829,9 +7840,10 @@ fn kept_parts(
       (Ok(part_now), Ok(part_entry)) => kept_parts(
         mut walk,
         frame,
-        now:   part_now,
-        entry: part_entry,
-        paths: rests,
+        now:     part_now,
+        entry:   part_entry,
+        paths:   rests,
+        longest: longest - 1,
         node,
         mut kept,
       ),
