@@ -683,7 +683,7 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
   }
 }
 
-/// Where a field's value sits in its record's block (SPEC.md 10.2): the whole word `word` when `width` is 64, else `width` bits of it from bit `bit`, read back sign-extended when `signed`. With `inline`, the record has no block: its value is its words from word 1 on (one word, or an aggregate of several), and the field is read from that value. With `aggregate`, the field is a record held inline in `width / 64` whole words.
+/// Where a field's value sits in its record's block (SPEC.md 10.2): the whole word `word` when `width` is 64, else `width` bits of it from bit `bit`, read back sign-extended when `signed`. With `inline`, the record has no block: its value is its words from word 1 on (one word, or an aggregate of several), and the field is read from that value. With `aggregate`, the field is a record held inline in `width / 64` whole words. A `float` other than 0 is the format (16, 17 for bf16, 32) of a float held in the `width` bits.
 pub type FieldSlot = {
   pub word:      usize,
   pub bit:       usize,
@@ -691,6 +691,7 @@ pub type FieldSlot = {
   pub signed:    Bool,
   pub inline:    Bool = false,
   pub aggregate: Bool = false,
+  pub float:     usize = 0,
 }
 
 /// The slots of fields laid out from the block's word 1, in order, given each field's machine integer kind (None: a whole word). A narrow kind shares words: it goes into the first word of narrow fields before it that has room for it (first fit), else starts a word of its own; it never straddles two words. A kind of more than 64 bits takes as many whole words as it needs, from `word` on. The slots of a prefix of the fields don't depend on the fields after it, so a sum's shared fields sit alike in every member.

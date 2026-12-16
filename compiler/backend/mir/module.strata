@@ -184,6 +184,8 @@ pub type Operation =
   }
   /// The double a word holds rounded to the float format `format` (16, 17 for bf16, 32), as the word of that value held as a double.
   | FloatRounded { pub value: ValueIndex, pub format: Int }
+  /// With `into_bits`, the double a word holds rounded to the float format `format` (16, 17 for bf16, 32), as that format's bits in the word's low bits, zeros above; else the word's low bits read as a float of that format, as the word of the double it is.
+  | FloatBits { pub value: ValueIndex, pub format: Int, pub into_bits: Bool }
   /// LLVM's intrinsic `llvm.<function>.f64` (`sqrt`, `floor`, `ceil`) of the double a word holds, as the word of its result.
   | FloatFunction { pub value: ValueIndex, pub function: String }
   /// A bit as the word 1 or 0.
@@ -381,6 +383,7 @@ pub type Opcode =
   | CompareOpcode
   | OverflowsOpcode
   | FloatRoundedOpcode
+  | FloatBitsOpcode
   | FloatFunctionOpcode
   | BitWordOpcode
   | OnVectorsOpcode
@@ -703,6 +706,8 @@ fn instruction_fits(
         gives: type_of_value(function, defined, index: left),
       ),
     FloatRounded { value, .. } => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Word),
+    FloatBits { value, .. } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
     FloatFunction { value, .. } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
@@ -1246,6 +1251,7 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
     ExtractWord { aggregate, .. } => [aggregate],
     InsertWord { aggregate, value, .. } => [aggregate, value],
     FloatRounded { value, .. } => [value],
+    FloatBits { value, .. } => [value],
     FloatFunction { value, .. } => [value],
     BitWord(bit) => [bit],
     OnVectors { operands, .. } => operands,
@@ -1283,6 +1289,7 @@ pub fn reads_value(_operation: Operation, value: ValueIndex) -> Bool {
     ExtractWord { aggregate, .. } => aggregate == value,
     InsertWord { aggregate, value: read, .. } => aggregate == value || read == value,
     FloatRounded { value: read, .. } => read == value,
+    FloatBits { value: read, .. } => read == value,
     FloatFunction { value: read, .. } => read == value,
     BitWord(bit) => bit == value,
     OnVectors { operands, .. } => operands.contains(value),
@@ -1786,6 +1793,14 @@ pub fn pushed_instruction(mut code: Code, instruction: Instruction) {
       right,
     ),
     FloatRounded { value, format } => pushed_float_rounded(mut code, defines, gives, value, format),
+    FloatBits { value, format, into_bits } => pushed_float_bits(
+      mut code,
+      defines,
+      gives,
+      value,
+      format,
+      into_bits,
+    ),
     FloatFunction { value, function } => pushed_float_function(
       mut code,
       defines,
@@ -2094,6 +2109,31 @@ pub fn pushed_float_rounded(mut code: Code, defines, gives: usize, value: ValueI
     gives,
     first:  value.value,
     second: 0,
+    third:  0,
+    detail: format_number,
+  )
+}
+
+/// Adds a `FloatBits` at the end, defining the value `defines` of the type numbered `gives`: `into_bits` as the second field, 1 or 0.
+pub fn pushed_float_bits(
+  mut code: Code,
+  defines, gives: usize,
+  value: ValueIndex,
+  format: Int,
+  into_bits: Bool,
+) {
+  format_number := constant_number(mut code, value: format)
+  pushed_fields(
+    mut code,
+    opcode: FloatBitsOpcode,
+    defines,
+    gives,
+    first:  value.value,
+    second: if into_bits {
+      1
+    } else {
+      0
+    },
     third:  0,
     detail: format_number,
   )
@@ -2759,6 +2799,11 @@ pub fn operation_at(code: Code, at: usize) -> Operation {
       right: second,
     },
     FloatRoundedOpcode => FloatRounded { value: first, format: constant_at(code, number: detail) },
+    FloatBitsOpcode => FloatBits {
+      value: first,
+      format: constant_at(code, number: detail),
+      into_bits: second == 1,
+    },
     FloatFunctionOpcode => FloatFunction { value: first, function: name_at(code, number: second) },
     BitWordOpcode => BitWord(ValueIndex(first)),
     OnVectorsOpcode => OnVectors {
@@ -2887,6 +2932,7 @@ pub fn read_count(code: Code, at: usize) -> usize {
     CompareOpcode => 2,
     OverflowsOpcode => 2,
     FloatRoundedOpcode => 1,
+    FloatBitsOpcode => 1,
     FloatFunctionOpcode => 1,
     BitWordOpcode => 1,
     OnVectorsOpcode => second_of(code, at),
@@ -2940,6 +2986,7 @@ pub fn read_at(code: Code, at, position: usize) -> ValueIndex {
       second_of(code, at)
     },
     FloatRoundedOpcode => first_of(code, at),
+    FloatBitsOpcode => first_of(code, at),
     FloatFunctionOpcode => first_of(code, at),
     BitWordOpcode => first_of(code, at),
     OnVectorsOpcode => code.extra.item(first_of(code, at) + position),

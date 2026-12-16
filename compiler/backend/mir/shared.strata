@@ -27,6 +27,7 @@ use backend.mir.{
   Compare,
   Overflows,
   FloatRounded,
+  FloatBits,
   FloatFunction,
   BitWord,
   OnVectors,
@@ -526,6 +527,7 @@ fn shifted_operation(operation: Operation, shift: (ValueIndex) -> ValueIndex) ->
       right: shift(right),
     },
     FloatRounded { value, format } => FloatRounded { value: shift(value), format },
+    FloatBits { value, format, into_bits } => FloatBits { value: shift(value), format, into_bits },
     FloatFunction { value, function } => FloatFunction { value: shift(value), function },
     BitWord(value) => BitWord(shift(value)),
     OnVectors { operator, operands } => OnVectors {

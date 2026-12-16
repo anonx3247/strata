@@ -286,6 +286,7 @@ use backend.mir.builder.{
   emit_extract_word,
   emit_float_function,
   emit_float_rounded,
+  emit_float_bits,
   emit_function_address,
   emit_global_address,
   emit_insert_word,
@@ -1981,7 +1982,7 @@ fn by_shift(held: ListItem) -> Bool {
   held.bit_width < 64 && held.width == Whole
 }
 
-/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in a byte; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
+/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in 1 bit; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
 fn list_item(mut l: Lowering, item: Expression) -> ListItem {
   match underlying_layout(l, type_: item) {
     Some(under) => {
@@ -2009,7 +2010,7 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     None => {},
   }
   if held_as_bool(l, type_: plain) {
-    return ListItem { width: Narrow { size: 8, signed: false }, bit_width: 8, signed: false }
+    return ListItem { width: Whole, bit_width: 1, signed: false }
   }
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
     Some(kind) => if kind.width >= 64 {
@@ -2234,7 +2235,26 @@ fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
   if pair_option(l, type_) is Some(_) {
     return IntegerKind { width: 128, signed: 0 }
   }
-  name := integer_name(index: l.index, type_: concrete(l, type_: type_))?
+  narrow_scalar_kind(l, plain: without_names(index: l.index, type_: concrete(l, type_: type_)))
+}
+
+/// The bits a record holds a scalar in when narrower than a word (SPEC.md 10.2), as an unsigned or signed integer kind: a machine integer at its width, a `Bool` in 1 bit, an `f32` in 32 and an `f16` or `bf16` in 16 (`float_memory_format`).
+fn narrow_scalar_kind(l: Lowering, plain: Expression) -> IntegerKind? {
+  if held_as_bool(l, type_: plain) {
+    return IntegerKind { width: 1, signed: 0 }
+  }
+  match float_memory_format(l, type_: plain) {
+    Some(format) => return IntegerKind {
+      width: if format == 32 {
+        32
+      } else {
+        16
+      },
+      signed: 0,
+    },
+    None => {},
+  }
+  name := integer_name(index: l.index, type_: plain)?
   kind := integer_kind(name)?
   if kind.width == 64 {
     return None
@@ -2300,6 +2320,13 @@ fn record_slots(l: Lowering, types: []Expression) -> []FieldSlot {
     held.aggregate = match types.get(position) {
       Some(type_) => in_several_words(l, type_),
       None => false,
+    }
+    held.float = match types.get(position) {
+      Some(type_) => float_memory_format(
+        l,
+        type_: without_names(index: l.index, type_: concrete(l, type_: type_)),
+      ) or 0,
+      None => 0,
     }
     mut slots.push(held)
     position += 1
@@ -2414,11 +2441,26 @@ fn load_slot(mut f: Frame, address: ValueIndex, slot: FieldSlot) -> ValueIndex {
     places := constant(b: mut f.builder, value: slot.bit)
     operate(mut f, operator: ShiftRightUnsigned, left: loaded, right: places)
   }
-  narrowed(mut f, value: shifted, width: slot.width, signed: slot.signed)
+  held_bits := narrowed(mut f, value: shifted, width: slot.width, signed: slot.signed)
+  if slot.float == 0 {
+    return held_bits
+  }
+  emit_float_bits(
+    b:         mut f.builder,
+    gives:     Word,
+    value:     held_bits,
+    format:    Int(slot.float),
+    into_bits: false,
+  )
 }
 
-/// The packed word `former` with `value` written in a narrow slot.
+/// The packed word `former` with `value` written in a narrow slot: a float's bits (`slot.float`).
 fn with_slot(mut f: Frame, former, value: ValueIndex, slot: FieldSlot) -> ValueIndex {
+  written := if slot.float == 0 {
+    value
+  } else {
+    emit_float_bits(b: mut f.builder, gives: Word, value, format: Int(slot.float), into_bits: true)
+  }
   mask := constant(
     b:     mut f.builder,
     value: as_word((2 ** Int(slot.width) - 1) * 2 ** Int(slot.bit)),
@@ -2426,7 +2468,7 @@ fn with_slot(mut f: Frame, former, value: ValueIndex, slot: FieldSlot) -> ValueI
   held := operate(mut f, operator: AndBits, left: former, right: mask)
   cleared := operate(mut f, operator: XorBits, left: former, right: held)
   places := constant(b: mut f.builder, value: slot.bit)
-  raised := operate(mut f, operator: ShiftLeft, left: value, right: places)
+  raised := operate(mut f, operator: ShiftLeft, left: written, right: places)
   placed := operate(mut f, operator: AndBits, left: raised, right: mask)
   operate(mut f, operator: OrBits, left: cleared, right: placed)
 }
@@ -3236,18 +3278,7 @@ fn lower_inline_array_function(
 
 /// `own_size_kind` of a field's type as its record gives it, its type parameters already replaced: the bindings of the definition being walked don't apply to it.
 fn declared_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
-  match underlying_layout(l, type_) {
-    Some(under) => {
-      return declared_size_kind(l, type_: under)
-    },
-    None => {},
-  }
-  name := integer_name(index: l.index, type_: without_names(index: l.index, type_))?
-  kind := integer_kind(name)?
-  if kind.width == 64 {
-    return None
-  }
-  kind
+  narrow_scalar_kind(l, plain: without_names(index: l.index, type_))
 }
 
 /// How many records deep `held_inline` looks into fields that are records.

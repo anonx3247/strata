@@ -95,6 +95,7 @@ use backend.mir.{
   ExtractWordOpcode,
   FloatFunctionOpcode,
   FloatRoundedOpcode,
+  FloatBitsOpcode,
   FunctionAddressOpcode,
   GlobalAddressOpcode,
   InsertWordOpcode,
@@ -1260,7 +1261,7 @@ impl[I: Indexed] BlockNumbers[I] {
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 noalloc fn never_counted(_opcode: Opcode) -> Bool {
   match _opcode {
-    IntegerConstantOpcode | ExtendOpcode | TruncateOpcode | AssembleOpcode | ExtractWordOpcode | InsertWordOpcode | TextAddressOpcode | IntegerAddressOpcode | FunctionAddressOpcode | GlobalAddressOpcode | WordArithmeticOpcode | CompareOpcode | OverflowsOpcode | FloatRoundedOpcode | FloatFunctionOpcode | BitWordOpcode | OnVectorsOpcode | SlotAddressOpcode | PartAddressOpcode => true,
+    IntegerConstantOpcode | ExtendOpcode | TruncateOpcode | AssembleOpcode | ExtractWordOpcode | InsertWordOpcode | TextAddressOpcode | IntegerAddressOpcode | FunctionAddressOpcode | GlobalAddressOpcode | WordArithmeticOpcode | CompareOpcode | OverflowsOpcode | FloatRoundedOpcode | FloatBitsOpcode | FloatFunctionOpcode | BitWordOpcode | OnVectorsOpcode | SlotAddressOpcode | PartAddressOpcode => true,
     _ => false,
   }
 }
