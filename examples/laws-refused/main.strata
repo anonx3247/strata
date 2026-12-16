@@ -1339,6 +1339,35 @@ law reversal_within(_axis: Reversal)
     if _axis.reversed {
       simplify
       arithmetic
+    } else {
+      simplify
+      arithmetic
+    }
+  }
+
+/// False at a position past the end: the condition of `reversal_within` is not met, so citing it gives no fact.
+law reversal_within_past_end(_axis: Reversal)
+  requires 0 <= _axis.position && _axis.position <= _axis.size
+  holds 0 <= read_position(_axis)
+  by {
+    reversal_within(_axis)
+    simplify
+  }
+
+/// False: at 1 the cube is 1. The ladder refutes it.
+law cube_far(x: Int)
+  requires x >= 1
+  holds x * x * x >= x + 5
+
+/// Not proven: `cube_far` is refuted, so the kernel does not take it on the ladder's word.
+law cube_far_above(x: Int)
+  requires x >= 1
+  holds x * x * x >= x + 4
+  by {
+    cube_far(x)
+    arithmetic
+  }
+
 /// Whether a size grown from `source` to `result` is valid: from 1 when broadcast, else kept.
 fn grown_valid(source, result: Int, broadcast: Bool) -> Bool {
   if broadcast {
@@ -1359,25 +1388,4 @@ law grown_from_one(source, result: Int, broadcast: Bool)
       simplify
       arithmetic
     }
-  }
-
-/// False at a position past the end: the condition of `reversal_within` is not met, so citing it gives no fact.
-law reversal_within_past_end(_axis: Reversal)
-  requires 0 <= _axis.position && _axis.position <= _axis.size
-  holds 0 <= read_position(_axis)
-  by {
-    reversal_within(_axis)
-    simplify
-/// False: at 1 the cube is 1. The ladder refutes it.
-law cube_far(x: Int)
-  requires x >= 1
-  holds x * x * x >= x + 5
-
-/// Not proven: `cube_far` is refuted, so the kernel does not take it on the ladder's word.
-law cube_far_above(x: Int)
-  requires x >= 1
-  holds x * x * x >= x + 4
-  by {
-    cube_far(x)
-    arithmetic
   }
