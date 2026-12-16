@@ -125,6 +125,8 @@ pub type Comparison =
 pub type Kind =
   | Plain
   | Counted { pub release: String }
+  /// Counted, released by the routine whose address the value `release` of the routine holds: one routine shared by many types gives each its own release through a value (a `DropBy`).
+  | CountedBy { pub release: ValueIndex }
 
 /// How many bytes a `Load` or `Store` moves, and how they become the word the routine holds.
 pub type MemoryWidth =
@@ -925,7 +927,7 @@ law counted_aggregates_have_parts(
       Some(words) => words.all(part -> part.word < words_held(instruction.gives)),
       None => false,
     },
-    Plain => true,
+    Plain | CountedBy { .. } => true,
   }
 
 /// Whether a value can be counted: a word, or an aggregate whose counted words are counted.
@@ -938,7 +940,7 @@ fn countable(function: Routine, defined: Dict[ValueIndex, ValueType], value: Val
 fn aggregate_kind_known(parts: Dict[String, []CountedWord], kind: Kind) -> Bool {
   match kind {
     Counted { release } => parts.contains(release),
-    Plain => true,
+    Plain | CountedBy { .. } => true,
   }
 }
 
@@ -1643,13 +1645,19 @@ pub fn kind_number(mut code: Code, kind: Kind) -> usize {
   match kind {
     Plain => 0,
     Counted { release } => name_number(mut code, name: release) + 1,
+    CountedBy { release } => BY_VALUE_KIND + release.value,
   }
 }
+
+/// The first kind number of a `CountedBy`: the number less this is the value holding the release.
+let BY_VALUE_KIND: usize = 1 << 40
 
 /// The kind numbered `number` (`kind_number`).
 pub fn kind_of_number(code: Code, number: usize) -> Kind {
   if number == 0 {
     Plain
+  } else if number >= BY_VALUE_KIND {
+    CountedBy { release: number - BY_VALUE_KIND }
   } else {
     Counted { release: code.names.item(number - 1) }
   }

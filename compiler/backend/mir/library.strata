@@ -35,6 +35,7 @@ use backend.mir.{
   UniqueOpcode,
   first_of,
   second_of,
+  CountedBy,
 }
 
 /// What calling a routine of the library takes: its signature, whether its result is lent, and the parameters it keeps.
@@ -147,7 +148,7 @@ pub fn symbols_text(program: Program) -> String {
   mut lines := ["strata-symbols 1"]
   for function in program.functions {
     kind := match function.header.result_kind {
-      Plain => "-",
+      Plain | CountedBy { .. } => "-",
       Counted { release } => release,
     }
     lends := if function.header.lends {

@@ -30,6 +30,7 @@ use backend.mir.{
   words_held,
   routines_of,
   encode,
+  CountedBy,
 }
 
 /// A program whose count operations on aggregates are spread over their counted words: no count operation is left on an aggregate.
@@ -79,7 +80,7 @@ pub fn typed_after_counting(program: Program) -> Program {
 fn words_of_kind(_kind: Kind, parts: Dict[String, []CountedWord]) -> []CountedWord {
   match _kind {
     Counted { release } => parts.get(release) or [],
-    Plain => [],
+    Plain | CountedBy { .. } => [],
   }
 }
 

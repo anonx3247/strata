@@ -51,6 +51,7 @@ use backend.mir.{
   Release,
   encode,
   routines_of,
+  CountedBy,
 }
 use backend.mir.model.{World, Ignored, run, agree}
 
@@ -314,6 +315,7 @@ fn unnamed_kind(kind: Kind) -> Kind {
   match kind {
     Counted { .. } => Counted { release: "" },
     Plain => Plain,
+    CountedBy { release } => CountedBy { release },
   }
 }
 

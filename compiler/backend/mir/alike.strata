@@ -19,6 +19,7 @@ use backend.mir.{
   decode,
   routines_of,
   encode,
+  CountedBy,
 }
 use parallel.spread.spread
 use backend.mir.model.{World, Ignored, run, agree}
@@ -155,7 +156,7 @@ fn kinds_renamed(mut kinds: []Kind, merged: Dict[String, String]) {
 fn kind_names_merged(kind: Kind, merged: Dict[String, String]) -> Bool {
   match kind {
     Counted { release } => merged.contains(release),
-    Plain => false,
+    Plain | CountedBy { .. } => false,
   }
 }
 
@@ -353,6 +354,7 @@ fn unnamed_kind(kind: Kind) -> Kind {
   match kind {
     Counted { .. } => Counted { release: "" },
     Plain => Plain,
+    CountedBy { release } => CountedBy { release },
   }
 }
 
@@ -360,6 +362,7 @@ fn renamed_kind(kind: Kind, rename: (String) -> String) -> Kind {
   match kind {
     Counted { release } => Counted { release: rename(release) },
     Plain => Plain,
+    CountedBy { release } => CountedBy { release },
   }
 }
 

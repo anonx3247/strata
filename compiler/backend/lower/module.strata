@@ -249,6 +249,7 @@ use backend.mir.{
   is_vector,
   Nothing,
   encode,
+  CountedBy,
 }
 use backend.mir.builder.{
   is_word_constant,
@@ -2811,7 +2812,7 @@ fn aggregate_words(mut l: Lowering, type_: Expression) -> []CountedWord {
         Counted { release } => {
           mut words.push(CountedWord { word: slot.word - 1, release })
         },
-        Plain => {},
+        Plain | CountedBy { .. } => {},
       }
     }
     position += 1
@@ -3625,7 +3626,7 @@ fn counting_class(mut l: Lowering, types: []Expression, by_release: Bool) -> Str
       } else {
         "c"
       },
-      Plain => "p",
+      Plain | CountedBy { .. } => "p",
     }
     held := list_item(mut l, item: type_)
     if held.bit_width != 64 {
@@ -7653,7 +7654,7 @@ fn lower_closure(
       Counted { release } => {
         _ := boxes_aggregate(mut l, release)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
     held := match f.variables.get(binder) {
       Some(SlotVariable { slot }) => f.builder.slot_types.get(slot) or Word,
@@ -7904,7 +7905,7 @@ fn may_hold_ref(mut l: Lowering, release: String, mut seen: []String) -> Bool {
   if holds_items(l, type_: subject) {
     return match kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type()) {
       Counted { release: item } => may_hold_ref(mut l, release: item, mut seen),
-      Plain => false,
+      Plain | CountedBy { .. } => false,
     }
   }
   match head_key(subject) {
@@ -7925,7 +7926,7 @@ fn may_hold_ref(mut l: Lowering, release: String, mut seen: []String) -> Bool {
                 return true
               }
             },
-            Plain => {},
+            Plain | CountedBy { .. } => {},
           }
         }
       }
@@ -7960,7 +7961,7 @@ fn copy_address(mut l: Lowering, mut f: Frame, kind: Kind) -> ValueIndex {
       routine := copy_routine(mut l, release)
       emit_function_address(b: mut f.builder, gives: Word, function: routine)
     },
-    Plain => constant(b: mut f.builder, value: 0),
+    Plain | CountedBy { .. } => constant(b: mut f.builder, value: 0),
   }
 }
 
@@ -7972,7 +7973,7 @@ fn release_address(mut l: Lowering, mut f: Frame, kind: Kind) -> ValueIndex {
     } else {
       emit_function_address(b: mut f.builder, gives: Word, function: release)
     },
-    Plain => constant(b: mut f.builder, value: 0),
+    Plain | CountedBy { .. } => constant(b: mut f.builder, value: 0),
   }
 }
 
@@ -7999,7 +8000,7 @@ fn closure_copy(mut l: Lowering, mut f: Frame, lambda: String, kinds: []Kind) ->
         copied := emit_call_named(mut b, gives: Word, function: routine, arguments: [held])
         _ := emit_store(mut b, gives: Nothing, address: 0, offset, value: copied)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
     offset += 1
   }
@@ -8833,7 +8834,7 @@ fn closure_release(mut l: Lowering, mut f: Frame, lambda: String, kinds: []Kind)
         held := emit_load(mut b, gives: Word, address: 0, offset)
         _ := emit_release(mut b, gives: Nothing, value: held, release)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
     offset += 1
   }
@@ -9368,7 +9369,7 @@ fn lower_call(
                   arguments: [values.get(0) or ValueIndex(0), values.get(1) or ValueIndex(0)],
                 )
               },
-              Plain => constant(b: mut f.builder, value: 0),
+              Plain | CountedBy { .. } => constant(b: mut f.builder, value: 0),
             }
           } else if name == "hash_of" {
             hash_value(mut l, mut f, given: subject, value: values.get(0) or ValueIndex(0))
@@ -12362,7 +12363,7 @@ fn lowered_arena(
           arguments: [read, saved_counts],
         )
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
   }
   first := f.builder.slots
@@ -12508,7 +12509,7 @@ fn close_routine(mut l: Lowering, type_: Expression?, kind: Kind) -> String? {
     Counted { release } => if release == "strata_resource_drop" {
       return None
     },
-    Plain => {},
+    Plain | CountedBy { .. } => {},
   }
   resource := core_key(index: l.index, name: "core:resource.Resource") or { return None }
   subject := concrete(l, type_: given)
@@ -12533,7 +12534,7 @@ fn hold_resource(mut l: Lowering, mut f: Frame, value: ValueIndex, routine: Stri
     Counted { .. } => {
       _ := emit_retain(b: mut f.builder, gives: Nothing, value)
     },
-    Plain => {},
+    Plain | CountedBy { .. } => {},
   }
   close := emit_function_address(b: mut f.builder, gives: Word, function: routine)
   hold := core_routine(mut l, name: "core:memory.resource_held", arguments: [])
@@ -12571,7 +12572,7 @@ fn release_when(mut f: Frame, flag: ValueIndex, set: Bool, value: ValueIndex, ki
       end_block(b: mut f.builder, end: Jump(after), next: kept_)
       end_block(b: mut f.builder, end: Jump(after), next: after)
     },
-    Plain => {},
+    Plain | CountedBy { .. } => {},
   }
 }
 
@@ -14931,7 +14932,7 @@ fn add_part(mut l: Lowering, mut parts: []Part, type_: Expression, offset: usize
     } else {
       mut parts.push(Part { offset, kind })
     },
-    Plain => {},
+    Plain | CountedBy { .. } => {},
   }
 }
 
@@ -15102,7 +15103,7 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
                 end_block(b: mut f.builder, end: Jump(exit), next: other)
               }
             },
-            Plain => {},
+            Plain | CountedBy { .. } => {},
           }
         }
       },
@@ -15209,7 +15210,7 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
         _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
         end_block(b: mut f.builder, end: Jump(head), next: after)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
   } else {
     match parts_of(mut l, subject) {
@@ -15254,7 +15255,7 @@ fn holds_nothing_counted(mut l: Lowering, subject: Expression) -> Bool {
 fn release_name(_kind: Kind) -> String {
   match _kind {
     Counted { release } => release,
-    Plain => "strata_drop",
+    Plain | CountedBy { .. } => "strata_drop",
   }
 }
 
@@ -15347,7 +15348,7 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
                 end_block(b: mut f.builder, end: Jump(exit), next: other)
               }
             },
-            Plain => {},
+            Plain | CountedBy { .. } => {},
           }
         }
       },
@@ -15380,7 +15381,7 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
     } else {
       match payload_kind {
         Counted { release } => copy_routine(mut l, release),
-        Plain => "",
+        Plain | CountedBy { .. } => "",
       }
     }
     if routine != "" {
@@ -15491,7 +15492,7 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
         _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
         end_block(b: mut f.builder, end: Jump(head), next: after)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
   } else {
     match parts_of(mut l, subject) {
@@ -15600,7 +15601,7 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
                 end_block(b: mut f.builder, end: Jump(exit), next: other)
               }
             },
-            Plain => {},
+            Plain | CountedBy { .. } => {},
           }
         }
       },
@@ -15677,7 +15678,7 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
         stop_when_found(mut f, found)
         end_block(b: mut f.builder, end: Jump(head), next: after)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
   } else {
     match parts_of(mut l, subject) {
