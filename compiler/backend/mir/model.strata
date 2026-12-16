@@ -107,7 +107,7 @@ pub type Reply =
 /// One call of a foreign function, by its name and its argument words as the world sees them (`seen_arguments`), and the world's reply to it.
 pub type Answer = { pub name: String, pub arguments: []Int, pub reply: Reply }
 
-/// The foreign functions of a run, as data: the reply to each call the world answers. They are the runtime's C routines, the world outside them, and what the model leaves to the machine: float arithmetic (`float.<operator>`, `float.rounded.<format>`, `llvm.<function>.f64`, `float.from32`, `float.to32`) and vector operations (`vector.<operator>`). A call the world has no answer for ends the run as `Unfinished`: the run is not judged past it.
+/// The foreign functions of a run, as data: the reply to each call the world answers. They are the runtime's C routines, the world outside them, and what the model leaves to the machine: float arithmetic (`float.<operator>`, `float.rounded.<format>`, `llvm.<function>.f64`, `float.from<format>`, `float.to<format>`) and vector operations (`vector.<operator>`). A call the world has no answer for ends the run as `Unfinished`: the run is not judged past it.
 pub type World = { pub answers: []Answer }
 
 /// A call's arguments as the world sees them: a word that is the address of a block, or of a byte inside one, is seen as 0. So no reply depends on where a block is, and a run that copies a block and a run that does not are answered alike.
