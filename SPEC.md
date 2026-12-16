@@ -363,14 +363,9 @@ param_group = [ "mut" ] "self"
               ":" type [ "=" expression ] ;
 result      = type | "(" identifier ":" type "," identifier ":" type { "," identifier ":" type } ")" ;
 contract    = [ "assumed" ] ( "requires" expression | "ensures" expression )
-<<<<<<< HEAD
-            | "decreases" expression { "," expression } ;
-type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value [ "align" integer ] ;
-=======
             | "decreases" expression { "," expression }
             | "modifies" expression { "," expression } ;
-type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value ;
->>>>>>> origin/disjoint-writes
+type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value [ "align" integer ] ;
 contract       = "contract" identifier [ type_params ] [ ":" bound { "+" bound } ]
               "{" { contract_item } "}" ;
 contract_item  = method | { doc_comment } "ghost" identifier ":" type
