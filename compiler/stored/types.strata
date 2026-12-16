@@ -826,11 +826,11 @@ pub fn folded_arithmetic(index: Index, type_: Expression) -> Expression {
   }
 }
 
-/// Whether `folded_arithmetic` may change a type: it applies a type to two or more arguments, at its top or in a type argument or a tuple's element.
+/// Whether `folded_arithmetic` may change a type: somewhere in it, a type applied to two arguments that are each a number or such an application.
 noalloc fn may_fold(_type: Expression) -> Bool {
   match _type.form {
     TypeApplication { arguments, .. } => {
-      if arguments.len() >= 2 {
+      if arguments.len() == 2 && folds_to_number(arguments[0]) && folds_to_number(arguments[1]) {
         return true
       }
       for argument in arguments {
@@ -848,6 +848,17 @@ noalloc fn may_fold(_type: Expression) -> Bool {
       }
       false
     },
+    _ => false,
+  }
+}
+
+/// Whether `folded_arithmetic` may give a number for `_type`: a number, or a type applied to two such.
+noalloc fn folds_to_number(_type: Expression) -> Bool {
+  match _type.form {
+    Integer { .. } => true,
+    TypeApplication { arguments, .. } => arguments.len() == 2
+      && folds_to_number(arguments[0])
+      && folds_to_number(arguments[1]),
     _ => false,
   }
 }
