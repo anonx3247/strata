@@ -2164,7 +2164,8 @@ A verdict "proven" rests on:
 - the ladder (rung 2, Z3), for a law with no written proof cited in a kernel proof: when the kernel's own `auto` does not prove it, the kernel takes its statement on the word of the named oracle `the ladder's proof of law L`, and only where the ladder proved every line of `L` with no other law's statement. A verdict that rests on it says so: `proven [kernel] on the word of the ladder's proof of law L`;
 - the contracts of core's runtime externs (`core.runtime`), and of any extern a proof relies on;
 - the `assumed` contracts of capability code (section 8.1);
-- the compiler, for compiling what was proven.
+- the compiler, for compiling what was proven;
+- the store, for the kernel's base library (user, 2026-12-16): the library every kernel proof starts from (counting, division, places, natural counts, lists) is checked by `kernel_core` once per prover hash and kept in `~/.cache/strata/store` as `kernel-library-HASH`. A later run with the same prover hash reads it back without checking it again, so a verdict rests on the store's file being the one an earlier run of this prover wrote. `STRATA_STORE=off` checks it each run.
 
 Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges' join, the soundness of each operation on them) are proven by the kernel alone, `verify --rung kernel`, with written proofs. So its soundness rests on `kernel_core`, never on itself or on Z3. In the model its laws are stated over (user, 2026-12-12), a world reads the variable named `""`, the one that stands for zero, as 0 always (`value_in`, `agrees`), so no law needs a premise that a world gives it 0.
 
