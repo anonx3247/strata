@@ -118,9 +118,9 @@ pub fn destinations_placed(program: Program) -> Program {
       continue
     }
     mut cloned.insert(name)
-    if name.starts_with(UNIQUE_PREFIX) {
+    if name.starts_with(UNIQUE_PREFIX) || name.starts_with(UNIQUE_COPY_PREFIX) {
       match by_name.get(name) {
-        Some(routine) => mut functions.push(unique_placed(routine, copier)),
+        Some(routine) => mut functions.push(unique_placed(routine, copier, mut wanted)),
         None => {},
       }
       continue
@@ -157,8 +157,11 @@ pub fn destinations_placed(program: Program) -> Program {
 /// The prefix of the routines that make a block held once, copying it when another place holds it (`Unique`).
 let UNIQUE_PREFIX: String = "strata$unique<"
 
-/// A `Unique` routine's placed copy: the block it copies is made by `copier` (core.pages' `strata_copy_block_placed`), in the arena's destination.
-fn unique_placed(routine: Routine, copier: String) -> Routine {
+/// The prefix of the routines a `Unique` routine calls to copy a block not counted once.
+let UNIQUE_COPY_PREFIX: String = "strata$unique_copy<"
+
+/// A `Unique` routine's placed copy, or that of the copy routine it calls: the block it copies is made by `copier` (core.pages' `strata_copy_block_placed`), in the arena's destination; a call of a copy routine goes to its placed copy, added to `wanted`.
+fn unique_placed(routine: Routine, copier: String, mut wanted: []String) -> Routine {
   mut blocks: []BasicBlock = []
   for block in routine.blocks {
     mut instructions: []Instruction = []
@@ -168,6 +171,14 @@ fn unique_placed(routine: Routine, copier: String) -> Routine {
         && function == "strata_copy_block" {
         mut placed := instruction
         placed.operation = CallNamed { function: copier, arguments }
+        mut instructions.push(placed)
+        continue
+      }
+      if instruction.operation is (CallNamed { function, arguments })
+        && function.starts_with(UNIQUE_COPY_PREFIX) {
+        mut wanted.push(function)
+        mut placed := instruction
+        placed.operation = CallNamed { function: placed_name(name: function), arguments }
         mut instructions.push(placed)
         continue
       }

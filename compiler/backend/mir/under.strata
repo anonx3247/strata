@@ -85,6 +85,9 @@ fn is_release(_name: String) -> Bool {
 /// The prefix of the routines that make a block held once, copying it when another place holds it (`Unique`).
 let UNIQUE_PREFIX: String = "strata$unique<"
 
+/// The prefix of the routines a `Unique` routine calls to copy a block not counted once.
+let UNIQUE_COPY_PREFIX: String = "strata$unique_copy<"
+
 /// A routine wanted as a copy allocating by `allocate`: with `given`, one taking the address of the running allocator's word as a last parameter of its own, for a direct call; else one that reads it from the running heap, for a routine called through its address.
 type Wanted = { name: String, allocate: String, given: Bool }
 
@@ -708,6 +711,12 @@ fn allocating_by(
     } else if function == FREE_LAST && marked.last_freers.get(allocate) is Some(_) {
       changed.operation = CallNamed {
         function: marked.last_freers.get(allocate) or FREE_LAST,
+        arguments,
+      }
+    } else if function.starts_with(UNIQUE_COPY_PREFIX) && by_name.get(function) is Some(_) {
+      mut wanted.push(Wanted { name: function, allocate, given: false })
+      changed.operation = CallNamed {
+        function: under_name(name: function, allocate, given: false),
         arguments,
       }
     } else if function != allocate && wants_copy(name: function, by_name) {
