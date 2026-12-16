@@ -356,11 +356,15 @@ fn add_amount(mut out: Emission, into, from: GeneralRegister, amount: u64, subtr
 
 /// `into` = the word `value` (an `s64`'s bits), in at most four instructions.
 fn materialized(mut out: Emission, into: GeneralRegister, value: Int) {
-  span := 18446744073709551616
-  pattern := (value % span + span) % span
+  pattern: u64 = if value >= 0 && value < 18446744073709551616 {
+    u64(value) except 0
+  } else {
+    span := 18446744073709551616
+    u64((value % span + span) % span) except 0
+  }
   mut first := true
   for shift in 0..4 {
-    piece := u64(pattern / (1 << shift * 16) % 65536) except 0
+    piece: u64 = pattern >> u64(shift * 16) & 65535
     if piece != 0 || shift == 3 && first {
       push(
         mut out,
@@ -369,7 +373,7 @@ fn materialized(mut out: Emission, into: GeneralRegister, value: Int) {
           inverted: false,
           into,
           piece,
-          shift: u64(shift) except 0,
+          shift: u64(shift),
         },
       )
       first = false

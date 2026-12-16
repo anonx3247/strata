@@ -26,7 +26,7 @@ pub type RegisterPools = { pub changed_by_calls: []u8, pub kept_by_calls: []u8 }
 /// The positions from the first to the last at which a virtual register is live, the instructions numbered through the blocks in order (each block's end counting as one more position); `crosses_call` when a call lies strictly inside.
 pub type Interval = { pub register: u32, pub first: usize, pub last: usize, pub crosses_call: Bool }
 
-/// A place for each virtual register of `routine`, by a linear scan over its intervals (`intervals_of`): a register live across a call gets one calls keep, another one calls change if one is free, else one calls keep; with none free, a spill cell of its own.
+/// A place for each virtual register of `routine`, by a linear scan over its intervals (`intervals_of`) in order of their starts, a general register free once the last interval given it has ended: a register live across a call gets one calls keep, another one calls change if one is free, else one calls keep; with none free, a spill cell of its own.
 pub fn allocated(
   routine: AssemblyRoutine where fits(routine: it),
   pools: RegisterPools,
@@ -35,23 +35,19 @@ pub fn allocated(
   intervals := intervals_of(routine)
   mut places: []Place = [Spilled(0) for _ in 0..usize(routine.registers)]
   mut spills: u32 = 0
-  mut active: []Interval = []
+  mut busy_until: []usize = [0 for _ in 0..32]
+  mut held: []Bool = [false for _ in 0..32]
   mut used_kept: Set[u8] = Set {}
   for interval in intervals.sorted_by((left, right) -> left.first < right.first) {
-    active = active.filter(held -> held.last >= interval.first)
-    mut taken: Set[u8] = Set {}
-    for held in active {
-      match places.get(usize(held.register)) {
-        Some(InGeneral(register)) => mut taken.insert(register),
-        _ => {},
-      }
-    }
     candidates := if interval.crosses_call {
       pools.kept_by_calls
     } else {
       pools.changed_by_calls + pools.kept_by_calls
     }
-    chosen := candidates.find(register -> !taken.contains(register))
+    chosen := candidates.find(
+      register -> !(held.get(usize(register)) or false)
+        || (busy_until.get(usize(register)) or 0) < interval.first,
+    )
     at := usize(interval.register)
     match chosen {
       Some(register) => {
@@ -59,10 +55,15 @@ pub fn allocated(
           places[at] = InGeneral(register)
           ()
         }
+        index := usize(register)
+        if index < 32 {
+          busy_until[index] = interval.last
+          held[index] = true
+          ()
+        }
         if pools.kept_by_calls.contains(register) {
           mut used_kept.insert(register)
         }
-        mut active.push(interval)
       },
       None => {
         if at < places.len() {
@@ -107,141 +108,110 @@ fn virtual_number(register: Register) -> u32? {
   }
 }
 
-/// The blocks a block goes to: those its end goes to, and the landing pads of its calls.
-fn successors(routine: AssemblyRoutine, block: usize) -> []usize {
-  match routine.blocks.get(block) {
-    Some(found) => {
-      mut targets := match found.end {
-        GoTo(target) => [usize(target)],
-        BranchIf { then, otherwise, .. } => [usize(then), usize(otherwise)],
-        _ => [],
-      }
-      for instruction in found.instructions {
-        match instruction {
-          Call { pad: Some(pad), .. } => mut targets.push(usize(pad)),
-          _ => {},
-        }
-      }
-      targets
-    },
-    None => [],
-  }
-}
-
-/// The live interval of each virtual register the routine names: from block liveness (a register read in a block before it is written there, or live out of it and not written, is live into it), widened over whole blocks it is live into or out of.
+/// The live interval of each virtual register the routine names, over positions numbering the instructions through the blocks in order (each block's end one more): from its first appearance to its last; a register read in a block before that block writes it (one that lives across blocks) is widened over the whole span of each backward edge (from a block's end to the start of a block at or before it) its interval meets, until none meets one it does not cover.
 pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
-  count := routine.blocks.len()
-  mut uses: []Set[u32] = []
-  mut defines: []Set[u32] = []
+  size := usize(routine.registers)
+  mut firsts: []usize = [18446744073709551615 for _ in 0..size]
+  mut lasts: []usize = [0 for _ in 0..size]
+  mut seen: []Bool = [false for _ in 0..size]
+  mut across: []Bool = [false for _ in 0..size]
+  mut written_in: []usize = [0 for _ in 0..size]
+  mut starts: []usize = []
+  mut position: usize = 0
   for block in routine.blocks {
-    mut read: Set[u32] = Set {}
-    mut written: Set[u32] = Set {}
+    mut starts.push(position)
+    position += block.instructions.len() + 1
+  }
+  mut calls: []usize = []
+  mut backward: [](usize, usize) = []
+  position = 0
+  mut block_index: usize = 0
+  for block in routine.blocks {
+    block_number := block_index + 1
+    end := position + block.instructions.len()
     for instruction in block.instructions {
+      match instruction {
+        Call { pad, .. } => {
+          mut calls.push(position)
+          match pad {
+            Some(target) => backward_edge(mut backward, starts, from: block_index, to: usize(target), end),
+            None => {},
+          }
+        },
+        _ => {},
+      }
       for register in registers_read(instruction) {
         match virtual_number(register) {
-          Some(number) => if !written.contains(number) {
-            mut read.insert(number)
+          Some(number) => {
+            index := usize(number)
+            if (written_in.get(index) or 0) != block_number && index < across.len() {
+              across[index] = true
+              ()
+            }
+            widen(mut firsts, mut lasts, mut seen, number, at: position)
           },
           None => {},
         }
       }
       match register_written(instruction) {
         Some(register) => match virtual_number(register) {
-          Some(number) => mut written.insert(number),
+          Some(number) => {
+            index := usize(number)
+            if index < written_in.len() {
+              written_in[index] = block_number
+              ()
+            }
+            widen(mut firsts, mut lasts, mut seen, number, at: position)
+          },
           None => {},
         },
         None => {},
-      }
-    }
-    match block.end {
-      BranchIf { condition, .. } => match virtual_number(register: condition) {
-        Some(number) => if !written.contains(number) {
-          mut read.insert(number)
-        },
-        None => {},
-      },
-      _ => {},
-    }
-    mut uses.push(read)
-    mut defines.push(written)
-  }
-  mut live_in: []Set[u32] = [Set {} for _ in 0..count]
-  mut live_out: []Set[u32] = [Set {} for _ in 0..count]
-  mut changed := true
-  while changed {
-    changed = false
-    mut block := count
-    while block > 0 {
-      block -= 1
-      mut out: Set[u32] = Set {}
-      for successor in successors(routine, block) {
-        following: Set[u32] = live_in.get(successor) or { Set {} }
-        for number in following {
-          mut out.insert(number)
-        }
-      }
-      mut into: Set[u32] = uses.get(block) or { Set {} }
-      written: Set[u32] = defines.get(block) or { Set {} }
-      for number in out {
-        if !written.contains(number) {
-          mut into.insert(number)
-        }
-      }
-      before_in: Set[u32] = live_in.get(block) or { Set {} }
-      before_out: Set[u32] = live_out.get(block) or { Set {} }
-      if into.len() != before_in.len() || out.len() != before_out.len() {
-        changed = true
-      }
-      live_in[block] = into
-      live_out[block] = out
-      ()
-    }
-  }
-  size := usize(routine.registers)
-  mut firsts: []usize = [18446744073709551615 for _ in 0..size]
-  mut lasts: []usize = [0 for _ in 0..size]
-  mut seen: []Bool = [false for _ in 0..size]
-  mut calls: []usize = []
-  mut position: usize = 0
-  mut block_index: usize = 0
-  for block in routine.blocks {
-    start := position
-    end := start + block.instructions.len()
-    entering: Set[u32] = live_in.get(block_index) or { Set {} }
-    for number in entering {
-      widen(mut firsts, mut lasts, mut seen, number, at: start)
-    }
-    for instruction in block.instructions {
-      match instruction {
-        Call { .. } => mut calls.push(position),
-        _ => {},
-      }
-      mut touched := registers_read(instruction)
-      match register_written(instruction) {
-        Some(written) => mut touched.push(written),
-        None => {},
-      }
-      for register in touched {
-        match virtual_number(register) {
-          Some(number) => widen(mut firsts, mut lasts, mut seen, number, at: position),
-          None => {},
-        }
       }
       position += 1
     }
     match block.end {
-      BranchIf { condition, .. } => match virtual_number(register: condition) {
-        Some(number) => widen(mut firsts, mut lasts, mut seen, number, at: end),
-        None => {},
+      BranchIf { condition, then, otherwise } => {
+        match virtual_number(register: condition) {
+          Some(number) => {
+            index := usize(number)
+            if (written_in.get(index) or 0) != block_number && index < across.len() {
+              across[index] = true
+              ()
+            }
+            widen(mut firsts, mut lasts, mut seen, number, at: end)
+          },
+          None => {},
+        }
+        backward_edge(mut backward, starts, from: block_index, to: usize(then), end)
+        backward_edge(mut backward, starts, from: block_index, to: usize(otherwise), end)
       },
+      GoTo(target) => backward_edge(mut backward, starts, from: block_index, to: usize(target), end),
       _ => {},
-    }
-    leaving: Set[u32] = live_out.get(block_index) or { Set {} }
-    for number in leaving {
-      widen(mut firsts, mut lasts, mut seen, number, at: end)
     }
     position = end + 1
     block_index += 1
+  }
+  if backward.len() > 0 {
+    for number in 0..size {
+      if (across.get(number) or false) && (seen.get(number) or false) {
+        mut first := firsts.get(number) or 0
+        mut last := lasts.get(number) or 0
+        mut changed := true
+        while changed {
+          changed = false
+          for (start, end) in backward {
+            if first <= end && start <= last && (start < first || end > last) {
+              first = first.min(start)
+              last = last.max(end)
+              changed = true
+            }
+          }
+        }
+        firsts[number] = first
+        lasts[number] = last
+        ()
+      }
+    }
   }
   mut intervals: []Interval = []
   for number in 0..size {
@@ -259,6 +229,13 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
     }
   }
   intervals
+}
+
+/// Records the edge from the end `end` of block `from` to block `to` when it goes backward (`to` at or before `from`): the span from `to`'s start to `end`.
+fn backward_edge(mut backward: [](usize, usize), starts: []usize, from: usize, to: usize, end: usize) {
+  if to <= from {
+    mut backward.push((starts.get(to) or 0, end))
+  }
 }
 
 /// Widens the interval of `number` to hold the position `at`.
