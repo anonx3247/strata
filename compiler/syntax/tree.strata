@@ -267,7 +267,7 @@ pub fn put_type(mut writer: TreeWriter, type_: Expression?) {
     Some(held) => {
       outer := writer.out
       by_place := writer.by_place
-      writer.out = []
+      writer.out = list_with_room(room: 64)
       writer.by_place = false
       held.encode(mut writer)
       whole := writer.out
