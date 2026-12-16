@@ -3,6 +3,7 @@
 use verification.kernel.core.{
   Term,
   Sort,
+  lift,
   Variable,
   Pi,
   Lambda,
@@ -472,7 +473,11 @@ pub fn show(library: Library, scope_: []String, term: Term) -> String {
         mut shown.push(show(library, scope_, term: argument))
       }
       match head {
-        Equal(_) => if shown.len() == 3 {
+        Equal(_) => if shown.len() == 3 && shown[2] == "true" {
+          shown[1]
+        } else if shown.len() == 3 && shown[2] == "false" {
+          f"!{shown[1]}"
+        } else if shown.len() == 3 {
           f"({shown[1]} == {shown[2]})"
         } else {
           f"Equal({join(parts: shown, separator: ", ")})"
@@ -492,11 +497,21 @@ pub fn show(library: Library, scope_: []String, term: Term) -> String {
         } else {
           f"Integer.less_equal({join(parts: shown, separator: ", ")})"
         },
-        _ => f"{show(library, scope_, term: head)}({join(parts: shown, separator: ", ")})",
+        _ => {
+          function := show(library, scope_, term: head)
+          strata_call(
+            function,
+            arguments: shown,
+          ) or f"{function}({join(parts: shown, separator: ", ")})"
+        },
       }
     },
-    Constant(id) => name_at(names: library.constant_names, index: id, kind: "constant"),
-    Inductive(id) => name_at(names: library.inductive_names, index: id, kind: "inductive"),
+    Constant(id) => without_package(
+      name: name_at(names: library.constant_names, index: id, kind: "constant"),
+    ),
+    Inductive(id) => without_package(
+      name: name_at(names: library.inductive_names, index: id, kind: "inductive"),
+    ),
     Constructor { inductive, index } => if inductive >= 0
       && inductive < library.constructor_names.len() {
       name_at(names: library.constructor_names[inductive], index, kind: "constructor")
@@ -518,6 +533,72 @@ pub fn show(library: Library, scope_: []String, term: Term) -> String {
     Axiom(axiom) => axiom_name(axiom),
     IntegerRecursor(_) => "Integer.recursor",
     IntegerRecursorStep(_) => "Integer.recursor_step",
+  }
+}
+
+/// A call of the library's `function` at the `arguments` shown, as Strata writes it: operators for the integer and `Bool` operations, `if` for a choice on a `Bool`, a list's cons as `[a, ..rest]`, and a field read `T.field(x)` as `x.field`. None for any other call.
+fn strata_call(function: String, arguments: []String) -> String? {
+  count := arguments.len()
+  if count == 2 {
+    operator := match function {
+      "Integer.at_most_value" => Some("<="),
+      "Integer.same_value" => Some("=="),
+      "Bool.and" => Some("&&"),
+      "Bool.or" => Some("||"),
+      "And" => Some("&&"),
+      "Or" => Some("||"),
+      _ => None,
+    }
+    match operator {
+      Some(written) => return f"({arguments[0]} {written} {arguments[1]})",
+      None => {},
+    }
+  }
+  if count == 1 && (function == "Bool.not" || function == "Not") {
+    return f"!{arguments[0]}"
+  }
+  if count == 4 && function == "Bool.recursor" && arguments[2] == "false" {
+    return f"({arguments[3]} && {arguments[1]})"
+  }
+  if count == 4 && function == "Bool.recursor" && arguments[1] == "true" {
+    return f"({arguments[3]} || {arguments[2]})"
+  }
+  if count == 4 && function == "Bool.recursor" {
+    return "(if " + arguments[3] + " { " + arguments[1] + " } else { " + arguments[2] + " })"
+  }
+  if count == 3 && function == "prepend" {
+    return if arguments[2] == "[]" {
+      f"[{arguments[1]}]"
+    } else {
+      f"[{arguments[1]}, ..{arguments[2]}]"
+    }
+  }
+  if count == 1 && (function == "empty" || function == "List.empty") {
+    return "[]"
+  }
+  parts := function.split(".")
+  if count == 1 && parts.len() >= 2 {
+    owner := parts[parts.len() - 2]
+    if owner.byte_len() > 0 && owner.byte_at(0) >= 65 && owner.byte_at(0) <= 90 {
+      return f"{arguments[0]}.{parts[parts.len() - 1]}"
+    }
+  }
+  None
+}
+
+/// A cons is shown as Strata writes it.
+law cons_shown(item, rest: String)
+  requires rest != "[]"
+  holds strata_call(function: "prepend", arguments: ["T", item, rest])
+    == Some(f"[{item}, ..{rest}]")
+
+/// A constant's name without the package it is in: `pkg:module.f` as `module.f`.
+fn without_package(name: String) -> String {
+  parts := name.split(":")
+  if parts.len() == 2 {
+    parts[1]
+  } else {
+    name
   }
 }
 
@@ -684,9 +765,20 @@ pub type ReadHypotheses = {
   pub parts:      [](Term, Term),
 }
 
-/// A proof error at `step` for `goal`.
+/// A proof error at `step` for `goal`: its statement, then each of its hypotheses on a line of its own.
 pub fn failed(library: Library, step: String, goal: Goal, reason: String) -> ProofError {
-  ProofError { step, goal: show(library, scope_: goal.names, term: goal.statement), reason }
+  size := goal.context.len()
+  mut shown := show(library, scope_: goal.names, term: goal.statement)
+  for position in 0..size {
+    given := show(
+      library,
+      scope_: goal.names,
+      term:   lift(term: goal.context[position], amount: size - position, cutoff: 0),
+    )
+    name := goal.names.get(position) or "_"
+    shown += f"\n    given {name}: {given}"
+  }
+  ProofError { step, goal: shown, reason }
 }
 
 /// A proof error for a kernel error at `step` for `goal`.
