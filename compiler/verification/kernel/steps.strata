@@ -22,6 +22,7 @@ use verification.kernel.core.{
   ChooseAtMost,
   ChooseAbove,
   add,
+  multiply,
   Theorem,
   weak_head,
   infer,
@@ -1291,7 +1292,7 @@ fn bool_facts(library: Library, goal: Goal) -> [](Term, Term) {
   fresh_facts(goal, found)
 }
 
-/// `0 <= a % b` and `a % b < b` for each remainder `a % b` (core's or a machine integer's) in `goal` whose `a >= 0` and `b >= 1` arithmetic proves, by `Integer.remainder_nonnegative` and `Integer.remainder_below`.
+/// `0 <= a % b` and `a % b < b` for each remainder `a % b` (core's or a machine integer's), and `b * (a / b) + a % b == a` for each quotient `a / b` of core's, in `goal` whose `a >= 0` and `b >= 1` arithmetic proves, by `Integer.remainder_nonnegative` and `Integer.remainder_below`.
 fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
   table := library.table
   mut kinds: [](Term, Term, Term) = []
@@ -1321,6 +1322,39 @@ fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
     remainders_in(term, heads, depth: 0, found: mut pairs)
   }
   mut facts: [](Term, Term) = []
+  match (
+    table.get("Integer.divide"),
+    table.get("Integer.remainder"),
+    table.get("Integer.division_identity"),
+    table.get("equal_symmetric"),
+  ) {
+    (Some(divide), Some(remainder), Some(identity), Some(symmetric)) => if heads.contains(remainder) {
+      mut divisions: [](Term, Term, Term) = []
+      for term in terms {
+        remainders_in(term, heads: [divide], depth: 0, found: mut divisions)
+      }
+      for (_, a, b) in divisions {
+        pair := (remainder, a, b)
+        if !pairs.contains(pair) {
+          mut pairs.push(pair)
+        }
+        recomposed := add(
+          left:  multiply(left: b, right: apply(function: divide, arguments: [a, b])),
+          right: apply(function: remainder, arguments: [a, b]),
+        )
+        mut facts.push(
+          (
+            equal(level: 0, carrier: Integer, left: recomposed, right: a),
+            apply(
+              function:  symmetric,
+              arguments: [Integer, a, recomposed, apply(function: identity, arguments: [a, b])],
+            ),
+          ),
+        )
+      }
+    },
+    _ => (),
+  }
   for (head, a, b) in pairs {
     kind := kinds.filter(one -> one.0 == head)[0]
     dividend := linear(

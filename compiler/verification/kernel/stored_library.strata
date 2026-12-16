@@ -8,7 +8,7 @@ use verification.kernel.decisions.decision_library
 use verification.prover_hash.prover_hash
 
 /// The first text of a kept library, naming its layout.
-let LIBRARY_FORMAT: String = "strata kernel library 2"
+let LIBRARY_FORMAT: String = "strata kernel library 3"
 
 /// A library's bytes: the format, the prover's hash, then the library in the tree codec.
 pub fn library_bytes(library: Library) -> []u8 {

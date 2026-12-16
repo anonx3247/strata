@@ -186,6 +186,7 @@ use verification.kernel.decisions.{
   returning_loop_lemma,
   plus_minus_one,
   integer_recursion_lemmas,
+  with_kept_folded,
   fuel_recursion_equations,
 }
 use verification.kernel.linear_arithmetic.LARGEST_STRING_LENGTH
@@ -11272,6 +11273,7 @@ fn truncated_ready(mut t: Translator, remainder: Bool) -> String ! ProofError {
   if remainder {
     truncated_remainder_bounds(mut t)!
   }
+  t.library = with_kept_folded(library: t.library, names: [name])
   name
 }
 
