@@ -1455,7 +1455,11 @@ pub fn declare(environment: Environment, statement: Term) -> (Environment, usize
     Environment {
       ...environment,
       constants: environment.constants
-        + [arc { ConstantEntry { statement, body: None, oracle: None, basis: [] } }],
+        + [
+          arc {
+            ConstantEntry { statement, body: None, oracle: None, basis: [] }
+          },
+        ],
     },
     id,
   )
@@ -1473,7 +1477,11 @@ pub fn admit(
     Environment {
       ...environment,
       constants: environment.constants
-        + [arc { ConstantEntry { statement, body: None, oracle: oracle, basis: [id] } }],
+        + [
+          arc {
+            ConstantEntry { statement, body: None, oracle: oracle, basis: [id] }
+          },
+        ],
     },
     id,
   )

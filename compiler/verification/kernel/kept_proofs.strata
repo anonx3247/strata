@@ -46,11 +46,11 @@ fn renamed_out(library: Library, term: Term, mut names: []String) -> Term? {
     },
     Pi { domain, body } => Pi {
       domain: renamed_out(library, term: domain, mut names)?,
-      body:   renamed_out(library, term: body, mut names)?,
+      body: renamed_out(library, term: body, mut names)?,
     },
     Lambda { domain, body } => Lambda {
       domain: renamed_out(library, term: domain, mut names)?,
-      body:   renamed_out(library, term: body, mut names)?,
+      body: renamed_out(library, term: body, mut names)?,
     },
     Apply { function, argument } => Apply {
       function: renamed_out(library, term: function, mut names)?,
@@ -81,11 +81,11 @@ fn renamed_in(term: Term, ids: []usize) -> Term? {
     Recursor { inductive, level } => Recursor { inductive: ids.get(inductive)?, level },
     Pi { domain, body } => Pi {
       domain: renamed_in(term: domain, ids)?,
-      body:   renamed_in(term: body, ids)?,
+      body: renamed_in(term: body, ids)?,
     },
     Lambda { domain, body } => Lambda {
       domain: renamed_in(term: domain, ids)?,
-      body:   renamed_in(term: body, ids)?,
+      body: renamed_in(term: body, ids)?,
     },
     Apply { function, argument } => Apply {
       function: renamed_in(term: function, ids)?,
@@ -105,7 +105,7 @@ fn proofs_folder(cap process: Process) -> String? {
 }
 
 /// The file the proof kept for `key` is in.
-fn proof_file(folder: String, key: String) -> String {
+fn proof_file(folder, key: String) -> String {
   folder + "/" + hexadecimal(sha256(key.bytes()))
 }
 
@@ -156,12 +156,8 @@ fn decoded_proof(mut reader: TreeReader) -> KeptProof ! TreeDecodeError {
 }
 
 /// Keeps each proof of `found` in the store, in place of the one kept under its key: a proof is found by search only when the kept one is missing or the kernel refuses it.
-pub fn keep_new_proofs(
-  found: Dict[String, KeptProof],
-  cap disk: Files,
-  cap process: Process,
-) {
-  folder := proofs_folder(cap process) or { return }
+pub fn keep_new_proofs(found: Dict[String, KeptProof], cap disk: Files, cap process: Process) {
+  folder := proofs_folder(cap process) or return
   mut made := false
   for (key, proof) in found {
     path := proof_file(folder, key)

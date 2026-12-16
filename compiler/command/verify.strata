@@ -1299,7 +1299,8 @@ pub fn verify_packages(
               ask,
               solver: settings.solver,
               timed,
-              cap disk, cap process,
+              cap disk,
+              cap process,
               cap clock,
             )
             if timed {
@@ -1763,7 +1764,7 @@ fn proven_in_time(
   cap process: Process,
   cap clock: Clock,
 ) -> KernelProof? {
-  found := race {
+  found: KernelProof? = race {
     kernel_proof(
       prover: prover.copy(),
       key,
@@ -1778,7 +1779,7 @@ fn proven_in_time(
       keep_new_proofs(found: done.prover.library.kept_proofs, cap disk, cap process)
       mut kept := done
       kept.prover.library.kept_proofs = Dict {}
-      Some(kept)
+      kept
     },
     None => None,
   }
@@ -1828,7 +1829,15 @@ fn proven_after_callees(
     } else {
       0
     }
-    match proven_in_time(prover: restricted_to(t: shared, key), key, ask, solver, cap disk, cap process, cap clock) {
+    match proven_in_time(
+      prover: restricted_to(t: shared, key),
+      key,
+      ask,
+      solver,
+      cap disk,
+      cap process,
+      cap clock,
+    ) {
       Some(done) => if !(done.verdict is Unknown { .. }) {
         mut kept := with_strings_of(t: shared, proved: done.prover)
         kept.library.kept_proofs = done.prover.library.kept_proofs
@@ -1872,7 +1881,8 @@ fn with_callees_proven(
           key:    top.0,
           ask:    WholeLaw,
           solver,
-          cap disk, cap process,
+          cap disk,
+          cap process,
           cap clock,
         ) {
           Some(done) => {

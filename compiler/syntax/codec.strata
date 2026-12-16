@@ -323,7 +323,7 @@ impl TreeEncode for Int {
     mut limbs: []u64 = []
     while magnitude > 0 {
       mut limbs.push(u64(magnitude % LIMB) except 0)
-      magnitude = magnitude / LIMB
+      magnitude /= LIMB
     }
     put_number(mut writer, value: u64(limbs.len()))
     for limb in limbs {
@@ -339,13 +339,13 @@ impl TreeDecode for Int {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     negative := take_number(mut reader)! == 1
     count := take_number(mut reader)!
-    mut magnitude: Int = 0
-    mut scale: Int = 1
+    mut magnitude := 0
+    mut scale := 1
     for _ in 0..count {
       read := take_number(mut reader)!
       limb := Int(read)
-      magnitude = magnitude + limb * scale
-      scale = scale * LIMB
+      magnitude += limb * scale
+      scale *= LIMB
     }
     if negative {
       Ok(-magnitude)
@@ -411,9 +411,11 @@ impl[T: TreeEncode] TreeEncode for Arc[T] {
 impl[T: TreeDecode] TreeDecode for Arc[T] {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     held := T.decode(mut reader)!
-    Ok(arc {
-      held
-    })
+    Ok(
+      arc {
+        held
+      },
+    )
   }
 }
 

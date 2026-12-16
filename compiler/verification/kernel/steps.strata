@@ -3405,8 +3405,15 @@ pub fn proven(
   key := proof_key(library, name, statement: statement_)
   match library.stored_proofs.get(key) {
     Some(kept) => match restored(library, kept) {
-      Some(stored) => match proven_constant(environment: library.environment, statement: statement_, proof: stored) {
-        Ok(defined) => return (with_defined(library, name, environment: defined.0, id: defined.1), defined.2),
+      Some(stored) => match proven_constant(
+        environment: library.environment,
+        statement:   statement_,
+        proof:       stored,
+      ) {
+        Ok(defined) => return (
+          with_defined(library, name, environment: defined.0, id: defined.1),
+          defined.2,
+        ),
         Err(_) => (),
       },
       None => (),

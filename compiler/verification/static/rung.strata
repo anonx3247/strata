@@ -1059,7 +1059,13 @@ fn proves_at_most_zero(known: Known, form: Sum) -> Bool {
   count := known.forms.len()
   for at in 0..count {
     for later in at..count {
-      if difference_bounded(known, goal: form, first: known.forms[at], second: known.forms[later], times: 1) {
+      if difference_bounded(
+        known,
+        goal:   form,
+        first:  known.forms[at],
+        second: known.forms[later],
+        times:  1,
+      ) {
         return true
       }
     }
