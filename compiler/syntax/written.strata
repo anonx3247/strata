@@ -81,7 +81,8 @@ pub type WrittenExpressionForm =
   | WrittenIff { pub left: WrittenExpression, pub right: WrittenExpression }
   | WrittenNot { pub value: WrittenExpression }
   | WrittenIs { pub subject: WrittenExpression, pub pattern: WrittenPattern }
-  | WrittenScope { pub body: WrittenExpression }
+  // `moved`: the variables `scope move a, b { … }` hands to the scope's tasks, read-only (SPEC.md 9.6)
+  | WrittenScope { pub body: WrittenExpression, pub moved: []WrittenExpression = [] }
   | WrittenSpawn {
     pub supervised_: Bool,
     pub stack:       WrittenExpression?,

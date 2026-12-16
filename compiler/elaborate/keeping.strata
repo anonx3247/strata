@@ -506,7 +506,7 @@ fn has_carrier(carriers: Set[usize], value: Expression) -> Bool {
     If { then, otherwise, .. } => has_carrier(carriers, value: then)
       || has_carrier(carriers, value: otherwise),
     Match { arms, .. } => arms.any(arm -> has_carrier(carriers, value: arm.body)),
-    Scope { body } => has_carrier(carriers, value: body),
+    Scope { body, .. } => has_carrier(carriers, value: body),
     Allocated { body, .. } => has_carrier(carriers, value: body),
     Lambda { body, .. } => mentions(carriers, node: ExpressionNode(body)),
     _ => false,

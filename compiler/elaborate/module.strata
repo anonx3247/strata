@@ -387,11 +387,16 @@ fn kept_lends(
     }
     for given in work.state.parts_given {
       if keeps(mut keeping, function: given.callee, parameter: given.parameter) {
+        held := if given.moved {
+          f"`{given.argument}` is moved into this scope (`scope move`), and nothing may keep a part of it: give `{given.argument}.copy()` (SPEC.md 9.6)"
+        } else {
+          f"`{given.argument}` holds a frozen region's value or a part of one, which can't outlive the region: give `{given.argument}.copy()` (SPEC.md 10.4)"
+        }
         mut problems.push(
           Problem {
             module: work.path,
             position: given.position,
-            message: f"`{given.callee_name}` keeps its parameter `{given.parameter_name}` (it stores, sends, returns or moves it), and `{given.argument}` holds a frozen region's value or a part of one, which can't outlive the region: give `{given.argument}.copy()` (SPEC.md 10.4)",
+            message: f"`{given.callee_name}` keeps its parameter `{given.parameter_name}` (it stores, sends, returns or moves it), and {held}",
           },
         )
       }

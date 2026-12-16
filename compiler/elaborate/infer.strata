@@ -341,6 +341,7 @@ use elaborate.state.{
   PendingCapture,
   PendingOwned,
   RegionValue,
+  ScopeMoved,
   RegionTask,
   LockBody,
   Lent,
@@ -2683,7 +2684,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       name_node(mut state, index, name)
       Typed { expression: hole, type_: declared }
     },
-    WrittenScope { body } => scope_block(mut state, position, body, expected),
+    WrittenScope { body, moved } => scope_block(mut state, position, body, moved, expected),
     WrittenSpawn { supervised_, stack, on, task } => {
       reads_before := state.region_reads.len()
       spawn_typed := spawn_expression(mut state, position, supervised_, stack, on, task)
@@ -3872,6 +3873,7 @@ fn call_function(
                     if binding.mutable {
                       is_mutable = true
                     }
+                    refuse_moved_change(mut state, position, binding, how: "changed by this call")
                     arena_writes(mut state, position, binding)
                   }
                 }
@@ -4466,6 +4468,7 @@ fn check_mark(
               message: f"`{binding.name}` is not `mut`: it can't be passed to a `mut` parameter",
             )
           }
+          refuse_moved_change(mut state, position, binding, how: "passed to a `mut` parameter")
           if binding.depth < state.lambda_depth {
             report(
               mut state,
@@ -8266,6 +8269,7 @@ fn assignment(
       if !binding.mutable {
         report(mut state, position, message: f"`{binding.name}` is not `mut`: it can't be assigned")
       }
+      refuse_moved_change(mut state, position, binding, how: "assigned")
       if binding.depth < state.lambda_depth {
         report(
           mut state,
@@ -9412,8 +9416,34 @@ fn scope_block(
   mut state: State,
   position: usize,
   body: WrittenExpression,
+  moved: []WrittenExpression,
   expected: Type?,
 ) -> Typed {
+  outer_moved := state.scope_moved
+  mut moved_values: []Expression = []
+  for each in moved {
+    match each.form {
+      WrittenName { name } => match find_local(state, name) {
+        Some(binding) => {
+          if binding.capability || is_owned(state, declared: binding.type_) {
+            report(
+              mut state,
+              position: each.position,
+              message:  f"`{name}` can't be moved into a scope: `scope move` hands plain values; a capability or an `Owned` is given to a task as it is (SPEC.md 9.6)",
+            )
+          }
+          mut moved_values.push(infer(mut state, written: each, expected: None).expression)
+          mut state.scope_moved.push(ScopeMoved { binder: binding.binder, name })
+        },
+        None => report(mut state, position: each.position, message: f"no variable `{name}` here"),
+      },
+      _ => report(
+        mut state,
+        position: each.position,
+        message:  "`scope move` names variables: `scope move a, b { … }` (SPEC.md 9.6)",
+      ),
+    }
+  }
   state.scopes += 1
   typed := infer(mut state, written: ending_in_a_statement(body), expected)
   value := match expected {
@@ -9423,6 +9453,7 @@ fn scope_block(
   declared := expected or typed.type_
   state.region_tasks = [held for held in state.region_tasks where held.scopes < state.scopes]
   state.scopes -= 1
+  state.scope_moved = outer_moved
   mut still_lent: []Lent = []
   for entry in state.lent {
     if entry.scopes <= state.scopes {
@@ -9438,7 +9469,12 @@ fn scope_block(
     )
   }
   Typed {
-    expression: make(mut state, position, declared, form: tree.Scope { body: value }),
+    expression: make(
+      mut state,
+      position,
+      declared,
+      form: tree.Scope { body: value, moved: moved_values },
+    ),
     type_: declared,
   }
 }
@@ -9481,8 +9517,27 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   typed
 }
 
-/// A variable a task's body uses from outside it (SPEC.md 9.1, 9.6, 10.4): never a `mut` one, never a task's handle.
+/// Whether a variable is moved into an open scope (`scope move`, SPEC.md 9.6): read-only, and read by its tasks in place.
+fn moved_into_scope(state: State, binder: usize) -> Bool {
+  state.scope_moved.any(held -> held.binder == binder)
+}
+
+/// Refuses a change to a variable moved into an open scope (SPEC.md 9.6), `how` the change.
+fn refuse_moved_change(mut state: State, position: usize, binding: LocalBinding, how: String) {
+  if moved_into_scope(state, binder: binding.binder) {
+    report(
+      mut state,
+      position,
+      message: f"`{binding.name}` is moved into this scope (`scope move`): it is read-only until the scope's end, so it can't be {how} (SPEC.md 9.6)",
+    )
+  }
+}
+
+/// A variable a task's body uses from outside it (SPEC.md 9.1, 9.6, 10.4): never a `mut` one, never a task's handle. One moved into an open scope is read where it is (`scope move`).
 fn captured_by_task(mut state: State, position: usize, binding: LocalBinding) {
+  if moved_into_scope(state, binder: binding.binder) {
+    return
+  }
   if binding.mutable {
     report(
       mut state,
@@ -11114,6 +11169,7 @@ fn moved(mut state: State, position: usize, value: WrittenExpression) {
   match value.form {
     WrittenName { name } => match find_local(state, name) {
       Some(binding) => {
+        refuse_moved_change(mut state, position, binding, how: "given away with `move`")
         if is_owned(state, declared: binding.type_) {
           match owned_entry(state, binder: binding.binder) {
             None => report(
@@ -11263,6 +11319,15 @@ fn region_part_given(
       }
     }
   }
+  mut moved := false
+  if part is None {
+    for held in state.scope_moved {
+      if carries(written: value, name: held.name) {
+        part = Some(held.name)
+        moved = true
+      }
+    }
+  }
   name := part or return
   sends := info.has_self
     && match info.parameters.get(0) {
@@ -11274,10 +11339,15 @@ fn region_part_given(
       None => false,
     }
   if sends {
+    held := if moved {
+      f"`{name}` is moved into this scope (`scope move`), and nothing may keep a part of it: give `{name}.copy()` (SPEC.md 9.6)"
+    } else {
+      f"`{name}` holds a frozen region's value or a part of one, which can't outlive the region: give `{name}.copy()` (SPEC.md 10.4)"
+    }
     report(
       mut state,
       position: value.position,
-      message:  f"`{info.name}` sends its parameter `{parameter.name}` to another task, and `{name}` holds a frozen region's value or a part of one, which can't outlive the region: give `{name}.copy()` (SPEC.md 10.4)",
+      message:  f"`{info.name}` sends its parameter `{parameter.name}` to another task, and {held}",
     )
     return
   }
@@ -11290,9 +11360,16 @@ fn region_part_given(
         callee_name: info.name,
         parameter_name: parameter.name,
         argument: name,
+        moved,
       },
     ),
-    _ => (),
+    _ => if moved {
+      report(
+        mut state,
+        position: value.position,
+        message:  f"`{info.name}` is called through a function value, a contract or a type parameter: whether it keeps `{parameter.name}` is not known, so it counts as kept, and `{name}` is moved into this scope (`scope move`): give `{name}.copy()` (SPEC.md 9.6)",
+      )
+    },
   }
 }
 
@@ -11710,7 +11787,7 @@ fn law_value(mut state: State, position: usize, stated: Id) -> Typed {
 law handles_stay_in_scope(state: State, position: usize, body: WrittenExpression, expected: Type?)
   holds {
     mut after := state
-    typed := scope_block(state: mut after, position, body, expected)
+    typed := scope_block(state: mut after, position, body, moved: [], expected)
     !type_holds(state: after, declared: typed.type_, key: after.core.task)
       || after.problems.len() > state.problems.len()
   }

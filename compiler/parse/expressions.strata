@@ -887,8 +887,17 @@ fn parse_keyword_form(mut p: Parser, word: KeywordName) -> WrittenExpression ! P
     parse_spawn(mut p)
   } else if word == KeywordScope {
     advance(mut p)
+    mut moved: []WrittenExpression = []
+    if accept_keyword(mut p, word: KeywordMove) {
+      was := enter_head(mut p)
+      mut moved.push(parse_postfix(mut p, mark: Unmarked)!)
+      while accept_punctuation(mut p, mark: MarkComma) {
+        mut moved.push(parse_postfix(mut p, mark: Unmarked)!)
+      }
+      p.head = was
+    }
     body := parse_block(mut p)!
-    expression(position, form: WrittenScope { body })
+    expression(position, form: WrittenScope { body, moved })
   } else if word == KeywordSelect {
     parse_select(mut p)
   } else if word == KeywordRace {
