@@ -59,6 +59,8 @@ pub type WrittenExpressionForm =
   // prefix `mut e` or `move e`
   | WrittenMarked { pub mark: ArgumentMark, pub value: WrittenExpression }
   | WrittenLambda { pub parameters: []WrittenParameter, pub body: WrittenExpression }
+  // `where e`, a predicate over `it` (SPEC.md 6.7)
+  | WrittenWherePredicate { pub body: WrittenExpression }
   | WrittenRecord { pub named: WrittenExpression?, pub fields: []WrittenFieldValue }
   | WrittenTuple { pub elements: []WrittenExpression }
   | WrittenList { pub elements: []WrittenExpression }
@@ -175,6 +177,7 @@ pub type CoreItem =
   | CoreRangeFrom
   | CoreSigned
   | CoreUnsigned
+  | CoreWhere
 
 /// A parameter; `declared` is None for `self` and for a lambda's parameter
 /// with no type.

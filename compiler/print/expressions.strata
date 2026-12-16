@@ -181,6 +181,7 @@ use print.sugar_readers.{
   Indexed,
   RangeTo,
   RangeFrom,
+  WherePredicate,
   Called,
   Propagated,
   Handled,
@@ -388,6 +389,9 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
     ),
     RangeFrom { begin } => Sequence(
       [operand(site, part: begin, place: of_operand(place), limit: 10), Words("..")],
+    ),
+    WherePredicate { body } => Sequence(
+      [Words("where "), operand(site, part: body, place: of_operand(place), limit: 17)],
     ),
     Called { callee, receiver, marked, arguments } => {
       mut given := arguments
@@ -2792,11 +2796,12 @@ pub fn synthesizes(site: Site, written: Expression) -> Bool {
       }
       anchored
     },
-    Construct { named, value } => declared_without_parameters(site, key: named)
-      || synthesizes(site, written: value)
-        && has_head(written, key: named)
-        && !has_value_parameters(site, key: named)
-        && !is_type_function(site, key: named),
+    Construct { named, value } => !is_core(site, key: named, name: "Where")
+      && (declared_without_parameters(site, key: named)
+        || synthesizes(site, written: value)
+          && has_head(written, key: named)
+          && !has_value_parameters(site, key: named)
+          && !is_type_function(site, key: named)),
     Tuple { elements } => {
       for element in elements {
         if !synthesizes(site, written: element) {

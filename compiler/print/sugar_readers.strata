@@ -57,7 +57,7 @@ use syntax.tree.{
   NamedPattern,
   Arm,
 }
-use syntax.walk.{PatternNode, StatementNode, ArmNode, size}
+use syntax.walk.{PatternNode, StatementNode, ArmNode, ParameterNode, size}
 use print.settings.{
   key_path,
   Site,
@@ -69,12 +69,13 @@ use print.settings.{
   is_core,
   is_core_global,
   local_name,
+  binder_name,
   is_closed,
   generics_in,
   expression_size,
 }
 use elaborate.world.{Type, TypeFunction, FunctionInfo}
-use print.expressions.{synthesizes, integer_spelled_type}
+use print.expressions.{synthesizes, integer_spelled_type, placed_parameters}
 
 /// The form an expression is written in.
 pub type Reading =
@@ -87,6 +88,8 @@ pub type Reading =
   | Indexed { pub base: Placed, pub keys: []Placed }
   | RangeTo { pub end: Placed }
   | RangeFrom { pub begin: Placed }
+  // `where e`
+  | WherePredicate { pub body: Placed }
   | Called {
     pub callee:    Callee,
     pub receiver:  Placed?,
@@ -387,7 +390,7 @@ pub fn read(site: Site, part: Placed, chained: Bool) -> Reading {
       read_call(site, part) or PlainForm
     },
     Not { .. } => read_operator(site, part) or PlainForm,
-    Construct { .. } => read_range(site, part) or PlainForm,
+    Construct { .. } => read_range(site, part) or { read_where_predicate(site, part) or PlainForm },
     Match { .. } => read_propagated(site, part) or { read_handled(site, part) or PlainForm },
     And { .. } => read_compared(site, part) or PlainForm,
     Block { .. } => read_compared(site, part) or PlainForm,
@@ -798,6 +801,35 @@ pub fn read_range(site: Site, part: Placed) -> Reading? {
             RangeFrom { begin: only }
           } else {
             None
+          },
+          _ => None,
+        }
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// `where e`: the body, when a record literal is of core's `Where` and its one field is a lambda over `it`.
+pub fn read_where_predicate(site: Site, part: Placed) -> Reading? {
+  match part.written.form {
+    Construct { named, value } => match value.form {
+      RecordLiteral { base, fields } => {
+        if base is Some(_) || fields.len() != 1 || !is_core(site, key: named, name: "Where") {
+          return None
+        }
+        match fields.get(0)?.value.form {
+          Lambda { parameters, body } => {
+            if parameters.len() != 1 {
+              return None
+            }
+            item := placed_parameters(parameters, start: part.start).get(0)?
+            body_start := item.start + size(ParameterNode(item.parameter))
+            if binder_name(site, index: body_start - 1) != "it" {
+              return None
+            }
+            WherePredicate { body: placed(written: body, start: body_start) }
           },
           _ => None,
         }
@@ -1580,6 +1612,7 @@ pub fn level_of(reading: Reading, written: Expression) -> Int where 1 <= it <= 1
     Indexed { .. } => 2,
     RangeTo { .. } => 11,
     RangeFrom { .. } => 11,
+    WherePredicate { .. } => 18,
     Called { marked, .. } => if marked {
       4
     } else {

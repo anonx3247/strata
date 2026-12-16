@@ -77,6 +77,7 @@ pub type CoreKeys = {
   pub range_inclusive_type: Id,
   pub range_to_type:        Id,
   pub range_from_type:      Id,
+  pub where_type:           Id,
   pub debug_text:           OperatorMethod,
   pub capability:           Id,             // the contract every capability contract is under
   pub iterable:             Id,             // `Iterable` and `Iterator`: what `for` goes through
@@ -177,6 +178,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   )
   range_to_type := lookup(world: _world, module: "collections", name: "RangeTo", mut missing)
   range_from_type := lookup(world: _world, module: "collections", name: "RangeFrom", mut missing)
+  where_type := lookup(world: _world, module: "types", name: "Where", mut missing)
   debug_text := find_method(
     world:  _world,
     module: "text",
@@ -351,6 +353,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     range_inclusive_type,
     range_to_type,
     range_from_type,
+    where_type,
     debug_text,
     capability,
     iterable,
