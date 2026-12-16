@@ -52,8 +52,8 @@ fn put_words(mut out: []u8, values: []u64) {
   for value in values {
     mut rest := value
     for _ in 0..8 {
-      mut out.push(u8(rest % 256) except 0)
-      rest /= 256
+      mut out.push(u8(rest & 255) except 0)
+      rest = rest >> 8
     }
   }
 }
@@ -114,8 +114,8 @@ pub fn native_part(part: ModulePlan) -> NativePart {
     for limb in padded {
       mut rest := limb
       for _ in 0..4 {
-        mut constants.push(u8(rest % 256) except 0)
-        rest /= 256
+        mut constants.push(u8(rest & 255) except 0)
+        rest = rest >> 8
       }
     }
     mut integer_symbols.insert(key: part.integer_sources.get(at) or number, value: symbol)
@@ -198,8 +198,8 @@ pub fn native_part(part: ModulePlan) -> NativePart {
     for word in made.words {
       mut rest := u64(word)
       for _ in 0..4 {
-        mut code.push(u8(rest % 256) except 0)
-        rest /= 256
+        mut code.push(u8(rest & 255) except 0)
+        rest = rest >> 8
       }
     }
     end := u32(code.len()) except 0

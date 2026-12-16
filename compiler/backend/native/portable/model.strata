@@ -1,7 +1,7 @@
 //! A model of running abstract assembly, one instruction at a time, over the mid-level IR's model of memory and of the world (`backend.mir.model`): the laws of selection and allocation are stated over it.
 
 use backend.mir.{Routine, Program}
-use backend.mir.{Narrow, Float32, FloatLess, FloatLessOrEqual, Word}
+use backend.mir.{Narrow, Float32, FloatLess, FloatLessOrEqual, Word, Whole}
 use backend.mir.model.{
   World,
   Ignored,
@@ -31,6 +31,12 @@ use backend.mir.model.{
   block_spacing,
 }
 use backend.native.portable.assembly.{
+  Atomically,
+  AtomicRead,
+  AtomicWrite,
+  AtomicExchange,
+  AtomicAddition,
+  AtomicCompareExchange,
   AssemblyRoutine,
   SymbolTable,
   Register,
@@ -430,6 +436,47 @@ fn stepped(
       (machine, written(frame, register: into, value: address))
     },
     ThreadRegister { .. } => (ended_with(machine, outcome: Unfinished), frame),
+    Atomically { into, operation, base, operand, expected } => {
+      address := read(frame, register: base) or { return unset }
+      (at, byte) := place_of(address, offset: 0, width: Whole, held: Word)
+      block := machine.memory.blocks.get(at) or { return bad_memory }
+      held := bytes_read(block, at: byte, count: 8) or { return bad_memory }
+      given := if operation == AtomicRead {
+        0
+      } else {
+        read(frame, register: operand) or { return unset }
+      }
+      wanted := if operation == AtomicCompareExchange {
+        read(frame, register: expected) or { return unset }
+      } else {
+        0
+      }
+      stored: Int? = match operation {
+        AtomicRead => None,
+        AtomicWrite => given,
+        AtomicExchange => given,
+        AtomicAddition => wrapped(value: held + given, width: 64),
+        AtomicCompareExchange => if held == wanted {
+          given
+        } else {
+          None
+        },
+      }
+      result := if operation == AtomicWrite {
+        0
+      } else {
+        held
+      }
+      match stored {
+        Some(value) => {
+          changed := bytes_written(block, at: byte, count: 8, value) or { return bad_memory }
+          mut going := machine
+          mut going.memory.blocks.insert(key: at, value: changed)
+          (going, written(frame, register: into, value: result))
+        },
+        None => (machine, written(frame, register: into, value: result)),
+      }
+    },
     Call { callee, arguments, results, .. } => {
       passed: []Int = [read(
         frame,

@@ -16,10 +16,25 @@ use backend.mir.{
   Whole,
   Narrow,
   WrappingAdd,
+  WrappingSubtract,
   ShiftLeft,
   ShiftRightUnsigned,
-  ShiftRightSigned,
   XorBits,
+  OrBits,
+  DivideSigned,
+  DivideUnsigned,
+  ShiftRightSigned,
+  Comparison,
+  Equal,
+  NotEqual,
+  LessSigned,
+  LessUnsigned,
+  LessOrEqualSigned,
+  LessOrEqualUnsigned,
+  OverflowOperator,
+  AddOverflows,
+  SubtractOverflows,
+  MultiplyOverflows,
   AndBits,
   WrappingMultiply,
   IntegerConstant,
@@ -95,6 +110,12 @@ use backend.native.portable.assembly.{
   SymbolAddress,
   CellAddress,
   ThreadRegister,
+  Atomically,
+  AtomicRead,
+  AtomicWrite,
+  AtomicExchange,
+  AtomicAddition,
+  AtomicCompareExchange,
   Call,
   BranchIf,
   Return,
@@ -667,16 +688,26 @@ fn selected_instruction(
       mut state.instructions.push(SymbolAddress { into, symbol, addend: 0 })
     },
     WordArithmetic { operator, left, right } => {
-      if value_width(state, value: left) != 1 {
-        return "arithmetic on wide integers"
+      if value_width(state, value: left) == 2 {
+        left_words := value_words(state, value: left)
+        right_words := value_words(state, value: right)
+        return wide_arithmetic(
+          mut state,
+          operator,
+          left:  left_words,
+          right: right_words,
+          into:  targets,
+        )
       }
       left_word := value_register(state, value: left)
       right_word := value_register(state, value: right)
       mut state.instructions.push(Arithmetic { into, operator, left: left_word, right: right_word })
     },
     Compare { comparison, left, right } => {
-      if value_width(state, value: left) != 1 {
-        return "a comparison of wide integers"
+      if value_width(state, value: left) == 2 {
+        left_words := value_words(state, value: left)
+        right_words := value_words(state, value: right)
+        return wide_comparison(mut state, comparison, left: left_words, right: right_words, into)
       }
       left_word := value_register(state, value: left)
       right_word := value_register(state, value: right)
@@ -685,8 +716,17 @@ fn selected_instruction(
       )
     },
     Overflows { operator, signed, left, right } => {
-      if value_width(state, value: left) != 1 {
-        return "an overflow test of wide integers"
+      if value_width(state, value: left) == 2 {
+        left_words := value_words(state, value: left)
+        right_words := value_words(state, value: right)
+        return wide_overflow(
+          mut state,
+          operator,
+          signed,
+          left:  left_words,
+          right: right_words,
+          into,
+        )
       }
       left_word := value_register(state, value: left)
       right_word := value_register(state, value: right)
@@ -790,7 +830,7 @@ fn selected_instruction(
     },
     CallNamed { function, arguments } => {
       if function.starts_with("strata_atomic_") {
-        return "an atomic operation"
+        return atomic_call(mut state, name: function, arguments, into)
       }
       registers := [value_register(state, value: argument) for argument in arguments]
       all_words := arguments.all(argument -> value_width(state, value: argument) == 1)
@@ -981,4 +1021,460 @@ fn selected_landing_pad(
     }
   }
   call_named(mut state, name: "_Unwind_Resume", arguments: [exception], into: None, gives: Nothing)
+}
+
+/// The atomic operation core's `strata_atomic_…` call `name` makes on the word at its first argument plus its second in words, into `into`; or why it is not one.
+fn atomic_call(
+  mut state: SelectionState,
+  name: String,
+  arguments: []ValueIndex,
+  into: Register,
+) -> String {
+  operation := if name == "strata_atomic_load" {
+    AtomicRead
+  } else if name == "strata_atomic_store" {
+    AtomicWrite
+  } else if name == "strata_atomic_exchange" {
+    AtomicExchange
+  } else if name == "strata_atomic_add" {
+    AtomicAddition
+  } else if name == "strata_atomic_compare_exchange" {
+    AtomicCompareExchange
+  } else {
+    return "the atomic operation " + name
+  }
+  registers := [value_register(state, value: argument) for argument in arguments]
+  base := registers.get(0) or into
+  offset := registers.get(1) or into
+  address := word_address(mut state, base, offset)
+  expected := if operation == AtomicCompareExchange {
+    registers.get(2) or into
+  } else {
+    address
+  }
+  operand := if operation == AtomicCompareExchange {
+    registers.get(3) or into
+  } else {
+    registers.get(2) or address
+  }
+  mut state.instructions.push(Atomically { into, operation, base: address, operand, expected })
+  ""
+}
+
+/// The low and high words of a wide integer's registers.
+fn halves(words: []Register) -> (Register, Register) {
+  (words.get(0) or Virtual(0), words.get(1) or Virtual(0))
+}
+
+/// `left` `operator` `right` on wide integers, two words each, into `into`: addition and subtraction with the carry, the bitwise operators a word at a time, multiplication from the words' products, shifts from both words' shifts by the amount modulo 128, division by the C runtime's `__divti3` and `__udivti3`; or why not.
+fn wide_arithmetic(
+  mut state: SelectionState,
+  operator: ArithmeticOperator,
+  left, right, into: []Register,
+) -> String {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  (low, high) := halves(words: into)
+  match operator {
+    WrappingAdd => {
+      sum := combined(mut state, operator: WrappingAdd, left: left_low, right: right_low)
+      carry := compared(mut state, comparison: LessUnsigned, left: sum, right: left_low)
+      high_sum := combined(mut state, operator: WrappingAdd, left: left_high, right: right_high)
+      mut state.instructions.push(Copy { into: low, from: sum })
+      mut state.instructions.push(
+        Arithmetic { into: high, operator: WrappingAdd, left: high_sum, right: carry },
+      )
+    },
+    WrappingSubtract => {
+      difference := combined(
+        mut state,
+        operator: WrappingSubtract,
+        left:     left_low,
+        right:    right_low,
+      )
+      borrow := compared(mut state, comparison: LessUnsigned, left: left_low, right: right_low)
+      high_difference := combined(
+        mut state,
+        operator: WrappingSubtract,
+        left:     left_high,
+        right:    right_high,
+      )
+      mut state.instructions.push(Copy { into: low, from: difference })
+      mut state.instructions.push(
+        Arithmetic { into: high, operator: WrappingSubtract, left: high_difference, right: borrow },
+      )
+    },
+    AndBits => word_by_word(mut state, operator, left, right, into),
+    OrBits => word_by_word(mut state, operator, left, right, into),
+    XorBits => word_by_word(mut state, operator, left, right, into),
+    WrappingMultiply => {
+      carried := multiplied_high(mut state, left: left_low, right: right_low)
+      cross := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_high)
+      other_cross := combined(
+        mut state,
+        operator: WrappingMultiply,
+        left:     left_high,
+        right:    right_low,
+      )
+      partial := combined(mut state, operator: WrappingAdd, left: carried, right: cross)
+      product := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_low)
+      mut state.instructions.push(Copy { into: low, from: product })
+      mut state.instructions.push(
+        Arithmetic { into: high, operator: WrappingAdd, left: partial, right: other_cross },
+      )
+    },
+    ShiftLeft => wide_shift(mut state, operator, value: left, amount: right_low, into),
+    ShiftRightSigned => wide_shift(mut state, operator, value: left, amount: right_low, into),
+    ShiftRightUnsigned => wide_shift(mut state, operator, value: left, amount: right_low, into),
+    DivideSigned => wide_call(mut state, name: "__divti3", left, right, into),
+    DivideUnsigned => wide_call(mut state, name: "__udivti3", left, right, into),
+    _ => return "float arithmetic on wide integers",
+  }
+  ""
+}
+
+/// A fresh register holding 1 when `left` `comparison` `right` holds, else 0.
+fn compared(mut state: SelectionState, comparison: Comparison, left, right: Register) -> Register {
+  register := fresh(mut state)
+  mut state.instructions.push(CompareInto { into: register, comparison, left, right })
+  register
+}
+
+/// The bitwise `operator` of two wide integers, a word at a time.
+fn word_by_word(
+  mut state: SelectionState,
+  operator: ArithmeticOperator,
+  left, right, into: []Register,
+) {
+  for at in 0..2 {
+    target := into.get(at) or Virtual(0)
+    first := left.get(at) or Virtual(0)
+    second := right.get(at) or Virtual(0)
+    mut state.instructions.push(Arithmetic { into: target, operator, left: first, right: second })
+  }
+}
+
+/// A fresh register holding the high word of the 128-bit product of the words `left` and `right`, from the products of their 32-bit halves.
+fn multiplied_high(mut state: SelectionState, left, right: Register) -> Register {
+  mask := constant_register(mut state, value: 4294967295)
+  thirty_two := constant_register(mut state, value: 32)
+  left_low := combined(mut state, operator: AndBits, left, right: mask)
+  left_high := combined(mut state, operator: ShiftRightUnsigned, left, right: thirty_two)
+  right_low := combined(mut state, operator: AndBits, left: right, right: mask)
+  right_high := combined(mut state, operator: ShiftRightUnsigned, left: right, right: thirty_two)
+  low_low := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_low)
+  low_high := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_high)
+  high_low := combined(mut state, operator: WrappingMultiply, left: left_high, right: right_low)
+  high_high := combined(mut state, operator: WrappingMultiply, left: left_high, right: right_high)
+  carry_in := combined(mut state, operator: ShiftRightUnsigned, left: low_low, right: thirty_two)
+  low_high_low := combined(mut state, operator: AndBits, left: low_high, right: mask)
+  high_low_low := combined(mut state, operator: AndBits, left: high_low, right: mask)
+  middle_partial := combined(mut state, operator: WrappingAdd, left: carry_in, right: low_high_low)
+  middle := combined(mut state, operator: WrappingAdd, left: middle_partial, right: high_low_low)
+  low_high_high := combined(
+    mut state,
+    operator: ShiftRightUnsigned,
+    left:     low_high,
+    right:    thirty_two,
+  )
+  high_low_high := combined(
+    mut state,
+    operator: ShiftRightUnsigned,
+    left:     high_low,
+    right:    thirty_two,
+  )
+  middle_high := combined(mut state, operator: ShiftRightUnsigned, left: middle, right: thirty_two)
+  sum := combined(mut state, operator: WrappingAdd, left: high_high, right: low_high_high)
+  more := combined(mut state, operator: WrappingAdd, left: sum, right: high_low_high)
+  combined(mut state, operator: WrappingAdd, left: more, right: middle_high)
+}
+
+/// A shift of the wide integer `value` by `amount` modulo 128, without branches: the shift within the words for an amount under 64 and across them for one from 64, chosen by a mask.
+fn wide_shift(
+  mut state: SelectionState,
+  operator: ArithmeticOperator,
+  value: []Register,
+  amount: Register,
+  into: []Register,
+) {
+  (low, high) := halves(words: value)
+  (target_low, target_high) := halves(words: into)
+  seven_bits := constant_register(mut state, value: 127)
+  six_bits := constant_register(mut state, value: 63)
+  one := constant_register(mut state, value: 1)
+  sixty_four := constant_register(mut state, value: 64)
+  zero := constant_register(mut state, value: 0)
+  bounded := combined(mut state, operator: AndBits, left: amount, right: seven_bits)
+  within := combined(mut state, operator: AndBits, left: bounded, right: six_bits)
+  rest := combined(mut state, operator: XorBits, left: within, right: six_bits)
+  across := compared(mut state, comparison: LessUnsigned, left: bounded, right: sixty_four)
+  keep_near := combined(mut state, operator: WrappingSubtract, left: zero, right: across)
+  all_ones := combined(mut state, operator: WrappingSubtract, left: zero, right: one)
+  keep_far := combined(mut state, operator: XorBits, left: keep_near, right: all_ones)
+  (near_low, near_high, far_low, far_high) := if operator == ShiftLeft {
+    moved_low := combined(mut state, operator: ShiftLeft, left: low, right: within)
+    halved := combined(mut state, operator: ShiftRightUnsigned, left: low, right: one)
+    spill := combined(mut state, operator: ShiftRightUnsigned, left: halved, right: rest)
+    raised := combined(mut state, operator: ShiftLeft, left: high, right: within)
+    joined := combined(mut state, operator: OrBits, left: raised, right: spill)
+    (moved_low, joined, zero, moved_low)
+  } else {
+    fill := if operator == ShiftRightSigned {
+      combined(mut state, operator: ShiftRightSigned, left: high, right: six_bits)
+    } else {
+      zero
+    }
+    moved_high := combined(mut state, operator, left: high, right: within)
+    doubled := combined(mut state, operator: ShiftLeft, left: high, right: one)
+    spill := combined(mut state, operator: ShiftLeft, left: doubled, right: rest)
+    lowered := combined(mut state, operator: ShiftRightUnsigned, left: low, right: within)
+    joined := combined(mut state, operator: OrBits, left: lowered, right: spill)
+    (joined, moved_high, moved_high, fill)
+  }
+  chosen_low := chosen(mut state, near: near_low, far: far_low, keep_near, keep_far)
+  chosen_high := chosen(mut state, near: near_high, far: far_high, keep_near, keep_far)
+  mut state.instructions.push(Copy { into: target_low, from: chosen_low })
+  mut state.instructions.push(Copy { into: target_high, from: chosen_high })
+}
+
+/// A fresh register holding `near` where `keep_near` is all ones, else `far` (`keep_far` its complement).
+fn chosen(mut state: SelectionState, near, far, keep_near, keep_far: Register) -> Register {
+  kept_near := combined(mut state, operator: AndBits, left: near, right: keep_near)
+  kept_far := combined(mut state, operator: AndBits, left: far, right: keep_far)
+  combined(mut state, operator: OrBits, left: kept_near, right: kept_far)
+}
+
+/// A call of the C runtime's routine `name` on two wide integers, its wide result into `into`.
+fn wide_call(mut state: SelectionState, name: String, left, right, into: []Register) {
+  symbol := symbol_number(table: mut state.symbols, name: "_" + name)
+  wide := ArgumentShape { words: 2, wide: true }
+  call(
+    mut state,
+    callee:    Direct(symbol),
+    arguments: [left, right],
+    shapes:    [wide, wide],
+    into,
+    gives: Wide,
+  )
+}
+
+/// `left` `comparison` `right` on wide integers into the bit `into`: equality of both words; order by the high words (signed or not), then the low words (not signed).
+fn wide_comparison(
+  mut state: SelectionState,
+  comparison: Comparison,
+  left, right: []Register,
+  into: Register,
+) -> String {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  one := constant_register(mut state, value: 1)
+  match comparison {
+    Equal => {
+      apart := wide_apart(mut state, left_low, left_high, right_low, right_high)
+      zero := constant_register(mut state, value: 0)
+      mut state.instructions.push(CompareInto { into, comparison: Equal, left: apart, right: zero })
+    },
+    NotEqual => {
+      apart := wide_apart(mut state, left_low, left_high, right_low, right_high)
+      zero := constant_register(mut state, value: 0)
+      mut state.instructions.push(
+        CompareInto { into, comparison: NotEqual, left: apart, right: zero },
+      )
+    },
+    LessSigned => wide_less(mut state, signed: true, left, right, into),
+    LessUnsigned => wide_less(mut state, signed: false, left, right, into),
+    LessOrEqualSigned => {
+      above := fresh(mut state)
+      wide_less(mut state, signed: true, left: right, right: left, into: above)
+      mut state.instructions.push(Arithmetic { into, operator: XorBits, left: above, right: one })
+    },
+    LessOrEqualUnsigned => {
+      above := fresh(mut state)
+      wide_less(mut state, signed: false, left: right, right: left, into: above)
+      mut state.instructions.push(Arithmetic { into, operator: XorBits, left: above, right: one })
+    },
+    _ => return "a float comparison of wide integers",
+  }
+  ""
+}
+
+/// A fresh register that is 0 exactly when two wide integers are equal.
+fn wide_apart(
+  mut state: SelectionState,
+  left_low, left_high, right_low, right_high: Register,
+) -> Register {
+  low := combined(mut state, operator: XorBits, left: left_low, right: right_low)
+  high := combined(mut state, operator: XorBits, left: left_high, right: right_high)
+  combined(mut state, operator: OrBits, left: low, right: high)
+}
+
+/// Whether the wide integer `left` is less than `right`, into the bit `into`.
+fn wide_less(mut state: SelectionState, signed: Bool, left, right: []Register, into: Register) {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  high_less := compared(
+    mut state,
+    comparison: if signed {
+      LessSigned
+    } else {
+      LessUnsigned
+    },
+    left:       left_high,
+    right:      right_high,
+  )
+  high_equal := compared(mut state, comparison: Equal, left: left_high, right: right_high)
+  low_less := compared(mut state, comparison: LessUnsigned, left: left_low, right: right_low)
+  tie := combined(mut state, operator: AndBits, left: high_equal, right: low_less)
+  mut state.instructions.push(Arithmetic { into, operator: OrBits, left: high_less, right: tie })
+}
+
+/// Whether `left` `operator` `right` on wide integers leaves the wide integers of that sign, into the bit `into`: for addition and subtraction from the result's sign or order; or why not.
+fn wide_overflow(
+  mut state: SelectionState,
+  operator: OverflowOperator,
+  signed: Bool,
+  left, right: []Register,
+  into: Register,
+) -> String {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  result := [fresh(mut state), fresh(mut state)]
+  (result_low, result_high) := halves(words: result)
+  sixty_three := constant_register(mut state, value: 63)
+  match operator {
+    AddOverflows => {
+      problem := wide_arithmetic(mut state, operator: WrappingAdd, left, right, into: result)
+      if signed {
+        left_apart := combined(mut state, operator: XorBits, left: left_high, right: result_high)
+        right_apart := combined(mut state, operator: XorBits, left: right_high, right: result_high)
+        both := combined(mut state, operator: AndBits, left: left_apart, right: right_apart)
+        mut state.instructions.push(
+          Arithmetic { into, operator: ShiftRightUnsigned, left: both, right: sixty_three },
+        )
+      } else {
+        wide_less(mut state, signed: false, left: result, right: left, into)
+      }
+      problem
+    },
+    SubtractOverflows => {
+      problem := wide_arithmetic(mut state, operator: WrappingSubtract, left, right, into: result)
+      if signed {
+        operands_apart := combined(mut state, operator: XorBits, left: left_high, right: right_high)
+        result_apart := combined(mut state, operator: XorBits, left: left_high, right: result_high)
+        both := combined(mut state, operator: AndBits, left: operands_apart, right: result_apart)
+        mut state.instructions.push(
+          Arithmetic { into, operator: ShiftRightUnsigned, left: both, right: sixty_three },
+        )
+      } else {
+        wide_less(mut state, signed: false, left, right, into)
+      }
+      problem
+    },
+    MultiplyOverflows => {
+      if signed {
+        signed_multiply_overflow(mut state, left, right, into)
+      } else {
+        unsigned_multiply_overflow(mut state, left, right, into)
+      }
+      ""
+    },
+  }
+}
+
+/// Whether the product of the wide integers `left` and `right`, not signed, needs more than 128 bits, into the bit `into`. Both high words nonzero overflow; else the cross products' high words, and the carry of the high word's sum.
+fn unsigned_multiply_overflow(mut state: SelectionState, left, right: []Register, into: Register) {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  zero := constant_register(mut state, value: 0)
+  left_high_set := compared(mut state, comparison: NotEqual, left: left_high, right: zero)
+  right_high_set := compared(mut state, comparison: NotEqual, left: right_high, right: zero)
+  both_high := combined(mut state, operator: AndBits, left: left_high_set, right: right_high_set)
+  first_cross_high := multiplied_high(mut state, left: left_high, right: right_low)
+  second_cross_high := multiplied_high(mut state, left: left_low, right: right_high)
+  first_cross_out := compared(mut state, comparison: NotEqual, left: first_cross_high, right: zero)
+  second_cross_out := compared(
+    mut state,
+    comparison: NotEqual,
+    left:       second_cross_high,
+    right:      zero,
+  )
+  first_cross := combined(mut state, operator: WrappingMultiply, left: left_high, right: right_low)
+  second_cross := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_high)
+  cross := combined(mut state, operator: WrappingAdd, left: first_cross, right: second_cross)
+  cross_carry := compared(mut state, comparison: LessUnsigned, left: cross, right: first_cross)
+  carried := multiplied_high(mut state, left: left_low, right: right_low)
+  high := combined(mut state, operator: WrappingAdd, left: cross, right: carried)
+  high_carry := compared(mut state, comparison: LessUnsigned, left: high, right: cross)
+  crosses := combined(mut state, operator: OrBits, left: first_cross_out, right: second_cross_out)
+  carries := combined(mut state, operator: OrBits, left: cross_carry, right: high_carry)
+  either := combined(mut state, operator: OrBits, left: crosses, right: carries)
+  mut state.instructions.push(Arithmetic { into, operator: OrBits, left: both_high, right: either })
+}
+
+/// The magnitude of the wide integer `value` (its negation when its high word's sign is set), in fresh registers, and that sign as a bit.
+fn magnitude(mut state: SelectionState, value: []Register) -> ([]Register, Register) {
+  (low, high) := halves(words: value)
+  sixty_three := constant_register(mut state, value: 63)
+  zero := constant_register(mut state, value: 0)
+  sign := combined(mut state, operator: ShiftRightUnsigned, left: high, right: sixty_three)
+  mask := combined(mut state, operator: WrappingSubtract, left: zero, right: sign)
+  flipped_low := combined(mut state, operator: XorBits, left: low, right: mask)
+  flipped_high := combined(mut state, operator: XorBits, left: high, right: mask)
+  result := [fresh(mut state), fresh(mut state)]
+  zero_high := constant_register(mut state, value: 0)
+  _ := wide_arithmetic(
+    mut state,
+    operator: WrappingAdd,
+    left:     [flipped_low, flipped_high],
+    right:    [sign, zero_high],
+    into:     result,
+  )
+  (result, sign)
+}
+
+/// Whether the product of the wide integers `left` and `right`, signed, leaves the signed 128-bit integers, into the bit `into`: the product of the magnitudes overflows, or is above 2^127 - 1 (2^127 when the signs differ).
+fn signed_multiply_overflow(mut state: SelectionState, left, right: []Register, into: Register) {
+  (left_magnitude, left_sign) := magnitude(mut state, value: left)
+  (right_magnitude, right_sign) := magnitude(mut state, value: right)
+  unsigned_out := fresh(mut state)
+  unsigned_multiply_overflow(
+    mut state,
+    left:  left_magnitude,
+    right: right_magnitude,
+    into:  unsigned_out,
+  )
+  product := [fresh(mut state), fresh(mut state)]
+  _ := wide_arithmetic(
+    mut state,
+    operator: WrappingMultiply,
+    left:     left_magnitude,
+    right:    right_magnitude,
+    into:     product,
+  )
+  (product_low, product_high) := halves(words: product)
+  negative := combined(mut state, operator: XorBits, left: left_sign, right: right_sign)
+  sixty_three := constant_register(mut state, value: 63)
+  zero := constant_register(mut state, value: 0)
+  top := combined(mut state, operator: ShiftRightUnsigned, left: product_high, right: sixty_three)
+  smallest_high := combined(mut state, operator: ShiftLeft, left: top, right: sixty_three)
+  high_is_smallest := compared(
+    mut state,
+    comparison: Equal,
+    left:       product_high,
+    right:      smallest_high,
+  )
+  low_is_zero := compared(mut state, comparison: Equal, left: product_low, right: zero)
+  exactly_smallest := combined(
+    mut state,
+    operator: AndBits,
+    left:     high_is_smallest,
+    right:    low_is_zero,
+  )
+  allowed := combined(mut state, operator: AndBits, left: exactly_smallest, right: negative)
+  one := constant_register(mut state, value: 1)
+  not_allowed := combined(mut state, operator: XorBits, left: allowed, right: one)
+  too_large := combined(mut state, operator: AndBits, left: top, right: not_allowed)
+  mut state.instructions.push(
+    Arithmetic { into, operator: OrBits, left: unsigned_out, right: too_large },
+  )
 }

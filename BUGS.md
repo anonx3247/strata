@@ -4,6 +4,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **a list literal of wide integers crashes LLVM.** `for shift in [0, 1, 5]` with `shift` used as a `u128`, or `values: []s128 = [0, 1, -1]`, stops `strata build` with "a memory fault" inside LLVM's `computeKnownBits`, with the seed of main too. The native backend builds it, but the loop sees other values than the literal's.
+  Where: lowering of a list literal of wide elements. Source: native-self branch. Confidence: sure (seed of main, 2026-12-16).
 - [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
   Where: compiler lowering of comprehensions over ranges of narrow unsigned integers. Source: native-hello PR (#1687). Confidence: sure (reproduced with a compiler built from origin/main eefb8511b, 2026-12-16).
 
@@ -81,6 +83,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Core and verify
 
+- [ ] **`checked_add` and `checked_mul` of `u128` fail an `ensures`; `checked_add`, `checked_sub` and `checked_mul` of `s128` give `None`.** `fn f(a, b: u128) -> u128? { a.checked_mul(b) }` with `a: 18446744073709551616, b: 18446744073709551615` panics "an `ensures` is false"; `(3: s128).checked_mul(-7)` prints `None`. The same with LLVM and with the native backend.
+  Where: `Self.checked` of `core/numbers.strata` for wide integers. Source: native-self branch. Confidence: sure (2026-12-16).
 - [ ] **a let-bound name in a loop's range stops the kernel's inner loop lemma.** In `verification.static.rung.nothing_known`, `count := _names.len()` with `for row in 0..count` and `for column in 0..count` (and `count` in the invariants) leaves `nothing_known_has_cell` unproven: the inner loop's lemma is not used. Writing `_names.len()` in each place proves it (9 s); `nothing_known` is written that way until this is fixed.
   Where: compiler verification, kernel loop lemmas (let-bound names in loop ranges and invariants). Source: rung1-read-once PR. Confidence: sure (bisected: removing only the binding proves `only_has_cells`).
 

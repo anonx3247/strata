@@ -38,14 +38,22 @@ pub fn allocated(
   mut busy_until: []usize = [0 for _ in 0..32]
   mut held: []Bool = [false for _ in 0..32]
   mut used_kept: Set[u8] = Set {}
-  for interval in intervals.sorted_by((left, right) -> left.first < right.first) {
+  keys := [u64(interval.first) << 32
+    | u64(index) for (index, interval) in intervals.enumerate()].sorted()
+  for key in keys {
+    interval := intervals.get(usize(key & 4294967295)) or Interval {
+      register: 0,
+      first: 0,
+      last: 0,
+      crosses_call: false,
+    }
     candidates := if interval.crosses_call {
       pools.kept_by_calls
     } else {
       pools.changed_by_calls + pools.kept_by_calls
     }
     chosen := candidates.find(
-      register -> !(held.get(usize(register)) or false)
+      register -> !held.get(usize(register)) or false
         || (busy_until.get(usize(register)) or 0) < interval.first,
     )
     at := usize(interval.register)
@@ -134,7 +142,13 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
         Call { pad, .. } => {
           mut calls.push(position)
           match pad {
-            Some(target) => backward_edge(mut backward, starts, from: block_index, to: usize(target), end),
+            Some(target) => backward_edge(
+              mut backward,
+              starts,
+              from: block_index,
+              to:   usize(target),
+              end,
+            ),
             None => {},
           }
         },
@@ -185,7 +199,13 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
         backward_edge(mut backward, starts, from: block_index, to: usize(then), end)
         backward_edge(mut backward, starts, from: block_index, to: usize(otherwise), end)
       },
-      GoTo(target) => backward_edge(mut backward, starts, from: block_index, to: usize(target), end),
+      GoTo(target) => backward_edge(
+        mut backward,
+        starts,
+        from: block_index,
+        to:   usize(target),
+        end,
+      ),
       _ => {},
     }
     position = end + 1
@@ -232,7 +252,7 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
 }
 
 /// Records the edge from the end `end` of block `from` to block `to` when it goes backward (`to` at or before `from`): the span from `to`'s start to `end`.
-fn backward_edge(mut backward: [](usize, usize), starts: []usize, from: usize, to: usize, end: usize) {
+fn backward_edge(mut backward: [](usize, usize), starts: []usize, from, to, end: usize) {
   if to <= from {
     mut backward.push((starts.get(to) or 0, end))
   }

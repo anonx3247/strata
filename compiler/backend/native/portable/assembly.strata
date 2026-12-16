@@ -19,6 +19,14 @@ pub type FloatFunction =
   | Floor
   | Ceiling
 
+/// A sequentially consistent atomic operation on a word in memory.
+pub type AtomicKind =
+  | AtomicRead
+  | AtomicWrite
+  | AtomicExchange
+  | AtomicAddition
+  | AtomicCompareExchange
+
 /// An instruction. Each writes at most one register, `into`, and may write it again later: registers are mutable.
 pub type Instruction =
   /// The word `value`, in the range of an `s64`.
@@ -60,6 +68,14 @@ pub type Instruction =
   | CellAddress { pub into: Register, pub cell: u32 }
   /// The thread's read-only pointer register, where the thread's slots start.
   | ThreadRegister { pub into: Register }
+  /// An atomic operation on the word at `base`: a read; a write of `operand` (`into` gets 0); an exchange with `operand`, an addition of `operand`, or a replacement by `operand` when the word is `expected` (`into` gets the word it held).
+  | Atomically {
+    pub into:      Register,
+    pub operation: AtomicKind,
+    pub base:      Register,
+    pub operand:   Register,
+    pub expected:  Register,
+  }
   /// A call: the callee reads `%arg0` … `%arg(arguments - 1)` and writes `%ret0` … `%ret(results - 1)`. It keeps every virtual register; it changes every `%argN` and `%retN`. When the callee unwinds, the block `pad` (a landing pad, if any) runs with the exception in `%ret0`.
   | Call { pub callee: Callee, pub arguments: u32, pub results: u32, pub pad: u32? }
 
@@ -102,6 +118,11 @@ pub fn registers_read(instruction: Instruction) -> []Register {
     SymbolAddress { .. } => [],
     CellAddress { .. } => [],
     ThreadRegister { .. } => [],
+    Atomically { operation, base, operand, expected, .. } => match operation {
+      AtomicRead => [base],
+      AtomicCompareExchange => [base, operand, expected],
+      _ => [base, operand],
+    },
     Call { callee, .. } => match callee {
       Direct(_) => [],
       Indirect(register) => [register],
@@ -124,6 +145,7 @@ pub fn register_written(instruction: Instruction) -> Register? {
     SymbolAddress { into, .. } => into,
     CellAddress { into, .. } => into,
     ThreadRegister { into } => into,
+    Atomically { into, .. } => into,
     Call { .. } => None,
   }
 }

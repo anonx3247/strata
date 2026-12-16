@@ -279,8 +279,8 @@ fn words(mut out: []u8, values: []u64, width: usize) {
   for value in values {
     mut rest := value
     for _ in 0..width {
-      mut out.push(u8(rest % 256) except 0)
-      rest /= 256
+      mut out.push(u8(rest & 255) except 0)
+      rest = rest >> 8
     }
   }
 }

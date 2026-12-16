@@ -35,6 +35,12 @@ use backend.mir.{
   Unaligned,
 }
 use backend.native.portable.assembly.{
+  Atomically,
+  AtomicRead,
+  AtomicWrite,
+  AtomicExchange,
+  AtomicAddition,
+  AtomicCompareExchange,
   Callee,
   AssemblyRoutine,
   SymbolTable,
@@ -68,6 +74,12 @@ use backend.native.portable.assembly.{
 }
 use backend.native.portable.allocate.{Allocation, Spilled, InGeneral, RegisterPools}
 use backend.native.arm64.instruction.{
+  Atomic,
+  AtomicLoad,
+  AtomicStore,
+  AtomicSwap,
+  AtomicAdd,
+  AtomicCompareSwap,
   Arm64,
   GeneralRegister,
   Condition,
@@ -356,7 +368,7 @@ fn add_amount(mut out: Emission, into, from: GeneralRegister, amount: u64, subtr
 
 /// `into` = the word `value` (an `s64`'s bits), in at most four instructions.
 fn materialized(mut out: Emission, into: GeneralRegister, value: Int) {
-  pattern: u64 = if value >= 0 && value < 18446744073709551616 {
+  pattern := if value >= 0 && value < 18446744073709551616 {
     u64(value) except 0
   } else {
     span := 18446744073709551616
@@ -364,18 +376,9 @@ fn materialized(mut out: Emission, into: GeneralRegister, value: Int) {
   }
   mut first := true
   for shift in 0..4 {
-    piece: u64 = pattern >> u64(shift * 16) & 65535
+    piece := pattern >> shift * 16 & 65535
     if piece != 0 || shift == 3 && first {
-      push(
-        mut out,
-        instruction: MoveWide {
-          keep: !first,
-          inverted: false,
-          into,
-          piece,
-          shift: u64(shift),
-        },
-      )
+      push(mut out, instruction: MoveWide { keep: !first, inverted: false, into, piece, shift })
       first = false
     }
   }
@@ -977,6 +980,72 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
     },
     ThreadRegister { into } => {
       push(mut out, instruction: ThreadPointer { into: result_scratch() })
+      store_register(mut out, register: into, from: result_scratch())
+    },
+    Atomically { into, operation, base, operand, expected } => {
+      address := source(mut out, register: base, scratch: first_scratch())
+      no_register := GeneralRegister { number: 31 }
+      match operation {
+        AtomicRead => push(
+          mut out,
+          instruction: Atomic {
+            operation: AtomicLoad,
+            value: result_scratch(),
+            source: no_register,
+            base: address,
+          },
+        ),
+        AtomicWrite => {
+          stored := source(mut out, register: operand, scratch: second_scratch())
+          push(
+            mut out,
+            instruction: Atomic {
+              operation: AtomicStore,
+              value: stored,
+              source: no_register,
+              base: address,
+            },
+          )
+          materialized(mut out, into: result_scratch(), value: 0)
+        },
+        AtomicExchange => {
+          given := source(mut out, register: operand, scratch: second_scratch())
+          push(
+            mut out,
+            instruction: Atomic {
+              operation: AtomicSwap,
+              value: result_scratch(),
+              source: given,
+              base: address,
+            },
+          )
+        },
+        AtomicAddition => {
+          given := source(mut out, register: operand, scratch: second_scratch())
+          push(
+            mut out,
+            instruction: Atomic {
+              operation: AtomicAdd,
+              value: result_scratch(),
+              source: given,
+              base: address,
+            },
+          )
+        },
+        AtomicCompareExchange => {
+          replacement := source(mut out, register: operand, scratch: second_scratch())
+          load_register(mut out, register: expected, into: result_scratch())
+          push(
+            mut out,
+            instruction: Atomic {
+              operation: AtomicCompareSwap,
+              value: replacement,
+              source: result_scratch(),
+              base: address,
+            },
+          )
+        },
+      }
       store_register(mut out, register: into, from: result_scratch())
     },
     Call { callee, pad, .. } => {
