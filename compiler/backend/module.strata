@@ -974,7 +974,29 @@ fn native_object(
   NativeBuilt { problem, left_for_llvm: made.left_for_llvm, reasons: made.reasons }
 }
 
-/// `plan` built by the native backend, a part a task, with the routines it leaves and the definitions native code calls compiled by LLVM into one more object (`fallback_plan`), and linked with the runtime as `output`. With `$STRATA_NATIVE_LEFT` naming a file, the routines left for LLVM are written there, a line each.
+/// How many objects the routines left for LLVM are built in, in parallel: one for each 150 routines, at most 16.
+fn fallback_groups(left: usize) -> usize {
+  ((left + 149) / 150).max(1).min(16)
+}
+
+/// The object of group `group` of `groups` of the routines `names` left for LLVM, written at `path`; or what went wrong.
+fn fallback_object(
+  plan: Arc[BuildPlan],
+  names: Arc[Set[String]],
+  group: usize,
+  groups: usize where it > 0,
+  path: String,
+) -> String {
+  module_object(
+    part:         fallback_plan(plan: plan, names: names, group, groups),
+    bitcode_path: "",
+    object_path:  path,
+    passes:       always_on_passes(),
+    generation:   CodeGeneration { level: 0, fast_selection: true },
+  )
+}
+
+/// `plan` built by the native backend, a part a task, with the routines it leaves and the definitions native code calls compiled by LLVM into more objects, in parallel (`fallback_plan`), and linked with the runtime as `output`. With `$STRATA_NATIVE_LEFT` naming a file, the routines left for LLVM are written there, a line each with why.
 fn native_link(
   plan: BuildPlan,
   runtime_path, output: String,
@@ -1027,26 +1049,41 @@ fn native_link(
     None => {},
   }
   prepare_in_process(inline_limit: inline_limit())
-  fallback := output + ".fallback.o"
-  problem := module_object(
-    part:         fallback_plan(plan: shared_plan, names: left),
-    bitcode_path: "",
-    object_path:  fallback,
-    passes:       always_on_passes(),
-    generation:   CodeGeneration { level: 0, fast_selection: true },
-  )
-  if problem != "" {
-    return problem
+  groups := fallback_groups(left: left.len())
+  fallbacks: []String = [f"{output}.fallback{group}.o" for group in 0..groups]
+  shared_left: Arc[Set[String]] = arc {
+    left
+  }
+  problems: []String = scope {
+    mut handles: []Task[String] = []
+    for group in 0..groups {
+      path := fallbacks.get(group) or ""
+      mut handles.push(
+        spawn fallback_object(
+          plan: shared_plan,
+          names: shared_left,
+          group,
+          groups,
+          path: path.copy(),
+        ),
+      )
+    }
+    await handles
+  }
+  for problem in problems {
+    if problem != "" {
+      return problem
+    }
   }
   linked_executable(
-    objects: paths + [fallback, runtime],
+    objects: paths + fallbacks + [runtime],
     libraries,
     release: false,
     output,
     cap disk,
     cap process,
   )!
-  for path in paths + [fallback] {
+  for path in paths + fallbacks {
     _ := disk.remove(path)
   }
   ()
