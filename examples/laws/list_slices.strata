@@ -1,0 +1,17 @@
+//! Slicing a list, read by z3: `xs.slice(from, to)` has the `to - from` items from `from`, cut at the length, so a call on a shorter slice ends.
+
+law slice_length(_items: []Int, _from, _to: usize)
+  requires _from <= _to <= _items.len()
+  holds _items.slice(from: _from, to: _to).len() == _to - _from
+
+law slice_past_end_is_whole(_items: []Int)
+  holds _items.slice(from: 0, to: _items.len() + 3) == _items
+
+/// Whether every item is positive, read from the last one down.
+fn all_positive(_items: []Int) -> Bool
+  decreases _items.len() {
+  if _items.len() == 0 {
+    return true
+  }
+  _items[_items.len() - 1] > 0 && all_positive(_items.slice(from: 0, to: _items.len() - 1))
+}
