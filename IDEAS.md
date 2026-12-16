@@ -236,11 +236,10 @@ The store is built as a cache derived from the text (SPEC 4.5). Left:
   - the first experiment: `strata serve` showing one module's slice with todos, `implement` and `prove`, and blips.
 
 ### Fuzzy pickers: the rest (user, 2026-11-28)
-`view`, `doc` and `refs` with no target, and `find` with no text, open `fzf` at a terminal, previewed by `strata`. Left:
+`view`, `doc` and `refs` with no target, and `find` with no text, open the built-in picker at a terminal. Left:
 - `strata edit`: pick a definition and edit its text in `$EDITOR`, stored on save as `edit` stores what it is given.
 - Keys in the picker: `ctrl-r` references, `ctrl-c` callers, `ctrl-t` tests and laws that mention it.
 - Pickers for `log` and `tour` once those commands exist.
-- A numbered list, or a matcher in Strata, when `fzf` is not on the PATH.
 
 ### Structural search and rewrite: `strata search`
 A pattern is Strata code with holes (`?x`, `...`, `(?x: T)` for a typed hole), with `--where` conditions on types, regexes and modules, `--text` over strings, comments and docs, and `--rewrite` that previews and applies an edit. Saved rules in strata.toml could run in `check` as lint. Names in a pattern mean what they resolve to. (user, 2026-11-24)
