@@ -66,7 +66,7 @@ use elaborate.world.{
   TypeVariable,
 }
 use elaborate.read.{read_names, read_module}
-use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
+use elaborate.builtin_keys.{CoreKeys, find_builtin_keys, type_arithmetic_contracts}
 
 /// Where a definition is printed.
 pub type Site = {
@@ -635,6 +635,20 @@ pub fn owner_and_name(site: Site, key: Id) -> Signature? {
   signature_of(site, key)
 }
 
+/// The definition of a function defined at the top of a module that a key names, in any module read.
+pub fn top_function_of(site: Site, key: Id) -> Definition? {
+  table := find_table(site, path: key_path(site, key))?
+  place := table.callees.get(key)?
+  if place.method != None {
+    return None
+  }
+  definition := table.module.definitions.get(place.definition)?
+  match definition.form {
+    Function { .. } => definition,
+    _ => None,
+  }
+}
+
 /// The callee a key names, in any module read: a function, an extern, or a
 /// method of a contract or an impl.
 pub fn signature_of(site: Site, key: Id) -> Signature? {
@@ -1082,6 +1096,20 @@ pub fn writing_as(site: Site, binder: usize, text: String) -> Site {
 }
 
 /// Adds the indices of the type parameters a type names.
+/// The type parameters a type fixes once the type is known: those it names outside arithmetic over value arguments, which inference never solves (SPEC.md 6.7).
+pub fn fixed_generics_in(core: CoreKeys, declared: Type, mut found: []usize) {
+  match declared {
+    TypeNamed { key, arguments } => if !type_arithmetic_contracts(core).contains(key) {
+      for argument in arguments {
+        fixed_generics_in(core, declared: argument, mut found)
+      }
+    },
+    TypeRefined { base, .. } => fixed_generics_in(core, declared: base, mut found),
+    TypeGeneric { index } => mut found.push(index),
+    _ => generics_in(declared, mut found),
+  }
+}
+
 pub fn generics_in(declared: Type, mut found: []usize) {
   match declared {
     TypeNamed { arguments, .. } => {

@@ -56,7 +56,7 @@ A heap value (a list, a string, a record holding them) is reference counted: a c
 
 ## Functions
 
-Arguments are named at the call, unless the parameter's name starts with `_`, or the variable passed has the parameter's name. A parameter changed by the function is `mut`, and so is the argument at the call. A function is generic over `[T]`, with bounds `[T: Ord]`; each type it is called with gets its own compiled copy.
+Arguments are named at the call, unless the parameter's name starts with `_`, or the variable passed has the parameter's name. A parameter changed by the function is `mut`, and so is the argument at the call. A function is generic over `[T]`, with bounds `[T: Ord]`; each type it is called with gets its own compiled copy. Its type and value arguments are inferred from the arguments and the expected type, or written after its name in parameter order, `zeros[4]()`, `copies[f64, 2](element: 0.5)`; any left out at the end are inferred.
 
 ```strata
 fn smaller[T: Ord](left, right: T) -> T {
