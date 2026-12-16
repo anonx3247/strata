@@ -135,10 +135,11 @@ pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
   Allocation { places, saved, spill_cells: spills }
 }
 
-/// Where a routine uses the argument registers below 8: for each, the positions naming it in order (a call or a write counting as written); for each virtual register the register its first write copies and that write's position, and the register a copy at its last read writes, with that read's position.
+/// Where a routine uses the argument registers below 8: the positions naming one in order, with a bit for each register read there and for each written (a call writing all); for each virtual register the register its first write copies and that write's position, and the register a copy at its last read writes, with that read's position.
 type FixedUses = {
-  positions:   [][]usize,
-  written:     [][]Bool,
+  positions:   []usize,
+  reads:       []u8,
+  writes:      []u8,
   copied_from: []Register?,
   copied_at:   []usize,
   copied_to:   []Register?,
@@ -148,8 +149,9 @@ type FixedUses = {
 /// The fixed uses of `routine`, over the positions `intervals_of` numbers.
 fn fixed_uses(routine: AssemblyRoutine) -> FixedUses {
   size := usize(routine.registers)
-  mut positions: [][]usize = [[] for _ in 0..8]
-  mut written: [][]Bool = [[] for _ in 0..8]
+  mut positions: []usize = []
+  mut reads: []u8 = []
+  mut writes: []u8 = []
   mut copied_from: []Register? = [None for _ in 0..size]
   mut copied_at: []usize = [0 for _ in 0..size]
   mut seen: []Bool = [false for _ in 0..size]
@@ -161,7 +163,7 @@ fn fixed_uses(routine: AssemblyRoutine) -> FixedUses {
       match instruction {
         Call { .. } => {
           for number in 0..8 {
-            fixed_use(mut positions, mut written, number, position, write: true)
+            fixed_use(mut positions, mut reads, mut writes, number, position, write: true)
           }
         },
         _ => {},
@@ -183,7 +185,7 @@ fn fixed_uses(routine: AssemblyRoutine) -> FixedUses {
           _ => {},
         }
         match fixed_number(register) {
-          Some(number) => fixed_use(mut positions, mut written, number, position, write: false),
+          Some(number) => fixed_use(mut positions, mut reads, mut writes, number, position, write: false),
           None => {},
         }
       }
@@ -203,7 +205,7 @@ fn fixed_uses(routine: AssemblyRoutine) -> FixedUses {
           }
         },
         Some(register) => match fixed_number(register) {
-          Some(number) => fixed_use(mut positions, mut written, number, position, write: true),
+          Some(number) => fixed_use(mut positions, mut reads, mut writes, number, position, write: true),
           None => {},
         },
         None => {},
@@ -213,14 +215,14 @@ fn fixed_uses(routine: AssemblyRoutine) -> FixedUses {
     match block.end {
       Return { results } => {
         for number in 0..results.min(8) {
-          fixed_use(mut positions, mut written, number, position, write: false)
+          fixed_use(mut positions, mut reads, mut writes, number, position, write: false)
         }
       },
       _ => {},
     }
     position += 1
   }
-  FixedUses { positions, written, copied_from, copied_at, copied_to, copied_last }
+  FixedUses { positions, reads, writes, copied_from, copied_at, copied_to, copied_last }
 }
 
 /// The argument register a chain of copies from virtual register `number` ends in, each copy the last read of its source and the first write of its destination, up to eight copies.
@@ -258,32 +260,30 @@ fn fixed_number(register: Register) -> u32? {
   }
 }
 
-/// Records a use of argument register `number` at `position`, a repeat at the same position joining the last.
+/// Records a use of argument register `number` at `position`, joining the last entry when at the same position.
 fn fixed_use(
-  mut positions: [][]usize,
-  mut written: [][]Bool,
+  mut positions: []usize,
+  mut reads, writes: []u8,
   number: u32,
   position: usize,
   write: Bool,
 ) {
-  index := usize(number)
-  mut list := positions.get(index) or []
-  mut writes := written.get(index) or []
-  if list.last() == Some(position) {
-    if write && writes.len() > 0 {
-      writes[writes.len() - 1] = true
-      ()
-    }
-  } else {
-    mut list.push(position)
-    mut writes.push(write)
+  bit: u8 = u8(1 << number % 8) except 0
+  if positions.last() != Some(position) {
+    mut positions.push(position)
+    mut reads.push(0)
+    mut writes.push(0)
   }
-  positions[index] = list
-  written[index] = writes
+  at := positions.len() - 1
+  if write {
+    writes[at] = (writes.get(at) or 0) | bit
+  } else {
+    reads[at] = (reads.get(at) or 0) | bit
+  }
   ()
 }
 
-/// Whether general register `register` is free of the routine's fixed uses over `interval`: always for one not among `arguments`; else no use of its position inside it but a read at its first position or a write at its last.
+/// Whether general register `register` is free of the routine's fixed uses over `interval`: always for one not among `arguments`; else no use of its position inside the interval but reads at its first position (read before the interval's register is written) and writes at its last (after the interval's register is read).
 fn fixed_free(uses: FixedUses, arguments: []u8, register: u8, interval: Interval) -> Bool {
   mut index: usize = 0
   while index < arguments.len() && arguments.get(index) != Some(register) {
@@ -292,26 +292,31 @@ fn fixed_free(uses: FixedUses, arguments: []u8, register: u8, interval: Interval
   if index >= arguments.len() {
     return true
   }
-  list := uses.positions.get(index) or []
-  writes := uses.written.get(index) or []
+  bit: u8 = u8(1 << index % 8) except 0
   mut low: usize = 0
-  mut high := list.len()
+  mut high := uses.positions.len()
   while low < high {
     middle := low + (high - low) / 2
-    if (list.get(middle) or 0) < interval.first {
+    if (uses.positions.get(middle) or 0) < interval.first {
       low = middle + 1
     } else {
       high = middle
     }
   }
   mut at := low
-  while at < list.len() {
-    position := list.get(at) or 0
+  while at < uses.positions.len() {
+    position := uses.positions.get(at) or 0
     if position > interval.last {
       return true
     }
-    write := writes.get(at) or true
-    if !(position == interval.first && !write || position == interval.last && write) {
+    read := (uses.reads.get(at) or 0) & bit != 0
+    write := (uses.writes.get(at) or 0) & bit != 0
+    allowed := if position == interval.first {
+      !write
+    } else {
+      position == interval.last && !read
+    }
+    if (read || write) && !allowed {
       return false
     }
     at += 1
