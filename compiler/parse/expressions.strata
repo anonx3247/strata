@@ -57,6 +57,7 @@ use syntax.written.{
   WrittenBracket,
   WrittenMarked,
   WrittenLambda,
+  WrittenWherePredicate,
   WrittenRecord,
   WrittenTuple,
   WrittenList,
@@ -893,6 +894,10 @@ fn parse_keyword_form(mut p: Parser, word: KeywordName) -> WrittenExpression ! P
     parse_race(mut p)
   } else if word == KeywordMock {
     parse_mock(mut p)
+  } else if word == KeywordWhere {
+    advance(mut p)
+    body := parse_expression_here(mut p)!
+    expression(position, form: WrittenWherePredicate { body })
   } else {
     unexpected(p, expected: "an expression")
   }

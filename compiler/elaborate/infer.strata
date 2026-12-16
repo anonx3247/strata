@@ -116,6 +116,7 @@ use syntax.written.{
   WrittenCore,
   WrittenMarked,
   WrittenLambda,
+  WrittenWherePredicate,
   WrittenRecord,
   WrittenTuple,
   WrittenList,
@@ -178,6 +179,7 @@ use syntax.written.{
   CoreRangeFrom,
   CoreSigned,
   CoreUnsigned,
+  CoreWhere,
   WrittenParameter,
   WrittenFieldValue,
   WrittenFieldGiven,
@@ -1482,6 +1484,7 @@ fn core_entry(state: State, item: CoreItem) -> Entry {
     CoreRangeFrom => Entry { key: state.core.range_from_type, public: true, kind: TypeEntry },
     CoreSigned => Entry { key: state.core.signed_integer, public: true, kind: TypeEntry },
     CoreUnsigned => Entry { key: state.core.unsigned_integer, public: true, kind: TypeEntry },
+    CoreWhere => Entry { key: state.core.where_type, public: true, kind: TypeEntry },
   }
 }
 
@@ -2270,11 +2273,15 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
         expression: make(mut state, position, declared, form: It),
         type_: declared,
       },
-      None => refuse(
-        mut state,
-        position,
-        message: "`it` is written in a refinement, an `ensures` or a `where` arm",
-      ),
+      None => if state.locals.any(local -> local.name == "it") {
+        infer(mut state, written: written_name(position, given: "it"), expected)
+      } else {
+        refuse(
+          mut state,
+          position,
+          message: "`it` is written in a refinement, an `ensures`, a `where` arm or a `where` predicate",
+        )
+      },
     },
     WrittenMember { base, name } => member_value(mut state, position, base, name, expected),
     WrittenApply { function, arguments } => match lending(position, function, arguments) {
@@ -2327,6 +2334,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       },
     },
     WrittenLambda { parameters, body } => lambda(mut state, position, parameters, body, expected),
+    WrittenWherePredicate { body } => where_predicate(mut state, position, body, expected),
     WrittenRecord { named: record_name, fields } => record(
       mut state,
       position,
@@ -6371,6 +6379,66 @@ fn operation(
 /// A lambda: its parameters take the expected function type's types where
 /// none is written, and its body is checked against that type's result. It
 /// may read the variables in scope and never assigns them (SPEC.md 6.9).
+/// `where e` for an expected `Where[T]` (SPEC.md 6.7): the record `Where { predicate: (it) -> e }`, its parameter the `it` of `e`.
+fn where_predicate(
+  mut state: State,
+  position: usize,
+  body: WrittenExpression,
+  expected: Type?,
+) -> Typed {
+  wanted := match expected {
+    Some(whole) => match top(state, declared: whole) {
+      TypeNamed { key, .. } => key == state.core.where_type,
+      _ => false,
+    },
+    None => false,
+  }
+  if !wanted {
+    return refuse(
+      mut state,
+      position,
+      message: "a `where` predicate is a `Where[T]` value, so its type is written where it is used: `mask: Where[f32] = where it > 0.0`",
+    )
+  }
+  saved := state.it_type
+  state.it_type = None
+  typed := infer(
+    mut state,
+    written: written(
+      position,
+      form: WrittenRecord {
+        named: written(position, form: WrittenCore { item: CoreWhere }),
+        fields: [
+          WrittenFieldGiven {
+            position,
+            name: "predicate",
+            value: written(
+              position,
+              form: WrittenLambda {
+                parameters: [
+                  WrittenParameter {
+                    position,
+                    name: "it",
+                    doc: [],
+                    comments: [],
+                    type_: None,
+                    mode: Plain,
+                    default: None,
+                  },
+                ],
+                body,
+              },
+            ),
+          },
+        ],
+      },
+    ),
+    expected,
+  )
+  state.it_type = saved
+  typed
+}
+
 fn lambda(
   mut state: State,
   position: usize,
