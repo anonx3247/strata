@@ -26,6 +26,7 @@ use backend.native.portable.allocate.allocated
 use backend.native.arm64.emit.{emitted, CodeRelocation, arm64_pools}
 use backend.native.macho.object.{
   object_bytes,
+  ExceptionTableSection,
   ObjectContents,
   ObjectSymbol,
   UnwindEntry,
@@ -35,8 +36,8 @@ use backend.native.macho.object.{
   DataSection,
 }
 
-/// A part's object, and the routines of the part left for LLVM.
-pub type NativePart = { pub object: []u8, pub left_for_llvm: []String }
+/// A part's object, the routines of the part left for LLVM, and why each was left, in the same order.
+pub type NativePart = { pub object: []u8, pub left_for_llvm: []String, pub reasons: []String }
 
 /// Where a defined symbol is: its section, its offset there, and whether other objects see it.
 type Placed = { section: Section, offset: u64, external: Bool }
@@ -51,8 +52,8 @@ fn put_words(mut out: []u8, values: []u64) {
   for value in values {
     mut rest := value
     for _ in 0..8 {
-      mut out.push(u8(rest % 256) except 0)
-      rest /= 256
+      mut out.push(u8(rest & 255) except 0)
+      rest = rest >> 8
     }
   }
 }
@@ -113,8 +114,8 @@ pub fn native_part(part: ModulePlan) -> NativePart {
     for limb in padded {
       mut rest := limb
       for _ in 0..4 {
-        mut constants.push(u8(rest % 256) except 0)
-        rest /= 256
+        mut constants.push(u8(rest & 255) except 0)
+        rest = rest >> 8
       }
     }
     mut integer_symbols.insert(key: part.integer_sources.get(at) or number, value: symbol)
@@ -123,13 +124,17 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   part_constants := PartConstants { texts: text_symbols, integers: integer_symbols }
   mut routines: []AssemblyRoutine = []
   mut left_for_llvm: []String = []
+  mut reasons: []String = []
   for function in part.functions.take(part.defined_count) {
     match selected(routine: function, symbols, constants: part_constants) {
       Ok(made) => {
         symbols = made.symbols
         mut routines.push(made.routine)
       },
-      Err(_) => mut left_for_llvm.push(function.name),
+      Err(reason) => {
+        mut left_for_llvm.push(function.name)
+        mut reasons.push(reason)
+      },
     }
   }
   mut local_routines: Set[u32] = Set {}
@@ -177,6 +182,7 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   mut code: []u8 = []
   mut relocations: []CodeRelocation = []
   mut unwind: []UnwindEntry = []
+  mut exception_tables: []u8 = []
   for routine in routines {
     start := u32(code.len()) except 0
     made := emitted(routine, allocation: allocated(routine, pools: arm64_pools()), symbols)
@@ -192,8 +198,8 @@ pub fn native_part(part: ModulePlan) -> NativePart {
     for word in made.words {
       mut rest := u64(word)
       for _ in 0..4 {
-        mut code.push(u8(rest % 256) except 0)
-        rest /= 256
+        mut code.push(u8(rest & 255) except 0)
+        rest = rest >> 8
       }
     }
     end := u32(code.len()) except 0
@@ -206,8 +212,33 @@ pub fn native_part(part: ModulePlan) -> NativePart {
         external: !local_routines.contains(routine.symbol),
       },
     )
+    landing: (u32?, u32?) = if made.exception_table.len() > 0 {
+      table_symbol := symbol_number(
+        table: mut symbols,
+        name:  f"GCC_except_table{exception_tables.len()}",
+      )
+      mut placed.insert(
+        key:   table_symbol,
+        value: Placed {
+          section: ExceptionTableSection,
+          offset: u64(exception_tables.len()),
+          external: false,
+        },
+      )
+      exception_tables += made.exception_table
+      (Some(symbol_number(table: mut symbols, name: "___gcc_personality_v0")), Some(table_symbol))
+    } else {
+      (None, None)
+    }
     mut unwind.push(
-      UnwindEntry { symbol: routine.symbol, start, length, encoding: made.unwind_encoding },
+      UnwindEntry {
+        symbol: routine.symbol,
+        start,
+        length,
+        encoding: made.unwind_encoding,
+        personality: landing.0,
+        exception_table: landing.1,
+      },
     )
   }
   mut object_symbols: []ObjectSymbol = []
@@ -230,12 +261,14 @@ pub fn native_part(part: ModulePlan) -> NativePart {
         code,
         constants,
         data,
+        exception_tables,
         symbols: object_symbols,
         code_relocations: relocations,
         unwind,
       },
     ),
     left_for_llvm,
+    reasons,
   }
 }
 
@@ -257,8 +290,8 @@ fn main_routine(mut symbols: SymbolTable, entered: u32) -> AssemblyRoutine {
           StoreTo { from: Virtual(3), base: Virtual(2), offset: 0, width: Whole },
           Copy { into: Argument(0), from: Virtual(0) },
           Copy { into: Argument(1), from: Virtual(1) },
-          Call { callee: Direct(start), arguments: 2, results: 0 },
-          Call { callee: Direct(entered), arguments: 0, results: 1 },
+          Call { callee: Direct(start), arguments: 2, results: 0, pad: None },
+          Call { callee: Direct(entered), arguments: 0, results: 1, pad: None },
         ],
         end: Return { results: 1 },
       },
@@ -288,7 +321,7 @@ fn unwind_stop_routine(mut symbols: SymbolTable) -> AssemblyRoutine {
         instructions: [
           SymbolAddress { into: Virtual(3), symbol: unwound, addend: 0 },
           Copy { into: Argument(0), from: Virtual(3) },
-          Call { callee: Direct(panic), arguments: 1, results: 1 },
+          Call { callee: Direct(panic), arguments: 1, results: 1, pad: None },
         ],
         end: Trap,
       },

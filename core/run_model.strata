@@ -53,6 +53,21 @@ pub fn scope_end(run: Run, scope_: ScopeId) -> Time {
   ?primitive
 }
 
+/// When a scope began.
+pub fn scope_begin(run: Run, scope_: ScopeId) -> Time {
+  ?primitive
+}
+
+/// Whether a block is reached at a time from a variable moved into a scope (`scope move`, SPEC.md 9.6) that runs then.
+pub fn moved_into_scope(run: Run, block: Block, scope_: ScopeId, at: Time) -> Bool {
+  ?primitive
+}
+
+/// Whether no word of a block is written from one time until another.
+pub fn unwritten(run: Run, block: Block, from, until: Time) -> Bool {
+  ?primitive
+}
+
 /// Whether a task has ended.
 pub fn task_ended(run: Run, task: TaskId) -> Bool {
   ?primitive

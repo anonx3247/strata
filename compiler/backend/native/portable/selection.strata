@@ -1,6 +1,7 @@
-//! Instruction selection: a mid-level IR routine as abstract assembly. Each value is the virtual register of its index, each slot whose address is not taken a virtual register after them, each slot whose address is taken a frame cell; a call passes its arguments in `%argN` and takes its result from `%ret0`.
+//! Instruction selection: a mid-level IR routine as abstract assembly. Each value is as many virtual registers as it has words (a wide integer two, low first; an aggregate one a word), each slot whose address is not taken as many registers after them, each slot whose address is taken a frame cell; a call passes its arguments' words in `%argN` as the platform's convention places them and takes its result's words from `%retN`.
 
 use backend.mir.{
+  Cleanup,
   Routine,
   ValueType,
   ArithmeticOperator,
@@ -8,17 +9,40 @@ use backend.mir.{
   SlotIndex,
   Operation,
   Word,
+  Wide,
+  Aggregate,
   Bit,
   Nothing,
   Whole,
   Narrow,
   WrappingAdd,
+  WrappingSubtract,
   ShiftLeft,
   ShiftRightUnsigned,
   XorBits,
+  OrBits,
+  DivideSigned,
+  DivideUnsigned,
+  ShiftRightSigned,
+  Comparison,
+  Equal,
+  NotEqual,
+  LessSigned,
+  LessUnsigned,
+  LessOrEqualSigned,
+  LessOrEqualUnsigned,
+  OverflowOperator,
+  AddOverflows,
+  SubtractOverflows,
+  MultiplyOverflows,
   AndBits,
   WrappingMultiply,
   IntegerConstant,
+  Extend,
+  Truncate,
+  Assemble,
+  ExtractWord,
+  InsertWord,
   TextAddress,
   IntegerAddress,
   FunctionAddress,
@@ -86,6 +110,12 @@ use backend.native.portable.assembly.{
   SymbolAddress,
   CellAddress,
   ThreadRegister,
+  Atomically,
+  AtomicRead,
+  AtomicWrite,
+  AtomicExchange,
+  AtomicAddition,
+  AtomicCompareExchange,
   Call,
   BranchIf,
   Return,
@@ -114,65 +144,121 @@ pub fn selected(
   if reason != "" {
     return reason
   }
-  values := u32(routine.value_kinds.len()) except 0
+  value_types := types_of_values(routine)
+  mut value_bases: []u32 = []
+  mut next: u32 = 0
+  for value_type in value_types {
+    mut value_bases.push(next)
+    next += words_of(value_type)
+  }
+  mut slot_bases: []u32 = []
+  mut slot_widths: []u32 = []
+  for slot in 0..routine.slots {
+    width := words_of(slot_type(routine, slot: slot))
+    mut slot_bases.push(next)
+    mut slot_widths.push(width)
+    next += width
+  }
   mut cells: []Cell = []
   mut cell_of_slot: Dict[usize, u32] = Dict {}
   for slot in escaped_slots(routine).to_list().sorted() {
     mut cell_of_slot.insert(key: slot, value: u32(cells.len()) except 0)
-    mut cells.push(Cell { size: 8, zeroed: is_counted(slot_kind(routine, slot: slot)) })
+    width := slot_widths.get(slot) or 1
+    mut cells.push(Cell { size: 8 * width, zeroed: is_counted(slot_kind(routine, slot: slot)) })
   }
   mut state := SelectionState {
     instructions: [],
-    next: values + (u32(routine.slots) except 0),
+    next,
     symbols,
-    values,
+    value_bases,
+    value_types,
+    slot_bases,
+    slot_widths,
     cell_of_slot,
     constants,
   }
   mut blocks: []Block = []
+  positions := argument_positions(shapes: [shape_of(taken) for taken in routine.parameters])
   for at in 0..routine.parameters.len() {
-    position := u32(at) except 0
-    into := Virtual(position)
-    mut state.instructions.push(Copy { into, from: Argument(position) })
+    words := value_words(state, value: at)
+    places := positions.get(at) or []
+    for (word, place) in words.zip(places) {
+      mut state.instructions.push(Copy { into: word, from: Argument(place) })
+    }
     if routine.parameters.get(at) == Some(Bit) {
-      masked(mut state, register: into)
+      bit := value_register(state, value: at)
+      masked(mut state, register: bit)
     }
   }
   for slot in 0..routine.slots {
     if !cell_of_slot.contains(slot) && is_counted(slot_kind(routine, slot: slot)) {
-      mut state.instructions.push(Constant { into: slot_register(state, slot: slot), value: 0 })
+      for word in slot_words(state, slot: slot) {
+        mut state.instructions.push(Constant { into: word, value: 0 })
+      }
     }
   }
   mut blocks.push(Block { instructions: state.instructions, end: GoTo(1) })
+  kept := slots_kept(routine)
+  mut pads: []Block = []
+  first_pad := u32(routine.blocks.len() + 1) except 0
   for block in routine.blocks {
     state.instructions = []
+    mut here: Set[usize] = Set {}
+    mut touched: Set[usize] = Set {}
     for instruction in block.instructions {
+      start := state.instructions.len()
       problem := selected_instruction(
         mut state,
-        into:      value_register(instruction.defines),
+        defines:   instruction.defines,
         gives:     instruction.gives,
         operation: instruction.operation,
       )
       if problem != "" {
         return problem
       }
+      match routine.cleanups.get(instruction.defines) {
+        Some(cleanup) => {
+          pad := first_pad + (u32(pads.len()) except 0)
+          if with_pad(instructions: mut state.instructions, from: start, pad) {
+            body := state.instructions
+            state.instructions = []
+            selected_landing_pad(mut state, routine, cleanup, here, touched, kept)
+            mut pads.push(Block { instructions: state.instructions, end: Trap })
+            state.instructions = body
+          }
+        },
+        None => {},
+      }
+      mut here.insert(instruction.defines.value)
+      match instruction.operation {
+        ReadSlot(slot) => mut touched.insert(slot.value),
+        WriteSlot { slot, .. } => mut touched.insert(slot.value),
+        SwapSlot { slot, .. } => mut touched.insert(slot.value),
+        _ => {},
+      }
     }
     end := match block.end {
       Jump(target) => GoTo(u32(target.value + 1) except 0),
       Branch { condition, then, otherwise } => BranchIf {
-        condition: value_register(condition),
+        condition: value_register(state, value: condition),
         then: u32(then.value + 1) except 0,
         otherwise: u32(otherwise.value + 1) except 0,
       },
       ReturnValue(value) => {
-        mut state.instructions.push(Copy { into: Returned(0), from: value_register(value) })
-        Return { results: 1 }
+        words := value_words(state, value)
+        mut position: u32 = 0
+        for word in words {
+          mut state.instructions.push(Copy { into: Returned(position), from: word })
+          position += 1
+        }
+        Return { results: position }
       },
       ReturnNothing => Return { results: 0 },
       Unreachable => Trap,
     }
     mut blocks.push(Block { instructions: state.instructions, end })
   }
+  blocks += pads
   Selected {
     routine: AssemblyRoutine {
       symbol: symbol_number(table: mut state.symbols, name: symbol_name(routine.name)),
@@ -185,50 +271,129 @@ pub fn selected(
   }
 }
 
-/// Whether the native backend passes a value of this type: a word or a bit.
+/// Whether the native backend passes a value of this type: a word, a bit, a wide integer or an aggregate of at most 8 words as a result.
 pub fn passes(_type: ValueType) -> Bool {
-  _type == Word || _type == Bit
+  match _type {
+    Word => true,
+    Bit => true,
+    Wide => true,
+    Aggregate { words } => words <= 8,
+    _ => false,
+  }
 }
 
-/// The object's symbol of a routine or a C function named `name` in the mid-level IR: LLVM's name with Mach-O's leading underscore.
+/// How many words a value of this type is: 1 for a word or a bit, 2 for a wide integer, an aggregate's words, 0 for nothing or a vector.
+pub fn words_of(_type: ValueType) -> u32 {
+  match _type {
+    Word => 1,
+    Bit => 1,
+    Wide => 2,
+    Aggregate { words } => u32(words) except 0,
+    _ => 0,
+  }
+}
+
+/// How a value is passed: its words, and whether it is a wide integer (16-byte aligned on the stack).
+pub type ArgumentShape = { pub words: u32, pub wide: Bool }
+
+/// The shape of a value of this type.
+fn shape_of(_type: ValueType) -> ArgumentShape {
+  ArgumentShape { words: words_of(_type), wide: _type == Wide }
+}
+
+/// The `%argN` of each word of each argument, as arm64's convention places them: an argument's words go in the next general registers when they all fit (`N` below 8); else every word from then on goes on the stack (`N` from 8, a wide integer at an even stack word).
+pub fn argument_positions(shapes: []ArgumentShape) -> [][]u32 {
+  mut next: u32 = 0
+  mut positions: [][]u32 = []
+  for shape in shapes {
+    if next + shape.words <= 8 {
+      mut positions.push(consecutive(from: next, count: shape.words))
+      next += shape.words
+    } else {
+      next = next.max(8)
+      if shape.wide && (next - 8) % 2 == 1 {
+        next += 1
+      }
+      mut positions.push(consecutive(from: next, count: shape.words))
+      next += shape.words
+    }
+  }
+  positions
+}
+
+/// The `count` numbers from `from` on.
+fn consecutive(from, count: u32) -> []u32 {
+  mut numbers: []u32 = []
+  mut at := from
+  while at - from < count {
+    mut numbers.push(at)
+    at += 1
+  }
+  numbers
+}
+
+/// The symbol of a routine or a C function named `name` in the mid-level IR: LLVM's name with Mach-O's leading underscore.
 pub fn symbol_name(_name: String) -> String {
   "_" + llvm_name(_name)
 }
 
-/// What selection carries through a routine: the instructions of the block being selected, the next free virtual register, the part's symbols, how many values the routine has (its slots' registers follow them), the cell of each slot whose address is taken, and the part's constants.
+/// What selection carries through a routine: the instructions of the block being selected, the next free virtual register, the part's symbols, the first register and the type of each value, the first register and the width of each slot (after the values'), the cell of each slot whose address is taken, and the part's constants.
 type SelectionState = {
   instructions: []Instruction,
   next:         u32,
   symbols:      SymbolTable,
-  values:       u32,
+  value_bases:  []u32,
+  value_types:  []ValueType,
+  slot_bases:   []u32,
+  slot_widths:  []u32,
   cell_of_slot: Dict[usize, u32],
   constants:    PartConstants,
 }
 
 /// Why the native backend does not select `routine` yet, or "".
 fn unsupported_reason(routine: Routine) -> String {
-  if routine.cleanups.len() > 0 {
-    return "landing pads"
-  }
   if !routine.parameters.all(taken -> passes(taken)) {
-    return "a parameter that is not a word"
+    return "a parameter of a type not passed"
   }
   if !passes(routine.result) && routine.result != Nothing {
-    return "a result that is not a word"
+    return "a result of more than 8 words"
   }
   for slot in 0..routine.slots {
-    if slot_type(routine, slot: slot) != Word {
-      return "a slot that is not a word"
+    if !passes(slot_type(routine, slot: slot)) && words_of(slot_type(routine, slot: slot)) == 0 {
+      return "a vector slot"
     }
   }
   for block in routine.blocks {
     for instruction in block.instructions {
-      if !passes(instruction.gives) && instruction.gives != Nothing {
-        return "a value that is not a word"
+      if words_of(instruction.gives) == 0 && instruction.gives != Nothing {
+        return "a vector value"
       }
     }
   }
   ""
+}
+
+/// The type of each value of `routine`, by its index: the parameters', then what each instruction gives.
+fn types_of_values(routine: Routine) -> []ValueType {
+  mut types: []ValueType = [Nothing for _ in 0..routine.value_kinds.len()]
+  mut at: usize = 0
+  for parameter in routine.parameters {
+    if at < types.len() {
+      types[at] = parameter
+      ()
+    }
+    at += 1
+  }
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      index := instruction.defines.value
+      if index < types.len() {
+        types[index] = instruction.gives
+        ()
+      }
+    }
+  }
+  types
 }
 
 /// The slots whose address `routine` takes.
@@ -245,14 +410,28 @@ fn escaped_slots(routine: Routine) -> Set[usize] {
   escaped
 }
 
-/// The virtual register of a value: its index.
-fn value_register(_index: ValueIndex) -> Register {
-  Virtual(u32(_index.value) except 0)
+/// The registers of a value's words, low first.
+fn value_words(state: SelectionState, value: ValueIndex) -> []Register {
+  base := state.value_bases.get(value.value) or 0
+  width := words_of(state.value_types.get(value.value) or Nothing)
+  [Virtual(number) for number in consecutive(from: base, count: width)]
 }
 
-/// The virtual register of a slot whose address is not taken: after the values.
-fn slot_register(state: SelectionState, slot: SlotIndex) -> Register {
-  Virtual(state.values + (u32(slot.value) except 0))
+/// The register of a value's first word: a word or a bit's only one.
+fn value_register(state: SelectionState, value: ValueIndex) -> Register {
+  Virtual(state.value_bases.get(value.value) or 0)
+}
+
+/// How many words a value is.
+fn value_width(state: SelectionState, value: ValueIndex) -> u32 {
+  words_of(state.value_types.get(value.value) or Nothing)
+}
+
+/// The registers of the words of a slot whose address is not taken, low first.
+fn slot_words(state: SelectionState, slot: SlotIndex) -> []Register {
+  base := state.slot_bases.get(slot.value) or 0
+  width := state.slot_widths.get(slot.value) or 1
+  [Virtual(number) for number in consecutive(from: base, count: width)]
 }
 
 /// A virtual register no instruction has written yet.
@@ -288,37 +467,50 @@ fn masked(mut state: SelectionState, register: Register) {
   )
 }
 
-/// A call of `callee` with `arguments`, its result into `into` (none for `None`); a bit result is masked.
-fn call(
-  mut state: SelectionState,
-  callee: Callee,
-  arguments: []Register,
-  into: Register?,
-  gives: ValueType,
-) {
-  mut position: u32 = 0
-  for argument in arguments {
-    mut state.instructions.push(Copy { into: Argument(position), from: argument })
-    position += 1
-  }
-  results: u32 = if into is Some(_) && gives != Nothing {
-    1
-  } else {
-    0
-  }
-  mut state.instructions.push(Call { callee, arguments: position, results })
-  match into {
-    Some(register) => if gives != Nothing {
-      mut state.instructions.push(Copy { into: register, from: Returned(0) })
-      if gives == Bit {
-        masked(mut state, register)
-      }
-    },
-    None => {},
+/// Copies the words `from` into the words `into`, in order.
+fn copied_words(mut state: SelectionState, into, from: []Register) {
+  for (target, source) in into.zip(from) {
+    mut state.instructions.push(Copy { into: target, from: source })
   }
 }
 
-/// A call of the routine or C function `name`.
+/// A call of `callee` with the words of each of `arguments` (of the shapes `shapes`), its result's words into `into` (none for a result of nothing); a bit result is masked.
+fn call(
+  mut state: SelectionState,
+  callee: Callee,
+  arguments: [][]Register,
+  shapes: []ArgumentShape,
+  into: []Register,
+  gives: ValueType,
+) {
+  positions := argument_positions(shapes)
+  mut count: u32 = 0
+  for (words, places) in arguments.zip(positions) {
+    for (word, place) in words.zip(places) {
+      mut state.instructions.push(Copy { into: Argument(place), from: word })
+      count = count.max(place + 1)
+    }
+  }
+  results := if gives == Nothing {
+    0
+  } else {
+    u32(into.len()) except 0
+  }
+  mut state.instructions.push(Call { callee, arguments: count, results, pad: None })
+  mut position: u32 = 0
+  for register in into.take(usize(results)) {
+    mut state.instructions.push(Copy { into: register, from: Returned(position) })
+    position += 1
+  }
+  if gives == Bit {
+    match into.first() {
+      Some(register) => masked(mut state, register),
+      None => {},
+    }
+  }
+}
+
+/// A call of the routine or C function `name` with word arguments, its word result (if any) into `into`.
 fn call_named(
   mut state: SelectionState,
   name: String,
@@ -327,7 +519,17 @@ fn call_named(
   gives: ValueType,
 ) {
   symbol := symbol_number(table: mut state.symbols, name: symbol_name(name))
-  call(mut state, callee: Direct(symbol), arguments, into, gives)
+  call(
+    mut state,
+    callee:    Direct(symbol),
+    arguments: [[argument] for argument in arguments],
+    shapes:    [ArgumentShape { words: 1, wide: false } for _ in arguments],
+    into:      match into {
+      Some(register) => [register],
+      None => [],
+    },
+    gives,
+  )
 }
 
 /// The address `offset` words after `base`, in a fresh register.
@@ -409,17 +611,70 @@ fn in_line_access(
   false
 }
 
-/// Selects one instruction of the mid-level IR, which defines `into` of type `gives`; gives why it cannot, or "".
+/// The instructions of one mid-level IR instruction, defining `defines` of the type `gives`; or why the native backend does not select it yet.
 fn selected_instruction(
   mut state: SelectionState,
-  into: Register,
+  defines: ValueIndex,
   gives: ValueType,
   operation: Operation,
 ) -> String {
+  into := value_register(state, value: defines)
+  targets := value_words(state, value: defines)
   match operation {
-    IntegerConstant(value) => mut state.instructions.push(
-      Constant { into, value: in_signed_range(value, wide: false) },
-    ),
+    IntegerConstant(value) => if gives == Wide {
+      span := 18446744073709551616
+      whole := (value % (span * span) + span * span) % (span * span)
+      low := in_signed_range(value: whole % span, wide: false)
+      high := in_signed_range(value: whole / span, wide: false)
+      mut state.instructions.push(Constant { into: targets.get(0) or into, value: low })
+      mut state.instructions.push(Constant { into: targets.get(1) or into, value: high })
+    } else {
+      mut state.instructions.push(Constant { into, value: in_signed_range(value, wide: false) })
+    },
+    Extend { value, signed } => {
+      low := value_register(state, value)
+      mut state.instructions.push(Copy { into: targets.get(0) or into, from: low })
+      high := targets.get(1) or into
+      if signed {
+        shift := constant_register(mut state, value: 63)
+        mut state.instructions.push(
+          Arithmetic { into: high, operator: ShiftRightSigned, left: low, right: shift },
+        )
+      } else {
+        mut state.instructions.push(Constant { into: high, value: 0 })
+      }
+    },
+    Truncate(value) => {
+      low := value_register(state, value)
+      mut state.instructions.push(Copy { into, from: low })
+    },
+    Assemble(values) => {
+      mut words: []Register = []
+      for value in values {
+        words += value_words(state, value)
+      }
+      copied_words(mut state, into: targets, from: words)
+    },
+    ExtractWord { aggregate, word } => {
+      source := value_words(state, value: aggregate).get(word) or into
+      mut state.instructions.push(Copy { into, from: source })
+    },
+    InsertWord { aggregate, word, value } => {
+      sources := value_words(state, value: aggregate)
+      replaced := value_register(state, value)
+      mut at: usize = 0
+      for (target, source) in targets.zip(sources) {
+        mut state.instructions.push(Copy {
+          into: target,
+          from: if at == word {
+            replaced
+          } else {
+            source
+          },
+        })
+        at += 1
+      }
+    },
     TextAddress(text) => match state.constants.texts.get(text) {
       Some(symbol) => mut state.instructions.push(SymbolAddress { into, symbol, addend: 8 }),
       None => return "a text the part does not hold",
@@ -432,28 +687,59 @@ fn selected_instruction(
       symbol := symbol_number(table: mut state.symbols, name: symbol_name(function))
       mut state.instructions.push(SymbolAddress { into, symbol, addend: 0 })
     },
-    WordArithmetic { operator, left, right } => mut state.instructions.push(
-      Arithmetic { into, operator, left: value_register(left), right: value_register(right) },
-    ),
-    Compare { comparison, left, right } => mut state.instructions.push(
-      CompareInto { into, comparison, left: value_register(left), right: value_register(right) },
-    ),
-    Overflows { operator, signed, left, right } => mut state.instructions.push(
-      OverflowInto {
-        into,
-        operator,
-        signed,
-        left: value_register(left),
-        right: value_register(right),
-      },
-    ),
+    WordArithmetic { operator, left, right } => {
+      if value_width(state, value: left) == 2 {
+        left_words := value_words(state, value: left)
+        right_words := value_words(state, value: right)
+        return wide_arithmetic(
+          mut state,
+          operator,
+          left:  left_words,
+          right: right_words,
+          into:  targets,
+        )
+      }
+      left_word := value_register(state, value: left)
+      right_word := value_register(state, value: right)
+      mut state.instructions.push(Arithmetic { into, operator, left: left_word, right: right_word })
+    },
+    Compare { comparison, left, right } => {
+      if value_width(state, value: left) == 2 {
+        left_words := value_words(state, value: left)
+        right_words := value_words(state, value: right)
+        return wide_comparison(mut state, comparison, left: left_words, right: right_words, into)
+      }
+      left_word := value_register(state, value: left)
+      right_word := value_register(state, value: right)
+      mut state.instructions.push(
+        CompareInto { into, comparison, left: left_word, right: right_word },
+      )
+    },
+    Overflows { operator, signed, left, right } => {
+      if value_width(state, value: left) == 2 {
+        left_words := value_words(state, value: left)
+        right_words := value_words(state, value: right)
+        return wide_overflow(
+          mut state,
+          operator,
+          signed,
+          left:  left_words,
+          right: right_words,
+          into,
+        )
+      }
+      left_word := value_register(state, value: left)
+      right_word := value_register(state, value: right)
+      mut state.instructions.push(
+        OverflowInto { into, operator, signed, left: left_word, right: right_word },
+      )
+    },
     FloatRounded { value, format } => {
       if format != 16 && format != 32 {
         return "a rounding to bfloat16"
       }
-      mut state.instructions.push(
-        FloatRound { into, from: value_register(value), format: u64(format) except 32 },
-      )
+      from := value_register(state, value)
+      mut state.instructions.push(FloatRound { into, from, format: u64(format) except 32 })
     },
     FloatFunction { value, function } => {
       applied := if function == "sqrt" {
@@ -465,101 +751,144 @@ fn selected_instruction(
       } else {
         return "the float function " + function
       }
-      mut state.instructions.push(
-        FloatApply { into, from: value_register(value), function: applied },
-      )
+      from := value_register(state, value)
+      mut state.instructions.push(FloatApply { into, from, function: applied })
     },
-    BitWord(bit) => mut state.instructions.push(Copy { into, from: value_register(bit) }),
-    Load { address, offset, width } => mut state.instructions.push(
-      LoadFrom { into, base: value_register(address), offset, width },
-    ),
-    Store { address, offset, value, width } => mut state.instructions.push(
-      StoreTo { from: value_register(value), base: value_register(address), offset, width },
-    ),
+    BitWord(bit) => {
+      from := value_register(state, value: bit)
+      mut state.instructions.push(Copy { into, from })
+    },
+    Load { address, offset, width } => {
+      base := value_register(state, value: address)
+      if targets.len() > 1 && width != Whole {
+        return "a load of more than a word that is not whole"
+      }
+      mut at := offset
+      for target in targets {
+        mut state.instructions.push(LoadFrom { into: target, base, offset: at, width })
+        at += 1
+      }
+    },
+    Store { address, offset, value, width } => {
+      base := value_register(state, value: address)
+      words := value_words(state, value)
+      if words.len() > 1 && width != Whole {
+        return "a store of more than a word that is not whole"
+      }
+      mut at := offset
+      for word in words {
+        mut state.instructions.push(StoreTo { from: word, base, offset: at, width })
+        at += 1
+      }
+    },
     Replace { address, offset, value } => {
-      mut state.instructions.push(
-        LoadFrom { into, base: value_register(address), offset, width: Whole },
-      )
-      mut state.instructions.push(
-        StoreTo { from: value_register(value), base: value_register(address), offset, width: Whole },
-      )
+      base := value_register(state, value: address)
+      words := value_words(state, value)
+      mut at := offset
+      for (target, word) in targets.zip(words) {
+        mut state.instructions.push(LoadFrom { into: target, base, offset: at, width: Whole })
+        mut state.instructions.push(StoreTo { from: word, base, offset: at, width: Whole })
+        at += 1
+      }
     },
     PartAddress { block, offset } => {
       bytes := constant_register(mut state, value: Int(offset) * 8)
+      base := value_register(state, value: block)
       mut state.instructions.push(
-        Arithmetic { into, operator: WrappingAdd, left: value_register(block), right: bytes },
+        Arithmetic { into, operator: WrappingAdd, left: base, right: bytes },
       )
     },
-    ReadSlot(slot) => read_slot(mut state, into, slot),
-    WriteSlot { slot, value } => write_slot(mut state, slot, value: value_register(value)),
+    ReadSlot(slot) => read_slot(mut state, into: targets, slot),
+    WriteSlot { slot, value } => {
+      words := value_words(state, value)
+      write_slot(mut state, slot, words)
+    },
     SwapSlot { slot, value } => {
-      read_slot(mut state, into, slot)
-      write_slot(mut state, slot, value: value_register(value))
+      read_slot(mut state, into: targets, slot)
+      words := value_words(state, value)
+      write_slot(mut state, slot, words)
     },
     SlotAddress(slot) => match state.cell_of_slot.get(slot.value) {
       Some(cell) => mut state.instructions.push(CellAddress { into, cell }),
       None => return "the address of a slot with no cell",
     },
-    Same(value) => mut state.instructions.push(Copy { into, from: value_register(value) }),
-    Take(value) => mut state.instructions.push(Copy { into, from: value_register(value) }),
-    Move(value) => mut state.instructions.push(Copy { into, from: value_register(value) }),
-    Unique { value, copy } => call_named(
-      mut state,
-      name:      copy,
-      arguments: [value_register(value)],
-      into:      into,
-      gives:     Word,
-    ),
+    Same(value) => {
+      words := value_words(state, value)
+      copied_words(mut state, into: targets, from: words)
+    },
+    Take(value) => {
+      words := value_words(state, value)
+      copied_words(mut state, into: targets, from: words)
+    },
+    Move(value) => {
+      words := value_words(state, value)
+      copied_words(mut state, into: targets, from: words)
+    },
+    Unique { value, copy } => {
+      from := value_register(state, value)
+      call_named(mut state, name: copy, arguments: [from], into: into, gives: Word)
+    },
     CallNamed { function, arguments } => {
-      registers := [value_register(argument) for argument in arguments]
       if function.starts_with("strata_atomic_") {
-        return "an atomic operation"
+        return atomic_call(mut state, name: function, arguments, into)
       }
-      if !in_line_access(mut state, name: function, arguments: registers, into) {
-        call_named(mut state, name: function, arguments: registers, into: into, gives)
+      registers := [value_register(state, value: argument) for argument in arguments]
+      all_words := arguments.all(argument -> value_width(state, value: argument) == 1)
+      if !(all_words && in_line_access(mut state, name: function, arguments: registers, into)) {
+        symbol := symbol_number(table: mut state.symbols, name: symbol_name(function))
+        words := [value_words(state, value: argument) for argument in arguments]
+        shapes := [shape_of(
+          state.value_types.get(argument.value) or Word,
+        ) for argument in arguments]
+        call(mut state, callee: Direct(symbol), arguments: words, shapes, into: targets, gives)
       }
     },
-    CallAddress { address, arguments } => call(
-      mut state,
-      callee:    Indirect(value_register(address)),
-      arguments: [value_register(argument) for argument in arguments],
-      into:      into,
-      gives,
-    ),
-    Dup(value) => call_named(
-      mut state,
-      name:      "strata.dup",
-      arguments: [value_register(value)],
-      into:      None,
-      gives:     Nothing,
-    ),
-    Retain(value) => call_named(
-      mut state,
-      name:      "strata.dup",
-      arguments: [value_register(value)],
-      into:      None,
-      gives:     Nothing,
-    ),
+    CallAddress { address, arguments } => {
+      target := value_register(state, value: address)
+      words := [value_words(state, value: argument) for argument in arguments]
+      shapes := [shape_of(state.value_types.get(argument.value) or Word) for argument in arguments]
+      call(mut state, callee: Indirect(target), arguments: words, shapes, into: targets, gives)
+    },
+    Dup(value) => {
+      held := value_register(state, value)
+      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+    },
+    Retain(value) => {
+      held := value_register(state, value)
+      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+    },
     TakeOut { value, block, offset } => {
       position := constant_register(mut state, value: Int(offset))
+      held := value_register(state, value)
+      holder := value_register(state, value: block)
       call_named(
         mut state,
         name:      "strata.take",
-        arguments: [value_register(value), value_register(block), position],
+        arguments: [held, holder, position],
         into:      None,
         gives:     Nothing,
       )
     },
-    Drop { value, release } => dropped(mut state, value: value_register(value), release),
-    Release { value, release } => dropped(mut state, value: value_register(value), release),
-    DropBy { value, release } => call_named(
-      mut state,
-      name:      "strata.drop",
-      arguments: [value_register(value), value_register(release)],
-      into:      None,
-      gives:     Nothing,
-    ),
-    _ => return "an operation on wide integers, aggregates or vectors",
+    Drop { value, release } => {
+      held := value_register(state, value)
+      dropped(mut state, value: held, release)
+    },
+    Release { value, release } => {
+      held := value_register(state, value)
+      dropped(mut state, value: held, release)
+    },
+    DropBy { value, release } => {
+      held := value_register(state, value)
+      routine := value_register(state, value: release)
+      call_named(
+        mut state,
+        name:      "strata.drop",
+        arguments: [held, routine],
+        into:      None,
+        gives:     Nothing,
+      )
+    },
+    _ => return "an operation on vectors",
   }
   ""
 }
@@ -578,26 +907,574 @@ fn dropped(mut state: SelectionState, value: Register, release: String) {
   )
 }
 
-/// The value of a slot into `into`: its register, or its cell's word.
-fn read_slot(mut state: SelectionState, into: Register, slot: SlotIndex) {
+/// The words of a slot into `into`: its registers, or its cell's words.
+fn read_slot(mut state: SelectionState, into: []Register, slot: SlotIndex) {
   match state.cell_of_slot.get(slot.value) {
     Some(cell) => {
       address := fresh(mut state)
       mut state.instructions.push(CellAddress { into: address, cell })
-      mut state.instructions.push(LoadFrom { into, base: address, offset: 0, width: Whole })
+      mut at: usize = 0
+      for target in into {
+        mut state.instructions.push(
+          LoadFrom { into: target, base: address, offset: at, width: Whole },
+        )
+        at += 1
+      }
     },
-    None => mut state.instructions.push(Copy { into, from: slot_register(state, slot) }),
+    None => {
+      words := slot_words(state, slot)
+      copied_words(mut state, into, from: words)
+    },
   }
 }
 
-/// Writes `value` to a slot: its register, or its cell's word.
-fn write_slot(mut state: SelectionState, slot: SlotIndex, value: Register) {
+/// Writes the words `words` to a slot: its registers, or its cell's words.
+fn write_slot(mut state: SelectionState, slot: SlotIndex, words: []Register) {
   match state.cell_of_slot.get(slot.value) {
     Some(cell) => {
       address := fresh(mut state)
       mut state.instructions.push(CellAddress { into: address, cell })
-      mut state.instructions.push(StoreTo { from: value, base: address, offset: 0, width: Whole })
+      mut at: usize = 0
+      for word in words {
+        mut state.instructions.push(StoreTo { from: word, base: address, offset: at, width: Whole })
+        at += 1
+      }
     },
-    None => mut state.instructions.push(Copy { into: slot_register(state, slot), from: value }),
+    None => {
+      targets := slot_words(state, slot)
+      copied_words(mut state, into: targets, from: words)
+    },
   }
+}
+
+/// Gives the last call of `instructions` from `from` on the landing pad `pad`; false when there is none (the operation was taken in line).
+fn with_pad(mut instructions: []Instruction, from: usize, pad: u32) -> Bool {
+  mut at := instructions.len()
+  while at > from {
+    at -= 1
+    match instructions.get(at) {
+      Some(Call { callee, arguments, results, .. }) => {
+        instructions[at] = Call { callee, arguments, results, pad: pad }
+        return true
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+/// The slots LLVM's builds keep in memory: those whose address is taken, and those read in a block before any write to them in that block. Another slot is let go of by a landing pad only when its block touched it before the call (SPEC.md 9.2).
+fn slots_kept(routine: Routine) -> Set[usize] {
+  mut kept := escaped_slots(routine)
+  for block in routine.blocks {
+    mut written: Set[usize] = Set {}
+    for instruction in block.instructions {
+      match instruction.operation {
+        ReadSlot(slot) => if !written.contains(slot.value) {
+          mut kept.insert(slot.value)
+        },
+        WriteSlot { slot, .. } => mut written.insert(slot.value),
+        SwapSlot { slot, .. } => if !written.contains(slot.value) {
+          mut kept.insert(slot.value)
+        },
+        _ => {},
+      }
+    }
+  }
+  kept
+}
+
+/// The instructions of a landing pad: the exception from `%ret0`; a holder given for each of the cleanup's `dups` and one let go of for each of its `drops` (values built before the call in its block, `here`, or parameters) and `slots`, of the word a holder names; then unwinding goes on with the exception.
+fn selected_landing_pad(
+  mut state: SelectionState,
+  routine: Routine,
+  cleanup: Cleanup,
+  here, touched, kept: Set[usize],
+) {
+  exception := fresh(mut state)
+  mut state.instructions.push(Copy { into: exception, from: Returned(0) })
+  parameters := routine.parameters.len()
+  for holder in cleanup.dups {
+    if here.contains(holder.held) || holder.held < parameters {
+      words := value_words(state, value: holder.held)
+      held := words.get(holder.word or 0) or Virtual(0)
+      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+    }
+  }
+  for holder in cleanup.drops {
+    if here.contains(holder.held) || holder.held < parameters {
+      words := value_words(state, value: holder.held)
+      held := words.get(holder.word or 0) or Virtual(0)
+      dropped(mut state, value: held, release: holder.release)
+    }
+  }
+  for holder in cleanup.slots {
+    if kept.contains(holder.held) || touched.contains(holder.held) {
+      width := state.slot_widths.get(holder.held) or 1
+      mut words: []Register = []
+      for _ in 0..usize(width) {
+        mut words.push(fresh(mut state))
+      }
+      read_slot(mut state, into: words, slot: holder.held)
+      held := words.get(holder.word or 0) or Virtual(0)
+      dropped(mut state, value: held, release: holder.release)
+    }
+  }
+  call_named(mut state, name: "_Unwind_Resume", arguments: [exception], into: None, gives: Nothing)
+}
+
+/// The atomic operation core's `strata_atomic_…` call `name` makes on the word at its first argument plus its second in words, into `into`; or why it is not one.
+fn atomic_call(
+  mut state: SelectionState,
+  name: String,
+  arguments: []ValueIndex,
+  into: Register,
+) -> String {
+  operation := if name == "strata_atomic_load" {
+    AtomicRead
+  } else if name == "strata_atomic_store" {
+    AtomicWrite
+  } else if name == "strata_atomic_exchange" {
+    AtomicExchange
+  } else if name == "strata_atomic_add" {
+    AtomicAddition
+  } else if name == "strata_atomic_compare_exchange" {
+    AtomicCompareExchange
+  } else {
+    return "the atomic operation " + name
+  }
+  registers := [value_register(state, value: argument) for argument in arguments]
+  base := registers.get(0) or into
+  offset := registers.get(1) or into
+  address := word_address(mut state, base, offset)
+  expected := if operation == AtomicCompareExchange {
+    registers.get(2) or into
+  } else {
+    address
+  }
+  operand := if operation == AtomicCompareExchange {
+    registers.get(3) or into
+  } else {
+    registers.get(2) or address
+  }
+  mut state.instructions.push(Atomically { into, operation, base: address, operand, expected })
+  ""
+}
+
+/// The low and high words of a wide integer's registers.
+fn halves(words: []Register) -> (Register, Register) {
+  (words.get(0) or Virtual(0), words.get(1) or Virtual(0))
+}
+
+/// `left` `operator` `right` on wide integers, two words each, into `into`: addition and subtraction with the carry, the bitwise operators a word at a time, multiplication from the words' products, shifts from both words' shifts by the amount modulo 128, division by the C runtime's `__divti3` and `__udivti3`; or why not.
+fn wide_arithmetic(
+  mut state: SelectionState,
+  operator: ArithmeticOperator,
+  left, right, into: []Register,
+) -> String {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  (low, high) := halves(words: into)
+  match operator {
+    WrappingAdd => {
+      sum := combined(mut state, operator: WrappingAdd, left: left_low, right: right_low)
+      carry := compared(mut state, comparison: LessUnsigned, left: sum, right: left_low)
+      high_sum := combined(mut state, operator: WrappingAdd, left: left_high, right: right_high)
+      mut state.instructions.push(Copy { into: low, from: sum })
+      mut state.instructions.push(
+        Arithmetic { into: high, operator: WrappingAdd, left: high_sum, right: carry },
+      )
+    },
+    WrappingSubtract => {
+      difference := combined(
+        mut state,
+        operator: WrappingSubtract,
+        left:     left_low,
+        right:    right_low,
+      )
+      borrow := compared(mut state, comparison: LessUnsigned, left: left_low, right: right_low)
+      high_difference := combined(
+        mut state,
+        operator: WrappingSubtract,
+        left:     left_high,
+        right:    right_high,
+      )
+      mut state.instructions.push(Copy { into: low, from: difference })
+      mut state.instructions.push(
+        Arithmetic { into: high, operator: WrappingSubtract, left: high_difference, right: borrow },
+      )
+    },
+    AndBits => word_by_word(mut state, operator, left, right, into),
+    OrBits => word_by_word(mut state, operator, left, right, into),
+    XorBits => word_by_word(mut state, operator, left, right, into),
+    WrappingMultiply => {
+      carried := multiplied_high(mut state, left: left_low, right: right_low)
+      cross := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_high)
+      other_cross := combined(
+        mut state,
+        operator: WrappingMultiply,
+        left:     left_high,
+        right:    right_low,
+      )
+      partial := combined(mut state, operator: WrappingAdd, left: carried, right: cross)
+      product := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_low)
+      mut state.instructions.push(Copy { into: low, from: product })
+      mut state.instructions.push(
+        Arithmetic { into: high, operator: WrappingAdd, left: partial, right: other_cross },
+      )
+    },
+    ShiftLeft => wide_shift(mut state, operator, value: left, amount: right_low, into),
+    ShiftRightSigned => wide_shift(mut state, operator, value: left, amount: right_low, into),
+    ShiftRightUnsigned => wide_shift(mut state, operator, value: left, amount: right_low, into),
+    DivideSigned => wide_call(mut state, name: "__divti3", left, right, into),
+    DivideUnsigned => wide_call(mut state, name: "__udivti3", left, right, into),
+    _ => return "float arithmetic on wide integers",
+  }
+  ""
+}
+
+/// A fresh register holding 1 when `left` `comparison` `right` holds, else 0.
+fn compared(mut state: SelectionState, comparison: Comparison, left, right: Register) -> Register {
+  register := fresh(mut state)
+  mut state.instructions.push(CompareInto { into: register, comparison, left, right })
+  register
+}
+
+/// The bitwise `operator` of two wide integers, a word at a time.
+fn word_by_word(
+  mut state: SelectionState,
+  operator: ArithmeticOperator,
+  left, right, into: []Register,
+) {
+  for at in 0..2 {
+    target := into.get(at) or Virtual(0)
+    first := left.get(at) or Virtual(0)
+    second := right.get(at) or Virtual(0)
+    mut state.instructions.push(Arithmetic { into: target, operator, left: first, right: second })
+  }
+}
+
+/// A fresh register holding the high word of the 128-bit product of the words `left` and `right`, from the products of their 32-bit halves.
+fn multiplied_high(mut state: SelectionState, left, right: Register) -> Register {
+  mask := constant_register(mut state, value: 4294967295)
+  thirty_two := constant_register(mut state, value: 32)
+  left_low := combined(mut state, operator: AndBits, left, right: mask)
+  left_high := combined(mut state, operator: ShiftRightUnsigned, left, right: thirty_two)
+  right_low := combined(mut state, operator: AndBits, left: right, right: mask)
+  right_high := combined(mut state, operator: ShiftRightUnsigned, left: right, right: thirty_two)
+  low_low := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_low)
+  low_high := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_high)
+  high_low := combined(mut state, operator: WrappingMultiply, left: left_high, right: right_low)
+  high_high := combined(mut state, operator: WrappingMultiply, left: left_high, right: right_high)
+  carry_in := combined(mut state, operator: ShiftRightUnsigned, left: low_low, right: thirty_two)
+  low_high_low := combined(mut state, operator: AndBits, left: low_high, right: mask)
+  high_low_low := combined(mut state, operator: AndBits, left: high_low, right: mask)
+  middle_partial := combined(mut state, operator: WrappingAdd, left: carry_in, right: low_high_low)
+  middle := combined(mut state, operator: WrappingAdd, left: middle_partial, right: high_low_low)
+  low_high_high := combined(
+    mut state,
+    operator: ShiftRightUnsigned,
+    left:     low_high,
+    right:    thirty_two,
+  )
+  high_low_high := combined(
+    mut state,
+    operator: ShiftRightUnsigned,
+    left:     high_low,
+    right:    thirty_two,
+  )
+  middle_high := combined(mut state, operator: ShiftRightUnsigned, left: middle, right: thirty_two)
+  sum := combined(mut state, operator: WrappingAdd, left: high_high, right: low_high_high)
+  more := combined(mut state, operator: WrappingAdd, left: sum, right: high_low_high)
+  combined(mut state, operator: WrappingAdd, left: more, right: middle_high)
+}
+
+/// A shift of the wide integer `value` by `amount` modulo 128, without branches: the shift within the words for an amount under 64 and across them for one from 64, chosen by a mask.
+fn wide_shift(
+  mut state: SelectionState,
+  operator: ArithmeticOperator,
+  value: []Register,
+  amount: Register,
+  into: []Register,
+) {
+  (low, high) := halves(words: value)
+  (target_low, target_high) := halves(words: into)
+  seven_bits := constant_register(mut state, value: 127)
+  six_bits := constant_register(mut state, value: 63)
+  one := constant_register(mut state, value: 1)
+  sixty_four := constant_register(mut state, value: 64)
+  zero := constant_register(mut state, value: 0)
+  bounded := combined(mut state, operator: AndBits, left: amount, right: seven_bits)
+  within := combined(mut state, operator: AndBits, left: bounded, right: six_bits)
+  rest := combined(mut state, operator: XorBits, left: within, right: six_bits)
+  across := compared(mut state, comparison: LessUnsigned, left: bounded, right: sixty_four)
+  keep_near := combined(mut state, operator: WrappingSubtract, left: zero, right: across)
+  all_ones := combined(mut state, operator: WrappingSubtract, left: zero, right: one)
+  keep_far := combined(mut state, operator: XorBits, left: keep_near, right: all_ones)
+  (near_low, near_high, far_low, far_high) := if operator == ShiftLeft {
+    moved_low := combined(mut state, operator: ShiftLeft, left: low, right: within)
+    halved := combined(mut state, operator: ShiftRightUnsigned, left: low, right: one)
+    spill := combined(mut state, operator: ShiftRightUnsigned, left: halved, right: rest)
+    raised := combined(mut state, operator: ShiftLeft, left: high, right: within)
+    joined := combined(mut state, operator: OrBits, left: raised, right: spill)
+    (moved_low, joined, zero, moved_low)
+  } else {
+    fill := if operator == ShiftRightSigned {
+      combined(mut state, operator: ShiftRightSigned, left: high, right: six_bits)
+    } else {
+      zero
+    }
+    moved_high := combined(mut state, operator, left: high, right: within)
+    doubled := combined(mut state, operator: ShiftLeft, left: high, right: one)
+    spill := combined(mut state, operator: ShiftLeft, left: doubled, right: rest)
+    lowered := combined(mut state, operator: ShiftRightUnsigned, left: low, right: within)
+    joined := combined(mut state, operator: OrBits, left: lowered, right: spill)
+    (joined, moved_high, moved_high, fill)
+  }
+  chosen_low := chosen(mut state, near: near_low, far: far_low, keep_near, keep_far)
+  chosen_high := chosen(mut state, near: near_high, far: far_high, keep_near, keep_far)
+  mut state.instructions.push(Copy { into: target_low, from: chosen_low })
+  mut state.instructions.push(Copy { into: target_high, from: chosen_high })
+}
+
+/// A fresh register holding `near` where `keep_near` is all ones, else `far` (`keep_far` its complement).
+fn chosen(mut state: SelectionState, near, far, keep_near, keep_far: Register) -> Register {
+  kept_near := combined(mut state, operator: AndBits, left: near, right: keep_near)
+  kept_far := combined(mut state, operator: AndBits, left: far, right: keep_far)
+  combined(mut state, operator: OrBits, left: kept_near, right: kept_far)
+}
+
+/// A call of the C runtime's routine `name` on two wide integers, its wide result into `into`.
+fn wide_call(mut state: SelectionState, name: String, left, right, into: []Register) {
+  symbol := symbol_number(table: mut state.symbols, name: "_" + name)
+  wide := ArgumentShape { words: 2, wide: true }
+  call(
+    mut state,
+    callee:    Direct(symbol),
+    arguments: [left, right],
+    shapes:    [wide, wide],
+    into,
+    gives: Wide,
+  )
+}
+
+/// `left` `comparison` `right` on wide integers into the bit `into`: equality of both words; order by the high words (signed or not), then the low words (not signed).
+fn wide_comparison(
+  mut state: SelectionState,
+  comparison: Comparison,
+  left, right: []Register,
+  into: Register,
+) -> String {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  one := constant_register(mut state, value: 1)
+  match comparison {
+    Equal => {
+      apart := wide_apart(mut state, left_low, left_high, right_low, right_high)
+      zero := constant_register(mut state, value: 0)
+      mut state.instructions.push(CompareInto { into, comparison: Equal, left: apart, right: zero })
+    },
+    NotEqual => {
+      apart := wide_apart(mut state, left_low, left_high, right_low, right_high)
+      zero := constant_register(mut state, value: 0)
+      mut state.instructions.push(
+        CompareInto { into, comparison: NotEqual, left: apart, right: zero },
+      )
+    },
+    LessSigned => wide_less(mut state, signed: true, left, right, into),
+    LessUnsigned => wide_less(mut state, signed: false, left, right, into),
+    LessOrEqualSigned => {
+      above := fresh(mut state)
+      wide_less(mut state, signed: true, left: right, right: left, into: above)
+      mut state.instructions.push(Arithmetic { into, operator: XorBits, left: above, right: one })
+    },
+    LessOrEqualUnsigned => {
+      above := fresh(mut state)
+      wide_less(mut state, signed: false, left: right, right: left, into: above)
+      mut state.instructions.push(Arithmetic { into, operator: XorBits, left: above, right: one })
+    },
+    _ => return "a float comparison of wide integers",
+  }
+  ""
+}
+
+/// A fresh register that is 0 exactly when two wide integers are equal.
+fn wide_apart(
+  mut state: SelectionState,
+  left_low, left_high, right_low, right_high: Register,
+) -> Register {
+  low := combined(mut state, operator: XorBits, left: left_low, right: right_low)
+  high := combined(mut state, operator: XorBits, left: left_high, right: right_high)
+  combined(mut state, operator: OrBits, left: low, right: high)
+}
+
+/// Whether the wide integer `left` is less than `right`, into the bit `into`.
+fn wide_less(mut state: SelectionState, signed: Bool, left, right: []Register, into: Register) {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  high_less := compared(
+    mut state,
+    comparison: if signed {
+      LessSigned
+    } else {
+      LessUnsigned
+    },
+    left:       left_high,
+    right:      right_high,
+  )
+  high_equal := compared(mut state, comparison: Equal, left: left_high, right: right_high)
+  low_less := compared(mut state, comparison: LessUnsigned, left: left_low, right: right_low)
+  tie := combined(mut state, operator: AndBits, left: high_equal, right: low_less)
+  mut state.instructions.push(Arithmetic { into, operator: OrBits, left: high_less, right: tie })
+}
+
+/// Whether `left` `operator` `right` on wide integers leaves the wide integers of that sign, into the bit `into`: for addition and subtraction from the result's sign or order; or why not.
+fn wide_overflow(
+  mut state: SelectionState,
+  operator: OverflowOperator,
+  signed: Bool,
+  left, right: []Register,
+  into: Register,
+) -> String {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  result := [fresh(mut state), fresh(mut state)]
+  (result_low, result_high) := halves(words: result)
+  sixty_three := constant_register(mut state, value: 63)
+  match operator {
+    AddOverflows => {
+      problem := wide_arithmetic(mut state, operator: WrappingAdd, left, right, into: result)
+      if signed {
+        left_apart := combined(mut state, operator: XorBits, left: left_high, right: result_high)
+        right_apart := combined(mut state, operator: XorBits, left: right_high, right: result_high)
+        both := combined(mut state, operator: AndBits, left: left_apart, right: right_apart)
+        mut state.instructions.push(
+          Arithmetic { into, operator: ShiftRightUnsigned, left: both, right: sixty_three },
+        )
+      } else {
+        wide_less(mut state, signed: false, left: result, right: left, into)
+      }
+      problem
+    },
+    SubtractOverflows => {
+      problem := wide_arithmetic(mut state, operator: WrappingSubtract, left, right, into: result)
+      if signed {
+        operands_apart := combined(mut state, operator: XorBits, left: left_high, right: right_high)
+        result_apart := combined(mut state, operator: XorBits, left: left_high, right: result_high)
+        both := combined(mut state, operator: AndBits, left: operands_apart, right: result_apart)
+        mut state.instructions.push(
+          Arithmetic { into, operator: ShiftRightUnsigned, left: both, right: sixty_three },
+        )
+      } else {
+        wide_less(mut state, signed: false, left, right, into)
+      }
+      problem
+    },
+    MultiplyOverflows => {
+      if signed {
+        signed_multiply_overflow(mut state, left, right, into)
+      } else {
+        unsigned_multiply_overflow(mut state, left, right, into)
+      }
+      ""
+    },
+  }
+}
+
+/// Whether the product of the wide integers `left` and `right`, not signed, needs more than 128 bits, into the bit `into`. Both high words nonzero overflow; else the cross products' high words, and the carry of the high word's sum.
+fn unsigned_multiply_overflow(mut state: SelectionState, left, right: []Register, into: Register) {
+  (left_low, left_high) := halves(words: left)
+  (right_low, right_high) := halves(words: right)
+  zero := constant_register(mut state, value: 0)
+  left_high_set := compared(mut state, comparison: NotEqual, left: left_high, right: zero)
+  right_high_set := compared(mut state, comparison: NotEqual, left: right_high, right: zero)
+  both_high := combined(mut state, operator: AndBits, left: left_high_set, right: right_high_set)
+  first_cross_high := multiplied_high(mut state, left: left_high, right: right_low)
+  second_cross_high := multiplied_high(mut state, left: left_low, right: right_high)
+  first_cross_out := compared(mut state, comparison: NotEqual, left: first_cross_high, right: zero)
+  second_cross_out := compared(
+    mut state,
+    comparison: NotEqual,
+    left:       second_cross_high,
+    right:      zero,
+  )
+  first_cross := combined(mut state, operator: WrappingMultiply, left: left_high, right: right_low)
+  second_cross := combined(mut state, operator: WrappingMultiply, left: left_low, right: right_high)
+  cross := combined(mut state, operator: WrappingAdd, left: first_cross, right: second_cross)
+  cross_carry := compared(mut state, comparison: LessUnsigned, left: cross, right: first_cross)
+  carried := multiplied_high(mut state, left: left_low, right: right_low)
+  high := combined(mut state, operator: WrappingAdd, left: cross, right: carried)
+  high_carry := compared(mut state, comparison: LessUnsigned, left: high, right: cross)
+  crosses := combined(mut state, operator: OrBits, left: first_cross_out, right: second_cross_out)
+  carries := combined(mut state, operator: OrBits, left: cross_carry, right: high_carry)
+  either := combined(mut state, operator: OrBits, left: crosses, right: carries)
+  mut state.instructions.push(Arithmetic { into, operator: OrBits, left: both_high, right: either })
+}
+
+/// The magnitude of the wide integer `value` (its negation when its high word's sign is set), in fresh registers, and that sign as a bit.
+fn magnitude(mut state: SelectionState, value: []Register) -> ([]Register, Register) {
+  (low, high) := halves(words: value)
+  sixty_three := constant_register(mut state, value: 63)
+  zero := constant_register(mut state, value: 0)
+  sign := combined(mut state, operator: ShiftRightUnsigned, left: high, right: sixty_three)
+  mask := combined(mut state, operator: WrappingSubtract, left: zero, right: sign)
+  flipped_low := combined(mut state, operator: XorBits, left: low, right: mask)
+  flipped_high := combined(mut state, operator: XorBits, left: high, right: mask)
+  result := [fresh(mut state), fresh(mut state)]
+  zero_high := constant_register(mut state, value: 0)
+  _ := wide_arithmetic(
+    mut state,
+    operator: WrappingAdd,
+    left:     [flipped_low, flipped_high],
+    right:    [sign, zero_high],
+    into:     result,
+  )
+  (result, sign)
+}
+
+/// Whether the product of the wide integers `left` and `right`, signed, leaves the signed 128-bit integers, into the bit `into`: the product of the magnitudes overflows, or is above 2^127 - 1 (2^127 when the signs differ).
+fn signed_multiply_overflow(mut state: SelectionState, left, right: []Register, into: Register) {
+  (left_magnitude, left_sign) := magnitude(mut state, value: left)
+  (right_magnitude, right_sign) := magnitude(mut state, value: right)
+  unsigned_out := fresh(mut state)
+  unsigned_multiply_overflow(
+    mut state,
+    left:  left_magnitude,
+    right: right_magnitude,
+    into:  unsigned_out,
+  )
+  product := [fresh(mut state), fresh(mut state)]
+  _ := wide_arithmetic(
+    mut state,
+    operator: WrappingMultiply,
+    left:     left_magnitude,
+    right:    right_magnitude,
+    into:     product,
+  )
+  (product_low, product_high) := halves(words: product)
+  negative := combined(mut state, operator: XorBits, left: left_sign, right: right_sign)
+  sixty_three := constant_register(mut state, value: 63)
+  zero := constant_register(mut state, value: 0)
+  top := combined(mut state, operator: ShiftRightUnsigned, left: product_high, right: sixty_three)
+  smallest_high := combined(mut state, operator: ShiftLeft, left: top, right: sixty_three)
+  high_is_smallest := compared(
+    mut state,
+    comparison: Equal,
+    left:       product_high,
+    right:      smallest_high,
+  )
+  low_is_zero := compared(mut state, comparison: Equal, left: product_low, right: zero)
+  exactly_smallest := combined(
+    mut state,
+    operator: AndBits,
+    left:     high_is_smallest,
+    right:    low_is_zero,
+  )
+  allowed := combined(mut state, operator: AndBits, left: exactly_smallest, right: negative)
+  one := constant_register(mut state, value: 1)
+  not_allowed := combined(mut state, operator: XorBits, left: allowed, right: one)
+  too_large := combined(mut state, operator: AndBits, left: top, right: not_allowed)
+  mut state.instructions.push(
+    Arithmetic { into, operator: OrBits, left: unsigned_out, right: too_large },
+  )
 }

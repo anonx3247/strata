@@ -38,3 +38,26 @@ Probe: `scratchpad/native/probe/probe.ll`. Vectors not probed yet (deferred with
 - Left for LLVM in every program: core:runtime's atomics and core:numbers.int_word. Collection gets with wide values are left in some programs.
 - Run time: arena_reuse takes 2.4 s native and 0.7 s LLVM (it took 44 s with every register spilled). Most programs run in 0.4 s either way.
 - The extra frame: in those two programs, the dev LLVM pipeline (`inline` with threshold 25) inlines the routine whose `requires` fails (`picked`, `labs`), so its frame is gone from the trace. A native inliner of small routines (sized by operations, copies and constants left out) made both match, but then extern_ensures and where_part_writes lost a frame (`getpid`, `grow`) that LLVM keeps. These four expected.txt files pin LLVM's inlining choices. Matching them all needs LLVM's inline cost model, so the inliner is not in this PR.
+
+## Milestone 3: the native backend builds the compiler (2026-12-16, at fbe09a208)
+
+- Stage A: the LLVM-built compiler builds `compiler` with `STRATA_BACKEND=native`. 5,567 of the 18,135 routines are left for LLVM (the most: core:collections 1,454, strata:verification 1,006, strata:backend 937, strata:elaborate 506). Stage A builds and runs hello world.
+- Stage A builds itself natively (stage B), and stage B builds stage C: A, B and C are the same bytes. The native-built compiler gives the same executable as the LLVM-built one.
+- A native-built compiler is slower: building `compiler` takes 44–51 s wall (146–179 s user) against 10–11 s (29–30 s user) for the LLVM-built one, since its own code is unoptimized and spills more.
+- The backend phase, timed with marker files (three runs of an LLVM-built compiler, warm front-end cache):
+
+| step | wall |
+|---|---|
+| native parts (131, in parallel) | 0.46–0.49 s |
+| the fallback object (5,567 routines, one LLVM module, -O0, one thread) | 4.23–4.39 s |
+| link | 0.09–0.11 s |
+| total | 4.79–4.96 s |
+
+- LLVM's phase was 3.7–4.2 s wall (milestone 0). The native parts are already below the 0.8 s target. The serial fallback is what makes the total slower than LLVM, so the next step is to select more routines (wide values, aggregates, cleanups) so that the fallback shrinks. Building the fallback in parts would be the stopgap.
+
+## Milestone 4: nothing of the compiler left for LLVM (2026-12-16)
+
+- Native now selects landing pads (LSDA in `__gcc_except_tab`, `__gcc_personality_v0`), wide integers and aggregates (several registers, arm64's convention), wide comparisons and arithmetic, and atomics (`ldar`, `stlr`, `swpal`, `ldaddal`, `casal`). The compiler leaves nothing for LLVM (5,568 routines before); the examples leave a few vector, bfloat16 and over-8-word routines.
+- Fixed point: the LLVM-built compiler builds A natively, A builds B, B builds C: A, B and C are the same bytes.
+- examples/run, native against LLVM: 157 of 160 match; checks_at_call and extern_requires differ by one trace frame (accepted); world differs from expected.txt on both.
+- Backend phase on a quiet-ish machine (load 6–9): native 1.1–1.4 s, fallback 0.01–0.03 s, link 0.1 s. Under load (18–34) it is 1.5–2.8 s. Gate (1 s) not met yet; next is a flat-array representation of registers and instructions.

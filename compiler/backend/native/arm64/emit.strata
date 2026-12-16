@@ -35,6 +35,13 @@ use backend.mir.{
   Unaligned,
 }
 use backend.native.portable.assembly.{
+  Atomically,
+  AtomicRead,
+  AtomicWrite,
+  AtomicExchange,
+  AtomicAddition,
+  AtomicCompareExchange,
+  Callee,
   AssemblyRoutine,
   SymbolTable,
   Register,
@@ -67,6 +74,12 @@ use backend.native.portable.assembly.{
 }
 use backend.native.portable.allocate.{Allocation, Spilled, InGeneral, RegisterPools}
 use backend.native.arm64.instruction.{
+  Atomic,
+  AtomicLoad,
+  AtomicStore,
+  AtomicSwap,
+  AtomicAdd,
+  AtomicCompareSwap,
   Arm64,
   GeneralRegister,
   Condition,
@@ -151,6 +164,7 @@ pub type EmittedRoutine = {
   pub words:           []u32,
   pub relocations:     []CodeRelocation,
   pub unwind_encoding: u32,
+  pub exception_table: []u8,
 }
 
 /// The code of `routine`, with its registers in the places of `allocation`; a symbol defined in the part is addressed directly, another through the global offset table.
@@ -162,7 +176,15 @@ pub fn emitted(
   relocation -> usize(relocation.offset) < it.words.len() * 4,
 ) {
   frame := frame_of(routine, allocation)
-  mut out := Emission { instructions: [], relocations: [], fixups: [], frame, allocation, symbols }
+  mut out := Emission {
+    instructions: [],
+    relocations: [],
+    fixups: [],
+    call_sites: [],
+    frame,
+    allocation,
+    symbols,
+  }
   prologue(mut out, routine)
   mut starts: []usize = []
   for block in routine.blocks {
@@ -185,26 +207,22 @@ pub fn emitted(
       Trap => push(mut out, instruction: Breakpoint),
     }
   }
+  mut distances: Dict[usize, s64] = Dict {}
   for fixup in out.fixups {
     start := starts.get(usize(fixup.block)) or 0
-    target := Int(start)
-    distance := s64(target - Int(fixup.at)) except 0
-    match out.instructions.get(fixup.at) {
-      Some(BranchIfZero { nonzero, tested, .. }) => {
-        out.instructions[fixup.at] = BranchIfZero { nonzero, tested, distance }
-        ()
-      },
-      Some(BranchBy { link, .. }) => {
-        out.instructions[fixup.at] = BranchBy { link, distance }
-        ()
-      },
-      _ => {},
-    }
+    mut distances.insert(key: fixup.at, value: s64(Int(start) - Int(fixup.at)) except 0)
+  }
+  mut words: []u32 = []
+  mut at: usize = 0
+  for instruction in out.instructions {
+    mut words.push(encoded(instruction: branched(instruction, distance: distances.get(at))))
+    at += 1
   }
   EmittedRoutine {
-    words: [encoded(instruction) for instruction in out.instructions],
+    words,
     relocations: out.relocations,
     unwind_encoding: frame_encoding(pairs: saved_pairs(saved: allocation.saved)),
+    exception_table: exception_table(call_sites: out.call_sites, starts),
   }
 }
 
@@ -216,6 +234,9 @@ pub fn frame_only_encoding() -> u32 {
 /// Where a routine's frame keeps things, in bytes above the stack pointer once the prologue has run: the outgoing stack arguments from 0, the spill cells from `spills`, the routine's cells at `cells` (one offset each); `size` is the whole frame below the saved frame record, a multiple of 16.
 type Frame = { spills: u64, cells: []u64, size: u64 }
 
+/// A call with a landing pad: the call instruction at `at`, the pad's block `pad`.
+type CallSite = { at: usize, pad: u32 }
+
 /// A branch whose distance is filled once every block's start is known: the instruction at `at`, to the block `block`.
 type Fixup = { at: usize, block: u32 }
 
@@ -224,6 +245,7 @@ type Emission = {
   instructions: []Arm64,
   relocations:  []CodeRelocation,
   fixups:       []Fixup,
+  call_sites:   []CallSite,
   frame:        Frame,
   allocation:   Allocation,
   symbols:      SymbolTable,
@@ -350,22 +372,17 @@ fn add_amount(mut out: Emission, into, from: GeneralRegister, amount: u64, subtr
 
 /// `into` = the word `value` (an `s64`'s bits), in at most four instructions.
 fn materialized(mut out: Emission, into: GeneralRegister, value: Int) {
-  span := 18446744073709551616
-  pattern := (value % span + span) % span
+  pattern := if value >= 0 && value < 18446744073709551616 {
+    u64(value) except 0
+  } else {
+    span := 18446744073709551616
+    u64((value % span + span) % span) except 0
+  }
   mut first := true
   for shift in 0..4 {
-    piece := u64(pattern / (1 << shift * 16) % 65536) except 0
+    piece := pattern >> shift * 16 & 65535
     if piece != 0 || shift == 3 && first {
-      push(
-        mut out,
-        instruction: MoveWide {
-          keep: !first,
-          inverted: false,
-          into,
-          piece,
-          shift: u64(shift) except 0,
-        },
-      )
+      push(mut out, instruction: MoveWide { keep: !first, inverted: false, into, piece, shift })
       first = false
     }
   }
@@ -522,8 +539,12 @@ fn prologue(mut out: Emission, routine: AssemblyRoutine) {
   mut at: usize = 0
   for cell in routine.cells {
     if cell.zeroed {
-      bytes := out.frame.cells.get(at) or 0
-      stack_access(mut out, load: false, value: register_thirty_one(), bytes)
+      first := out.frame.cells.get(at) or 0
+      mut word: u64 = 0
+      while word * 8 < u64(cell.size) {
+        stack_access(mut out, load: false, value: register_thirty_one(), bytes: first + word * 8)
+        word += 1
+      }
     }
     at += 1
   }
@@ -965,20 +986,96 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       push(mut out, instruction: ThreadPointer { into: result_scratch() })
       store_register(mut out, register: into, from: result_scratch())
     },
-    Call { callee, .. } => match callee {
-      Direct(symbol) => push_relocated(
-        mut out,
-        instruction: BranchBy { link: true, distance: 0 },
-        symbol,
-        kind: Branch26,
-      ),
-      Indirect(register) => {
-        load_register(mut out, register, into: offset_scratch())
-        push(
+    Atomically { into, operation, base, operand, expected } => {
+      address := source(mut out, register: base, scratch: first_scratch())
+      no_register := GeneralRegister { number: 31 }
+      match operation {
+        AtomicRead => push(
           mut out,
-          instruction: BranchTo { link: true, returns: false, target: offset_scratch() },
-        )
-      },
+          instruction: Atomic {
+            operation: AtomicLoad,
+            value: result_scratch(),
+            source: no_register,
+            base: address,
+          },
+        ),
+        AtomicWrite => {
+          stored := source(mut out, register: operand, scratch: second_scratch())
+          push(
+            mut out,
+            instruction: Atomic {
+              operation: AtomicStore,
+              value: stored,
+              source: no_register,
+              base: address,
+            },
+          )
+          materialized(mut out, into: result_scratch(), value: 0)
+        },
+        AtomicExchange => {
+          given := source(mut out, register: operand, scratch: second_scratch())
+          push(
+            mut out,
+            instruction: Atomic {
+              operation: AtomicSwap,
+              value: result_scratch(),
+              source: given,
+              base: address,
+            },
+          )
+        },
+        AtomicAddition => {
+          given := source(mut out, register: operand, scratch: second_scratch())
+          push(
+            mut out,
+            instruction: Atomic {
+              operation: AtomicAdd,
+              value: result_scratch(),
+              source: given,
+              base: address,
+            },
+          )
+        },
+        AtomicCompareExchange => {
+          replacement := source(mut out, register: operand, scratch: second_scratch())
+          load_register(mut out, register: expected, into: result_scratch())
+          push(
+            mut out,
+            instruction: Atomic {
+              operation: AtomicCompareSwap,
+              value: replacement,
+              source: result_scratch(),
+              base: address,
+            },
+          )
+        },
+      }
+      store_register(mut out, register: into, from: result_scratch())
+    },
+    Call { callee, pad, .. } => {
+      emitted_call(mut out, callee)
+      match pad {
+        Some(block) => mut out.call_sites.push(
+          CallSite { at: out.instructions.len() - 1, pad: block },
+        ),
+        None => {},
+      }
+    },
+  }
+}
+
+/// A call of `callee`: a branch with link to the symbol, or to the address a register holds.
+fn emitted_call(mut out: Emission, callee: Callee) {
+  match callee {
+    Direct(symbol) => push_relocated(
+      mut out,
+      instruction: BranchBy { link: true, distance: 0 },
+      symbol,
+      kind: Branch26,
+    ),
+    Indirect(register) => {
+      load_register(mut out, register, into: offset_scratch())
+      push(mut out, instruction: BranchTo { link: true, returns: false, target: offset_scratch() })
     },
   }
 }
@@ -1055,4 +1152,48 @@ fn frame_encoding(pairs: []u8) -> u32 {
     encoding += 1 << u32((first - 19) / 2)
   }
   encoding
+}
+
+/// The language-specific data area of a routine for `__gcc_personality_v0`: no landing pad base and no type table (both from the routine's start), then the call-site table in ULEB128, each call one instruction long, landing at its pad's block, with no action (a cleanup).
+fn exception_table(call_sites: []CallSite, starts: []usize) -> []u8 {
+  if call_sites.len() == 0 {
+    return []
+  }
+  mut table: []u8 = []
+  for site in call_sites {
+    unsigned_leb128(out: mut table, value: u64(site.at) * 4)
+    unsigned_leb128(out: mut table, value: 4)
+    pad_start := starts.get(usize(site.pad)) or 0
+    unsigned_leb128(out: mut table, value: u64(pad_start) * 4)
+    unsigned_leb128(out: mut table, value: 0)
+  }
+  mut out: []u8 = [255, 255, 1]
+  unsigned_leb128(mut out, value: u64(table.len()))
+  out += table
+  while out.len() % 4 != 0 {
+    mut out.push(0)
+  }
+  out
+}
+
+/// Appends `value` in ULEB128: seven bits a byte, least significant first, the high bit set on every byte but the last.
+fn unsigned_leb128(mut out: []u8, value: u64) {
+  mut rest := value
+  while rest >= 128 {
+    mut out.push(u8(rest % 128 + 128) except 0)
+    rest /= 128
+  }
+  mut out.push(u8(rest) except 0)
+}
+
+/// `instruction` with its branch distance `distance`, when it is a branch filled after layout.
+fn branched(instruction: Arm64, distance: s64?) -> Arm64 {
+  match distance {
+    Some(filled) => match instruction {
+      BranchIfZero { nonzero, tested, .. } => BranchIfZero { nonzero, tested, distance: filled },
+      BranchBy { link, .. } => BranchBy { link, distance: filled },
+      _ => instruction,
+    },
+    None => instruction,
+  }
 }

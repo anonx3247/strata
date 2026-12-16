@@ -1,5 +1,5 @@
 //! Counting (SPEC.md 10.1): the pass that gives a lowered routine its count operations. Lowering says what each value is (its kind) and which stores take a place's old value; this pass says who holds what, and adds `Dup`, `Drop` and the taking of a slot's old word.
-//! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee, but for the parameters it keeps (`kept_parameters`): the callee holds those from its first block on, and a caller hands over its own holder where the call is the value's one use in its block. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
+//! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee, but for the parameters it keeps (`kept_parameters`): the callee holds those from its first block on, and a caller hands over its own holder where the call is the value's one use in its block and nothing lent from the value, or from a value it is a view of, is read after the call (`hands_over`). A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use parallel.spread.spread
@@ -1348,14 +1348,14 @@ noalloc fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool
 
 /// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list, or a plain word seen as a counted value, `value_of` of a word read out of memory) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value, or a `release` written by hand, comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
 fn without_copies(facts: Facts, routine: Routine) -> Routine {
-  mut written: IndexDict[SlotIndex, Int] = index_dict()
+  mut written: IndexDict[SlotIndex, s64] = index_dict()
   mut source: IndexDict[SlotIndex, ValueIndex] = index_dict()
   mut refused: IndexSet[SlotIndex] = index_set()
-  mut calls_before: IndexDict[SlotIndex, Int] = index_dict()
+  mut calls_before: IndexDict[SlotIndex, s64] = index_dict()
   mut read_elsewhere: IndexSet[SlotIndex] = index_set()
   mut lent_reads: IndexDict[ValueIndex, SlotIndex] = index_dict()
   mut held_by_caller: IndexDict[SlotIndex, Operation] = index_dict()
-  mut at := 0
+  mut at: s64 = 0
   mut borrowed: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
   mut lent_results: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
   mut plain_words: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
@@ -1365,7 +1365,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
       mut lent_results.next_block()
       mut plain_words.next_block()
     }
-    mut calls := 0
+    mut calls: s64 = 0
     for instruction in block.instructions {
       if is_plain_word(instruction.operation) {
         mut plain_words.set(key: instruction.defines, number: 1)
@@ -1375,14 +1375,14 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
           if facts.results.get(function) is Some(Plain) {
             mut lent_results.set(key: instruction.defines, number: 1)
           } else if may_give_a_place(facts, arguments, plain_words) {
-            calls += 1
+            calls = calls.wrapping_add(1)
           }
         },
         CallAddress { .. } => {
-          calls += 1
+          calls = calls.wrapping_add(1)
         },
         Release { .. } => {
-          calls += 1
+          calls = calls.wrapping_add(1)
         },
         Same(value) => {
           if facts.values.contains(instruction.defines) && !facts.values.contains(value) {
@@ -1434,7 +1434,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         _ => {},
       }
     }
-    at += 1
+    at = at.wrapping_add(1)
   }
   mut copies: IndexSet[SlotIndex] = index_set()
   for slot in written.keys() {
@@ -1990,6 +1990,11 @@ fn counted_block(
     position += 1
   }
   returns := block.end is ReturnValue || block.end is ReturnNothing
+  lent_reads := if calls_keeping(keeping, block) {
+    block_reads(results: facts.results, block)
+  } else {
+    BlockReads { reads: index_dict(), aliases: index_dict() }
+  }
   mut held := start
   mut r.next_block(count: block.instructions.len())
   if first {
@@ -2136,7 +2141,8 @@ fn counted_block(
                   facts,
                   mut r,
                   value: argument,
-                  sole:  uses.number(argument, otherwise: 0) == 1,
+                  sole:  uses.number(argument, otherwise: 0) == 1
+                    && hands_over(reads: lent_reads, argument, position),
                 )
               }
               at += 1
@@ -2225,6 +2231,116 @@ fn counted_block(
     },
   }
   BasicBlock { instructions: r.instructions, end: block.end }
+}
+
+/// The reads of a block, for handing a caller's holder to a callee that keeps it (`hands_over`): for each value, where each value lent from it is read (a word loaded or extracted from it, a view of it as another type, a call's result its callee lends (`results`) given it, and so on from those, the value itself included), and the values each is a view of (`Same`, `Move`). The block's end is at `instructions.len()`.
+type BlockReads = {
+  reads:   IndexDict[ValueIndex, []LentRead],
+  aliases: IndexDict[ValueIndex, []ValueIndex],
+}
+
+/// A read of `value` at `position`.
+type LentRead = { position: Int, value: ValueIndex }
+
+/// Whether a block calls a routine that keeps a parameter (`keeping`).
+fn calls_keeping(keeping: Dict[String, Set[ValueIndex]], block: BasicBlock) -> Bool {
+  for instruction in block.instructions {
+    match instruction.operation {
+      CallNamed { function, .. } => if keeping.contains(function) {
+        return true
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+/// `BlockReads` of a block.
+fn block_reads(results: Dict[String, Kind], block: BasicBlock) -> BlockReads {
+  mut roots: IndexDict[ValueIndex, []ValueIndex] = index_dict()
+  mut aliases: IndexDict[ValueIndex, []ValueIndex] = index_dict()
+  mut reads: IndexDict[ValueIndex, []LentRead] = index_dict()
+  mut position := 0
+  for instruction in block.instructions {
+    for read in values_read(instruction.operation) {
+      note_read(mut reads, roots, read, position)
+    }
+    match instruction.operation {
+      Same(value) | Move(value) => {
+        mut views := [value]
+        for each in aliases.get(value) or [] {
+          mut views.push(each)
+        }
+        mut aliases.insert(key: instruction.defines, value: views)
+      },
+      _ => {},
+    }
+    sources := match instruction.operation {
+      Load { address, .. } => [address],
+      ExtractWord { aggregate, .. } => [aggregate],
+      Same(value) | Move(value) => [value],
+      CallNamed { function, arguments } => if results.get(function) is Some(Counted { .. }) {
+        []
+      } else {
+        arguments
+      },
+      _ => [],
+    }
+    if sources.len() > 0 {
+      mut found: []ValueIndex = []
+      for source in sources {
+        mut found.push(source)
+        for root in roots.get(source) or [] {
+          mut found.push(root)
+        }
+      }
+      mut roots.insert(key: instruction.defines, value: found)
+    }
+    position += 1
+  }
+  ended := match block.end {
+    ReturnValue(value) => [value],
+    Branch { condition, .. } => [condition],
+    _ => [],
+  }
+  for read in ended {
+    note_read(mut reads, roots, read, position)
+  }
+  BlockReads { reads, aliases }
+}
+
+/// Notes a read of `read` at `position`, as a read of it and of each value it is lent from.
+fn note_read(
+  mut reads: IndexDict[ValueIndex, []LentRead],
+  roots: IndexDict[ValueIndex, []ValueIndex],
+  read: ValueIndex,
+  position: Int,
+) {
+  mut keys := [read]
+  for root in roots.get(read) or [] {
+    mut keys.push(root)
+  }
+  for key in keys {
+    mut found := reads.get(key) or []
+    mut found.push(LentRead { position, value: read })
+    mut reads.insert(key, value: found)
+  }
+}
+
+/// Whether a call at `position` may be handed the caller's own holder of its argument `argument`: nothing lent from the argument, or from a value it is a view of, is read after the call, nor by the call as another argument. A callee may let go of a value it keeps before it returns.
+fn hands_over(reads: BlockReads, argument: ValueIndex, position: Int) -> Bool {
+  mut related := [argument]
+  for each in reads.aliases.get(argument) or [] {
+    mut related.push(each)
+  }
+  for value in related {
+    for read in reads.reads.get(value) or [] {
+      if read.position > position || read.position == position && read.value != argument {
+        return false
+      }
+    }
+  }
+  true
 }
 
 /// A routine with its count operations (the module's first lines say where each goes). `results` gives the kind of each routine's counted result: a caller holds one. `keeping` gives the parameters each routine keeps. A routine whose counts are written by hand is given its kinds and nothing else.
