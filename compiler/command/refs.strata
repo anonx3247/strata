@@ -16,7 +16,8 @@ use storage.files.SourceModule
 use package.loading.names_world
 use package.planning.dotted
 use print.highlight.highlighted
-use command.line.{Options, load, mistaken, report_problems, paint_of, shown}
+use std.term.style.Paint
+use command.line.{Options, LoadedProgram, load, mistaken, report_problems, paint_of, shown}
 
 /// What a selector names: its module and its id.
 type Target = { module: ModulePath, id: Id }
@@ -35,19 +36,33 @@ pub fn command(
   loaded := load(options, cap disk, cap process) except messages {
     return report_problems(problems: messages, cap console)
   }
-  world := names_world(loaded.packages)
-  target := target_of(program: loaded.packages, world, selector) or {
+  found := uses_lines(loaded, selector, used_by: options.flags.contains("--used-by"), paint) or {
     console.print_error(f"strata refs: `{selector}` names no definition")
     return 2
   }
-  own := loaded.packages.last() or { return 2 }
+  if found.len() == 0 {
+    return 1
+  }
+  shown(lines: found, options, cap console, cap process, cap terminal)
+}
+
+/// The uses of what a selector names, each definition that makes one by its
+/// place, then (unless `used_by`) its lines that name it; None when the
+/// selector names no definition.
+pub fn uses_lines(
+  loaded: LoadedProgram,
+  selector: String,
+  used_by: Bool,
+  paint: Paint,
+) -> ([]String)? {
+  world := names_world(loaded.packages)
+  target := target_of(program: loaded.packages, world, selector)?
+  own := loaded.packages.last()?
   texts := match loaded.files.last() {
     Some(files) => files.texts,
     None => [],
   }
   word := last_word(selector)
-  used_by := options.flags.contains("--used-by")
-  mut count := 0
   mut lines: []String = []
   for member in own.modules {
     for definition in member.module.definitions {
@@ -61,11 +76,8 @@ pub fn command(
         place := dotted(member.path)
           + "."
           + definition_place(path: member.path, module: member.module, world, definition)
-        count += 1
-        if used_by {
-          mut lines.push(place)
-        } else {
-          mut lines.push(place)
+        mut lines.push(place)
+        if !used_by {
           for line in naming_lines(
             texts,
             module: member.path,
@@ -78,10 +90,13 @@ pub fn command(
       }
     }
   }
-  if count == 0 {
-    return 1
-  }
-  shown(lines, options, cap console, cap process, cap terminal)
+  lines
+}
+
+/// The id of the definition a selector names, in any package of the program.
+pub fn target_id(program: []Package, selector: String) -> Id? {
+  target := target_of(program, world: names_world(program), selector)?
+  target.id
 }
 
 /// The definition a selector names, `module.place`, in any package of the

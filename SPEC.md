@@ -3467,7 +3467,7 @@ Every command behaves in one of two ways, decided when it starts:
 
 **Pickers.**
 - `view`, `edit`, `find`, `refs`, `doc`, `history` and `tour`, given no target at a terminal, open a fuzzy picker over what they could act on. Typing narrows the list; Enter runs the command on the choice; Escape gives up (exit 130).
-- The picker is built in (`std.term.pick`): it fills the terminal's other screen, the list on the left, the preview on the right. The query matches each line's name, fuzzily, as fzf does: its characters in order, ranked higher at word starts, in runs, and when the name holds it whole. Up/Down (Ctrl-P/N, Ctrl-K/J) and Page Up/Down move, Ctrl-U clears the query, Ctrl-W its last word. `STRATA_PICKER=off` turns pickers off.
+- The picker is built in (`std.term.pick`): it fills the terminal's other screen, the list on the left, the preview on the right. The query matches each line's name, fuzzily, as fzf does: its characters in order, ranked higher at word starts, in runs, and when the name holds it whole. Up/Down (Ctrl-P/N, Ctrl-K/J) and Page Up/Down move, Ctrl-U clears the query, Ctrl-W its last word. Ctrl-V, Ctrl-R and Ctrl-T switch the preview of a name between its definition, its uses and the tests and laws that name it; `refs` starts on its uses. `STRATA_PICKER=off` turns pickers off.
 - Each line holds what is matched: a name, its kind, its signature with its contracts, and its doc's first line, so typing any of them finds it.
 - The preview is the command's own output for that line, made in the same process from the package already loaded. Keys switch the preview where a command has several (below).
 - The pager starts after the pick, never before.

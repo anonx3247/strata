@@ -3,7 +3,7 @@
 use term.keys.{Key, Character, Paste, Enter, Escape, Backspace, Up, Down, PageUp, PageDown, Control}
 use term.style.{Command, Write, MoveTo, ClearScreen, Span, Style, Basic, PLAIN}
 
-/// What a picker holds. `plain` holds what the query is matched against, a key for each item; `matches` indexes `items`, best first; `selected` and `top` index `matches`.
+/// What a picker holds. `plain` holds what the query is matched against, a key for each item; `matches` indexes `items`, best first; `selected` and `top` index `matches`; `preview` is the letter of the Ctrl key that chose what the preview shows.
 pub type Picker = {
   pub items:    []String,
   pub plain:    []String,
@@ -11,7 +11,17 @@ pub type Picker = {
   pub matches:  []usize,
   pub selected: usize,
   pub top:      usize,
+  pub preview:  u8,
 }
+
+/// The preview of the selected line's definition: Ctrl-V.
+pub let DEFINITION_PREVIEW: u8 = 118
+
+/// The preview of its uses: Ctrl-R.
+pub let USES_PREVIEW: u8 = 114
+
+/// The preview of the tests and laws that name it: Ctrl-T.
+pub let TESTS_PREVIEW: u8 = 116
 
 /// What the program showing a picker does after a key.
 pub type Choice =
@@ -36,6 +46,7 @@ pub fn keyed_picker(_items, keys: []String) -> Picker {
     matches: all_indices(_items.len()),
     selected: 0,
     top: 0,
+    preview: DEFINITION_PREVIEW,
   }
 }
 
@@ -73,6 +84,8 @@ pub fn step(picker: Picker, key: Key, rows: usize) -> (Picker, Choice) {
       (moved(picker, delta: -1, rows), Picking)
     } else if letter == 110 || letter == 106 {
       (moved(picker, delta: 1, rows), Picking)
+    } else if letter == USES_PREVIEW || letter == TESTS_PREVIEW || letter == DEFINITION_PREVIEW {
+      (Picker { ...picker, preview: letter }, Picking)
     } else if letter == 117 {
       (queried(picker, query: ""), Picking)
     } else if letter == 119 {

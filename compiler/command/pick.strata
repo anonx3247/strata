@@ -8,6 +8,7 @@ use std.process.Process
 use std.term.{Terminal, KeyReader, NEW_READER, next_key, measured_size, write_commands}
 use std.term.style.Paint
 use std.term.pick.{
+  Picker,
   Chosen,
   GivenUp,
   keyed_picker,
@@ -16,12 +17,18 @@ use std.term.pick.{
   list_rows,
   selected_item,
   without_escapes,
+  DEFINITION_PREVIEW,
+  USES_PREVIEW,
+  TESTS_PREVIEW,
 }
 use syntax.program.Package
+use package.loading.names_world
 use print.settings.Settings
-use command.line.{Options, load, settings_of}
+use command.line.{Options, LoadedProgram, load, settings_of}
+use command.refs.{uses_lines, target_id}
+use print.highlight.highlighted
 use command.view.run_view
-use command.doc.doc_shown
+use command.doc.{doc_shown, mentions_of}
 
 /// Whether a command missing its target opens a picker: standard input and
 /// output are a terminal, and `STRATA_PICKER` is not `off`.
@@ -39,10 +46,11 @@ let LEAVE_SCREEN: String = "\u{1b}[?1049l"
 
 /// The line chosen among `lines` in a picker that fills the terminal, the
 /// selected line previewed by `preview` (given the line without its
-/// colours); None when it is given up or the terminal cannot be read.
+/// colours, and the letter of the preview asked for, `start` at first); None when it is given up or the terminal cannot be read.
 pub fn picked_line(
   lines: []String,
-  preview: (String, cap disk: Files, cap console: Console) -> []String,
+  preview: (String, u8, cap disk: Files, cap console: Console) -> []String,
+  start: u8,
   cap console: Console,
   cap disk: Files,
   cap terminal: Terminal,
@@ -50,17 +58,19 @@ pub fn picked_line(
   raw := terminal.raw_mode() except { return None }
   mut reader := NEW_READER
   _ := terminal.write(ENTER_SCREEN)
-  chosen := picking(lines, preview, mut reader, cap console, cap disk, cap terminal)
+  chosen := picking(lines, preview, start, mut reader, cap console, cap disk, cap terminal)
   _ := terminal.write(LEAVE_SCREEN)
   raw.close()
   chosen
 }
 
 /// The keys read and the picker drawn until a line is chosen or the picker
-/// given up. The preview is made again only when the selection changes.
+/// given up. The preview is made again only when the selection or the
+/// preview asked for changes.
 fn picking(
   lines: []String,
-  preview: (String, cap disk: Files, cap console: Console) -> []String,
+  preview: (String, u8, cap disk: Files, cap console: Console) -> []String,
+  start: u8,
   mut reader: KeyReader,
   cap console: Console,
   cap disk: Files,
@@ -76,16 +86,26 @@ fn picking(
     Err(_) => 80,
   }
   mut picker := keyed_picker(lines, keys: [first_field(line) for line in lines])
-  mut previewed: usize? = None
+  picker = Picker { ...picker, preview: start }
+  mut previewed: (usize, u8)? = None
   mut shown_preview: []String = []
   loop {
     selected := selected_item(picker)
-    if selected != previewed {
+    now := match selected {
+      Some(index) => Some((index, picker.preview)),
+      None => None,
+    }
+    if now != previewed {
       shown_preview = match selected {
-        Some(index) => preview(without_escapes(lines.get(index) or ""), cap disk, cap console),
+        Some(index) => preview(
+          without_escapes(lines.get(index) or ""),
+          picker.preview,
+          cap disk,
+          cap console,
+        ),
         None => [],
       }
-      previewed = selected
+      previewed = now
     }
     write_commands(drawn(picker, preview: shown_preview, rows, columns), cap terminal) except {
       return None
@@ -122,21 +142,27 @@ pub fn with_picked_target(
   cap process: Process,
   cap terminal: Terminal,
 ) -> Options? {
-  program := match load(options, cap disk, cap process) {
-    Ok(loaded) => loaded.packages,
-    Err(_) => [],
+  loaded := match load(options, cap disk, cap process) {
+    Ok(loaded) => loaded,
+    Err(_) => LoadedProgram { sources: [], packages: [], files: [] },
   }
   command := options.command
   settings := settings_of(options)
   chosen := picked_line(
     lines,
-    preview: (line, cap files, cap out) -> definition_preview(
-      program,
+    preview: (line, asked, cap files, cap out) -> definition_preview(
+      loaded,
       command,
       name: first_field(line),
+      asked,
       settings,
       console: cap out,
     ),
+    start:   if command == "refs" {
+      USES_PREVIEW
+    } else {
+      DEFINITION_PREVIEW
+    },
     cap console,
     cap disk,
     cap terminal,
@@ -144,15 +170,33 @@ pub fn with_picked_target(
   Options { ...options, extras: [first_field(chosen)] }
 }
 
-/// A definition as `doc` shows it for `doc`, else as `view` does.
+/// The preview of a name: its uses (Ctrl-R), the tests and laws that name
+/// it (Ctrl-T), else the definition, as `doc` shows it for `doc` and as
+/// `view` does for the others.
 fn definition_preview(
-  program: []Package,
+  loaded: LoadedProgram,
   command, name: String,
+  asked: u8,
   settings: Settings,
   cap console: Console,
 ) -> []String {
+  program := loaded.packages
   if program.len() == 0 {
     return []
+  }
+  paint := Paint { on: true }
+  if asked == USES_PREVIEW {
+    found := uses_lines(loaded, selector: name, used_by: false, paint) or []
+    return [f"uses of {name}  (^V definition, ^T tests)", ""]
+      + if found.len() == 0 {
+        ["none"]
+      } else {
+        found
+      }
+  }
+  if asked == TESTS_PREVIEW {
+    return [f"tests and laws naming {name}  (^V definition, ^R uses)", ""]
+      + mentions_preview(program, name, settings, paint)
   }
   shown := if command == "doc" {
     doc_shown(program, selector: name, settings, json: false, cap console)
@@ -163,14 +207,38 @@ fn definition_preview(
       level:    None,
       kinds:    [],
       settings,
-      json:  false,
-      paint: Paint { on: true },
+      json: false,
+      paint,
       cap console,
     )
   }
   mut out: []String = []
   for text in shown.lines {
     out += text.split("\n")
+  }
+  out
+}
+
+/// The tests and laws of the package that name a definition, highlighted,
+/// one after another; `none` when there are none.
+fn mentions_preview(
+  program: []Package,
+  name: String,
+  settings: Settings,
+  paint: Paint,
+) -> []String {
+  own := program.last() or { return [] }
+  key := target_id(program, selector: name) or { return ["none"] }
+  world := names_world(program)
+  found := mentions_of(program, own, world, settings, key, wanted_laws: false)
+    + mentions_of(program, own, world, settings, key, wanted_laws: true)
+  if found.len() == 0 {
+    return ["none"]
+  }
+  mut out: []String = []
+  for mention in found {
+    out += highlighted(mention.text, paint).split("\n")
+    mut out.push("")
   }
   out
 }

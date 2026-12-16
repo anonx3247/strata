@@ -238,7 +238,6 @@ The store is built as a cache derived from the text (SPEC 4.5). Left:
 ### Fuzzy pickers: the rest (user, 2026-11-28)
 `view`, `doc` and `refs` with no target, and `find` with no text, open the built-in picker at a terminal. Left:
 - `strata edit`: pick a definition and edit its text in `$EDITOR`, stored on save as `edit` stores what it is given.
-- Keys in the picker: `ctrl-r` references, `ctrl-c` callers, `ctrl-t` tests and laws that mention it.
 - Pickers for `log` and `tour` once those commands exist.
 
 ### Structural search and rewrite: `strata search`
