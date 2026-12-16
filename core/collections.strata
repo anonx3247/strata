@@ -344,6 +344,23 @@ pub fn append_bytes_at(
   set_count(mut bytes, start + count)
 }
 
+/// Adds `values` at the end of `bytes`, each as its `n / 8` bytes, the lowest first: one copy of the bytes the list holds them in (`item_bits`, a little-endian target).
+pub fn append_little_endian[n: (u8 where it % 8 == 0)](mut bytes: []u8, values: []Unsigned[n]) {
+  added := count_of(values)
+  if added == 0 {
+    return
+  }
+  moved := item_bytes(count: added, width: item_bits(items_of(values)))
+  start := count_of(bytes)
+  mut bytes.make_room(total: start + moved)
+  _ := runtime_copy_bytes(
+    to:    word_of(bytes) + HEADER_WORDS * 8 + start,
+    from:  word_of(values) + HEADER_WORDS * 8,
+    count: moved,
+  )
+  set_count(mut bytes, start + moved)
+}
+
 /// The eight bytes of a list from `offset` on as one word, the first the lowest: a list holds its bytes one after another (`item_bits`).
 pub fn bytes_word(bytes: []u8, offset: usize) -> u64
   requires offset + 8 <= bytes.len() {
