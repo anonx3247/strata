@@ -314,7 +314,7 @@ pub fn alignment_start(_top: Definition) -> usize {
     TypeDefinition { type_parameters, value, .. } => {
       mut nodes: []usize = []
       after := type_parameter_nodes(type_parameters, start: 0, mut nodes)
-      after.wrapping_add(size(ExpressionNode(value)))
+      after.wrapping_add(counted_size(ExpressionNode(value)))
     },
     _ => 0,
   }
