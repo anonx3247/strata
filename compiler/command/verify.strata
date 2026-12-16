@@ -60,8 +60,9 @@ use verification.ladder.{
   kernel_seconds,
   rung_number,
 }
-use verification.kernel.names.Library
+use verification.kernel.names.{Library, KeptProof}
 use verification.kernel.stored_library.kept_library
+use verification.kernel.kept_proofs.{read_kept_proofs, keep_new_proofs}
 use verification.kernel.translate.{
   Translator,
   translator_from,
@@ -877,6 +878,7 @@ pub fn verify_packages(
   mut targets: []Target = []
   mut translator: Translator? = None
   mut base_library: Library? = None
+  mut kept_proofs: Arc[Dict[String, KeptProof]]? = None
   mut ended: Dict[String, Bool] = Dict {}
   mut equations_asked: Set[String] = Set {}
   workers := workers_of(given) except problem {
@@ -1002,7 +1004,7 @@ pub fn verify_packages(
           Some(called) => {
             found := match translator {
               Some(kept) => Ok(kept),
-              None => kept_translator(packages, base: mut base_library, cap disk, cap process),
+              None => kept_translator(packages, base: mut base_library, kept: mut kept_proofs, cap disk, cap process),
             }
             match found {
               Ok(ready) => {
@@ -1274,9 +1276,9 @@ pub fn verify_packages(
             && kept.laws_proven == laws_proven {
             kept
           } else {
-            kept_translator(packages, base: mut base_library, cap disk, cap process)
+            kept_translator(packages, base: mut base_library, kept: mut kept_proofs, cap disk, cap process)
           },
-          None => kept_translator(packages, base: mut base_library, cap disk, cap process),
+          None => kept_translator(packages, base: mut base_library, kept: mut kept_proofs, cap disk, cap process),
         }
         match found {
           Ok(found_ready) => {
@@ -1291,7 +1293,7 @@ pub fn verify_packages(
               ask,
               solver: settings.solver,
               timed,
-              cap process,
+              cap disk, cap process,
               cap clock,
             )
             if timed {
@@ -1751,10 +1753,11 @@ fn proven_in_time(
   key: Id,
   ask: KernelAsk,
   solver: String,
+  cap disk: Files,
   cap process: Process,
   cap clock: Clock,
 ) -> KernelProof? {
-  race {
+  found := race {
     kernel_proof(
       prover: prover.copy(),
       key,
@@ -1764,12 +1767,22 @@ fn proven_in_time(
     ) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
   }
+  match found {
+    Some(done) => {
+      keep_new_proofs(found: done.prover.library.kept_proofs, cap disk, cap process)
+      mut kept := done
+      kept.prover.library.kept_proofs = Dict {}
+      Some(kept)
+    },
+    None => None,
+  }
 }
 
 /// The translator for `packages` from the base library: `base` once it is read, else the store's (`kept_library`), kept in `base` for the next.
 fn kept_translator(
   packages: []Package,
   mut base: Library?,
+  mut kept: Arc[Dict[String, KeptProof]]?,
   cap disk: Files,
   cap process: Process,
 ) -> Translator ! ProofError {
@@ -1778,7 +1791,17 @@ fn kept_translator(
     None => kept_library(cap disk, cap process)!,
   }
   base = Some(library.copy())
-  translator_from(packages, library)
+  shared := match kept {
+    Some(read) => read,
+    None => {
+      loaded: Arc[Dict[String, KeptProof]] = arc {
+        read_kept_proofs(cap disk, cap process)
+      }
+      kept = Some(loaded)
+      loaded
+    },
+  }
+  Translator { ...translator_from(packages, library), kept: shared }
 }
 
 /// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it and, when `timed`, the milliseconds at which the callees were ready. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
@@ -1788,32 +1811,35 @@ fn proven_after_callees(
   ask: KernelAsk,
   solver: String,
   timed: Bool,
+  cap disk: Files,
   cap process: Process,
   cap clock: Clock,
 ) -> (KernelProof?, Translator, Int) {
   if ask is WholeLaw {
-    shared := with_callees_proven(prover, key, solver, cap process, cap clock)
+    shared := with_callees_proven(prover, key, solver, cap disk, cap process, cap clock)
     callees_ready := if timed {
       milliseconds(cap process)
     } else {
       0
     }
-    match proven_in_time(prover: restricted_to(t: shared, key), key, ask, solver, cap process, cap clock) {
+    match proven_in_time(prover: restricted_to(t: shared, key), key, ask, solver, cap disk, cap process, cap clock) {
       Some(done) => if !(done.verdict is Unknown { .. }) {
-        return (Some(done), with_strings_of(t: shared, proved: done.prover), callees_ready)
+        mut kept := with_strings_of(t: shared, proved: done.prover)
+        kept.library.kept_proofs = done.prover.library.kept_proofs
+        return (Some(done), kept, callees_ready)
       },
       None => {
         return (None, shared, callees_ready)
       },
     }
   }
-  ready := with_callees_proven(prover, key, solver, cap process, cap clock)
+  ready := with_callees_proven(prover, key, solver, cap disk, cap process, cap clock)
   callees_ready := if timed {
     milliseconds(cap process)
   } else {
     0
   }
-  match proven_in_time(prover: ready, key, ask, solver, cap process, cap clock) {
+  match proven_in_time(prover: ready, key, ask, solver, cap disk, cap process, cap clock) {
     Some(done) => (Some(done), done.prover, callees_ready),
     None => (None, ready, callees_ready),
   }
@@ -1824,6 +1850,7 @@ fn with_callees_proven(
   prover: Translator,
   key: Id,
   solver: String,
+  cap disk: Files,
   cap process: Process,
   cap clock: Clock,
 ) -> Translator {
@@ -1839,7 +1866,7 @@ fn with_callees_proven(
           key:    top.0,
           ask:    WholeLaw,
           solver,
-          cap process,
+          cap disk, cap process,
           cap clock,
         ) {
           Some(done) => {

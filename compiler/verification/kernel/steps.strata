@@ -85,6 +85,8 @@ use verification.kernel.rewrite.{
 }
 use verification.kernel.linear_arithmetic.{linear, linear_over}
 use verification.kernel.oracle.{nonlinear_question, answer_name}
+use verification.kernel.kept_proofs.{proof_key, kept_form, restored}
+use verification.kernel.names.KeptProof
 
 /// One line of a proof.
 pub type Step =
@@ -3392,6 +3394,21 @@ fn chained(
   }
 }
 
+/// The library with the law `name`: `statement`, proven by the proof `kept` from an earlier run, which the kernel checks; None when it is refused.
+pub fn proven_by(
+  library: Library,
+  name: String,
+  statement: NamedTerm,
+  kept: KeptProof,
+) -> (Library, Theorem)? {
+  statement_ := resolve(library, scope_: [], named: statement) except { return None }
+  proof := restored(library, kept)?
+  defined := proven_constant(environment: library.environment, statement: statement_, proof) except {
+    return None
+  }
+  (with_defined(library, name, environment: defined.0, id: defined.1), defined.2)
+}
+
 /// The library with the law `name`: `statement`, proven by `steps` with its leading binders as the variables and hypotheses, checked by `kernel_core.prove`, and added as a constant by `define`. Gives the theorem too.
 pub fn proven(
   library: Library,
@@ -3401,6 +3418,7 @@ pub fn proven(
 ) -> (Library, Theorem) ! ProofError {
   statement_ := resolve(library, scope_: [], named: statement)!
   whole := Goal { context: [], names: [], statement: statement_, read: None }
+  key := proof_key(library, name, statement: statement_)
   reading := with_foldings(library, term: statement_) except error {
     return refused_goal(library, step: name, goal: whole, error)
   }
@@ -3411,7 +3429,16 @@ pub fn proven(
     steps,
   ) except error { return ProofError { ...error, step: f"{name}: {error.step}" } }
   match proven_constant(environment: library.environment, statement: statement_, proof) {
-    Ok(defined) => (with_defined(library, name, environment: defined.0, id: defined.1), defined.2),
+    Ok(defined) => {
+      mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
+      match kept_form(library, proof) {
+        Some(kept) => {
+          mut larger.kept_proofs.insert(key, value: kept)
+        },
+        None => (),
+      }
+      (larger, defined.2)
+    },
     Err(error) => refused_goal(library, step: f"the kernel's check of {name}", goal: whole, error),
   }
 }

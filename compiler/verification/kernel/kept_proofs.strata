@@ -1,0 +1,192 @@
+//! Law proofs kept between runs (`~/.cache/strata/store/proofs`): each proof term the steps found, with its constants by name, so a later run, under any prover, has the kernel check it again instead of searching for it. The kernel's check decides; a kept proof it refuses is searched for anew.
+
+use std.fs.Files
+use std.process.Process
+use syntax.codec.{TreeWriter, TreeReader, TreeDecode, TreeDecodeError, put_text, take_text}
+use bytes.sha256.{sha256, hexadecimal}
+use verification.kernel.core.{Term, Constant, Inductive, Constructor, Recursor, Pi, Lambda, Apply}
+use verification.kernel.names.{Library, KeptProof, show}
+
+/// The first text of a kept proof's file, naming its layout.
+let PROOF_FORMAT: String = "strata kernel proof 1"
+
+/// What a kept proof is found by: the law's name and its statement as shown.
+pub fn proof_key(library: Library, name: String, statement: Term) -> String {
+  name + "\n" + show(library, scope_: [], term: statement)
+}
+
+/// `proof` with each constant, inductive type, constructor and recursor numbered by its place in `names`.
+pub fn kept_form(library: Library, proof: Term) -> KeptProof? {
+  mut names: []String = []
+  numbered := renamed_out(library, term: proof, mut names)?
+  KeptProof { proof: numbered, names }
+}
+
+fn name_at(mut names: []String, name: String) -> usize {
+  for at in 0..names.len() {
+    if names[at] == name {
+      return at
+    }
+  }
+  mut names.push(name)
+  names.len() - 1
+}
+
+fn renamed_out(library: Library, term: Term, mut names: []String) -> Term? {
+  match term {
+    Constant(id) => Constant(name_at(mut names, name: library.constant_names.get(id)?)),
+    Inductive(id) => Inductive(name_at(mut names, name: library.inductive_names.get(id)?)),
+    Constructor { inductive, index } => Constructor {
+      inductive: name_at(mut names, name: library.inductive_names.get(inductive)?),
+      index,
+    },
+    Recursor { inductive, level } => Recursor {
+      inductive: name_at(mut names, name: library.inductive_names.get(inductive)?),
+      level,
+    },
+    Pi { domain, body } => Pi {
+      domain: renamed_out(library, term: domain, mut names)?,
+      body:   renamed_out(library, term: body, mut names)?,
+    },
+    Lambda { domain, body } => Lambda {
+      domain: renamed_out(library, term: domain, mut names)?,
+      body:   renamed_out(library, term: body, mut names)?,
+    },
+    Apply { function, argument } => Apply {
+      function: renamed_out(library, term: function, mut names)?,
+      argument: renamed_out(library, term: argument, mut names)?,
+    },
+    _ => term,
+  }
+}
+
+/// The proof `kept` names, in `library`'s numbering: None when a name it uses is not in `library`.
+pub fn restored(library: Library, kept: KeptProof) -> Term? {
+  mut ids: []usize = []
+  for name in kept.names {
+    match library.table.get(name)? {
+      Constant(id) => mut ids.push(id),
+      Inductive(id) => mut ids.push(id),
+      _ => return None,
+    }
+  }
+  renamed_in(term: kept.proof, ids)
+}
+
+fn renamed_in(term: Term, ids: []usize) -> Term? {
+  match term {
+    Constant(at) => Constant(ids.get(at)?),
+    Inductive(at) => Inductive(ids.get(at)?),
+    Constructor { inductive, index } => Constructor { inductive: ids.get(inductive)?, index },
+    Recursor { inductive, level } => Recursor { inductive: ids.get(inductive)?, level },
+    Pi { domain, body } => Pi {
+      domain: renamed_in(term: domain, ids)?,
+      body:   renamed_in(term: body, ids)?,
+    },
+    Lambda { domain, body } => Lambda {
+      domain: renamed_in(term: domain, ids)?,
+      body:   renamed_in(term: body, ids)?,
+    },
+    Apply { function, argument } => Apply {
+      function: renamed_in(term: function, ids)?,
+      argument: renamed_in(term: argument, ids)?,
+    },
+    _ => term,
+  }
+}
+
+/// The folder kept proofs are in; None when the store is off or there is no `HOME`.
+fn proofs_folder(cap process: Process) -> String? {
+  home := process.variable("HOME")?
+  if process.variable("STRATA_STORE") == Some("off") {
+    return None
+  }
+  home + "/.cache/strata/store/proofs"
+}
+
+/// The file the proof kept for `key` is in.
+fn proof_file(folder: String, key: String) -> String {
+  folder + "/" + hexadecimal(sha256(key.bytes()))
+}
+
+/// Every proof kept in the store, by key.
+pub fn read_kept_proofs(cap disk: Files, cap process: Process) -> Dict[String, KeptProof] {
+  mut kept: Dict[String, KeptProof] = Dict {}
+  folder := proofs_folder(cap process) or { return kept }
+  files := disk.list(folder) except { return kept }
+  for file in files {
+    if !file.ends_with(".writing") {
+      match disk.read_bytes(folder + "/" + file) {
+        Ok(bytes) => match decoded(bytes) {
+          Some(entry) => {
+            mut kept.insert(key: entry.0, value: entry.1)
+          },
+          None => (),
+        },
+        Err(_) => (),
+      }
+    }
+  }
+  kept
+}
+
+fn decoded(bytes: []u8) -> (String, KeptProof)? {
+  mut reader := TreeReader {
+    bytes,
+    at: 0,
+    own_module: 0,
+    module_numbers: Dict {},
+    named_keys: Dict {},
+    types: [],
+  }
+  format := take_text(mut reader) except { return None }
+  if format != PROOF_FORMAT {
+    return None
+  }
+  key := take_text(mut reader) except { return None }
+  proof := decoded_proof(mut reader) except { return None }
+  if reader.at != bytes.len() {
+    return None
+  }
+  (key, proof)
+}
+
+fn decoded_proof(mut reader: TreeReader) -> KeptProof ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+/// Keeps each proof of `found` in the store.
+pub fn keep_new_proofs(
+  found: Dict[String, KeptProof],
+  cap disk: Files,
+  cap process: Process,
+) {
+  folder := proofs_folder(cap process) or { return }
+  mut made := false
+  for (key, proof) in found {
+    path := proof_file(folder, key)
+    if !disk.exists(path) {
+      if !made {
+        _ := disk.make_folder(folder)
+        made = true
+      }
+      mut writer := TreeWriter {
+        out: [],
+        own_module: 0,
+        module_paths: [],
+        key_names: Dict {},
+        types: Dict {},
+      }
+      put_text(mut writer, text: PROOF_FORMAT)
+      put_text(mut writer, text: key)
+      proof.encode(mut writer)
+      written := path + ".writing"
+      match disk.write_bytes(path: written, contents: writer.out) {
+        Ok(_) => {
+          _ := disk.rename(from: written, to: path)
+        },
+        Err(_) => (),
+      }
+    }
+  }
+}
