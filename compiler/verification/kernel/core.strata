@@ -86,7 +86,7 @@ pub type InductiveGroup = {
 
 /// A constant: its type, its value when defined, the oracle that claimed it when admitted, and the oracle constants its value rests on.
 derive TreeEncode, TreeDecode for
-type ConstantEntry = { statement: Term, value: Term?, oracle: String?, basis: []usize }
+type ConstantEntry = { statement: Term, body: Term?, oracle: String?, basis: []usize }
 
 derive TreeEncode, TreeDecode for
 type ConstructorEntry = { statement: Term, fields: []Term, recursive: []usize? }
@@ -103,7 +103,7 @@ type InductiveEntry = {
 /// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one; the store gives back one they made, unchecked (`stored_library`).
 pub derive TreeEncode, TreeDecode for
 type Environment = {
-  constants:  []ConstantEntry,
+  constants:  []Arc[ConstantEntry],
   inductives: []InductiveEntry,
   /// The defined constants delta unfolds only where each argument reduces to an integer literal: elsewhere they are read by their lemmas.
   opaque: []usize = [],
@@ -143,7 +143,7 @@ pub fn constant_value(environment: Environment, id: usize) -> Term? ! KernelErro
   if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
-  environment.constants[id].value
+  environment.constants[id].body
 }
 
 /// The oracle that claimed the constant `id`, when it was admitted.
@@ -1400,11 +1400,13 @@ fn with_checked_constant(environment: Environment, statement, value: Term) -> (E
       ...environment,
       constants: environment.constants
         + [
-          ConstantEntry {
-            statement,
-            value: value,
-            oracle: None,
-            basis: term_basis(environment, term: value),
+          arc {
+            ConstantEntry {
+              statement,
+              body: value,
+              oracle: None,
+              basis: term_basis(environment, term: value),
+            }
           },
         ],
     },
@@ -1453,7 +1455,7 @@ pub fn declare(environment: Environment, statement: Term) -> (Environment, usize
     Environment {
       ...environment,
       constants: environment.constants
-        + [ConstantEntry { statement, value: None, oracle: None, basis: [] }],
+        + [arc { ConstantEntry { statement, body: None, oracle: None, basis: [] } }],
     },
     id,
   )
@@ -1471,7 +1473,7 @@ pub fn admit(
     Environment {
       ...environment,
       constants: environment.constants
-        + [ConstantEntry { statement, value: None, oracle: oracle, basis: [id] }],
+        + [arc { ConstantEntry { statement, body: None, oracle: oracle, basis: [id] } }],
     },
     id,
   )

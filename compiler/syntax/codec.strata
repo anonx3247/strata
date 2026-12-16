@@ -382,6 +382,21 @@ impl[T: TreeDecode] TreeDecode for T? {
   }
 }
 
+impl[T: TreeEncode] TreeEncode for Arc[T] {
+  fn encode(self, mut writer: TreeWriter) {
+    self.held().encode(mut writer)
+  }
+}
+
+impl[T: TreeDecode] TreeDecode for Arc[T] {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    held := T.decode(mut reader)!
+    Ok(arc {
+      held
+    })
+  }
+}
+
 impl[K: TreeEncode, V: TreeEncode] TreeEncode for Dict[K, V] {
   fn encode(self, mut writer: TreeWriter) {
     put_number(mut writer, value: u64(self.len()))
