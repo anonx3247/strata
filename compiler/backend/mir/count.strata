@@ -502,13 +502,15 @@ fn with_library_results(
 /// `counted_program`, given its context.
 fn counted_with(_program: Program, context: CountingContext) -> Program {
   results := context.results
+  (keeping, prepared_all) := keeping_and_prepared(_program, results, library: context.library)
   counting := Counting {
     results,
-    keeping: keeping_of(_program, results, library: context.library),
+    keeping,
     parts: _program.aggregate_parts,
     finishes: context.finishes,
     owning: owning_of(results),
     unwinds: program_unwinds(program: _program),
+    prepared: prepared_all,
   }
   Program {
     functions: spread(context: counting, items: _program.functions, work: counted_at),
@@ -534,6 +536,8 @@ type Counting = {
   owning: Set[String],
   /// What the program's calls may unwind (`program_unwinds`).
   unwinds: Unwinds,
+  /// Each routine's facts and copies left out as finding the kept parameters had them (`prepared`), by position: `counted_at` takes them for a routine that keeps nothing.
+  prepared: []Prepared = [],
 }
 
 /// The routines whose result kind `results` gives counted.
@@ -549,10 +553,11 @@ fn owning_of(results: Dict[String, Kind]) -> Set[String] {
 
 /// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
 fn counted_at(counting: Counting, position: usize, function: Routine) -> Routine {
-  mut counted_routine := counted(
-    results: counting.results,
-    keeping: counting.keeping,
-    routine: function,
+  mut counted_routine := counted_reusing(
+    results:  counting.results,
+    keeping:  counting.keeping,
+    prepared: counting.prepared.get(position),
+    routine:  function,
   )
   counted_routine.cleanups = routine_cleanups(
     owning:  counting.owning,
@@ -866,6 +871,15 @@ fn keeping_of(
   results: Dict[String, Kind],
   library: Dict[String, LibraryRoutine] = Dict {},
 ) -> Dict[String, Set[ValueIndex]] {
+  keeping_and_prepared(_program, results, library).0
+}
+
+/// `keeping_of`, with each routine's `Prepared`, by position.
+fn keeping_and_prepared(
+  _program: Program,
+  results: Dict[String, Kind],
+  library: Dict[String, LibraryRoutine] = Dict {},
+) -> (Dict[String, Set[ValueIndex]], []Prepared) {
   preparing := Preparing { results, borrowing: always_borrowing(_program) }
   prepared_all: []Prepared = spread(context: preparing, items: _program.functions, work: prepared)
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
@@ -951,7 +965,7 @@ fn keeping_of(
       None => {},
     }
   }
-  keeping
+  (keeping, prepared_all)
 }
 
 /// What finding the kept parameters takes from the whole program: its routines' result kinds, and the routines that keep no parameter (`always_borrowing`).
@@ -959,6 +973,9 @@ type Preparing = { results: Dict[String, Kind], borrowing: Set[String] }
 
 /// What finding the kept parameters needs of one routine: the routine without copies, its hand-offs, the parameters of callees it passes a value of no known kind (`unknown_arguments`), and its counted parameters that it does not refuse to keep.
 type Prepared = {
+  /// `complete_kinds` of the routine, keeping nothing.
+  facts: Facts,
+  /// `without_copies` of `facts` and the routine.
   direct:    Routine,
   hand_offs: HandOffs,
   unknown:   Dict[String, Set[ValueIndex]],
@@ -973,6 +990,7 @@ fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared
   unknown_arguments(facts, routine, mut unknown)
   if routine.by_hand || preparing.borrowing.contains(routine.name) {
     return Prepared {
+      facts,
       direct,
       hand_offs: HandOffs { refused: index_set(), given: [], calls: [] },
       unknown,
@@ -987,7 +1005,7 @@ fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared
       mut held.push(ValueIndex(parameter))
     }
   }
-  Prepared { direct, hand_offs: found, unknown, held }
+  Prepared { facts, direct, hand_offs: found, unknown, held }
 }
 
 /// What the pass knows of a routine before it rewrites it: each counted value's and slot's kind, the values that are never a block's address, the slots only lent a parameter, the slots whose address is taken, and the parameters the routine keeps.
@@ -2223,6 +2241,23 @@ pub fn counted(
   counted_from(facts, direct: without_copies(facts, routine), keeping, routine)
 }
 
+/// `counted`, taking the facts and copies left out from `prepared` when the routine keeps nothing: `prepared` found them keeping nothing too.
+fn counted_reusing(
+  results: Dict[String, Kind],
+  keeping: Dict[String, Set[ValueIndex]],
+  prepared: Prepared?,
+  routine: Routine,
+) -> Routine {
+  match prepared {
+    Some(found) => if !routine.by_hand && keeping.get(routine.name) is None {
+      counted_from(facts: found.facts, direct: found.direct, keeping, routine)
+    } else {
+      counted(results, keeping, routine)
+    },
+    None => counted(results, keeping, routine),
+  }
+}
+
 /// `counted`, given the routine's facts and the routine without copies those facts give.
 fn counted_from(
   facts: Facts,
@@ -3147,3 +3182,37 @@ law counts_are_invisible(translated: TranslatedProgram, world: World, steps: Int
     second: run(program: counted_program(translated), world, counts: Ignored, steps),
   )
   by ?proof_of_counts_are_invisible
+
+/// A routine that keeps nothing counts the same from the facts and copies left out found keeping nothing (as `prepared` has them) as from its own.
+law reused_facts_count_alike(
+  results: Dict[String, Kind],
+  keeping: Dict[String, Set[ValueIndex]],
+  hand_offs: HandOffs,
+  unknown: Dict[String, Set[ValueIndex]],
+  held: []ValueIndex,
+  routine: Routine,
+)
+  requires !routine.by_hand && keeping.get(routine.name) is None
+  holds counted_reusing(
+    results,
+    keeping,
+    prepared: Prepared {
+      facts: complete_kinds(results, kept: Set {}, routine),
+      direct: without_copies(facts: complete_kinds(results, kept: Set {}, routine), routine),
+      hand_offs,
+      unknown,
+      held,
+    },
+    routine,
+  )
+    == counted(results, keeping, routine)
+
+/// `prepared` finds a routine's facts keeping nothing, and the copies left out those facts give.
+law prepared_keeps_nothing(preparing: Preparing, position: usize, routine: Routine)
+  holds prepared(preparing, position, routine).facts
+    == complete_kinds(results: preparing.results, kept: Set {}, routine)
+    && prepared(preparing, position, routine).direct
+      == without_copies(
+        facts: complete_kinds(results: preparing.results, kept: Set {}, routine),
+        routine,
+      )
