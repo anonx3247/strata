@@ -16,9 +16,7 @@ use backend.mir.{
   Drop,
   Release,
   Code,
-  decode,
   routines_of,
-  encode,
   CountedBy,
 }
 use parallel.spread.spread
@@ -72,9 +70,9 @@ pub fn alike_merged(program: Program) -> Program {
   count := functions.len()
   while index < count {
     if keeps.item(index) {
-      mut routine := decode(code: functions.item(index))
-      rename_in_place(mut routine, merged)
-      mut kept.push(encode(routine))
+      mut code := functions.item(index)
+      code_renamed(mut code, merged)
+      mut kept.push(code)
     }
     index += 1
   }
@@ -83,6 +81,23 @@ pub fn alike_merged(program: Program) -> Program {
   result.aggregate_parts = parts
   result.owned_releases = owned
   result
+}
+
+/// `rename_in_place` on the flat form: its own name, the names its instructions and kinds hold (the code's names) and its result's kind.
+fn code_renamed(mut code: Code, merged: Dict[String, String]) {
+  rename := (name: String) -> merged.get(name) or name
+  if merged.contains(code.header.name) {
+    code.header.name = rename(name: code.header.name)
+  }
+  for number in 0..code.names.len() {
+    name := code.names.item(number)
+    if merged.contains(name) {
+      mut code.names.put(index: number, item: rename(name))
+    }
+  }
+  if kind_names_merged(kind: code.header.result_kind, merged) {
+    code.header.result_kind = renamed_kind(kind: code.header.result_kind, rename)
+  }
 }
 
 /// A routine renamed by `rename_in_place`.
