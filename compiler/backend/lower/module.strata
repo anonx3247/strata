@@ -15338,7 +15338,7 @@ fn shifted_addresses(_routine: Routine, texts: []usize, integers: usize) -> Rout
   Routine { ..._routine, blocks }
 }
 
-/// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code. `core.build.definitions_hash` gives the packages' hash in a `release` build, and `dev_hash()` in any other (SPEC.md 8.8).
+/// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code. `core.build.definitions_hash` gives the packages' hash in a `release` build, and `dev_hash()` in any other (SPEC.md 8.8). `made_index` is `lowering_index(packages)`, made here when it is None.
 pub fn lower_program(
   packages: []Package,
   left_out: Set[String],
@@ -15348,8 +15348,9 @@ pub fn lower_program(
   boxed: Set[String] = Set {},
   tagged: Set[Id] = Set {},
   library: LibraryFacts? = None,
+  made_index: Index? = None,
 ) -> Program ! []Problem {
-  index := with_made_types(index: build_index(packages))
+  index := made_index or lowering_index(packages)
   packages_hash := if release {
     hexadecimal(definitions_hash(packages))
   } else {
@@ -15375,6 +15376,11 @@ pub fn lower_program(
     },
     library,
   )
+}
+
+/// The index `lower_program` lowers `packages` from, made before lowering when nothing else is given.
+pub fn lowering_index(packages: []Package) -> Index {
+  with_made_types(index: build_index(packages))
 }
 
 /// The record definitions `library` holds tagged, by their keys in `index`.
