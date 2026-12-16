@@ -2416,6 +2416,21 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
         }
         apply(mut state, position: value.position, function, arguments, call_mark: mark, expected)
       },
+      WrittenBracket { base, items } => if mark == MarkedMutable && range_index(value) is None {
+        subject := infer(mut state, written: base, expected: None)
+        key := index_key(mut state, position, items)
+        method := state.core.index_lend
+        operator_call(mut state, position, method, operands: [subject, key])
+      } else {
+        if mark == MarkedMove {
+          return moved_value(mut state, position, value, expected)
+        }
+        refuse(
+          mut state,
+          position,
+          message: "a view `mut a[i..j]` is lent only as an argument: it is never stored or returned",
+        )
+      },
       _ => {
         if mark == MarkedMove {
           return moved_value(mut state, position, value, expected)
@@ -3389,7 +3404,7 @@ fn range_index(_written: WrittenExpression) -> (WrittenExpression, WrittenExpres
   }
 }
 
-/// What a lent place `mut xs[k]` is taken out as: `mut a.lend_range(i..j)` for a view `mut a[i..j]`, which the callee changes where it is; else the element `xs[k]` itself.
+/// What a lent place `mut xs[k]` is taken out as: `mut a.lend_range(i..j)` for a view `mut a[i..j]`, which the callee changes where it is; else `mut xs[k]`, `Index.lend`.
 fn lent_value(position: usize, place: WrittenExpression) -> WrittenExpression {
   match range_index(place) {
     Some(parts) => WrittenExpression {
@@ -3419,12 +3434,16 @@ fn lent_value(position: usize, place: WrittenExpression) -> WrittenExpression {
         },
       },
     },
-    None => place,
+    None => WrittenExpression {
+      position,
+      annotation: None,
+      form: WrittenMarked { mark: MarkedMutable, value: place },
+    },
   }
 }
 
 /// `f(…, mut xs[i], …)` as the block that lends the element (SPEC.md 6.11):
-/// it is taken out into a nameless variable, the call changes that, and it is
+/// it is taken out into a nameless variable with `Index.lend`, the call changes that, and it is
 /// set back with `Index.set`. None for a call that lends nothing.
 fn lending(
   position: usize,
@@ -8490,7 +8509,7 @@ fn has_bracket(_written: WrittenExpression) -> Bool {
 }
 
 /// A nested place assigned from the inside out (SPEC.md 2.8): an element of a
-/// place that is no variable is set in a nameless copy of that place, which
+/// place that is no variable is set in a nameless variable given that place (lent with `Index.lend` when it is an element), which
 /// is then assigned back; a field of an element is the element updated.
 fn place_statements(
   position: usize,
@@ -8503,6 +8522,15 @@ fn place_statements(
         return [written_assign(position, marked: true, place, value)]
       }
       temporary := f"0place{depth}"
+      taken := if base.form is (WrittenBracket { .. }) && range_index(base) is None {
+        WrittenExpression {
+          position,
+          annotation: None,
+          form: WrittenMarked { mark: MarkedMutable, value: base },
+        }
+      } else {
+        base
+      }
       copy := WrittenStatement {
         position,
         comments: [],
@@ -8512,7 +8540,7 @@ fn place_statements(
             annotation: None,
             form: WrittenBinding { name: temporary, mutable: true },
           },
-          value: base,
+          value: taken,
         },
       }
       inner := written(

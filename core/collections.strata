@@ -1710,6 +1710,17 @@ impl[I: Integer, T] Index[I, T] for []T {
     requires key.to_int() < self.len().to_int() {
     mut self.put(index: key.as_index(), item: value)
   }
+  /// The item taken out where the list is when its block may be changed there, its place left the empty word until `set` puts it back; else a copy.
+  fn lend(mut self, key: I where 0 <= it.to_int()) -> T
+    requires key.to_int() < self.len().to_int() {
+    index := word_of(key.as_index())
+    taken := item_load(buffer: items_of(self), index)
+    if changeable(self) {
+      item_store(buffer: items_of(self), index, value: value_of(0))
+      release(taken)
+    }
+    taken
+  }
 }
 
 /// SPEC.md 8.4 `append_associative`: appending is associative.
