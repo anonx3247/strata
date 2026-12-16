@@ -1,0 +1,47 @@
+//! A contract method with a type parameter of its own, called through a bound.
+
+use std.io.Console
+
+/// A change to a number.
+contract Change {
+  fn number(self, value: s64) -> s64
+}
+
+/// A value whose numbers a change can reach.
+contract Item {
+  fn changed[C: Change](self, change: C) -> Self
+}
+
+/// Doubles a number.
+type Double = {}
+
+impl Change for Double {
+  fn number(self, value: s64) -> s64 {
+    value.wrapping_mul(2)
+  }
+}
+
+/// One number.
+type Box = { value: s64 }
+
+impl Item for Box {
+  fn changed[C: Change](self, change: C) -> Box {
+    Box { value: change.number(value: self.value) }
+  }
+}
+
+/// Each item with `change` applied.
+fn all_changed[T: Item, C: Change](items: []T, change: C) -> []T {
+  mut out: []T = list_with_room(room: items.len())
+  for item in items {
+    mut out.push(item.changed(change))
+  }
+  out
+}
+
+fn main(cap console: Console) {
+  boxes := all_changed(items: [Box { value: 3 }, Box { value: 5 }], change: Double {})
+  for one in boxes {
+    console.print(f"{one.value}")
+  }
+}
