@@ -1,0 +1,7 @@
+// expect: an index in a `modifies` place is of a list
+type Table = { counts: Dict[String, Int] }
+
+fn count(mut table: Table, name: String)
+  modifies table.counts[name] {
+  table.counts[name] = 1
+}
