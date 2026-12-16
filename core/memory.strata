@@ -85,6 +85,11 @@ use run_model.{
   held_only_within,
   frozen_end,
   count_at,
+  ScopeId,
+  scope_begin,
+  scope_end,
+  moved_into_scope,
+  unwritten,
 }
 
 /// A value with one owner and no count: never copied, only moved with `move`.
@@ -928,6 +933,16 @@ law owned_is_deep(run: Run, owner, inner: Block, at: Time)
     && !is_static(run, block: inner)
     && !is_cell(run, block: inner)
   holds count_at(run, block: inner, at) == 1
+
+/// A value moved into a scope keeps its counts while the scope runs (SPEC.md 9.6): no task of the scope counts its blocks. Stated over the run model, not proven by `verify`: it is a fact about every task of the scope at once; `check`'s refusal of keeping and the lent copies' counting (law `borrowed_never_counted`) are its proof.
+law scope_moved_counts_kept(run: Run, scope_: ScopeId, moved: Block, at: Time)
+  requires moved_into_scope(run, block: moved, scope_, at)
+  holds count_at(run, block: moved, at) == count_at(run, block: moved, at: scope_begin(run, scope_))
+
+/// A value moved into a scope is the parent's again at the scope's end, unchanged (SPEC.md 9.6): no word of its blocks is written while the scope runs. Stated over the run model, its proof `check`'s refusal of writes, as for `scope_moved_counts_kept`.
+law scope_moved_unchanged(run: Run, scope_: ScopeId, moved: Block, at: Time)
+  requires moved_into_scope(run, block: moved, scope_, at)
+  holds unwritten(run, block: moved, from: scope_begin(run, scope_), until: scope_end(run, scope_))
 
 /// A function value given to a task captures only what crosses (SPEC.md 9.6): each block it points to is frozen, static, a cell, counted atomically, an `Owned`'s, or another such function value.
 law function_value_crosses(run: Run, closure, captured: Block, at: Time)
