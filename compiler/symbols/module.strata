@@ -34,7 +34,9 @@ pub fn find(table: Symbols, text: String) -> Symbol?
     return None
   }
   start := usize(text.hash() % u64(room))
-  for probe in 0..room {
+  mut probe: usize = 0
+  while probe < room
+    decreases room - probe {
     slot := table.slots[(start + probe) % room]
     if slot == 0 {
       return None
@@ -43,53 +45,69 @@ pub fn find(table: Symbols, text: String) -> Symbol?
     if usize(number) < table.texts.len() && table.texts[usize(number)] == text {
       return Symbol(number)
     }
+    probe += 1
   }
   None
 }
 
 /// The symbol of `text` in `table`, added when the table lacks it.
 pub fn intern(mut table: Symbols, text: String) -> Symbol
+  ensures table.texts.slice(from: 0, to: old table.texts.len()) == old table.texts
   ensures old table.texts.len() >= SYMBOLS_BOUND
     || holds_symbol(table, symbol: it) && text_of(table, symbol: it) == text {
   match find(table, text) {
     Some(found) => found,
     None => {
+      if table.texts.len() >= SYMBOLS_BOUND {
+        return 0
+      }
       number := u32(table.texts.len()) except 0
       mut table.texts.push(text)
-      if table.texts.len() * 2 > table.slots.len() {
-        table.slots = index_of(texts: table.texts, room: table.texts.len() * 4)
-      } else {
-        at := free_slot(slots: table.slots, text)
-        mut table.slots.put(index: at, item: number + 1)
-      }
+      table.slots = slots_with(slots: table.slots, texts: table.texts, text, number)
       number
     },
   }
 }
 
-/// The place `text` takes in `slots`: the first free one from its hash on.
-fn free_slot(slots: []u32, text: String) -> usize
-  ensures slots.len() == 0 || it < slots.len() {
+/// `slots` with `text`, the last of `texts`, at its free slot as `number`: an index of `texts` made anew at four slots a text when `slots` would be more than half full.
+fn slots_with(slots: []u32, texts: []String, text: String, number: u32) -> []u32 {
+  if texts.len() * 2 > slots.len() {
+    index_of(texts, room: texts.len() * 4)
+  } else {
+    placed(slots, text, item: number.saturating_add(1))
+  }
+}
+
+/// `slots` with `item` at the free slot of `text`: the first free one from its hash on.
+fn placed(slots: []u32, text: String, item: u32) -> []u32
+  ensures it.len() == slots.len() {
   room := slots.len()
   if room == 0 {
-    return 0
+    return slots
   }
   start := usize(text.hash() % u64(room))
-  for probe in 0..room {
+  mut probe: usize = 0
+  while probe < room
+    decreases room - probe {
     at := (start + probe) % room
     if slots[at] == 0 {
-      return at
+      mut changed := slots
+      mut changed.put(index: at, item)
+      return changed
     }
+    probe += 1
   }
-  start
+  slots
 }
 
 /// An index of `room` slots over `texts`, each at its free slot.
 fn index_of(texts: []String, room: usize where it > 0) -> []u32 {
   mut slots: []u32 = filled_list(count: room, item: 0)
-  for (number, text) in texts.enumerate() {
-    at := free_slot(slots, text)
-    mut slots.put(index: at, item: u32(number + 1) except 0)
+  mut number: usize = 0
+  while number < texts.len()
+    decreases texts.len() - number {
+    slots = placed(slots, text: texts[number], item: (u32(number) except 0).saturating_add(1))
+    number += 1
   }
   slots
 }
