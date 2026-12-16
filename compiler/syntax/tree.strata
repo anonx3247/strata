@@ -260,14 +260,20 @@ impl TreeDecode for Expression {
   }
 }
 
-/// Writes a node's type: 0 for none, 1 and its place when a type of the same bytes was written before, else 2 and its bytes, written with a table of its own so the same type always has the same bytes.
+/// Writes a node's type: 0 for none, 1 and its place when a type of the same bytes was written before, else 2 and its bytes, whose own types refer to the same table.
 pub fn put_type(mut writer: TreeWriter, type_: Expression?) {
   match type_ {
     None => put_number(mut writer, value: 0),
     Some(held) => {
-      mut whole := TreeWriter { ...writer, out: [], types: Dict {}, by_place: false }
-      held.encode(writer: mut whole)
-      match writer.types.get(whole.out) {
+      outer := writer.out
+      by_place := writer.by_place
+      writer.out = []
+      writer.by_place = false
+      held.encode(mut writer)
+      whole := writer.out
+      writer.out = outer
+      writer.by_place = by_place
+      match writer.types.get(whole) {
         Some(place) => {
           put_number(mut writer, value: 1)
           put_number(mut writer, value: place)
@@ -275,8 +281,8 @@ pub fn put_type(mut writer: TreeWriter, type_: Expression?) {
         None => {
           put_number(mut writer, value: 2)
           place := u64(writer.types.len())
-          put_bytes(mut writer, bytes: whole.out)
-          mut writer.types.insert(key: whole.out, value: place)
+          put_bytes(mut writer, bytes: whole)
+          mut writer.types.insert(key: whole, value: place)
         },
       }
     },
@@ -294,11 +300,7 @@ pub fn take_type(mut reader: TreeReader) -> Expression? ! TreeDecodeError {
     held := reader.types.get(usize(place)) or { return UnknownType }
     return Ok(Some(held))
   }
-  outer := reader.types
-  reader.types = []
-  read := Expression.decode(mut reader)
-  reader.types = outer
-  held := read!
+  held := Expression.decode(mut reader)!
   mut reader.types.push(held)
   Ok(Some(held))
 }
