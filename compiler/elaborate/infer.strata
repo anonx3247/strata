@@ -237,7 +237,7 @@ use elaborate.world.{
   ConstantStorage,
   MutableGlobalStorage,
   made_key,
-  made_shape,
+  made_shape_and_members,
   Type,
   named_capability,
   contract_under_capability,
@@ -1420,6 +1420,56 @@ fn type_entry(mut state: State, written: WrittenExpression) -> Entry? {
   }
 }
 
+/// `type_entry`, or for a plain name a member the expected type's type function makes (SPEC.md 6.7), found by its name through that type.
+fn type_entry_expected(mut state: State, written: WrittenExpression, expected: Type?) -> Entry? {
+  match type_entry(mut state, written) {
+    Some(entry) => entry,
+    None => match written.form {
+      WrittenName { name } => made_member_entry(
+        mut state,
+        position: written.position,
+        name,
+        expected,
+      ),
+      _ => None,
+    },
+  }
+}
+
+/// `find_global`, or a member named `name` the expected type's type function makes.
+fn global_or_made(mut state: State, position: usize, name: String, expected: Type?) -> Entry? {
+  match find_global(mut state, name) {
+    Some(entry) => entry,
+    None => made_member_entry(mut state, position, name, expected),
+  }
+}
+
+/// The member named `name` that the type function applied in `expected` makes in its sum (SPEC.md 6.7): None when `expected` is no made sum or makes no such member.
+fn made_member_entry(mut state: State, position: usize, name: String, expected: Type?) -> Entry? {
+  (key, arguments) := match top(state, declared: expected?) {
+    TypeNamed { key, arguments } => (key, arguments),
+    _ => return None,
+  }
+  apply_type_function(mut state, position, function: key, arguments)
+  shape := state.world.made.get(made_key(function: key, arguments)?)?
+  members := match shape {
+    SumShape { members } => members,
+    _ => return None,
+  }
+  for member in members {
+    match member {
+      TypeNamed { key: member_key, .. } => match state.world.members.get(member_key) {
+        Some(info) => if info.made_in is Some(_) && info.name == name {
+          return Entry { key: member_key, public: true, kind: MemberEntry }
+        },
+        None => (),
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
 fn written(position: usize, form: WrittenExpressionForm) -> WrittenExpression {
   WrittenExpression { position, annotation: None, form }
 }
@@ -2005,16 +2055,13 @@ fn apply_type_function(mut state: State, position: usize, function: Id, argument
     return
   }
   name := state.world.names.get(function) or "?"
-  match made_shape(world: state.world, function, arguments) {
-    Ok(shape) => {
-      if shape is (SumShape { .. }) {
-        report(
-          mut state,
-          position,
-          message: f"`{name}` makes a sum: applying a type function that makes a `Sum` is not built yet (SPEC.md 6.7)",
-        )
+  match made_shape_and_members(world: state.world, function, arguments) {
+    Ok(made) => {
+      for member in made.members {
+        mut state.world.members.insert(key: member.key, value: member)
+        mut state.world.names.insert(key: member.key, value: member.name)
       }
-      mut state.world.made.insert(key: known, value: shape)
+      mut state.world.made.insert(key: known, value: made.shape)
     },
     Err(reason) => report(mut state, position, message: f"`{name}[…]` can't be made: {reason}"),
   }
@@ -2348,7 +2395,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
         }
         place += 1
       }
-      match find_global(mut state, name) {
+      match global_or_made(mut state, position, name, expected) {
         Some(entry) => global_value(mut state, position, entry, expected),
         None => match bound_law(mut state, name, only: None) {
           Some(stated) => law_value(mut state, position, stated),
@@ -4552,7 +4599,7 @@ fn record(
   mut declared_fields: []FieldInfo = []
   match record_name {
     Some(written_name) => {
-      entry := type_entry(mut state, written: written_name) or {
+      entry := type_entry_expected(mut state, written: written_name, expected) or {
         return refuse(
           mut state,
           position: written_name.position,
@@ -7602,7 +7649,7 @@ fn pattern_node(
           },
           None => (),
         }
-        match find_global(mut state, name) {
+        match global_or_made(mut state, position, name, expected: expected) {
           Some(entry) => {
             is_atom := match state.world.members.get(entry.key) {
               Some(member) => member.payload == AtomPayload,
@@ -7637,7 +7684,7 @@ fn pattern_node(
     },
     WrittenLiteralPattern { value } => constant_pattern(mut state, position, value, expected),
     WrittenNamedPattern { named: named_written, arguments } => {
-      entry := type_entry(mut state, written: named_written) or {
+      entry := type_entry_expected(mut state, written: named_written, expected: expected) or {
         return refuse_pattern(mut state, position, expected, message: "no such member is in scope")
       }
       match state.world.members.get(entry.key) {
@@ -7804,7 +7851,7 @@ fn pattern_node(
       mut member_key: Id? = None
       match record_name {
         Some(written_name) => {
-          entry := type_entry(mut state, written: written_name) or {
+          entry := type_entry_expected(mut state, written: written_name, expected: expected) or {
             return refuse_pattern(
               mut state,
               position,
