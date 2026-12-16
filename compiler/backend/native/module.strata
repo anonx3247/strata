@@ -75,7 +75,7 @@ fn limbs_of(value: Int) -> []u64 {
   limbs
 }
 
-/// The object of `part`: its routines, its constants and, when it holds the entry, `main`, the unwinding stop routine and the program's identity.
+/// The object of `part`: its routines, its constants and, when it holds the entry, `main`, the unwinding stop routine and the program's identity. The entry routine, when the part builds it, is under the local symbol `strata.entry`: a name the runtime's traces leave out, as they leave out `main`, which LLVM's builds take the entry into.
 pub fn native_part(part: ModulePlan) -> NativePart {
   mut symbols := SymbolTable { names: [], numbers: Dict {}, defined: Set {} }
   mut placed: Dict[u32, Placed] = Dict {}
@@ -132,10 +132,25 @@ pub fn native_part(part: ModulePlan) -> NativePart {
       Err(_) => mut left_for_llvm.push(function.name),
     }
   }
+  mut local_routines: Set[u32] = Set {}
   match part.entry {
     Some(entry) => {
-      mut routines.push(main_routine(mut symbols, entry))
+      entry_symbol := symbol_number(table: mut symbols, name: symbol_name(entry))
+      called := if routines.any(routine -> routine.symbol == entry_symbol) {
+        own := symbol_number(table: mut symbols, name: "_strata.entry")
+        routines = [if routine.symbol == entry_symbol {
+          AssemblyRoutine { ...routine, symbol: own }
+        } else {
+          routine
+        } for routine in routines]
+        mut local_routines.insert(own)
+        own
+      } else {
+        entry_symbol
+      }
+      mut routines.push(main_routine(mut symbols, entered: called))
       mut routines.push(unwind_stop_routine(mut symbols))
+      mut local_routines.insert(symbol_number(table: mut symbols, name: "_strata.unwind_stop"))
       unwound := symbol_number(table: mut symbols, name: "strata.unwound_text")
       aligned_to_word(out: mut constants)
       mut placed.insert(
@@ -188,7 +203,7 @@ pub fn native_part(part: ModulePlan) -> NativePart {
       value: Placed {
         section: CodeSection,
         offset: u64(start),
-        external: (symbols.names.get(usize(routine.symbol)) or "") != "_strata.unwind_stop",
+        external: !local_routines.contains(routine.symbol),
       },
     )
     mut unwind.push(
@@ -224,12 +239,11 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   }
 }
 
-/// `main`: gives the runtime the stop routine `strata.unwind_stop`, starts the runtime with its two arguments, and returns the entry's word as its status.
-fn main_routine(mut symbols: SymbolTable, entry: String) -> AssemblyRoutine {
+/// `main`: gives the runtime the stop routine `strata.unwind_stop`, starts the runtime with its two arguments, and returns the word of the entry (under the symbol `entered`) as its status.
+fn main_routine(mut symbols: SymbolTable, entered: u32) -> AssemblyRoutine {
   stop_word := symbol_number(table: mut symbols, name: "_strata_unwind_stop")
   stop_routine := symbol_number(table: mut symbols, name: "_strata.unwind_stop")
   start := symbol_number(table: mut symbols, name: "_strata_start")
-  entered := symbol_number(table: mut symbols, name: symbol_name(entry))
   AssemblyRoutine {
     symbol: symbol_number(table: mut symbols, name: "_main"),
     parameters: 2,
