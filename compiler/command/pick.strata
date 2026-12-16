@@ -64,10 +64,10 @@ pub fn picked_line(
   chosen
 }
 
-/// The keys read and the picker drawn until a line is chosen or the picker
+/// The keys read and the picker drawn, on a terminal already in raw mode, until a line is chosen or the picker
 /// given up. The preview is made again only when the selection or the
 /// preview asked for changes.
-fn picking(
+pub fn picking(
   lines: []String,
   preview: (String, u8, cap disk: Files, cap console: Console) -> []String,
   start: u8,
@@ -173,7 +173,7 @@ pub fn with_picked_target(
 /// The preview of a name: its uses (Ctrl-R), the tests and laws that name
 /// it (Ctrl-T), else the definition, as `doc` shows it for `doc` and as
 /// `view` does for the others.
-fn definition_preview(
+pub fn definition_preview(
   loaded: LoadedProgram,
   command, name: String,
   asked: u8,

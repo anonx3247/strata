@@ -1,0 +1,594 @@
+//! A modal text buffer as a pure state machine: lines, a cursor, normal and insert modes with vi's keys, and an undo history; the keys it does not know are given back to the program.
+
+use term.keys.{
+  Key,
+  Character,
+  Paste,
+  Enter,
+  Tab,
+  Backspace,
+  Delete,
+  Escape,
+  Up,
+  Down,
+  Left,
+  Right,
+  Home,
+  End,
+  PageUp,
+  PageDown,
+}
+use term.keys.sequence_length
+
+/// Whether keys type text or move and change it.
+pub type Mode =
+  | Normal
+  | Insert
+
+/// A state the buffer can go back to: its lines and its cursor.
+pub type Snapshot = { pub lines: []String, pub row: usize, pub column: usize }
+
+/// What a text buffer holds. `column` is a byte index into the cursor's line, at a code point's start; `pending` is the first key of a two-key command (`g`, `d`), 0 when none.
+pub type Text = {
+  pub lines:   []String,
+  pub row:     usize,
+  pub column:  usize,
+  pub mode:    Mode,
+  pub pending: u8,
+  pub undo:    []Snapshot,
+  pub changed: Bool,
+}
+
+/// What the program does after a key.
+pub type Edited =
+  /// Draw again.
+  | Drawn
+  /// A key the buffer gives back, in normal mode: the program's own commands.
+  | Unhandled { pub key: Key }
+  /// `g` then a letter other than `g`: a jump the program makes (`gd`).
+  | GoTo { pub letter: String }
+
+/// A buffer over a text, in normal mode, the cursor at its start.
+pub fn text_of(_text: String) -> Text {
+  Text {
+    lines: _text.split("\n"),
+    row: 0,
+    column: 0,
+    mode: Normal,
+    pending: 0,
+    undo: [],
+    changed: false,
+  }
+}
+
+/// The buffer's text, its lines joined.
+pub fn joined(_text: Text) -> String {
+  mut out := ""
+  mut first := true
+  for line in _text.lines {
+    if !first {
+      out += "\n"
+    }
+    out += line
+    first = false
+  }
+  out
+}
+
+/// Whether the cursor is on a line and inside it: the invariant every step keeps.
+pub fn well_formed(_text: Text) -> Bool {
+  _text.lines.len() > 0
+    && _text.row < _text.lines.len()
+    && _text.column <= _text.lines[_text.row].byte_len()
+}
+
+/// The line the cursor is on.
+pub fn current_line(_text: Text) -> String {
+  _text.lines.get(_text.row) or ""
+}
+
+/// The cursor's column as a terminal shows it: the code points before it.
+pub fn shown_column(_text: Text) -> usize {
+  line := current_line(_text)
+  mut count: usize = 0
+  mut at: usize = 0
+  while at < _text.column && at < line.byte_len() {
+    at += step_length(line, at)
+    count += 1
+  }
+  count
+}
+
+/// The buffer after a key, and what the program does next.
+pub fn edited(_text: Text, key: Key, rows: usize) -> (Text, Edited) {
+  text := _text
+  match text.mode {
+    Insert => (inserting(text, key), Drawn),
+    Normal => normal(text, key, rows),
+  }
+}
+
+/// A key in insert mode.
+fn inserting(_text: Text, key: Key) -> Text {
+  text := _text
+  match key {
+    Escape => {
+      back := left(text)
+      Text { ...back, mode: Normal }
+    },
+    Character { text: typed } => typed_in(text, typed),
+    Paste { text: pasted } => typed_in(text, typed: pasted),
+    Tab => typed_in(text, typed: "  "),
+    Enter => broken(text),
+    Backspace => backspaced(text),
+    Delete => deleted(text),
+    _ => moved(text, key, rows: 1),
+  }
+}
+
+/// A key in normal mode.
+fn normal(_text: Text, key: Key, rows: usize) -> (Text, Edited) {
+  text := _text
+  if text.pending != 0 {
+    return pended(Text { ...text, pending: 0 }, first: text.pending, key)
+  }
+  match key {
+    Character { text: letter } => normal_letter(text, letter, rows),
+    Escape => (text, Drawn),
+    Up | Down | Left | Right | Home | End | PageUp | PageDown => (moved(text, key, rows), Drawn),
+    _ => (text, Unhandled { key }),
+  }
+}
+
+/// A letter typed in normal mode: vi's commands.
+fn normal_letter(_text: Text, letter: String, rows: usize) -> (Text, Edited) {
+  text := _text
+  if letter == "h" {
+    (left(text), Drawn)
+  } else if letter == "l" {
+    (right(text, past_end: false), Drawn)
+  } else if letter == "j" {
+    (vertical(text, delta: 1), Drawn)
+  } else if letter == "k" {
+    (vertical(text, delta: -1), Drawn)
+  } else if letter == "w" {
+    (word_forward(text), Drawn)
+  } else if letter == "b" {
+    (word_backward(text), Drawn)
+  } else if letter == "0" {
+    (Text { ...text, column: 0 }, Drawn)
+  } else if letter == "^" {
+    (Text { ...text, column: indent_of(current_line(text)) }, Drawn)
+  } else if letter == "$" {
+    (line_end(text), Drawn)
+  } else if letter == "G" {
+    (Text { ...text, row: text.lines.len() - (1: usize).min(text.lines.len()), column: 0 }, Drawn)
+  } else if letter == "g" || letter == "d" {
+    (Text { ...text, pending: letter.byte_at(0) }, Drawn)
+  } else if letter == "i" {
+    (Text { ...remembered(text), mode: Insert }, Drawn)
+  } else if letter == "a" {
+    (Text { ...right(remembered(text), past_end: true), mode: Insert }, Drawn)
+  } else if letter == "I" {
+    (Text { ...remembered(text), column: indent_of(current_line(text)), mode: Insert }, Drawn)
+  } else if letter == "A" {
+    (line_end(Text { ...remembered(text), mode: Insert }), Drawn)
+  } else if letter == "o" {
+    (opened(remembered(text), below: true), Drawn)
+  } else if letter == "O" {
+    (opened(remembered(text), below: false), Drawn)
+  } else if letter == "x" {
+    (deleted(remembered(text)), Drawn)
+  } else if letter == "D" {
+    (cut_to_end(remembered(text)), Drawn)
+  } else if letter == "u" {
+    (undone(text), Drawn)
+  } else {
+    (text, Unhandled { key: Character { text: letter } })
+  }
+}
+
+/// The second key of a two-key command.
+fn pended(_text: Text, first: u8, key: Key) -> (Text, Edited) {
+  text := _text
+  letter := match key {
+    Character { text: typed } => typed,
+    _ => return (text, Drawn),
+  }
+  if first == 103 {
+    if letter == "g" {
+      (Text { ...text, row: 0, column: 0 }, Drawn)
+    } else {
+      (text, GoTo { letter })
+    }
+  } else if first == 100 && letter == "d" {
+    (line_removed(remembered(text)), Drawn)
+  } else {
+    (text, Drawn)
+  }
+}
+
+/// The buffer with its state put on the undo history, before a change.
+fn remembered(_text: Text) -> Text {
+  text := _text
+  Text {
+    ...text,
+    undo: text.undo + [Snapshot { lines: text.lines, row: text.row, column: text.column }],
+  }
+}
+
+/// The state before the last change, or the buffer as it is.
+pub fn undone(_text: Text) -> Text {
+  text := _text
+  match text.undo.last() {
+    Some(before) => Text {
+      ...text,
+      lines: before.lines,
+      row: before.row,
+      column: before.column,
+      undo: text.undo.slice(from: 0, to: text.undo.len() - 1),
+      changed: true,
+    },
+    None => text,
+  }
+}
+
+/// A line replaced, the cursor at a column of it.
+fn with_line(_text: Text, line: String, column: usize) -> Text {
+  text := _text
+  if text.row >= text.lines.len() {
+    return text
+  }
+  mut lines := text.lines
+  lines[text.row] = line
+  Text { ...text, lines, column: column.min(line.byte_len()), changed: true }
+}
+
+/// Text typed at the cursor, line breaks splitting the line.
+fn typed_in(_text: Text, typed: String) -> Text {
+  text := _text
+  mut out := text
+  for piece in split_keeping(typed) {
+    if piece == "\n" {
+      out = broken(out)
+    } else {
+      line := current_line(out)
+      at := out.column.min(line.byte_len())
+      out = with_line(
+        out,
+        line:   line.slice(from: 0, to: at) + piece + line.slice(from: at, to: line.byte_len()),
+        column: at + piece.byte_len(),
+      )
+    }
+  }
+  out
+}
+
+/// A text's pieces between line breaks, each break a piece of its own.
+fn split_keeping(_text: String) -> []String {
+  mut out: []String = []
+  mut first := true
+  for part in _text.split("\n") {
+    if !first {
+      mut out.push("\n")
+    }
+    if part != "" {
+      mut out.push(part)
+    }
+    first = false
+  }
+  out
+}
+
+/// The line split at the cursor, the new line indented as the old one.
+fn broken(_text: Text) -> Text {
+  text := _text
+  line := current_line(text)
+  at := text.column.min(line.byte_len())
+  indent := line.slice(from: 0, to: indent_of(line).min(at))
+  before := line.slice(from: 0, to: at)
+  after := line.slice(from: at, to: line.byte_len()).trimmed()
+  lines := text.lines.slice(from: 0, to: text.row)
+    + [before, indent + after]
+    + text.lines.slice(from: text.row + 1, to: text.lines.len())
+  Text { ...text, lines, row: text.row + 1, column: indent.byte_len(), changed: true }
+}
+
+/// A new line under or over the cursor's, indented as it, in insert mode.
+fn opened(_text: Text, below: Bool) -> Text {
+  text := _text
+  line := current_line(text)
+  indent := line.slice(from: 0, to: indent_of(line))
+  at := if below {
+    text.row + 1
+  } else {
+    text.row
+  }
+  lines := text.lines.slice(from: 0, to: at)
+    + [indent]
+    + text.lines.slice(from: at, to: text.lines.len())
+  Text { ...text, lines, row: at, column: indent.byte_len(), mode: Insert, changed: true }
+}
+
+/// The character before the cursor taken out, or the line joined to the one above at its start.
+fn backspaced(_text: Text) -> Text {
+  text := _text
+  if text.row >= text.lines.len() {
+    return text
+  }
+  if text.column == 0 {
+    if text.row == 0 {
+      return text
+    }
+    above := text.lines[text.row - 1]
+    lines := text.lines.slice(from: 0, to: text.row - 1)
+      + [above + current_line(text)]
+      + text.lines.slice(from: text.row + 1, to: text.lines.len())
+    return Text { ...text, lines, row: text.row - 1, column: above.byte_len(), changed: true }
+  }
+  line := current_line(text)
+  start := previous_start(line, at: text.column)
+  with_line(
+    text,
+    line:   line.slice(from: 0, to: start) + line.slice(from: text.column, to: line.byte_len()),
+    column: start,
+  )
+}
+
+/// The character at the cursor taken out.
+fn deleted(_text: Text) -> Text {
+  text := _text
+  line := current_line(text)
+  if text.column >= line.byte_len() {
+    return text
+  }
+  end := text.column + step_length(line, at: text.column)
+  with_line(
+    text,
+    line:   line.slice(from: 0, to: text.column) + line.slice(from: end, to: line.byte_len()),
+    column: text.column,
+  )
+}
+
+/// The line from the cursor on taken out.
+fn cut_to_end(_text: Text) -> Text {
+  text := _text
+  line := current_line(text)
+  with_line(
+    text,
+    line:   line.slice(from: 0, to: text.column.min(line.byte_len())),
+    column: text.column,
+  )
+}
+
+/// The cursor's line taken out; an empty line left when it was the only one.
+fn line_removed(_text: Text) -> Text {
+  text := _text
+  if text.row >= text.lines.len() {
+    return text
+  }
+  if text.lines.len() <= 1 {
+    return Text { ...text, lines: [""], row: 0, column: 0, changed: true }
+  }
+  lines := text.lines.slice(from: 0, to: text.row)
+    + text.lines.slice(from: text.row + 1, to: text.lines.len())
+  row := text.row.min(lines.len() - 1)
+  Text { ...text, lines, row, column: indent_of(lines[row]), changed: true }
+}
+
+/// The cursor moved by an arrow, Home, End or a page.
+fn moved(_text: Text, key: Key, rows: usize) -> Text {
+  text := _text
+  match key {
+    Up => vertical(text, delta: -1),
+    Down => vertical(text, delta: 1),
+    Left => left(text),
+    Right => right(text, past_end: text.mode == Insert),
+    Home => Text { ...text, column: 0 },
+    End => line_end(text),
+    PageUp => vertical(text, delta: 0 - rows.max(1).to_int()),
+    PageDown => vertical(text, delta: rows.max(1).to_int()),
+    _ => text,
+  }
+}
+
+/// The cursor one character back on its line.
+fn left(_text: Text) -> Text {
+  text := _text
+  if text.column == 0 {
+    text
+  } else {
+    Text { ...text, column: previous_start(current_line(text), at: text.column) }
+  }
+}
+
+/// The cursor one character on; past the last only when `past_end`.
+fn right(_text: Text, past_end: Bool) -> Text {
+  text := _text
+  line := current_line(text)
+  if text.column >= line.byte_len() {
+    return text
+  }
+  next := text.column + step_length(line, at: text.column)
+  if next >= line.byte_len() && !past_end {
+    text
+  } else {
+    Text { ...text, column: next }
+  }
+}
+
+/// The cursor at its line's end: on the last character, or past it in insert mode.
+fn line_end(_text: Text) -> Text {
+  text := _text
+  line := current_line(text)
+  if line.byte_len() == 0 || text.mode == Insert {
+    Text { ...text, column: line.byte_len() }
+  } else {
+    Text { ...text, column: previous_start(line, at: line.byte_len()) }
+  }
+}
+
+/// The cursor moved some lines down (up when negative), at the same column or its line's end.
+pub fn vertical(_text: Text, delta: Int) -> Text {
+  text := _text
+  count := text.lines.len()
+  if count == 0 {
+    return text
+  }
+  wanted := text.row.to_int() + delta
+  row := if wanted <= 0 {
+    0
+  } else if wanted >= count.to_int() {
+    count - 1
+  } else {
+    match usize(wanted) {
+      Ok(at) => at,
+      Err(_) => 0,
+    }
+  }
+  line := text.lines[row]
+  Text { ...text, row, column: code_point_start(line, at: text.column.min(line.byte_len())) }
+}
+
+/// The cursor at the next word's start, on the next lines when its line has none.
+fn word_forward(_text: Text) -> Text {
+  text := _text
+  line := current_line(text)
+  mut at := text.column
+  if at < line.byte_len() && is_word(line.byte_at(at)) {
+    while at < line.byte_len() && is_word(line.byte_at(at)) {
+      at += 1
+    }
+  } else if at < line.byte_len() {
+    at += 1
+  }
+  while at < line.byte_len() && line.byte_at(at) == 32 {
+    at += 1
+  }
+  if at < line.byte_len() {
+    return Text { ...text, column: at }
+  }
+  if text.row + 1 < text.lines.len() {
+    below := text.lines[text.row + 1]
+    Text { ...text, row: text.row + 1, column: indent_of(below) }
+  } else {
+    text
+  }
+}
+
+/// The cursor at the start of the word before it, on the line above when at its line's start.
+fn word_backward(_text: Text) -> Text {
+  text := _text
+  if text.row >= text.lines.len() {
+    return text
+  }
+  line := current_line(text)
+  if text.column == 0 {
+    if text.row == 0 {
+      return text
+    }
+    above := text.lines[text.row - 1]
+    return Text { ...text, row: text.row - 1, column: above.byte_len() }
+  }
+  mut at := text.column.min(line.byte_len())
+  while at > 0 && line.byte_at(at - 1) == 32 {
+    at -= 1
+  }
+  if at > 0 && is_word(line.byte_at(at - 1)) {
+    while at > 0 && is_word(line.byte_at(at - 1)) {
+      at -= 1
+    }
+  } else if at > 0 {
+    at -= 1
+  }
+  Text { ...text, column: at }
+}
+
+/// The word under the cursor: its letters, digits and underscores; empty when on none.
+pub fn word_at_cursor(_text: Text) -> String {
+  line := current_line(_text)
+  if _text.column >= line.byte_len() || !is_word(line.byte_at(_text.column)) {
+    return ""
+  }
+  mut start := _text.column
+  while start > 0 && is_word(line.byte_at(start - 1)) {
+    start -= 1
+  }
+  mut end := _text.column
+  while end < line.byte_len() && is_word(line.byte_at(end)) {
+    end += 1
+  }
+  line.slice(from: start, to: end)
+}
+
+/// Whether a byte is part of a word: a letter, a digit, an underscore, or past ASCII.
+fn is_word(_byte: u8) -> Bool {
+  _byte >= 97 && _byte <= 122
+    || _byte >= 65 && _byte <= 90
+    || _byte >= 48 && _byte <= 57
+    || _byte == 95
+    || _byte >= 128
+}
+
+/// The spaces a line starts with.
+fn indent_of(_line: String) -> usize {
+  mut at: usize = 0
+  while at < _line.byte_len() && _line.byte_at(at) == 32 {
+    at += 1
+  }
+  at
+}
+
+/// The bytes of the code point at an index, at least 1.
+fn step_length(_line: String, at: usize) -> usize {
+  line := _line
+  if at >= line.byte_len() {
+    return 1
+  }
+  length := sequence_length(line.byte_at(at))
+  if length == 0 {
+    1
+  } else {
+    length
+  }
+}
+
+/// The start of the code point before an index.
+fn previous_start(_line: String, at: usize) -> usize {
+  line := _line
+  if at == 0 {
+    return 0
+  }
+  mut start := at.min(line.byte_len()) - (1: usize).min(at.min(line.byte_len()))
+  while start > 0 && line.byte_at(start) >= 128 && line.byte_at(start) < 192 {
+    start -= 1
+  }
+  start
+}
+
+/// The start of the code point holding an index.
+fn code_point_start(_line: String, at: usize) -> usize {
+  line := _line
+  mut start := at.min(line.byte_len())
+  while start > 0
+    && start < line.byte_len()
+    && line.byte_at(start) >= 128
+    && line.byte_at(start) < 192 {
+    start -= 1
+  }
+  start
+}
+
+/// Every key keeps the cursor on a line and inside it.
+law edited_keeps_cursor(text: Text, key: Key, rows: usize)
+  requires well_formed(text)
+  holds well_formed(edited(text, key, rows).0)
+
+/// A buffer's text is the text it was made from, before any key.
+law text_round_trip(_text: String)
+  holds joined(text_of(_text)) == _text
+
+/// Undo after a change gives the lines back.
+law undo_after_change(text: Text)
+  requires well_formed(text)
+  holds undone(deleted(remembered(text))).lines == text.lines

@@ -16,6 +16,7 @@ use storage.files.{core_setting, std_setting}
 use std.cli.refused
 use command.{
   advise,
+  ed,
   check,
   view,
   repl,
@@ -75,6 +76,7 @@ fn main(
     "find" => find.command(options, cap console, cap disk, cap process, cap terminal),
     "advise" => advise.command(options, cap console, cap disk, cap process, cap terminal),
     "refs" => refs.command(options, cap console, cap disk, cap process, cap terminal),
+    "ed" => ed.command(options, cap console, cap disk, cap process, cap terminal),
     "repl" => repl.command(options, cap console, cap disk, cap process, cap terminal),
     "doc" => doc.command(options, cap console, cap disk, cap process, cap terminal),
     "bind-c" => bind_c.command(options, cap console, cap disk, cap process),

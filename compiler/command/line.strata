@@ -405,6 +405,20 @@ type Command =
     /// The backend: `llvm`, the one there is, accepted for older scripts.
     backend: String?,
   }
+  /// Edits the package's definitions at a terminal.
+  /// A definition in full, under it what it depends on, what uses it and the tests and laws that name it; `space s` picks another, `ctrl-s` stores it through `edit`.
+  | Ed {
+    /// The package's folder.
+    folder: String,
+    /// [SELECTOR] The definition to start on (`module.name`); a picker when not given.
+    selector: String?,
+    /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
+    core: String?,
+    /// The folder of the package std (else `std` in strata.toml, `$STRATA_STD`, `std` beside core).
+    std: String?,
+    /// Read and write no stored packages: parse every module again.
+    no_store: Bool,
+  }
   /// Prints the docs of a package, a module or a definition.
   /// A module's doc and its public definitions' docs and interfaces; a definition's, with the laws and the tests that mention it.
   | Doc {
