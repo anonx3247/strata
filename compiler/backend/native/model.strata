@@ -1,0 +1,53 @@
+//! A model of running abstract assembly, one instruction at a time, over the mid-level IR's model of memory and of the world (`backend.mir.model`): the laws of selection and allocation are stated over it.
+
+use backend.mir.{Routine, Program}
+use backend.mir.model.{World, Ignored, Outcome, Unfinished, run_call, agree, first_memory}
+use backend.native.assembly.{AssemblyRoutine, SymbolTable}
+use backend.native.selection.{selected, PartConstants}
+
+/// The outcome of calling the routine named `name` of `routines` (their symbols in `symbols`) with `arguments`, in `world`, within `steps` steps: what `run_call` gives for the mid-level IR.
+pub fn run_assembly(
+  routines: []AssemblyRoutine,
+  symbols: SymbolTable,
+  world: World,
+  name: String,
+  arguments: []Int,
+  steps: Int where it >= 0,
+) -> Outcome {
+  ?run_assembly
+}
+
+/// Selection keeps what a program computes: a routine and its abstract assembly, called alike in the same world, agree.
+law selection_keeps_meaning(
+  program: Program,
+  routine: Routine,
+  constants: PartConstants,
+  symbols: SymbolTable,
+  world: World,
+  arguments: []Int,
+  steps: Int where it >= 0,
+)
+  requires program.functions.contains(routine)
+  holds agree(
+    first:  run_call(
+      program,
+      world,
+      counts:    Ignored,
+      name:      routine.name,
+      arguments: [[argument] for argument in arguments],
+      memory:    first_memory(program),
+      steps,
+    ),
+    second: match selected(routine, symbols, constants) {
+      Ok(made) => run_assembly(
+        routines: [made.routine],
+        symbols:  made.symbols,
+        world,
+        name: routine.name,
+        arguments,
+        steps,
+      ),
+      Err(_) => Unfinished,
+    },
+  )
+  by ?proof_of_selection_keeps_meaning

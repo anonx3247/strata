@@ -1,0 +1,35 @@
+//! Mach-O relocatable objects for arm64 macOS (`MH_OBJECT`), written into bytes in memory: code, constants, data, compact unwind entries, symbols and relocations.
+
+use backend.native.arm64.emit.CodeRelocation
+
+/// The section a defined symbol is in.
+pub type Section =
+  | CodeSection
+  | ConstantSection
+  | DataSection
+
+/// A symbol of the object: defined at `offset` of a section, or undefined (`section` is `None`), which the linker finds elsewhere; `external` symbols other objects see.
+pub type ObjectSymbol = {
+  pub name:     String,
+  pub section:  Section?,
+  pub offset:   u64,
+  pub external: Bool,
+}
+
+/// A compact unwind entry: the routine whose code starts at byte `start` of the code, `length` bytes long, under the symbol `symbol`, with its frame's encoding.
+pub type UnwindEntry = { pub symbol: u32, pub start: u32, pub length: u32, pub encoding: u32 }
+
+/// What an object holds. Relocations name symbols by their index in `symbols`, at byte offsets of the code.
+pub type ObjectContents = {
+  pub code:             []u8,
+  pub constants:        []u8,
+  pub data:             []u8,
+  pub symbols:          []ObjectSymbol,
+  pub code_relocations: []CodeRelocation,
+  pub unwind:           []UnwindEntry,
+}
+
+/// The bytes of the object file of `contents`.
+pub fn object_bytes(contents: ObjectContents) -> []u8 {
+  ?object_bytes
+}

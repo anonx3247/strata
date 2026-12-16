@@ -1,0 +1,11 @@
+//! The native backend: each part of a program as a Mach-O object built in memory, without LLVM; the routines it does not select yet are named for LLVM to build.
+
+use backend.llvm.builder.ModulePlan
+
+/// A part's object, and the routines of the part left for LLVM.
+pub type NativePart = { pub object: []u8, pub left_for_llvm: []String }
+
+/// The object of `part`: its routines, its constants and, when it holds the entry, `main`, the unwinding stop routine and the program's identity.
+pub fn native_part(part: ModulePlan) -> NativePart {
+  ?native_part
+}
