@@ -100,8 +100,20 @@ let PAGE_FULL: s64 = 10
 /// The link of a shared pool.
 let PAGE_POOL_NEXT: s64 = 11
 
-/// The words of a descriptor: the first slot starts after them.
+/// The words of a descriptor.
 let PAGE_DESCRIPTOR_WORDS: s64 = 16
+
+/// The word a small or packed page's first slot starts at, past the descriptor: its block, after one header word, starts `ALIGN_LIMIT_BYTES` into the page, so the blocks of a class whose stride is a multiple of an alignment up to `ALIGN_LIMIT_BYTES` all lie on it (SPEC.md 10.2).
+let FIRST_SLOT_WORDS: s64 = 31
+
+/// The word a run's block starts at, past the descriptor and its one or two header words.
+let RUN_BLOCK_WORDS: s64 = 32
+
+/// The largest alignment a block may ask for, in bytes.
+pub let ALIGN_LIMIT_BYTES: s64 = 256
+
+/// The header mark of a block made to lie on an alignment (bit 29): a deep copy of it (`block_copied`) takes a slot of its class, not a packed one, so the copy lies on it too.
+let ALIGNED_BIT: s64 = 536870912
 
 /// A heap, a page of its own: the region it takes pages from.
 pub let HEAP_REGION: s64 = 0
@@ -353,14 +365,57 @@ pub fn slot_words(words: s64 where 0 <= it < MEMORY_BOUND) -> s64 where it >= wo
     }
     return class_stride(class: class_of(total: slot)) - HEADER_WORDS
   }
-  pages := (size + 2 + PAGE_DESCRIPTOR_WORDS + PAGE_WORDS - 1) / PAGE_WORDS
-  given := pages * PAGE_WORDS - PAGE_DESCRIPTOR_WORDS - HEADER_WORDS
-  if given >= ESCAPED_SIZE {
-    given - 1
+  pages := (size + RUN_BLOCK_WORDS + PAGE_WORDS - 1) / PAGE_WORDS
+  pages * PAGE_WORDS - RUN_BLOCK_WORDS
+}
+
+/// Whether `bytes` is an alignment a block may ask for (SPEC.md 10.2): a power of two up to `ALIGN_LIMIT_BYTES`.
+pub fn is_alignment(bytes: s64) -> Bool {
+  1 <= bytes <= ALIGN_LIMIT_BYTES && bytes & bytes - 1 == 0
+}
+
+/// The words of an alignment of `bytes`, at least one.
+fn alignment_words(bytes: s64 where is_alignment(bytes: it)) -> s64 where 1 <= it <= 32 {
+  if bytes < 8 {
+    1
   } else {
-    given
+    bytes / 8
   }
 }
+
+/// The words to ask `allocate_in` for to make a block of `words` words lie on `align` bytes: its slot, header included, rounded up to a multiple of the alignment's words (`aligned_class`), the header taken off again.
+pub fn aligned_words(
+  words: s64 where 0 <= it < MEMORY_BOUND,
+  align: s64 where is_alignment(bytes: it),
+) -> s64 where it >= words {
+  size: s64 = if words < 1 {
+    1
+  } else {
+    words
+  }
+  unit := alignment_words(bytes: align)
+  (size + HEADER_WORDS + unit - 1) / unit * unit - HEADER_WORDS
+}
+
+/// A slot whose words, header included, are a multiple of an alignment's words gets a class whose stride is one too: every block of a page of that class lies on the alignment (`slot_block_aligned`).
+law aligned_class(total, unit: s64)
+  requires 3 <= total <= SMALL_LIMIT_WORDS
+    && (unit == 1 || unit == 2 || unit == 4 || unit == 8 || unit == 16 || unit == 32)
+    && total % unit == 0
+  holds class_stride(class: class_of(total)) % unit == 0
+
+/// The block of each slot of a small page, after one header word, lies on any alignment its class's stride is a multiple of: the slot is `units` of the alignment's words past the first slot (its index times its stride, over the alignment's words).
+law slot_block_aligned(page, units, unit: s64)
+  requires 0 <= page <= REGION_BYTES
+    && page % PAGE_BYTES == 0
+    && 0 <= units <= PAGE_WORDS
+    && (unit == 1 || unit == 2 || unit == 4 || unit == 8 || unit == 16 || unit == 32)
+  holds (page + (FIRST_SLOT_WORDS + HEADER_WORDS) * 8 + units * unit * 8) % (unit * 8) == 0
+
+/// A run's block lies on every alignment a block may ask for.
+law run_block_aligned(run: s64)
+  requires run % PAGE_BYTES == 0
+  holds (run + RUN_BLOCK_WORDS * 8) % ALIGN_LIMIT_BYTES == 0
 
 /// Asking for the words `slot_words` gives makes a block of the same class.
 law slot_words_keep_the_class(words: s64)
@@ -824,7 +879,7 @@ pub fn allocate_in(
   } else if total <= SMALL_LIMIT_WORDS {
     small_slot(heap, total)
   } else {
-    run_slot(heap, total)
+    run_slot(heap, size, header_words)
   }
   depth := get(address: heap, offset: HEAP_DEPTH)
   count := if depth > 0 {
@@ -863,6 +918,34 @@ pub fn allocate_in(
     }
   }
   slot.wrapping_add(header_words * 8)
+}
+
+/// A block of `words` words in `heap` lying on `align` bytes: one of `aligned_words` in a slot of its class, marked `ALIGNED_BIT`.
+pub fn allocate_aligned_in(
+  heap: s64,
+  words: s64 where 0 <= it < MEMORY_BOUND,
+  align: s64 where is_alignment(bytes: it),
+) -> s64 {
+  strata_aligned(block: allocate_in(heap, words: aligned_words(words, align), packed: false))
+}
+
+/// `block`, marked as made to lie on an alignment (`ALIGNED_BIT`): what the backend calls after it makes a block of a type written with `align` (SPEC.md 10.2), whose words it rounds as `aligned_words` does.
+pub fn strata_aligned(block: s64 where it > 16) -> s64 {
+  put(
+    address: block.wrapping_sub(8),
+    offset:  0,
+    value:   get(address: block.wrapping_sub(8), offset: 0) | ALIGNED_BIT,
+  )
+  block
+}
+
+/// `to`, a copy of `from` of the same size, marked as `from` is with `ALIGNED_BIT`: a copy of the same size takes a slot of the same class, so it lies on `from`'s alignment.
+fn alignment_kept(from, to: s64) -> s64 {
+  if get(address: from.wrapping_sub(8), offset: 0) & ALIGNED_BIT != 0 {
+    strata_aligned(block: to)
+  } else {
+    to
+  }
 }
 
 /// Writes `POISON` in the words of a new slot of `total` words after its header, so that a word read before it is stored shows.
@@ -1016,7 +1099,7 @@ fn page_for_class(heap, class: s64) -> s64 {
   put(address: page, offset: PAGE_OWNER, value: heap)
   put(address: page, offset: PAGE_LIVE, value: 0)
   put(address: page, offset: PAGE_FREE, value: 0)
-  put(address: page, offset: PAGE_BUMP, value: page.wrapping_add(PAGE_DESCRIPTOR_WORDS * 8))
+  put(address: page, offset: PAGE_BUMP, value: page.wrapping_add(FIRST_SLOT_WORDS * 8))
   put(address: page, offset: PAGE_REMOTE, value: 0)
   put(address: page, offset: PAGE_PAGES, value: 1)
   put(address: page, offset: PAGE_FULL, value: 0)
@@ -1024,9 +1107,9 @@ fn page_for_class(heap, class: s64) -> s64 {
 }
 
 /// A slot of `total` words at the start of a run of whole pages of its own, in the heap's list of runs.
-fn run_slot(heap: s64, total: s64 where it > SMALL_LIMIT_WORDS) -> s64 {
+fn run_slot(heap: s64, size: s64 where it > 0, header_words: s64 where 1 <= it <= 2) -> s64 {
   region := get(address: heap, offset: HEAP_REGION)
-  pages := (total + PAGE_DESCRIPTOR_WORDS + PAGE_WORDS - 1) / PAGE_WORDS
+  pages := (size + RUN_BLOCK_WORDS + PAGE_WORDS - 1) / PAGE_WORDS
   mut run: s64 = 0
   if pages > RUN_LIMIT_PAGES {
     bytes := pages * PAGE_BYTES
@@ -1057,7 +1140,7 @@ fn run_slot(heap: s64, total: s64 where it > SMALL_LIMIT_WORDS) -> s64 {
     offset:  HEAP_PAGE_WORDS,
     value:   get(address: heap, offset: HEAP_PAGE_WORDS).wrapping_add(pages.wrapping_mul(PAGE_WORDS)),
   )
-  run.wrapping_add(PAGE_DESCRIPTOR_WORDS * 8)
+  run.wrapping_add((RUN_BLOCK_WORDS - header_words) * 8)
 }
 
 /// Gives back a block nothing holds, made by `allocate_in`. `running` is the running task's heap: a block of another task's heap goes on its page's remote list, which its owner takes in.
@@ -1066,6 +1149,13 @@ pub fn free_from(
   block: s64 where it > 16,
 ) {
   header := get(address: block.wrapping_sub(8), offset: 0)
+  if header & FOREIGN_MARK != 0 {
+    _ := runtime_panic(
+      word_of(
+        "a block an allocator with no heap of its own made is let go of outside its allocator's block, where its `free` is not known",
+      ),
+    )
+  }
   escaped := header & SIZE_FIELD == SIZE_ESCAPE
   slot := if escaped {
     block.wrapping_sub(16)
@@ -1624,8 +1714,11 @@ pub fn strata_heap_start(near, outer: s64) -> s64 {
   heap_start(near, outer)
 }
 
-/// `words` words, not written, for a cell (an `Atomic`'s or a `Mutex`'s, SPEC.md 10.8), held once, in the region's cell heap: a heap of no task, so a cell outlives the task that made it. Any task frees one, onto its page's remote list. Allocation takes the heap's lock.
-pub fn cell_allocate(words: s64 where it >= 0) -> s64 {
+/// `words` words lying on `align` bytes, not written, for a cell (an `Atomic`'s or a `Mutex`'s, SPEC.md 10.8), held once, in the region's cell heap: a heap of no task, so a cell outlives the task that made it. Any task frees one, onto its page's remote list. Allocation takes the heap's lock.
+pub fn cell_allocate(
+  words: s64 where 0 <= it < MEMORY_BOUND,
+  align: s64 where is_alignment(bytes: it),
+) -> s64 {
   heap := running_heap()
   if heap == 0 {
     _ := runtime_panic(word_of("allocating with no heap"))
@@ -1644,7 +1737,7 @@ pub fn cell_allocate(words: s64 where it >= 0) -> s64 {
     put(address: cells, offset: HEAP_COUNTING, value: COUNTED_ATOMIC)
     put(address: region, offset: REGION_CELLS, value: cells)
   }
-  block := allocate_in(heap: cells, words, packed: false)
+  block := allocate_aligned_in(heap: cells, words, align)
   _ := runtime_atomic_add(address: region, offset: REGION_CELLS_LIVE, amount: 1)
   _ := runtime_atomic_exchange(address: region, offset: REGION_CELLS_LOCK, value: 0)
   block
@@ -1754,7 +1847,7 @@ let PLACED_CAPACITY: s64 = 2
 let PLACED_ENTRIES: s64 = 3
 
 /// The largest block placed: a larger one is a run mapped on its own, outside the region, which the arena's end does not tell from a static block.
-let PLACED_LIMIT_WORDS: s64 = RUN_LIMIT_PAGES * PAGE_WORDS - PAGE_DESCRIPTOR_WORDS - 2
+let PLACED_LIMIT_WORDS: s64 = RUN_LIMIT_PAGES * PAGE_WORDS - RUN_BLOCK_WORDS
 
 /// The header bit of a placed block: never counted, at depth 0, yet the arena's own to change until its end counts it (beside `HELD_TWICE`, bit 24).
 pub let PLACED_BIT: s64 = 33554432
@@ -1832,13 +1925,16 @@ pub fn strata_placed_freed(arena_heap: s64) -> s64 {
 /// A copy of `block`'s words, made by `strata_allocate_result`: a block a `Unique` copies to change it, when the copy builds an arena's value.
 pub fn strata_copy_block_placed(block: s64) -> s64 {
   size := block_size(block)
-  words_copied(from: block, to: strata_allocate_result(words: size), size)
+  alignment_kept(
+    from: block,
+    to:   words_copied(from: block, to: strata_allocate_result(words: size), size),
+  )
 }
 
 /// A copy of `block`'s words, held once, made where the running code allocates: a block a `Unique` copies to change it. Under an allocator's block the lowering calls the allocator's copier instead.
 pub fn strata_copy_block(block: s64) -> s64 {
   size := block_size(block)
-  words_copied(from: block, to: strata_allocate(words: size), size)
+  alignment_kept(from: block, to: words_copied(from: block, to: strata_allocate(words: size), size))
 }
 
 /// `to`, with the first `size` words of `from` copied into it.
@@ -2387,7 +2483,11 @@ fn memo_added(record, from, to: s64) {
 /// A copy of `block`'s words into the heap `pages`, held once (packed after the last ones): its header kept apart from `block`'s.
 fn block_copied(pages, block: s64) -> s64 {
   size := size_of(block)
-  copy := allocate_in(heap: pages, words: size, packed: true)
+  aligned := get(address: block.wrapping_sub(8), offset: 0) & ALIGNED_BIT != 0
+  copy := allocate_in(heap: pages, words: size, packed: !aligned)
+  if aligned {
+    _ := strata_aligned(block: copy)
+  }
   if size <= 4 {
     // a few words one by one, below the call of `memcpy`
     mut at: s64 = 0
@@ -3029,8 +3129,13 @@ fn pages_searched(record, first, target: s64) {
 /// Lists in `WALK_HOLDERS` each live block of `page` that holds `target` and that the survey did not go into: a small page's slots are a stride apart, a freed one on its free or remote list; a packed page's follow one another, a freed one not told from a live one; a run holds one block.
 fn page_searched(record, page, target: s64) {
   class := get(address: page, offset: PAGE_CLASS)
-  first_slot := page.wrapping_add(PAGE_DESCRIPTOR_WORDS.wrapping_mul(8))
-  end := if class < 0 && class != PACKED_CLASS {
+  is_run := class < 0 && class != PACKED_CLASS
+  first_slot := if is_run {
+    slot_of_block(block: page.wrapping_add(RUN_BLOCK_WORDS.wrapping_mul(8)))
+  } else {
+    page.wrapping_add(FIRST_SLOT_WORDS.wrapping_mul(8))
+  }
+  end := if is_run {
     first_slot.wrapping_add(8)
   } else {
     get(address: page, offset: PAGE_BUMP)

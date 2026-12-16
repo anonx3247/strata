@@ -377,7 +377,7 @@ fn definition_form(
         contracts_form(site, contracts, start: next + expression_size(result)),
       ]
     },
-    TypeDefinition { distinct_: is_distinct, type_parameters, value } => {
+    TypeDefinition { distinct_: is_distinct, type_parameters, value, align } => {
       derives := derived_for(site, id: definition.id)
       mut text := visibility
       if derives.len() > 0 && !site.settings.core {
@@ -423,6 +423,9 @@ fn definition_form(
             value: true,
           ),
         ]
+      }
+      if align != 0 {
+        mut parts.push(Words(f" align {align}"))
       }
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {

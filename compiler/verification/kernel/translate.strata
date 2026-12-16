@@ -185,6 +185,7 @@ use verification.kernel.decisions.{
   returning_loop_lemma,
   plus_minus_one,
   integer_recursion_lemmas,
+  fuel_recursion_equations,
 }
 use verification.kernel.linear_arithmetic.LARGEST_STRING_LENGTH
 use verification.kernel.steps as kernel_steps
@@ -280,6 +281,8 @@ pub type Translator = {
   invariant_loops_of: Dict[String, ([]InvariantLoop, NamedTerm)],
   /// The parts of the function just read as one that calls itself at its integer minus 1.
   integer_recursion: IntegerRecursion?,
+  /// The parts of the function just read with fuel whose rounds are its integer measure plus one.
+  fuel_recursion: FuelRecursion?,
   /// While a law is proven over the members it names: the key texts of every definition and member its definitions name, through any number of definitions. A sum then keeps only the members named, and one more member holding a value of an opaque type for the others (SPEC.md 8.5).
   named: Dict[String, Bool]?,
   /// How each function uses memory, by its key text: 0 not at all, 1 it reads it, 2 it writes it (`memory_use`).
@@ -290,6 +293,9 @@ pub type Translator = {
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
 type IntegerRecursion = { counted: String, base: NamedTerm, step: NamedTerm, again: String }
+
+/// A function read with fuel whose rounds are `measure` plus one: its body, with each call of itself as `again` at the call's arguments.
+type FuelRecursion = { measure: NamedTerm, step: NamedTerm, again: String }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
 type Frame = {
@@ -480,6 +486,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     invariant_loops: [],
     invariant_loops_of: Dict {},
     integer_recursion: None,
+    fuel_recursion: None,
     named: None,
     memory_uses: Dict {},
     contracts_proven: Set {},
@@ -8645,7 +8652,7 @@ fn fuel_recursive_value(
   mut t: Translator,
   mut f: Frame,
   own, past: String,
-  rounds: NamedTerm,
+  measure: NamedTerm?,
   past_arguments: []NamedTerm,
   parameters: [](String, NamedTerm),
   result: NamedTerm,
@@ -8659,6 +8666,10 @@ fn fuel_recursive_value(
   f.fuel_again = None
   step := read!
   every := for_all(binders: parameters, body: result)
+  if measure is Some(counted) {
+    t.fuel_recursion = Some(FuelRecursion { measure: counted, step, again })
+  }
+  rounds := measured_rounds(measure)
   Applied {
     function: call(
       function:  "Natural.recursor",
@@ -8935,13 +8946,13 @@ fn member_read(
   )
 }
 
-/// The rounds of a function read with fuel: its single `decreases` measure plus one when that is an integer, else `FUEL_ROUNDS`.
-fn measured_rounds(
+/// The single integer `decreases` measure of a function read with fuel, if it has one.
+fn integer_measure(
   mut t: Translator,
   frame: Frame,
   contracts: []Clause,
   contract_nodes: []Int,
-) -> NamedTerm {
+) -> NamedTerm? {
   for position in 0..contracts.len() {
     match contracts[position].form {
       Decreases { measures } => if measures.len() == 1 && position < contract_nodes.len() {
@@ -8951,7 +8962,7 @@ fn measured_rounds(
           Ok(measure) => {
             counted := type_term(mut t, frame: scratch, type_: measures[0].type_ or measures[0])
             if counted is Ok(Name("Integer")) {
-              return plus(left: measure, right: Number(1))
+              return measure
             }
           },
           Err(_) => {},
@@ -8960,7 +8971,15 @@ fn measured_rounds(
       _ => {},
     }
   }
-  Number(FUEL_ROUNDS)
+  None
+}
+
+/// The rounds of a function read with fuel: its integer measure plus one, else `FUEL_ROUNDS`.
+fn measured_rounds(measure: NamedTerm?) -> NamedTerm {
+  match measure {
+    Some(counted) => plus(left: counted, right: Number(1)),
+    None => Number(FUEL_ROUNDS),
+  }
 }
 
 /// The function's value for each element of a field held as a list of its own type's group: `element`, read with `item` bound to each element, must be the function's call on `item`; it is the field's hypothesis at the call's other arguments.
@@ -11525,13 +11544,16 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       frame.may_return = true
       start_frame := frame
       t.integer_recursion = None
+      t.fuel_recursion = None
       mut fuel_after: NamedTerm? = None
       attempt: NamedTerm ! ProofError = if recursive && changes.len() > 0 {
         rounds := measured_rounds(
-          mut t,
-          frame:          start_frame,
-          contracts:      shape.contracts,
-          contract_nodes: [node.to_int() for node in layout.contracts],
+          measure: integer_measure(
+            mut t,
+            frame:          start_frame,
+            contracts:      shape.contracts,
+            contract_nodes: [node.to_int() for node in layout.contracts],
+          ),
         )
         read := fuel_changing_value(
           mut t,
@@ -11575,7 +11597,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
               name:      past,
               statement: for_all(binders: binders + plain, body: result_type),
             )!
-            rounds := measured_rounds(
+            measure := integer_measure(
               mut t,
               frame:          start_frame,
               contracts:      shape.contracts,
@@ -11586,7 +11608,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
               f:   mut frame,
               own: text,
               past,
-              rounds,
+              measure,
               past_arguments: [Name(binder.0) for binder in binders + plain],
               parameters:     plain,
               result:         result_type,
@@ -11602,6 +11624,8 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
       t.invariant_loops = []
       recursion := t.integer_recursion
       t.integer_recursion = None
+      fuel_recursion := t.fuel_recursion
+      t.fuel_recursion = None
       t.loop_lemmas = []
       after_attempt: NamedTerm ! ProofError = if fuel_after is Some(after) {
         after
@@ -11681,6 +11705,31 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
           )!
           t.library = larger
           lemmas += equations
+        },
+        None => {},
+      }
+      match fuel_recursion {
+        Some(parts) => {
+          used_names := [Name(binder.0) for binder in used]
+          match fuel_recursion_equations(
+            library: t.library,
+            name:    name_,
+            binders: used + plain,
+            measure: parts.measure,
+            result:  result_type,
+            body:    substituted(
+              parts.step,
+              replaced: Dict {
+                parts.again: Applied { function: Name(name_), arguments: used_names },
+              },
+            ),
+          ) {
+            Ok((larger, equations)) => {
+              t.library = larger
+              lemmas += equations
+            },
+            Err(_) => {},
+          }
         },
         None => {},
       }

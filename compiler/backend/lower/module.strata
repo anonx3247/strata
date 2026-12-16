@@ -1286,11 +1286,34 @@ fn words_of(f: Frame, value: ValueIndex) -> usize {
 
 /// A new block holding `tag`, then `values`, each in as many words as it takes: a value the routine holds.
 fn make_block(mut l: Lowering, mut f: Frame, tag: Int, values: []ValueIndex) -> ValueIndex {
+  filled_block(mut l, mut f, tag, values, align: 0)
+}
+
+/// `make_block`, its block lying on `align` bytes when that is more than a word (SPEC.md 10.2): its words rounded up as core's `aligned_words` rounds them, so its slot's class lies on the alignment, and the block marked by `strata_aligned`.
+fn filled_block(
+  mut l: Lowering,
+  mut f: Frame,
+  tag: Int,
+  values: []ValueIndex,
+  align: usize,
+) -> ValueIndex {
   mut words: usize = 1
   for value in values {
     words += words_of(f, value)
   }
-  block := allocate(mut l, mut f, words)
+  unit := align / 8
+  mut block := allocate(
+    mut l,
+    mut f,
+    words: if unit > 1 {
+      (words + unit) / unit * unit - 1
+    } else {
+      words
+    },
+  )
+  if unit > 1 {
+    block = foreign_call(mut l, mut f, symbol: "strata_aligned", arguments: [block])
+  }
   tag_ := constant(b: mut f.builder, value: tag)
   effect(b: mut f.builder, operation: Store { address: block, offset: 0, value: tag_ })
   mut offset: usize = 1
@@ -2130,6 +2153,7 @@ fn make_record_block(
   tag: Int,
   values: []ValueIndex,
   slots: []FieldSlot,
+  align: usize,
 ) -> ValueIndex {
   mut words: Dict[usize, ValueIndex] = Dict {}
   mut position: usize = 0
@@ -2180,7 +2204,21 @@ fn make_record_block(
     mut ordered.push(value)
     at += words_of(f, value)
   }
-  make_block(mut l, mut f, tag, values: ordered)
+  filled_block(mut l, mut f, tag, values: ordered, align)
+}
+
+/// The bytes a type's values lie on, written `align N` after its definition (SPEC.md 10.2): 0 for one that asks for none.
+fn alignment_of(l: Lowering, type_: Expression) -> usize {
+  match head_key(type_) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(TypeEntry { definition, .. }) => match definition.form {
+        TypeDefinition { align, .. } => align,
+        _ => 0,
+      },
+      _ => 0,
+    },
+    None => 0,
+  }
 }
 
 /// The word an atom of a sum is compared with: the value, or its first word in an option held in place.
@@ -2427,8 +2465,8 @@ fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <=
   }
   match entry_of(index: l.index, key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
-      TypeDefinition { distinct_: is_distinct, value, .. } => {
-        if is_distinct || !(unrefined(value).form is RecordType { .. }) {
+      TypeDefinition { distinct_: is_distinct, value, align, .. } => {
+        if is_distinct || align != 0 || !(unrefined(value).form is RecordType { .. }) {
           return 0
         }
       },
@@ -2909,7 +2947,9 @@ fn payload_in_word(l: Lowering, type_: Expression) -> Bool {
   }
   match entry_of(index: l.index, key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
-      TypeDefinition { distinct_: false, type_parameters, value } => match unrefined(value).form {
+      TypeDefinition { distinct_: false, type_parameters, value, .. } => match unrefined(
+        value,
+      ).form {
         SumType { .. } => {
           if type_parameters.len() > 0 {
             return false
@@ -3653,7 +3693,8 @@ fn record_from_leaves(
     },
     None => {},
   }
-  built := make_record_block(mut l, mut f, tag, values, slots)
+  align := alignment_of(l, type_)
+  built := make_record_block(mut l, mut f, tag, values, slots, align)
   (typed(mut l, mut f, value: built, type_), at)
 }
 
@@ -4491,7 +4532,8 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
   }
   tag := tags_of(index: l.index, type_).get(0) or 0
   slots := slots_held(l, record: type_, slots: slots_of_fields(l, fields))
-  make_record_block(mut l, mut f, tag, values, slots)
+  align := alignment_of(l, type_)
+  make_record_block(mut l, mut f, tag, values, slots, align)
 }
 
 /// The value the runtime gives for a capability parameter of `main` or of a test: the one value of the type of std, or of a foreign library's binding, that implements the contract.
@@ -6552,7 +6594,8 @@ fn lower_record_comprehension(
     mut types.push(field.declared)
   }
   slots := slots_held(l, record, slots: record_slots(l, types))
-  make_record_block(mut l, mut f, tag, values, slots)
+  align := alignment_of(l, type_: record)
+  make_record_block(mut l, mut f, tag, values, slots, align)
 }
 
 /// A member known while compiling used as its constructor (SPEC.md 6.6): the member `member` names in this pass, an atom with no payload, a wrapper around `payload`, whose type parameter (bound at the member's node) is the wrapper's payload type.
@@ -7879,6 +7922,7 @@ fn allocator_requested(mut l: Lowering) {
     "strata_remote_frees_taken",
     "strata_heap_limit",
     "strata_allocate_result",
+    "strata_aligned",
     "strata_staging_start",
     "strata_block_heap",
     "strata_placed_freed",
@@ -8598,7 +8642,8 @@ fn lower_record(
     mut values.push(field_value)
     offset += 1
   }
-  make_record_block(mut l, mut f, tag, values, slots)
+  align := alignment_of(l, type_: record)
+  make_record_block(mut l, mut f, tag, values, slots, align)
 }
 
 /// A value of a named type built from its contents, checked against the refinements of its fields' types and of its own.

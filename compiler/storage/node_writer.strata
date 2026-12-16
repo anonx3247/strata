@@ -333,10 +333,11 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put(mut writer, value: parameters.len())
       put(mut writer, value: contracts.len())
     },
-    TypeDefinition { distinct_: is_distinct, type_parameters, .. } => {
+    TypeDefinition { distinct_: is_distinct, type_parameters, align, .. } => {
       put_flags(mut writer, flags: [definition.public, is_distinct])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
+      put(mut writer, value: align)
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       put_flags(mut writer, flags: [definition.public])

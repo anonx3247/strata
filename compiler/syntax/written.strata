@@ -340,6 +340,8 @@ pub type WrittenDefinitionForm =
     pub distinct_:       Bool,
     pub type_parameters: []WrittenTypeParameter,
     pub value:           WrittenExpression,
+    /// The bytes each value of the type lies on, written `align N` after it (SPEC.md 10.2): 0 for none asked.
+    pub align: usize = 0,
   }
   | WrittenContract {
     pub type_parameters: []WrittenTypeParameter,

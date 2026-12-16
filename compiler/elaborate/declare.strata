@@ -1162,8 +1162,15 @@ fn remember_names(mut state: State, position: usize, declared: Type) {
 
 fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Declared {
   match written.form {
-    WrittenTypeDefinition { distinct_: is_distinct, type_parameters: written_type_parameters, value } => {
+    WrittenTypeDefinition { distinct_: is_distinct, type_parameters: written_type_parameters, value, align } => {
       require_upper_camel(mut state, position: written.position, what: "a type", name: written.name)
+      if align != 0 && !(value.form is WrittenRecordType { .. }) {
+        report(
+          mut state,
+          position: written.position,
+          message:  "only a record type takes `align`: its values are blocks of their own (SPEC.md 10.2)",
+        )
+      }
       stored_type_parameters := type_parameters(
         mut state,
         written:  written_type_parameters,
@@ -1289,6 +1296,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           distinct_: is_distinct,
           type_parameters: stored_type_parameters,
           value: stored_value,
+          align,
         },
       }
       Declared {

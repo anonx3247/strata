@@ -1863,7 +1863,7 @@ fn flipped(_position: Int) -> Int {
 /// A type definition with the variance found for each of its type parameters.
 fn varied(world: World, path: ModulePath, definition: Definition) -> Definition {
   match definition.form {
-    TypeDefinition { distinct_: is_distinct, type_parameters, value } => match world.types.get(
+    TypeDefinition { distinct_: is_distinct, type_parameters, value, align } => match world.types.get(
       definition.id,
     ) {
       Some(info) => {
@@ -1881,7 +1881,7 @@ fn varied(world: World, path: ModulePath, definition: Definition) -> Definition 
         Definition {
           id: definition.id,
           public: definition.public,
-          form: TypeDefinition { distinct_: is_distinct, type_parameters: changed, value },
+          form: TypeDefinition { distinct_: is_distinct, type_parameters: changed, value, align },
         }
       },
       None => definition,
