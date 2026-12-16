@@ -275,28 +275,73 @@ pub fn put_type(mut writer: TreeWriter, type_: Expression?) {
   match type_ {
     None => put_number(mut writer, value: 0),
     Some(held) => {
-      outer := writer.out
-      by_place := writer.by_place
-      writer.out = list_with_room(room: 64)
-      writer.by_place = false
-      held.encode(mut writer)
-      whole := writer.out
-      writer.out = outer
-      writer.by_place = by_place
-      match writer.types.get(whole) {
+      match written_place(writer, type_: held) {
         Some(place) => {
           put_number(mut writer, value: 1)
           put_number(mut writer, value: place)
         },
         None => {
-          put_number(mut writer, value: 2)
-          place := u64(writer.types.len())
-          put_bytes(mut writer, bytes: whole)
-          mut writer.types.insert(key: whole, value: place)
+          _ := put_held_type(mut writer, held)
         },
       }
     },
   }
+}
+
+/// Writes a type as `put_type` does, and gives its place in the writer's table.
+fn put_held_type(mut writer: TreeWriter, held: Expression) -> u64 {
+  outer := writer.out
+  by_place := writer.by_place
+  writer.out = list_with_room(room: 64)
+  writer.by_place = false
+  held.encode(mut writer)
+  whole := writer.out
+  writer.out = outer
+  writer.by_place = by_place
+  match writer.types.get(whole) {
+    Some(place) => {
+      put_number(mut writer, value: 1)
+      put_number(mut writer, value: place)
+      place
+    },
+    None => {
+      put_number(mut writer, value: 2)
+      place := u64(writer.types.len())
+      put_bytes(mut writer, bytes: whole)
+      mut writer.types.insert(key: whole, value: place)
+      place
+    },
+  }
+}
+
+/// The place `put_type` gave `type_` among the module's types written before its tree, when it is one of them.
+fn written_place(writer: TreeWriter, type_: Expression) -> u64? {
+  if type_.place == 0 || type_.place >> 32 != u64(writer.own_module) {
+    return None
+  }
+  index := usize((type_.place & 4294967295) - 1)
+  writer.table_places.get(index)
+}
+
+/// Writes the module's node types, by place, before its tree, so a node writes its type's place alone.
+pub fn put_types_first(mut writer: TreeWriter, types: []Expression) {
+  put_number(mut writer, value: u64(types.len()))
+  for type_ in types {
+    place := put_held_type(mut writer, held: Expression { ...type_, place: 0 })
+    mut writer.table_places.push(place)
+  }
+}
+
+/// Reads the types `put_types_first` wrote.
+pub fn take_types_first(mut reader: TreeReader) -> () ! TreeDecodeError {
+  count := take_number(mut reader)!
+  mut taken: u64 = 0
+  while taken < count
+    decreases count - taken {
+    _ := take_type(mut reader)!
+    taken += 1
+  }
+  ()
 }
 
 /// Reads a node's type written by `put_type`.
