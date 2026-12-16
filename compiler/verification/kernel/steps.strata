@@ -36,6 +36,7 @@ use verification.kernel.core.{
   equal,
   less_equal,
   prove,
+  proven_constant,
   constructor_count,
   field_count,
   constant_value,
@@ -60,6 +61,7 @@ use verification.kernel.names.{
   refused_goal,
   refused,
   with_constant,
+  with_defined,
 }
 use verification.kernel.rewrite.{
   Rewrite,
@@ -3309,16 +3311,8 @@ pub fn proven(
     binders: binder_names(statement),
     steps,
   ) except error { return ProofError { ...error, step: f"{name}: {error.step}" } }
-  match prove(environment: library.environment, statement: statement_, proof) {
-    Ok(theorem) => {
-      library_ := with_constant(
-        library,
-        name,
-        statement: statement_of(theorem),
-        value:     proof_of(theorem),
-      )!
-      (library_, theorem)
-    },
+  match proven_constant(environment: library.environment, statement: statement_, proof) {
+    Ok(defined) => (with_defined(library, name, environment: defined.0, id: defined.1), defined.2),
     Err(error) => refused_goal(library, step: f"the kernel's check of {name}", goal: whole, error),
   }
 }

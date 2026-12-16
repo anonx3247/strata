@@ -543,7 +543,14 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
       mut rest: []Document = []
       for step in steps {
         mut rest.push(Line(" "))
-        mut rest.push(Words("|> " + step.name))
+        mut rest.push(Words("|> "))
+        match step.receiver {
+          Some(base) => {
+            mut rest.push(postfix_base(site, part: base, place))
+            mut rest.push(Words("." + step.name))
+          },
+          None => mut rest.push(Words(step.name)),
+        }
         if step.arguments.len() > 0 {
           mut rest.push(arguments_form(site, arguments: step.arguments, place))
         }

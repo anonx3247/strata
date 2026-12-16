@@ -750,7 +750,7 @@ fn is_layout(_byte: u8) -> Bool {
 /// The text without its layout: no spaces, line breaks or column marks, and no comma whose next
 /// byte past layout and commas closes a bracket.
 fn without_layout(_text: String) -> []u8 {
-  closing_commas_dropped(layout_dropped(_text.bytes()))
+  _text.bytes() |> layout_dropped |> closing_commas_dropped
 }
 
 /// The bytes that are not layout.

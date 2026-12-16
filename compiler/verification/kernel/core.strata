@@ -1282,6 +1282,11 @@ pub fn define(
 ) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   check(environment, context: [], term: value, expected: statement, fuel: DEFAULT_FUEL)!
+  with_checked_constant(environment, statement, value)
+}
+
+/// The environment with a constant of the type `statement` and the value `value`, which `check` has accepted in that environment; and the constant's id.
+fn with_checked_constant(environment: Environment, statement, value: Term) -> (Environment, usize) {
   id := environment.constants.len()
   (
     Environment {
@@ -1299,6 +1304,27 @@ pub fn define(
     id,
   )
 }
+
+/// `prove`, and the environment with the theorem as a new constant (as `define` gives it), checking the proof once.
+pub fn proven_constant(
+  environment: Environment,
+  statement, proof: Term,
+) -> (Environment, usize, Theorem) ! KernelError {
+  theorem := prove(environment, statement, proof)!
+  defined := with_checked_constant(environment, statement, value: proof)
+  (defined.0, defined.1, theorem)
+}
+
+/// `proven_constant` gives what `prove` and `define` give apart.
+law proven_constant_is_prove_and_define(
+  environment, larger: Environment,
+  statement, proof: Term,
+  id: usize,
+  theorem: Theorem,
+)
+  requires proven_constant(environment, statement, proof) == Ok((larger, id, theorem))
+  holds prove(environment, statement, proof) == Ok(theorem)
+    && define(environment, statement, value: proof) == Ok((larger, id))
 
 /// Whether `term` is a sort under any number of `Pi`s, without reducing it.
 fn ends_in_sort(_term: Term) -> Bool {

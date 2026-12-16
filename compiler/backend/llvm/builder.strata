@@ -539,7 +539,7 @@ pub fn part_key(part: ModulePlan, settings: String) -> String {
     Some(entry) => mut lines.push(f"entry {entry} {part.identity}"),
     None => {},
   }
-  hexadecimal(sha256(join(parts: lines, separator: "\n").bytes()))
+  join(parts: lines, separator: "\n").bytes() |> sha256 |> hexadecimal
 }
 
 /// The module of `part` built, written as IR text to `dump_path` unless it is "", through `passes` and compiled to the object `object_path` at `generation`, in a context of its own; linked first with the bitcode file `bitcode_path` unless it is ""; a problem, or "".

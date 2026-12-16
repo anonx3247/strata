@@ -1400,7 +1400,7 @@ impl[T, n: usize] [n]T {
 impl[I: Integer, T, n: usize] Index[I, T] for [n]T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
-    lent(self.element(key.as_index()))
+    key.as_index() |> self.element |> lent
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len().to_int() {
@@ -1448,7 +1448,7 @@ impl[T] []T {
 impl[I: Integer, T] Index[I, T] for [..]T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
-    lent(self.element(key.as_index()))
+    key.as_index() |> self.element |> lent
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len().to_int()
@@ -1683,7 +1683,7 @@ let HEADER_WORDS: s64 = 2
 impl[I: Integer, T] Index[I, T] for []T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
-    lent(self.item(key.as_index()))
+    key.as_index() |> self.item |> lent
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len().to_int() {

@@ -67,6 +67,7 @@ use syntax.tree.{
   Requires,
   Ensures,
   Decreases,
+  Modifies,
   Decide,
   Auto,
 }
@@ -97,10 +98,12 @@ use stored.index.{
   head_key,
   name_of,
   core_key,
+  Home,
 }
 use stored.types.{unrefined, type_arguments, substituted}
 use stored.layout.type_definition_parameters
 use stored.index as lower_index
+use stored.evaluate.evaluate_constant
 use stored.numbers.{IntegerKind, integer_kind}
 use storage.interim_hashes.interim_stamp
 use storage.hashes.{entry_hashes, key_names}
@@ -558,6 +561,19 @@ fn written_integer(walk: Walk, written: Expression) -> Int? {
     },
     _ => None,
   }
+}
+
+/// The integer a constant stands for: its written literal, else its value evaluated while compiling, the one lowering builds in its place.
+fn constant_integer(walk: Walk, home: Home) -> Int? {
+  match home.top.form {
+    tree.Constant { value: written, .. } => match written_integer(walk, written) {
+      Some(number) => return number,
+      None => (),
+    },
+    _ => return None,
+  }
+  evaluated := evaluate_constant(index: walk.logic.index, home) except { return None }
+  written_integer(walk, written: evaluated)
 }
 
 /// The fields of a record type, each with the type `type_`'s arguments give it; None for a type that isn't a record.
@@ -2840,6 +2856,7 @@ pub fn stated_calls_of(mut walk: Walk, placed: Placed) -> Calls {
       Requires { condition } => mut nodes.push(ExpressionNode(condition)),
       Ensures { condition } => mut nodes.push(ExpressionNode(condition)),
       Decreases { .. } => (),
+      Modifies { .. } => (),
     }
   }
   for node in nodes {
@@ -4059,6 +4076,15 @@ fn eval_call(
       _ => (),
     }
     place += 1
+  }
+  for promised in kept_outside_footprint(mut walk, frame: callee, signature, layout, node) {
+    mut callee.facts.push(
+      Fact {
+        origin: CalleeContract { callee: name },
+        stamp,
+        term: guarded(mut walk, frame, term: promised),
+      },
+    )
   }
   for fact in callee.facts {
     mut frame.facts.push(fact)
@@ -5341,12 +5367,9 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         _ => (),
       }
       match entry_of(index: walk.logic.index, key) {
-        Some(lower_index.ConstantEntry { home }) => match home.top.form {
-          tree.Constant { value: written, .. } => match written_integer(walk, written) {
-            Some(number) => return integer(terms: mut walk.logic.terms, value: number),
-            None => (),
-          },
-          _ => (),
+        Some(lower_index.ConstantEntry { home }) => match constant_integer(walk, home) {
+          Some(number) => return integer(terms: mut walk.logic.terms, value: number),
+          None => (),
         },
         _ => (),
       }
@@ -5884,6 +5907,21 @@ fn list_field_set(
 }
 
 /// A record `whole` with its field `field` set to `value`: its datatype's one constructor applied to `value` for that field and to `whole`'s own reads of the others. None when `whole` is of no datatype with one constructor, or the datatype has no such field.
+/// The root local's value with the field path `place` set to `value`, each record on the path rebuilt from its current fields (`world.types.size = v` rebuilds `world.types`, then `world`); None where a step is no record of one constructor.
+fn record_with_place(mut walk: Walk, frame: Frame, place: Expression, value: Int) -> Int? {
+  match place.form {
+    FieldAccess { record, field } => {
+      whole := current_of(mut walk, frame, place: record)?
+      updated := record_with_field(mut walk, whole, field: f"{field.id}", value)?
+      match record.form {
+        Local { .. } => updated,
+        _ => record_with_place(mut walk, frame, place: record, value: updated),
+      }
+    },
+    _ => None,
+  }
+}
+
 fn record_with_field(mut walk: Walk, whole: Int, field: String, value: Int) -> Int? {
   datatype := datatype_at(walk, term: whole) or { return None }
   declaration := datatype_named(terms: walk.logic.terms, name: datatype) or { return None }
@@ -6456,14 +6494,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: usize?) {
           Some(binder) => match frame.env.get(binder) {
             Some(current) => {
               sort := sort_at(walk, term: current)
-              rebuilt := match place.form {
-                FieldAccess { record, field } => if record.form is (Local { .. }) {
-                  record_with_field(mut walk, whole: current, field: f"{field.id}", value: term)
-                } else {
-                  None
-                },
-                _ => None,
-              }
+              rebuilt := record_with_place(mut walk, frame, place, value: term)
               after := rebuilt or fresh(mut walk, frame, node, role: "assigned", sort)
               if rebuilt is None {
                 mut walk.gaps.insert(
@@ -7702,6 +7733,147 @@ fn returns(_node: Node) -> Bool {
   }
 }
 
+/// The field paths of each `mut` parameter, by binder, that a function's `modifies` clauses name (SPEC.md 2, "Footprints"); None where it has no `modifies` clause. A parameter named whole has an empty path.
+fn footprint(signature: Signature) -> Dict[Int, [][]String]? {
+  mut found: Dict[Int, [][]String] = Dict {}
+  mut any := false
+  for clause in signature.contracts {
+    match clause.form {
+      Modifies { places } => {
+        any = true
+        for place in places {
+          match footprint_path(place) {
+            Some((binder, path)) => {
+              mut known := found.get(binder) or []
+              mut known.push(path)
+              mut found.insert(key: binder, value: known)
+            },
+            None => (),
+          }
+        }
+      },
+      _ => (),
+    }
+  }
+  if any {
+    found
+  } else {
+    None
+  }
+}
+
+/// A `modifies` place as its root binder and the field ids from it outward.
+fn footprint_path(place: Expression) -> (Int, []String)? {
+  match place.form {
+    Local { binder } => Some((binder.to_int(), [])),
+    FieldAccess { record, field } => {
+      (binder, path) := footprint_path(place: record)?
+      mut longer := path
+      mut longer.push(f"{field.id}")
+      (binder, longer)
+    },
+    _ => None,
+  }
+}
+
+/// What a function's `modifies` clauses promise, read in `frame` (its `env` on return, its `before` on entry): for each `mut` parameter, its parts off the footprint equal on return and on entry, one term each. A part the logic can't compare is a fresh unknown, so it is never proven nor taken as known.
+fn kept_outside_footprint(
+  mut walk: Walk,
+  frame: Frame,
+  signature: Signature,
+  layout: Layout,
+  node: usize?,
+) -> []Int {
+  mut kept: []Int = []
+  paths := footprint(signature) or { return kept }
+  for (parameter, binder) in signature.parameters.zip(layout.parameters) {
+    if parameter.mode == Mutable {
+      named := paths.get(binder) or []
+      mut longest: usize = 0
+      for path in named {
+        if path.len() > longest {
+          longest = path.len()
+        }
+      }
+      match (frame.env.get(binder), frame.before.get(binder)) {
+        (Some(now), Some(entry)) => kept_parts(
+          mut walk,
+          frame,
+          now,
+          entry,
+          paths: named,
+          longest,
+          node,
+          mut kept,
+        ),
+        _ => (),
+      }
+    }
+  }
+  kept
+}
+
+/// Adds to `kept` the equalities of `now` and `entry` off `paths`, none longer than `longest`: none when a path is empty (the whole value may change); the whole when there is no path; else, field by field of the record, those no path enters, and the parts off the paths' rests in those some path enters.
+fn kept_parts(
+  mut walk: Walk,
+  frame: Frame,
+  now, entry: Int,
+  paths: [][]String,
+  longest: usize,
+  node: usize?,
+  mut kept: []Int,
+)
+  decreases longest {
+  if paths.any(path -> path.len() == 0) {
+    return
+  }
+  if paths.len() == 0 {
+    mut kept.push(same_or_unknown(mut walk, frame, now, entry, node))
+    return
+  }
+  if longest == 0 {
+    mut kept.push(fresh(mut walk, frame, node, role: "a part off the footprint", sort: BooleanSort))
+    return
+  }
+  datatype := datatype_at(walk, term: now) or return
+  declaration := datatype_named(terms: walk.logic.terms, name: datatype) or return
+  if declaration.constructors.len() != 1
+    || !has_constructor(walk, datatype, constructor: whole_constructor()) {
+    mut kept.push(fresh(mut walk, frame, node, role: "a part off the footprint", sort: BooleanSort))
+    return
+  }
+  for field in declaration.constructors[0].fields {
+    rests: [][]String = [path.drop(1) for path in paths where path[0] == field.name]
+    operator := smt_terms.FieldOf { datatype, constructor: whole_constructor(), field: field.name }
+    match (
+      apply(terms: mut walk.logic.terms, operator, arguments: [now]),
+      apply(terms: mut walk.logic.terms, operator, arguments: [entry]),
+    ) {
+      (Ok(part_now), Ok(part_entry)) => kept_parts(
+        mut walk,
+        frame,
+        now:     part_now,
+        entry:   part_entry,
+        paths:   rests,
+        longest: longest - 1,
+        node,
+        mut kept,
+      ),
+      _ => mut kept.push(
+        fresh(mut walk, frame, node, role: "a part off the footprint", sort: BooleanSort),
+      ),
+    }
+  }
+}
+
+/// `now = entry` as a term of the logic, or a fresh unknown where the two can't be compared.
+fn same_or_unknown(mut walk: Walk, frame: Frame, now, entry: Int, node: usize?) -> Int {
+  match apply(terms: mut walk.logic.terms, operator: smt_terms.Equal, arguments: [now, entry]) {
+    Ok(same) => same,
+    Err(_) => fresh(mut walk, frame, node, role: "a part off the footprint", sort: BooleanSort),
+  }
+}
+
 /// States what the function being walked promises of a value it returns: its result type's refinements and each `ensures` but an `assumed` one, which is trusted and never checked (SPEC.md 8.1).
 fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
   if !frame.emit {
@@ -7751,6 +7923,9 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
     }
     place += 1
   }
+  for goal in kept_outside_footprint(mut walk, frame, signature, layout, node) {
+    oblige(mut walk, frame, kind: EnsuresAtReturn, node, goal, blocked: None)
+  }
   frame.subject = kept
 }
 
@@ -7781,6 +7956,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.no = boolean(terms: mut fresh_terms, value: false)
   walk.logic.terms = fresh_terms
   walk.read_once = Dict {}
+  walk.atoms = Dict {}
   walk.vectors = Dict {}
   walk.masks = Dict {}
   walk.lanes_read = Dict {}

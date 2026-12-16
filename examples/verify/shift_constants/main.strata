@@ -1,0 +1,17 @@
+//! A constant made with shifts is given to the solver as its value.
+
+let LIMIT: usize = 1 << 60
+
+let HALF: s64 = -9 >> 1
+
+fn bytes(count: usize where it <= LIMIT) -> usize {
+  count * 4
+}
+
+fn half() -> s64 where it == -5 {
+  HALF
+}
+
+fn main() {
+  _ := bytes(count: 3)
+}

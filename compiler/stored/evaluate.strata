@@ -1750,6 +1750,17 @@ fn primitive(e: Evaluation, name: String, values: []Value, result_type: Expressi
   if (method == "div" || method == "rem") && b == 0 {
     return Stopped(Panicked { what: "a division by zero" })
   }
+  if method == "shl" || method == "shr" {
+    width := match kind {
+      Some(machine) => Int(machine.width),
+      None => 0,
+    }
+    signed := match kind {
+      Some(machine) => machine.signed == 1,
+      None => true,
+    }
+    return shifted(name, method, width, signed, a, b, type_: first.type_)
+  }
   wrapping := method.starts_with("wrapping_")
   computed := if method == "add" || method == "wrapping_add" {
     a + b
@@ -1818,6 +1829,47 @@ fn primitive(e: Evaluation, name: String, values: []Value, result_type: Expressi
       Gave(Value { type_, form: IntegerValue(computed) })
     },
     None => Gave(Value { type_, form: IntegerValue(computed) }),
+  }
+}
+
+/// `a << b` or `a >> b` (SPEC.md 13, bit operations) on an integer of `width` bits, or on an `Int` for a width of 0: bits shifted out are dropped, a shift by the width or more gives 0, or all sign bits for `>>` on a signed number.
+fn shifted(name, method: String, width: Int, signed: Bool, a, b: Int, type_: Expression) -> Flow {
+  if b < 0 {
+    return Stopped(NotYet { what: f"the primitive `{name}` by a negative count" })
+  }
+  scale := if width > 0 && b >= width {
+    2 ** width
+  } else {
+    2 ** b
+  }
+  if scale <= 0 {
+    return Stopped(NotYet { what: f"the primitive `{name}`" })
+  }
+  if method == "shr" {
+    return Gave(Value { type_, form: IntegerValue(floor_divided(a, divisor: scale)) })
+  }
+  if width == 0 {
+    return Gave(Value { type_, form: IntegerValue(a * scale) })
+  }
+  span := 2 ** width
+  if span <= 0 {
+    return Stopped(NotYet { what: f"the primitive `{name}`" })
+  }
+  kept := (a * scale % span + span) % span
+  wrapped := if signed && kept >= span / 2 {
+    kept - span
+  } else {
+    kept
+  }
+  Gave(Value { type_, form: IntegerValue(wrapped) })
+}
+
+/// The largest integer at most `a / divisor`.
+fn floor_divided(a: Int, divisor: Int where it > 0) -> Int {
+  if a >= 0 {
+    a / divisor
+  } else {
+    0 - (0 - a - 1) / divisor - 1
   }
 }
 

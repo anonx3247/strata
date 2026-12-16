@@ -532,6 +532,18 @@ pub fn with_definition(
   with_constant(library, name, statement: statement_, value: value_)
 }
 
+/// The library whose environment is `environment`, `library`'s with the constant `id` added, named `name`.
+pub fn with_defined(
+  library: Library,
+  name: String,
+  environment: Environment,
+  id: usize,
+) -> Library {
+  mut table := library.table
+  mut table.insert(key: name, value: Constant(id))
+  Library { ...library, environment, table, constant_names: library.constant_names + [name] }
+}
+
 /// The library with a new constant `name` of the type `statement` and the value `value`, checked by `define`.
 pub fn with_constant(
   library: Library,
@@ -539,16 +551,7 @@ pub fn with_constant(
   statement, value: Term,
 ) -> Library ! ProofError {
   match define(environment: library.environment, statement, value) {
-    Ok(defined) => {
-      mut table := library.table
-      mut table.insert(key: name, value: Constant(defined.1))
-      Library {
-        ...library,
-        environment: defined.0,
-        table,
-        constant_names: library.constant_names + [name],
-      }
-    },
+    Ok(defined) => with_defined(library, name, environment: defined.0, id: defined.1),
     Err(error) => refused(
       library,
       step: f"define {name}",

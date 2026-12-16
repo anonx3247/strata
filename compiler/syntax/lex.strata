@@ -36,6 +36,7 @@ use syntax.token.{
   KeywordBy,
   KeywordDbg,
   KeywordDecreases,
+  KeywordModifies,
   KeywordDerive,
   KeywordElse,
   KeywordEnsures,
@@ -1400,7 +1401,7 @@ noalloc fn continues_before(_kind: TokenKind) -> Bool {
 /// The keywords that continue the line before them (section 1.10).
 noalloc fn is_continuing_keyword(_word: KeywordName) -> Bool {
   match _word {
-    KeywordElse | KeywordOr | KeywordExcept | KeywordWith | KeywordWhere | KeywordRequires | KeywordEnsures | KeywordHolds | KeywordDecreases | KeywordInvariant | KeywordBy | KeywordAs => true,
+    KeywordElse | KeywordOr | KeywordExcept | KeywordWith | KeywordWhere | KeywordRequires | KeywordEnsures | KeywordHolds | KeywordDecreases | KeywordModifies | KeywordInvariant | KeywordBy | KeywordAs => true,
     _ => false,
   }
 }
