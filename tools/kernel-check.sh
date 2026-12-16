@@ -42,6 +42,7 @@ grep -q "inserted_keeps_positive .*, law: proven \[kernel" "$out/laws.txt" || { 
 grep -q "found_value_positive .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a value found in a dict is not known to hold what every entry holds"; failed=1; }
 grep -q "first_size_nonzero .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a list element is not known to meet its type's field refinements"; failed=1; }
 grep -q "put_keeps_others .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a list with one item put in is not known to keep its count and other places"; failed=1; }
+grep -q "negated_order_is_above .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a negated order of integers is not read by arithmetic"; failed=1; }
 grep -q "converted_back .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a conversion from Int to a machine integer is not read"; failed=1; }
 grep -q ", law: proven \[kernel" "$out/laws.txt" || { echo "FAIL no law of examples/laws was read"; tail -5 "$out/laws.txt"; failed=1; }
 run 3000 300 "$next" verify examples/laws-refused --core core > "$out/refused.txt" 2>&1
