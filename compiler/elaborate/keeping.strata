@@ -36,7 +36,8 @@ use syntax.tree.{
 }
 use syntax.program.Package
 use syntax.walk.{Node, DefinitionNode, ExpressionNode, PatternNode, StatementNode, children, size}
-use syntax.number.{nodes, parents, parameter_indices}
+use syntax.number.{parameter_indices, parents_of}
+use syntax.flat.flatten
 use elaborate.builtin_keys.find_builtin_keys
 use elaborate.world.{
   World,
@@ -332,10 +333,10 @@ fn numbered(mut keeping: Keeping, home: Definition) -> []Node {
     Some(known) => return known,
     None => (),
   }
-  ordered := nodes(home)
-  mut keeping.numbered.insert(key: home.id, value: ordered)
-  mut keeping.owners.insert(key: home.id, value: parents(home))
-  ordered
+  flat := flatten(home)
+  mut keeping.numbered.insert(key: home.id, value: flat.nodes)
+  mut keeping.owners.insert(key: home.id, value: parents_of(flat))
+  flat.nodes
 }
 
 /// A body-less function's answer: a parameter other than the receiver whose type mentions a type parameter is kept.

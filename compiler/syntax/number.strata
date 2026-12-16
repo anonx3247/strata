@@ -1,19 +1,7 @@
 //! Node indices (SPEC.md 3.1): a definition's nodes in postorder, bodies last, found through `children`.
 
-use syntax.tree.{
-  Definition,
-  Function,
-  Test,
-  Law,
-  Impl,
-  LawProof,
-  Expression,
-  Id,
-  Module,
-  NodeKey,
-  Named,
-  Atom,
-}
+use syntax.tree.{Definition, Expression, Id, Module, NodeKey, Named, Atom}
+use syntax.flat.{FlatDefinition, flatten, push_interface_children}
 use syntax.walk.{
   Node,
   DefinitionNode,
@@ -21,8 +9,6 @@ use syntax.walk.{
   ParameterNode,
   TypeParameterNode,
   FieldNode,
-  children,
-  push_children,
   size,
 }
 
@@ -66,99 +52,6 @@ fn collect(node: Node, mut ordered: []Node, mut bodies: []Expression, mut pendin
   mut ordered.push(node)
 }
 
-/// Appends a node's children to `pending`: a definition's `interface_children`, any other node's `children`.
-fn push_interface_children(node: Node, mut bodies: []Expression, mut pending: []Node) {
-  match node {
-    DefinitionNode(definition) => {
-      for child in interface_children(definition, mut bodies) {
-        mut pending.push(child)
-      }
-    },
-    _ => push_children(node, into: mut pending),
-  }
-}
-
-/// A definition's children with each body left out, and those bodies in
-/// order. A body is a function's or a test's `body`, a law's proof, and an
-/// impl's proof of a law (SPEC.md 4.4).
-fn interface_children(definition: Definition, mut bodies: []Expression) -> []Node {
-  match definition.form {
-    Function { type_parameters, parameters, result, contracts, body, .. } => {
-      match body {
-        Some(expression) => mut bodies.push(expression),
-        None => (),
-      }
-      children(
-        DefinitionNode(
-          Definition {
-            id: definition.id,
-            public: definition.public,
-            form: Function { type_parameters, parameters, result, contracts, body: None },
-          },
-        ),
-      )
-    },
-    Test { parameters, body, .. } => {
-      mut bodies.push(body)
-      mut kept: []Node = list_with_room(room: parameters.len())
-      for parameter in parameters {
-        mut kept.push(ParameterNode(parameter))
-      }
-      kept
-    },
-    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
-      match proof {
-        Some(expression) => mut bodies.push(expression),
-        None => (),
-      }
-      children(
-        DefinitionNode(
-          Definition {
-            id: definition.id,
-            public: definition.public,
-            form: Law {
-              type_parameters,
-              parameters,
-              requires_: required,
-              holds_: held,
-              proof: None,
-            },
-          },
-        ),
-      )
-    },
-    Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
-      mut unproven: []LawProof = list_with_room(room: laws.len())
-      for stated in laws {
-        match stated.proof {
-          Some(expression) => mut bodies.push(expression),
-          None => (),
-        }
-        mut unproven.push(LawProof { law_: stated.law_, proof: None })
-      }
-      children(
-        DefinitionNode(
-          Definition {
-            id: definition.id,
-            public: definition.public,
-            form: Impl {
-              type_parameters,
-              contract_: implemented,
-              target,
-              models,
-              laws: unproven,
-              derived_,
-              for_derives,
-              methods,
-            },
-          },
-        ),
-      )
-    },
-    _ => children(DefinitionNode(definition)),
-  }
-}
-
 /// The index of the definition's own node: the last of its interface.
 pub fn own_index(_definition: Definition) -> usize {
   mut ordered: []Node = []
@@ -172,72 +65,20 @@ pub fn own_index(_definition: Definition) -> usize {
 /// definition's own node, and for a body's root the index of the definition
 /// whose body it is.
 pub fn parents(_definition: Definition) -> []usize? {
-  mut found: []usize? = []
-  mut bodies: []Expression = []
-  mut owners: []usize = []
-  mut pending: []Node = []
-  _ := place_under(
-    node: DefinitionNode(_definition),
-    mut found,
-    mut bodies,
-    mut owners,
-    mut pending,
-  )
-  mut place: usize = 0
-  for body in bodies {
-    mut none: []Expression = []
-    mut no_owners: []usize = []
-    root := place_under(
-      node: ExpressionNode(body),
-      mut found,
-      bodies: mut none,
-      owners: mut no_owners,
-      mut pending,
-    )
-    if root < found.len() {
-      mut found.put(index: root, item: owners.get(place))
-    }
-    place += 1
-  }
-  found
+  parents_of(flat: flatten(_definition))
 }
 
-/// Numbers the nodes below `node` and then `node`, as `collect` does, and
-/// writes each one's parent in `found`; gives the index of `node`. `owners`
-/// gets, for each body left out, the index of its definition.
-fn place_under(
-  node: Node,
-  mut found: []usize?,
-  mut bodies: []Expression,
-  mut owners: []usize,
-  mut pending: []Node,
-) -> usize {
-  had := bodies.len()
-  start := pending.len()
-  push_interface_children(node, mut bodies, mut pending)
-  end := pending.len()
-  own_bodies := bodies.len() - had
-  for _ in 0..own_bodies {
-    mut owners.push(0)
-  }
-  mut below: []usize = list_with_room(room: end - start)
-  for at in start..end {
-    child := pending.item(at)
-    mut below.push(place_under(node: child, mut found, mut bodies, mut owners, mut pending))
-  }
-  index := found.len()
-  mut found.push(None)
-  for child in below {
-    if child < found.len() {
-      mut found.put(index: child, item: Some(index))
+/// The index of each node's parent, as `parents` gives them, from a definition's flat form.
+pub fn parents_of(flat: FlatDefinition) -> []usize? {
+  mut found: []usize? = list_with_room(room: flat.parents.len())
+  for parent in flat.parents {
+    if parent == 0 {
+      mut found.push(None)
+    } else {
+      mut found.push(Some(usize(parent - 1)))
     }
   }
-  for body in 0..own_bodies {
-    if had + body < owners.len() {
-      mut owners.put(index: had + body, item: index)
-    }
-  }
-  index
+  found
 }
 
 /// The indices of a definition's type parameters, in the order of the nodes.
