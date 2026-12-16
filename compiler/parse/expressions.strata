@@ -2128,7 +2128,9 @@ pub fn parse_type_value(mut _p: Parser) -> WrittenExpression ! ParseError {
   mut attempt := _p
   read := parse_type(mut attempt)
   match read {
-    Ok(value) => if at_newline(attempt) || at_end(attempt) {
+    Ok(value) => if at_newline(attempt)
+      || at_end(attempt)
+      || at_identifier(p: attempt, text: "align") {
       _p = attempt
       value
     } else {

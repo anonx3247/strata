@@ -1,0 +1,46 @@
+//! False sharing: four tasks each add to their own `Atomic` a million times, the cells made one after another (`packed`: neighbours in one cache line) or each on 128 bytes (`aligned`: a line of its own, `atomic(0, align: 128)`).
+
+use std.io.Console
+use std.process.Process
+use std.time.Clock
+
+/// A task's running total, its block on a cache line of its own.
+type Shard = { task: s64, total: s64 } align 128
+
+/// Adds 1 to `cell` `rounds` times.
+fn added(cell: Atomic[s64], rounds: s64) -> s64 {
+  for _ in 0..rounds {
+    _ := cell.add(1)
+  }
+  cell.load()
+}
+
+fn main(cap console: Console, cap process: Process, cap clock: Clock) {
+  what := process.arguments()[0]
+  tasks: s64 = 4
+  rounds: s64 = 1000000
+  align: s64 = if what == "aligned" {
+    128
+  } else {
+    8
+  }
+  cells: []Atomic[s64] = [atomic((0: s64), align) for _ in 0..tasks]
+  start := clock.now()
+  mut shards: []Shard = []
+  scope {
+    mut running: []Task[s64] = []
+    for cell in cells {
+      mut running.push(spawn added(cell, rounds))
+    }
+    mut task: s64 = 0
+    for each in running {
+      mut shards.push(Shard { task, total: await each })
+      task += 1
+    }
+  }
+  mut total: s64 = 0
+  for shard in shards {
+    total += shard.total
+  }
+  console.print(f"{what}: {(clock.now() - start) / 1000000} ms for {total} adds in {tasks} tasks")
+}
