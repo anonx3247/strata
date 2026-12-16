@@ -1271,9 +1271,13 @@ fn drop_name(drop: PadDrop) -> String {
     Some(at) => f"{at}",
     None => "-",
   }
+  release := match drop.holder.released_by {
+    Some(release_value) => f"{drop.holder.release}@{drop.block}:{release_value.value}",
+    None => drop.holder.release,
+  }
   match drop.value {
-    Some(value) => f"v{drop.block}:{value.value}:{word}:{drop.holder.release}",
-    None => f"s{drop.holder.held}:{word}:{drop.holder.release}",
+    Some(value) => f"v{drop.block}:{value.value}:{word}:{release}",
+    None => f"s{drop.holder.held}:{word}:{release}",
   }
 }
 
@@ -1329,7 +1333,8 @@ fn landing_pad(
   }
   mut holders: []usize = []
   for holder in cleanup.drops {
-    if built_here(here, value: holder.held) || holder.held < function.parameters.len() {
+    if (built_here(here, value: holder.held) || holder.held < function.parameters.len())
+      && release_reached(here, function, holder) {
       mut holders.push(drop_key(
         mut pads,
         drop: PadDrop {
@@ -1345,8 +1350,16 @@ fn landing_pad(
     }
   }
   for holder in cleanup.slots {
+    if !release_reached(here, function, holder) {
+      continue
+    }
     if flag_at(flags: memory.kept, index: holder.held) {
-      mut holders.push(drop_key(mut pads, drop: PadDrop { holder, value: None, block: 0 }))
+      by_block := if holder.released_by is Some(_) {
+        block
+      } else {
+        0
+      }
+      mut holders.push(drop_key(mut pads, drop: PadDrop { holder, value: None, block: by_block }))
     } else {
       if latest_known(latest, slot: holder.held) {
         value := latest_value(latest, slot: holder.held)
@@ -1385,7 +1398,33 @@ fn pad_drop(place: Place, function: Routine, values: []LlvmValue, drop: PadDrop)
       address: slot_place(place, index: drop.holder.held),
     ),
   }
-  dropped_word(place, held, holder: drop.holder)
+  match drop.holder.released_by {
+    Some(release_value) => {
+      word := match drop.holder.word {
+        Some(at) => if type_of(value: held) != place.types.word {
+          extract_value(builder: place.builder, aggregate: held, index: Int(at))
+        } else {
+          held
+        },
+        None => held,
+      }
+      _ := call_named(
+        place,
+        name:      "strata.drop",
+        given:     place.types.void,
+        arguments: [word, as_pointer(place, value: operand(place, values, index: release_value))],
+      )
+    },
+    None => dropped_word(place, held, holder: drop.holder),
+  }
+}
+
+/// Whether the release of `holder` is in reach where the pad is: named, or held by a value the block built or a parameter.
+fn release_reached(here: BuiltHere, function: Routine, holder: CleanupDrop) -> Bool {
+  match holder.released_by {
+    Some(release_value) => built_here(here, value: release_value.value) || release_value.value < function.parameters.len(),
+    None => true,
+  }
 }
 
 /// One more holder of `held`, or of its word `holder.word` when it has one and `held` is an aggregate: what a holder owed but not yet given at a call that unwinds needs before the pad's drops.

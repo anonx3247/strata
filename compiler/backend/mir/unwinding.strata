@@ -28,6 +28,8 @@ use backend.mir.{
   CallNamedOpcode,
   FunctionAddressOpcode,
   first_of,
+  CountedBy,
+  Plain,
 }
 
 /// The C functions of the runtime that may stop the running task (a panic, a cancellation, a wait a cancellation ends), by symbol: a call of any other C function never unwinds.
@@ -249,7 +251,8 @@ fn drops_of(parts: Dict[String, []CountedWord], kind: Kind, held: usize) -> []Cl
       } for word in words],
       None => [CleanupDrop { held, word: None, release }],
     },
-    _ => [],
+    CountedBy { release } => [CleanupDrop { held, word: None, release: "", released_by: Some(release) }],
+    Plain => [],
   }
 }
 

@@ -1005,7 +1005,19 @@ fn selected_landing_pad(
     if here.contains(holder.held) || holder.held < parameters {
       words := value_words(state, value: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
-      dropped(mut state, value: held, release: holder.release)
+      match holder.released_by {
+        Some(release_value) => if here.contains(release_value.value) || release_value.value < parameters {
+          routine_word := value_register(state, value: release_value)
+          call_named(
+            mut state,
+            name:      "strata.drop",
+            arguments: [held, routine_word],
+            into:      None,
+            gives:     Nothing,
+          )
+        },
+        None => dropped(mut state, value: held, release: holder.release),
+      }
     }
   }
   for holder in cleanup.slots {
@@ -1017,7 +1029,19 @@ fn selected_landing_pad(
       }
       read_slot(mut state, into: words, slot: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
-      dropped(mut state, value: held, release: holder.release)
+      match holder.released_by {
+        Some(release_value) => if here.contains(release_value.value) || release_value.value < parameters {
+          routine_word := value_register(state, value: release_value)
+          call_named(
+            mut state,
+            name:      "strata.drop",
+            arguments: [held, routine_word],
+            into:      None,
+            gives:     Nothing,
+          )
+        },
+        None => dropped(mut state, value: held, release: holder.release),
+      }
     }
   }
   call_named(mut state, name: "_Unwind_Resume", arguments: [exception], into: None, gives: Nothing)
