@@ -1,0 +1,4 @@
+// expect: `compute` is a keyword (a proof step
+fn main() {
+  compute := 3
+}
