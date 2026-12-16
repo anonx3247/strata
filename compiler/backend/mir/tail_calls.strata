@@ -2,26 +2,36 @@
 
 use backend.mir.{
   Program,
-  Routine,
-  BasicBlock,
-  Instruction,
-  Terminator,
   ValueIndex,
-  BlockIndex,
   SlotIndex,
-  Plain,
   Nothing,
-  CallNamed,
-  WriteSlot,
-  SwapSlot,
-  ReadSlot,
-  Jump,
-  Branch,
-  ReturnValue,
-  ReturnNothing,
-  values_read,
-  routines_of,
-  encode,
+  BranchEnding,
+  CallNamedOpcode,
+  Code,
+  JumpEnding,
+  ReadSlotOpcode,
+  ReturnNothingEnding,
+  ReturnValueEnding,
+  WriteSlotOpcode,
+  instructions_of,
+  moved_block,
+  pushed_swap_slot,
+  repeated_instruction,
+  second_of,
+  type_number,
+  added_block,
+  block_count,
+  defines_at,
+  end_first_of,
+  ending_at,
+  first_of,
+  instruction_count_of,
+  jumped,
+  name_at,
+  opcode_at,
+  read_at,
+  read_count,
+  third_of,
 }
 use backend.mir.stages.{Stage, at_stage}
 use backend.mir.model.{World, Counts, run, agree}
@@ -29,197 +39,198 @@ use backend.mir.model.{World, Counts, run, agree}
 /// A program with the self tail calls of each routine made loops (`routine_looped`).
 pub fn self_tail_calls_looped(program: Program) -> Program {
   mut looped := program
-  looped.functions = [encode(routine: routine_looped(routine)) for routine in routines_of(program)]
+  looped.functions = [routine_looped(code) for code in program.functions]
   looped
 }
 
 /// The slots a routine's first block writes its parameters to, in order, when it starts with those writes and nothing else reads a parameter.
-pub fn parameter_slots(routine: Routine) -> ([]SlotIndex)? {
-  count := routine.parameters.len()
-  first := routine.blocks.get(0) or { return None }
-  mut slots: []SlotIndex = []
-  for at in 0..count {
-    instruction := first.instructions.get(at) or { return None }
-    match instruction.operation {
-      WriteSlot { slot, value } => if value.value == at {
-        mut slots.push(slot)
-      } else {
-        return None
-      },
-      _ => return None,
-    }
+pub fn parameter_slots(code: Code) -> ([]SlotIndex)? {
+  count := code.header.parameters.len()
+  if block_count(code) == 0 || instruction_count_of(code, block: 0) < count {
+    return None
   }
-  for (index, block) in routine.blocks.enumerate() {
-    for (position, instruction) in block.instructions.enumerate() {
-      if !(index == 0 && position < count) {
-        if values_read(instruction.operation).any(read -> read.value < count) {
-          return None
+  first_start := instructions_of(code, block: 0).start
+  mut slots: []SlotIndex = []
+  for position in 0..count {
+    at := first_start + position
+    if opcode_at(code, at) != WriteSlotOpcode || second_of(code, at) != position {
+      return None
+    }
+    mut slots.push(SlotIndex(first_of(code, at)))
+  }
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      if !(block == 0 && at < first_start + count) {
+        for read in 0..read_count(code, at) {
+          if read_at(code, at, position: read).value < count {
+            return None
+          }
         }
       }
     }
-    if end_reads(end: block.end).any(read -> read.value < count) {
-      return None
+    match ending_at(code, block) {
+      BranchEnding | ReturnValueEnding => if end_first_of(code, block) < count {
+        return None
+      },
+      _ => {},
     }
   }
   slots
 }
 
-/// The values a block's end reads.
-pub fn end_reads(end: Terminator) -> []ValueIndex {
-  match end {
-    Branch { condition, .. } => [condition],
-    ReturnValue(value) => [value],
-    _ => [],
-  }
-}
-
-/// Whether a block only returns what the slot `slot` holds: a read of it then a return of that read, or a read of it, a write of that read to another slot, and a jump to a block that only returns what that one holds, through at most `hops` such blocks.
-pub fn returns_slot(routine: Routine, block: BasicBlock, slot: SlotIndex, hops: Int) -> Bool
+/// Whether `block` only returns what the slot `slot` holds: a read of it then a return of that read, or a read of it, a write of that read to another slot, and a jump to a block that only returns what that one holds, through at most `hops` such blocks.
+pub fn returns_slot(code: Code, block: usize, slot: SlotIndex, hops: Int) -> Bool
   decreases hops {
-  read := block.instructions.get(0) or { return false }
-  if read.operation != ReadSlot(slot) {
+  count := instruction_count_of(code, block)
+  if count == 0 {
     return false
   }
-  if block.instructions.len() == 1 {
-    return block.end == ReturnValue(read.defines)
-  }
-  if block.instructions.len() != 2 || hops <= 0 {
+  read := instructions_of(code, block).start
+  if opcode_at(code, at: read) != ReadSlotOpcode || first_of(code, at: read) != slot.value {
     return false
   }
-  write := block.instructions.get(1) or { return false }
-  match (write.operation, block.end) {
-    (WriteSlot { slot: next, value }, Jump(target)) => {
-      following := routine.blocks.get(target.value) or { return false }
-      value == read.defines && returns_slot(routine, block: following, slot: next, hops: hops - 1)
-    },
-    _ => false,
+  if count == 1 {
+    return ending_at(code, block) == ReturnValueEnding
+      && end_first_of(code, block) == defines_at(code, at: read).value
   }
+  if count != 2 || hops <= 0 {
+    return false
+  }
+  write := read + 1
+  if opcode_at(code, at: write) != WriteSlotOpcode || ending_at(code, block) != JumpEnding {
+    return false
+  }
+  target := end_first_of(code, block)
+  target < block_count(code)
+    && second_of(code, at: write) == defines_at(code, at: read).value
+    && returns_slot(code, block: target, slot: first_of(code, at: write), hops: hops - 1)
 }
 
-/// Whether a block only returns nothing.
-pub fn returns_nothing(block: BasicBlock) -> Bool {
-  block.instructions.len() == 0 && block.end == ReturnNothing
+/// Whether `block` only returns nothing.
+pub fn returns_nothing(code: Code, block: usize) -> Bool {
+  instruction_count_of(code, block) == 0 && ending_at(code, block) == ReturnNothingEnding
 }
 
-/// How many of a block's last instructions make its call of the routine a tail call, and that call's arguments: the call, and the write of its result to the slot the block it jumps to returns. None when the block's end is no tail call of the routine.
-pub fn tail_call(routine: Routine, block: BasicBlock) -> (usize, []ValueIndex)? {
-  count := block.instructions.len()
+/// How many of a block's last instructions make its call of the routine a tail call, and the position of that call: the call, and the write of its result to the slot the block it jumps to returns. None when the block's end is no tail call of the routine.
+pub fn tail_call(code: Code, block: usize) -> (usize, usize)? {
+  count := instruction_count_of(code, block)
   if count == 0 {
     return None
   }
-  last := block.instructions.get(count - 1) or { return None }
-  match self_call(routine, instruction: last) {
-    Some(arguments) => match block.end {
-      ReturnValue(value) => if value == last.defines {
-        Some((1, arguments))
+  last := instructions_of(code, block).end - 1
+  nothing := code.header.result == Nothing
+  if is_self_call(code, at: last) {
+    return match ending_at(code, block) {
+      ReturnValueEnding => if end_first_of(code, block) == defines_at(code, at: last).value {
+        Some((1, last))
       } else {
         None
       },
-      ReturnNothing => if routine.result == Nothing {
-        Some((1, arguments))
+      ReturnNothingEnding => if nothing {
+        Some((1, last))
       } else {
         None
       },
-      Jump(target) => {
-        returning := routine.blocks.get(target.value) or { return None }
-        if routine.result == Nothing && returns_nothing(block: returning) {
-          Some((1, arguments))
+      JumpEnding => {
+        target := end_first_of(code, block)
+        if nothing && target < block_count(code) && returns_nothing(code, block: target) {
+          Some((1, last))
         } else {
           None
         }
       },
       _ => None,
-    },
-    None => {
-      if count < 2 {
-        return None
-      }
-      call := block.instructions.get(count - 2) or { return None }
-      arguments := self_call(routine, instruction: call) or { return None }
-      match (last.operation, block.end) {
-        (WriteSlot { slot, value }, Jump(target)) => {
-          returning := routine.blocks.get(target.value) or { return None }
-          if value == call.defines
-            && returns_slot(routine, block: returning, slot, hops: Int(routine.blocks.len())) {
-            Some((2, arguments))
-          } else {
-            None
-          }
-        },
-        _ => None,
-      }
-    },
+    }
+  }
+  if count < 2 {
+    return None
+  }
+  call := last - 1
+  if !is_self_call(code, at: call)
+    || opcode_at(code, at: last) != WriteSlotOpcode
+    || ending_at(code, block) != JumpEnding {
+    return None
+  }
+  target := end_first_of(code, block)
+  if target < block_count(code)
+    && second_of(code, at: last) == defines_at(code, at: call).value
+    && returns_slot(
+      code,
+      block: target,
+      slot:  first_of(code, at: last),
+      hops:  Int(block_count(code)),
+    ) {
+    Some((2, call))
+  } else {
+    None
   }
 }
 
-/// The arguments of an instruction that is a call of the routine itself with one argument for each parameter.
-pub fn self_call(routine: Routine, instruction: Instruction) -> ([]ValueIndex)? {
-  match instruction.operation {
-    CallNamed { function, arguments } => if function == routine.name
-      && arguments.len() == routine.parameters.len() {
-      arguments
-    } else {
-      None
-    },
-    _ => None,
-  }
+/// Whether instruction `at` is a call of the routine itself with one argument for each parameter.
+pub fn is_self_call(code: Code, at: usize) -> Bool {
+  opcode_at(code, at) == CallNamedOpcode
+    && name_at(code, number: first_of(code, at)) == code.header.name
+    && third_of(code, at) == code.header.parameters.len()
 }
 
 /// A routine with its self tail calls made loops. Its first block is cut after the writes of its parameters to their slots (`parameter_slots`), the rest moved to a new last block, the loop's start; each tail call (`tail_call`) becomes a `SwapSlot` of each argument into its parameter's slot and a jump to that start. A routine whose counts are written by hand, a task's body, one whose first block counts nothing, and one with no tail call of itself are left as they are.
-pub fn routine_looped(routine: Routine) -> Routine {
-  if routine.by_hand || routine.task_body || routine.lends || routine.uncounted.contains(0) {
-    return routine
+pub fn routine_looped(code: Code) -> Code {
+  header := code.header
+  if header.by_hand || header.task_body || header.lends || header.uncounted.contains(0) {
+    return code
   }
-  slots := parameter_slots(routine) or { return routine }
-  if !routine.blocks.any(block -> tail_call(routine, block) is Some(_)) {
-    return routine
-  }
-  first := routine.blocks.get(0) or { return routine }
-  count := routine.parameters.len()
-  start := BlockIndex(routine.blocks.len())
-  mut looped := routine
-  mut kinds := routine.value_kinds
-  mut blocks: []BasicBlock = []
-  loop_start := BasicBlock {
-    instructions: first.instructions.slice(from: count, to: first.instructions.len()),
-    end: first.end,
-  }
-  for (index, original) in (routine.blocks + [loop_start]).enumerate() {
-    if index == 0 {
-      mut blocks.push(
-        BasicBlock { instructions: first.instructions.slice(from: 0, to: count), end: Jump(start) },
-      )
-      continue
+  slots := parameter_slots(code) or { return code }
+  count := block_count(code)
+  mut any_call := false
+  for block in 0..count {
+    if tail_call(code, block) is Some(_) {
+      any_call = true
+      break
     }
-    block := original
-    match tail_call(routine, block) {
-      Some((cut, arguments)) => {
-        kept := if cut <= block.instructions.len() {
-          block.instructions.len() - cut
-        } else {
-          0
+  }
+  if !any_call {
+    return code
+  }
+  parameters := header.parameters.len()
+  first_range := instructions_of(code, block: 0)
+  mut looped := code
+  added_block(
+    code:  mut looped,
+    start: first_range.start + parameters,
+    past:  first_range.end,
+    like:  0,
+  )
+  mut looped.block_end.put(index: 0, item: first_range.start + parameters)
+  jumped(code: mut looped, block: 0, target: count)
+  for block in 1..count + 1 {
+    match tail_call(code: looped, block) {
+      Some((cut, call)) => {
+        range := instructions_of(code: looped, block)
+        start := looped.opcodes.len()
+        for at in range.start..range.end - cut {
+          repeated_instruction(code: mut looped, at)
         }
-        mut instructions := block.instructions.slice(from: 0, to: kept)
-        for (at, argument) in arguments.enumerate() {
-          slot := slots.get(at) or SlotIndex(0)
-          mut instructions.push(
-            Instruction {
-              defines: kinds.len(),
-              gives: routine.parameters.get(at) or Nothing,
-              operation: SwapSlot { slot, value: argument },
-            },
+        arguments := second_of(code: looped, at: call)
+        for position in 0..parameters {
+          argument := looped.extra.item(arguments + position)
+          kind := looped.value_kinds.get(position) or 0
+          defined := looped.value_kinds.len()
+          gives := type_number(code: mut looped, type_: header.parameters.item(position))
+          pushed_swap_slot(
+            code:    mut looped,
+            defines: defined,
+            gives,
+            slot:  slots.get(position) or SlotIndex(0),
+            value: ValueIndex(argument),
           )
-          mut kinds.push(routine.value_kinds.get(at) or Plain)
+          mut looped.value_kinds.push(kind)
         }
-        mut blocks.push(BasicBlock { instructions, end: Jump(start) })
+        moved_block(code: mut looped, block, start)
+        jumped(code: mut looped, block, target: count)
       },
-      None => {
-        mut blocks.push(block)
-      },
+      None => {},
     }
   }
-  looped.blocks = blocks
-  looped.value_kinds = kinds
   looped
 }
 

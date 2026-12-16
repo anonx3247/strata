@@ -394,6 +394,19 @@ pub type Ending =
   | ReturnNothingEnding
   | UnreachableEnding
 
+/// What lowering knows of who holds a value: nothing yet, a holder of its own (a call's result, a value built here), one the routine borrows (a parameter it does not keep), or one lent out of another value (`lent_from`), good while that value is.
+pub type ValueMark =
+  | UnmarkedValue
+  | OwnedValue
+  | BorrowedValue
+  | LentValue
+
+/// What lowering knows of a slot: nothing yet, a variable of the source, or a temporary lowering made.
+pub type SlotMark =
+  | UnmarkedSlot
+  | VariableSlot
+  | TemporarySlot
+
 /// A routine as arrays. Instruction `i` is `opcodes[i]` with its fields in `defines[i]`, `gives[i]` (a number in `types`), `first[i]`, `second[i]`, `third[i]` and `detail[i]`; what each opcode keeps where is `operation_at`'s. A list of values an instruction takes is `count` numbers of `extra` from `start`; an `Int` is a number in `constants`, a name one in `names`, an operator, comparison or width one in its own list. Block `b` holds the instructions `block_start[b]` up to `block_end[b]` and ends as `endings[b]` with its fields in `end_first[b]`, `end_second[b]` and `end_third[b]`. A kind is 0 for `Plain`, else one more than the number of its release routine in `names`. `header` is the routine with no blocks and no kinds: its other fields.
 pub type Code = {
   pub header:    Routine,
@@ -418,6 +431,12 @@ pub type Code = {
   pub end_third:          []usize,
   pub value_kinds:        []usize,
   pub slot_kinds:         []usize,
+  /// Each value's `ValueMark`, by its index; a value past the end is unmarked.
+  pub value_marks: []ValueMark = [],
+  /// For a `LentValue`, the value it is lent out of, by the lent value's index.
+  pub lent_from: []usize = [],
+  /// Each slot's `SlotMark`, by its index; a slot past the end is unmarked.
+  pub slot_marks: []SlotMark = [],
 }
 
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
@@ -3008,4 +3027,38 @@ pub fn truncated(mut code: Code, count: usize) {
     _ := mut code.words.pop()
     _ := mut code.words.pop()
   }
+}
+
+/// Adds a block holding the instructions from `start` up to `past`, ending as block `like` does.
+pub fn added_block(mut code: Code, start, past, like: usize) {
+  ending := ending_at(code, block: like)
+  first := code.end_first.item(like)
+  second := code.end_second.item(like)
+  third := code.end_third.item(like)
+  mut code.block_start.push(start)
+  mut code.block_end.push(past)
+  pushed_ending(mut code, ending, first, second, third)
+}
+
+/// Makes `block` end with a jump to `target`.
+pub fn jumped(mut code: Code, block, target: usize) {
+  mut code.endings.put(index: block, item: JumpEnding)
+  mut code.end_first.put(index: block, item: target)
+  mut code.end_second.put(index: block, item: 0)
+  mut code.end_third.put(index: block, item: 0)
+}
+
+/// The mark of `value` (`ValueMark`).
+pub fn value_mark_of(code: Code, value: ValueIndex) -> ValueMark {
+  code.value_marks.get(value.value) or UnmarkedValue
+}
+
+/// The value `value`, a `LentValue`, is lent out of.
+pub fn lent_from_of(code: Code, value: ValueIndex) -> ValueIndex {
+  ValueIndex(code.lent_from.get(value.value) or 0)
+}
+
+/// The mark of `slot` (`SlotMark`).
+pub fn slot_mark_of(code: Code, slot: SlotIndex) -> SlotMark {
+  code.slot_marks.get(slot.value) or UnmarkedSlot
 }
