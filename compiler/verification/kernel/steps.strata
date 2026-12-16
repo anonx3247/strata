@@ -695,6 +695,9 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
   rest: []Step = steps.drop(1)
   match steps[0] {
     Simplify { laws, once_only } => {
+      if read_count(goal) < goal.context.len() {
+        return run(library, goal: read_hypotheses(library, goal), steps)
+      }
       lemmas := loop_lemma_facts(library, goal)
       if lemmas.len() > 0 {
         return run(library, goal, steps: lemmas + steps)
