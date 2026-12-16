@@ -72,6 +72,18 @@ else
     exit 1
   fi
 fi
+# a native-built compiler must give the LLVM text the LLVM-built one gives, so a native seed builds the same release
+mkdir -p "$target/native/again"
+step "stage 2 builds itself natively" run "$cap" 900 env STRATA_BACKEND=native "$target/strata" build "$source" --core "$root/core" --std "$root/std" \
+  --runtime "$root/runtime/runtime.c" -o "$target/native/strata"
+step "the native build builds stage 2 again" build "$target/native/strata" "$target/native/again" "" --emit-llvm
+if cmp -s "$target/strata.ll" "$target/native/again/strata.ll"; then
+  echo "the native build is stable: its LLVM text is stage 2's"
+  rm -rf "$target/native"
+else
+  echo "unstable: the native-built compiler gives other LLVM text than stage 2 ($target/native/again/strata.ll)"
+  exit 1
+fi
 # The shared seed serves every worktree, so a branch's build never replaces
 # it: only STRATA_UPDATE_SEED=1 does (run from main after a merge).
 if [ "${STRATA_UPDATE_SEED:-0}" = 1 ]; then
