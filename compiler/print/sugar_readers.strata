@@ -1076,7 +1076,10 @@ pub fn read_piped(site: Site, part: Placed) -> Reading? {
         match arguments.get(0) {
           Some(first) => {
             inner_is_call := read_function_call(site, part: first.value) != None
-            if is_positional(first.name) && first.mode == Plain && inner_is_call {
+            if is_positional(first.name)
+              && first.mode == Plain
+              && inner_is_call
+              && is_plain_receiver(site, receiver: step.receiver) {
               mut steps_reversed.push(
                 PipeStep { receiver: step.receiver, name, arguments: without_first(arguments) },
               )
@@ -1108,6 +1111,19 @@ pub fn read_piped(site: Site, part: Placed) -> Reading? {
     }
   }
   Piped { first: current, steps }
+}
+
+/// Whether a pipe step may be called on `receiver`: none, or a plain name,
+/// never a call chain (`x |> limbs.push`, not `x |> a.b(c).d`).
+fn is_plain_receiver(site: Site, receiver: Placed?) -> Bool {
+  match receiver {
+    None => true,
+    Some(placed) => match placed.written.form {
+      Local { binder } => !site.inlined.contains(binder),
+      Global { .. } => true,
+      _ => false,
+    },
+  }
 }
 
 /// A call of a function by its name, with or without a receiver, and not
