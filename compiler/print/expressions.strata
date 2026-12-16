@@ -2608,18 +2608,47 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
       part := placed(written: value, start)
       if !site.settings.core {
         match read_index_set(site, part) {
-          Some(set) => return Sequence(
-            [
-              operand(site, part: set.base, place: Place { ...around, chained: false }, limit: 2),
-              listed(
-                opening: "[",
-                items:   [expression(site, part: key, place: around) for key in set.keys],
-                closing: "]",
-              ),
-              Words(" = "),
-              expression(site, part: set.value, place: around),
-            ],
-          ),
+          Some(set) => {
+            plain := without_types(site)
+            place_text := flat_text(site: plain, part: set.base, place: around)
+              + "["
+              + keys_text(site: plain, keys: set.keys, around)
+              + "]"
+            match read(site: plain, part: set.value, chained: false) {
+              Infix { symbol, left, right, .. } => if flat_text(
+                site:  plain,
+                part:  left,
+                place: around,
+              )
+                == place_text
+                && !site.settings.types
+                && (symbol == "+"
+                  || symbol == "-"
+                  || symbol == "*"
+                  || symbol == "/"
+                  || symbol == "%") {
+                return Sequence(
+                  [
+                    Words(place_text + " " + symbol + "= "),
+                    expression(site, part: right, place: around),
+                  ],
+                )
+              },
+              _ => (),
+            }
+            return Sequence(
+              [
+                operand(site, part: set.base, place: Place { ...around, chained: false }, limit: 2),
+                listed(
+                  opening: "[",
+                  items:   [expression(site, part: key, place: around) for key in set.keys],
+                  closing: "]",
+                ),
+                Words(" = "),
+                expression(site, part: set.value, place: around),
+              ],
+            )
+          },
           None => (),
         }
       }
