@@ -5284,6 +5284,82 @@ fn natural_steps(library: Library) -> Library ! ProofError {
   )
 }
 
+/// The equations of the function `name` read with fuel whose rounds are `measure` plus one: its value is `body`, where it calls itself, when `0 <= measure`. The kernel proves that from `Integer.to_natural_next` and the function's rounds, or refuses it, as when a call of itself is not at its measure minus one. `simplify` rewrites with two cases of it: `name.unfolded` when `1 <= measure` and `name.unfolded_zero` when `measure == 0`, each of which leaves its calls of itself where neither holds again.
+pub fn fuel_recursion_equations(
+  library: Library,
+  name: String,
+  binders: [](String, NamedTerm),
+  measure, result, body: NamedTerm,
+) -> (Library, []String) ! ProofError {
+  arguments := [Name(binder.0) for binder in binders]
+  applied := Applied { function: Name(name), arguments }
+  equation := equals(carrier: result, left: applied, right: body)
+  general := f"{name}.equation"
+  mut known := added(
+    library,
+    name:      general,
+    statement: for_all(
+      binders: binders + [("recursion.held", at_least_zero(measure))],
+      body:    equation,
+    ),
+    steps:     [
+      Lemma {
+        name: "recursion.above_next",
+        statement: at_least_zero(after(measure)),
+        proof: [Decide(Arithmetic)],
+      },
+      Fact {
+        name: "recursion.counted",
+        proof: call(
+          function:  "Integer.to_natural_next",
+          arguments: [measure, Name("recursion.held"), Name("recursion.above_next")],
+        ),
+      },
+      Lemma {
+        name: "recursion.one_below",
+        statement: equals(carrier: integer(), left: after(plus_minus_one(measure)), right: measure),
+        proof: [Decide(Arithmetic)],
+      },
+      Unfold { functions: [name] },
+      Simplify { laws: [Name("recursion.counted"), Name("recursion.one_below")], once_only: false },
+    ],
+  )!
+  mut made: []String = []
+  for case_ in [
+    (
+      "unfolded",
+      [("recursion.held", call(function: "Integer.less_equal", arguments: [Number(1), measure]))],
+    ),
+    (
+      "unfolded_zero",
+      [
+        ("recursion.held", at_least_zero(measure)),
+        ("recursion.at_most", call(function: "Integer.less_equal", arguments: [measure, Number(0)])),
+      ],
+    ),
+  ] {
+    case_name := f"{name}.{case_.0}"
+    known = added(
+      library:   known,
+      name:      case_name,
+      statement: for_all(binders: binders + case_.1, body: equation),
+      steps:     [
+        Lemma {
+          name: "recursion.counted",
+          statement: at_least_zero(measure),
+          proof: [Decide(Arithmetic)],
+        },
+        Fact {
+          name: "done",
+          proof: call(function: general, arguments: arguments + [Name("recursion.counted")]),
+        },
+      ],
+    )!
+    mut made.push(case_name)
+  }
+  (known, made)
+}
+
 /// The equations of the function `name`, which calls itself at its integer parameter `counted` minus 1: `name.zero`, its value `base` when `counted <= 0`, and `name.step`, its value `step` (where it calls itself) when `1 <= counted`, both proven from `Integer.to_natural_at_most_zero` and `Integer.to_natural_step`; and when the kernel proves it, `name.next`, its value at `counted + 1` when `0 <= counted`, calling itself at `counted`, which `simplify` tries before `name.step`.
 pub fn integer_recursion_lemmas(
   library: Library,

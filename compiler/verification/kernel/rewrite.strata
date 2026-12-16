@@ -1245,7 +1245,7 @@ pub fn simplified(
   }
   mut closed := kept_folded(library)
   for (function, lemmas) in library.loop_lemmas.items() {
-    if lemmas.contains(f"{function}.step") {
+    if lemmas.contains(f"{function}.step") || lemmas.contains(f"{function}.unfolded") {
       match library.table.get(function) {
         Some(constant) => {
           mut closed.push(constant)
