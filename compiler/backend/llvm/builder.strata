@@ -1012,7 +1012,7 @@ fn body(
   memory := slots_in_memory(function)
   mut slots: []LlvmValue = []
   for slot in 0..function.slots {
-    if !memory.kept.contains(slot) {
+    if !flag_at(flags: memory.kept, index: slot) {
       mut slots.push(LlvmValue { pointer: null_pointer() })
       continue
     }
@@ -1072,24 +1072,19 @@ fn body(
       ()
     }
   }
-  mut wide: Set[usize] = Set {}
-  mut vectors: Dict[usize, ValueType] = Dict {}
-  for at in 0..function.parameters.len() {
-    taken := function.parameters.get(at) or Nothing
-    if taken == Wide {
-      mut wide.insert(at)
-    }
-    if is_vector(taken) {
-      mut vectors.insert(key: at, value: taken)
+  mut value_types: []ValueType = filled_list(count: values.len(), item: Word)
+  for (at, taken) in function.parameters.enumerate() {
+    if at < value_types.len() && (taken == Wide || is_vector(taken)) {
+      value_types[at] = taken
+      ()
     }
   }
   for block in function.blocks {
     for instruction in block.instructions {
-      if instruction.gives == Wide {
-        mut wide.insert(instruction.defines.value)
-      }
-      if is_vector(instruction.gives) {
-        mut vectors.insert(key: instruction.defines.value, value: instruction.gives)
+      at := instruction.defines.value
+      if at < value_types.len() && (instruction.gives == Wide || is_vector(instruction.gives)) {
+        value_types[at] = instruction.gives
+        ()
       }
     }
   }
@@ -1102,8 +1097,7 @@ fn body(
     text_numbers,
     integer_numbers,
     slots,
-    wide,
-    vectors,
+    value_types,
   }
   mut pads := FunctionPads {
     chains: DropChains { nodes: [], children: Dict {} },
@@ -1111,14 +1105,20 @@ fn body(
     drops: [],
     starts: [],
   }
+  mut latest := Latest {
+    values: filled_list(count: function.slots, item: 0),
+    blocks: filled_list(count: function.slots, item: 0),
+    block: 0,
+  }
+  mut here := BuiltHere { blocks: filled_list(count: values.len(), item: 0), block: 0 }
   for at in block_order(function) {
     match (function.blocks.get(at), blocks.get(at)) {
       (Some(block), Some(llvm_block)) => {
         position_at_end(builder, block: llvm_block)
-        mut latest: Dict[usize, ValueIndex] = Dict {}
-        mut here: Set[usize] = Set {}
+        latest.block += 1
+        here.block += 1
         for instruction in block.instructions {
-          built := if function.cleanups.get(instruction.defines) is Some(cleanup) {
+          built: LlvmValue? = if function.cleanups.get(instruction.defines) is Some(cleanup) {
             then := append_block(context: types.context, function: made)
             catch := append_block(context: types.context, function: made)
             value := instruction_value(
@@ -1143,39 +1143,37 @@ fn body(
             )
             position_at_end(builder, block: then)
             value
-          } else if memory.escaped.contains(slot_of(instruction.operation)) {
+          } else if flag_at(flags: memory.escaped, index: slot_of(instruction.operation)) {
             instruction_value(place, values, instruction)
           } else {
             match instruction.operation {
-              ReadSlot(slot) => match latest.get(slot.value) {
-                Some(index) => Some(operand(place, values, index)),
-                None => {
-                  loaded := instruction_value(place, values, instruction)
-                  if loaded is Some(_) {
-                    mut latest.insert(key: slot.value, value: instruction.defines)
-                  }
-                  loaded
-                },
+              ReadSlot(slot) => if latest_known(latest, slot: slot.value) {
+                operand(place, values, index: latest_value(latest, slot: slot.value))
+              } else {
+                loaded := instruction_value(place, values, instruction)
+                if loaded is Some(_) {
+                  noted_latest(mut latest, slot: slot.value, value: instruction.defines)
+                }
+                loaded
               },
               WriteSlot { slot, value } => {
-                mut latest.insert(key: slot.value, value)
-                if memory.kept.contains(slot.value) {
+                noted_latest(mut latest, slot: slot.value, value)
+                if flag_at(flags: memory.kept, index: slot.value) {
                   instruction_value(place, values, instruction)
                 } else {
                   None
                 }
               },
               SwapSlot { slot, value } => {
-                before: LlvmValue? = match latest.get(slot.value) {
-                  Some(found) => {
-                    if memory.kept.contains(slot.value) {
-                      _ := instruction_value(place, values, instruction)
-                    }
-                    operand(place, values, index: found)
-                  },
-                  None => instruction_value(place, values, instruction),
+                before: LlvmValue? = if latest_known(latest, slot: slot.value) {
+                  if flag_at(flags: memory.kept, index: slot.value) {
+                    _ := instruction_value(place, values, instruction)
+                  }
+                  operand(place, values, index: latest_value(latest, slot: slot.value))
+                } else {
+                  instruction_value(place, values, instruction)
                 }
-                mut latest.insert(key: slot.value, value)
+                noted_latest(mut latest, slot: slot.value, value)
                 before
               },
               _ => instruction_value(place, values, instruction),
@@ -1184,7 +1182,7 @@ fn body(
           match built {
             Some(value) => if instruction.defines.value < values.len() {
               values[instruction.defines.value] = value
-              mut here.insert(instruction.defines.value)
+              mut here.blocks.put(index: instruction.defines.value, item: here.block)
             },
             None => {},
           }
@@ -1193,6 +1191,51 @@ fn body(
       },
       _ => {},
     }
+  }
+}
+
+/// The value each slot was last given in the block being built: `values[s]`, when `blocks[s]` is `block`, the block's number.
+type Latest = { values: []usize, blocks: []usize, block: usize }
+
+/// Whether the block being built gave `slot` a value.
+fn latest_known(latest: Latest, slot: usize) -> Bool {
+  slot < latest.blocks.len() && latest.blocks.item(slot) == latest.block
+}
+
+/// The value the block being built last gave `slot`, when `latest_known`.
+fn latest_value(latest: Latest, slot: usize) -> ValueIndex {
+  ValueIndex(
+    if slot < latest.values.len() {
+      latest.values.item(slot)
+    } else {
+      0
+    },
+  )
+}
+
+/// Notes that the block being built gave `slot` the value `value`.
+fn noted_latest(mut latest: Latest, slot: usize, value: ValueIndex) {
+  if slot < latest.values.len() {
+    mut latest.values.put(index: slot, item: value.value)
+    block := latest.block
+    mut latest.blocks.put(index: slot, item: block)
+  }
+}
+
+/// The values the block being built built: those `v` whose `blocks[v]` is `block`, the block's number.
+type BuiltHere = { blocks: []usize, block: usize }
+
+/// Whether the block being built built `value`.
+fn built_here(here: BuiltHere, value: usize) -> Bool {
+  value < here.blocks.len() && here.blocks.item(value) == here.block
+}
+
+/// The type of `value` that `Place.value_types` keeps: `Wide`, a vector, or `Word`.
+fn typed_as(place: Place, value: ValueIndex) -> ValueType {
+  if value.value < place.value_types.len() {
+    place.value_types.item(value.value)
+  } else {
+    Word
   }
 }
 
@@ -1255,8 +1298,8 @@ fn landing_pad(
   function: Routine,
   memory: SlotsInMemory,
   values: []LlvmValue,
-  here: Set[usize],
-  latest: Dict[usize, ValueIndex],
+  here: BuiltHere,
+  latest: Latest,
   cleanup: Cleanup,
   unwinding: Unwinding,
   made: LlvmValue,
@@ -1273,13 +1316,13 @@ fn landing_pad(
   )
   store(builder, value: exception, address: unwinding.exception)
   for holder in cleanup.dups {
-    if here.contains(holder.held) || holder.held < function.parameters.len() {
+    if built_here(here, value: holder.held) || holder.held < function.parameters.len() {
       duplicated_word(place, held: operand(place, values, index: holder.held), holder)
     }
   }
   mut holders: []usize = []
   for holder in cleanup.drops {
-    if here.contains(holder.held) || holder.held < function.parameters.len() {
+    if built_here(here, value: holder.held) || holder.held < function.parameters.len() {
       mut holders.push(drop_key(
         mut pads,
         drop: PadDrop {
@@ -1295,14 +1338,12 @@ fn landing_pad(
     }
   }
   for holder in cleanup.slots {
-    if memory.kept.contains(holder.held) {
+    if flag_at(flags: memory.kept, index: holder.held) {
       mut holders.push(drop_key(mut pads, drop: PadDrop { holder, value: None, block: 0 }))
     } else {
-      match latest.get(holder.held) {
-        Some(value) => mut holders.push(
-          drop_key(mut pads, drop: PadDrop { holder, value: value, block }),
-        ),
-        None => {},
+      if latest_known(latest, slot: holder.held) {
+        value := latest_value(latest, slot: holder.held)
+        mut holders.push(drop_key(mut pads, drop: PadDrop { holder, value: value, block }))
       }
     }
   }
@@ -1367,7 +1408,7 @@ fn dropped_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
 }
 
 /// Which slots of a function are memory: `escaped`, those whose address is taken (`SlotAddress`), and `kept`, those an `alloca` holds: the escaped ones and those read in a block before any write to them in that block. A slot not kept is only read after a write in the same block, which the builder forwards, so it needs no `alloca`.
-type SlotsInMemory = { escaped: Set[usize], kept: Set[usize] }
+type SlotsInMemory = { escaped: []Bool, kept: []Bool }
 
 /// The slot an operation reads or writes, or `usize.max` for none (`SlotAddress` counts as none: its slot is escaped).
 fn slot_of(_operation: Operation) -> usize {
@@ -1381,31 +1422,46 @@ fn slot_of(_operation: Operation) -> usize {
 
 /// The slots of `function` in memory (`SlotsInMemory`).
 fn slots_in_memory(function: Routine) -> SlotsInMemory {
-  mut escaped: Set[usize] = Set {}
-  mut kept: Set[usize] = Set {}
+  mut escaped := filled_list(count: function.slots, item: false)
+  mut kept := filled_list(count: function.slots, item: false)
+  mut written: []usize = filled_list(count: function.slots, item: 0)
+  mut block_number: usize = 0
   for block in function.blocks {
-    mut written: Set[usize] = Set {}
+    block_number += 1
     for instruction in block.instructions {
       match instruction.operation {
-        SlotAddress(slot) => {
-          mut escaped.insert(slot.value)
-          mut kept.insert(slot.value)
+        SlotAddress(slot) => if slot.value < function.slots {
+          escaped[slot.value] = true
+          kept[slot.value] = true
+          ()
         },
-        ReadSlot(slot) => if !written.contains(slot.value) {
-          mut kept.insert(slot.value)
+        ReadSlot(slot) => if slot.value < function.slots
+          && written.item(slot.value) != block_number {
+          kept[slot.value] = true
+          ()
         },
-        SwapSlot { slot, .. } => {
-          if !written.contains(slot.value) {
-            mut kept.insert(slot.value)
+        SwapSlot { slot, .. } => if slot.value < function.slots {
+          if written.item(slot.value) != block_number {
+            kept[slot.value] = true
+            ()
           }
-          mut written.insert(slot.value)
+          written[slot.value] = block_number
+          ()
         },
-        WriteSlot { slot, .. } => mut written.insert(slot.value),
+        WriteSlot { slot, .. } => if slot.value < function.slots {
+          written[slot.value] = block_number
+          ()
+        },
         _ => {},
       }
     }
   }
   SlotsInMemory { escaped, kept }
+}
+
+/// Whether `flags` holds true at `index`; false past its end.
+fn flag_at(flags: []Bool, index: usize) -> Bool {
+  index < flags.len() && flags.item(index)
 }
 
 /// Where a function's instructions are built: the module's types, the module, the builder, the module's constants, the function's slots and which of its values are wide.
@@ -1419,10 +1475,8 @@ type Place = {
   text_numbers:    Dict[usize, usize],
   integer_numbers: Dict[usize, usize],
   slots:           []LlvmValue,
-  /// The values of the function that are `i128`s.
-  wide: Set[usize],
-  /// The type of each value of the function that is a vector.
-  vectors: Dict[usize, ValueType],
+  /// The type of each value of the function that is an `i128` or a vector, `Word` for the others.
+  value_types: []ValueType,
   /// For a call with a landing pad: the block it goes on at and its pad (SPEC.md 9.2); the call is then an `invoke`.
   unwinding: (LlvmBlock, LlvmBlock)? = None,
 }
@@ -2126,7 +2180,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
     },
     Overflows { operator, signed, left, right } => {
       first := operand(place, values, index: left)
-      width := if place.wide.contains(left.value) {
+      width := if typed_as(place, value: left) == Wide {
         "i128"
       } else {
         "i64"
@@ -2197,7 +2251,7 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       place,
       operator,
       operands: [operand(place, values, index: taken) for taken in operands],
-      types_of: [place.vectors.get(taken.value) or Word for taken in operands],
+      types_of: [typed_as(place, value: taken) for taken in operands],
       gives:    instruction.gives,
     ),
     Load { address, offset, width } => {

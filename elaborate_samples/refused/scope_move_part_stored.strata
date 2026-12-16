@@ -1,0 +1,17 @@
+// expect: `wrapped` keeps its parameter `plan` (it stores, sends, returns or moves it), and `plan` is moved into this scope (`scope move`), and nothing may keep a part of it
+type Plan = { declared: []String, parts: usize }
+
+type Part = { names: []String, position: usize }
+
+fn wrapped(plan: Plan, position: usize) -> Part {
+  names := plan.declared
+  Part { names, position }
+}
+
+fn f() -> usize {
+  plan := Plan { declared: ["a", "b"], parts: 2 }
+  part: Part = scope move plan {
+    wrapped(plan, position: 0)
+  }
+  part.position
+}

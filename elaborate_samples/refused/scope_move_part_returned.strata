@@ -1,0 +1,14 @@
+// expect: `declared_of` keeps its parameter `plan` (it stores, sends, returns or moves it), and `plan` is moved into this scope (`scope move`), and nothing may keep a part of it
+type Plan = { declared: []String, parts: usize }
+
+fn declared_of(plan: Plan) -> []String {
+  plan.declared
+}
+
+fn f() -> usize {
+  plan := Plan { declared: ["a", "b"], parts: 2 }
+  kept: []String = scope move plan {
+    declared_of(plan)
+  }
+  kept.len()
+}

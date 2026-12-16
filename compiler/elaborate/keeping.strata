@@ -11,6 +11,8 @@ use syntax.tree.{
   Static,
   Target,
   Local,
+  Global,
+  TypeApplication,
   Call,
   Lambda,
   Construct,
@@ -35,6 +37,7 @@ use syntax.tree.{
 use syntax.program.Package
 use syntax.walk.{Node, DefinitionNode, ExpressionNode, PatternNode, StatementNode, children, size}
 use syntax.number.{nodes, parents, parameter_indices}
+use elaborate.builtin_keys.find_builtin_keys
 use elaborate.world.{
   World,
   Type,
@@ -59,6 +62,7 @@ pub type Keeping = {
   pub judging:      Set[Id],
   pub read_through: Set[Id] = Set {}, // core's `held` methods and the `value` fields of `Frozen`, `Arc` and `Owned`: a value read through its wrapper (SPEC.md 10.4, 10.5, 10.7)
   pub retaining:    Set[Id],          // core's `runtime.retain`, `collections.item_store` and the channels' `send`: holders of their arguments, written by hand
+  pub plain_keys:   Set[Id] = Set {}, // core's machine numbers and `Bool`: a part of one of these types holds no block
 }
 
 /// The functions these packages define, none judged yet.
@@ -121,6 +125,11 @@ pub fn keeping_of(world: World, packages: []Package) -> Keeping {
       }
     }
   }
+  core := find_builtin_keys(world)
+  mut plain_keys: Set[Id] = Set {}
+  for key in [core.bool, core.signed_integer, core.unsigned_integer, core.usize] + core.floats {
+    mut plain_keys.insert(key)
+  }
   Keeping {
     world,
     homes,
@@ -130,6 +139,7 @@ pub fn keeping_of(world: World, packages: []Package) -> Keeping {
     judging: Set {},
     read_through,
     retaining,
+    plain_keys,
   }
 }
 
@@ -228,7 +238,8 @@ fn body_gives(
 ) -> Bool {
   (first, last) := body_range(keeping, home, ordered, owner) or { return false }
   binder := parameter_indices(ordered).get(parameter) or { return false }
-  carriers := carriers_of(ordered, binder, first, last)
+  plain := keeping.plain_keys
+  carriers := carriers_of(plain, ordered, binder, first, last)
   for at in first..last + 1 {
     match ordered.get(at) {
       Some(ExpressionNode(expression)) => match expression.form {
@@ -237,7 +248,7 @@ fn body_gives(
         },
         Call { target: Static { definition, .. }, arguments } => {
           for argument in arguments {
-            if has_carrier(carriers, value: argument.value)
+            if has_carrier(plain, carriers, value: argument.value)
               && gives_to_task(mut keeping, function: definition, parameter: argument.parameter) {
               return true
             }
@@ -263,7 +274,8 @@ pub fn other_holder(mut keeping: Keeping, function, taker: Id, binder: usize) ->
   if ordered.len() == 0 {
     return None
   }
-  carriers := carriers_of(ordered, binder, first: 0, last: ordered.len() - 1)
+  plain := keeping.plain_keys
+  carriers := carriers_of(plain, ordered, binder, first: 0, last: ordered.len() - 1)
   if carriers.len() > 1 {
     return "a second variable given its value"
   }
@@ -276,22 +288,22 @@ pub fn other_holder(mut keeping: Keeping, function, taker: Id, binder: usize) ->
         Spawn { task, .. } => if mentions(carriers, node: ExpressionNode(task)) {
           return "a task that captures it"
         },
-        RecordLiteral { .. } => if has_carrier(carriers, value: expression) {
+        RecordLiteral { .. } => if has_carrier(plain, carriers, value: expression) {
           return "a record built from it"
         },
-        Tuple { .. } => if has_carrier(carriers, value: expression) {
+        Tuple { .. } => if has_carrier(plain, carriers, value: expression) {
           return "a tuple built from it"
         },
-        ListLiteral { .. } => if has_carrier(carriers, value: expression) {
+        ListLiteral { .. } => if has_carrier(plain, carriers, value: expression) {
           return "a list built from it"
         },
-        Construct { .. } => if has_carrier(carriers, value: expression) {
+        Construct { .. } => if has_carrier(plain, carriers, value: expression) {
           return "a value built from it"
         },
         Call { target, arguments } => if !calls(target, function: taker) {
           mut place: usize = 0
           for argument in arguments {
-            if has_carrier(carriers, value: argument.value)
+            if has_carrier(plain, carriers, value: argument.value)
               && call_keeps(mut keeping, target, place, parameter: argument.parameter) {
               return "a call that keeps it"
             }
@@ -385,9 +397,10 @@ fn body_keeps(
 ) -> Bool {
   (first, last) := body_range(keeping, home, ordered, owner) or { return true }
   binder := parameter_indices(ordered).get(parameter) or { return true }
-  carriers := carriers_of(ordered, binder, first, last)
+  plain := keeping.plain_keys
+  carriers := carriers_of(plain, ordered, binder, first, last)
   match ordered.get(last) {
-    Some(ExpressionNode(body)) => if has_carrier(carriers, value: body) {
+    Some(ExpressionNode(body)) => if has_carrier(plain, carriers, value: body) {
       return true
     },
     _ => (),
@@ -395,13 +408,13 @@ fn body_keeps(
   for at in first..last + 1 {
     match ordered.get(at) {
       Some(ExpressionNode(expression)) => match expression.form {
-        Return { value } => if has_carrier(carriers, value) {
+        Return { value } => if has_carrier(plain, carriers, value) {
           return true
         },
-        Move { value } => if has_carrier(carriers, value) {
+        Move { value } => if has_carrier(plain, carriers, value) {
           return true
         },
-        Spawn { task, .. } => if has_carrier(carriers, value: task) {
+        Spawn { task, .. } => if has_carrier(plain, carriers, value: task) {
           return true
         },
         Call { target, arguments } => {
@@ -416,7 +429,7 @@ fn body_keeps(
         },
         _ => (),
       },
-      Some(StatementNode(Assign { place, value })) => if has_carrier(carriers, value) {
+      Some(StatementNode(Assign { place, value })) => if has_carrier(plain, carriers, value) {
         match root(place) {
           Some(rooted) => if rooted < first || rooted > last {
             return true
@@ -431,7 +444,7 @@ fn body_keeps(
 }
 
 /// The names given the value of the variable bound at `binder` in the body's nodes `first` to `last`, the variable included, to a fixed point.
-fn carriers_of(ordered: []Node, binder, first, last: usize) -> Set[usize] {
+fn carriers_of(plain: Set[Id], ordered: []Node, binder, first, last: usize) -> Set[usize] {
   mut carriers: Set[usize] = Set {}
   mut carriers.insert(binder)
   mut changed := true
@@ -439,7 +452,7 @@ fn carriers_of(ordered: []Node, binder, first, last: usize) -> Set[usize] {
     changed = false
     for at in first..last + 1 {
       match ordered.get(at) {
-        Some(StatementNode(Bind { pattern, value })) => if has_carrier(carriers, value) {
+        Some(StatementNode(Bind { pattern, value })) => if has_carrier(plain, carriers, value) {
           statement_start := at + 1 - size(StatementNode(Bind { pattern, value }))
           pattern_end := statement_start + size(PatternNode(pattern))
           for inside in statement_start..pattern_end {
@@ -455,7 +468,7 @@ fn carriers_of(ordered: []Node, binder, first, last: usize) -> Set[usize] {
             }
           }
         },
-        Some(StatementNode(Assign { place, value })) => if has_carrier(carriers, value) {
+        Some(StatementNode(Assign { place, value })) => if has_carrier(plain, carriers, value) {
           match root(place) {
             Some(rooted) => if rooted >= first && rooted <= last && !carriers.contains(rooted) {
               mut carriers.insert(rooted)
@@ -489,25 +502,43 @@ fn root(place: Expression) -> usize? {
   }
 }
 
-/// Whether a value is, or holds, one of the carriers as a whole.
-fn has_carrier(carriers: Set[usize], value: Expression) -> Bool {
+/// Whether a part read out of a value is of a type that holds no block: one of `plain`'s types, or a type application of one (`Signed[64]`).
+fn plain_part(plain: Set[Id], type_: Expression?) -> Bool {
+  match type_ {
+    Some(found) => match found.form {
+      Global { key } => plain.contains(key),
+      TypeApplication { generic, .. } => plain_part(plain, type_: generic),
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// Whether a value is, or holds, one of the carriers, as a whole or as a part read through fields and tuple elements that may hold a block.
+fn has_carrier(plain: Set[Id], carriers: Set[usize], value: Expression) -> Bool {
   match value.form {
     Local { binder } => carriers.contains(binder),
-    Move { value: inner } => has_carrier(carriers, value: inner),
-    Construct { value: inner, .. } => has_carrier(carriers, value: inner),
+    FieldAccess { record, .. } => !plain_part(plain, type_: value.type_)
+      && has_carrier(plain, carriers, value: record),
+    TupleElement { tuple, .. } => !plain_part(plain, type_: value.type_)
+      && has_carrier(plain, carriers, value: tuple),
+    Move { value: inner } => has_carrier(plain, carriers, value: inner),
+    Construct { value: inner, .. } => has_carrier(plain, carriers, value: inner),
     RecordLiteral { base, fields } => match base {
-      Some(given) => has_carrier(carriers, value: given),
+      Some(given) => has_carrier(plain, carriers, value: given),
       None => false,
     }
-      || fields.any(field -> has_carrier(carriers, value: field.value)),
-    Tuple { elements } => elements.any(element -> has_carrier(carriers, value: element)),
-    ListLiteral { elements } => elements.any(element -> has_carrier(carriers, value: element)),
-    Block { result, .. } => has_carrier(carriers, value: result),
-    If { then, otherwise, .. } => has_carrier(carriers, value: then)
-      || has_carrier(carriers, value: otherwise),
-    Match { arms, .. } => arms.any(arm -> has_carrier(carriers, value: arm.body)),
-    Scope { body, .. } => has_carrier(carriers, value: body),
-    Allocated { body, .. } => has_carrier(carriers, value: body),
+      || fields.any(field -> has_carrier(plain, carriers, value: field.value)),
+    Tuple { elements } => elements.any(element -> has_carrier(plain, carriers, value: element)),
+    ListLiteral { elements } => elements.any(
+      element -> has_carrier(plain, carriers, value: element),
+    ),
+    Block { result, .. } => has_carrier(plain, carriers, value: result),
+    If { then, otherwise, .. } => has_carrier(plain, carriers, value: then)
+      || has_carrier(plain, carriers, value: otherwise),
+    Match { arms, .. } => arms.any(arm -> has_carrier(plain, carriers, value: arm.body)),
+    Scope { body, .. } => has_carrier(plain, carriers, value: body),
+    Allocated { body, .. } => has_carrier(plain, carriers, value: body),
     Lambda { body, .. } => mentions(carriers, node: ExpressionNode(body)),
     _ => false,
   }
@@ -536,7 +567,8 @@ pub fn reaches_task(mut keeping: Keeping, function: Id, binder: usize) -> Bool {
   }
   first: usize = 0
   last := ordered.len() - 1
-  carriers := carriers_of(ordered, binder, first, last)
+  plain := keeping.plain_keys
+  carriers := carriers_of(plain, ordered, binder, first, last)
   for at in first..last + 1 {
     match ordered.get(at) {
       Some(ExpressionNode(expression)) => match expression.form {
@@ -546,10 +578,10 @@ pub fn reaches_task(mut keeping: Keeping, function: Id, binder: usize) -> Bool {
         Race { .. } => if mentions(carriers, node: ExpressionNode(expression)) {
           return true
         },
-        Return { value } => if has_carrier(carriers, value) {
+        Return { value } => if has_carrier(plain, carriers, value) {
           return true
         },
-        Move { value } => if has_carrier(carriers, value) {
+        Move { value } => if has_carrier(plain, carriers, value) {
           return true
         },
         Call { target, arguments } => {
@@ -565,22 +597,22 @@ pub fn reaches_task(mut keeping: Keeping, function: Id, binder: usize) -> Bool {
         },
         _ => (),
       },
-      Some(StatementNode(Assign { place, value })) => if has_carrier(carriers, value)
+      Some(StatementNode(Assign { place, value })) => if has_carrier(plain, carriers, value)
         && root(place) is None {
         return true
       },
       _ => (),
     }
   }
-  bodies_give(ordered, carriers)
+  bodies_give(plain: keeping.plain_keys, ordered, carriers)
 }
 
 /// Whether a function body of the definition's nodes ends in a carrier, so returns it.
-fn bodies_give(ordered: []Node, carriers: Set[usize]) -> Bool {
+fn bodies_give(plain: Set[Id], ordered: []Node, carriers: Set[usize]) -> Bool {
   for node in ordered {
     match node {
       DefinitionNode(found) => match found.form {
-        Function { body: Some(body), .. } => if has_carrier(carriers, value: body) {
+        Function { body: Some(body), .. } => if has_carrier(plain, carriers, value: body) {
           return true
         },
         _ => (),
@@ -601,6 +633,7 @@ fn call_gives_to_task(mut keeping: Keeping, target: Target, parameter: Id) -> Bo
 
 /// Whether a value is, or holds, one of the carriers, or the value read through one's wrapper: its `value` field, or core's `held` of it, as an `Arc[T]` is lent as its `T` (SPEC.md 10.4, 10.5, 10.7).
 fn holds_part(keeping: Keeping, carriers: Set[usize], value: Expression) -> Bool {
+  plain := keeping.plain_keys
   match value.form {
     FieldAccess { record, field } => keeping.read_through.contains(field)
       && holds_part(keeping, carriers, value: record),
@@ -611,6 +644,6 @@ fn holds_part(keeping: Keeping, carriers: Set[usize], value: Expression) -> Bool
         Some(receiver) => holds_part(keeping, carriers, value: receiver.value),
         None => false,
       },
-    _ => has_carrier(carriers, value),
+    _ => has_carrier(plain, carriers, value),
   }
 }
