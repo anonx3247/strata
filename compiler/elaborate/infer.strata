@@ -3525,7 +3525,7 @@ fn apply(
         WrittenName { name: base_name } => if !(find_local(state, name: base_name) is Some(_)) {
           mut generic_index: usize = 0
           for generic in state.generics {
-            if generic.name == base_name {
+            if generic.name == base_name && generic.value_type is None {
               return static_call(
                 mut state,
                 position,
