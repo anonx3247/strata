@@ -2,6 +2,34 @@
 
 use backend.mir.{
   Program,
+  Operation,
+  Terminator,
+  Kind,
+  Plain,
+  BlockIndex,
+  Jump,
+  Branch,
+  ReturnNothing,
+  Nothing,
+  Word,
+  IntegerConstant,
+  WordArithmetic,
+  Compare,
+  BitWord,
+  CallNamed,
+  ArithmeticOperator,
+  WrappingAdd,
+  WrappingSubtract,
+  AndBits,
+  OrBits,
+  XorBits,
+  Comparison,
+  Equal,
+  NotEqual,
+  LessSigned,
+  LessOrEqualSigned,
+  LessUnsigned,
+  LessOrEqualUnsigned,
   Routine,
   BasicBlock,
   BlockParameter,
@@ -15,6 +43,7 @@ use backend.mir.{
   SlotAddress,
   Same,
   Unreachable,
+  ReturnValue,
   successors,
   slot_type,
   slot_kind,
@@ -23,9 +52,413 @@ use backend.mir.{
 }
 use backend.mir.shared.{shifted_operation, shifted_end}
 
-/// Each routine of `program` as `promoted` makes it.
+/// Each routine of `program` with the small routines it calls inlined (`inlined`), then its constants and branches folded (`folded`).
 pub fn optimized(program: Program) -> Program {
-  Program { ...program, functions: [promoted(code: function) for function in program.functions] }
+  small := small_routines(program)
+  Program {
+    ...program,
+    functions: [encode(
+      routine: folded(routine: inlined(routine: decode(code: function), small)),
+    ) for function in program.functions],
+  }
+}
+
+/// The most instructions a routine may have to be inlined.
+fn inline_budget() -> usize {
+  40
+}
+
+/// The routines a call may be replaced by: at most `inline_budget()` instructions over at most 8 blocks, no landing pad, no block parameter, counts not written by hand, not a task's body.
+fn small_routines(program: Program) -> Dict[String, Routine] {
+  mut small: Dict[String, Routine] = Dict {}
+  for function in program.functions {
+    routine := decode(code: function)
+    mut size: usize = 0
+    mut parameters := false
+    for block in routine.blocks {
+      size += block.instructions.len()
+      if block.parameters.len() > 0 {
+        parameters = true
+      }
+    }
+    if size <= inline_budget()
+      && routine.blocks.len() <= 8
+      && routine.blocks.len() > 0
+      && routine.cleanups.len() == 0
+      && !parameters
+      && !routine.by_hand
+      && !routine.task_body
+      && routine.lent_values.len() == 0 {
+      mut small.insert(key: routine.name, value: routine)
+    }
+  }
+  small
+}
+
+/// `routine` with each call of one of `small` replaced by the callee's blocks, once: the call's block ends by jumping to a copy of the callee, whose values and slots are numbered after the routine's and whose parameters read the call's arguments; each of its returns jumps to a new block that takes the returned value as the call's value and holds the rest of the call's block. A call with a landing pad, one followed in its block by a call with one, or one of the routine itself is left.
+pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
+  mut blocks := routine.blocks
+  mut kinds := routine.value_kinds
+  mut slot_kinds := routine.slot_kinds
+  mut slot_types := routine.slot_types
+  mut slots := routine.slots
+  mut at: usize = 0
+  mut changed := false
+  while at < blocks.len() {
+    block := blocks.get(at) or BasicBlock { instructions: [], end: Unreachable }
+    mut split: usize? = None
+    mut position: usize = 0
+    for instruction in block.instructions {
+      if split == None {
+        match instruction.operation {
+          CallNamed { function, arguments } => match small.get(function) {
+            Some(callee) => if function != routine.name
+              && routine.cleanups.get(instruction.defines) == None
+              && arguments.len() == callee.parameters.len()
+              && !pad_after(routine, block, position) {
+              split = Some(position)
+            },
+            None => {},
+          },
+          _ => {},
+        }
+      }
+      position += 1
+    }
+    match split {
+      Some(call_at) => {
+        changed = true
+        call := block.instructions.get(call_at) or Instruction {
+          defines: 0,
+          gives: Nothing,
+          operation: Same(ValueIndex(0)),
+        }
+        (function, arguments) := match call.operation {
+          CallNamed { function, arguments } => (function, arguments),
+          _ => ("", []),
+        }
+        callee := small.get(function) or routine
+        first_block := blocks.len()
+        continuation := first_block + callee.blocks.len()
+        first_value := kinds.len()
+        first_slot := slots
+        parameters := callee.parameters.len()
+        for kind_at in parameters..callee.value_kinds.len() {
+          mut kinds.push(callee.value_kinds.get(kind_at) or call_kind(routine, call))
+        }
+        for slot_kind_ in callee.slot_kinds {
+          mut slot_kinds.push(slot_kind_)
+        }
+        for (slot, held) in callee.slot_types {
+          mut slot_types.insert(key: SlotIndex(slot.value + first_slot), value: held)
+        }
+        slots += callee.slots
+        value_of := (value: ValueIndex) -> callee_value(
+          value,
+          arguments,
+          first: first_value,
+          parameters,
+        )
+        for inner in callee.blocks {
+          end := match inner.end {
+            ReturnValue(value) => Jump(BlockIndex(continuation)),
+            ReturnNothing => Jump(BlockIndex(continuation)),
+            other => shifted_blocks(
+              end:   shifted_end(end: other, shift: value_of),
+              first: first_block,
+            ),
+          }
+          arguments_out: [][]ValueIndex = match inner.end {
+            ReturnValue(value) => [[value_of(value)]],
+            ReturnNothing => [[]],
+            _ => [],
+          }
+          mut blocks.push(
+            BasicBlock {
+              instructions: [Instruction {
+                defines: value_of(value: copied.defines),
+                gives: copied.gives,
+                operation: slots_shifted(
+                  operation: shifted_operation(operation: copied.operation, shift: value_of),
+                  first:     first_slot,
+                ),
+              } for copied in inner.instructions],
+              end,
+              arguments: arguments_out,
+            },
+          )
+        }
+        returns_value := callee.blocks.any(inner -> match inner.end {
+          ReturnValue(_) => true,
+          _ => false,
+        })
+        mut rest: []Instruction = []
+        mut index: usize = 0
+        for instruction in block.instructions {
+          if index > call_at {
+            mut rest.push(instruction)
+          }
+          index += 1
+        }
+        if !returns_value {
+          mut rest.insert(index: 0, item: Instruction { ...call, operation: IntegerConstant(0) })
+        }
+        mut blocks.push(BasicBlock {
+          instructions: rest,
+          end: block.end,
+          parameters: if returns_value {
+            [BlockParameter { value: call.defines, gives: call.gives }]
+          } else {
+            []
+          },
+          arguments: block.arguments,
+        })
+        blocks[at] = BasicBlock {
+          instructions: block.instructions.take(call_at),
+          end: Jump(BlockIndex(first_block)),
+          parameters: block.parameters,
+          arguments: [],
+        }
+        at = continuation
+      },
+      None => {
+        at += 1
+      },
+    }
+  }
+  if !changed {
+    return routine
+  }
+  Routine { ...routine, slots, blocks, value_kinds: kinds, slot_kinds, slot_types }
+}
+
+/// Whether an instruction after `position` in `block` has a landing pad: the instructions before the split would leave its block, where the pad finds what it lets go of.
+fn pad_after(routine: Routine, block: BasicBlock, position: usize) -> Bool {
+  mut index: usize = 0
+  for instruction in block.instructions {
+    if index > position && routine.cleanups.get(instruction.defines) != None {
+      return true
+    }
+    index += 1
+  }
+  false
+}
+
+/// The kind of a call's value.
+fn call_kind(routine: Routine, call: Instruction) -> Kind {
+  routine.value_kinds.get(call.defines.value) or Plain
+}
+
+/// A callee's value in its caller: a parameter is the call's argument, another value is numbered from `first` on.
+fn callee_value(
+  value: ValueIndex,
+  arguments: []ValueIndex,
+  first, parameters: usize,
+) -> ValueIndex {
+  if value.value < parameters {
+    arguments.get(value.value) or value
+  } else {
+    first + value.value - parameters
+  }
+}
+
+/// A callee's end with its blocks numbered from `first` on.
+fn shifted_blocks(end: Terminator, first: usize) -> Terminator {
+  match end {
+    Jump(target) => Jump(BlockIndex(target.value + first)),
+    Branch { condition, then, otherwise } => Branch {
+      condition,
+      then: then.value + first,
+      otherwise: otherwise.value + first,
+    },
+    _ => end,
+  }
+}
+
+/// A callee's operation with its slots numbered from `first` on.
+fn slots_shifted(operation: Operation, first: usize) -> Operation {
+  if first == 0 {
+    return operation
+  }
+  match operation {
+    ReadSlot(slot) => ReadSlot(SlotIndex(slot.value + first)),
+    WriteSlot { slot, value } => WriteSlot { slot: slot.value + first, value },
+    SwapSlot { slot, value } => SwapSlot { slot: slot.value + first, value },
+    SlotAddress(slot) => SlotAddress(SlotIndex(slot.value + first)),
+    _ => operation,
+  }
+}
+
+/// `routine` with what constants decide folded: an operation of word constants in [0, 2^62) is a constant, a comparison of them is known, a branch on a known comparison is a jump (keeping the taken edge's arguments), and a block no jump reaches any more holds nothing.
+pub fn folded(routine: Routine) -> Routine {
+  mut constants: Dict[usize, Int] = Dict {}
+  mut known: Dict[usize, Bool] = Dict {}
+  mut blocks: []BasicBlock = []
+  mut changed := false
+  for block in routine.blocks {
+    mut instructions: []Instruction = []
+    for instruction in block.instructions {
+      at := instruction.defines.value
+      made := match instruction.operation {
+        IntegerConstant(value) => {
+          if instruction.gives == Word && small_constant(value) {
+            mut constants.insert(key: at, value)
+          }
+          instruction
+        },
+        WordArithmetic { operator, left, right } => match (
+          constants.get(left.value),
+          constants.get(right.value),
+        ) {
+          (Some(a), Some(b)) => match arithmetic_folded(operator, left: a, right: b) {
+            Some(value) => {
+              mut constants.insert(key: at, value)
+              changed = true
+              Instruction { ...instruction, operation: IntegerConstant(value) }
+            },
+            None => instruction,
+          },
+          _ => instruction,
+        },
+        Compare { comparison, left, right } => match (
+          constants.get(left.value),
+          constants.get(right.value),
+        ) {
+          (Some(a), Some(b)) => {
+            match comparison_folded(comparison, left: a, right: b) {
+              Some(taken) => {
+                mut known.insert(key: at, value: taken)
+              },
+              None => {},
+            }
+            instruction
+          },
+          _ => instruction,
+        },
+        BitWord(value) => match known.get(value.value) {
+          Some(taken) => {
+            word := if taken {
+              1
+            } else {
+              0
+            }
+            mut constants.insert(key: at, value: word)
+            changed = true
+            Instruction { ...instruction, operation: IntegerConstant(word) }
+          },
+          None => instruction,
+        },
+        _ => instruction,
+      }
+      mut instructions.push(made)
+    }
+    end: Terminator = match block.end {
+      Branch { condition, then, otherwise } => match known.get(condition.value) {
+        Some(taken) => {
+          changed = true
+          Jump(
+            if taken {
+              then
+            } else {
+              otherwise
+            },
+          )
+        },
+        None => block.end,
+      },
+      _ => block.end,
+    }
+    arguments := match (block.end, end) {
+      (Branch { condition, .. }, Jump(_)) => match known.get(condition.value) {
+        Some(taken) => if block.arguments.len() == 0 {
+          []
+        } else if taken {
+          [block.arguments.get(0) or []]
+        } else {
+          [block.arguments.get(1) or []]
+        },
+        None => block.arguments,
+      },
+      _ => block.arguments,
+    }
+    mut blocks.push(BasicBlock { ...block, instructions, end, arguments })
+  }
+  if !changed {
+    return routine
+  }
+  reachable := reached_blocks(blocks)
+  mut finished: []BasicBlock = []
+  for (at, block) in blocks.enumerate() {
+    if reachable.get(at) or false {
+      mut finished.push(block)
+    } else {
+      mut finished.push(
+        BasicBlock { instructions: [], end: Unreachable, parameters: block.parameters },
+      )
+    }
+  }
+  Routine { ...routine, blocks: finished }
+}
+
+/// Whether a constant is one `folded` computes with: in [0, 2^62), where signed and unsigned words agree and sums and products of two stay words.
+fn small_constant(value: Int) -> Bool {
+  value >= 0 && value < 4611686018427387904
+}
+
+/// The constant an operation of two small constants gives, when it is small.
+fn arithmetic_folded(operator: ArithmeticOperator, left, right: Int) -> Int? {
+  result := match operator {
+    WrappingAdd => Some(left + right),
+    WrappingSubtract => Some(left - right),
+    AndBits => Some(Int(word_of(value: left) & word_of(value: right))),
+    OrBits => Some(Int(word_of(value: left) | word_of(value: right))),
+    XorBits => Some(Int(word_of(value: left) ^ word_of(value: right))),
+    _ => None,
+  }
+  match result {
+    Some(value) => if small_constant(value) {
+      value
+    } else {
+      None
+    },
+    None => None,
+  }
+}
+
+/// A small constant as a word.
+fn word_of(value: Int) -> u64 {
+  u64(value) except 0
+}
+
+/// Whether a comparison of two small constants taken.
+fn comparison_folded(comparison: Comparison, left, right: Int) -> Bool? {
+  match comparison {
+    Equal => left == right,
+    NotEqual => left != right,
+    LessSigned => left < right,
+    LessOrEqualSigned => left <= right,
+    LessUnsigned => left < right,
+    LessOrEqualUnsigned => left <= right,
+    _ => None,
+  }
+}
+
+/// Whether each block is reached from the first.
+fn reached_blocks(blocks: []BasicBlock) -> []Bool {
+  mut reached: []Bool = [false for _ in blocks]
+  mut waiting: []usize = [0]
+  while waiting.len() > 0 {
+    at := mut waiting.pop() or 0
+    if at < reached.len() && !reached.get(at) or true {
+      reached[at] = true
+      for target in successors(
+        (blocks.get(at) or BasicBlock { instructions: [], end: Unreachable }).end,
+      ) {
+        mut waiting.push(target.value)
+      }
+    }
+  }
+  reached
 }
 
 /// `code` with each slot it never takes the address of, never swaps and names in no landing pad turned into values (Braun et al. 2013): a read of the slot is the value last written on the way to it, a block reached from more than one block takes such a value as a parameter, and a parameter every edge gives the same value is that value. A slot read where no write reaches it stays a slot.
@@ -91,7 +524,7 @@ type Edge = { from: usize, position: usize }
 
 /// The state of the promotion of one routine.
 type Promotion = {
-  /// The value a slot holds at the end of a block so far, by `slot << 32 | block`.
+  /// The value a slot taken at the end of a block so far, by `slot << 32 | block`.
   definitions: Dict[u64, usize],
   /// The edges into each block.
   predecessors: [][]Edge,
@@ -199,7 +632,7 @@ fn promoted_with(routine: Routine, kept: Set[usize]) -> Routine ! usize {
     } for instruction in block.instructions]
     parameters := [BlockParameter {
       value: parameter.0,
-      gives: slot_type(routine, slot: SlotIndex(parameter.1)),
+      gives: slot_type(routine, slot: parameter.1),
     } for parameter in state.parameters.get(at) or []]
     mut arguments: [][]ValueIndex = []
     mut any_argument := false
@@ -229,7 +662,7 @@ fn promoted_with(routine: Routine, kept: Set[usize]) -> Routine ! usize {
   }
   mut kinds := routine.value_kinds
   for kind in state.new_kinds {
-    mut kinds.push(slot_kind(routine, slot: SlotIndex(kind)))
+    mut kinds.push(slot_kind(routine, slot: kind))
   }
   Routine { ...routine, blocks: finished, value_kinds: kinds }
 }
@@ -257,7 +690,7 @@ fn resolved(aliases: Dict[usize, usize], value: usize) -> usize {
   at
 }
 
-/// The value `slot` holds at the start of the instructions of `block` read so far (Braun et al.'s `readVariable`): its definition there, else a parameter of a block not yet sealed, else the value at the end of its only predecessor, else a new parameter given each predecessor's value. A chain of single predecessors is walked without recursion.
+/// The value `slot` taken at the start of the instructions of `block` read so far (Braun et al.'s `readVariable`): its definition there, else a parameter of a block not yet sealed, else the value at the end of its only predecessor, else a new parameter given each predecessor's value. A chain of single predecessors is walked without recursion.
 fn read_variable(mut state: Promotion, routine: Routine, slot, block: usize) -> usize {
   mut chain: []usize = []
   mut at := block
@@ -315,7 +748,7 @@ fn new_parameter(mut state: Promotion, slot, block: usize) -> usize {
   parameter
 }
 
-/// Gives `parameter` of `block` the value `slot` holds at the end of each predecessor.
+/// Gives `parameter` of `block` the value `slot` taken at the end of each predecessor.
 fn given_operands(mut state: Promotion, routine: Routine, parameter, slot, block: usize) {
   for edge in state.predecessors.get(block) or [] {
     value := read_variable(mut state, routine, slot, block: edge.from)
