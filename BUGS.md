@@ -84,6 +84,12 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: compiler print (static calls on a machine integer type). Source: no-wrap-usize PR. Confidence: confirmed.
 - [ ] **The printer writes a distinct type's literal with an unresolvable path.** Reprinting `compiler/backend/mir/count.strata`, where `BlockIndex` was not imported, wrote `backend.mir.BlockIndex(1)`, which the checker can't resolve. The file's own import fixed it there. The printer should write a name the module can resolve, adding the import or writing the path through an existing one.
   Where: compiler print (expressions, sugar). Source: compiler-reorg PR #979. Confidence: confirmed.
+- [ ] **`fmt` refuses four examples: the printed text does not check.** `strata fmt` on each says "the printer's text of this package does not check" and writes nothing. The shared seed gives the same problems:
+  - `examples/run/floats` 40:84 and 40:108: "no conversion gives a `f64` from a `_`".
+  - `examples/run/reals` 27:79 "no conversion gives a `Real` from a `_`", 28:20 and 28:31 "no conversion gives a `Int` from a `_`".
+  - `examples/run/static_methods` 59:12, 60:14: "no `found` is in scope" (`u8.found(wanted: true)` printed without its type, like the `usize` entries above).
+  - `examples/run/several_words` 66:5 "`Some[Wrapped]` is not a record", 66:45 "no `c` is in scope" (the pattern `Some(Wrapped { c, .. })`).
+  Where: compiler print (conversions written without their type, static calls, record patterns inside a variant). Source: decimal-positional PR #1704. Confidence: sure (reproduced with the shared seed, 2026-12-16).
 
 ## Core and verify
 
@@ -120,6 +126,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **a record literal that breaks a field refinement is accepted inside a law or proof.** `strata check` accepts `Sized { size: 0 }` (with `size: Int where it != 0`) in a law's statement or proof step; in a function body it is an obligation. The kernel's refinement oracle (#1647) is taken for goal variables only, so such a literal can't reach it (laws-refused `built_zero_contradiction`), but the literal itself should be an obligation or refused.
   Where: compiler checker for law bodies and proof steps. Confidence: sure (reproduced with a scratch package).
+
+- [ ] **The round-trip laws of number literals are not proven.** `numbers_round_trip` (a `?proof` hole) and `decimals_round_trip` (stated, `verify` gives unknown) in `compiler/print/tokens.strata`: the prover can't show that the lexer's `read_number` (`literal_value`, `decimal_value`) inverts `digits_text`/`decimal_digits` (division of byte naturals); it knows `read_number`, `byte_at`, `digits_text` and `decimal_digits` by their contracts alone.
+  Where: compiler verification (lemmas on `natural_of_digits` and `divide`, strings as byte sequences). Source: decimal-positional PR #1704. Confidence: sure (verify on #1704, 2026-12-16).
 
 ## Runtime
 

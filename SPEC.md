@@ -264,7 +264,7 @@ law lex_render(ts: Tokens where lexable(it)) holds lex(render(ts)) == Ok(ts)
 - `lexable(ts)` holds for every token list that `lex` can return. So for any text `s` that lexes, `lex(s)! |> render |> lex == lex(s)`.
 - `render` writes each token in one canonical form:
   - an integer in decimal, without `_`;
-  - a decimal literal as the shortest text the `decimal` rule accepts for its value, with a lowercase `e` and no `+`; on a tie, the text without an exponent;
+  - a decimal literal positionally (`1000.0`, `0.001`), unless the shortest text with an exponent the `decimal` rule accepts for its value is at least 4 bytes shorter; an exponent is written with a lowercase `e` and no `+` (`1e-6`, `602e21`);
   - a string with `\"`, `\\`, control characters and U+FEFF escaped (`\n`, `\t`, `\r`, `\0`, else `\u{…}` in lowercase hex), and every other character as itself;
   - a raw string as it was written;
   - a comment as `//`, `///` or `//!`, then a space and its text when the text isn't empty;

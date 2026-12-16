@@ -1558,6 +1558,25 @@ pub fn literal_value(_text: String) -> LiteralNumber? {
   }
 }
 
+/// The token of a decimal literal's text; `None` when the text is no
+/// decimal literal.
+pub fn decimal_value(_text: String) -> TokenKind? {
+  if !digit_at(source: _text, position: 0) {
+    return None
+  }
+  match read_number(source: _text, start: 0, integer_only: false) {
+    Ok(read) => match read.kind {
+      DecimalToken { .. } => if read.end == _text.byte_len() {
+        read.kind
+      } else {
+        None
+      },
+      _ => None,
+    },
+    Err(_) => None,
+  }
+}
+
 /// Section 1.11: the layout rules only ever drop newlines.
 pub law layout_drops_only_newlines(_tokens: []Token)
   holds without_newlines(layout(_tokens)) == without_newlines(_tokens)
