@@ -1158,8 +1158,12 @@ pub fn function_uses(code: Code) -> FunctionUses {
       match opcode_at(code, at) {
         TextAddressOpcode => mut texts.insert(first_of(code, at)),
         IntegerAddressOpcode => mut integers.insert(first_of(code, at)),
-        FunctionAddressOpcode | CallNamedOpcode => mut called.insert(name_at(code, number: first_of(code, at))),
-        UniqueOpcode | DropOpcode | ReleaseOpcode => mut called.insert(name_at(code, number: second_of(code, at))),
+        FunctionAddressOpcode | CallNamedOpcode => mut called.insert(
+          name_at(code, number: first_of(code, at)),
+        ),
+        UniqueOpcode | DropOpcode | ReleaseOpcode => mut called.insert(
+          name_at(code, number: second_of(code, at)),
+        ),
         _ => {},
       }
     }
@@ -1173,7 +1177,6 @@ pub fn function_uses(code: Code) -> FunctionUses {
     everywhere: shared,
   }
 }
-
 
 /// The most instructions a function may have to be copied into the other parts, as `available_externally`, so that their calls of it may be inlined.
 fn shared_size_limit() -> usize {

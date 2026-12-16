@@ -945,7 +945,14 @@ pub fn finish_code(_builder: Builder) -> Code {
       } else {
         0..0
       }
-      widened := range.any(at -> widens_slot_word(code: b.code, at, value_types: b.value_types, slot_types: b.slot_types))
+      widened := range.any(
+        at -> widens_slot_word(
+          code: b.code,
+          at,
+          value_types: b.value_types,
+          slot_types:  b.slot_types,
+        ),
+      )
       if widened {
         for at in range {
           copied_with_slot_words(
@@ -969,7 +976,7 @@ pub fn finish_code(_builder: Builder) -> Code {
         ended_block(mut code, start, end)
       } else {
         ended_block(mut code, start: range.start, end)
-        mut code.block_end.put(index: index, item: range.end)
+        mut code.block_end.put(index, item: range.end)
       }
     } else {
       ended_block(mut code, start, end: Unreachable)

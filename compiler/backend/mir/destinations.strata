@@ -136,7 +136,9 @@ pub fn destinations_placed(program: Program) -> Program {
     mut cloned.insert(name)
     if name.starts_with(UNIQUE_PREFIX) {
       match by_name.get(name) {
-        Some(code) => mut functions.push(encode(routine: unique_placed(routine: decode(code), copier))),
+        Some(code) => mut functions.push(
+          encode(routine: unique_placed(routine: decode(code), copier)),
+        ),
         None => {},
       }
       continue
@@ -239,7 +241,8 @@ fn has_arena_code(code: Code) -> Bool {
       if opcode_at(code, at) == CallNamedOpcode {
         function := name_at(code, number: first_of(code, at))
         if ends_arena(function)
-          || function == ALLOCATOR_END && third_of(code, at) > 0
+          || function == ALLOCATOR_END
+            && third_of(code, at) > 0
             && !is_zero_constant(code, value: code.extra.item(second_of(code, at))) {
           return true
         }

@@ -8112,10 +8112,9 @@ fn on_call_cycles(routines: []Code, releases: Set[String]) -> Set[String] {
           CallAddressOpcode => mut next.push("@address"),
           FunctionAddressOpcode => {
             function := name_at(code: routine, number: first_of(code: routine, at))
-            if successors.contains(function)
-            && !taken.contains(function) {
-            mut taken.insert(function)
-            mut addressed.push(function)
+            if successors.contains(function) && !taken.contains(function) {
+              mut taken.insert(function)
+              mut addressed.push(function)
             }
           },
           _ => {},
@@ -8278,8 +8277,7 @@ fn without_polls(routine: Code) -> Code {
 
 /// Whether `routine` is an instance of `core:memory.arc_sealed`, which takes the value and gives it back.
 fn is_arc_seal(routine: Code) -> Bool {
-  routine.header.name.starts_with("core:memory.arc_sealed#")
-    && routine.header.parameters.len() == 1
+  routine.header.name.starts_with("core:memory.arc_sealed#") && routine.header.parameters.len() == 1
 }
 
 /// `arc_sealed`'s instance as "give back the parameter": with no task, no block is counted by two tasks, so a plain count serves (SPEC.md 10.5).

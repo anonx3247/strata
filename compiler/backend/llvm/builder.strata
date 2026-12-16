@@ -990,8 +990,8 @@ fn block_order(code: Code) -> []usize {
         }
       }
     } else {
-        mut finished.push(block)
-        _ := mut stack.pop()
+      mut finished.push(block)
+      _ := mut stack.pop()
     }
   }
   mut order: []usize = []
@@ -1029,7 +1029,10 @@ fn body(
 ) {
   function := code.header
   entry := append_block(context: types.context, function: made)
-  blocks := [append_block(context: types.context, function: made) for _ in 0..block_count(code)]
+  blocks: []LlvmBlock = [append_block(
+    context:  types.context,
+    function: made,
+  ) for _ in 0..block_count(code)]
   position_at_end(builder, block: entry)
   memory := slots_in_memory(code)
   mut slots: []LlvmValue = []
@@ -1038,18 +1041,18 @@ fn body(
       mut slots.push(LlvmValue { pointer: null_pointer() })
       continue
     }
-    held := value_type(types, held: slot_type(routine: function, slot: SlotIndex(slot)))
+    held := value_type(types, held: slot_type(routine: function, slot: slot))
     place := stack_slot(
       builder,
       type_:     held,
-      alignment: if slot_type(routine: function, slot: SlotIndex(slot)) == Wide
-        || is_vector(slot_type(routine: function, slot: SlotIndex(slot))) {
+      alignment: if slot_type(routine: function, slot: slot) == Wide
+        || is_vector(slot_type(routine: function, slot: slot)) {
         16
       } else {
         8
       },
     )
-    if is_counted(slot_kind_of(code, slot: SlotIndex(slot))) {
+    if is_counted(slot_kind_of(code, slot: slot)) {
       store(builder, value: zeros(held), address: place)
     }
     mut slots.push(place)
@@ -1085,9 +1088,7 @@ fn body(
     position_at_end(builder, block: unwinding.resumed)
     resume(builder, exception: load(builder, type_: landing, address: unwinding.exception))
   }
-  mut values: []LlvmValue = [LlvmValue {
-    pointer: null_pointer(),
-  } for _ in 0..value_count(code)]
+  mut values: []LlvmValue = [LlvmValue { pointer: null_pointer() } for _ in 0..value_count(code)]
   for at in 0..function.parameters.len() {
     if at < values.len() {
       values[at] = parameter(function: made, index: Int(at))
@@ -1172,22 +1173,21 @@ fn body(
             instruction_value(place, values, code, at)
           } else {
             match opcode_at(code, at) {
-ReadSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-if latest_known(latest, slot: slot.value) {
-                operand(place, values, index: latest_value(latest, slot: slot.value))
-              } else {
-                loaded := instruction_value(place, values, code, at)
-                if loaded is Some(_) {
-                  noted_latest(mut latest, slot: slot.value, value: defined)
+              ReadSlotOpcode => {
+                slot := SlotIndex(first_of(code, at))
+                if latest_known(latest, slot: slot.value) {
+                  operand(place, values, index: latest_value(latest, slot: slot.value))
+                } else {
+                  loaded := instruction_value(place, values, code, at)
+                  if loaded is Some(_) {
+                    noted_latest(mut latest, slot: slot.value, value: defined)
+                  }
+                  loaded
                 }
-                loaded
-              }
-},
-WriteSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-value := ValueIndex(second_of(code, at))
-
+              },
+              WriteSlotOpcode => {
+                slot := SlotIndex(first_of(code, at))
+                value := ValueIndex(second_of(code, at))
                 noted_latest(mut latest, slot: slot.value, value)
                 if flag_at(flags: memory.kept, index: slot.value) {
                   instruction_value(place, values, code, at)
@@ -1195,10 +1195,9 @@ value := ValueIndex(second_of(code, at))
                   None
                 }
               },
-SwapSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-value := ValueIndex(second_of(code, at))
-
+              SwapSlotOpcode => {
+                slot := SlotIndex(first_of(code, at))
+                value := ValueIndex(second_of(code, at))
                 before: LlvmValue? = if latest_known(latest, slot: slot.value) {
                   if flag_at(flags: memory.kept, index: slot.value) {
                     _ := instruction_value(place, values, code, at)
@@ -1210,8 +1209,8 @@ value := ValueIndex(second_of(code, at))
                 noted_latest(mut latest, slot: slot.value, value)
                 before
               },
-_ => instruction_value(place, values, code, at),
-}
+              _ => instruction_value(place, values, code, at),
+            }
           }
           match built {
             Some(value) => if defined.value < values.len() {
@@ -1221,7 +1220,13 @@ _ => instruction_value(place, values, code, at),
             None => {},
           }
         }
-        block_end(place, values, blocks, terminator: terminator_at(code, block: block_number), result: function.result)
+        block_end(
+          place,
+          values,
+          blocks,
+          terminator: terminator_at(code, block: block_number),
+          result:     function.result,
+        )
       },
       _ => {},
     }
@@ -1420,7 +1425,7 @@ fn pad_drop(place: Place, function: Routine, values: []LlvmValue, drop: PadDrop)
       builder: place.builder,
       type_:   value_type(
         types: place.types,
-        held:  slot_type(routine: function, slot: SlotIndex(drop.holder.held)),
+        held:  slot_type(routine: function, slot: drop.holder.held),
       ),
       address: slot_place(place, index: drop.holder.held),
     ),
@@ -1449,7 +1454,8 @@ fn pad_drop(place: Place, function: Routine, values: []LlvmValue, drop: PadDrop)
 /// Whether the release of `holder` is in reach where the pad is: named, or held by a value the block built or a parameter.
 fn release_reached(here: BuiltHere, function: Routine, holder: CleanupDrop) -> Bool {
   match holder.released_by {
-    Some(release_value) => built_here(here, value: release_value.value) || release_value.value < function.parameters.len(),
+    Some(release_value) => built_here(here, value: release_value.value)
+      || release_value.value < function.parameters.len(),
     None => true,
   }
 }
@@ -1501,42 +1507,41 @@ fn slots_in_memory(code: Code) -> SlotsInMemory {
     block_number += 1
     for at in instructions_of(code, block: block_at) {
       match opcode_at(code, at) {
-SlotAddressOpcode => {
-slot := SlotIndex(first_of(code, at))
-if slot.value < code.header.slots {
-          escaped[slot.value] = true
-          kept[slot.value] = true
-          ()
-        }
-},
-ReadSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-if slot.value < code.header.slots
-          && written.item(slot.value) != block_number {
-          kept[slot.value] = true
-          ()
-        }
-},
-SwapSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-if slot.value < code.header.slots {
-          if written.item(slot.value) != block_number {
+        SlotAddressOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          if slot.value < code.header.slots {
+            escaped[slot.value] = true
             kept[slot.value] = true
             ()
           }
-          written[slot.value] = block_number
-          ()
-        }
-},
-WriteSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-if slot.value < code.header.slots {
-          written[slot.value] = block_number
-          ()
-        }
-},
-_ => {},
-}
+        },
+        ReadSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          if slot.value < code.header.slots && written.item(slot.value) != block_number {
+            kept[slot.value] = true
+            ()
+          }
+        },
+        SwapSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          if slot.value < code.header.slots {
+            if written.item(slot.value) != block_number {
+              kept[slot.value] = true
+              ()
+            }
+            written[slot.value] = block_number
+            ()
+          }
+        },
+        WriteSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          if slot.value < code.header.slots {
+            written[slot.value] = block_number
+            ()
+          }
+        },
+        _ => {},
+      }
     }
   }
   SlotsInMemory { escaped, kept }
@@ -2154,40 +2159,39 @@ fn instruction_value(place: Place, values: []LlvmValue, code: Code, at: usize) -
   types := place.types
   given := value_type(types, held: gives_at(code, at))
   match opcode_at(code, at) {
-IntegerConstantOpcode => {
-value := constant_at(code, number: first_of(code, at))
-if gives_at(code, at) == Wide {
-      constant_wide(integer: given, value: in_signed_range(value, wide: true))
-    } else {
-      constant_integer(integer: given, value: in_signed_range(value, wide: false))
-    }
-},
-ExtendOpcode => {
-value := ValueIndex(first_of(code, at))
-signed := second_of(code, at) == 1
-cast(
-      builder,
-      opcode: number(if signed {
-        LLVMSEXT
+    IntegerConstantOpcode => {
+      value := constant_at(code, number: first_of(code, at))
+      if gives_at(code, at) == Wide {
+        constant_wide(integer: given, value: in_signed_range(value, wide: true))
       } else {
-        LLVMZEXT
-      }),
-      value:  operand(place, values, index: value),
-      target: types.wide,
-    )
-},
-TruncateOpcode => {
-value := ValueIndex(first_of(code, at))
-cast(
-      builder,
-      opcode: number(LLVMTRUNC),
-      value:  operand(place, values, index: value),
-      target: types.word,
-    )
-},
-AssembleOpcode => {
-parts := values_at(code, start: first_of(code, at), count: second_of(code, at))
-
+        constant_integer(integer: given, value: in_signed_range(value, wide: false))
+      }
+    },
+    ExtendOpcode => {
+      value := ValueIndex(first_of(code, at))
+      signed := second_of(code, at) == 1
+      cast(
+        builder,
+        opcode: number(if signed {
+          LLVMSEXT
+        } else {
+          LLVMZEXT
+        }),
+        value:  operand(place, values, index: value),
+        target: types.wide,
+      )
+    },
+    TruncateOpcode => {
+      value := ValueIndex(first_of(code, at))
+      cast(
+        builder,
+        opcode: number(LLVMTRUNC),
+        value:  operand(place, values, index: value),
+        target: types.word,
+      )
+    },
+    AssembleOpcode => {
+      parts := values_at(code, start: first_of(code, at), count: second_of(code, at))
       mut assembled := poison(given)
       mut position := 0
       for part in parts {
@@ -2201,56 +2205,51 @@ parts := values_at(code, start: first_of(code, at), count: second_of(code, at))
       }
       assembled
     },
-ExtractWordOpcode => {
-aggregate := ValueIndex(first_of(code, at))
-word := second_of(code, at)
-extract_value(
-      builder,
-      aggregate: operand(place, values, index: aggregate),
-      index:     Int(word),
-    )
-},
-InsertWordOpcode => {
-aggregate := ValueIndex(first_of(code, at))
-word := second_of(code, at)
-value := ValueIndex(third_of(code, at))
-insert_value(
-      builder,
-      aggregate: operand(place, values, index: aggregate),
-      value:     operand(place, values, index: value),
-      index:     Int(word),
-    )
-},
-TextAddressOpcode => {
-text := first_of(code, at)
-block_address(
-      place,
-      global: place.texts.get(numbered(numbers: place.text_numbers, at: text)) or poison(
-        types.pointer,
-      ),
-    )
-},
-IntegerAddressOpcode => {
-integer := first_of(code, at)
-block_address(
-      place,
-      global: place.integers.get(numbered(numbers: place.integer_numbers, at: integer)) or poison(
-        types.pointer,
-      ),
-    )
-},
-GlobalAddressOpcode => {
-cell := name_at(code, number: first_of(code, at))
-cast(
-      builder,
-      opcode: number(LLVMPTRTOINT),
-      value:  global_cell(module: place.module, word: types.word, name: f"global.{cell}"),
-      target: types.word,
-    )
-},
-FunctionAddressOpcode => {
-function := name_at(code, number: first_of(code, at))
-
+    ExtractWordOpcode => {
+      aggregate := ValueIndex(first_of(code, at))
+      word := second_of(code, at)
+      extract_value(builder, aggregate: operand(place, values, index: aggregate), index: Int(word))
+    },
+    InsertWordOpcode => {
+      aggregate := ValueIndex(first_of(code, at))
+      word := second_of(code, at)
+      value := ValueIndex(third_of(code, at))
+      insert_value(
+        builder,
+        aggregate: operand(place, values, index: aggregate),
+        value:     operand(place, values, index: value),
+        index:     Int(word),
+      )
+    },
+    TextAddressOpcode => {
+      text := first_of(code, at)
+      block_address(
+        place,
+        global: place.texts.get(numbered(numbers: place.text_numbers, at: text)) or poison(
+          types.pointer,
+        ),
+      )
+    },
+    IntegerAddressOpcode => {
+      integer := first_of(code, at)
+      block_address(
+        place,
+        global: place.integers.get(
+          numbered(numbers: place.integer_numbers, at: integer),
+        ) or poison(types.pointer),
+      )
+    },
+    GlobalAddressOpcode => {
+      cell := name_at(code, number: first_of(code, at))
+      cast(
+        builder,
+        opcode: number(LLVMPTRTOINT),
+        value:  global_cell(module: place.module, word: types.word, name: f"global.{cell}"),
+        target: types.word,
+      )
+    },
+    FunctionAddressOpcode => {
+      function := name_at(code, number: first_of(code, at))
       found := function_in(module: place.module, name: llvm_name(function))
       cast(
         builder,
@@ -2259,56 +2258,54 @@ function := name_at(code, number: first_of(code, at))
         target: types.word,
       )
     },
-WordArithmeticOpcode => {
-operator := operator_of(code, at)
-left := ValueIndex(first_of(code, at))
-right := ValueIndex(second_of(code, at))
-if on_doubles(operator) {
-      as_word(
-        place,
-        value: binary(
+    WordArithmeticOpcode => {
+      operator := operator_of(code, at)
+      left := ValueIndex(first_of(code, at))
+      right := ValueIndex(second_of(code, at))
+      if on_doubles(operator) {
+        as_word(
+          place,
+          value: binary(
+            builder,
+            opcode: operator_code(operator),
+            left:   as_double(place, value: operand(place, values, index: left)),
+            right:  as_double(place, value: operand(place, values, index: right)),
+          ),
+        )
+      } else {
+        binary(
           builder,
           opcode: operator_code(operator),
-          left:   as_double(place, value: operand(place, values, index: left)),
-          right:  as_double(place, value: operand(place, values, index: right)),
-        ),
-      )
-    } else {
-      binary(
-        builder,
-        opcode: operator_code(operator),
-        left:   operand(place, values, index: left),
-        right:  operand(place, values, index: right),
-      )
-    }
-},
-CompareOpcode => {
-comparison := comparison_of(code, at)
-left := ValueIndex(first_of(code, at))
-right := ValueIndex(second_of(code, at))
-if comparison == FloatLess
-      || comparison == FloatLessOrEqual {
-      float_compare(
-        builder,
-        predicate: predicate(comparison),
-        left:      as_double(place, value: operand(place, values, index: left)),
-        right:     as_double(place, value: operand(place, values, index: right)),
-      )
-    } else {
-      integer_compare(
-        builder,
-        predicate: predicate(comparison),
-        left:      operand(place, values, index: left),
-        right:     operand(place, values, index: right),
-      )
-    }
-},
-OverflowsOpcode => {
-operator := overflow_operator_of(code, at)
-signed := third_of(code, at) == 1
-left := ValueIndex(first_of(code, at))
-right := ValueIndex(second_of(code, at))
-
+          left:   operand(place, values, index: left),
+          right:  operand(place, values, index: right),
+        )
+      }
+    },
+    CompareOpcode => {
+      comparison := comparison_of(code, at)
+      left := ValueIndex(first_of(code, at))
+      right := ValueIndex(second_of(code, at))
+      if comparison == FloatLess || comparison == FloatLessOrEqual {
+        float_compare(
+          builder,
+          predicate: predicate(comparison),
+          left:      as_double(place, value: operand(place, values, index: left)),
+          right:     as_double(place, value: operand(place, values, index: right)),
+        )
+      } else {
+        integer_compare(
+          builder,
+          predicate: predicate(comparison),
+          left:      operand(place, values, index: left),
+          right:     operand(place, values, index: right),
+        )
+      }
+    },
+    OverflowsOpcode => {
+      operator := overflow_operator_of(code, at)
+      signed := third_of(code, at) == 1
+      left := ValueIndex(first_of(code, at))
+      right := ValueIndex(second_of(code, at))
       first := operand(place, values, index: left)
       width := if typed_as(place, value: left) == Wide {
         "i128"
@@ -2340,10 +2337,9 @@ right := ValueIndex(second_of(code, at))
         index:     1,
       )
     },
-FloatRoundedOpcode => {
-value := ValueIndex(first_of(code, at))
-format := constant_at(code, number: detail_of(code, at))
-
+    FloatRoundedOpcode => {
+      value := ValueIndex(first_of(code, at))
+      format := constant_at(code, number: detail_of(code, at))
       narrow := float_type(context: types.context, width: format)
       as_word(
         place,
@@ -2360,10 +2356,9 @@ format := constant_at(code, number: detail_of(code, at))
         ),
       )
     },
-FloatFunctionOpcode => {
-value := ValueIndex(first_of(code, at))
-function := name_at(code, number: second_of(code, at))
-
+    FloatFunctionOpcode => {
+      value := ValueIndex(first_of(code, at))
+      function := name_at(code, number: second_of(code, at))
       intrinsic := function_in(module: place.module, name: f"llvm.{function}.f64") or LlvmValue {
         pointer: null_pointer(),
       }
@@ -2377,31 +2372,30 @@ function := name_at(code, number: second_of(code, at))
         ),
       )
     },
-BitWordOpcode => {
-bit := ValueIndex(first_of(code, at))
-cast(
-      builder,
-      opcode: number(LLVMZEXT),
-      value:  operand(place, values, index: bit),
-      target: types.word,
-    )
-},
-OnVectorsOpcode => {
-operator := vector_operator_of(code, at)
-operands := values_at(code, start: first_of(code, at), count: second_of(code, at))
-vector_value(
-      place,
-      operator,
-      operands: [operand(place, values, index: taken) for taken in operands],
-      types_of: [typed_as(place, value: taken) for taken in operands],
-      gives:    gives_at(code, at),
-    )
-},
-LoadOpcode => {
-address := ValueIndex(first_of(code, at))
-offset := second_of(code, at)
-width := width_of(code, at)
-
+    BitWordOpcode => {
+      bit := ValueIndex(first_of(code, at))
+      cast(
+        builder,
+        opcode: number(LLVMZEXT),
+        value:  operand(place, values, index: bit),
+        target: types.word,
+      )
+    },
+    OnVectorsOpcode => {
+      operator := vector_operator_of(code, at)
+      operands := values_at(code, start: first_of(code, at), count: second_of(code, at))
+      vector_value(
+        place,
+        operator,
+        operands: [operand(place, values, index: taken) for taken in operands],
+        types_of: [typed_as(place, value: taken) for taken in operands],
+        gives:    gives_at(code, at),
+      )
+    },
+    LoadOpcode => {
+      address := ValueIndex(first_of(code, at))
+      offset := second_of(code, at)
+      width := width_of(code, at)
       memory_at := memory_place(
         place,
         address: operand(place, values, index: address),
@@ -2432,12 +2426,11 @@ width := width_of(code, at)
         ),
       }
     },
-StoreOpcode => {
-address := ValueIndex(first_of(code, at))
-offset := second_of(code, at)
-value := ValueIndex(third_of(code, at))
-width := width_of(code, at)
-
+    StoreOpcode => {
+      address := ValueIndex(first_of(code, at))
+      offset := second_of(code, at)
+      value := ValueIndex(third_of(code, at))
+      width := width_of(code, at)
       memory_at := memory_place(
         place,
         address: operand(place, values, index: address),
@@ -2471,11 +2464,10 @@ width := width_of(code, at)
       }
       None
     },
-ReplaceOpcode => {
-address := ValueIndex(first_of(code, at))
-offset := second_of(code, at)
-value := ValueIndex(third_of(code, at))
-
+    ReplaceOpcode => {
+      address := ValueIndex(first_of(code, at))
+      offset := second_of(code, at)
+      value := ValueIndex(third_of(code, at))
       memory_at := memory_place(
         place,
         address: operand(place, values, index: address),
@@ -2486,55 +2478,53 @@ value := ValueIndex(third_of(code, at))
       store(builder, value: operand(place, values, index: value), address: memory_at, alignment: 8)
       before
     },
-PartAddressOpcode => {
-block := ValueIndex(first_of(code, at))
-offset := second_of(code, at)
-binary(
-      builder,
-      opcode: number(LLVMADD),
-      left:   operand(place, values, index: block),
-      right:  word_constant(place, value: Int(offset) * 8),
-    )
-},
-ReadSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-load(builder, type_: given, address: slot_place(place, index: slot.value))
-},
-SwapSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-value := ValueIndex(second_of(code, at))
-
+    PartAddressOpcode => {
+      block := ValueIndex(first_of(code, at))
+      offset := second_of(code, at)
+      binary(
+        builder,
+        opcode: number(LLVMADD),
+        left:   operand(place, values, index: block),
+        right:  word_constant(place, value: Int(offset) * 8),
+      )
+    },
+    ReadSlotOpcode => {
+      slot := SlotIndex(first_of(code, at))
+      load(builder, type_: given, address: slot_place(place, index: slot.value))
+    },
+    SwapSlotOpcode => {
+      slot := SlotIndex(first_of(code, at))
+      value := ValueIndex(second_of(code, at))
       memory_at := slot_place(place, index: slot.value)
       before := load(builder, type_: given, address: memory_at)
       store(builder, value: operand(place, values, index: value), address: memory_at)
       before
     },
-SameOpcode => {
-value := ValueIndex(first_of(code, at))
-operand(place, values, index: value)
-},
-TakeOpcode => {
-value := ValueIndex(first_of(code, at))
-operand(place, values, index: value)
-},
-MoveOpcode => {
-value := ValueIndex(first_of(code, at))
-operand(place, values, index: value)
-},
-UniqueOpcode => {
-value := ValueIndex(first_of(code, at))
-copy := name_at(code, number: second_of(code, at))
-call_named(
-      place,
-      name:      copy,
-      given:     types.word,
-      arguments: [operand(place, values, index: value)],
-    )
-},
-WriteSlotOpcode => {
-slot := SlotIndex(first_of(code, at))
-value := ValueIndex(second_of(code, at))
-
+    SameOpcode => {
+      value := ValueIndex(first_of(code, at))
+      operand(place, values, index: value)
+    },
+    TakeOpcode => {
+      value := ValueIndex(first_of(code, at))
+      operand(place, values, index: value)
+    },
+    MoveOpcode => {
+      value := ValueIndex(first_of(code, at))
+      operand(place, values, index: value)
+    },
+    UniqueOpcode => {
+      value := ValueIndex(first_of(code, at))
+      copy := name_at(code, number: second_of(code, at))
+      call_named(
+        place,
+        name:      copy,
+        given:     types.word,
+        arguments: [operand(place, values, index: value)],
+      )
+    },
+    WriteSlotOpcode => {
+      slot := SlotIndex(first_of(code, at))
+      value := ValueIndex(second_of(code, at))
       store(
         builder,
         value:   operand(place, values, index: value),
@@ -2542,19 +2532,18 @@ value := ValueIndex(second_of(code, at))
       )
       None
     },
-SlotAddressOpcode => {
-slot := SlotIndex(first_of(code, at))
-cast(
-      builder,
-      opcode: number(LLVMPTRTOINT),
-      value:  slot_place(place, index: slot.value),
-      target: types.word,
-    )
-},
-CallNamedOpcode => {
-function := name_at(code, number: first_of(code, at))
-arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
-
+    SlotAddressOpcode => {
+      slot := SlotIndex(first_of(code, at))
+      cast(
+        builder,
+        opcode: number(LLVMPTRTOINT),
+        value:  slot_place(place, index: slot.value),
+        target: types.word,
+      )
+    },
+    CallNamedOpcode => {
+      function := name_at(code, number: first_of(code, at))
+      arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
       made := call_named(
         place,
         name: function,
@@ -2567,10 +2556,9 @@ arguments := values_at(code, start: second_of(code, at), count: third_of(code, a
         made
       }
     },
-CallAddressOpcode => {
-address := ValueIndex(first_of(code, at))
-arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
-
+    CallAddressOpcode => {
+      address := ValueIndex(first_of(code, at))
+      arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
       passed := [operand(place, values, index: argument) for argument in arguments]
       made := called(
         place,
@@ -2584,9 +2572,8 @@ arguments := values_at(code, start: second_of(code, at), count: third_of(code, a
         made
       }
     },
-DupOpcode => {
-value := ValueIndex(first_of(code, at))
-
+    DupOpcode => {
+      value := ValueIndex(first_of(code, at))
       _ := call_named(
         place,
         name:      "strata.dup",
@@ -2595,9 +2582,8 @@ value := ValueIndex(first_of(code, at))
       )
       None
     },
-RetainOpcode => {
-value := ValueIndex(first_of(code, at))
-
+    RetainOpcode => {
+      value := ValueIndex(first_of(code, at))
       _ := call_named(
         place,
         name:      "strata.dup",
@@ -2606,11 +2592,10 @@ value := ValueIndex(first_of(code, at))
       )
       None
     },
-TakeOutOpcode => {
-value := ValueIndex(first_of(code, at))
-block := ValueIndex(second_of(code, at))
-offset := third_of(code, at)
-
+    TakeOutOpcode => {
+      value := ValueIndex(first_of(code, at))
+      block := ValueIndex(second_of(code, at))
+      offset := third_of(code, at)
       _ := call_named(
         place,
         name:      "strata.take",
@@ -2623,24 +2608,21 @@ offset := third_of(code, at)
       )
       None
     },
-DropOpcode => {
-value := ValueIndex(first_of(code, at))
-release := name_at(code, number: second_of(code, at))
-
+    DropOpcode => {
+      value := ValueIndex(first_of(code, at))
+      release := name_at(code, number: second_of(code, at))
       dropped(place, value: operand(place, values, index: value), release)
       None
     },
-ReleaseOpcode => {
-value := ValueIndex(first_of(code, at))
-release := name_at(code, number: second_of(code, at))
-
+    ReleaseOpcode => {
+      value := ValueIndex(first_of(code, at))
+      release := name_at(code, number: second_of(code, at))
       dropped(place, value: operand(place, values, index: value), release)
       None
     },
-DropByOpcode => {
-value := ValueIndex(first_of(code, at))
-release := ValueIndex(second_of(code, at))
-
+    DropByOpcode => {
+      value := ValueIndex(first_of(code, at))
+      release := ValueIndex(second_of(code, at))
       _ := call_named(
         place,
         name:      "strata.drop",
@@ -2652,7 +2634,7 @@ release := ValueIndex(second_of(code, at))
       )
       None
     },
-}
+  }
 }
 
 /// A call of `strata.drop` with `value` and the release routine `release`.

@@ -417,12 +417,12 @@ pub type SlotMark =
 
 /// A routine as arrays. Instruction `i` is `opcodes[i]` with its fields in `defines[i]`, `gives[i]` (a number in `types`), `first[i]`, `second[i]`, `third[i]` and `detail[i]`; what each opcode keeps where is `operation_at`'s. A list of values an instruction takes is `count` numbers of `extra` from `start`; an `Int` is a number in `constants`, a name one in `names`, an operator, comparison or width one in its own list. Block `b` holds the instructions `block_start[b]` up to `block_end[b]` and ends as `endings[b]` with its fields in `end_first[b]`, `end_second[b]` and `end_third[b]`. A kind is 0 for `Plain`, else one more than the number of its release routine in `names`. `header` is the routine with no blocks and no kinds: its other fields.
 pub type Code = {
-  pub header:    Routine,
-  pub opcodes:   []Opcode,
-  pub words:     []usize,
-  pub extra:     []usize,
-  pub constants: []Int,
-  pub names:     []String,
+  pub header:             Routine,
+  pub opcodes:            []Opcode,
+  pub words:              []usize,
+  pub extra:              []usize,
+  pub constants:          []Int,
+  pub names:              []String,
   pub operators:          []ArithmeticOperator,
   pub comparisons:        []Comparison,
   pub overflow_operators: []OverflowOperator,
@@ -1499,14 +1499,16 @@ fn settled_routine(code: Code, signatures: Dict[String, Signature]) -> Code {
               Some(signature) => signature.result,
               None => Word,
             },
-            ReadSlotOpcode | SwapSlotOpcode => slot_types.get(SlotIndex(first_of(code, at))) or Word,
-            SameOpcode => type_in(types, value: ValueIndex(first_of(code, at))),
+            ReadSlotOpcode | SwapSlotOpcode => slot_types.get(
+              SlotIndex(first_of(code, at)),
+            ) or Word,
+            SameOpcode => type_in(types, value: first_of(code, at)),
             _ => Word,
           }
         }
         if opcode_at(code, at) == WriteSlotOpcode {
           slot := SlotIndex(first_of(code, at))
-          written := type_in(types, value: ValueIndex(second_of(code, at)))
+          written := type_in(types, value: second_of(code, at))
           if written != Word && !slot_types.contains(slot) {
             mut slot_types.insert(key: slot, value: written)
             changed = true
@@ -3083,7 +3085,7 @@ pub fn called_names_of(code: Code) -> []String {
 /// Sets the first field of instruction `at`.
 pub fn set_first(mut code: Code, at, value: usize) {
   word := code.words.item(3 * at + 1)
-  mut code.words.put(index: 3 * at + 1, item: value | (high_half(word) << 32))
+  mut code.words.put(index: 3 * at + 1, item: value | high_half(word) << 32)
 }
 
 /// Whether instruction `at` calls the routine named `name`.

@@ -1006,7 +1006,8 @@ fn selected_landing_pad(
       words := value_words(state, value: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
       match holder.released_by {
-        Some(release_value) => if here.contains(release_value.value) || release_value.value < parameters {
+        Some(release_value) => if here.contains(release_value.value)
+          || release_value.value < parameters {
           routine_word := value_register(state, value: release_value)
           call_named(
             mut state,
@@ -1030,7 +1031,8 @@ fn selected_landing_pad(
       read_slot(mut state, into: words, slot: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
       match holder.released_by {
-        Some(release_value) => if here.contains(release_value.value) || release_value.value < parameters {
+        Some(release_value) => if here.contains(release_value.value)
+          || release_value.value < parameters {
           routine_word := value_register(state, value: release_value)
           call_named(
             mut state,
