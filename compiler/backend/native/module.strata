@@ -23,7 +23,7 @@ use backend.native.portable.assembly.{
 }
 use backend.native.portable.selection.{selected, symbol_name, PartConstants}
 use backend.native.portable.allocate.allocated
-use backend.native.arm64.emit.{emitted, CodeRelocation}
+use backend.native.arm64.emit.{emitted, CodeRelocation, arm64_pools}
 use backend.native.macho.object.{
   object_bytes,
   ObjectContents,
@@ -164,7 +164,7 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   mut unwind: []UnwindEntry = []
   for routine in routines {
     start := u32(code.len()) except 0
-    made := emitted(routine, allocation: allocated(routine), symbols)
+    made := emitted(routine, allocation: allocated(routine, pools: arm64_pools()), symbols)
     for relocation in made.relocations {
       mut relocations.push(
         CodeRelocation {
