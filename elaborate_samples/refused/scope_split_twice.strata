@@ -1,0 +1,15 @@
+// expect: a task can't capture `world`, which is `mut`: bind its value to a name first
+type World = { types: []Int, round: Int }
+
+fn both(mut world: World, other: World)
+  modifies world.types {
+  world.types = [1]
+}
+
+fn settle(given: World) -> World {
+  mut world := given
+  scope {
+    spawn both(mut world, other: world)
+  }
+  world
+}

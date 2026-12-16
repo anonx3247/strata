@@ -7725,7 +7725,21 @@ fn lower_closure(
   poll(mut l, f: mut inner)
   mut kinds: []Kind = []
   mut offset: usize = 4
+  split := if own_task {
+    split_binders(l, task: body)
+  } else {
+    []
+  }
   for binder in captured {
+    if split.contains(binder) {
+      mut kinds.push(Plain)
+      address := emit_load(b: mut inner.builder, gives: Word, address: 0, offset)
+      slot := kept(f: mut inner, value: address)
+      mut inner.variables.insert(key: binder, value: AddressVariable { slot })
+      mut inner.kinds.insert(key: binder, value: f.kinds.get(binder) or Plain)
+      offset += 1
+      continue
+    }
     kind := f.kinds.get(binder) or Plain
     lent := own_task && f.moved.contains(binder)
     match kind {
@@ -7841,7 +7855,9 @@ fn lower_closure(
   mut values := [address, release, copier]
   for binder in captured {
     match f.variables.get(binder) {
-      Some(variable) => {
+      Some(variable) => if split.contains(binder) {
+        mut values.push(variable_address(mut f, variable))
+      } else {
         read := read_variable(mut f, variable)
         if own_task && f.moved.contains(binder) {
           lent := emit_same(b: mut f.builder, gives: Word, value: read)
@@ -7867,6 +7883,34 @@ fn lower_closure(
     None => {},
   }
   make_block(mut l, mut f, tag: 0, values)
+}
+
+/// The variables a spawned call takes `mut` as whole arguments, split among its scope's tasks (SPEC.md 9.6): the task is given each one's address, and writes it where the spawner holds it.
+fn split_binders(l: Lowering, task: Expression) -> []usize {
+  mut found: []usize = []
+  match task.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      home := match entry_of(index: l.index, key: definition) {
+        Some(FunctionEntry { home }) => home,
+        _ => return found,
+      }
+      interface := interface_at(home) or { return found }
+      for parameter in interface.parameters {
+        if parameter.mode is Mutable {
+          for argument in arguments {
+            if Some(argument.parameter) == parameter.id {
+              match argument.value.form {
+                Local { binder } => mut found.push(binder),
+                _ => (),
+              }
+            }
+          }
+        }
+      }
+    },
+    _ => (),
+  }
+  found
 }
 
 /// The name of the routine that copies a value for another task, from its type's release routine: the runtime's for a block that holds no other value, a closure and a channel's end; a generated one for the type the release routine is of.
@@ -8601,6 +8645,14 @@ fn lower_spawn(
     None => {},
   }
   result := type_arguments(concrete(l, type_: expression.type_)).get(0) or unknown_type()
+  split_node := l.next + size(ExpressionNode(task)) - 1
+  if split_binders(l, task).len() > 0 && !l.left_out.contains(f"{l.function} split {split_node}") {
+    function := l.function
+    report(
+      mut l,
+      message: f"{function}: a task takes a variable of its scope `mut` (SPEC.md 9.6), and `strata verify` has not proven it apart from the scope's other tasks and within its footprint: split at word boundaries for items narrower than a byte, use a record type with `align N`, or a `Mutex`",
+    )
+  }
   closure := lower_closure(
     mut l,
     mut f,

@@ -1,0 +1,16 @@
+// expect: `world` is split among this scope's tasks (a `spawn` takes it `mut`): nothing else in the scope may use it until the scope's end (SPEC.md 9.6)
+type World = { types: []Int, round: Int }
+
+fn settle_types(mut world: World)
+  modifies world.types {
+  world.types = [1]
+}
+
+fn settle(given: World) -> World {
+  mut world := given
+  scope {
+    spawn settle_types(mut world)
+    world.round += 1
+  }
+  world
+}

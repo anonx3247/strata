@@ -4,6 +4,10 @@
 use storage.node_writer.Own
 use syntax.tree.{
   Modules,
+  Scope,
+  Spawn,
+  Lambda,
+  Hole,
   Id,
   ModulePath,
   Definition,
@@ -157,6 +161,8 @@ use verification.obligation.{
   RequiresCanBeMet,
   EnsuresSaysSomething,
   LanesHold,
+  TasksApart,
+  TaskInFootprint,
 }
 use verification.smt.logic_sorts.{
   Logic,
@@ -1430,7 +1436,7 @@ pub fn kernel_reason() -> String {
 /// Whether a body is `?primitive`: the backend gives the function's code, and a proof knows it by its contracts.
 fn is_primitive(_body: Expression) -> Bool {
   match _body.form {
-    tree.Hole { .. } => true,
+    Hole { .. } => true,
     Block { statements, result } => statements.len() == 0 && is_primitive(result),
     _ => false,
   }
@@ -2933,7 +2939,7 @@ fn list_impl_methods(mut walk: Walk) {
 /// Whether an expression is a function value whose callee is known where it stands: a lambda, a function's name, or one of the parameters in `own`.
 fn is_known_function(_value: Expression, own: []Int) -> Bool {
   match _value.form {
-    tree.Lambda { .. } => true,
+    Lambda { .. } => true,
     Global { .. } => true,
     Local { binder } => own.contains(binder.to_int()),
     _ => false,
@@ -2985,7 +2991,7 @@ fn scan_calls(mut walk: Walk, node: Node, own: []Int, in_lambda: Bool, mut calls
       Global { key } => if !calls.named.contains(key_text(key, table: walk.logic.index.table)) {
         mut calls.named.push(key_text(key, table: walk.logic.index.table))
       },
-      tree.Lambda { .. } => {
+      Lambda { .. } => {
         below_lambda = true
       },
       _ => (),
@@ -5891,6 +5897,14 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
         value,
       )
     },
+    Scope { body, moved } => {
+      mut body_start := start
+      for each in moved {
+        body_start = past(body_start, count: size(ExpressionNode(each)))
+      }
+      oblige_split(mut walk, frame, body, start: body_start)
+      unread(mut walk, frame, expression, node, role: form_name(expression))
+    },
     _ => unread(mut walk, frame, expression, node, role: form_name(expression)),
   }
 }
@@ -6497,9 +6511,9 @@ fn form_name(_expression: Expression) -> String {
   match _expression.form {
     tree.Text { .. } => "a text",
     tree.Decimal { .. } => "a decimal",
-    tree.Lambda { .. } => "a lambda",
+    Lambda { .. } => "a lambda",
     RecordLiteral { .. } => "a record written in place",
-    tree.Hole { .. } => "a hole",
+    Hole { .. } => "a hole",
     Break { .. } => "break",
     tree.Continue => "continue",
     _ => "a form of types or tasks",
@@ -7812,9 +7826,9 @@ fn returns(_node: Node) -> Bool {
 
 /// One step of a footprint's path from its `mut` parameter: into a field (by its id), into one item of a list, or into a list's items from `start` up to `end`. Indexes are terms read on entry.
 type FootprintStep =
-  | IntoField { name: String }
-  | IntoItem { index: Int }
-  | IntoItems { start: Int, end: Int }
+  | IntoField { name: String, width: Int }
+  | IntoItem { index: Int, width: Int }
+  | IntoItems { start: Int, end: Int, width: Int }
 
 /// The paths of each `mut` parameter, by binder, that a function's `modifies` clauses name (SPEC.md 2, "Footprints"), their indexes read on entry; None where it has no `modifies` clause. A parameter named whole has an empty path.
 fn footprint(
@@ -7831,7 +7845,7 @@ fn footprint(
         any = true
         mut start := Some(clause_start)
         for written in places {
-          match footprint_path(place: written, start) {
+          match footprint_path(walk, place: written, start) {
             Some((binder, written_path)) => {
               path := read_steps(mut walk, mut frame, written: written_path)
               mut known := found.get(binder) or []
@@ -7855,25 +7869,31 @@ fn footprint(
 
 /// One step of a `modifies` place as written: into a field, by its id, or by an index's key, with the start of the key's nodes.
 type WrittenStep =
-  | FieldStep { name: String }
-  | KeyStep { key: Expression, start: usize? }
+  | FieldStep { name: String, width: Int }
+  | KeyStep { key: Expression, start: usize?, width: Int }
 
 /// A `modifies` place whose nodes start at `start`, as its root binder and its steps from it outward.
-fn footprint_path(place: Expression, start: usize?) -> (Int, []WrittenStep)? {
+fn footprint_path(walk: Walk, place: Expression, start: usize?) -> (Int, []WrittenStep)? {
   match place.form {
     Local { binder } => Some((binder.to_int(), [])),
     FieldAccess { record, field } => {
-      (binder, path) := footprint_path(place: record, start)?
+      (binder, path) := footprint_path(walk, place: record, start)?
       mut longer := path
-      mut longer.push(FieldStep { name: f"{field.id}" })
+      mut longer.push(FieldStep { name: f"{field.id}", width: packed_width(walk, place) })
       (binder, longer)
     },
     Call { arguments, .. } => {
       list := arguments.first()?.value
       key := arguments.get(1)?.value
-      (binder, path) := footprint_path(place: list, start)?
+      (binder, path) := footprint_path(walk, place: list, start)?
       mut longer := path
-      mut longer.push(KeyStep { key, start: past(start, count: size(ExpressionNode(list))) })
+      mut longer.push(
+        KeyStep {
+          key,
+          start: past(start, count: size(ExpressionNode(list))),
+          width: item_width(walk, list),
+        },
+      )
       (binder, longer)
     },
     _ => None,
@@ -7885,11 +7905,11 @@ fn read_steps(mut walk: Walk, mut frame: Frame, written: []WrittenStep) -> []Foo
   mut steps: []FootprintStep = []
   for step in written {
     match step {
-      FieldStep { name } => mut steps.push(IntoField { name }),
-      KeyStep { key, start } => {
+      FieldStep { name, width } => mut steps.push(IntoField { name, width }),
+      KeyStep { key, start, width } => {
         mut reader := Frame { ...frame, env: frame.before, emit: false }
         read := eval(mut walk, frame: mut reader, expression: key, start)
-        step_read := footprint_key(mut walk, mut frame, key: read) or { return steps }
+        step_read := footprint_key(mut walk, mut frame, key: read, width) or { return steps }
         mut steps.push(step_read)
       },
     }
@@ -7898,9 +7918,9 @@ fn read_steps(mut walk: Walk, mut frame: Frame, written: []WrittenStep) -> []Foo
 }
 
 /// The step of an index read as `key`: one item for an integer, the items from its `start` up to its `end` for a range; None for a key of another sort.
-fn footprint_key(mut walk: Walk, mut frame: Frame, key: Int) -> FootprintStep? {
+fn footprint_key(mut walk: Walk, mut frame: Frame, key, width: Int) -> FootprintStep? {
   if sort_at(walk, term: key) == IntegerSort {
-    return IntoItem { index: index_by_law(mut walk, mut frame, value: key)? }
+    return IntoItem { index: index_by_law(mut walk, mut frame, value: key)?, width }
   }
   datatype := datatype_at(walk, term: key)?
   declaration := datatype_named(terms: walk.logic.terms, name: datatype)?
@@ -7927,14 +7947,547 @@ fn footprint_key(mut walk: Walk, mut frame: Frame, key: Int) -> FootprintStep? {
   IntoItems {
     start: index_by_law(mut walk, mut frame, value: start)?,
     end: index_by_law(mut walk, mut frame, value: end)?,
+    width,
   }
 }
 
 /// The index of a step into one item.
 fn item_index(step: FootprintStep) -> Int? {
   match step {
-    IntoItem { index } => index,
+    IntoItem { index, .. } => index,
     _ => None,
+  }
+}
+
+/// A spawned call found in a scope's body that may take a variable of the scope `mut` whole: the call, where its nodes start, and the `for` loops around it inside the scope (SPEC.md 9.6, "Split among a scope's tasks").
+type SplitSpawn = { call: Expression, start: usize?, loops: []SplitLoop }
+
+/// A `for` loop around a spawned inside its scope: the binder of its pattern, its iterable and where the iterable's nodes start.
+type SplitLoop = { binder: Int, iterable: Expression, start: usize? }
+
+/// One task of a split as the prover sees it: its callee's name, the node of its call, the footprint paths of each variable it takes `mut` whole, by binder, the callee, and the binders of its parameters that take them.
+type SplitTask = {
+  callee:  String,
+  node:    usize?,
+  paths:   Dict[Int, [][]FootprintStep],
+  placed:  Placed,
+  binders: []Int,
+}
+
+/// The width in bits of a place's value when it is packed narrower than a byte (a `Bool`, a machine integer of fewer than 8 bits: SPEC.md 10.2), else 0.
+fn packed_width(walk: Walk, place: Expression) -> Int {
+  declared := place.type_ or { return 0 }
+  if head_key(unrefined(declared)) == walk.logic.keys.bool {
+    return 1
+  }
+  match machine_integer_of(walk, expression: place) {
+    Some(kind) => if kind.width < 8 {
+      Int(kind.width)
+    } else {
+      0
+    },
+    None => 0,
+  }
+}
+
+/// The width in bits of a list's items when they are packed narrower than a byte, else 0.
+fn item_width(walk: Walk, list: Expression) -> Int {
+  declared := list.type_ or { return 0 }
+  item := type_arguments(unrefined(declared)).first() or { return 0 }
+  packed_width(walk, place: Expression { type_: item, form: Hole { choices: [] } })
+}
+
+/// The spawned calls in `node`, whose nodes start at `start`, with the `for` loops around them; a nested `scope` and a lambda are left out: their tasks are another split's.
+fn split_spawns(_node: Node, start: usize?, loops: []SplitLoop, mut found: []SplitSpawn) {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      Spawn { task, .. } => {
+        mut before := start
+        for child in children(_node) {
+          if child == ExpressionNode(task) {
+            mut found.push(SplitSpawn { call: task, start: before, loops })
+          }
+          before = past(before, count: size(child))
+        }
+        return
+      },
+      Scope { .. } => return,
+      Lambda { .. } => return,
+      _ => (),
+    },
+    StatementNode(statement) => match statement {
+      For { pattern, iterable, .. } => {
+        mut around := loops
+        if pattern.form is (Binding { .. }) {
+          match last_node(start, count: size(PatternNode(pattern))) {
+            Some(binder) => mut around.push(
+              SplitLoop {
+                binder: binder.to_int(),
+                iterable,
+                start: past(start, count: size(PatternNode(pattern))),
+              },
+            ),
+            None => (),
+          }
+        }
+        mut at := start
+        for child in children(_node) {
+          split_spawns(child, start: at, loops: around, mut found)
+          at = past(at, count: size(child))
+        }
+        return
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  mut at := start
+  for child in children(_node) {
+    split_spawns(child, start: at, loops, mut found)
+    at = past(at, count: size(child))
+  }
+}
+
+/// The obligations of a scope whose body starts at `start` (SPEC.md 9.6, "Split among a scope's tasks"): each spawned call that takes a variable `mut` whole stays within its callee's footprint, and the footprints of every two of its tasks, the arguments put in, are apart; for a spawned in a `for`, two passes with different values of the loop's variable are two tasks.
+fn oblige_split(mut walk: Walk, frame: Frame, body: Expression, start: usize?) {
+  mut spawns: []SplitSpawn = []
+  split_spawns(ExpressionNode(body), start, loops: [], found: mut spawns)
+  mut tasks: [](SplitTask, []Int, Frame) = []
+  for spawned in spawns {
+    mut first := Frame { ...frame, emit: false }
+    mut second := Frame { ...frame, emit: false }
+    mut differs := walk.no
+    for around in spawned.loops {
+      one := loop_value(mut walk, frame: mut first, around)
+      other := loop_value(mut walk, frame: mut second, around)
+      apart := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Distinct,
+        arguments: [one, other],
+      ) except walk.yes
+      differs = either(mut walk, left: differs, right: apart)
+    }
+    task := split_task(mut walk, frame: mut first, spawned) or continue
+    if task.paths.len() == 0 {
+      continue
+    }
+    for binder in task.binders {
+      oblige_within_footprint(mut walk, frame, placed: task.placed, binder, node: task.node)
+    }
+    if spawned.loops.len() > 0 {
+      again := split_task(mut walk, frame: mut second, spawned) or continue
+      mut joined := Frame { ...frame }
+      for fact in first.facts {
+        mut joined.facts.push(fact)
+      }
+      for fact in second.facts {
+        mut joined.facts.push(fact)
+      }
+      apart := tasks_apart(mut walk, first: task, second: again)
+      goal := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Implies,
+        arguments: [differs, apart],
+      ) except walk.no
+      oblige(
+        mut walk,
+        frame: joined,
+        kind:  TasksApart { callee: task.callee },
+        node:  task.node,
+        goal,
+        blocked: None,
+      )
+    }
+    mut tasks.push((task, [], first))
+  }
+  for later in 0..tasks.len() {
+    for earlier in 0..later {
+      (task, _, task_frame) := tasks[later]
+      (other, _, other_frame) := tasks[earlier]
+      mut joined := Frame { ...frame }
+      for fact in task_frame.facts {
+        mut joined.facts.push(fact)
+      }
+      for fact in other_frame.facts {
+        mut joined.facts.push(fact)
+      }
+      goal := tasks_apart(mut walk, first: other, second: task)
+      oblige(
+        mut walk,
+        frame: joined,
+        kind:  TasksApart { callee: task.callee },
+        node:  task.node,
+        goal,
+        blocked: None,
+      )
+    }
+  }
+}
+
+/// A fresh value of a loop's variable for one task, in the loop's range where the logic reads the iterable as one.
+fn loop_value(mut walk: Walk, mut frame: Frame, around: SplitLoop) -> Int {
+  iterated := eval(mut walk, mut frame, expression: around.iterable, start: around.start)
+  value := fresh(mut walk, frame, node: None, role: "a pass of a split loop", sort: IntegerSort)
+  match range_ends(mut walk, iterated) {
+    Some((first, last, inclusive)) => {
+      from_first := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
+        arguments: [first, value],
+      ) except walk.yes
+      operator: Operator = if inclusive {
+        smt_terms.LessEqual
+      } else {
+        smt_terms.Less
+      }
+      to_last := apply(
+        terms: mut walk.logic.terms,
+        operator,
+        arguments: [value, last],
+      ) except walk.yes
+      inside := both(mut walk, left: from_first, right: to_last)
+      code := frame.code
+      take_fact(
+        mut walk,
+        mut frame,
+        origin: EncodingAxiom { axiom: "a pass of a loop over a range" },
+        stamp:  code,
+        term:   inside,
+      )
+    },
+    None => (),
+  }
+  mut frame.env.insert(key: around.binder, value)
+  value
+}
+
+/// A spawned call as a task of a split, its arguments read in `frame`: the footprint paths of each variable it takes `mut` whole, by binder, each a whole path where the callee has no `modifies` clause; None for a call of no known function.
+fn split_task(mut walk: Walk, mut frame: Frame, spawned: SplitSpawn) -> SplitTask? {
+  (definition, arguments) := match spawned.call.form {
+    Call { target: Static { definition, .. }, arguments } => (definition, arguments),
+    _ => return None,
+  }
+  node := node_at(expression: spawned.call, start: spawned.start)
+  name := key_text(definition, table: walk.logic.index.table)
+  placed := walk.places.get(name)?
+  signature := signature_of(placed.function)?
+  layout := layout_of(placed)
+  mut values: []Int = []
+  mut next := spawned.start
+  for argument in arguments {
+    mut values.push(eval(mut walk, mut frame, expression: argument.value, start: next))
+    next = past(next, count: size(ExpressionNode(argument.value)))
+  }
+  stamp := interface_stamp(mut walk, key: name)
+  mut callee := frame_for(
+    caller: frame,
+    module: placed.module,
+    name,
+    origin: ContractFrame { callee: name },
+    stamp,
+    at: node,
+  )
+  mut taken: Dict[Int, Int] = Dict {}
+  for (parameter, binder) in signature.parameters.zip(layout.parameters) {
+    mut at: usize = 0
+    for argument in arguments {
+      if Some(argument.parameter) == parameter.id && at < values.len() {
+        mut callee.env.insert(key: binder, value: values[at])
+        if parameter.mode == Mutable {
+          match argument.value.form {
+            Local { binder: variable } => mut taken.insert(key: binder, value: variable.to_int()),
+            _ => (),
+          }
+        }
+      }
+      at += 1
+    }
+  }
+  callee.before = callee.env
+  named := footprint(mut walk, frame: mut callee, signature, layout)
+  for fact in callee.facts {
+    mut frame.facts.push(fact)
+  }
+  mut paths: Dict[Int, [][]FootprintStep] = Dict {}
+  mut binders: []Int = []
+  for (parameter_binder, variable) in taken {
+    whole: [][]FootprintStep = [[]]
+    found := match named {
+      Some(footprints) => footprints.get(parameter_binder) or [],
+      None => whole,
+    }
+    mut paths.insert(key: variable, value: found)
+    mut binders.push(parameter_binder)
+  }
+  SplitTask { callee: name, node, paths, placed, binders }
+}
+
+/// `first` and `second` change no memory in common: for each variable both take, every path of one is apart from every path of the other.
+fn tasks_apart(mut walk: Walk, first, second: SplitTask) -> Int {
+  mut all := walk.yes
+  for (variable, paths) in first.paths {
+    others := second.paths.get(variable) or continue
+    for path in paths {
+      for other in others {
+        apart := paths_apart(mut walk, first: path, second: other)
+        all = both(mut walk, left: all, right: apart)
+      }
+    }
+  }
+  all
+}
+
+/// Two footprint paths from one variable reach no memory in common: they part at fields that are not packed in one word, or at items or ranges that share no item (no word, for items packed narrower than a byte), or they go through the same item and part below it.
+fn paths_apart(mut walk: Walk, first, second: []FootprintStep) -> Int
+  decreases first.len() {
+  (one, other) := match (first.first(), second.first()) {
+    (Some(one), Some(other)) => (one, other),
+    _ => return walk.no,
+  }
+  match (one, other) {
+    (IntoField { name, width }, IntoField { name: other_name, width: other_width }) => {
+      if name == other_name {
+        return paths_apart(mut walk, first: first.drop(1), second: second.drop(1))
+      }
+      if width > 0 && other_width > 0 {
+        walk.no
+      } else {
+        walk.yes
+      }
+    },
+    _ => {
+      (start, end, width) := items_of(mut walk, step: one) or { return walk.no }
+      (other_start, other_end, _) := items_of(mut walk, step: other) or { return walk.no }
+      (low, high) := in_words(mut walk, start, end, width) or { return walk.no }
+      (other_low, other_high) := in_words(mut walk, start: other_start, end: other_end, width) or {
+        return walk.no
+      }
+      before := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
+        arguments: [high, other_low],
+      ) except walk.no
+      after := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
+        arguments: [other_high, low],
+      ) except walk.no
+      parted := either(mut walk, left: before, right: after)
+      match (one, other) {
+        (IntoItem { index, .. }, IntoItem { index: other_index, .. }) => {
+          same := apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Equal,
+            arguments: [index, other_index],
+          ) except walk.no
+          below := paths_apart(mut walk, first: first.drop(1), second: second.drop(1))
+          through := both(mut walk, left: same, right: below)
+          either(mut walk, left: parted, right: through)
+        },
+        _ => parted,
+      }
+    },
+  }
+}
+
+/// A step's items as a range: its start, its end and the width of a packed item (0 for one of a byte or more). None for a field.
+fn items_of(mut walk: Walk, step: FootprintStep) -> (Int, Int, Int)? {
+  match step {
+    IntoItem { index, width } => {
+      one := integer(terms: mut walk.logic.terms, value: 1)
+      past_index := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Add,
+        arguments: [index, one],
+      ) except { return None }
+      (index, past_index, width)
+    },
+    IntoItems { start, end, width } => (start, end, width),
+    IntoField { .. } => None,
+  }
+}
+
+/// The items from `start` up to `end` as the memory they take: the items themselves, or for items packed `width` bits each (narrower than a byte) the words from the one holding `start` up to the one past `end - 1`.
+fn in_words(mut walk: Walk, start, end, width: Int) -> (Int, Int)? {
+  if width == 0 {
+    return (start, end)
+  }
+  item_bits := integer(terms: mut walk.logic.terms, value: width)
+  word := integer(terms: mut walk.logic.terms, value: 64)
+  last := integer(terms: mut walk.logic.terms, value: 63)
+  start_bits := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Multiply,
+    arguments: [start, item_bits],
+  ) except { return None }
+  end_bits := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Multiply,
+    arguments: [end, item_bits],
+  ) except { return None }
+  rounded := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Add,
+    arguments: [end_bits, last],
+  ) except { return None }
+  low := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Divide,
+    arguments: [start_bits, word],
+  ) except { return None }
+  high := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Divide,
+    arguments: [rounded, word],
+  ) except { return None }
+  (low, high)
+}
+
+/// States that the body of a task's callee uses its `mut` parameter `binder` only within its footprint: every place rooted at it extends a place its `modifies` clauses name (SPEC.md 9.6). Its reads are kept off the other tasks' writes so.
+fn oblige_within_footprint(
+  mut walk: Walk,
+  frame: Frame,
+  placed: Placed,
+  binder: Int,
+  node: usize?,
+) {
+  name := key_text(placed.function.id, table: walk.logic.index.table)
+  signature := signature_of(placed.function) or return
+  body := signature.body or return
+  mut named: []Expression = []
+  for clause in signature.contracts {
+    match clause.form {
+      Modifies { places } => {
+        for place in places {
+          if root_local(place) == Some(binder) {
+            mut named.push(place)
+          }
+        }
+      },
+      _ => (),
+    }
+  }
+  if named.len() == 0 {
+    return
+  }
+  outside := used_outside(walk, node: ExpressionNode(body), binder, named)
+  oblige_constant(
+    mut walk,
+    frame,
+    kind: TaskInFootprint { callee: name },
+    node,
+    holds_:  outside is None,
+    blocked: outside,
+  )
+}
+
+/// The first use in `node` of the parameter `binder` outside the places `named`, as text: a place rooted at it that extends none of them. A write of an item, `xs[k] = v`, is a use of the item, not of `xs`.
+fn used_outside(walk: Walk, node: Node, binder: Int, named: []Expression) -> String? {
+  match node {
+    StatementNode(Assign { place, value }) => match index_parts(walk, expression: value) {
+      Some((list, _)) => if same_place(walk, place, other: list) {
+        return used_outside(walk, node: ExpressionNode(value), binder, named)
+      },
+      None => (),
+    },
+    ExpressionNode(expression) => if is_place_form(walk, expression)
+      && root_local(expression) == Some(binder) {
+      if named.any(written -> extends_place(walk, place: expression, named: written)) {
+        for key in place_keys(walk, place: expression) {
+          found := used_outside(walk, node: ExpressionNode(key), binder, named)
+          if found is Some(_) {
+            return found
+          }
+        }
+        return None
+      }
+      return "the body uses a part of its `mut` parameter outside its footprint"
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    found := used_outside(walk, node: child, binder, named)
+    if found is Some(_) {
+      return found
+    }
+  }
+  None
+}
+
+/// Whether an expression is a place: a local, a field of a place, or an item or range of a list place.
+fn is_place_form(walk: Walk, expression: Expression) -> Bool {
+  match expression.form {
+    Local { .. } => true,
+    FieldAccess { record, .. } => is_place_form(walk, expression: record),
+    _ => match index_parts(walk, expression) {
+      Some((list, _)) => is_place_form(walk, expression: list),
+      None => false,
+    },
+  }
+}
+
+/// The list place and the key of an index's read or write, `xs[k]` or `xs[k] = v`, when `expression` is one.
+fn index_parts(walk: Walk, expression: Expression) -> (Expression, Expression)? {
+  match expression.form {
+    Call { target: Static { written_as: Some(method), .. }, arguments } => match entry_of(
+      index: walk.logic.index,
+      key:   method,
+    ) {
+      Some(ContractMethodEntry { implemented, name, .. }) => if Some(implemented)
+        == walk.logic.keys.index_contract
+        && (name == "at" || name == "set")
+        && arguments.len() >= 2 {
+        (arguments[0].value, arguments[1].value)
+      } else {
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The keys of the indexes along a place.
+fn place_keys(walk: Walk, place: Expression) -> []Expression {
+  match place.form {
+    FieldAccess { record, .. } => place_keys(walk, place: record),
+    _ => match index_parts(walk, expression: place) {
+      Some((list, key)) => {
+        mut keys := place_keys(walk, place: list)
+        mut keys.push(key)
+        keys
+      },
+      None => [],
+    },
+  }
+}
+
+/// Whether `place` is `named` or a place below it: the same fields, and indexes by keys written alike.
+fn extends_place(walk: Walk, place, named: Expression) -> Bool {
+  if same_place(walk, place, other: named) {
+    return true
+  }
+  match place.form {
+    FieldAccess { record, .. } => extends_place(walk, place: record, named),
+    _ => match index_parts(walk, expression: place) {
+      Some((list, _)) => extends_place(walk, place: list, named),
+      None => false,
+    },
+  }
+}
+
+/// Whether two places are written alike: one local, the same fields, and indexes by keys written alike.
+fn same_place(walk: Walk, place, other: Expression) -> Bool {
+  match (place.form, other.form) {
+    (Local { binder }, Local { binder: other_binder }) => binder == other_binder,
+    (FieldAccess { record, field }, FieldAccess { record: other_record, field: other_field }) => field.id
+      == other_field.id
+      && same_place(walk, place: record, other: other_record),
+    _ => match (index_parts(walk, expression: place), index_parts(walk, expression: other)) {
+      (Some((list, key)), Some((other_list, other_key))) => key.form == other_key.form
+        && same_place(walk, place: list, other: other_list),
+      _ => false,
+    },
   }
 }
 
@@ -8042,7 +8595,7 @@ fn kept_parts(
     mut rests: [][]FootprintStep = []
     for path in paths {
       match path.first() {
-        Some(IntoField { name }) => if name == field.name {
+        Some(IntoField { name, .. }) => if name == field.name {
           mut rests.push(path.drop(1))
         },
         _ => (),
@@ -8121,7 +8674,7 @@ fn kept_items(
   mut expected := entry
   for path in paths {
     match path.first() {
-      Some(IntoItem { index }) => {
+      Some(IntoItem { index, .. }) => {
         inside := index_inside(mut walk, index, length)?
         item := apply(
           terms:     mut walk.logic.terms,
@@ -8135,7 +8688,7 @@ fn kept_items(
           arguments: [inside, set, expected],
         ) except { return None }
       },
-      Some(IntoItems { start, end }) => {
+      Some(IntoItems { start, end, .. }) => {
         inside := range_inside(mut walk, start, end, length)?
         before_range := sliced(mut walk, list: expected, from: zero, to: start)?
         in_range := sliced(mut walk, list: now, from: start, to: end)?
@@ -8163,8 +8716,8 @@ fn one_step(paths: [][]FootprintStep) -> FootprintStep? {
   first := paths.first()?.first()?
   for path in paths {
     same := match (path.first()?, first) {
-      (IntoItem { index }, IntoItem { index: first_index }) => index == first_index,
-      (IntoItems { start, end }, IntoItems { start: first_start, end: first_end }) => start
+      (IntoItem { index, .. }, IntoItem { index: first_index, .. }) => index == first_index,
+      (IntoItems { start, end, .. }, IntoItems { start: first_start, end: first_end, .. }) => start
         == first_start
         && end == first_end,
       _ => false,
@@ -8179,7 +8732,7 @@ fn one_step(paths: [][]FootprintStep) -> FootprintStep? {
 /// A step's items as a range: whether it is inside a list of `length`, its start and its end. None for a field.
 fn step_bounds(mut walk: Walk, step: FootprintStep, length: Int) -> (Int, Int, Int)? {
   match step {
-    IntoItem { index } => {
+    IntoItem { index, .. } => {
       one := integer(terms: mut walk.logic.terms, value: 1)
       past_index := apply(
         terms:     mut walk.logic.terms,
@@ -8188,7 +8741,7 @@ fn step_bounds(mut walk: Walk, step: FootprintStep, length: Int) -> (Int, Int, I
       ) except { return None }
       (index_inside(mut walk, index, length)?, index, past_index)
     },
-    IntoItems { start, end } => (range_inside(mut walk, start, end, length)?, start, end),
+    IntoItems { start, end, .. } => (range_inside(mut walk, start, end, length)?, start, end),
     IntoField { .. } => None,
   }
 }
@@ -8234,7 +8787,7 @@ fn items_entered(
     mut guard := index_inside(mut walk, index, length)?
     for other in paths {
       match other.first() {
-        Some(IntoItem { index: other_index }) => if other_index == index {
+        Some(IntoItem { index: other_index, .. }) => if other_index == index {
           mut rests.push(other.drop(1))
         } else {
           apart := apply(
@@ -8244,7 +8797,7 @@ fn items_entered(
           ) except { return None }
           guard = both(mut walk, left: guard, right: apart)
         },
-        Some(IntoItems { start, end }) => {
+        Some(IntoItems { start, end, .. }) => {
           before_range := apply(
             terms:     mut walk.logic.terms,
             operator:  smt_terms.Less,
