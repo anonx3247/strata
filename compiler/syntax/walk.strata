@@ -1,6 +1,7 @@
 //! The stored tree's nodes, their children in the order of SPEC.md section 3, and the one map over them. Every pass reads and changes trees through `children` and `map_children`.
 
 use syntax.tree.{
+  Module,
   Definition,
   Expression,
   Pattern,
@@ -676,7 +677,7 @@ pub fn map_expression[R: Rewrite](expression: Expression, change: R) -> Expressi
     },
     Hole { choices } => Hole { choices: through_all(change, items: choices) },
   }
-  Expression { type_: expression.type_, form }
+  Expression { ...expression, form }
 }
 
 /// A pattern with `change` applied to each of its children.
@@ -1683,3 +1684,51 @@ law all_held_kept[T: Holder](change: (Node) -> Node, items: []T)
       },
     }
   }
+
+/// A rewrite that clears every expression's `place`, its types' too: what the store adds to a tree it reads back.
+pub type PlacesCleared = {}
+
+impl Rewrite for PlacesCleared {
+  fn definition(self, _definition: Definition) -> Definition {
+    map_definition(definition: _definition, change: self)
+  }
+  fn expression(self, _expression: Expression) -> Expression {
+    type_ := match _expression.type_ {
+      Some(held) => Some(self.expression(held)),
+      None => None,
+    }
+    Expression { ...map_expression(expression: _expression, change: self), type_, place: 0 }
+  }
+  fn pattern(self, _pattern: Pattern) -> Pattern {
+    map_pattern(pattern: _pattern, change: self)
+  }
+  fn statement(self, _statement: Statement) -> Statement {
+    map_statement(statement: _statement, change: self)
+  }
+  fn parameter(self, _parameter: Parameter) -> Parameter {
+    map_parameter(parameter: _parameter, change: self)
+  }
+  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
+    map_type_parameter(type_parameter: _type_parameter, change: self)
+  }
+  fn field(self, _field: Field) -> Field {
+    map_field(field: _field, change: self)
+  }
+  fn arm(self, _arm: Arm) -> Arm {
+    map_arm(arm: _arm, change: self)
+  }
+  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
+    map_select_arm(select_arm: _select_arm, change: self)
+  }
+  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
+    map_race_arm(race_arm: _race_arm, change: self)
+  }
+  fn clause(self, _clause: Clause) -> Clause {
+    map_clause(clause: _clause, change: self)
+  }
+}
+
+/// `module` with every `place` cleared: equal to another up to where the store put their types.
+pub fn without_places(module: Module) -> Module {
+  Module { ...module, definitions: [map_definition(definition, change: PlacesCleared {}) for definition in module.definitions] }
+}
