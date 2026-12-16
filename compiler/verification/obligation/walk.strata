@@ -963,6 +963,91 @@ fn record_root(root: Expression, mut found: Dict[Int, Expression]) {
   }
 }
 
+/// Adds, for each local the nodes at and below `node` change (as `changed_locals` finds them), the fields of it written (`top_field`), by binder; a local written whole, or passed whole to a `mut` parameter, goes into `whole`.
+fn written_fields(walk: Walk, node: Node, mut fields: Dict[Int, []Expression], mut whole: []Int) {
+  match node {
+    StatementNode(Assign { place, .. }) => note_written(place, mut fields, mut whole),
+    ExpressionNode(expression) => match expression.form {
+      Call { target, arguments } => {
+        for argument in arguments {
+          if takes_mutably(walk, target, parameter: argument.parameter) {
+            note_written(place: argument.value, mut fields, mut whole)
+          }
+        }
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    written_fields(walk, node: child, mut fields, mut whole)
+  }
+}
+
+fn note_written(place: Expression, mut fields: Dict[Int, []Expression], mut whole: []Int) {
+  match root_local(place) {
+    Some(binder) => match top_field(place) {
+      Some(field) => {
+        mut known := fields.get(binder) or []
+        mut known.push(field)
+        mut fields.insert(key: binder, value: known)
+      },
+      None => if !whole.contains(binder) {
+        mut whole.push(binder)
+      },
+    },
+    None => (),
+  }
+}
+
+/// The field of a local that a write at `place` lands in (`world.types` for `world.types.insert(…)` or `world.types.size = 0`); None where it is the whole local.
+fn top_field(_place: Expression) -> Expression? {
+  match _place.form {
+    FieldAccess { record, .. } => match record.form {
+      Local { .. } => _place,
+      _ => top_field(record),
+    },
+    TupleElement { tuple, .. } => top_field(tuple),
+    Call { arguments, .. } => top_field(arguments.first()?.value),
+    _ => None,
+  }
+}
+
+/// A value of a local a loop changes, for any pass or after the loop: the fields the loop writes stand for any value and the others keep theirs; the whole local stands for any value where it is written whole or is no record of one constructor.
+fn changed_value(
+  mut walk: Walk,
+  mut frame: Frame,
+  binder, current: Int,
+  fields: Dict[Int, []Expression],
+  whole: []Int,
+  node: usize?,
+  role: String,
+) -> Int {
+  if !whole.contains(binder) {
+    match fields.get(binder) {
+      Some(written) => {
+        mut each_written := true
+        for field in written {
+          if !written_part(mut walk, mut frame, place: field, value: None, node, role) {
+            each_written = false
+          }
+        }
+        if each_written {
+          match frame.env.get(binder) {
+            Some(kept) => return kept,
+            None => (),
+          }
+        }
+      },
+      None => (),
+    }
+  }
+  sort := sort_at(walk, term: current)
+  any := fresh(mut walk, frame, node, role, sort)
+  mut frame.env.insert(key: binder, value: any)
+  any
+}
+
 /// Takes, for a value a loop gives a changed local, the facts of the local's type where it is a named one (`named_type_of`).
 fn take_named_type_facts(
   mut walk: Walk,
@@ -6513,17 +6598,27 @@ fn run_loop(
   assigned_places(StatementNode(statement), found: mut places)
   mut roots: Dict[Int, Expression] = Dict {}
   changed_roots(walk, node: StatementNode(statement), found: mut roots)
+  mut fields: Dict[Int, []Expression] = Dict {}
+  mut wholly: []Int = []
+  written_fields(walk, node: StatementNode(statement), mut fields, whole: mut wholly)
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
-        sort := sort_at(walk, term: current)
-        any_pass := fresh(mut walk, frame, node, role: f"in pass {binder}", sort)
+        any_pass := changed_value(
+          mut walk,
+          mut frame,
+          binder,
+          current,
+          fields,
+          whole: wholly,
+          node,
+          role: f"in pass {binder}",
+        )
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: any_pass, of: place),
           None => (),
         }
         take_named_type_facts(mut walk, mut frame, roots, binder, value: any_pass)
-        mut frame.env.insert(key: binder, value: any_pass)
       },
       None => (),
     }
@@ -6663,14 +6758,21 @@ fn run_loop(
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
-        sort := sort_at(walk, term: current)
-        after := fresh(mut walk, frame, node, role: f"after the loop {binder}", sort)
+        after := changed_value(
+          mut walk,
+          mut frame,
+          binder,
+          current,
+          fields,
+          whole: wholly,
+          node,
+          role: f"after the loop {binder}",
+        )
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: after, of: place),
           None => (),
         }
         take_named_type_facts(mut walk, mut frame, roots, binder, value: after)
-        mut frame.env.insert(key: binder, value: after)
       },
       None => (),
     }
