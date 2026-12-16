@@ -212,10 +212,14 @@ pub fn emitted(
     start := starts.get(usize(fixup.block)) or 0
     mut distances.insert(key: fixup.at, value: s64(Int(start) - Int(fixup.at)) except 0)
   }
+  mut words: []u32 = []
+  mut at: usize = 0
+  for instruction in out.instructions {
+    mut words.push(encoded(instruction: branched(instruction, distance: distances.get(at))))
+    at += 1
+  }
   EmittedRoutine {
-    words: [encoded(
-      instruction: branched(instruction, distance: distances.get(at)),
-    ) for (at, instruction) in out.instructions.enumerate()],
+    words,
     relocations: out.relocations,
     unwind_encoding: frame_encoding(pairs: saved_pairs(saved: allocation.saved)),
     exception_table: exception_table(call_sites: out.call_sites, starts),
