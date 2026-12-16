@@ -121,6 +121,12 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a record literal that breaks a field refinement is accepted inside a law or proof.** `strata check` accepts `Sized { size: 0 }` (with `size: Int where it != 0`) in a law's statement or proof step; in a function body it is an obligation. The kernel's refinement oracle (#1647) is taken for goal variables only, so such a literal can't reach it (laws-refused `built_zero_contradiction`), but the literal itself should be an obligation or refused.
   Where: compiler checker for law bodies and proof steps. Confidence: sure (reproduced with a scratch package).
 
+- [ ] **`for_all` and `exists` are not built.** SPEC.md 12 states them for contracts and laws; `where for_all((x: T) -> …)` gives "no `for_all` is in scope". So `Where[T]`'s invariant `view.evaluate(x) == predicate(x)` (SPEC.md 6.7) can't be written on the type.
+  Where: core and the verifier's quantifiers. Source: where-view PR. Confidence: sure (seed of 2026-12-16).
+
+- [ ] **obligations inside a lambda's body are not checked by `verify`.** `(y) -> (y >= limit: Bool where it == view.eval(y))`, false at `y == limit`, gives no obligation at all, so a `where`'s view can't be checked at the site that makes it either.
+  Where: verification, lambda bodies. Source: where-view PR. Confidence: sure (seed of 2026-12-16).
+
 ## Runtime
 
 - [ ] **a task's record is 8-byte aligned, and `Task` asks for 16.** `strata_task_spawn` takes the record from `record_taken(TASK_RECORD_BYTES)` (core.pages' `strata_record_taken`, 8-byte aligned) and accesses it as a `Task`, which requires 16-byte alignment. Under the address sanitizer's undefined-behaviour checks, 17 of the C tests fail with "member access within misaligned address … for type 'Task'" at `runtime/tasks.c` `strata_task_spawn` (`runtime/tests/run.sh asan`: blocking_order, carriers, many, memory_regions, own_thread, ping_pong, pipeline, race, select, spawn_await, spawn_cost, stress, supervised, value_compacted, value_handed, virtual_clock, waiting_outside). Plain, tsan and seeded runs pass.
