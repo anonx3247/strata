@@ -1,0 +1,40 @@
+//! Obligations beside a decimal, a match on an extern's option, an array refinement passed to an extern and a string literal passed as a `CString`.
+
+extern c fn gx_new() -> Ptr?
+
+extern c fn gx_take(_values: ([..]f32) where it.len() > 0) -> s32
+
+extern c fn gx_named(_name: CString) -> s32
+
+fn floats(count: usize where it < 100) -> usize {
+  scale := 2.5
+  _ := scale
+  count + 1
+}
+
+fn opened() -> s32 {
+  match gx_new() {
+    Some(_) => 1,
+    None => 0,
+  }
+}
+
+fn taken(values: ([..]f32) where it.len() > 0) -> s32 {
+  gx_take(values)
+}
+
+fn named() -> s32 {
+  gx_named("add")
+}
+
+fn main() {}
+
+fn zeros(_count: usize) -> []f32
+  ensures it.len() == _count {
+  mut made: []f32 = []
+  for i in 0.._count
+    invariant made.len() == i {
+    mut made.push(0.0)
+  }
+  made
+}

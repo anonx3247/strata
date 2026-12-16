@@ -1,0 +1,17 @@
+main.floats node 8, requires can be met: says something (static pass)
+main.floats node 16, integer in range: proven [static] (static pass)
+main.floats node 17, integer in range: proven [static] (static pass)
+main.opened node 14, integer in range: proven [z3] by 0 facts (full query)
+main.taken node 13, requires can be met: says something (full query)
+main.taken node 14, refinement written in place: proven [static] (static pass)
+main.taken node 15, integer in range: proven [static] (static pass)
+main.named node 5, refinement core:foreign#3: proven [z3] by 0 facts (full query)
+main.named node 6, integer in range: proven [static] (static pass)
+main.zeros node 8, ensures says something: says something (static pass)
+main.zeros node 18, integer in range: proven [static] (static pass)
+main.zeros node 18, integer in range: proven [static] (static pass)
+main.zeros node 22, invariant on entry: proven [z3] by 0 facts (full query)
+main.zeros node 22, invariant after a pass: proven [z3] by 1 facts (full query)
+main.zeros node 29, ensures: proven [z3] by 2 facts (full query)
+12 proven, 0 proven if they end, 0 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 0
