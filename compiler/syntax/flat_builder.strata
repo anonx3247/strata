@@ -1,0 +1,176 @@
+//! Builds a definition's flat form from each node's kind and child count, recorded by index in any order as elaboration numbers the nodes.
+
+use syntax.flat.{FlatDefinition, NodeKind, IntegerLiteralKind, kind_of, children_count}
+use syntax.flat_payload.{PayloadWriter, put_node_payload}
+use syntax.walk.{Node, push_children}
+
+/// Each node's kind, child count and payload by index, and the owner of each body in the order the bodies are numbered. A node's payload is `writer.words[payload_starts[i]..payload_ends[i]]`; a node written again leaves its old words unused.
+pub type FlatBuilder = {
+  pub kinds:          []NodeKind,
+  pub child_counts:   []u32,
+  pub body_owners:    []u32,
+  pub writer:         PayloadWriter,
+  pub payload_starts: []u32,
+  pub payload_ends:   []u32,
+}
+
+/// A builder with no node.
+pub fn empty_builder() -> FlatBuilder {
+  FlatBuilder {
+    kinds: [],
+    child_counts: [],
+    body_owners: [],
+    writer: PayloadWriter {},
+    payload_starts: [],
+    payload_ends: [],
+  }
+}
+
+/// Writes node `index`'s payload: `node`'s own fields.
+pub fn record_payload(mut builder: FlatBuilder, index: usize, node: Node) {
+  grow(mut builder, index)
+  start := u32(builder.writer.words.len()) except 0
+  put_node_payload(writer: mut builder.writer, node)
+  mut builder.payload_starts.put(index, item: start)
+  mut builder.payload_ends.put(index, item: u32(builder.writer.words.len()) except 0)
+}
+
+/// How far a builder's payloads are written: what `rewind_payloads` goes back to.
+pub type PayloadMark = { pub words: usize, pub texts: usize, pub slots: usize }
+
+/// Where the builder's payloads are now.
+pub fn payload_mark(builder: FlatBuilder) -> PayloadMark {
+  PayloadMark {
+    words: builder.writer.words.len(),
+    texts: builder.writer.texts.len(),
+    slots: builder.writer.slots.len(),
+  }
+}
+
+/// Drops every payload written since `at`, as for nodes made on trial and numbered again.
+pub fn rewind_payloads(mut builder: FlatBuilder, at: PayloadMark) {
+  while builder.writer.words.len() > at.words {
+    _ := mut builder.writer.words.pop()
+  }
+  while builder.writer.texts.len() > at.texts {
+    _ := mut builder.writer.texts.pop()
+  }
+  while builder.writer.slots.len() > at.slots {
+    match mut builder.writer.slots.pop() {
+      Some(module_id) => {
+        mut builder.writer.slot_of.remove(module_id)
+      },
+      None => (),
+    }
+  }
+}
+
+/// Records node `index` whole: its kind, child count and payload.
+pub fn record_whole(mut builder: FlatBuilder, index: usize, node: Node) {
+  record(mut builder, index, kind: kind_of(node), child_count: children_count(node))
+  record_payload(mut builder, index, node)
+}
+
+/// Grows the builder to hold node `index`.
+fn grow(mut builder: FlatBuilder, index: usize) {
+  while builder.kinds.len() <= index {
+    mut builder.kinds.push(IntegerLiteralKind)
+    mut builder.child_counts.push(0)
+    mut builder.payload_starts.push(0)
+    mut builder.payload_ends.push(0)
+  }
+}
+
+/// Records node `index`'s kind and child count, growing the builder to hold it.
+pub fn record(mut builder: FlatBuilder, index: usize, kind: NodeKind, child_count: usize) {
+  grow(mut builder, index)
+  mut builder.kinds.put(index, item: kind)
+  mut builder.child_counts.put(index, item: u32(child_count) except 0)
+}
+
+/// Records `node` and the nodes below it in postorder from `next` on, with `pending` as scratch room for children; gives the index after the last.
+pub fn record_subtree(
+  mut builder: FlatBuilder,
+  node: Node,
+  next: usize,
+  mut pending: []Node,
+) -> usize {
+  start := pending.len()
+  push_children(node, into: mut pending)
+  end := pending.len()
+  mut at := next
+  for place in start..end {
+    child := pending.item(place)
+    at = record_subtree(mut builder, node: child, next: at, mut pending)
+  }
+  while pending.len() > start {
+    _ := mut pending.pop()
+  }
+  record(mut builder, index: at, kind: kind_of(node), child_count: end - start)
+  record_payload(mut builder, index: at, node)
+  at + 1
+}
+
+/// Records that the next body numbered belongs to the definition node `owner`.
+pub fn own_body(mut builder: FlatBuilder, owner: usize) {
+  mut builder.body_owners.push(u32(owner) except 0)
+}
+
+/// The flat form of the first `count` nodes recorded, without boxed nodes: node i's children are the nodes left unclaimed just before it, the last `child_counts[i]` of them; the roots left after the definition's own node are the bodies, each under its owner.
+pub fn built(builder: FlatBuilder, count: usize) -> FlatDefinition {
+  mut flat := FlatDefinition {
+    nodes: [],
+    kinds: list_with_room(room: count),
+    child_starts: list_with_room(room: count + 1),
+    children: list_with_room(room: count),
+    parents: list_with_room(room: count),
+  }
+  mut flat.child_starts.push(0)
+  mut open: []u32 = []
+  for index in 0..count {
+    kind := builder.kinds.get(index) or IntegerLiteralKind
+    counted := builder.child_counts.get(index) or 0
+    child_count := usize(counted)
+    first := if open.len() >= child_count {
+      open.len() - child_count
+    } else {
+      0
+    }
+    for at in first..open.len() {
+      child := open.item(at)
+      mut flat.children.push(child)
+      mut flat.parents.put(index: usize(child), item: u32(index + 1) except 0)
+    }
+    while open.len() > first {
+      _ := mut open.pop()
+    }
+    mut flat.kinds.push(kind)
+    mut flat.parents.push(0)
+    mut flat.child_starts.push(u32(flat.children.len()) except 0)
+    mut open.push(u32(index) except 0)
+  }
+  mut starts: []u32 = list_with_room(room: count + 1)
+  mut words: []u64 = list_with_room(room: builder.writer.words.len())
+  mut starts.push(0)
+  for index in 0..count {
+    first := builder.payload_starts.get(index) or 0
+    last := builder.payload_ends.get(index) or 0
+    for place in usize(first)..usize(last) {
+      mut words.push(builder.writer.words.item(place))
+    }
+    mut starts.push(u32(words.len()) except 0)
+  }
+  flat.payload_starts = starts
+  flat.payloads = words
+  flat.texts = builder.writer.texts
+  flat.slots = builder.writer.slots
+  flat.own_node = open.get(0) or 0
+  mut place: usize = 0
+  for at in 1..open.len() {
+    root := open.item(at)
+    owner := builder.body_owners.get(place) or 0
+    mut flat.parents.put(index: usize(root), item: owner + 1)
+    place += 1
+  }
+  flat
+}

@@ -8,6 +8,7 @@ use elaborate.types
 use stored.types.structural_id
 use elaborate.world
 use syntax.walk
+use syntax.flat_builder.{record_subtree, payload_mark, rewind_payloads}
 use syntax.tree.{
   Id,
   ModulePath,
@@ -362,6 +363,7 @@ use elaborate.state.{
   make,
   make_pattern,
   count_node,
+  record_node,
   name_node,
   comment,
   variable,
@@ -1662,8 +1664,10 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           )
         }
         id := remember_structural(mut state, position: field.position, name: field.name)
-        mut nodes.push(Field { id, public: true, type_: typed.expression, default: None })
-        _ := count_node(mut state)
+        field_node := Field { id, public: true, type_: typed.expression, default: None }
+        mut nodes.push(field_node)
+        index := count_node(mut state)
+        record_node(mut state, index, node: walk.FieldNode(field_node))
         mut declared.push(RecordField { id, name: field.name, type_: typed.type_ })
       }
       Typed {
@@ -1739,10 +1743,15 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
           ),
         }
         id := remember_structural(mut state, position: parameter.position, name)
-        mut nodes.push(
-          Parameter { id: id, type_: typed.expression, mode: parameter.mode, default: None },
-        )
-        _ := count_node(mut state)
+        parameter_node := Parameter {
+          id: id,
+          type_: typed.expression,
+          mode: parameter.mode,
+          default: None,
+        }
+        mut nodes.push(parameter_node)
+        index := count_node(mut state)
+        record_node(mut state, index, node: walk.ParameterNode(parameter_node))
         mut declared.push(FunctionParameter { id, name, type_: typed.type_, mode: parameter.mode })
         place += 1
       }
@@ -2261,11 +2270,17 @@ pub fn infer(mut state: State, written: WrittenExpression, expected: Type?) -> T
 /// for it: a binding's or an expression's annotation.
 pub fn annotation_type(mut state: State, written: WrittenExpression) -> Type {
   saved_node := state.next_node
+  saved_payloads := payload_mark(builder: state.builder)
+  saved_deferred := state.deferred_nodes.len()
   saved_scratch := state.scratch
   state.scratch = true
   typed := type_node(mut state, written)
   state.scratch = saved_scratch
   state.next_node = saved_node
+  rewind_payloads(builder: mut state.builder, at: saved_payloads)
+  while state.deferred_nodes.len() > saved_deferred {
+    _ := mut state.deferred_nodes.pop()
+  }
   typed.type_
 }
 
@@ -2712,7 +2727,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       }
       typed := raced(mut state, position, arms: moved, expected)
       leave_scope(mut state, count: mark)
-      with_given(typed, given)
+      with_given(mut state, typed, given)
     },
     WrittenAllocated { allocator, inputs, body } => allocator_block(
       mut state,
@@ -6897,8 +6912,10 @@ fn lambda(
         message:  "a lambda's parameter has no default",
       )
     }
-    mut nodes.push(Parameter { id: None, type_: typed.expression, mode, default: None })
+    parameter_node := Parameter { id: None, type_: typed.expression, mode, default: None }
+    mut nodes.push(parameter_node)
     index := count_node(mut state)
+    record_node(mut state, index, node: walk.ParameterNode(parameter_node))
     bind_local(
       mut state,
       position:   parameter.position,
@@ -7007,8 +7024,10 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
       mut nodes: []Field = list_with_room(room: fields.len())
       for field in fields {
         inner := synthesized(mut state, position, declared: field.type_)
-        mut nodes.push(Field { id: field.id, public: true, type_: inner, default: None })
-        _ := count_node(mut state)
+        field_node := Field { id: field.id, public: true, type_: inner, default: None }
+        mut nodes.push(field_node)
+        index := count_node(mut state)
+        record_node(mut state, index, node: walk.FieldNode(field_node))
       }
       make(mut state, position, declared: kind, form: RecordType { fields: nodes, open })
     },
@@ -7030,10 +7049,15 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
       mut nodes: []Parameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         inner := synthesized(mut state, position, declared: parameter.type_)
-        mut nodes.push(
-          Parameter { id: parameter.id, type_: inner, mode: parameter.mode, default: None },
-        )
-        _ := count_node(mut state)
+        parameter_node := Parameter {
+          id: parameter.id,
+          type_: inner,
+          mode: parameter.mode,
+          default: None,
+        }
+        mut nodes.push(parameter_node)
+        index := count_node(mut state)
+        record_node(mut state, index, node: walk.ParameterNode(parameter_node))
       }
       inner_result := synthesized(mut state, position, declared: result)
       make(
@@ -7044,7 +7068,14 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
       )
     },
     TypeRefined { source, .. } => {
-      state.next_node += walk.size(walk.ExpressionNode(source))
+      mut pending: []walk.Node = []
+      base := state.next_node
+      state.next_node = record_subtree(
+        builder: mut state.builder,
+        node:    walk.ExpressionNode(source),
+        next:    base,
+        mut pending,
+      )
       source
     },
     TypeValue { value } => {
@@ -7483,6 +7514,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
     WrittenDecide { procedure } => Decide { procedure },
   }
   index := count_node(mut state)
+  record_node(mut state, index, node: walk.StatementNode(stored))
   comment(mut state, index, lines: written.comments)
   match statement_name {
     Some(name) => {
@@ -9100,15 +9132,15 @@ fn matching(
         body.expression
       },
     }
-    mut stored.push(
-      Arm {
-        pattern: found.pattern,
-        condition: stored_condition,
-        body: value,
-        generator: stored_generator,
-      },
-    )
+    arm_node := Arm {
+      pattern: found.pattern,
+      condition: stored_condition,
+      body: value,
+      generator: stored_generator,
+    }
+    mut stored.push(arm_node)
     index := count_node(mut state)
+    record_node(mut state, index, node: walk.ArmNode(arm_node))
     comment(mut state, index, lines: arm.comments)
     leave_scope(mut state, count: arm_mark)
     if !is_never(state, declared: body.type_) {
@@ -9921,7 +9953,7 @@ fn owned_part(mut state: State, declared: Type) -> Bool {
 }
 
 /// A `spawn` or a `race` with the binds of the arguments its spawner evaluates (`moved_arguments`).
-fn with_given(typed: Typed, given: []Statement) -> Typed {
+fn with_given(mut state: State, typed: Typed, given: []Statement) -> Typed {
   if given.len() == 0 {
     return typed
   }
@@ -9936,7 +9968,10 @@ fn with_given(typed: Typed, given: []Statement) -> Typed {
     tree.Race { arms, .. } => tree.Race { given, arms },
     other => other,
   }
-  Typed { ...typed, expression: Expression { ...typed.expression, form } }
+  expression := Expression { ...typed.expression, form }
+  last := state.next_node - 1
+  record_node(mut state, index: last, node: walk.ExpressionNode(expression))
+  Typed { ...typed, expression }
 }
 
 /// The prefix of the name of a spawned call's argument the spawner evaluates and moves into the task (`moved_arguments`).
@@ -10176,7 +10211,7 @@ fn spawn_expression(
         task: hoisted.task,
       )
       leave_scope(mut state, count: mark)
-      with_given(typed, given)
+      with_given(mut state, typed, given)
     },
     None => spawned(mut state, position, is_supervised: supervised_, stack, on, task),
   }
@@ -10372,10 +10407,10 @@ fn selected(mut state: State, position: usize, arms: []WrittenSelectArm, expecte
     }
     body := arm_value(mut state, body: arm.body, expected, so_far: declared)
     declared = Some(body.type_)
-    mut stored.push(
-      tree.SelectArm { operation: operation.expression, binding, body: body.expression },
-    )
-    _ := count_node(mut state)
+    arm_node := tree.SelectArm { operation: operation.expression, binding, body: body.expression }
+    mut stored.push(arm_node)
+    index := count_node(mut state)
+    record_node(mut state, index, node: walk.SelectArmNode(arm_node))
     leave_scope(mut state, count: mark)
   }
   whole := declared or never(state)
@@ -10412,15 +10447,15 @@ fn raced(mut state: State, position: usize, arms: []WrittenRaceArm, expected: Ty
     }
     body := arm_value(mut state, body: arm.body, expected, so_far: declared)
     declared = Some(body.type_)
-    mut stored.push(
-      tree.RaceArm {
-        supervised_: arm.supervised_,
-        task: task.expression,
-        binding,
-        body: body.expression,
-      },
-    )
-    _ := count_node(mut state)
+    arm_node := tree.RaceArm {
+      supervised_: arm.supervised_,
+      task: task.expression,
+      binding,
+      body: body.expression,
+    }
+    mut stored.push(arm_node)
+    index := count_node(mut state)
+    record_node(mut state, index, node: walk.RaceArmNode(arm_node))
     leave_scope(mut state, count: mark)
   }
   whole := declared or never(state)

@@ -119,7 +119,8 @@ impl Rewrite for SettleContext {
   }
 }
 
-fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
+/// A form with what settling finds put in: a slot's type, a chosen call target.
+pub fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
   match form {
     Global { key } => {
       if key.module_id != DEFERRED_MODULE {
