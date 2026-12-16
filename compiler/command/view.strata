@@ -21,6 +21,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   LawProof,
 }
@@ -199,6 +200,7 @@ pub fn kind_of(_definition: Definition) -> String {
     Test { .. } => "test",
     Conflict { .. } => "conflict",
     Constant { .. } => "let",
+    GlobalVariable { .. } => "global",
     Law { .. } => "law",
   }
 }

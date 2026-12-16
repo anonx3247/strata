@@ -1,0 +1,21 @@
+//! A module whose globals `main` sets and reads.
+
+/// The greeting every caller prints; `main` sets it once.
+pub global greeting: String
+
+/// How many times `count` ran.
+pub global mut counted: u64 = 0
+
+/// The scale `main` may change.
+pub global mut scale: s64 = 2
+
+/// Counts one more call.
+pub fn count() -> u64 {
+  counted += 1
+  counted
+}
+
+/// `x` times the scale.
+pub fn scaled(x: s64) -> s64 {
+  x * scale
+}

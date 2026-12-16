@@ -1,0 +1,4 @@
+hello 42
+counted 2
+scaled 10
+scaled 50

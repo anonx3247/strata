@@ -370,6 +370,11 @@ pub type WrittenDefinitionForm =
     pub body:         WrittenExpression,
   }
   | WrittenConstant { pub type_: WrittenExpression, pub value: WrittenExpression }
+  | WrittenGlobal {
+    pub mutable_: Bool,
+    pub type_:    WrittenExpression,
+    pub value:    WrittenExpression?,
+  }
   | WrittenLaw {
     pub type_parameters: []WrittenTypeParameter,
     pub parameters:      []WrittenParameter,

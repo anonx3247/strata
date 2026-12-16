@@ -1,0 +1,15 @@
+use std.io.Console
+use settings
+
+/// Set at the start of the run.
+global start: s64 = 40 + 2
+
+fn main(cap console: Console) {
+  settings.greeting = "hello"
+  console.print(f"{settings.greeting} {start}")
+  _ := settings.count()
+  console.print(f"counted {settings.count()}")
+  console.print(f"scaled {settings.scaled(x: 5)}")
+  settings.scale = 10
+  console.print(f"scaled {settings.scaled(x: 5)}")
+}

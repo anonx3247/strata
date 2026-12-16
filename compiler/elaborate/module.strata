@@ -45,6 +45,7 @@ use syntax.written.{
   WrittenImpl,
   WrittenTest,
   WrittenConstant,
+  WrittenGlobal,
   WrittenLaw,
   WrittenSumType,
   WrittenDeclared,
@@ -1372,6 +1373,7 @@ fn entry_kind(_form: WrittenDefinitionForm) -> EntryKind? {
     WrittenImpl { .. } => None,
     WrittenTest { .. } => TestEntry,
     WrittenConstant { .. } => ConstantEntry,
+    WrittenGlobal { .. } => ConstantEntry,
     WrittenLaw { .. } => LawEntry,
   }
 }

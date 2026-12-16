@@ -38,6 +38,7 @@ use backend.mir.{
   TextAddress,
   IntegerAddress,
   FunctionAddress,
+  GlobalAddress,
   WordArithmetic,
   Overflows,
   FloatRounded,
@@ -1080,7 +1081,7 @@ impl[I: Indexed] BlockNumbers[I] {
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 noalloc fn never_counted(_operation: Operation) -> Bool {
   match _operation {
-    IntegerConstant(_) | Extend { .. } | Truncate(_) | Assemble(_) | ExtractWord { .. } | InsertWord { .. } | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | OnVectors { .. } | SlotAddress(_) | PartAddress { .. } => true,
+    IntegerConstant(_) | Extend { .. } | Truncate(_) | Assemble(_) | ExtractWord { .. } | InsertWord { .. } | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | GlobalAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | OnVectors { .. } | SlotAddress(_) | PartAddress { .. } => true,
     _ => false,
   }
 }
@@ -2674,7 +2675,7 @@ fn use_index(blocks: []BasicBlock, slots: Set[SlotIndex], values: Set[ValueIndex
 /// The values of `wanted` an operation reads, each once; a list is made only when there is one.
 fn wanted_reads(_operation: Operation, wanted: Set[ValueIndex]) -> []ValueIndex {
   match _operation {
-    IntegerConstant(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | ReadSlot(_) | SlotAddress(_) => [],
+    IntegerConstant(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | GlobalAddress(_) | ReadSlot(_) | SlotAddress(_) => [],
     CallNamed { arguments, .. } => {
       if !arguments.any(argument -> wanted.contains(argument)) {
         return []

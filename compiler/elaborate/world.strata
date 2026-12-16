@@ -205,7 +205,20 @@ pub type MethodName = { pub name: String, pub key: Id }
 /// A contract's ghost state: `ghost name: T`.
 pub type ModelInfo = { pub name: String, pub key: Id, pub type_: Type }
 
-pub type ConstantInfo = { pub key: Id, pub name: String, pub public: Bool, pub type_: Type }
+/// A constant or a global: a name read as a value (SPEC.md 2.3, 6.7).
+pub type ConstantInfo = {
+  pub key:     Id,
+  pub name:    String,
+  pub public:  Bool,
+  pub type_:   Type,
+  pub storage: Storage,
+}
+
+/// Where a `ConstantInfo`'s value comes from: evaluated while compiling (`let`), set once at run time (`global`), or changed at run time (`global mut`).
+pub type Storage =
+  | ConstantStorage
+  | GlobalStorage
+  | MutableGlobalStorage
 
 /// An impl. `arguments` are the contract's type arguments after `Self`.
 pub type ImplInfo = {

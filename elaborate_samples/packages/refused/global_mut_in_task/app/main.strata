@@ -1,0 +1,12 @@
+use std.io.Console
+
+global mut hits: u64 = 0
+
+fn main(cap console: Console) {
+  scope {
+    _ := spawn {
+      hits = hits + 1
+    }
+  }
+  console.print(f"{hits}")
+}

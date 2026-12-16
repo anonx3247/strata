@@ -53,10 +53,16 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **`STRATA_ALLOCATIONS` counts nothing.** It is meant to list the routines that allocate most, but a cold `build compiler` run with it prints only "allocated 0 MB in all; the routines that allocated most:". `runtime.c` sets `count_sites` when the variable is set,, and nothing reads it.
   Where: runtime (`count_sites`, `list_sites`) and the Strata allocator in core. Source: inline-records step B (#1387). Confidence: sure (on origin/main at 14041709, 2026-12-13).
 
+- [ ] **a block under an allocator with no heap of its own that gives a tuple makes its blocks elsewhere.** With `examples/run/bump_block`'s `Bump`, `pair: (Bool, usize) = b { mut made: []s64 = [1, 2, 3]; mut made.push(4); (b.live() > 0, made.len()) }` gives `(false, 4)`, while the same body giving `b.live() > 0` alone gives `true`; afterwards `b.live()` is not 0, so `close`'s `requires` fails. The same with a `global` allocator.
+  Where: compiler lowering of `Allocated` (`lowered_under`) for a result that is a block. Source: grada-globals. Confidence: sure (reproduced at 2026-12-16).
+
 ## Elaborate
 
 - [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
   Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
+- [ ] **globals: the checks SPEC.md 2.3 names are partly built.** Built: parse, print, `main` assigning any global, a `global mut`'s module assigning it, other assignments refused, a `global mut` named in a `spawn` body refused, reads and writes in a one-word cell, start values before `main`, a global allocator (`tensor.device { … }`). Not built: that `main` assigns each global with no start value before a call that may read it, and only once (an unset global reads as the word 0); a start value reading another global; a `global mut` reached by another module through `cap` (section 6.9) or by a function a task calls (section 10.4), and its rules in arenas and freezing (10.4, 10.11); globals wider than a word (refused at build); start values under `strata test` (its entry runs none); the MIR model (`backend.mir.model`) stops at a global's cell.
+  Where: elaborate.infer (`global_assignment`, `mutable_in_task`), backend.lower (`global_starts`, `lower_entry`). Source: grada-globals. Confidence: sure.
+
 
 - [ ] **A frozen value reached through a field, or made by `region { … }`, stored in a value made before its region is accepted.** #1539 refuses the store only when the stored value is a variable bound to the region's value or a direct `region.freeze(x)` call (`region_value_stored_outside`, `region_of_value`). A field of a region's value (`mut outside.push(held.rows)`) or a value built in `region { … }` stored into an outer receiver while the region is open is not traced. SPEC.md 10.4 says `check` refuses it.
   Where: compiler elaborate (`region_of_value` in infer.strata). Confidence: likely (from reading the code, not reproduced).

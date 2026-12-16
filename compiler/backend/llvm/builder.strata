@@ -89,6 +89,7 @@ use backend.mir.{
   TextAddress,
   IntegerAddress,
   FunctionAddress,
+  GlobalAddress,
   WordArithmetic,
   Compare,
   Overflows,
@@ -154,6 +155,7 @@ use backend.llvm.text.{
   HashedText,
 }
 use backend.llvm.llvm_c.{
+  global_cell,
   LlvmContext,
   LlvmModule,
   LlvmType,
@@ -2072,6 +2074,12 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
       global: place.integers.get(numbered(numbers: place.integer_numbers, at: integer)) or poison(
         types.pointer,
       ),
+    ),
+    GlobalAddress(cell) => cast(
+      builder,
+      opcode: number(LLVMPTRTOINT),
+      value:  global_cell(module: place.module, word: types.word, name: f"global.{cell}"),
+      target: types.word,
     ),
     FunctionAddress(function) => {
       found := function_in(module: place.module, name: llvm_name(function))
