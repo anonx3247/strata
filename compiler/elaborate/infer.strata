@@ -8334,8 +8334,7 @@ fn assignment(
     ),
   }
   nested := match place.form {
-    WrittenBracket { base, items } => !(base.form is WrittenName { .. })
-      && (has_bracket(base) || !names_only(value, items)),
+    WrittenBracket { base, .. } => has_bracket(base),
     WrittenMember { base, .. } => has_bracket(base),
     _ => false,
   }
@@ -8503,9 +8502,6 @@ fn place_statements(
       if base.form is (WrittenName { .. }) {
         return [written_assign(position, marked: true, place, value)]
       }
-      if !has_bracket(base) {
-        return item_set_in_place(position, base, items, value, depth)
-      }
       temporary := f"0place{depth}"
       copy := WrittenStatement {
         position,
@@ -8551,69 +8547,6 @@ fn place_statements(
       place_statements(position, place: base, value: updated, depth: depth + 1)
     },
     _ => [written_assign(position, marked: false, place, value)],
-  }
-}
-
-/// `p.f[k] = v` for a place with no index in `p.f`: `v` and then `k` read first (a key that is a name read as it is), then the item set where the place holds the list, with no copy of it (SPEC.md 2.8).
-fn item_set_in_place(
-  position: usize,
-  base: WrittenExpression,
-  items: []WrittenExpression,
-  value: WrittenExpression,
-  depth: Int,
-) -> []WrittenStatement {
-  value_name := f"0value{depth}"
-  mut statements := [bound_temporary(position, name: value_name, value)]
-  mut keys: []WrittenExpression = []
-  mut at := 0
-  for item in items {
-    if item.form is (WrittenName { .. }) {
-      mut keys.push(item)
-    } else {
-      key_name := f"0key{depth}_{at}"
-      mut statements.push(bound_temporary(position, name: key_name, value: item))
-      mut keys.push(written(position, form: WrittenName { name: key_name }))
-    }
-    at += 1
-  }
-  inner := written(position, form: WrittenBracket { base, items: keys })
-  mut statements.push(
-    written_assign(
-      position,
-      marked: true,
-      place:  inner,
-      value:  written(position, form: WrittenName { name: value_name }),
-    ),
-  )
-  statements
-}
-
-/// Whether `value` and `items` are all names, read in any order to the same values.
-fn names_only(value: WrittenExpression, items: []WrittenExpression) -> Bool {
-  if !(value.form is WrittenName { .. }) {
-    return false
-  }
-  for item in items {
-    if !(item.form is WrittenName { .. }) {
-      return false
-    }
-  }
-  true
-}
-
-/// `name := value`, a binding of a temporary.
-fn bound_temporary(position: usize, name: String, value: WrittenExpression) -> WrittenStatement {
-  WrittenStatement {
-    position,
-    comments: [],
-    form: WrittenBind {
-      pattern: WrittenPattern {
-        position,
-        annotation: None,
-        form: WrittenBinding { name, mutable: false },
-      },
-      value,
-    },
   }
 }
 
