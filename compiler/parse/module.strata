@@ -66,6 +66,7 @@ use syntax.token.{
   KeywordBy,
   KeywordContract,
   KeywordDecreases,
+  KeywordModifies,
   KeywordDerive,
   KeywordDerived,
   KeywordDistinct,
@@ -133,6 +134,7 @@ use syntax.written.{
   WrittenRequires,
   WrittenEnsures,
   WrittenDecreases,
+  WrittenModifies,
   WrittenModelDeclaration,
   WrittenModelValue,
   WrittenLawProof,
@@ -423,7 +425,7 @@ fn parse_result(mut _p: Parser) -> (WrittenExpression, []String) ! ParseError {
   (expression(position: at, form: WrittenTupleType { elements }), names)
 }
 
-/// The contracts after a signature: `requires`, `ensures` and `decreases`,
+/// The contracts after a signature: `requires`, `ensures`, `decreases` and `modifies`,
 /// each with `assumed` before it or not.
 fn parse_contracts(mut p: Parser, mut signature: Signature, in_contract: Bool) -> () ! ParseError {
   loop {
@@ -434,6 +436,7 @@ fn parse_contracts(mut p: Parser, mut signature: Signature, in_contract: Bool) -
     starts := at_keyword(p, word: KeywordRequires)
       || at_keyword(p, word: KeywordEnsures)
       || at_keyword(p, word: KeywordDecreases)
+      || at_keyword(p, word: KeywordModifies)
     if !starts && !at_keyword(p, word: KeywordAssumed) {
       break
     }
@@ -449,6 +452,14 @@ fn parse_contracts(mut p: Parser, mut signature: Signature, in_contract: Bool) -
       }
       mut signature.contracts.push(
         WrittenClause { position, assumed_, form: WrittenDecreases { measures } },
+      )
+    } else if !assumed_ && accept_keyword(mut p, word: KeywordModifies) {
+      mut places := [parse_head(mut p)!]
+      while accept_punctuation(mut p, mark: MarkComma) {
+        mut places.push(parse_head(mut p)!)
+      }
+      mut signature.contracts.push(
+        WrittenClause { position, assumed_, form: WrittenModifies { places } },
       )
     } else {
       return unexpected(p, expected: "`requires` or `ensures` after `assumed`")

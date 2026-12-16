@@ -534,6 +534,7 @@ type ClauseForm =
   | Requires { pub condition: Expression }
   | Ensures { pub condition: Expression }
   | Decreases { pub measures: []Expression }
+  | Modifies { pub places: []Expression }
 
 pub derive TreeEncode, TreeDecode for
 type ForeignLanguage =

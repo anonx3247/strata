@@ -43,6 +43,7 @@ use syntax.tree.{
   Decide,
   Decimal,
   Decreases,
+  Modifies,
   Dynamic,
   Ensures,
   Evaluate,
@@ -323,6 +324,7 @@ pub fn map_children(node: Node, change: (Node) -> Node) -> Node {
           Requires { condition } => Requires { condition: through(change, item: condition) },
           Ensures { condition } => Ensures { condition: through(change, item: condition) },
           Decreases { measures } => Decreases { measures: through_all(change, items: measures) },
+          Modifies { places } => Modifies { places: through_all(change, items: places) },
         },
       },
     ),
@@ -830,6 +832,7 @@ pub fn push_children(_node: Node, mut into: []Node) {
       Requires { condition } => mut into.push(ExpressionNode(condition)),
       Ensures { condition } => mut into.push(ExpressionNode(condition)),
       Decreases { measures } => push_nodes(items: measures, mut into),
+      Modifies { places } => push_nodes(items: places, mut into),
     },
   }
 }

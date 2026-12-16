@@ -98,6 +98,7 @@ use syntax.tree.{
   Requires,
   Ensures,
   Decreases,
+  Modifies,
   Static,
   Bound,
   Dynamic,
@@ -298,6 +299,11 @@ fn write_own(mut writer: Writer, node: Node) {
         put(mut writer, value: node_tag(node))
         put_flags(mut writer, flags: [clause.assumed_])
         put(mut writer, value: measures.len())
+      },
+      Modifies { places } => {
+        put(mut writer, value: node_tag(node))
+        put_flags(mut writer, flags: [clause.assumed_])
+        put(mut writer, value: places.len())
       },
     },
     SelectArmNode(arm) => {
@@ -1002,6 +1008,7 @@ pub fn node_tag(_node: Node) -> usize {
       Requires { .. } => 100,
       Ensures { .. } => 101,
       Decreases { .. } => 102,
+      Modifies { .. } => 105,
     },
     SelectArmNode(_) => 103,
     RaceArmNode(_) => 104,
