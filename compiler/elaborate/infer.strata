@@ -157,6 +157,11 @@ use syntax.written.{
   MarkedMove,
   Operator,
   OperatorNegate,
+  OperatorEqual,
+  OperatorLess,
+  OperatorLessOrEqual,
+  OperatorGreater,
+  OperatorGreaterOrEqual,
   OperatorRange,
   CoreItem,
   CoreOk,
@@ -180,6 +185,18 @@ use syntax.written.{
   CoreSigned,
   CoreUnsigned,
   CoreWhere,
+  CoreCompare,
+  CoreBoth,
+  CoreEither,
+  CoreNegated,
+  CoreOpaque,
+  CoreOperandIt,
+  CoreConstant,
+  CoreEqual,
+  CoreLess,
+  CoreLessOrEqual,
+  CoreGreater,
+  CoreGreaterOrEqual,
   WrittenParameter,
   WrittenFieldValue,
   WrittenFieldGiven,
@@ -1490,6 +1507,26 @@ fn core_entry(state: State, item: CoreItem) -> Entry {
     CoreSigned => Entry { key: state.core.signed_integer, public: true, kind: TypeEntry },
     CoreUnsigned => Entry { key: state.core.unsigned_integer, public: true, kind: TypeEntry },
     CoreWhere => Entry { key: state.core.where_type, public: true, kind: TypeEntry },
+    CoreCompare => Entry { key: state.core.predicate_compare, public: true, kind: MemberEntry },
+    CoreBoth => Entry { key: state.core.predicate_both, public: true, kind: MemberEntry },
+    CoreEither => Entry { key: state.core.predicate_either, public: true, kind: MemberEntry },
+    CoreNegated => Entry { key: state.core.predicate_negated, public: true, kind: MemberEntry },
+    CoreOpaque => Entry { key: state.core.predicate_opaque, public: true, kind: MemberEntry },
+    CoreOperandIt => Entry { key: state.core.operand_it, public: true, kind: MemberEntry },
+    CoreConstant => Entry { key: state.core.operand_constant, public: true, kind: MemberEntry },
+    CoreEqual => Entry { key: state.core.comparison_equal, public: true, kind: MemberEntry },
+    CoreLess => Entry { key: state.core.comparison_less, public: true, kind: MemberEntry },
+    CoreLessOrEqual => Entry {
+      key: state.core.comparison_less_or_equal,
+      public: true,
+      kind: MemberEntry,
+    },
+    CoreGreater => Entry { key: state.core.comparison_greater, public: true, kind: MemberEntry },
+    CoreGreaterOrEqual => Entry {
+      key: state.core.comparison_greater_or_equal,
+      public: true,
+      kind: MemberEntry,
+    },
   }
 }
 
@@ -3624,7 +3661,23 @@ fn apply(
       receiver := infer(mut state, written: base, expected: None)
       method_call(mut state, position, receiver, name, only: None, call_mark, arguments)
     },
-    WrittenBracket { .. } => {
+    WrittenBracket { base, items } => {
+      match written_function(mut state, written: base) {
+        Some(info) => {
+          instantiation := written_instantiation(mut state, position, info, items)
+          return call_function(
+            mut state,
+            position,
+            info,
+            instantiation,
+            target:   Static { definition: info.key, written_as: None },
+            receiver: None,
+            call_mark,
+            arguments,
+          )
+        },
+        None => (),
+      }
       match spelled_integer_type(state, written: function) {
         Some(denoted) => match denoted {
           TypeNamed { key, .. } => return type_call(
@@ -3646,6 +3699,52 @@ fn apply(
       call_value(mut state, position, callee, arguments)
     },
   }
+}
+
+/// The function a generic call written with its arguments names, `f` in `f[A, n](…)` or `m.f` in `m.f[A](…)` (SPEC.md 6.7): a function in scope by that name, never a local.
+fn written_function(mut state: State, written: WrittenExpression) -> FunctionInfo? {
+  entry := match written.form {
+    WrittenName { name } => {
+      if find_local(state, name) is Some(_) {
+        return None
+      }
+      find_global(mut state, name)?
+    },
+    WrittenMember { base, name } => {
+      module := written_module(mut state, written: base)?
+      find_in_module(mut state, position: written.position, module, name)?
+    },
+    _ => return None,
+  }
+  if entry.kind != FunctionEntry {
+    return None
+  }
+  state.world.functions.get(entry.key)
+}
+
+/// The type arguments of a call `f[A, n](…)`: those written, in the order of `info`'s type and value parameters, then a fresh variable for each one left out, to be inferred (SPEC.md 6.7).
+fn written_instantiation(
+  mut state: State,
+  position: usize,
+  info: FunctionInfo,
+  items: []WrittenExpression,
+) -> []Type
+  ensures it.len() == info.generics {
+  if items.len() > info.generics {
+    message := f"`{info.name}` takes {info.generics} type and value arguments, and {items.len()} are written"
+    report(mut state, position, message)
+  }
+  mut given: []Type = []
+  mut index: usize = 0
+  while index < info.generics
+    invariant given.len() == index && index <= info.generics {
+    match items.get(index) {
+      Some(item) => mut given.push(annotation_type(mut state, written: item)),
+      None => mut given.push(variable(mut state)),
+    }
+    index += 1
+  }
+  given
 }
 
 /// The type `sN` or `uN` spells, written as `Signed[N]` or `Unsigned[N]` of core (SPEC.md 7.3), read with no node made.
@@ -6466,6 +6565,22 @@ fn where_predicate(
       message: "a `where` predicate is a `Where[T]` value, so its type is written where it is used: `mask: Where[f32] = where it > 0.0`",
     )
   }
+  ordered_contract := state.core.less.contract_
+  ordered := match expected {
+    Some(whole) => match top(state, declared: whole) {
+      TypeNamed { arguments, .. } => match arguments.get(0) {
+        Some(tested) => implements(mut state, declared: tested, contract_: ordered_contract),
+        None => false,
+      },
+      _ => false,
+    },
+    None => false,
+  }
+  view := if ordered {
+    predicate_view(position, body)
+  } else {
+    opaque_view(position, body)
+  }
   saved := state.it_type
   state.it_type = None
   typed := infer(
@@ -6496,6 +6611,7 @@ fn where_predicate(
               },
             ),
           },
+          WrittenFieldGiven { position, name: "view", value: view },
         ],
       },
     ),
@@ -6503,6 +6619,145 @@ fn where_predicate(
   )
   state.it_type = saved
   typed
+}
+
+/// `predicate`'s tree for `Where.view` (SPEC.md 6.7): `&&`, `||`, `!` and comparisons of `it` with a name or a literal become nodes, any other part `Opaque`.
+fn predicate_view(position: usize, body: WrittenExpression) -> WrittenExpression {
+  match body.form {
+    WrittenAnd { left, right } => view_record(
+      position,
+      item:  CoreBoth,
+      left:  predicate_view(position, body: left),
+      right: predicate_view(position, body: right),
+    ),
+    WrittenOr { left, right } => view_record(
+      position,
+      item:  CoreEither,
+      left:  predicate_view(position, body: left),
+      right: predicate_view(position, body: right),
+    ),
+    WrittenNot { value } => core_applied_to(
+      position,
+      item:  CoreNegated,
+      value: predicate_view(position, body: value),
+    ),
+    WrittenOperator { operator, operands } => match comparison_item(operator) {
+      Some(comparison) => match (operands.get(0), operands.get(1)) {
+        (Some(left), Some(right)) => match (
+          view_operand(position, operand: left),
+          view_operand(position, operand: right),
+        ) {
+          (Some(left_operand), Some(right_operand)) => written(
+            position,
+            form: WrittenRecord {
+              named: written(position, form: WrittenCore { item: CoreCompare }),
+              fields: [
+                WrittenFieldGiven {
+                  position,
+                  name: "comparison",
+                  value: written(position, form: WrittenCore { item: comparison }),
+                },
+                WrittenFieldGiven { position, name: "left", value: left_operand },
+                WrittenFieldGiven { position, name: "right", value: right_operand },
+              ],
+            },
+          ),
+          _ => opaque_view(position, body),
+        },
+        _ => opaque_view(position, body),
+      },
+      None => opaque_view(position, body),
+    },
+    _ => opaque_view(position, body),
+  }
+}
+
+/// `Both` or `Either` of two views.
+fn view_record(
+  position: usize,
+  item: CoreItem,
+  left, right: WrittenExpression,
+) -> WrittenExpression {
+  written(
+    position,
+    form: WrittenRecord {
+      named: written(position, form: WrittenCore { item }),
+      fields: [
+        WrittenFieldGiven { position, name: "left", value: left },
+        WrittenFieldGiven { position, name: "right", value: right },
+      ],
+    },
+  )
+}
+
+/// Core's member `item` applied to one value.
+fn core_applied_to(position: usize, item: CoreItem, value: WrittenExpression) -> WrittenExpression {
+  written(
+    position,
+    form: WrittenApply {
+      function: written(position, form: WrittenCore { item }),
+      arguments: [WrittenArgument { position, name: None, mark: Unmarked, spread: false, value }],
+    },
+  )
+}
+
+/// `Opaque((it) -> body)`: a part of a `where` the view doesn't read.
+fn opaque_view(position: usize, body: WrittenExpression) -> WrittenExpression {
+  core_applied_to(
+    position,
+    item:  CoreOpaque,
+    value: written(
+      position,
+      form: WrittenLambda {
+        parameters: [
+          WrittenParameter {
+            position,
+            name: "it",
+            doc: [],
+            comments: [],
+            type_: None,
+            mode: Plain,
+            default: None,
+          },
+        ],
+        body,
+      },
+    ),
+  )
+}
+
+/// The comparison an operator makes, when it is one.
+fn comparison_item(operator: Operator) -> CoreItem? {
+  match operator {
+    OperatorEqual => CoreEqual,
+    OperatorLess => CoreLess,
+    OperatorLessOrEqual => CoreLessOrEqual,
+    OperatorGreater => CoreGreater,
+    OperatorGreaterOrEqual => CoreGreaterOrEqual,
+    _ => None,
+  }
+}
+
+/// `It` for `it`, `Constant(operand)` for a name, a literal or a negated literal: none of them reads `it`.
+fn view_operand(position: usize, operand: WrittenExpression) -> WrittenExpression? {
+  match operand.form {
+    WrittenIt => written(position, form: WrittenCore { item: CoreOperandIt }),
+    WrittenName { .. } | WrittenInteger { .. } | WrittenDecimal { .. } => core_applied_to(
+      position,
+      item:  CoreConstant,
+      value: operand,
+    ),
+    WrittenOperator { operator, operands } => if operator == OperatorNegate
+      && operands.len() == 1
+      && operands.all(
+        inner -> inner.form is WrittenInteger { .. } || inner.form is WrittenDecimal { .. },
+      ) {
+      core_applied_to(position, item: CoreConstant, value: operand)
+    } else {
+      None
+    },
+    _ => None,
+  }
 }
 
 fn lambda(

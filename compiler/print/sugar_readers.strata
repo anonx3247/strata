@@ -72,6 +72,7 @@ use print.settings.{
   binder_name,
   is_closed,
   generics_in,
+  fixed_generics_in,
   expression_size,
 }
 use elaborate.world.{Type, TypeFunction, FunctionInfo}
@@ -465,7 +466,7 @@ pub fn named_arguments(
   mut position: usize = 0
   mut in_result: []usize = []
   match callee_of(site, target) {
-    Some(info) => generics_in(declared: info.result, found: mut in_result),
+    Some(info) => fixed_generics_in(core: site.core, declared: info.result, found: mut in_result),
     None => (),
   }
   for argument in arguments {
@@ -811,12 +812,12 @@ pub fn read_range(site: Site, part: Placed) -> Reading? {
   }
 }
 
-/// `where e`: the body, when a record literal is of core's `Where` and its one field is a lambda over `it`.
+/// `where e`: the body, when a record literal is of core's `Where` and its first field, of two, is a lambda over `it` (the second, `view`, is made from it).
 pub fn read_where_predicate(site: Site, part: Placed) -> Reading? {
   match part.written.form {
     Construct { named, value } => match value.form {
       RecordLiteral { base, fields } => {
-        if base is Some(_) || fields.len() != 1 || !is_core(site, key: named, name: "Where") {
+        if base is Some(_) || fields.len() != 2 || !is_core(site, key: named, name: "Where") {
           return None
         }
         match fields.get(0)?.value.form {
@@ -1076,7 +1077,10 @@ pub fn read_piped(site: Site, part: Placed) -> Reading? {
         match arguments.get(0) {
           Some(first) => {
             inner_is_call := read_function_call(site, part: first.value) != None
-            if is_positional(first.name) && first.mode == Plain && inner_is_call {
+            if is_positional(first.name)
+              && first.mode == Plain
+              && inner_is_call
+              && is_plain_receiver(site, receiver: step.receiver) {
               mut steps_reversed.push(
                 PipeStep { receiver: step.receiver, name, arguments: without_first(arguments) },
               )
@@ -1108,6 +1112,19 @@ pub fn read_piped(site: Site, part: Placed) -> Reading? {
     }
   }
   Piped { first: current, steps }
+}
+
+/// Whether a pipe step may be called on `receiver`: none, or a plain name,
+/// never a call chain (`x |> limbs.push`, not `x |> a.b(c).d`).
+fn is_plain_receiver(site: Site, receiver: Placed?) -> Bool {
+  match receiver {
+    None => true,
+    Some(placed) => match placed.written.form {
+      Local { binder } => !site.inlined.contains(binder),
+      Global { .. } => true,
+      _ => false,
+    },
+  }
 }
 
 /// A call of a function by its name, with or without a receiver, and not

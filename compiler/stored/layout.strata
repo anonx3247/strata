@@ -277,6 +277,18 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
   layouts
 }
 
+/// The node of each type parameter of a function defined at the top of a module.
+pub fn function_type_parameters(_top: Definition) -> []usize {
+  mut nodes: []usize = []
+  match _top.form {
+    Function { type_parameters, .. } => {
+      _ := type_parameter_nodes(type_parameters, start: 0, mut nodes)
+    },
+    _ => {},
+  }
+  nodes
+}
+
 /// The node of each type parameter of a type definition.
 pub fn type_definition_parameters(_top: Definition) -> []usize {
   mut nodes: []usize = []

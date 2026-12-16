@@ -41,6 +41,7 @@ use syntax.lex.{
   is_word_start,
   hex_digit_byte,
   without_high_zeros,
+  decimal_value,
   spelled,
   comment_text,
   hole_name,
@@ -320,7 +321,8 @@ fn decimal_digits(_natural: []u8) -> []Int {
   mut low_first: []Int = []
   mut rest := without_high_zeros(_natural)
   mut bound := 3 * rest.len()
-  while rest.len() > 0 && bound > 0 {
+  while rest.len() > 0 && bound > 0
+    decreases bound {
     division := divide(natural: rest, divisor: 10)
     mut low_first.push(division.remainder)
     rest = division.quotient
@@ -331,7 +333,8 @@ fn decimal_digits(_natural: []u8) -> []Int {
   }
   mut digits: []Int = []
   mut count := low_first.len()
-  while count > 0 {
+  while count > 0
+    invariant count <= low_first.len() {
     count -= 1
     mut digits.push(low_first[count])
   }
@@ -375,27 +378,67 @@ fn number_bytes(_number: LiteralNumber) -> []u8 {
   }
 }
 
-/// A decimal literal in its canonical form: the shortest text that writes
-/// `digits * 10 ** exponent`, without an exponent on a tie.
+/// A decimal literal in its canonical form: positional (`1000.0`, `0.001`)
+/// unless the shortest exponent form is at least 4 bytes shorter.
 pub fn render_decimal(digits: LiteralNumber, exponent: Int) -> String {
+  positional := positional_decimal(digits, exponent)
+  with_exponent := exponent_decimal(digits, exponent)
+  if with_exponent.byte_len() + 4 <= positional.byte_len() {
+    with_exponent
+  } else {
+    positional
+  }
+}
+
+/// Section 1.11: a decimal is positional unless the exponent form saves 4
+/// bytes or more.
+pub law decimals_positional_unless_exponent_saves_four(digits: LiteralNumber, exponent: Int)
+  holds render_decimal(digits, exponent) == positional_decimal(digits, exponent)
+    || render_decimal(digits, exponent).byte_len() + 4
+      <= positional_decimal(digits, exponent).byte_len()
+
+/// Section 1.11: a decimal the lexer reads prints back to the same value.
+pub law decimals_round_trip(_text: String, digits: LiteralNumber, exponent: Int)
+  requires decimal_value(_text) == Some(DecimalToken { digits, exponent })
+  holds decimal_value(render_decimal(digits, exponent)) == decimal_value(_text)
+
+/// The digits of `digits` without trailing zeros, and the exponent that
+/// keeps their value.
+fn without_trailing_zeros(digits: LiteralNumber, exponent: Int) -> ([]Int, Int) {
   written := decimal_digits(number_bytes(digits))
   mut count := written.len().to_int()
   mut scale := exponent
-  while count > 1 && written[count - 1] == 0 {
+  while count > 1 && written[count - 1] == 0
+    invariant count <= written.len().to_int()
+    decreases count {
     count -= 1
     scale += 1
   }
+  (written[0..count], scale)
+}
+
+/// `digits * 10 ** exponent` written with a point and no exponent.
+pub fn positional_decimal(digits: LiteralNumber, exponent: Int) -> String {
+  (written, scale) := without_trailing_zeros(digits, exponent)
+  count := written.len().to_int()
   if count == 1 && written[0] == 0 {
     return "0.0"
   }
-  mut best_length := if scale >= 0 {
-    count + scale + 2
-  } else if 0 - scale < count {
-    count + 1
-  } else {
-    2 - scale
+  if scale >= 0 {
+    return digits_text(written) + "0".repeat(scale) + ".0"
   }
-  mut best_split := 0
+  if 0 - scale < count {
+    return digits_text(written[0..count + scale]) + "." + digits_text(written[count + scale..count])
+  }
+  "0." + "0".repeat(0 - scale - count) + digits_text(written)
+}
+
+/// The shortest text with an exponent that writes `digits * 10 ** exponent`.
+pub fn exponent_decimal(digits: LiteralNumber, exponent: Int) -> String {
+  (written, scale) := without_trailing_zeros(digits, exponent)
+  count := written.len().to_int()
+  mut best_length := 0
+  mut best_split := count
   mut split := count
   while split >= 1 {
     point := if split < count {
@@ -404,47 +447,39 @@ pub fn render_decimal(digits: LiteralNumber, exponent: Int) -> String {
       0
     }
     length := count + point + 1 + integer_text(scale + count - split).byte_len().to_int()
-    if length < best_length {
+    if best_length == 0 || length < best_length {
       best_length = length
       best_split = split
     }
     split -= 1
   }
-  if best_split > 0 {
-    whole := digits_text(written[0..best_split])
-    fraction := if best_split < count {
-      "." + digits_text(written[best_split..count])
-    } else {
-      ""
-    }
-    return whole + fraction + "e" + integer_text(scale + count - best_split)
+  fraction := if best_split < count {
+    "." + digits_text(written[best_split..count])
+  } else {
+    ""
   }
-  if scale >= 0 {
-    return digits_text(written[0..count]) + repeated(text: "0", count: scale) + ".0"
-  }
-  if 0 - scale < count {
-    return digits_text(written[0..count + scale]) + "." + digits_text(written[count + scale..count])
-  }
-  "0." + repeated(text: "0", count: 0 - scale - count) + digits_text(written[0..count])
+  digits_text(written[0..best_split]) + fraction + "e" + integer_text(scale + count - best_split)
 }
 
 /// A small integer in decimal, with `-` when negative.
 fn integer_text(_value: Int) -> String {
-  if _value < 0 {
-    return "-" + integer_text(0 - _value)
+  sign := if _value < 0 {
+    "-"
+  } else {
+    ""
   }
-  mut low_first := [_value % 10]
-  mut rest := _value / 10
+  magnitude := if _value < 0 {
+    0 - _value
+  } else {
+    _value
+  }
+  mut low_first := [magnitude % 10]
+  mut rest := magnitude / 10
   while rest > 0 {
     mut low_first.push(rest % 10)
     rest /= 10
   }
-  join(parts: [character_text(48 + digit) for digit in low_first.reversed()], separator: "")
-}
-
-/// `text` written `count` times.
-fn repeated(text: String, count: Int) -> String {
-  join(parts: [text for _ in 0..count], separator: "")
+  sign + join(parts: [character_text(48 + digit) for digit in low_first.reversed()], separator: "")
 }
 
 /// A string literal in its canonical form.
@@ -569,15 +604,19 @@ test render_writes_each_token_in_its_canonical_form {
   assert render_of("f(a, // c\n b)\n///x") == "f(a, // c\nb)\n/// x"
   assert render_of("\"a\\u{41}\\u{7F}\\u{FEFF}\\{\"") == "\"aA\\u{7f}\\u{feff}{\""
   assert render_decimal(digits: Small(15), exponent: -1) == "1.5"
-  assert render_decimal(digits: Small(1), exponent: 2) == "1e2"
+  assert render_decimal(digits: Small(1), exponent: 2) == "100.0"
+  assert render_decimal(digits: Small(1), exponent: 3) == "1000.0"
+  assert render_decimal(digits: Small(1), exponent: 5) == "1e5"
   assert render_decimal(digits: Small(1), exponent: 0) == "1.0"
   assert render_decimal(digits: Small(0), exponent: 0) == "0.0"
   assert render_decimal(digits: Small(5), exponent: -1) == "0.5"
-  assert render_decimal(digits: Small(1), exponent: -4) == "1e-4"
+  assert render_decimal(digits: Small(1), exponent: -3) == "0.001"
+  assert render_decimal(digits: Small(1), exponent: -4) == "0.0001"
+  assert render_decimal(digits: Small(1), exponent: -5) == "0.00001"
+  assert render_decimal(digits: Small(1), exponent: -6) == "1e-6"
   assert render_decimal(digits: Small(602), exponent: 21) == "602e21"
   assert render_decimal(digits: Small(12345), exponent: -2) == "123.45"
-  assert render_decimal(digits: Small(12), exponent: -3) == "0.012"
-  assert render_decimal(digits: Small(12), exponent: -4) == "12e-4"
+  assert render_decimal(digits: Small(12), exponent: -4) == "0.0012"
 }
 
 /// render parts an integer from a fraction it never had
@@ -629,9 +668,10 @@ test a_number_literals_value_survives_rendering {
   assert render_number(Large([0, 0, 0, 0, 0, 0, 0, 0, 1])) == "18446744073709551616"
   decimals := [
     "1.5",
-    "1e2",
+    "100.0",
     "0.0",
-    "1e-4",
+    "0.0001",
+    "1e-6",
     "123.45",
     "602e21",
     "0.012",
@@ -641,5 +681,8 @@ test a_number_literals_value_survives_rendering {
   ]
   for text in decimals {
     assert render_of(text) == text
+  }
+  for text in ["1e2", "1e-4", "1.5e3", "6.02e23", "0.000_1", "1000e-2"] {
+    assert decimal_value(render_of(text)) == decimal_value(text)
   }
 }
