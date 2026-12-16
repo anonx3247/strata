@@ -82,7 +82,9 @@ pub type LogicKeys = {
   pub ref_mutate:   Id?,
   /// `Some` and `None`, the members of an option: what a type argument of an option type is given as.
   pub some_member: Id?,
-  pub none_atom:   Id?,
+  /// `Ok`: a fallible conversion gives `Ok` of its argument where it fits the target type.
+  pub ok_member: Id?,
+  pub none_atom: Id?,
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
@@ -134,6 +136,7 @@ pub fn find_logic_keys(_index: Index) -> LogicKeys {
     ref_snapshot: core_key(index: _index, name: "core:memory.Ref.snapshot"),
     ref_mutate: core_key(index: _index, name: "core:memory.Ref.mutate"),
     some_member: core_key(index: _index, name: "core:types.Some"),
+    ok_member: core_key(index: _index, name: "core:types.Ok"),
     none_atom: core_key(index: _index, name: "core:types.None"),
   }
 }

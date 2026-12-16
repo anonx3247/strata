@@ -74,6 +74,7 @@ use syntax.tree.{
 use syntax.tree
 use syntax.program.Package
 use elaborate.purity.pure_functions_and_ref_writers
+use elaborate.world.structural_key
 use syntax.walk.{
   size,
   children,
@@ -482,6 +483,16 @@ fn signature_of(_definition: Definition) -> Signature? {
       Signature { type_parameters, parameters, result: None, contracts, body: held }
     },
     _ => None,
+  }
+}
+
+/// Whether a type is a distinct type (`distinct type T = U`): the logic reads its value as the `U` it wraps.
+fn is_distinct(walk: Walk, type_: Expression?) -> Bool {
+  declared := type_ or { return false }
+  key := head_key(unrefined(declared)) or { return false }
+  match type_definition_of(index: walk.logic.index, key) {
+    Some(definition) => definition.form is TypeDefinition { distinct_: true, .. },
+    None => false,
   }
 }
 
@@ -3474,6 +3485,10 @@ fn eval_call(
           },
           None => (),
         }
+        match converted_where_it_fits(mut walk, frame, expression, value: values[0], node) {
+          Some(term) => return term,
+          None => (),
+        }
       }
     },
     _ => (),
@@ -5403,6 +5418,9 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       chunk_vector_read(mut walk, frame, expression, target, arguments, read, node)
     },
     Construct { named, value } => {
+      if is_distinct(walk, type_: expression.type_) {
+        return eval(mut walk, mut frame, expression: value, start)
+      }
       sort := match expression.type_ {
         Some(declared) => sort_of(logic: mut walk.logic, type_: declared),
         None => BooleanSort,
@@ -5519,6 +5537,19 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
     },
     FieldAccess { record, field } => {
       whole := eval(mut walk, mut frame, expression: record, start)
+      if field == structural_key("value") && is_distinct(walk, type_: record.type_) {
+        match expression.type_ {
+          Some(declared) => take_type_facts(
+            mut walk,
+            mut frame,
+            type_: declared,
+            start: None,
+            value: whole,
+          ),
+          None => (),
+        }
+        return whole
+      }
       match datatype_at(walk, term: whole) {
         Some(datatype) => {
           read := if has_constructor(walk, datatype, constructor: whole_constructor()) {
@@ -6073,6 +6104,42 @@ fn item_gotten(mut walk: Walk, list, index: Int, result: Sort) -> Int? {
     terms:     mut walk.logic.terms,
     operator:  smt_terms.IfThenElse,
     arguments: [inside, present, absent],
+  ) except { return None }
+}
+
+/// A fallible integer conversion (`u32(x)`, of a `Result`) as a term: `Ok(value)` where `value` fits the target type, else a value nothing is known of. None when the result is not a `Result` of a machine integer.
+fn converted_where_it_fits(
+  mut walk: Walk,
+  frame: Frame,
+  expression: Expression,
+  value: Int,
+  node: usize?,
+) -> Int? {
+  declared := expression.type_?
+  datatype := match sort_of(logic: mut walk.logic, type_: declared) {
+    DatatypeSort { name } => name,
+    _ => return None,
+  }
+  ok := constructor_of(walk, datatype, named: walk.logic.keys.ok_member?)?
+  target := type_arguments(unrefined(declared)).first()?
+  kind := machine_integer(index: walk.logic.index, type_: unrefined(target))?
+  (_, inside, _) := range_claim(mut walk, kind, value)
+  fitted := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Construct { datatype, constructor: ok },
+    arguments: [value],
+  ) except { return None }
+  other := result_unknown(
+    mut walk,
+    frame,
+    expression,
+    node,
+    role: "result of a conversion out of range",
+  )
+  apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.IfThenElse,
+    arguments: [inside, fitted, other],
   ) except { return None }
 }
 
@@ -7917,7 +7984,8 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
           expression: condition,
           start:      layout.contracts[place],
         )
-        oblige(mut walk, frame, kind: EnsuresAtReturn, node, goal, blocked: None)
+        read := with_facts_read(frame, before: frame, after: reader)
+        oblige(mut walk, frame: read, kind: EnsuresAtReturn, node, goal, blocked: None)
       },
       _ => (),
     }
