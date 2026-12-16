@@ -1,6 +1,10 @@
 //! The build's types: one table of every module's types, each placed type's id, and substitution worked out once per type and bindings.
 
-use syntax.tree.{Expression, Hole, NodeIndex}
+use syntax.tree.{Expression, Hole, NodeIndex, Id, Global, TypeDefinition}
+use stored.index.{Index, TypeEntry, entry_of}
+use stored.layout.type_definition_parameters
+use stored.types.unrefined
+use stored.evaluate.is_compile_time_type
 use syntax.program.Package
 use interning.table.{
   Table,
@@ -13,12 +17,17 @@ use interning.table.{
   node_over,
   merge_overlay,
   renumbered,
+  Facts,
+  no_facts,
+  fact_of,
+  keep_fact,
 }
 use stored.type_table.{
   TypeNode,
   ParameterPart,
   FieldPart,
   AppliedNode,
+  NamedNode,
   TupleNode,
   SumNode,
   FunctionNode,
@@ -312,4 +321,181 @@ pub fn renumbered_type(renumbering: TypesRenumbering, id: NodeId) -> NodeId {
 /// A bindings id a task gave, in the merged table.
 pub fn renumbered_bindings(renumbering: TypesRenumbering, id: NodeId) -> NodeId {
   renumbered(base_len: renumbering.base_bindings, ids: renumbering.bindings, id)
+}
+
+/// A refinement name's definition by id: its type parameters' binders and the type it refines.
+pub type RefinementBase = { pub binders: []NodeIndex, pub base: NodeId }
+
+/// What is worked out once per type: each refinement name's base (`without_names_of`), and for each frozen type whether substitution can change it and whether its values exist only while compiling.
+pub type TypeFacts = {
+  pub bases:        Dict[Id, RefinementBase],
+  pub changes:      Facts[Bool],
+  pub compile_time: Facts[Bool],
+}
+
+/// The facts of `types` under the names of `index`: refinement names' bases interned into `types`, then each frozen type's facts from its parts' (parts are numbered below their type).
+pub fn type_facts(mut types: Types, index: Index) -> TypeFacts {
+  mut bases: Dict[Id, RefinementBase] = Dict {}
+  for key in index.refinement_names.to_list() {
+    match entry_of(index, key) {
+      Some(TypeEntry { definition, .. }) => match definition.form {
+        TypeDefinition { value, .. } => {
+          binders: []NodeIndex = type_definition_parameters(definition)
+          mut bases.insert(
+            key,
+            value: RefinementBase {
+              binders,
+              base: intern_type(table: mut types.table, type_: unrefined(value)),
+            },
+          )
+        },
+        _ => {},
+      },
+      _ => {},
+    }
+  }
+  mut facts := TypeFacts { bases, changes: no_facts(), compile_time: no_facts() }
+  overlay := types_overlay(types)
+  mut at: u32 = 0
+  while usize(at) < types.table.nodes.len()
+    decreases types.table.nodes.len() - usize(at) {
+    id := NodeId(at)
+    changes := changes_of(types, overlay, facts, type_: id)
+    compile_time := compile_time_of(types, overlay, facts, index, type_: id)
+    keep_fact(facts: mut facts.changes, id, value: changes)
+    keep_fact(facts: mut facts.compile_time, id, value: compile_time)
+    at += 1
+  }
+  facts
+}
+
+/// Whether substituting can change `type_`: `changes_in_substitution` by id.
+pub fn changes_of(types: Types, overlay: TypesOverlay, facts: TypeFacts, type_: NodeId) -> Bool {
+  match fact_of(facts: facts.changes, id: type_) {
+    Some(known) => {
+      return known
+    },
+    None => {},
+  }
+  match node_over(base: types.table, overlay: overlay.types, id: type_) {
+    Some(node) => match node {
+      ParameterNode { .. } => true,
+      KnownNode { .. } => true,
+      SelfNode => true,
+      RefinedNode { .. } => true,
+      AppliedNode { arguments, .. } => arguments.any(
+        argument -> changes_of(types, overlay, facts, type_: argument),
+      ),
+      TupleNode { elements } => elements.any(
+        element -> changes_of(types, overlay, facts, type_: element),
+      ),
+      SumNode { members } => members.any(
+        member -> changes_of(types, overlay, facts, type_: member),
+      ),
+      NamedRefinementNode { inner, .. } => changes_of(types, overlay, facts, type_: inner),
+      FunctionNode { parameters, result } => parameters.any(
+        part -> changes_of(types, overlay, facts, type_: part.type_),
+      )
+        || changes_of(types, overlay, facts, type_: result),
+      RecordNode { fields, .. } => fields.any(
+        part -> changes_of(types, overlay, facts, type_: part.type_),
+      ),
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// Whether values of `type_` exist only while compiling: `is_compile_time_type` by id.
+pub fn compile_time_of(
+  types: Types,
+  overlay: TypesOverlay,
+  facts: TypeFacts,
+  index: Index,
+  type_: NodeId,
+) -> Bool {
+  match fact_of(facts: facts.compile_time, id: type_) {
+    Some(known) => {
+      return known
+    },
+    None => {},
+  }
+  match node_over(base: types.table, overlay: overlay.types, id: type_) {
+    Some(node) => match node {
+      NamedNode { key } => is_compile_time_type(
+        index,
+        type_: Expression { type_: None, form: Global { key } },
+      ),
+      AppliedNode { generic, arguments } => compile_time_of(
+        types,
+        overlay,
+        facts,
+        index,
+        type_: generic,
+      )
+        || arguments.any(
+          argument -> compile_time_of(types, overlay, facts, index, type_: argument),
+        ),
+      TupleNode { elements } => elements.any(
+        element -> compile_time_of(types, overlay, facts, index, type_: element),
+      ),
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// `type_` without the refinements at its top, with a refinement name (`Natural`) replaced by the type it refines: `without_names` by id.
+pub fn without_names_of(
+  types: Types,
+  mut overlay: TypesOverlay,
+  facts: TypeFacts,
+  type_: NodeId,
+) -> NodeId {
+  plain := unrefined_id(types, overlay, type_)
+  key := head_key_of(types, overlay, type_: plain) or { return plain }
+  refined := facts.bases.get(key) or { return plain }
+  arguments := arguments_of(types, overlay, type_: plain)
+  bindings := bindings_of(types, mut overlay, binders: refined.binders, arguments)
+  base := subst(types, mut overlay, type_: refined.base, bindings, self_type: None)
+  without_names_of(types, mut overlay, facts, type_: base)
+}
+
+/// What lowering's `concrete` gives of a type it reads: `type_` under `bindings` and `self_type`, then `without_names_of`.
+pub fn concrete_of(
+  types: Types,
+  mut overlay: TypesOverlay,
+  facts: TypeFacts,
+  type_, bindings: NodeId,
+  self_type: NodeId?,
+) -> NodeId {
+  substituted := subst(types, mut overlay, type_, bindings, self_type)
+  without_names_of(types, mut overlay, facts, type_: substituted)
+}
+
+/// `type_` without the refinements at its top.
+fn unrefined_id(types: Types, overlay: TypesOverlay, type_: NodeId) -> NodeId {
+  match node_over(base: types.table, overlay: overlay.types, id: type_) {
+    Some(RefinedNode { base, .. }) => unrefined_id(types, overlay, type_: base),
+    _ => type_,
+  }
+}
+
+/// The key of the named type heading `type_`, through applications and refinements.
+fn head_key_of(types: Types, overlay: TypesOverlay, type_: NodeId) -> Id? {
+  match node_over(base: types.table, overlay: overlay.types, id: type_) {
+    Some(NamedNode { key }) => key,
+    Some(AppliedNode { generic, .. }) => head_key_of(types, overlay, type_: generic),
+    Some(RefinedNode { base, .. }) => head_key_of(types, overlay, type_: base),
+    _ => None,
+  }
+}
+
+/// The type arguments of an applied type; none for any other.
+fn arguments_of(types: Types, overlay: TypesOverlay, type_: NodeId) -> []NodeId {
+  match node_over(base: types.table, overlay: overlay.types, id: type_) {
+    Some(AppliedNode { arguments, .. }) => arguments,
+    Some(RefinedNode { base, .. }) => arguments_of(types, overlay, type_: base),
+    _ => [],
+  }
 }
