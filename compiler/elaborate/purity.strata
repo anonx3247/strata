@@ -290,8 +290,7 @@ fn reach_of(
         child_word := flat.children.get(place) or 0
         child := usize(child_word)
         if flat.kinds.get(child) == Some(ParameterKind) {
-          mode_at := usize(word_field(flat, node: child, k: 0))
-          if word_field(flat, node: child, k: mode_at) == CAPABILITY_PLACE {
+          if word_field(flat, node: child, k: 0) == CAPABILITY_PLACE {
             impure = true
           }
         }

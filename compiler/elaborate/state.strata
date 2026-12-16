@@ -20,8 +20,8 @@ use syntax.tree.{
 }
 use syntax.program.Problem
 use syntax.flat.{children_count, expression_child_count, expression_kind, pattern_kind}
-use syntax.walk.{Node, PatternNode, ExpressionNode}
-use syntax.flat_builder.{FlatBuilder, empty_builder, record, record_payload, record_whole}
+use syntax.walk.{Node, PatternNode}
+use syntax.flat_builder.{FlatBuilder, empty_builder, record, record_expression_payload, record_pattern_payload, record_whole}
 use syntax.sugar.integer_spelling
 use elaborate.world.{World, Type, Entry, with_derived_name}
 use stored.types.structural_id
@@ -474,7 +474,7 @@ pub fn make_pattern(
     kind:        pattern_kind(pattern),
     child_count: children_count(PatternNode(pattern)),
   )
-  record_payload(builder: mut state.builder, index, node: PatternNode(pattern))
+  record_pattern_payload(builder: mut state.builder, index, pattern)
   MadePattern { pattern, index }
 }
 
@@ -940,7 +940,7 @@ pub fn make(mut state: State, position: usize, declared: Type, form: ExpressionF
   if is_deferred(form) {
     mut state.deferred_nodes.push(DeferredNode { index, form })
   } else {
-    record_payload(builder: mut state.builder, index, node: ExpressionNode(made))
+    record_expression_payload(builder: mut state.builder, index, expression: made)
   }
   made
 }

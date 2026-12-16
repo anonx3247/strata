@@ -2,6 +2,42 @@
 //! A node's words are its fields in a fixed order for its kind, one word each, so field k of node i is `payloads[payload_starts[i] + k]`: a number, a flag, an id (its slot above its number), a text (its offset in `texts` above its length). A field of a variable size (a list, an option, a record or a sum that is not a node) is one word too, the offset from the node's first word of its words, which come after the node's fixed fields in the generic impls' layout (SPEC.md 6.6): a record its fields in order, a sum its member's place then its fields, a list its length then its items, an option 0 or 1 then its item. A child node is no word at all.
 
 use syntax.tree.{
+  Local,
+  KnownType,
+  Global,
+  Construct,
+  FieldAccess,
+  Atom,
+  Named,
+  TupleElement,
+  Break,
+  Text,
+  Continue,
+  It,
+  SelfValue,
+  AnyValue,
+  And,
+  Or,
+  Implies,
+  Iff,
+  Not,
+  Return,
+  If,
+  Is,
+  Await,
+  Move,
+  Mock,
+  Old,
+  Refinement,
+  Block,
+  Tuple,
+  ListLiteral,
+  TupleType,
+  SumType,
+  Hole,
+  TypeApplication,
+  Wildcard,
+  Binding,
   Definition,
   Expression,
   Pattern,
@@ -84,6 +120,8 @@ pub type PayloadWriter = {
   /// The run's module number of each slot, in the order first named.
   pub slots:   []u32 = [],
   pub slot_of: Dict[u32, u32] = Dict {},
+  /// Each module number below `DENSE_MODULES`'s slot plus 1, 0 for none yet: the slots of the usual modules without a lookup.
+  pub dense_slots: []u32 = [],
   /// How deep inside a field of variable size the writer is: 0 at the node's fixed fields.
   pub depth: usize = 0,
   /// Whether the next sum written is the node's form, whose member its kind names.
@@ -201,8 +239,25 @@ fn close_field(mut writer: PayloadWriter) {
   writer.depth -= 1
 }
 
+/// The module numbers below which slots are found by index.
+let DENSE_MODULES: u32 = 1048576
+
 /// The slot of a module number, given one when first named.
 fn slot_of(mut writer: PayloadWriter, module_id: u32) -> u32 {
+  if module_id < DENSE_MODULES {
+    at := usize(module_id)
+    known: u32 = writer.dense_slots.get(at) or 0
+    if known > 0 {
+      return known - 1
+    }
+    while writer.dense_slots.len() <= at {
+      mut writer.dense_slots.push(0)
+    }
+    slot := u32(writer.slots.len()) except 0
+    mut writer.slots.push(module_id)
+    mut writer.dense_slots.put(index: at, item: slot + 1)
+    return slot
+  }
   match writer.slot_of.get(module_id) {
     Some(slot) => slot,
     None => {
@@ -289,6 +344,42 @@ pub fn type_place(flat: FlatDefinition, node: usize) -> u32 {
 /// The next value of a type read back.
 fn taken[T: FlatDecode](mut reader: PayloadReader) -> T ! TreeDecodeError {
   T.take_field(mut reader)
+}
+
+/// Writes an expression's own fields, as `put_node_payload` does, with the usual forms written word by word.
+pub fn put_expression_payload(mut writer: PayloadWriter, expression: Expression) {
+  match expression.form {
+    Local { binder } | KnownType { binder } => mut writer.words.push(u64(binder)),
+    Global { key } | Construct { named: key, .. } | FieldAccess { field: key, .. } | Atom { id: key } | Named { id: key, .. } => {
+      put_id(mut writer, key)
+    },
+    TupleElement { index, .. } => mut writer.words.push(u64(index)),
+    Break { loops } => mut writer.words.push(u64(loops)),
+    Text { value } => put_text(mut writer, text: value),
+    SelfType | Continue | It | SelfValue | AnyValue | And { .. } | Or { .. } | Implies { .. } | Iff { .. } | Not { .. } | Return { .. } | If { .. } | Is { .. } | Await { .. } | Move { .. } | Mock { .. } | Old { .. } | Refinement { .. } => (),
+    Block { statements, .. } => {
+      mut writer.words.push(1)
+      mut writer.words.push(u64(statements.len()))
+    },
+    Tuple { elements } | ListLiteral { elements } | TupleType { elements } | SumType { members: elements } | Hole { choices: elements } | TypeApplication { arguments: elements, .. } => {
+      mut writer.words.push(1)
+      mut writer.words.push(u64(elements.len()))
+    },
+    _ => put_node_payload(mut writer, node: ExpressionNode(expression)),
+  }
+}
+
+/// Writes a pattern's own fields, as `put_node_payload` does, with the usual forms written word by word.
+pub fn put_pattern_payload(mut writer: PayloadWriter, pattern: Pattern) {
+  match pattern.form {
+    Wildcard => (),
+    Binding { mutable } => mut writer.words.push(if mutable {
+      1
+    } else {
+      0
+    }),
+    _ => put_node_payload(mut writer, node: PatternNode(pattern)),
+  }
 }
 
 /// Writes a node's own fields: its children write nothing.
