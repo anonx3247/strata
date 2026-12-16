@@ -2,6 +2,58 @@
 //! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee, but for the parameters it keeps (`kept_parameters`): the callee holds those from its first block on, and a caller hands over its own holder where the call is the value's one use in its block and nothing lent from the value, or from a value it is a view of, is read after the call (`hands_over`). A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
+use backend.mir.flat.{
+  AssembleOpcode,
+  BitWordOpcode,
+  CallAddressOpcode,
+  CallNamedOpcode,
+  Code,
+  CompareOpcode,
+  ExtendOpcode,
+  ExtractWordOpcode,
+  FloatFunctionOpcode,
+  FloatRoundedOpcode,
+  FunctionAddressOpcode,
+  GlobalAddressOpcode,
+  InsertWordOpcode,
+  IntegerAddressOpcode,
+  IntegerConstantOpcode,
+  LoadOpcode,
+  OnVectorsOpcode,
+  Opcode,
+  OverflowsOpcode,
+  PartAddressOpcode,
+  ReadSlotOpcode,
+  ReleaseOpcode,
+  ReplaceOpcode,
+  SameOpcode,
+  SlotAddressOpcode,
+  StoreOpcode,
+  SwapSlotOpcode,
+  TextAddressOpcode,
+  TruncateOpcode,
+  UniqueOpcode,
+  WordArithmeticOpcode,
+  WriteSlotOpcode,
+  block_count,
+  decode,
+  defines_at,
+  encode,
+  first_of,
+  instructions_of,
+  kind_of_number,
+  name_at,
+  opcode_at,
+  pushed_instruction,
+  reads_value_at,
+  second_of,
+  terminator_at,
+  third_of,
+  value_count,
+  values_at,
+  moved_block,
+  repeated_instruction,
+}
 use parallel.spread.spread
 use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
@@ -31,8 +83,6 @@ use backend.mir.{
   Bit,
   Nothing,
   IntegerConstant,
-  Extend,
-  Truncate,
   Assemble,
   ExtractWord,
   InsertWord,
@@ -42,10 +92,7 @@ use backend.mir.{
   GlobalAddress,
   WordArithmetic,
   Overflows,
-  FloatRounded,
-  FloatFunction,
   BitWord,
-  OnVectors,
   Load,
   Store,
   Replace,
@@ -78,7 +125,6 @@ use backend.mir.{
   counts_balance,
   owning_routines,
   values_read,
-  reads_value,
   well_formed,
 }
 
@@ -114,13 +160,15 @@ law parameters_stay_borrowed(program: Program, routine: Routine)
 law counting_keeps_the_work(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds same_work(
-    before: without_copies(
-      facts: complete_kinds(
-        results: result_kinds(program),
-        kept:    kept_parameters(program).get(routine.name) or { Set {} },
-        routine,
+    before: decode(
+      code: without_copies(
+        facts: complete_kinds(
+          results: result_kinds(program),
+          kept:    kept_parameters(program).get(routine.name) or { Set {} },
+          code:    encode(routine),
+        ),
+        code:  encode(routine),
       ),
-      routine,
     ),
     after:  counted(results: result_kinds(program), keeping: kept_parameters(program), routine),
   )
@@ -195,7 +243,7 @@ pub fn holds_no_owned_twice(owned: Set[String], routine: Routine) -> Bool {
 
 /// Whether no `Dup` or `Drop` of a routine is of one of its `plain_words`.
 pub fn counts_no_plain_word(_routine: Routine) -> Bool {
-  plain := plain_words(_routine)
+  plain := plain_words(code: encode(routine: _routine))
   for block in _routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
@@ -217,28 +265,35 @@ pub fn counts_no_plain_word(_routine: Routine) -> Bool {
 }
 
 /// The values of a routine that are never a block's address, flagged by index: those `never_counted` makes but an aggregate's words, then, in one more walk, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it.
-fn plain_words(_routine: Routine) -> []Bool {
-  mut never := filled_list(count: _routine.value_kinds.len(), item: false)
-  mut mixed := filled_list(count: _routine.slots, item: false)
-  for block in _routine.blocks {
-    for instruction in block.instructions {
-      if never_counted(instruction.operation)
-        && !is_aggregate_part(instruction.operation)
-        && instruction.defines.value < never.len() {
-        mut never.put(index: instruction.defines.value, item: true)
+fn plain_words(code: Code) -> []Bool {
+  mut never := filled_list(count: value_count(code), item: false)
+  mut mixed := filled_list(count: code.header.slots, item: false)
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      if never_counted(opcode_at(code, at))
+        && !is_aggregate_part(opcode_at(code, at))
+        && defines_at(code, at).value < never.len() {
+        mut never.put(index: defines_at(code, at).value, item: true)
       }
     }
   }
-  for block in _routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        SlotAddress(slot) => mut mixed.put(index: slot.value, item: true),
-        WriteSlot { slot, value } => {
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      match opcode_at(code, at) {
+        SlotAddressOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          mut mixed.put(index: slot.value, item: true)
+        },
+        WriteSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          value := ValueIndex(second_of(code, at))
           if !flagged(never, value) {
             mut mixed.put(index: slot.value, item: true)
           }
         },
-        SwapSlot { slot, value } => {
+        SwapSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          value := ValueIndex(second_of(code, at))
           if !flagged(never, value) {
             mut mixed.put(index: slot.value, item: true)
           }
@@ -247,13 +302,22 @@ fn plain_words(_routine: Routine) -> []Bool {
       }
     }
   }
-  for block in _routine.blocks {
-    for instruction in block.instructions {
-      own := instruction.defines
-      is_plain := match instruction.operation {
-        ReadSlot(slot) => !mixed.item(slot.value),
-        SwapSlot { slot, .. } => !mixed.item(slot.value),
-        Same(value) => flagged(never, value),
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      own := defines_at(code, at)
+      is_plain := match opcode_at(code, at) {
+        ReadSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          !mixed.item(slot.value)
+        },
+        SwapSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          !mixed.item(slot.value)
+        },
+        SameOpcode => {
+          value := ValueIndex(first_of(code, at))
+          flagged(never, value)
+        },
         _ => false,
       }
       if is_plain && own.value < never.len() {
@@ -631,8 +695,8 @@ fn parameters_in[I: Indexed](
   of.get(key) or index_set()
 }
 
-fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
-  count := direct.parameters.len()
+fn hand_offs(facts: Facts, code: Code) -> HandOffs {
+  count := code.header.parameters.len()
   mut parameters_of: IndexDict[ValueIndex, IndexSet[ValueIndex]] = index_dict()
   for parameter in 0..count {
     mut one: IndexSet[ValueIndex] = index_set()
@@ -644,18 +708,20 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
   mut given_of: []IndexSet[ValueIndex] = []
   mut calls: []Handing = []
   mut at: usize = 0
-  for block in direct.blocks {
+  for block_at in 0..block_count(code) {
     mut given: IndexSet[ValueIndex] = index_set()
-    for instruction in block.instructions {
+    for here in instructions_of(code, block: block_at) {
       if at > 0 {
         for parameter in 0..count {
-          if reads_value(instruction.operation, value: parameter) {
+          if reads_value_at(code, at: here, value: parameter) {
             mut refused.insert(ValueIndex(parameter))
           }
         }
       }
-      match instruction.operation {
-        WriteSlot { slot, value } => {
+      match opcode_at(code, at: here) {
+        WriteSlotOpcode => {
+          slot := SlotIndex(first_of(code, at: here))
+          value := ValueIndex(second_of(code, at: here))
           giving := facts.slots.contains(slot) && !facts.lent.contains(slot)
           if value.value < count {
             if !facts.lent.contains(slot) {
@@ -673,35 +739,50 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
             }
           }
         },
-        ReadSlot(slot) => {
+        ReadSlotOpcode => {
+          slot := SlotIndex(first_of(code, at: here))
           owners: IndexSet[ValueIndex] = own_slots.get(slot) or index_set()
           if owners.len() > 0 {
-            joined := parameters_in(of: parameters_of, key: instruction.defines).union(owners)
-            mut parameters_of.insert(key: instruction.defines, value: joined)
+            joined := parameters_in(of: parameters_of, key: defines_at(code, at: here)).union(
+              owners,
+            )
+            mut parameters_of.insert(key: defines_at(code, at: here), value: joined)
           }
         },
-        Same(value) => {
+        SameOpcode => {
+          value := ValueIndex(first_of(code, at: here))
           from := parameters_in(of: parameters_of, key: value)
           if from.len() > 0 {
-            joined := parameters_in(of: parameters_of, key: instruction.defines).union(from)
-            mut parameters_of.insert(key: instruction.defines, value: joined)
+            joined := parameters_in(of: parameters_of, key: defines_at(code, at: here)).union(from)
+            mut parameters_of.insert(key: defines_at(code, at: here), value: joined)
           }
         },
-        Store { value, .. } => {
+        StoreOpcode => {
+          value := ValueIndex(third_of(code, at: here))
           mut given.insert_all(parameters_in(of: parameters_of, key: value))
         },
-        Replace { value, .. } => {
+        ReplaceOpcode => {
+          value := ValueIndex(third_of(code, at: here))
           mut given.insert_all(parameters_in(of: parameters_of, key: value))
         },
-        Unique { value, .. } => {
+        UniqueOpcode => {
+          value := ValueIndex(first_of(code, at: here))
           mut given.insert_all(parameters_in(of: parameters_of, key: value))
         },
-        SwapSlot { slot, value } => {
+        SwapSlotOpcode => {
+          slot := SlotIndex(first_of(code, at: here))
+          value := ValueIndex(second_of(code, at: here))
           if facts.slots.contains(slot) {
             mut given.insert_all(parameters_in(of: parameters_of, key: value))
           }
         },
-        CallNamed { function, arguments } => {
+        CallNamedOpcode => {
+          function := name_at(code, number: first_of(code, at: here))
+          arguments := values_at(
+            code,
+            start: second_of(code, at: here),
+            count: third_of(code, at: here),
+          )
           mut position: usize = 0
           for argument in arguments {
             parameters := parameters_in(of: parameters_of, key: argument)
@@ -714,12 +795,12 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
         _ => {},
       }
     }
-    match block.end {
+    match terminator_at(code, block: block_at) {
       ReturnValue(value) => {
         if at > 0 && value.value < count {
           mut refused.insert(value)
         }
-        if is_counted(direct.result_kind) && !direct.lends {
+        if is_counted(code.header.result_kind) && !code.header.lends {
           mut given.insert_all(parameters_in(of: parameters_of, key: value))
         }
       },
@@ -733,18 +814,18 @@ fn hand_offs(facts: Facts, direct: Routine) -> HandOffs {
     mut given_of.push(given)
     at += 1
   }
-  HandOffs { refused, given: given_of, calls, ends: block_ends(direct) }
+  HandOffs { refused, given: given_of, calls, ends: block_ends(code) }
 }
 
 /// How each block of a routine ends (`BlockEnd`), by its index.
-fn block_ends(_routine: Routine) -> []BlockEnd {
-  mut ends: []BlockEnd = list_with_room(room: _routine.blocks.len())
-  for block in _routine.blocks {
-    end := match block.end {
+fn block_ends(code: Code) -> []BlockEnd {
+  mut ends: []BlockEnd = list_with_room(room: block_count(code))
+  for block_at in 0..block_count(code) {
+    end := match terminator_at(code, block: block_at) {
       Unreachable => Settled(true),
       ReturnValue(_) => Settled(false),
       ReturnNothing => Settled(false),
-      _ => Follows(successors(block.end)),
+      _ => Follows(successors(terminator_at(code, block: block_at))),
     }
     mut ends.push(end)
   }
@@ -758,7 +839,7 @@ type BlockEnd =
 
 /// Whether a routine gives the parameter `parameter` to a place on every path from its start to a return, as far as `keeping` says of its callees; `hand_offs` is what `hand_offs` finds of its `direct` routine.
 fn gives_on_every_path(
-  direct: Routine,
+  direct: Code,
   hand_offs: HandOffs,
   keeping: Dict[String, Set[ValueIndex]],
   parameter: ValueIndex,
@@ -809,15 +890,17 @@ fn gives_on_every_path(
 }
 
 /// Adds to `unknown` the parameters of each routine `routine` calls that are given a value the pass can't say is counted or never a block's address: a caller of one could give it no holder, so the callee can't keep it.
-fn unknown_arguments(facts: Facts, routine: Routine, mut unknown: Dict[String, Set[ValueIndex]]) {
+fn unknown_arguments(facts: Facts, code: Code, mut unknown: Dict[String, Set[ValueIndex]]) {
   mut plain: IndexSet[ValueIndex] = index_set()
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      if never_counted(instruction.operation) {
-        mut plain.insert(instruction.defines)
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      if never_counted(opcode_at(code, at)) {
+        mut plain.insert(defines_at(code, at))
       }
-      match instruction.operation {
-        CallNamed { function, arguments } => {
+      match opcode_at(code, at) {
+        CallNamedOpcode => {
+          function := name_at(code, number: first_of(code, at))
+          arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
           mut position: usize = 0
           for argument in arguments {
             if !facts.values.contains(argument) && !plain.contains(argument) {
@@ -846,9 +929,9 @@ pub fn library_misuse(_program: Program, library: Dict[String, LibraryRoutine]) 
     }
   }
   for routine in _program.functions {
-    facts := complete_kinds(results, kept: Set {}, routine)
+    facts := complete_kinds(results, kept: Set {}, code: encode(routine))
     mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
-    unknown_arguments(facts, routine, mut unknown)
+    unknown_arguments(facts, code: encode(routine), mut unknown)
     for (name, positions) in unknown.items() {
       match library.get(name) {
         Some(called) => if positions.intersection(called.kept).len() > 0 {
@@ -891,7 +974,7 @@ fn keeping_and_prepared(
       mut unknown.insert(key: name, value: before.union(here))
     }
   }
-  mut direct_of: []Routine = []
+  mut direct_of: []Code = []
   mut hand_offs_of: []HandOffs = []
   mut candidates_of: [][]ValueIndex = []
   mut callers: Dict[String, Set[usize]] = Dict {}
@@ -977,7 +1060,7 @@ type Prepared = {
   /// `complete_kinds` of the routine, keeping nothing.
   facts: Facts,
   /// `without_copies` of `facts` and the routine.
-  direct:    Routine,
+  direct:    Code,
   hand_offs: HandOffs,
   unknown:   Dict[String, Set[ValueIndex]],
   held:      []ValueIndex,
@@ -985,10 +1068,11 @@ type Prepared = {
 
 /// `Prepared` for `routine`, at `position` in the program.
 fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared {
-  facts := complete_kinds(results: preparing.results, kept: Set {}, routine)
-  direct := without_copies(facts, routine)
+  code := encode(routine)
+  facts := complete_kinds(results: preparing.results, kept: Set {}, code)
+  direct := without_copies(facts, code)
   mut unknown: Dict[String, Set[ValueIndex]] = Dict {}
-  unknown_arguments(facts, routine, mut unknown)
+  unknown_arguments(facts, code, mut unknown)
   if routine.by_hand || preparing.borrowing.contains(routine.name) {
     return Prepared {
       facts,
@@ -998,7 +1082,7 @@ fn prepared(preparing: Preparing, position: usize, routine: Routine) -> Prepared
       held: [],
     }
   }
-  found := hand_offs(facts, direct)
+  found := hand_offs(facts, code: direct)
   mut held: []ValueIndex = []
   for parameter in 0..routine.parameters.len() {
     if facts.values.contains(ValueIndex(parameter))
@@ -1098,40 +1182,41 @@ impl[I: Indexed] BlockNumbers[I] {
 }
 
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
-noalloc fn never_counted(_operation: Operation) -> Bool {
-  match _operation {
-    IntegerConstant(_) | Extend { .. } | Truncate(_) | Assemble(_) | ExtractWord { .. } | InsertWord { .. } | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | GlobalAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | OnVectors { .. } | SlotAddress(_) | PartAddress { .. } => true,
+noalloc fn never_counted(_opcode: Opcode) -> Bool {
+  match _opcode {
+    IntegerConstantOpcode | ExtendOpcode | TruncateOpcode | AssembleOpcode | ExtractWordOpcode | InsertWordOpcode | TextAddressOpcode | IntegerAddressOpcode | FunctionAddressOpcode | GlobalAddressOpcode | WordArithmeticOpcode | CompareOpcode | OverflowsOpcode | FloatRoundedOpcode | FloatFunctionOpcode | BitWordOpcode | OnVectorsOpcode | SlotAddressOpcode | PartAddressOpcode => true,
     _ => false,
   }
 }
 
 /// Whether an operation makes an aggregate or reads a word of one: its value is counted when lowering says so or a counted slot takes it, as a word read out of a block is.
-noalloc fn is_aggregate_part(_operation: Operation) -> Bool {
-  match _operation {
-    Assemble(_) | ExtractWord { .. } | InsertWord { .. } => true,
+noalloc fn is_aggregate_part(_opcode: Opcode) -> Bool {
+  match _opcode {
+    AssembleOpcode | ExtractWordOpcode | InsertWordOpcode => true,
     _ => false,
   }
 }
 
 /// The kinds of a routine's values and slots, completed: lowering gave the kind of each value it knew the type of; a call's result has the kind its callee gives; a slot has the kind of a value written to it or read from it, and so do the other values written to it and read from it.
-fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: Routine) -> Facts {
-  mut values: KindTable[ValueIndex] = kind_table(count: routine.value_kinds.len())
-  never := plain_words(routine)
+fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], code: Code) -> Facts {
+  mut values: KindTable[ValueIndex] = kind_table(count: value_count(code))
+  never := plain_words(code)
   mut index: usize = 0
-  for kind in routine.value_kinds {
-    if kind is Counted && !flagged(never, index) {
-      mut values.insert(key: ValueIndex(index), value: kind)
+  for number in code.value_kinds {
+    if number != 0 && !flagged(never, index) {
+      mut values.insert(key: ValueIndex(index), value: kind_of_number(code, number))
     }
     index += 1
   }
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        CallNamed { function, .. } => {
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      match opcode_at(code, at) {
+        CallNamedOpcode => {
+          function := name_at(code, number: first_of(code, at))
           match results.get(function) {
             Some(kind) => {
-              if kind is Counted && !values.contains(instruction.defines) {
-                mut values.insert(key: instruction.defines, value: kind)
+              if kind is Counted && !values.contains(defines_at(code, at)) {
+                mut values.insert(key: defines_at(code, at), value: kind)
               }
             },
             None => {},
@@ -1141,15 +1226,16 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: R
       }
     }
   }
-  mut slots: KindTable[SlotIndex] = kind_table(count: routine.slots)
+  mut slots: KindTable[SlotIndex] = kind_table(count: code.header.slots)
   mut changed := true
   while changed {
     changed = false
-    for block in routine.blocks {
-      for instruction in block.instructions {
-        own := instruction.defines
-        match instruction.operation {
-          ReadSlot(slot) => {
+    for block_at in 0..block_count(code) {
+      for at in instructions_of(code, block: block_at) {
+        own := defines_at(code, at)
+        match opcode_at(code, at) {
+          ReadSlotOpcode => {
+            slot := SlotIndex(first_of(code, at))
             if values.contains(own) && !slots.contains(slot) {
               kind := values.kind(own)
               mut slots.insert(key: slot, value: kind)
@@ -1161,7 +1247,9 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: R
               changed = true
             }
           },
-          WriteSlot { slot, value } => {
+          WriteSlotOpcode => {
+            slot := SlotIndex(first_of(code, at))
+            value := ValueIndex(second_of(code, at))
             if values.contains(value) && !slots.contains(slot) {
               kind := values.kind(value)
               mut slots.insert(key: slot, value: kind)
@@ -1173,7 +1261,9 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: R
               changed = true
             }
           },
-          SwapSlot { slot, value } => {
+          SwapSlotOpcode => {
+            slot := SlotIndex(first_of(code, at))
+            value := ValueIndex(second_of(code, at))
             if values.contains(value) && !slots.contains(slot) {
               kind := values.kind(value)
               mut slots.insert(key: slot, value: kind)
@@ -1195,7 +1285,8 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: R
               changed = true
             }
           },
-          Replace { value, .. } => {
+          ReplaceOpcode => {
+            value := ValueIndex(third_of(code, at))
             if values.contains(value) && !values.contains(own) {
               kind := values.kind(value)
               mut values.insert(key: own, value: kind)
@@ -1207,7 +1298,8 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: R
               changed = true
             }
           },
-          Unique { value, .. } => {
+          UniqueOpcode => {
+            value := ValueIndex(first_of(code, at))
             if values.contains(value) && !values.contains(own) {
               kind := values.kind(value)
               mut values.insert(key: own, value: kind)
@@ -1224,24 +1316,28 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], routine: R
       }
     }
   }
-  mut lent := lent_slots(kept, results, values, slots, never, routine)
+  mut lent := lent_slots(kept, results, values, slots, never, code)
   mut pinned: IndexSet[SlotIndex] = index_set()
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        SlotAddress(slot) => mut pinned.insert(slot),
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      match opcode_at(code, at) {
+        SlotAddressOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          mut pinned.insert(slot)
+        },
         _ => {},
       }
     }
   }
-  if routine.lends {
-    for block in routine.blocks {
-      match block.end {
+  if code.header.lends {
+    for block_at in 0..block_count(code) {
+      match terminator_at(code, block: block_at) {
         ReturnValue(value) => {
-          for instruction in block.instructions {
-            match instruction.operation {
-              ReadSlot(slot) => {
-                if instruction.defines == value && !pinned.contains(slot) {
+          for at in instructions_of(code, block: block_at) {
+            match opcode_at(code, at) {
+              ReadSlotOpcode => {
+                slot := SlotIndex(first_of(code, at))
+                if defines_at(code, at) == value && !pinned.contains(slot) {
                   mut lent.insert(slot)
                 }
               },
@@ -1265,28 +1361,34 @@ fn lent_slots(
   values: KindTable[ValueIndex],
   slots: KindTable[SlotIndex],
   never: []Bool,
-  routine: Routine,
+  code: Code,
 ) -> IndexSet[SlotIndex] {
-  mut refused: []Bool = list_with_room(room: routine.slots)
-  for slot in 0..routine.slots {
+  mut refused: []Bool = list_with_room(room: code.header.slots)
+  for slot in 0..code.header.slots {
     mut refused.push(!slots.contains(SlotIndex(slot)))
   }
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        SlotAddress(slot) => mut refused.put(index: slot.value, item: true),
-        SwapSlot { slot, .. } => mut refused.put(index: slot.value, item: true),
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      match opcode_at(code, at) {
+        SlotAddressOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          mut refused.put(index: slot.value, item: true)
+        },
+        SwapSlotOpcode => {
+          slot := SlotIndex(first_of(code, at))
+          mut refused.put(index: slot.value, item: true)
+        },
         _ => {},
       }
     }
   }
-  mut lent: []Bool = list_with_room(room: routine.slots)
-  for slot in 0..routine.slots {
+  mut lent: []Bool = list_with_room(room: code.header.slots)
+  for slot in 0..code.header.slots {
     mut lent.push(!refused.item(slot))
   }
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      if instruction.operation is Release {
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      if opcode_at(code, at) == ReleaseOpcode {
         return index_set()
       }
     }
@@ -1294,26 +1396,43 @@ fn lent_slots(
   mut changed := true
   while changed {
     changed = false
-    mut lasting: []Bool = list_with_room(room: routine.value_kinds.len())
-    for value in 0..routine.value_kinds.len() {
+    mut lasting: []Bool = list_with_room(room: value_count(code))
+    for value in 0..value_count(code) {
       mut lasting.push(
-        value < routine.parameters.len()
+        value < code.header.parameters.len()
           && !kept.contains(ValueIndex(value))
           && values.contains(ValueIndex(value)),
       )
     }
-    for block in routine.blocks {
-      for instruction in block.instructions {
-        own := instruction.defines
-        grows: Bool = match instruction.operation {
-          ReadSlot(slot) => lent.item(slot.value),
-          Same(value) => flagged(lasting, value),
-          Load { address, .. } => flagged(lasting, address),
-          ExtractWord { aggregate, .. } => flagged(lasting, aggregate),
-          CallNamed { function, arguments } => (results.get(function) is Some(Plain)
-            || !values.contains(own))
-            && all_lasting(arguments, lasting, never),
-          WriteSlot { slot, value } => {
+    for block_at in 0..block_count(code) {
+      for at in instructions_of(code, block: block_at) {
+        own := defines_at(code, at)
+        grows: Bool = match opcode_at(code, at) {
+          ReadSlotOpcode => {
+            slot := SlotIndex(first_of(code, at))
+            lent.item(slot.value)
+          },
+          SameOpcode => {
+            value := ValueIndex(first_of(code, at))
+            flagged(lasting, value)
+          },
+          LoadOpcode => {
+            address := ValueIndex(first_of(code, at))
+            flagged(lasting, address)
+          },
+          ExtractWordOpcode => {
+            aggregate := ValueIndex(first_of(code, at))
+            flagged(lasting, aggregate)
+          },
+          CallNamedOpcode => {
+            function := name_at(code, number: first_of(code, at))
+            arguments := values_at(code, start: second_of(code, at), count: third_of(code, at))
+            (results.get(function) is Some(Plain) || !values.contains(own))
+              && all_lasting(arguments, lasting, never)
+          },
+          WriteSlotOpcode => {
+            slot := SlotIndex(first_of(code, at))
+            value := ValueIndex(second_of(code, at))
             if lent.item(slot.value) && !flagged(lasting, value) {
               mut lent.put(index: slot.value, item: false)
               changed = true
@@ -1329,7 +1448,7 @@ fn lent_slots(
     }
   }
   mut chosen: IndexSet[SlotIndex] = index_set()
-  for slot in 0..routine.slots {
+  for slot in 0..code.header.slots {
     if lent.item(slot) {
       mut chosen.insert(SlotIndex(slot))
     }
@@ -1494,7 +1613,7 @@ pub fn counts_nothing_reached(
 }
 
 /// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list, or a plain word seen as a counted value, `value_of` of a word read out of memory) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value, or a `release` written by hand, comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
-fn without_copies(facts: Facts, routine: Routine) -> Routine {
+fn without_copies(facts: Facts, code: Code) -> Code {
   mut written: IndexDict[SlotIndex, s64] = index_dict()
   mut source: IndexDict[SlotIndex, ValueIndex] = index_dict()
   mut refused: IndexSet[SlotIndex] = index_set()
@@ -1503,55 +1622,65 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut lent_reads: IndexDict[ValueIndex, SlotIndex] = index_dict()
   mut held_by_caller: IndexDict[SlotIndex, Operation] = index_dict()
   mut at: s64 = 0
-  mut borrowed: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
-  mut lent_results: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
-  mut plain_words: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
-  for block in routine.blocks {
+  mut borrowed: BlockNumbers[ValueIndex] = block_numbers(count: value_count(code))
+  mut lent_results: BlockNumbers[ValueIndex] = block_numbers(count: value_count(code))
+  mut plain_words: BlockNumbers[ValueIndex] = block_numbers(count: value_count(code))
+  for block_at in 0..block_count(code) {
     if at > 0 {
       mut borrowed.next_block()
       mut lent_results.next_block()
       mut plain_words.next_block()
     }
     mut calls: s64 = 0
-    for instruction in block.instructions {
-      if is_plain_word(instruction.operation) {
-        mut plain_words.set(key: instruction.defines, number: 1)
+    for here in instructions_of(code, block: block_at) {
+      if is_plain_word(opcode_at(code, at: here)) {
+        mut plain_words.set(key: defines_at(code, at: here), number: 1)
       }
-      match instruction.operation {
-        CallNamed { function, arguments } => {
+      match opcode_at(code, at: here) {
+        CallNamedOpcode => {
+          function := name_at(code, number: first_of(code, at: here))
+          arguments := values_at(
+            code,
+            start: second_of(code, at: here),
+            count: third_of(code, at: here),
+          )
           if facts.results.get(function) is Some(Plain) {
-            mut lent_results.set(key: instruction.defines, number: 1)
+            mut lent_results.set(key: defines_at(code, at: here), number: 1)
           } else if may_give_a_place(facts, arguments, plain_words) {
             calls = calls.wrapping_add(1)
           }
         },
-        CallAddress { .. } => {
+        CallAddressOpcode => {
           calls = calls.wrapping_add(1)
         },
-        Release { .. } => {
+        ReleaseOpcode => {
           calls = calls.wrapping_add(1)
         },
-        Same(value) => {
-          if facts.values.contains(instruction.defines) && !facts.values.contains(value) {
-            mut lent_results.set(key: instruction.defines, number: 1)
+        SameOpcode => {
+          value := ValueIndex(first_of(code, at: here))
+          if facts.values.contains(defines_at(code, at: here)) && !facts.values.contains(value) {
+            mut lent_results.set(key: defines_at(code, at: here), number: 1)
           }
         },
-        ReadSlot(slot) => {
+        ReadSlotOpcode => {
+          slot := SlotIndex(first_of(code, at: here))
           if (calls_before.get(slot) or calls) != calls {
             mut refused.insert(slot)
           } else if (written.get(slot) or -1) != at {
             mut read_elsewhere.insert(slot)
           }
           if facts.lent.contains(slot) {
-            mut lent_reads.insert(key: instruction.defines, value: slot)
+            mut lent_reads.insert(key: defines_at(code, at: here), value: slot)
           }
           if facts.slots.contains(slot) && !facts.pinned.contains(slot) {
-            mut borrowed.set(key: instruction.defines, number: 1)
+            mut borrowed.set(key: defines_at(code, at: here), number: 1)
           }
         },
-        WriteSlot { slot, value } => {
+        WriteSlotOpcode => {
+          slot := SlotIndex(first_of(code, at: here))
+          value := ValueIndex(second_of(code, at: here))
           if written.contains(slot)
-            || !(value.value < routine.parameters.len() && !facts.kept.contains(value)
+            || !(value.value < code.header.parameters.len() && !facts.kept.contains(value)
               || borrowed.contains(value)
               || lent_results.contains(value)) {
             mut refused.insert(slot)
@@ -1559,7 +1688,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
           if lent_results.contains(value) {
             mut calls_before.insert(key: slot, value: calls)
           }
-          if value.value < routine.parameters.len() && !facts.kept.contains(value) {
+          if value.value < code.header.parameters.len() && !facts.kept.contains(value) {
             mut held_by_caller.insert(key: slot, value: Same(value))
           } else {
             match lent_reads.get(value) {
@@ -1572,10 +1701,12 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
           mut written.insert(key: slot, value: at)
           mut source.insert(key: slot, value)
         },
-        SwapSlot { slot, .. } => {
+        SwapSlotOpcode => {
+          slot := SlotIndex(first_of(code, at: here))
           mut refused.insert(slot)
         },
-        SlotAddress(slot) => {
+        SlotAddressOpcode => {
+          slot := SlotIndex(first_of(code, at: here))
           mut refused.insert(slot)
         },
         _ => {},
@@ -1593,35 +1724,27 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
     }
   }
   if copies.len() == 0 {
-    return routine
+    return code
   }
-  mut direct := routine
-  if direct.kept.len() > 0 {
-    direct.kept = Set {}
+  mut direct := code
+  if direct.header.kept.len() > 0 {
+    direct.header.kept = Set {}
   }
-  mut index: usize = 0
-  count := direct.blocks.len()
-  while index < count {
-    block := direct.blocks.item(index)
-    if touches_copies(block, copies) {
-      mut direct.blocks.put(
-        index,
-        item: BasicBlock {
-          instructions: instructions_without_copies(block, copies, source, held_by_caller),
-          end: block.end,
-        },
-      )
+  for block in 0..block_count(code: direct) {
+    if touches_copies(code: direct, block, copies) {
+      start := direct.opcodes.len()
+      without_copies_in(code: mut direct, block, copies, source, held_by_caller)
+      moved_block(code: mut direct, block, start)
     }
-    index += 1
   }
   direct
 }
 
-/// Whether a block reads or writes a slot of `copies`.
-fn touches_copies(block: BasicBlock, copies: IndexSet[SlotIndex]) -> Bool {
-  for instruction in block.instructions {
-    match instruction.operation {
-      ReadSlot(slot) | WriteSlot { slot, .. } => if copies.contains(slot) {
+/// Whether `block` reads or writes a slot of `copies`.
+fn touches_copies(code: Code, block: usize, copies: IndexSet[SlotIndex]) -> Bool {
+  for at in instructions_of(code, block) {
+    match opcode_at(code, at) {
+      ReadSlotOpcode | WriteSlotOpcode => if copies.contains(SlotIndex(first_of(code, at))) {
         return true
       },
       _ => {},
@@ -1630,40 +1753,36 @@ fn touches_copies(block: BasicBlock, copies: IndexSet[SlotIndex]) -> Bool {
   false
 }
 
-/// A block's instructions as `without_copies` leaves them: each read of a slot of `copies` is the word written to it (`source`) or held by the caller (`held_by_caller`), and each write of one is left out.
-fn instructions_without_copies(
-  block: BasicBlock,
+/// Adds at the end of the code `block`'s instructions as `without_copies` leaves them: each read of a slot of `copies` is the word written to it (`source`) or held by the caller (`held_by_caller`), and each write of one is left out.
+fn without_copies_in(
+  mut code: Code,
+  block: usize,
   copies: IndexSet[SlotIndex],
   source: IndexDict[SlotIndex, ValueIndex],
   held_by_caller: IndexDict[SlotIndex, Operation],
-) -> []Instruction {
-  mut instructions: []Instruction = list_with_room(room: block.instructions.len())
-  for instruction in block.instructions {
-    match instruction.operation {
-      ReadSlot(slot) => {
-        if copies.contains(slot) {
-          mut instructions.push(
-            Instruction {
-              defines: instruction.defines,
-              gives: Word,
-              operation: held_by_caller.get(slot) or Same(source.get(slot) or ValueIndex(0)),
-            },
-          )
-        } else {
-          mut instructions.push(instruction)
-        }
+) {
+  for at in instructions_of(code, block) {
+    slot := SlotIndex(first_of(code, at))
+    match opcode_at(code, at) {
+      ReadSlotOpcode => if copies.contains(slot) {
+        defined := defines_at(code, at)
+        pushed_instruction(
+          mut code,
+          instruction: Instruction {
+            defines: defined,
+            gives: Word,
+            operation: held_by_caller.get(slot) or Same(source.get(slot) or ValueIndex(0)),
+          },
+        )
+      } else {
+        repeated_instruction(mut code, at)
       },
-      WriteSlot { slot, .. } => {
-        if !copies.contains(slot) {
-          mut instructions.push(instruction)
-        }
+      WriteSlotOpcode => if !copies.contains(slot) {
+        repeated_instruction(mut code, at)
       },
-      _ => {
-        mut instructions.push(instruction)
-      },
+      _ => repeated_instruction(mut code, at),
     }
   }
-  instructions
 }
 
 /// Whether a call may be given a place (a `mut` argument, whose word is an address): one of its arguments is neither a counted value nor a word made by `is_plain_word`.
@@ -1681,10 +1800,10 @@ noalloc fn may_give_a_place(
 }
 
 /// Whether an operation's word is never a place's address nor a block's: a constant, arithmetic, a comparison.
-noalloc fn is_plain_word(_operation: Operation) -> Bool {
-  match _operation {
-    SlotAddress(_) | PartAddress { .. } => false,
-    _ => never_counted(_operation),
+noalloc fn is_plain_word(_opcode: Opcode) -> Bool {
+  match _opcode {
+    SlotAddressOpcode | PartAddressOpcode => false,
+    _ => never_counted(_opcode),
   }
 }
 
@@ -2500,8 +2619,8 @@ pub fn counted(
     return routine
   }
   kept: Set[ValueIndex] = keeping.get(routine.name) or { Set {} }
-  facts := complete_kinds(results, kept, routine)
-  counted_from(facts, direct: without_copies(facts, routine), keeping, routine)
+  facts := complete_kinds(results, kept, code: encode(routine))
+  counted_from(facts, code: without_copies(facts, code: encode(routine)), keeping, routine)
 }
 
 /// `counted`, taking the facts and copies left out from `prepared` when the routine keeps nothing: `prepared` found them keeping nothing too.
@@ -2513,7 +2632,7 @@ fn counted_reusing(
 ) -> Routine {
   match prepared {
     Some(found) => if !routine.by_hand && keeping.get(routine.name) is None {
-      counted_from(facts: found.facts, direct: found.direct, keeping, routine)
+      counted_from(facts: found.facts, code: found.direct, keeping, routine)
     } else {
       counted(results, keeping, routine)
     },
@@ -2524,10 +2643,11 @@ fn counted_reusing(
 /// `counted`, given the routine's facts and the routine without copies those facts give.
 fn counted_from(
   facts: Facts,
-  direct: Routine,
+  code: Code,
   keeping: Dict[String, Set[ValueIndex]],
   routine: Routine,
 ) -> Routine {
+  direct := decode(code)
   kept := facts.kept
   live := live_at_starts(facts, routine: direct)
   afters := [live_after(live, block) for block in direct.blocks]
@@ -2781,9 +2901,15 @@ test the_laws_hold_of_the_samples {
     assert drops_no_parameter(made)
     assert changes_only_unique(made)
     assert same_work(
-      before: without_copies(
-        facts: complete_kinds(results, kept: keeping.get(routine.name) or { Set {} }, routine),
-        routine,
+      before: decode(
+        code: without_copies(
+          facts: complete_kinds(
+            results,
+            kept: keeping.get(routine.name) or { Set {} },
+            code: encode(routine),
+          ),
+          code:  encode(routine),
+        ),
       ),
       after:  made,
     )
@@ -3461,8 +3587,11 @@ law reused_facts_count_alike(
     results,
     keeping,
     prepared: Prepared {
-      facts: complete_kinds(results, kept: Set {}, routine),
-      direct: without_copies(facts: complete_kinds(results, kept: Set {}, routine), routine),
+      facts: complete_kinds(results, kept: Set {}, code: encode(routine)),
+      direct: without_copies(
+        facts: complete_kinds(results, kept: Set {}, code: encode(routine)),
+        code:  encode(routine),
+      ),
       hand_offs,
       unknown,
       held,
@@ -3474,9 +3603,9 @@ law reused_facts_count_alike(
 /// `prepared` finds a routine's facts keeping nothing, and the copies left out those facts give.
 law prepared_keeps_nothing(preparing: Preparing, position: usize, routine: Routine)
   holds prepared(preparing, position, routine).facts
-    == complete_kinds(results: preparing.results, kept: Set {}, routine)
+    == complete_kinds(results: preparing.results, kept: Set {}, code: encode(routine))
     && prepared(preparing, position, routine).direct
       == without_copies(
-        facts: complete_kinds(results: preparing.results, kept: Set {}, routine),
-        routine,
+        facts: complete_kinds(results: preparing.results, kept: Set {}, code: encode(routine)),
+        code:  encode(routine),
       )
