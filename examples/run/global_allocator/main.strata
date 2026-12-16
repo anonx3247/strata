@@ -10,4 +10,6 @@ fn main(cap console: Console) {
     device.gpu.live() > 0
   }
   console.print(f"in main: under gpu {held}")
+  mut ended := device.gpu
+  mut ended.close()
 }
