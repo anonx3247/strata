@@ -1104,9 +1104,8 @@ pub fn arena_inputs_restore(saved: s64 where it != 0) -> s64 {
   0
 }
 
-// ---- allocation sites (STRATA_ALLOCATIONS) ----
-
 /// The slots of the table of allocation sites: each a pair of words, a site's text, then its blocks.
+// ---- allocation sites (STRATA_ALLOCATIONS) ----
 let SITE_SLOTS: s64 = 65536
 
 /// The bytes after the slots, for a line being written.
@@ -1171,7 +1170,10 @@ pub fn strata_allocations_report() -> s64 {
   if heap == 0 {
     return 0
   }
-  table := runtime_atomic_load(address: runtime_load(address: heap, offset: HEAP_REGION), offset: REGION_SITES)
+  table := runtime_atomic_load(
+    address: runtime_load(address: heap, offset: HEAP_REGION),
+    offset:  REGION_SITES,
+  )
   if table == 0 {
     return 0
   }
@@ -1183,7 +1185,11 @@ pub fn strata_allocations_report() -> s64 {
     at += 1
   }
   mut length := written_number(line, at: 0, number: total)
-  length = written_text(line, at: length, text: word_of(" blocks made at the sites noted; the sites that made most:\n"))
+  length = written_text(
+    line,
+    at:   length,
+    text: word_of(" blocks made at the sites noted; the sites that made most:\n"),
+  )
   _ := runtime_write(descriptor: 2, address: line, length)
   mut rank: s64 = 0
   while rank < 40 {
@@ -1191,7 +1197,8 @@ pub fn strata_allocations_report() -> s64 {
     mut best: s64 = 0
     mut looked: s64 = 0
     while looked < SITE_SLOTS {
-      if runtime_load(address: table, offset: 2 * looked + 1) > runtime_load(address: table, offset: 2 * best + 1) {
+      if runtime_load(address: table, offset: 2 * looked + 1)
+        > runtime_load(address: table, offset: 2 * best + 1) {
         best = looked
       }
       looked += 1
@@ -1221,7 +1228,7 @@ fn written_number(line, at, number: s64) -> s64 {
       32
     }
     _ := runtime_store_byte(address: line, offset: place, value: digit)
-    left = left / 10
+    left /= 10
     place -= 1
   }
   at + 12
@@ -1233,9 +1240,12 @@ fn written_text(line, at, text: s64) -> s64 {
   from := runtime_text_address(text)
   mut copied: s64 = 0
   while copied < length {
-    _ := runtime_store_byte(address: line, offset: at + copied, value: runtime_load_byte(address: from, offset: copied))
+    _ := runtime_store_byte(
+      address: line,
+      offset:  at + copied,
+      value:   runtime_load_byte(address: from, offset: copied),
+    )
     copied += 1
   }
   at + length
 }
-
