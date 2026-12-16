@@ -312,24 +312,28 @@ fn parse_definition(mut _p: Parser) -> WrittenDefinition ! ParseError {
   WrittenDefinition { position, name: named.name, public, doc, comments, derives, form: named.form }
 }
 
-/// The bytes after `align` in a type's definition (SPEC.md 10.2): a power of two up to 256.
-fn parse_alignment(mut _p: Parser) -> usize ! ParseError {
+/// The bytes after `align` in a type's definition (SPEC.md 10.2): a constant expression; a literal is a power of two up to 256.
+fn parse_alignment(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
   bytes := match peek(_p).kind {
     IntegerToken(Small(written)) => match usize(written) {
-      Ok(read) => read,
-      Err(_) => 0,
+      Ok(read) => Some(read),
+      Err(_) => Some(0),
     },
-    _ => 0,
+    _ => None,
   }
-  if !is_alignment(bytes) {
-    return ParseError {
-      position,
-      message: "`align` takes a power of two from 1 to 256: the bytes each value lies on",
-    }
+  match bytes {
+    Some(given) => if !is_alignment(bytes: given) {
+      return ParseError { position, message: alignment_message() }
+    },
+    None => {},
   }
-  advance(mut _p)
-  bytes
+  parse_expression_here(mut _p)
+}
+
+/// What a problem says of an `align` that is no alignment.
+pub fn alignment_message() -> String {
+  "`align` takes a power of two from 1 to 256: the bytes each value lies on"
 }
 
 /// Whether `bytes` is an alignment a type may ask for: a power of two up to the 256 bytes core's pages give (`ALIGN_LIMIT_BYTES`).
@@ -348,11 +352,11 @@ fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
     type_parameters := parse_type_parameters(mut _p)!
     pass_punctuation(p: mut _p, mark: MarkAssign)!
     value := parse_type_value(mut _p)!
-    align := if at_identifier(p: _p, text: "align") {
+    align: WrittenExpression? = if at_identifier(p: _p, text: "align") {
       advance(mut _p)
-      parse_alignment(mut _p)!
+      Some(parse_alignment(mut _p)!)
     } else {
-      0
+      None
     }
     Named {
       name: given,

@@ -316,6 +316,7 @@ use backend.lower.narrow.{
   product_range,
 }
 use stored.evaluate.{
+  alignment_bytes,
   evaluate_constant,
   is_refused,
   unevaluated_text,
@@ -2323,13 +2324,13 @@ fn make_record_block(
   filled_block(mut l, mut f, tag, values: ordered, align)
 }
 
-/// The bytes a type's values lie on, written `align N` after its definition (SPEC.md 10.2): 0 for one that asks for none.
+/// The bytes a type's values lie on, written `align N` after its definition (SPEC.md 10.2): 0 for one that asks for none, or whose `align` checking refused.
 fn alignment_of(l: Lowering, type_: Expression) -> usize {
   match head_key(type_) {
     Some(key) => match entry_of(index: l.index, key) {
-      Some(TypeEntry { definition, .. }) => match definition.form {
-        TypeDefinition { align, .. } => align,
-        _ => 0,
+      Some(TypeEntry { definition, .. }) => match alignment_bytes(index: l.index, top: definition) {
+        Ok(bytes) => usize(bytes) except 0,
+        Err(_) => 0,
       },
       _ => 0,
     },
@@ -2581,7 +2582,7 @@ fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <=
   match entry_of(index: l.index, key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
       TypeDefinition { distinct_: is_distinct, value, align, .. } => {
-        if is_distinct || align != 0 || !(unrefined(value).form is RecordType { .. }) {
+        if is_distinct || align is Some(_) || !(unrefined(value).form is RecordType { .. }) {
           return 0
         }
       },

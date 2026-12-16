@@ -192,8 +192,8 @@ type DefinitionForm =
     pub distinct_:       Bool,
     pub type_parameters: []TypeParameter,
     pub value:           Expression,
-    /// The bytes each value of the type lies on, written `align N` after it (SPEC.md 10.2): 0 for none asked.
-    pub align: usize = 0,
+    /// The bytes each value of the type lies on, a constant written `align N` after it (SPEC.md 10.2): None for none asked.
+    pub align: Expression? = None,
   }
   | Contract {
     pub type_parameters: []TypeParameter,

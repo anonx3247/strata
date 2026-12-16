@@ -301,6 +301,18 @@ pub fn type_definition_parameters(_top: Definition) -> []usize {
   nodes
 }
 
+/// The first node of a type definition's `align` value: after its type parameters and its value.
+pub fn alignment_start(_top: Definition) -> usize {
+  match _top.form {
+    TypeDefinition { type_parameters, value, .. } => {
+      mut nodes: []usize = []
+      after := type_parameter_nodes(type_parameters, start: 0, mut nodes)
+      after.wrapping_add(size(ExpressionNode(value)))
+    },
+    _ => 0,
+  }
+}
+
 /// The first node of a constant's value.
 pub fn constant_value_start(_top: Definition) -> usize {
   match _top.form {

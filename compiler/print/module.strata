@@ -426,8 +426,18 @@ fn definition_form(
           ),
         ]
       }
-      if align != 0 {
-        mut parts.push(Words(f" align {align}"))
+      match align {
+        Some(given) => {
+          parts += [
+            Words(" align "),
+            expression(
+              site,
+              part:  placed(written: given, start: next + expression_size(value)),
+              place: Place { ...anywhere(), untyped: true },
+            ),
+          ]
+        },
+        None => {},
       }
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
