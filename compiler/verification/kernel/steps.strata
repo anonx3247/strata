@@ -1444,21 +1444,6 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
       ]
     }
   }
-  if stated.len() == 2 && stated_head == LessEqual {
-    decides := table.get("Integer.at_most_value_holds") or { return [] }
-    decided := table.get("Integer.at_most_value") or { return [] }
-    return [
-      (
-        equal(
-          level:   0,
-          carrier: bool,
-          left:    apply(function: decided, arguments: stated),
-          right:   truth,
-        ),
-        apply(function: decides, arguments: stated + [proof]),
-      ),
-    ]
-  }
   if stated.len() == 2 && Some(stated_head) == table.get("Or") {
     return match either_right(library, goal, left: stated[0], right: stated[1], proof) {
       Some(right) => [right]
