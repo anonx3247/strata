@@ -5400,7 +5400,7 @@ pub fn integer_recursion_lemmas(
           proof: call(function: equation.2, arguments: [n, Name("recursion.held")]),
         },
         Unfold { functions: [name] },
-        Simplify { laws: [Name("recursion.counted")], once_only: false },
+        Simplify { laws: [Name("recursion.counted")], once_only: true },
       ],
     )!
     mut made.push(equation_name)
@@ -5436,12 +5436,10 @@ pub fn integer_recursion_lemmas(
         proof: [Decide(Arithmetic)],
       },
       Simplify {
-        laws: [
-          call(function: f"{name}.step", arguments: moved + [Name("recursion.above")]),
-          Name("recursion.back"),
-        ],
-        once_only: false,
+        laws: [call(function: f"{name}.step", arguments: moved + [Name("recursion.above")])],
+        once_only: true,
       },
+      Simplify { laws: [Name("recursion.back")], once_only: true },
     ],
   ) {
     Ok(larger) => {
