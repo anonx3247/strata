@@ -16,3 +16,10 @@ bound Plain
 bound Counted { release: x }
 out
 true false true
+Some(Ok(1)) Some(Err(no)) None
+true true false
+left l
+right 2
+neither
+none
+true true
