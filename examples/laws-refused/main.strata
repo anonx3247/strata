@@ -1273,3 +1273,17 @@ law negated_order_is_far_above(a, b: Int)
   requires !(a <= b)
   holds b + 1 < a
   by arithmetic
+/// The larger of two lengths.
+fn longer(first, second: usize) -> usize {
+  first.max(second)
+}
+
+/// False: the larger of 3 and 5 is 5.
+law larger_is_first()
+  holds longer(first: 3, second: 5) == 3
+  by compute
+
+/// False: the smaller of -2 and 4 is -2.
+law smaller_is_second()
+  holds (-2).min(4) == 4
+  by compute

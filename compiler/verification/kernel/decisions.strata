@@ -912,7 +912,7 @@ fn negated_twice(_value: NamedTerm) -> NamedTerm {
   )
 }
 
-/// Euclid's division of integers, as core's `/` and `%` on `Int`: `Integer.distance`, `Integer.counted_with` (a function at a count, reached by `Integer.recursor` from 0), `Integer.evaluated_into` (a continuation given an integer's value, read once, as such a count with its sign; `Integer.evaluated_into_gives` states it is the continuation at the integer), `Integer.counted_quotient` (the quotient of a count: the greatest `k <= n` with `k * m <= n`, by recursion on `k` down from `n`, each round reading the one below once), `Integer.floor`, `Integer.divide` and `Integer.remainder`, with the division identity `a == b * (a / b) + a % b`.
+/// Euclid's division of integers, as core's `/` and `%` on `Int`: `Integer.distance`, `Integer.maximum` and `Integer.minimum` (core's `max` and `min` on every integer type), `Integer.counted_with` (a function at a count, reached by `Integer.recursor` from 0), `Integer.evaluated_into` (a continuation given an integer's value, read once, as such a count with its sign; `Integer.evaluated_into_gives` states it is the continuation at the integer), `Integer.counted_quotient` (the quotient of a count: the greatest `k <= n` with `k * m <= n`, by recursion on `k` down from `n`, each round reading the one below once), `Integer.floor`, `Integer.divide` and `Integer.remainder`, with the division identity `a == b * (a / b) + a % b`.
 fn with_division(_library: Library) -> Library ! ProofError {
   a := Name("a")
   b := Name("b")
@@ -928,6 +928,24 @@ fn with_division(_library: Library) -> Library ! ProofError {
     value:     function_of(
       binders: [("a", integer())],
       body:    call(function: "Integer.choose", arguments: [integer(), Number(0), a, a, negated(a)]),
+    ),
+  )!
+  library = with_definition(
+    library,
+    name:      "Integer.maximum",
+    statement: binary,
+    value:     function_of(
+      binders: two,
+      body:    call(function: "Integer.choose", arguments: [integer(), a, b, b, a]),
+    ),
+  )!
+  library = with_definition(
+    library,
+    name:      "Integer.minimum",
+    statement: binary,
+    value:     function_of(
+      binders: two,
+      body:    call(function: "Integer.choose", arguments: [integer(), a, b, a, b]),
     ),
   )!
   library = added(
