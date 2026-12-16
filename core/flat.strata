@@ -1,0 +1,125 @@
+//! `Flat[T]` (SPEC.md 12.13): a tree of a recursive type held as columns, one table per node kind, with no box per node; `View[T]`, a node read from it.
+
+use simd.ROA
+
+/// The types of `root`'s recursive family (SPEC.md 12.13): `root`, and each type its fields, members, list elements and options name that reaches `root` back. A type of `kept` is never one.
+pub fn family(root: Type, kept: []Type) -> []Type {
+  ?family
+}
+
+/// Whether a field's type is stored as an id (SPEC.md 12.13): a type of `family`, an option of one or a list of one.
+pub fn in_family(type_: Type, family: []Type) -> Bool {
+  ?in_family
+}
+
+/// The node kinds of `root`'s family, in a fixed order: each record member of a family sum, and each family record. A node's kind is its place here.
+pub fn node_kinds(root: Type, kept: []Type) -> []Type
+  ensures it.len() < 256 {
+  ?node_kinds
+}
+
+/// The ids of the children a list field holds: `count` ids of `children` from `start`.
+pub type Children = { pub start: u32, pub count: u32 }
+
+/// How a node kind's table stores a field of type `type_`: a family type as a `u32` id, `F?` of one as its id plus 1 (0 for none), `[]F` of one as `Children`, any other type as it is.
+pub fn stored_type(type_: Type, family: []Type) -> Type {
+  ?stored_type
+}
+
+/// A row of the node kind `K`'s table: its fields, each as `stored_type` stores it.
+pub type Row[T, K, kept: []Type = []] = Record {
+  fields: [Field {
+    name: f.name,
+    type_: stored_type(type_: f.type_, family: family(root: T, kept)),
+    public: true,
+  } for f in K.fields],
+}
+
+/// A tree of `T` values as columns (SPEC.md 12.13): node `i` is the row `rows[i]` of the table of its kind, `kinds[i]`; `children` holds the ids a list field names.
+pub type Flat[T, kept: []Type = []] = {
+  pub kinds:    [..]u8,
+  pub rows:     [..]u32,
+  pub children: [..]u32,
+  pub tables:   Tables[T, kept],
+}
+
+/// The table of each node kind of `T`'s family, a `ROA` of its rows, named after the kind.
+pub type Tables[T, kept: []Type = []] = Record {
+  fields: [Field {
+    name: k.name,
+    type_: ROA[[..]Row[T, k, kept]],
+    public: true,
+  } for k in node_kinds(root: T, kept)],
+}
+
+/// A node of a `Flat[T]` (SPEC.md 12.13): one made member per node kind, with the kind's name and its row's fields, a family field read as an id.
+pub type View[T, kept: []Type = []] = Sum {
+  members: [],
+  made: [Member {
+    name: k.name,
+    kind: RecordKind { fields: Row[T, k, kept].fields },
+  } for k in node_kinds(root: T, kept)],
+}
+
+impl[T, kept: []Type] Flat[T, kept] {
+  /// How many nodes the tree holds.
+  pub fn len(self) -> usize {
+    self.kinds.len()
+  }
+  /// Appends `node`, its children ids already given, and gives its id: the nodes before it keep theirs.
+  pub fn push(mut self, node: View[T, kept]) -> u32
+    requires self.len() < 4294967295
+    ensures it.to_int() == old self.len().to_int() && self.len() == old self.len() + 1 {
+    ?push
+  }
+}
+
+/// `tree[i]`, the node `i` read as a `View`, and `tree[i] = view`, node `i` rewritten in place where the columns are held once (SPEC.md 12.13).
+impl[T, kept: []Type] Index[u32, View[T, kept]] for Flat[T, kept] {
+  fn at(self, key: u32) -> View[T, kept] {
+    ?at
+  }
+  fn set(mut self, key: u32, value: View[T, kept]) {
+    ?set
+  }
+}
+
+/// A node pushed reads back as it was pushed.
+law pushed_reads_back[T](tree: Flat[T], node: View[T])
+  requires tree.len() < 4294967295
+  holds {
+    mut grown := tree
+    id := mut grown.push(node)
+    grown[id] == node
+  }
+  by ?pushed_reads_back
+
+/// Pushing keeps every node already there.
+law push_keeps_nodes[T](tree: Flat[T], node: View[T], id: u32)
+  requires tree.len() < 4294967295 && id.to_int() < tree.len().to_int()
+  holds {
+    mut grown := tree
+    _ := mut grown.push(node)
+    grown[id] == tree[id]
+  }
+  by ?push_keeps_nodes
+
+/// A node written reads back as written, and the tree keeps its length.
+law set_reads_back[T](tree: Flat[T], id: u32, node: View[T])
+  requires id.to_int() < tree.len().to_int()
+  holds {
+    mut changed := tree
+    changed[id] = node
+    changed[id] == node && changed.len() == tree.len()
+  }
+  by ?set_reads_back
+
+/// Writing a node keeps every other node.
+law set_keeps_others[T](tree: Flat[T], id, other: u32, node: View[T])
+  requires id.to_int() < tree.len().to_int() && other != id
+  holds {
+    mut changed := tree
+    changed[id] = node
+    changed[other] == tree[other]
+  }
+  by ?set_keeps_others
