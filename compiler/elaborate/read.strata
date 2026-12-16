@@ -802,6 +802,7 @@ fn is_present_value(context: ReadContext, declared: Expression) -> Bool {
       Global { key } => Some(key) != context.type_of_types && Some(key) != context.option,
       _ => false,
     },
+    Refinement { base, .. } => is_present_value(context, declared: base),
     _ => false,
   }
 }

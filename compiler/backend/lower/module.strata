@@ -12548,6 +12548,22 @@ fn lower_for(
     effect(b: mut f.builder, operation: WriteSlot { slot: limit, value: count })
   } else if same_key(
     left:  head_of,
+    right: core_key(index: l.index, name: "core:collections.Array"),
+  ) {
+    list = true
+    arguments := type_arguments(subject)
+    length = core_routine(mut l, name: "core:collections.length_of", arguments)
+    item = if arguments.len() > 1 {
+      core_routine(mut l, name: "core:collections.fixed_load", arguments)
+    } else {
+      core_routine(mut l, name: "core:collections.element_at", arguments)
+    }
+    zero := constant(b: mut f.builder, value: 0)
+    effect(b: mut f.builder, operation: WriteSlot { slot: counter, value: zero })
+    count := word(b: mut f.builder, operation: CallNamed { function: length, arguments: [whole] })
+    effect(b: mut f.builder, operation: WriteSlot { slot: limit, value: count })
+  } else if same_key(
+    left:  head_of,
     right: core_key(index: l.index, name: "core:channel.Receiver"),
   ) {
     // a receiver gives values until its channel has ended (SPEC.md 9.3)
@@ -12583,7 +12599,7 @@ fn lower_for(
     key_table := l.index.table
     report(
       mut l,
-      message: f"a `for` over the type {type_key(subject, table: key_table)}: only a list, a set, a dict, a range, a receiver and `simd.Chunks` are lowered yet",
+      message: f"a `for` over the type {type_key(subject, table: key_table)}: only a list, an array, a set, a dict, a range, a receiver and `simd.Chunks` are lowered yet",
     )
   }
   head := new_block(mut f.builder)

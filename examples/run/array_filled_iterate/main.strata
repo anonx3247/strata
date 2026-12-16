@@ -1,0 +1,36 @@
+//! Arrays of a length known only while running, made by `[..]T.filled`, and `for` over arrays of both kinds (SPEC.md 12.6): no copy into a list.
+
+use std.io.Console
+
+/// The sum of an array's elements.
+fn total(weights: [..]f32) -> f32 {
+  mut sum: f32 = 0.0
+  for weight in weights {
+    sum += weight
+  }
+  sum
+}
+
+fn main(cap console: Console) {
+  count: usize = 5
+  zeros := [..]f32.filled(count, element: 0.0)
+  halves := [..]f32.filled(count, element: 0.5)
+  none := [..]f32.filled(count: 0, element: 1.0)
+  console.print(f"{zeros.len()} {total(weights: zeros)} {total(weights: halves)} {none.len()}")
+  names := [..]String.filled(count: 3, element: "row")
+  mut letters: usize = 0
+  for name in names {
+    letters += name.byte_len()
+  }
+  console.print(f"{letters}")
+  small := [3]s64.filled(element: 2)
+  large := [40]s64.filled(element: 1)
+  mut sum: s64 = 0
+  for element in small {
+    sum += element
+  }
+  for element in large {
+    sum += element
+  }
+  console.print(f"{sum}")
+}
