@@ -53,3 +53,21 @@ The existing word forms stay where they are cheaper: a sum of atoms (one word), 
 ## Measurement
 
 Cold self-build of the compiler: allocations (`STRATA_ALLOCATIONS`) and instructions, LLVM-built and native-built compilers, alternating main and branch, both built the same day; heavy builds through `.claude/guard.sh 12000 1200`, one at a time.
+
+## Step 4 in detail: box at the place, never the type
+
+Today a record held in place is boxed program-wide (`note_tagged` fills `needs_tag`/`confused`; lowering restarts with them in `tagged`/`boxed`) when the program holds it:
+1. as a whole member of a sum (`sum_kind`: `shape.whole`);
+2. as the subject of a contract's dispatch (`impl` subjects, `tags_of`);
+3. in a list, dict, set or as a generic or closure parameter (`note_parts` → `note_several_words`);
+4. across C (`note_crossing`);
+5. where a value must be one word: a copy for another task, an arena input, a capture (`boxes_aggregate`);
+6. an option held as a pair that a sum of more members lists (`confused`).
+
+Replacement, each local to the place, with no restart:
+1. With step 2 the sum is an aggregate (tag + widest member). A record `R` seen as the sum is widened at that place: its words after the sum's tag word (in registers: free). Seeing a `List[R]` as a `List[S]` becomes a copy, as `List[s64]` as `List[s64 | Missing]` is today. **Needs a decision**: SPEC 10.2 now says a member's value carries its tag "with no conversion, so `List[Circle]` is a `List[Shape]` as it is". The other option keeps that rule: each record listed in some sum always carries its tag word and is padded to the widest sum it is listed in, decided from the type definitions before lowering (still no restart, but every `Circle` pays the tag word and padding).
+2. Contract values: the value is boxed when it becomes a contract value (one allocation there), with the method table beside it.
+3. Lists: step 5 (items of several words). Until then a list of `R` boxes each item at `push`/`put` and unboxes at reads (a local box, not the type).
+4. C: copied into a block at the call, read back after.
+5. Already local (`boxes_aggregate` sites); they stop noting the type and box the value there.
+6. Falls out of step 2 (the sum holds the option's words in place).
