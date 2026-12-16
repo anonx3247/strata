@@ -34,7 +34,8 @@ use storage.files.{
   leaves_out_every_check,
 }
 use backend.mir.{Program, Routine}
-use backend.lower.{lower_program, every_check}
+use backend.lower.{lower_program, lowering_index, every_check}
+use stored.index.Index
 use backend.mir.passes.{pass_names, program_after}
 use backend.mir.text.program_text
 use backend.mir.no_block.{noalloc_routines, shown_name}
@@ -56,11 +57,12 @@ use core.build.definitions_hash
 use storage.store.PackageFiles
 use syntax.program.Package
 
-/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`; `kept_program` set to the finished program, kept for `exited`; `lowered` answered once the program is lowered. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
+/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`; `kept_program` set to the finished program, kept for `exited`; `lowered` answered once the program is lowered; `shared_packages` holds `loaded.packages`, for the proven checks found in a task while the lowering index is made. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
 fn build_through_llvm(
   options: Options,
   loaded: LoadedProgram,
   mut kept_program: Program?,
+  shared_packages: Arc[[]Package],
   lowered: Reply[()]?,
   cap console: Console,
   cap disk: Files,
@@ -98,6 +100,7 @@ fn build_through_llvm(
     Ok(found) => found,
     Err(_) => "",
   }
+  mut index: Index? = None
   left_out: Set[String] = if options.flags.contains("--unchecked")
     || leaves_out_every_check(settings) {
     Set { every_check() }
@@ -109,12 +112,20 @@ fn build_through_llvm(
         console.print_error(f"warning: {line}")
       }
     }
-    proven_checks(
-      packages:          loaded.packages,
-      files:             loaded.files,
-      checks_invariants: options.flags.contains("--check-invariants"),
-      cap disk,
-    )
+    scope {
+      checking: Task[Set[String]] = spawn shared_proven_checks(
+        packages:          shared_packages,
+        files:             loaded.files.copy(),
+        checks_invariants: options.flags.contains("--check-invariants"),
+        cap disk,
+      )
+      index = if options.command == "run" && options.flags.contains("--jit") {
+        None
+      } else {
+        Some(lowering_index(packages: loaded.packages))
+      }
+      await checking
+    }
   }
   if options.command == "run" && options.flags.contains("--jit") {
     if options.reports.len() > 0 {
@@ -172,6 +183,7 @@ fn build_through_llvm(
     debug:          options.flags.contains("--debug"),
     emits_llvm:     options.flags.contains("--emit-llvm"),
     lowering_done:  lowered,
+    index,
     cap disk,
     cap process,
   ) {
@@ -467,6 +479,7 @@ fn built_with_runtime(
         options,
         loaded,
         mut kept_program,
+        shared_packages,
         lowered: lowered,
         cap console,
         cap disk,
@@ -485,6 +498,16 @@ fn exited[T](code: Int, kept: T, cap process: Process) -> (Int, T) {
     process.exit(code)
   }
   (code, kept)
+}
+
+/// `proven_checks` of the packages `packages` holds.
+fn shared_proven_checks(
+  packages: Arc[[]Package],
+  files: []PackageFiles,
+  checks_invariants: Bool,
+  cap disk: Files,
+) -> Set[String] {
+  proven_checks(packages: packages.held(), files, checks_invariants, cap disk)
 }
 
 /// `keep_new` into `store`, when there is one, once `after` is answered or closed: the build lowers its program first, with every carrier free.
