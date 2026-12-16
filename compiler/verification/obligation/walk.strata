@@ -3800,22 +3800,43 @@ fn eval_call(
     || Some(definition) == walk.logic.keys.list_put
   if setting && values.len() == 3 && sort_at(walk, term: values[1]) == IntegerSort {
     match with_item_set(mut walk, list: values[0], index: values[1], item: values[2]) {
-      Some(updated) => if Some(definition) == walk.logic.keys.list_with_item {
-        return updated
-      } else {
-        match arguments.get(0) {
-          Some(first) => if written_part(
-            mut walk,
-            mut frame,
-            place: first.value,
-            value: updated,
-            node,
-            role: "after 0",
-          ) {
-            oblige_wheres_kept(mut walk, mut frame, place: first.value, node)
-            return walk.yes
+      Some(updated) => {
+        match item_set_facts(
+          mut walk,
+          list:  values[0],
+          index: values[1],
+          item:  values[2],
+          updated,
+        ) {
+          Some(facts) => {
+            code := frame.code
+            take_fact(
+              mut walk,
+              mut frame,
+              origin: EncodingAxiom { axiom: "a list with one item set" },
+              stamp:  code,
+              term:   facts,
+            )
           },
           None => (),
+        }
+        if Some(definition) == walk.logic.keys.list_with_item {
+          return updated
+        } else {
+          match arguments.get(0) {
+            Some(first) => if written_part(
+              mut walk,
+              mut frame,
+              place: first.value,
+              value: updated,
+              node,
+              role: "after 0",
+            ) {
+              oblige_wheres_kept(mut walk, mut frame, place: first.value, node)
+              return walk.yes
+            },
+            None => (),
+          }
         }
       },
       None => (),
@@ -4077,7 +4098,7 @@ fn eval_call(
     }
     place += 1
   }
-  for promised in kept_outside_footprint(mut walk, frame: callee, signature, layout, node) {
+  for promised in kept_outside_footprint(mut walk, frame: mut callee, signature, layout, node) {
     mut callee.facts.push(
       Fact {
         origin: CalleeContract { callee: name },
@@ -5958,42 +5979,98 @@ fn record_with_field(mut walk: Walk, whole: Int, field: String, value: Int) -> I
 
 /// `list` with `item` at `index`, as SMT-LIB's sequences say it: the items before `index`, then `item`, then the items past it. None when the sorts do not fit.
 fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
-  zero := integer(terms: mut walk.logic.terms, value: 0)
-  one := integer(terms: mut walk.logic.terms, value: 1)
-  length := apply(
-    terms:     mut walk.logic.terms,
-    operator:  smt_terms.SequenceLength,
-    arguments: [list],
-  ) except { return None }
-  past_index := apply(
-    terms:     mut walk.logic.terms,
-    operator:  smt_terms.Add,
-    arguments: [index, one],
-  ) except { return None }
-  rest_length := apply(
-    terms:     mut walk.logic.terms,
-    operator:  smt_terms.Subtract,
-    arguments: [length, past_index],
-  ) except { return None }
-  before := apply(
-    terms:     mut walk.logic.terms,
-    operator:  smt_terms.SequenceExtract,
-    arguments: [list, zero, index],
-  ) except { return None }
+  (before, after) := around_item(mut walk, list, index)?
   unit := apply(
     terms:     mut walk.logic.terms,
     operator:  smt_terms.SequenceUnit,
     arguments: [item],
   ) except { return None }
-  after := apply(
-    terms:     mut walk.logic.terms,
-    operator:  smt_terms.SequenceExtract,
-    arguments: [list, past_index, rest_length],
-  ) except { return None }
   apply(
     terms:     mut walk.logic.terms,
     operator:  smt_terms.SequenceConcat,
     arguments: [before, unit, after],
+  ) except { return None }
+}
+
+/// The items of `list` before `index` and those past it, as SMT-LIB's sequences say them.
+fn around_item(mut walk: Walk, list, index: Int) -> (Int, Int)? {
+  one := integer(terms: mut walk.logic.terms, value: 1)
+  past_index := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Add,
+    arguments: [index, one],
+  ) except { return None }
+  around(mut walk, list, start: index, end: past_index)
+}
+
+/// The items of `list` before `start` and those from `end` on, as SMT-LIB's sequences say them.
+fn around(mut walk: Walk, list, start, end: Int) -> (Int, Int)? {
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [list],
+  ) except { return None }
+  rest_length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Subtract,
+    arguments: [length, end],
+  ) except { return None }
+  before := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceExtract,
+    arguments: [list, zero, start],
+  ) except { return None }
+  after := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceExtract,
+    arguments: [list, end, rest_length],
+  ) except { return None }
+  (before, after)
+}
+
+/// What a list `updated`, `list` with `item` set at `index`, keeps, for an index inside the list: its length, the items around `index`, and `item` at it, each a term of its own for the prover.
+fn item_set_facts(mut walk: Walk, list, index, item, updated: Int) -> Int? {
+  length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [list],
+  ) except { return None }
+  inside := index_inside(mut walk, index, length)?
+  updated_length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [updated],
+  ) except { return None }
+  read := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceAt,
+    arguments: [updated, index],
+  ) except { return None }
+  (before, after) := around_item(mut walk, list, index)?
+  (updated_before, updated_after) := around_item(mut walk, list: updated, index)?
+  mut kept: []Int = []
+  for (left, right) in [
+    (updated_length, length),
+    (read, item),
+    (updated_before, before),
+    (updated_after, after),
+  ] {
+    mut kept.push(
+      apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Equal,
+        arguments: [left, right],
+      ) except { return None },
+    )
+  }
+  all_kept := apply(terms: mut walk.logic.terms, operator: smt_terms.And, arguments: kept) except {
+    return None
+  }
+  apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Implies,
+    arguments: [inside, all_kept],
   ) except { return None }
 }
 
@@ -7733,23 +7810,37 @@ fn returns(_node: Node) -> Bool {
   }
 }
 
-/// The field paths of each `mut` parameter, by binder, that a function's `modifies` clauses name (SPEC.md 2, "Footprints"); None where it has no `modifies` clause. A parameter named whole has an empty path.
-fn footprint(signature: Signature) -> Dict[Int, [][]String]? {
-  mut found: Dict[Int, [][]String] = Dict {}
+/// One step of a footprint's path from its `mut` parameter: into a field (by its id), into one item of a list, or into a list's items from `start` up to `end`. Indexes are terms read on entry.
+type FootprintStep =
+  | IntoField { name: String }
+  | IntoItem { index: Int }
+  | IntoItems { start: Int, end: Int }
+
+/// The paths of each `mut` parameter, by binder, that a function's `modifies` clauses name (SPEC.md 2, "Footprints"), their indexes read on entry; None where it has no `modifies` clause. A parameter named whole has an empty path.
+fn footprint(
+  mut walk: Walk,
+  mut frame: Frame,
+  signature: Signature,
+  layout: Layout,
+) -> Dict[Int, [][]FootprintStep]? {
+  mut found: Dict[Int, [][]FootprintStep] = Dict {}
   mut any := false
-  for clause in signature.contracts {
+  for (clause, clause_start) in signature.contracts.zip(layout.contracts) {
     match clause.form {
       Modifies { places } => {
         any = true
-        for place in places {
-          match footprint_path(place) {
-            Some((binder, path)) => {
+        mut start := Some(clause_start)
+        for written in places {
+          match footprint_path(place: written, start) {
+            Some((binder, written_path)) => {
+              path := read_steps(mut walk, mut frame, written: written_path)
               mut known := found.get(binder) or []
               mut known.push(path)
               mut found.insert(key: binder, value: known)
             },
             None => (),
           }
+          start = past(start, count: size(ExpressionNode(written)))
         }
       },
       _ => (),
@@ -7762,16 +7853,87 @@ fn footprint(signature: Signature) -> Dict[Int, [][]String]? {
   }
 }
 
-/// A `modifies` place as its root binder and the field ids from it outward.
-fn footprint_path(place: Expression) -> (Int, []String)? {
+/// One step of a `modifies` place as written: into a field, by its id, or by an index's key, with the start of the key's nodes.
+type WrittenStep =
+  | FieldStep { name: String }
+  | KeyStep { key: Expression, start: usize? }
+
+/// A `modifies` place whose nodes start at `start`, as its root binder and its steps from it outward.
+fn footprint_path(place: Expression, start: usize?) -> (Int, []WrittenStep)? {
   match place.form {
     Local { binder } => Some((binder.to_int(), [])),
     FieldAccess { record, field } => {
-      (binder, path) := footprint_path(place: record)?
+      (binder, path) := footprint_path(place: record, start)?
       mut longer := path
-      mut longer.push(f"{field.id}")
+      mut longer.push(FieldStep { name: f"{field.id}" })
       (binder, longer)
     },
+    Call { arguments, .. } => {
+      list := arguments.first()?.value
+      key := arguments.get(1)?.value
+      (binder, path) := footprint_path(place: list, start)?
+      mut longer := path
+      mut longer.push(KeyStep { key, start: past(start, count: size(ExpressionNode(list))) })
+      (binder, longer)
+    },
+    _ => None,
+  }
+}
+
+/// The steps of a written path with each key read in `frame`'s values on entry, as the index `as_index` gives it, up to a key of another sort: the path then names the whole list.
+fn read_steps(mut walk: Walk, mut frame: Frame, written: []WrittenStep) -> []FootprintStep {
+  mut steps: []FootprintStep = []
+  for step in written {
+    match step {
+      FieldStep { name } => mut steps.push(IntoField { name }),
+      KeyStep { key, start } => {
+        mut reader := Frame { ...frame, env: frame.before, emit: false }
+        read := eval(mut walk, frame: mut reader, expression: key, start)
+        step_read := footprint_key(mut walk, mut frame, key: read) or { return steps }
+        mut steps.push(step_read)
+      },
+    }
+  }
+  steps
+}
+
+/// The step of an index read as `key`: one item for an integer, the items from its `start` up to its `end` for a range; None for a key of another sort.
+fn footprint_key(mut walk: Walk, mut frame: Frame, key: Int) -> FootprintStep? {
+  if sort_at(walk, term: key) == IntegerSort {
+    return IntoItem { index: index_by_law(mut walk, mut frame, value: key)? }
+  }
+  datatype := datatype_at(walk, term: key)?
+  declaration := datatype_named(terms: walk.logic.terms, name: datatype)?
+  constructor := declaration.constructors.first()?
+  start_field := constructor.fields.first()?
+  end_field := constructor.fields.get(1)?
+  start := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.FieldOf {
+      datatype,
+      constructor: constructor.name,
+      field: start_field.name,
+    },
+    arguments: [key],
+  ) except { return None }
+  end := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.FieldOf { datatype, constructor: constructor.name, field: end_field.name },
+    arguments: [key],
+  ) except { return None }
+  if sort_at(walk, term: start) != IntegerSort || sort_at(walk, term: end) != IntegerSort {
+    return None
+  }
+  IntoItems {
+    start: index_by_law(mut walk, mut frame, value: start)?,
+    end: index_by_law(mut walk, mut frame, value: end)?,
+  }
+}
+
+/// The index of a step into one item.
+fn item_index(step: FootprintStep) -> Int? {
+  match step {
+    IntoItem { index } => index,
     _ => None,
   }
 }
@@ -7779,13 +7941,13 @@ fn footprint_path(place: Expression) -> (Int, []String)? {
 /// What a function's `modifies` clauses promise, read in `frame` (its `env` on return, its `before` on entry): for each `mut` parameter, its parts off the footprint equal on return and on entry, one term each. A part the logic can't compare is a fresh unknown, so it is never proven nor taken as known.
 fn kept_outside_footprint(
   mut walk: Walk,
-  frame: Frame,
+  mut frame: Frame,
   signature: Signature,
   layout: Layout,
   node: usize?,
 ) -> []Int {
   mut kept: []Int = []
-  paths := footprint(signature) or { return kept }
+  paths := footprint(mut walk, mut frame, signature, layout) or { return kept }
   for (parameter, binder) in signature.parameters.zip(layout.parameters) {
     if parameter.mode == Mutable {
       named := paths.get(binder) or []
@@ -7813,12 +7975,12 @@ fn kept_outside_footprint(
   kept
 }
 
-/// Adds to `kept` the equalities of `now` and `entry` off `paths`, none longer than `longest`: none when a path is empty (the whole value may change); the whole when there is no path; else, field by field of the record, those no path enters, and the parts off the paths' rests in those some path enters.
+/// Adds to `kept` the equalities of `now` and `entry` off `paths`, none longer than `longest`: none when a path is empty (the whole value may change); the whole when there is no path; for a record, field by field, those no path enters, and the parts off the paths' rests in those some path enters; for a list, its length, its items no path enters, and the parts off the rests of each item a path enters with a rest, where no other path reaches that item.
 fn kept_parts(
   mut walk: Walk,
   frame: Frame,
   now, entry: Int,
-  paths: [][]String,
+  paths: [][]FootprintStep,
   longest: usize,
   node: usize?,
   mut kept: []Int,
@@ -7835,6 +7997,40 @@ fn kept_parts(
     mut kept.push(fresh(mut walk, frame, node, role: "a part off the footprint", sort: BooleanSort))
     return
   }
+  if sort_at(walk, term: now) is (SequenceSort { .. }) {
+    items := kept_items(mut walk, frame, now, entry, paths, node) or {
+      mut kept.push(
+        fresh(mut walk, frame, node, role: "a part off the footprint", sort: BooleanSort),
+      )
+      return
+    }
+    for part in items.0 {
+      mut kept.push(part)
+    }
+    for (guard, item_now, item_entry, rests) in items.1 {
+      mut deeper: []Int = []
+      kept_parts(
+        mut walk,
+        frame,
+        now:     item_now,
+        entry:   item_entry,
+        paths:   rests,
+        longest: longest - 1,
+        node,
+        kept: mut deeper,
+      )
+      for part in deeper {
+        mut kept.push(
+          apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Implies,
+            arguments: [guard, part],
+          ) except fresh(mut walk, frame, node, role: "a part off the footprint", sort: BooleanSort),
+        )
+      }
+    }
+    return
+  }
   datatype := datatype_at(walk, term: now) or return
   declaration := datatype_named(terms: walk.logic.terms, name: datatype) or return
   if declaration.constructors.len() != 1
@@ -7843,7 +8039,15 @@ fn kept_parts(
     return
   }
   for field in declaration.constructors[0].fields {
-    rests: [][]String = [path.drop(1) for path in paths where path[0] == field.name]
+    mut rests: [][]FootprintStep = []
+    for path in paths {
+      match path.first() {
+        Some(IntoField { name }) => if name == field.name {
+          mut rests.push(path.drop(1))
+        },
+        _ => (),
+      }
+    }
     operator := smt_terms.FieldOf { datatype, constructor: whole_constructor(), field: field.name }
     match (
       apply(terms: mut walk.logic.terms, operator, arguments: [now]),
@@ -7864,6 +8068,230 @@ fn kept_parts(
       ),
     }
   }
+}
+
+/// For a list `now` that was `entry`, under paths that each start with an index: the terms kept at its level (its length is the same, and it is `entry` with each item and range a path names taken from `now`, an index or range outside the list naming nothing), and for each item a path enters with a rest, the condition that no other path reaches it, its item now and on entry, and the rests. None where a path starts with a field or the logic refuses a term.
+fn kept_items(
+  mut walk: Walk,
+  frame: Frame,
+  now, entry: Int,
+  paths: [][]FootprintStep,
+  node: usize?,
+) -> ([]Int, [](Int, Int, Int, [][]FootprintStep))? {
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  length_now := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [now],
+  ) except { return None }
+  length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.SequenceLength,
+    arguments: [entry],
+  ) except { return None }
+  mut level := [same_or_unknown(mut walk, frame, now: length_now, entry: length, node)]
+  match one_step(paths) {
+    Some(step) => {
+      (inside, start, end) := step_bounds(mut walk, step, length)?
+      (before_now, after_now) := around(mut walk, list: now, start, end)?
+      (before, after) := around(mut walk, list: entry, start, end)?
+      for (part_now, part_entry) in [(before_now, before), (after_now, after)] {
+        kept := same_or_unknown(mut walk, frame, now: part_now, entry: part_entry, node)
+        mut level.push(
+          apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Implies,
+            arguments: [inside, kept],
+          ) except { return None },
+        )
+      }
+      outside := negation(mut walk, term: inside)
+      same := same_or_unknown(mut walk, frame, now, entry, node)
+      mut level.push(
+        apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.Implies,
+          arguments: [outside, same],
+        ) except { return None },
+      )
+      return (level, items_entered(mut walk, now, entry, paths, length)?)
+    },
+    None => (),
+  }
+  mut expected := entry
+  for path in paths {
+    match path.first() {
+      Some(IntoItem { index }) => {
+        inside := index_inside(mut walk, index, length)?
+        item := apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.SequenceAt,
+          arguments: [now, index],
+        ) except { return None }
+        set := with_item_set(mut walk, list: expected, index, item)?
+        expected = apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.IfThenElse,
+          arguments: [inside, set, expected],
+        ) except { return None }
+      },
+      Some(IntoItems { start, end }) => {
+        inside := range_inside(mut walk, start, end, length)?
+        before_range := sliced(mut walk, list: expected, from: zero, to: start)?
+        in_range := sliced(mut walk, list: now, from: start, to: end)?
+        past_range := sliced(mut walk, list: expected, from: end, to: length)?
+        joined := apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.SequenceConcat,
+          arguments: [before_range, in_range, past_range],
+        ) except { return None }
+        expected = apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.IfThenElse,
+          arguments: [inside, joined, expected],
+        ) except { return None }
+      },
+      _ => return None,
+    }
+  }
+  mut level.push(same_or_unknown(mut walk, frame, now, entry: expected, node))
+  (level, items_entered(mut walk, now, entry, paths, length)?)
+}
+
+/// The step all `paths` start with, when they start with one index or one range, the same terms.
+fn one_step(paths: [][]FootprintStep) -> FootprintStep? {
+  first := paths.first()?.first()?
+  for path in paths {
+    same := match (path.first()?, first) {
+      (IntoItem { index }, IntoItem { index: first_index }) => index == first_index,
+      (IntoItems { start, end }, IntoItems { start: first_start, end: first_end }) => start
+        == first_start
+        && end == first_end,
+      _ => false,
+    }
+    if !same {
+      return None
+    }
+  }
+  first
+}
+
+/// A step's items as a range: whether it is inside a list of `length`, its start and its end. None for a field.
+fn step_bounds(mut walk: Walk, step: FootprintStep, length: Int) -> (Int, Int, Int)? {
+  match step {
+    IntoItem { index } => {
+      one := integer(terms: mut walk.logic.terms, value: 1)
+      past_index := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Add,
+        arguments: [index, one],
+      ) except { return None }
+      (index_inside(mut walk, index, length)?, index, past_index)
+    },
+    IntoItems { start, end } => (range_inside(mut walk, start, end, length)?, start, end),
+    IntoField { .. } => None,
+  }
+}
+
+/// `0 <= start <= end <= length` as a term of the logic.
+fn range_inside(mut walk: Walk, start, end, length: Int) -> Int? {
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  from_zero := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [zero, start],
+  ) except { return None }
+  ordered := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [start, end],
+  ) except { return None }
+  to_length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [end, length],
+  ) except { return None }
+  bounded := both(mut walk, left: ordered, right: to_length)
+  both(mut walk, left: from_zero, right: bounded)
+}
+
+/// For each item of a list `now` that was `entry` some path enters with a rest: the condition that it is inside the list and no other path reaches it, the item now and on entry, and the rests.
+fn items_entered(
+  mut walk: Walk,
+  now, entry: Int,
+  paths: [][]FootprintStep,
+  length: Int,
+) -> ([](Int, Int, Int, [][]FootprintStep))? {
+  mut deeper: [](Int, Int, Int, [][]FootprintStep) = []
+  mut done: []Int = []
+  for path in paths {
+    index := item_index(step: path.first()?) or continue
+    if done.contains(index) {
+      continue
+    }
+    mut done.push(index)
+    mut rests: [][]FootprintStep = []
+    mut guard := index_inside(mut walk, index, length)?
+    for other in paths {
+      match other.first() {
+        Some(IntoItem { index: other_index }) => if other_index == index {
+          mut rests.push(other.drop(1))
+        } else {
+          apart := apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Distinct,
+            arguments: [index, other_index],
+          ) except { return None }
+          guard = both(mut walk, left: guard, right: apart)
+        },
+        Some(IntoItems { start, end }) => {
+          before_range := apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.Less,
+            arguments: [index, start],
+          ) except { return None }
+          past_range := apply(
+            terms:     mut walk.logic.terms,
+            operator:  smt_terms.LessEqual,
+            arguments: [end, index],
+          ) except { return None }
+          off_range := either(mut walk, left: before_range, right: past_range)
+          guard = both(mut walk, left: guard, right: off_range)
+        },
+        _ => (),
+      }
+    }
+    if rests.all(rest -> rest.len() > 0) {
+      item_now := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.SequenceAt,
+        arguments: [now, index],
+      ) except { return None }
+      item_entry := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.SequenceAt,
+        arguments: [entry, index],
+      ) except { return None }
+      mut deeper.push((guard, item_now, item_entry, rests))
+    }
+  }
+  deeper
+}
+
+/// `0 <= index < length` as a term of the logic.
+fn index_inside(mut walk: Walk, index, length: Int) -> Int? {
+  zero := integer(terms: mut walk.logic.terms, value: 0)
+  above := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [zero, index],
+  ) except { return None }
+  below := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Less,
+    arguments: [index, length],
+  ) except { return None }
+  both(mut walk, left: above, right: below)
 }
 
 /// `now = entry` as a term of the logic, or a fresh unknown where the two can't be compared.
@@ -7923,7 +8351,7 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
     }
     place += 1
   }
-  for goal in kept_outside_footprint(mut walk, frame, signature, layout, node) {
+  for goal in kept_outside_footprint(mut walk, mut frame, signature, layout, node) {
     oblige(mut walk, frame, kind: EnsuresAtReturn, node, goal, blocked: None)
   }
   frame.subject = kept

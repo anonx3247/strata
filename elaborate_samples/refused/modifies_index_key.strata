@@ -1,0 +1,7 @@
+// expect: a `modifies` place's index is an integer or a range `a..b`
+type Table = { counts: []Int }
+
+fn count(mut table: Table, from: usize)
+  modifies table.counts[from..] {
+  ()
+}
