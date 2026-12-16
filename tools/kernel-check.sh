@@ -25,6 +25,7 @@ grep -q "positive_product .*, law: proven \[z3\]" "$out/laws.txt" || { echo "FAI
 grep -q "spread .*, assert: proven \[kernel" "$out/laws.txt" || { echo "FAIL an \`assert … by\` was not proven by the kernel"; failed=1; }
 grep -q "doubled_at_least .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a law by induction over an integer is not proven by the kernel"; failed=1; }
 grep -q "sum_to_at_least .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a function that calls itself at an integer is not read by the kernel"; failed=1; }
+grep -q "all_reversals_within .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a cited law's condition is not met from the hypotheses, or its inequalities do not close a Bool comparison"; failed=1; }
 grep -q "hops_within_fuel .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a function read with fuel has no equation"; failed=1; }
 grep -q "row_cells_count .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a generic law by induction over an integer is not proven by the kernel"; failed=1; }
 grep -q "appended_at .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a generic law that indexes a list of its type parameter is not proven by the kernel"; failed=1; }

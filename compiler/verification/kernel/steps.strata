@@ -1384,6 +1384,21 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
       ]
     }
   }
+  if stated.len() == 2 && stated_head == LessEqual {
+    decides := table.get("Integer.at_most_value_holds") or { return [] }
+    decided := table.get("Integer.at_most_value") or { return [] }
+    return [
+      (
+        equal(
+          level:   0,
+          carrier: bool,
+          left:    apply(function: decided, arguments: stated),
+          right:   truth,
+        ),
+        apply(function: decides, arguments: stated + [proof]),
+      ),
+    ]
+  }
   if stated.len() == 2 && Some(stated_head) == table.get("Or") {
     return match either_right(library, goal, left: stated[0], right: stated[1], proof) {
       Some(right) => [right]
@@ -3420,6 +3435,23 @@ fn field_refinement_met(library: Library, goal: Goal, condition: Term) -> Term? 
 }
 
 /// A fact with each leading condition met that is one of the goal's hypotheses, a part of one that is a conjunction (up to evaluation), or that linear arithmetic proves from them: a law's `requires` is no longer the caller's to state.
+/// A proof of a cited law's condition in `goal`'s context, by the steps an obligation is first tried with: linear arithmetic, then `simplify` with the hypotheses, then both.
+fn condition_proven(library: Library, goal: Goal, condition: Term) -> Term? {
+  asked := Goal { ...goal, statement: condition }
+  match linear(library, goal: asked) {
+    Ok(proof) => return proof,
+    Err(_) => {},
+  }
+  simplifying := Simplify { laws: [], once_only: false }
+  for attempt in [[simplifying], [simplifying, Decide(Arithmetic)]] {
+    match run(library, goal: asked, steps: attempt) {
+      Ok(proof) => return proof,
+      Err(_) => {},
+    }
+  }
+  None
+}
+
 fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term, Term) {
   mut proof := term
   mut current := statement
@@ -3482,18 +3514,12 @@ fn conditions_met(library: Library, goal: Goal, term, statement: Term) -> (Term,
           },
           None => {},
         }
-        condition_stated := beta_reduced(term: domain)
-        (head, _) := spine(condition_stated)
-        (order, _) := spine(less_equal(left: IntegerLiteral(0), right: IntegerLiteral(0)))
-        if head != order {
-          return (proof, current)
-        }
-        match linear(library, goal: Goal { ...goal, statement: condition_stated }) {
-          Ok(condition) => {
+        match condition_proven(library, goal, condition: beta_reduced(term: domain)) {
+          Some(condition) => {
             proof = Apply { function: proof, argument: condition }
             current = conclusion
           },
-          Err(_) => {
+          None => {
             return (proof, current)
           },
         }
