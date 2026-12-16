@@ -15,11 +15,13 @@ use syntax.tree.{
   Pattern,
   PatternForm,
   Global,
+  Call,
+  Static,
 }
 use syntax.program.Problem
-use syntax.flat.{kind_of, child_count, expression_child_count, expression_kind, pattern_kind}
-use syntax.walk.{Node, PatternNode}
-use syntax.flat_builder.{FlatBuilder, empty_builder, record}
+use syntax.flat.{children_count, expression_child_count, expression_kind, pattern_kind}
+use syntax.walk.{Node, PatternNode, ExpressionNode}
+use syntax.flat_builder.{FlatBuilder, empty_builder, record, record_payload, record_whole}
 use syntax.sugar.integer_spelling
 use elaborate.world.{World, Type, Entry, with_derived_name}
 use stored.types.structural_id
@@ -42,6 +44,7 @@ pub type State = {
   pub definition:        Id,
   pub next_node:         usize,
   pub builder:           FlatBuilder,           // each node's kind and child count by index, for the definition's flat form
+  pub deferred_nodes:    []DeferredNode,        // the nodes made since the last settling whose forms it changes
   pub slots:             []Type,
   pub slot_positions:    []usize,
   pub solver:            Solver,
@@ -307,6 +310,7 @@ pub fn new_state(
     definition: Id { module_id, id: 1 },
     next_node: 0,
     builder: empty_builder(),
+    deferred_nodes: [],
     slots: [],
     slot_positions: [],
     solver: empty_solver(),
@@ -355,6 +359,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.definition = id
   state.next_node = 0
   state.builder = empty_builder()
+  state.deferred_nodes = []
   state.slots = []
   state.slot_positions = []
   state.solver = empty_solver()
@@ -467,15 +472,19 @@ pub fn make_pattern(
     builder: mut state.builder,
     index,
     kind:        pattern_kind(pattern),
-    child_count: child_count(PatternNode(pattern)),
+    child_count: children_count(PatternNode(pattern)),
   )
+  record_payload(builder: mut state.builder, index, node: PatternNode(pattern))
   MadePattern { pattern, index }
 }
 
 /// Records node `index` in the builder: its kind and child count.
 pub fn record_node(mut state: State, index: usize, node: Node) {
-  record(builder: mut state.builder, index, kind: kind_of(node), child_count: child_count(node))
+  record_whole(builder: mut state.builder, index, node)
 }
+
+/// An expression node whose form settling changes, by index.
+pub type DeferredNode = { pub index: usize, pub form: ExpressionForm }
 
 /// The index of a node that holds no type, as it is made.
 pub fn count_node(mut _state: State) -> usize {
@@ -928,7 +937,21 @@ pub fn make(mut state: State, position: usize, declared: Type, form: ExpressionF
     kind:        expression_kind(made),
     child_count: expression_child_count(made),
   )
+  if is_deferred(form) {
+    mut state.deferred_nodes.push(DeferredNode { index, form })
+  } else {
+    record_payload(builder: mut state.builder, index, node: ExpressionNode(made))
+  }
   made
+}
+
+/// Whether a form names what only settling finds: a type of a slot or a call's target still to choose.
+fn is_deferred(form: ExpressionForm) -> Bool {
+  match form {
+    Global { key } => key.module_id == DEFERRED_MODULE,
+    Call { target: Static { definition, .. }, .. } => definition.module_id == DEFERRED_MODULE,
+    _ => false,
+  }
 }
 
 /// Reports a field or a local variable named with a leading `_`. A trailing `_` escapes a keyword and means nothing else.

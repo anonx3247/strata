@@ -8,7 +8,7 @@ use elaborate.types
 use stored.types.structural_id
 use elaborate.world
 use syntax.walk
-use syntax.flat_builder.record_subtree
+use syntax.flat_builder.{record_subtree, payload_mark, rewind_payloads}
 use syntax.tree.{
   Id,
   ModulePath,
@@ -2270,11 +2270,17 @@ pub fn infer(mut state: State, written: WrittenExpression, expected: Type?) -> T
 /// for it: a binding's or an expression's annotation.
 pub fn annotation_type(mut state: State, written: WrittenExpression) -> Type {
   saved_node := state.next_node
+  saved_payloads := payload_mark(builder: state.builder)
+  saved_deferred := state.deferred_nodes.len()
   saved_scratch := state.scratch
   state.scratch = true
   typed := type_node(mut state, written)
   state.scratch = saved_scratch
   state.next_node = saved_node
+  rewind_payloads(builder: mut state.builder, at: saved_payloads)
+  while state.deferred_nodes.len() > saved_deferred {
+    _ := mut state.deferred_nodes.pop()
+  }
   typed.type_
 }
 

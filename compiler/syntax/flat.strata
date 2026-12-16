@@ -548,7 +548,7 @@ fn interface_children(definition: Definition, mut bodies: []Expression) -> []Nod
 }
 
 /// How many children a node has, as `children` gives them, without listing them; a definition's counts its interface's only, as `flatten` numbers it.
-pub fn child_count(_node: Node) -> usize {
+pub fn children_count(_node: Node) -> usize {
   match _node {
     DefinitionNode(definition) => interface_child_count(definition),
     ExpressionNode(expression) => expression_child_count(expression),
@@ -674,9 +674,9 @@ fn generator_count(_generator: ArmGenerator?) -> usize {
 }
 
 /// `child_count` agrees with `children`, and a definition's with its interface's children.
-law child_count_is_children(node: Node)
+law children_count_is_children(node: Node)
   holds match node {
     DefinitionNode(_) => true,
-    _ => child_count(node) == children(node).len(),
+    _ => children_count(node) == children(node).len(),
   }
   by ?hole

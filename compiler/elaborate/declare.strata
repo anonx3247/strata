@@ -4,9 +4,9 @@ use elaborate.types
 use syntax.tree
 use syntax.tree.numbered_path
 use syntax.walk
-use syntax.flat.TestKind
+use syntax.flat.{TestKind, TypeParameterKind}
 use syntax.flat_builder
-use syntax.flat_builder.{FlatBuilder, empty_builder, record_subtree, own_body}
+use syntax.flat_builder.{FlatBuilder, empty_builder, record_subtree, record_payload, own_body}
 use syntax.tree.{
   Id,
   Local,
@@ -167,7 +167,7 @@ use elaborate.infer.{
   under_capability,
   close_unknowns,
 }
-use elaborate.settle.{SettleContext, settle_definition, settle_expression, settle_type}
+use elaborate.settle.{SettleContext, settle_definition, settle_expression, settle_type, settle_form}
 use elaborate.value_arguments.without_left_out
 
 /// A definition's stored interface, the bodies it still lacks, and how many
@@ -856,6 +856,10 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
     from:       placeholder,
     to:         index,
   ) for condition in elaborated]
+  mut rebound_at := start + record_stored(mut state, at: start, expression: typed.expression)
+  for condition in conditions {
+    rebound_at += record_stored(mut state, at: rebound_at, expression: condition)
+  }
   name_node(mut state, index, name: parameter.name)
   type_parameter := TypeParameter {
     type_: typed.expression,
@@ -1227,7 +1231,7 @@ fn settle_context(mut _state: State) -> SettleContext {
       generic.binder
     })
   }
-  SettleContext {
+  context := SettleContext {
     core: _state.core,
     slots: [without_left_out(
       world:    _state.world,
@@ -1239,6 +1243,12 @@ fn settle_context(mut _state: State) -> SettleContext {
     targets: _state.targets,
     settling: [],
   }
+  for deferred in _state.deferred_nodes {
+    settled := Expression { type_: None, form: settle_form(context, form: deferred.form) }
+    record_payload(builder: mut _state.builder, index: deferred.index, node: walk.ExpressionNode(settled))
+  }
+  _state.deferred_nodes = []
+  context
 }
 
 /// Puts in the module's `names` the name of each structural field and
@@ -2635,13 +2645,15 @@ pub fn whole(mut state: State, written: WrittenDefinition, id: Id) -> Definition
       state.result = Some(unit())
       state.in_test = true
       stored_body := check(mut state, written: body, expected: unit())
+      whole_test := Definition {
+        id,
+        public: written.public,
+        form: Test { integration_, parameters: stored_parameters, body: stored_body },
+      }
+      record_payload(builder: mut state.builder, index, node: walk.DefinitionNode(whole_test))
       settled_definition(
         mut state,
-        definition: Definition {
-          id,
-          public: written.public,
-          form: Test { integration_, parameters: stored_parameters, body: stored_body },
-        },
+        definition: whole_test,
       )
     },
     _ => None,
@@ -2715,7 +2727,56 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
     settled := settle_expression(context, expression: body)
     definition = with_body(definition, method: job.method, law_: job.law_, body: settled)
   }
+  record_owners(mut state, declared, definition)
   definition
+}
+
+/// Writes again the payloads that change once the bodies are in: the definition's own node and each method given a body, whose `body` is now there, and a type definition's type parameters, whose variances are now found.
+fn record_owners(mut state: State, declared: Declared, definition: Definition) {
+  if declared.nodes == 0 {
+    return
+  }
+  record_payload(
+    builder: mut state.builder,
+    index:   declared.nodes - 1,
+    node:    walk.DefinitionNode(definition),
+  )
+  methods := match definition.form {
+    Contract { methods, .. } | Impl { methods, .. } => methods,
+    TypeDefinition { type_parameters, .. } => {
+      mut place: usize = 0
+      for index in 0..declared.nodes {
+        if state.builder.kinds.get(index) == Some(TypeParameterKind) {
+          match type_parameters.get(place) {
+            Some(parameter) => record_payload(
+              builder: mut state.builder,
+              index,
+              node:    walk.TypeParameterNode(parameter),
+            ),
+            None => (),
+          }
+          place += 1
+        }
+      }
+      []
+    },
+    _ => [],
+  }
+  for job in declared.jobs {
+    match job.method {
+      Some(place) => if job.law_ == None {
+        match methods.get(place) {
+          Some(method) => record_payload(
+            builder: mut state.builder,
+            index:   job.owner,
+            node:    walk.DefinitionNode(method),
+          ),
+          None => (),
+        }
+      },
+      None => (),
+    }
+  }
 }
 
 /// An impl's proof of a law of its contract, still to elaborate, and the law it proves.

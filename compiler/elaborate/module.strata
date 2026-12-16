@@ -114,7 +114,7 @@ use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
 use elaborate.read.{read_names, read_module}
 use syntax.number.{nodes_at, nodes}
 use syntax.flat.FlatDefinition
-use syntax.flat_builder.built
+use syntax.flat_builder.{built, payload_difference}
 use elaborate.trivial.{callable_functions, only_builds, literal_text}
 use syntax.walk.{ExpressionNode, PatternNode}
 use elaborate.state.{
@@ -1958,6 +1958,18 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
         flat := FlatDefinition {
           ...built(builder: state.builder, count: state.next_node),
           nodes: nodes(definition),
+        }
+        match payload_difference(builder: state.builder, flat) {
+          Some(shown) => if state.problems.len() == 0 {
+            mut state.problems.push(
+              Problem {
+                module: work.path,
+                position: written.position,
+                message: f"internal: `{written.name}`'s recorded payload differs: {shown}",
+              },
+            )
+          },
+          None => (),
         }
         if flat.nodes.len() != state.next_node && state.problems.len() == 0 {
           value := Problem {
