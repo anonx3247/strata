@@ -7,7 +7,7 @@ use backend.mir.{
   CleanupDrop,
   Whole,
   Narrow,
-  Float32,
+  NarrowFloat,
   Unaligned,
   ValueIndex,
   MemoryWidth,
@@ -1611,7 +1611,7 @@ fn memory_type(place: Place, width: MemoryWidth) -> LlvmType {
   match width {
     Whole => place.types.word,
     Narrow { size, .. } => integer_type(context: place.types.context, width: Int(size)),
-    Float32 => place.types.float,
+    NarrowFloat { format } => float_type(context: place.types.context, width: Int(format)),
     Unaligned => place.types.word,
   }
 }
@@ -2274,12 +2274,12 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
           value:  load(builder, type_: memory_type(place, width), address: at),
           target: types.word,
         ),
-        Float32 => as_word(
+        NarrowFloat { .. } => as_word(
           place,
           value: cast(
             builder,
             opcode: number(LLVMFPEXT),
-            value:  load(builder, type_: types.float, address: at),
+            value:  load(builder, type_: memory_type(place, width), address: at),
             target: types.double,
           ),
         ),
@@ -2306,13 +2306,13 @@ fn instruction_value(place: Place, values: []LlvmValue, instruction: Instruction
           ),
           address: at,
         ),
-        Float32 => store(
+        NarrowFloat { .. } => store(
           builder,
           value:   cast(
             builder,
             opcode: number(LLVMFPTRUNC),
             value:  as_double(place, value: stored),
-            target: types.float,
+            target: memory_type(place, width),
           ),
           address: at,
         ),

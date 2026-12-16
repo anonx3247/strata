@@ -174,7 +174,7 @@ use backend.mir.{
   MemoryWidth,
   Whole,
   Narrow,
-  Float32,
+  NarrowFloat,
   Unaligned,
   CallNamed,
   CallAddress,
@@ -1826,7 +1826,7 @@ fn packed_integer(kind: IntegerKind) -> PackedElement
   }
 }
 
-/// How an array holds an element of a type (SPEC.md 10.2): a machine integer and an `f32` at their own size, any other value in its word (a counted one included) or its wide integer.
+/// How an array holds an element of a type (SPEC.md 10.2): a machine integer, a float narrower than a word (`float_memory_format`) and a `Bool` (a byte) at their own size, any other value in its word (a counted one included) or its wide integer.
 fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
   if kind_of(mut l, given: type_) is Counted {
     return PackedElement { width: Whole, bytes: 8 }
@@ -1834,11 +1834,34 @@ fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
   plain := without_names(index: l.index, type_: concrete(l, type_: type_))
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
     Some(kind) => packed_integer(kind),
-    None => if is_core(l, type_: plain, name: "core:numbers.f32") {
-      PackedElement { width: Float32, bytes: 4 }
-    } else {
-      PackedElement { width: Whole, bytes: 8 }
+    None => match float_memory_format(l, type_: plain) {
+      Some(format) => PackedElement {
+        width: NarrowFloat { format },
+        bytes: if format == 32 {
+          4
+        } else {
+          2
+        },
+      },
+      None => if is_core(l, type_: plain, name: "core:types.Bool") {
+        PackedElement { width: Narrow { size: 8, signed: false }, bytes: 1 }
+      } else {
+        PackedElement { width: Whole, bytes: 8 }
+      },
     },
+  }
+}
+
+/// The memory format of a float type narrower than a word, as `FloatRounded` numbers them: 16 for `f16`, 17 for `bf16`, 32 for `f32`; `None` for any other type.
+fn float_memory_format(l: Lowering, type_: Expression) -> usize? {
+  if is_core(l, type_, name: "core:numbers.f32") {
+    32
+  } else if is_core(l, type_, name: "core:numbers.f16") {
+    16
+  } else if is_core(l, type_, name: "core:numbers.bf16") {
+    17
+  } else {
+    None
   }
 }
 
@@ -1890,7 +1913,7 @@ fn by_shift(held: ListItem) -> Bool {
   held.bit_width < 64 && held.width == Whole
 }
 
-/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
+/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in a byte; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
 fn list_item(mut l: Lowering, item: Expression) -> ListItem {
   if pair_option(l, type_: item) is Some(_) {
     return ListItem { width: Whole, bit_width: 128, signed: false }
@@ -1899,6 +1922,21 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     return ListItem { width: Whole, bit_width: 64, signed: false }
   }
   plain := without_names(index: l.index, type_: concrete(l, type_: item))
+  match float_memory_format(l, type_: plain) {
+    Some(format) => return ListItem {
+      width: NarrowFloat { format },
+      bit_width: if format == 32 {
+        32
+      } else {
+        16
+      },
+      signed: false,
+    },
+    None => {},
+  }
+  if is_core(l, type_: plain, name: "core:types.Bool") {
+    return ListItem { width: Narrow { size: 8, signed: false }, bit_width: 8, signed: false }
+  }
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
     Some(kind) => if kind.width >= 64 {
       ListItem { width: Whole, bit_width: 64, signed: false }
@@ -3661,7 +3699,7 @@ fn moves_items_only(l: Lowering, key: Id, home: Home) -> Bool {
   }
 }
 
-/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the bits a list holds it in when not a word (`list_item`).
+/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the bits a list holds it in when not a word (`list_item`), a float's marked `f` and a `bf16`'s `f16b`.
 fn counting_class(mut l: Lowering, types: []Expression, by_release: Bool) -> String {
   mut class := ""
   for type_ in types {
@@ -3674,7 +3712,15 @@ fn counting_class(mut l: Lowering, types: []Expression, by_release: Bool) -> Str
       Plain => "p",
     }
     held := list_item(mut l, item: type_)
-    if held.bit_width != 64 {
+    class += match held.width {
+      NarrowFloat { format } => if format == 17 {
+        "f16b"
+      } else {
+        f"f{format}"
+      },
+      _ => "",
+    }
+    if !(held.width is NarrowFloat { .. }) && held.bit_width != 64 {
       class += if held.bit_width > 64 {
         f"{held.bit_width}b"
       } else if held.signed {

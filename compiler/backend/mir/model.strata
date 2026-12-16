@@ -21,7 +21,7 @@ use backend.mir.{
   Nothing,
   Whole,
   Narrow,
-  Float32,
+  NarrowFloat,
   Unaligned,
   IntegerConstant,
   Extend,
@@ -304,7 +304,11 @@ pub fn bytes_written(block: ModelBlock, at, count, value: Int) -> ModelBlock? {
 pub fn access_bytes(width: MemoryWidth, held: ValueType) -> Int {
   match width {
     Narrow { size, .. } => Int(size) / 8,
-    Float32 => 4,
+    NarrowFloat { format } => if format == 32 {
+      4
+    } else {
+      2
+    },
     _ => 8 * words_of(held),
   }
 }
@@ -840,7 +844,13 @@ pub fn run_instruction(
             },
           ],
         ),
-        Float32 => asked(world, machine, name: "float.from32", arguments: [read], defines),
+        NarrowFloat { format } => asked(
+          world,
+          machine,
+          name:      f"float.from{format}",
+          arguments: [read],
+          defines,
+        ),
         _ => defined(machine, defines, words: split(value: read, held: instruction.gives)),
       }
     },
@@ -850,10 +860,10 @@ pub fn run_instruction(
       (at, byte) := place_of(address: base, offset, width: memory_width, held: Word)
       block := live_block(memory: machine.memory, counts, address: at) or { return bad_memory }
       stored := match memory_width {
-        Float32 => match reply_to(
+        NarrowFloat { format } => match reply_to(
           world,
           memory:    machine.memory,
-          name:      "float.to32",
+          name:      f"float.to{format}",
           arguments: words,
         ) {
           None => return Ended { outcome: Unfinished },
