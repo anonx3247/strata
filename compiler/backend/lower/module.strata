@@ -631,8 +631,8 @@ type Lowering = {
   types_seen: Set[TypeIdentity] = Set {},
   /// `concrete` of each closed type met so far (one with no type parameter, `Self` or refinement where substitution looks): the same in every instance, so kept across waves.
   closed_concrete: Dict[Expression, Expression] = Dict {},
-  /// The closed types this instance worked out that `closed_concrete` lacks, and their `concrete`: read with it, merged into it in the instances' order, so the dict the instances share is never copied.
-  closed_added: Dict[Expression, Expression] = Dict {},
+  /// The closed types this instance added to `closed_concrete`, and their `concrete`, in order.
+  closed_added: [](Expression, Expression) = [],
   /// The routines a precompiled library defines (`lower_library`), by name: asked for, they are called, not lowered.
   library: Set[String] = Set {},
   /// Whether a function takes its parameter as a view (`takes_view`), by `view_key`; a function being looked into counts as taking it.
@@ -662,7 +662,7 @@ type InstanceLowered = {
   /// What `takes_view` found while lowering it.
   view_found: []ViewFound,
   /// The closed types' `concrete` it worked out, in order.
-  closed_added: Dict[Expression, Expression],
+  closed_added: [](Expression, Expression),
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -687,8 +687,6 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
     Some(found) => if found.form is SelfType {
       l.self_type
     } else if !l.binds_numbers && l.closed_concrete.get(found) is Some(done) {
-      done
-    } else if !l.binds_numbers && l.closed_added.get(found) is Some(done) {
       done
     } else {
       named := without_names(
@@ -742,11 +740,10 @@ fn note_closed_types(mut l: Lowering, interface: Interface) {
 
 /// Puts `concrete` of `type_` in `l.closed_concrete` when it is closed and not there yet.
 fn note_closed_type(mut l: Lowering, type_: Expression) {
-  if !changes_in_substitution(type_)
-    && l.closed_concrete.get(type_) is None
-    && l.closed_added.get(type_) is None {
-    done := concrete(l, type_: type_)
-    mut l.closed_added.insert(key: type_, value: done)
+  if !changes_in_substitution(type_) && l.closed_concrete.get(type_) is None {
+    done := concrete(l, type_)
+    mut l.closed_concrete.insert(key: type_, value: done)
+    mut l.closed_added.push((type_, done))
   }
 }
 
@@ -15724,7 +15721,7 @@ fn lower_pending(mut _l: Lowering) {
       confused: Set {},
       needs_tag: Set {},
       made: Set {},
-      closed_added: Dict {},
+      closed_added: [],
       view_found: [],
     }
     spread_fold(context, items: wave, work: lower_apart, into: mut _l, combine: merge_lowered)
@@ -15807,7 +15804,7 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
   }
   mut l.confused.insert_all(lowered.confused)
   mut l.needs_tag.insert_all(lowered.needs_tag)
-  for (type_, done) in lowered.closed_added.items() {
+  for (type_, done) in lowered.closed_added {
     if l.closed_concrete.get(type_) is None {
       mut l.closed_concrete.insert(key: type_, value: done)
     }
