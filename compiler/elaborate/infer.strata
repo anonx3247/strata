@@ -3624,7 +3624,23 @@ fn apply(
       receiver := infer(mut state, written: base, expected: None)
       method_call(mut state, position, receiver, name, only: None, call_mark, arguments)
     },
-    WrittenBracket { .. } => {
+    WrittenBracket { base, items } => {
+      match written_function(mut state, written: base) {
+        Some(info) => {
+          instantiation := written_instantiation(mut state, position, info, items)
+          return call_function(
+            mut state,
+            position,
+            info,
+            instantiation,
+            target:   Static { definition: info.key, written_as: None },
+            receiver: None,
+            call_mark,
+            arguments,
+          )
+        },
+        None => (),
+      }
       match spelled_integer_type(state, written: function) {
         Some(denoted) => match denoted {
           TypeNamed { key, .. } => return type_call(
@@ -3646,6 +3662,48 @@ fn apply(
       call_value(mut state, position, callee, arguments)
     },
   }
+}
+
+/// The function a generic call written with its arguments names, `f` in `f[A, n](…)` or `m.f` in `m.f[A](…)` (SPEC.md 6.7): a function in scope by that name, never a local.
+fn written_function(mut state: State, written: WrittenExpression) -> FunctionInfo? {
+  entry := match written.form {
+    WrittenName { name } => {
+      if find_local(state, name) is Some(_) {
+        return None
+      }
+      find_global(mut state, name)?
+    },
+    WrittenMember { base, name } => {
+      module := written_module(mut state, written: base)?
+      find_in_module(mut state, position: written.position, module, name)?
+    },
+    _ => return None,
+  }
+  if entry.kind != FunctionEntry {
+    return None
+  }
+  state.world.functions.get(entry.key)
+}
+
+/// The type arguments of a call `f[A, n](…)`: those written, in the order of `info`'s type and value parameters, then a fresh variable for each one left out, to be inferred (SPEC.md 6.7).
+fn written_instantiation(
+  mut state: State,
+  position: usize,
+  info: FunctionInfo,
+  items: []WrittenExpression,
+) -> []Type
+  ensures it.len() == info.generics {
+  if items.len() > info.generics {
+    message := f"`{info.name}` takes {info.generics} type and value arguments, and {items.len()} are written"
+    report(mut state, position, message)
+  }
+  mut given: []Type = []
+  for item in items {
+    if given.len() < info.generics {
+      mut given.push(annotation_type(mut state, written: item))
+    }
+  }
+  given + fresh_types(mut state, count: info.generics - given.len())
 }
 
 /// The type `sN` or `uN` spells, written as `Signed[N]` or `Unsigned[N]` of core (SPEC.md 7.3), read with no node made.
