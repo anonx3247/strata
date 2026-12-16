@@ -1105,43 +1105,83 @@ impl MachineInteger for usize {
 
 /// An integer's low 8 bits as an `s8`.
 pub fn wrap_s8[T: Integer](_value: T) -> s8 {
-  low_bits(_value.to_int())
+  value_of(int_low_word(_value.to_int()) << 56 >> 56)
 }
+
+/// `wrap_s8` cuts the word as `wrapped` does.
+law wrap_s8_is_wrapped(_value: Int)
+  holds wrap_s8(_value) == s8.wrapped(_value)
+  by ?hole
 
 /// An integer's low 8 bits as a `u8`.
 pub fn wrap_u8[T: Integer](_value: T) -> u8 {
-  low_bits(_value.to_int())
+  value_of(int_low_word(_value.to_int()) & 255)
 }
+
+/// `wrap_u8` cuts the word as `wrapped` does.
+law wrap_u8_is_wrapped(_value: Int)
+  holds wrap_u8(_value) == u8.wrapped(_value)
+  by ?hole
 
 /// An integer's low 16 bits as an `s16`.
 pub fn wrap_s16[T: Integer](_value: T) -> s16 {
-  low_bits(_value.to_int())
+  value_of(int_low_word(_value.to_int()) << 48 >> 48)
 }
+
+/// `wrap_s16` cuts the word as `wrapped` does.
+law wrap_s16_is_wrapped(_value: Int)
+  holds wrap_s16(_value) == s16.wrapped(_value)
+  by ?hole
 
 /// An integer's low 16 bits as a `u16`.
 pub fn wrap_u16[T: Integer](_value: T) -> u16 {
-  low_bits(_value.to_int())
+  value_of(int_low_word(_value.to_int()) & 65535)
 }
+
+/// `wrap_u16` cuts the word as `wrapped` does.
+law wrap_u16_is_wrapped(_value: Int)
+  holds wrap_u16(_value) == u16.wrapped(_value)
+  by ?hole
 
 /// An integer's low 32 bits as an `s32`.
 pub fn wrap_s32[T: Integer](_value: T) -> s32 {
-  low_bits(_value.to_int())
+  value_of(int_low_word(_value.to_int()) << 32 >> 32)
 }
+
+/// `wrap_s32` cuts the word as `wrapped` does.
+law wrap_s32_is_wrapped(_value: Int)
+  holds wrap_s32(_value) == s32.wrapped(_value)
+  by ?hole
 
 /// An integer's low 32 bits as a `u32`.
 pub fn wrap_u32[T: Integer](_value: T) -> u32 {
-  low_bits(_value.to_int())
+  value_of(int_low_word(_value.to_int()) & 4294967295)
 }
+
+/// `wrap_u32` cuts the word as `wrapped` does.
+law wrap_u32_is_wrapped(_value: Int)
+  holds wrap_u32(_value) == u32.wrapped(_value)
+  by ?hole
 
 /// An integer's low 64 bits as an `s64`.
 pub fn wrap_s64[T: Integer](_value: T) -> s64 {
-  low_bits(_value.to_int())
+  _value.to_int() |> int_low_word |> value_of
 }
+
+/// `wrap_s64` cuts the word as `wrapped` does.
+law wrap_s64_is_wrapped(_value: Int)
+  holds wrap_s64(_value) == s64.wrapped(_value)
+  by ?hole
 
 /// An integer's low 64 bits as a `u64`.
 pub fn wrap_u64[T: Integer](_value: T) -> u64 {
-  low_bits(_value.to_int())
+  _value.to_int() |> int_low_word |> value_of
 }
+
+/// `wrap_u64` cuts the word as `wrapped` does.
+law wrap_u64_is_wrapped(_value: Int)
+  holds wrap_u64(_value) == u64.wrapped(_value)
+  by ?hole
 
 /// The value of a machine integer type with an integer's low bits.
 pub fn low_bits[T: MachineInteger](_value: Int) -> T {
