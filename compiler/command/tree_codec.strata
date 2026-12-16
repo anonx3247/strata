@@ -3,7 +3,19 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use syntax.tree.Id
+use syntax.tree.{Id, Module, Function, Impl, Contract, TypeDefinition, Law, Test}
+use syntax.walk.DefinitionNode
+use syntax.places.placed_flat_module
+use syntax.flat_payload.{PayloadWriter, with_payloads, unflattened}
+use syntax.codec.{
+  TreeDecodeError,
+  EndOfBytes,
+  UnknownPlace,
+  UnknownModule,
+  UnknownName,
+  InvalidText,
+  UnknownType,
+}
 use syntax.dump.definition_lines
 use syntax.program.PackageModule
 use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module, path_text}
@@ -89,7 +101,59 @@ fn encoded_size(names: RunNames, position: usize, placed: PackageModule) -> usiz
   encoded_module(names, placed).len()
 }
 
-/// `strata tree-codec FOLDER [--encode-only]`: prints the modules, their bytes, and every module that does not read back equal; the exit code is 1 when there is one.
+/// The first definition of a module whose flat form, its payload columns written (`syntax.flat_payload`), does not read back as itself; empty when each does.
+fn flat_difference(context: (), position: usize, placed: PackageModule) -> String {
+  (module, types, flats) := placed_flat_module(
+    module_id: placed.module_id,
+    module:    placed.module,
+    flats:     [],
+  )
+  mut writer := PayloadWriter {}
+  for (at, flat) in flats.enumerate() {
+    written := with_payloads(flat, mut writer)
+    name := match module.definitions.get(at) {
+      Some(definition) => (module.names.get(definition.id) or "?")
+        + " "
+        + match definition.form {
+          Function { .. } => "function",
+          Impl { .. } => "impl",
+          Contract { .. } => "contract",
+          TypeDefinition { .. } => "type",
+          Law { .. } => "law",
+          Test { .. } => "test",
+          _ => "other",
+        },
+      None => "?",
+    }
+    read := unflattened(flat: written, types) except problem {
+      return f"{path_text(path: placed.path)} {name}: not read ({problem_text(problem)})"
+    }
+    match (read.nodes.get(usize(read.own_node)), module.definitions.get(at)) {
+      (Some(DefinitionNode(back)), Some(original)) => if without_places(
+        module: Module { ...module, definitions: [back] },
+      )
+        != without_places(module: Module { ...module, definitions: [original] }) {
+        return f"{path_text(path: placed.path)} {name}: read back different"
+      },
+      _ => return f"{path_text(path: placed.path)} {name}: no own node",
+    }
+  }
+  ""
+}
+
+/// A decode problem's name.
+fn problem_text(problem: TreeDecodeError) -> String {
+  match problem {
+    EndOfBytes => "end of words",
+    UnknownPlace => "unknown place",
+    UnknownModule => "unknown module",
+    UnknownName => "unknown name",
+    InvalidText => "invalid text",
+    UnknownType => "unknown type",
+  }
+}
+
+/// `strata tree-codec FOLDER [--encode-only] [--flat]`: prints the modules, their bytes, and every module that does not read back equal; the exit code is 1 when there is one.
 pub fn command(
   options: Options,
   cap console: Console,
@@ -119,6 +183,22 @@ pub fn command(
   if options.flags.contains("--load-only") {
     console.print(f"{modules.len()} modules loaded")
     return 0
+  }
+  if options.flags.contains("--flat") {
+    differences: []String = spread(context: (), items: modules, work: flat_difference)
+    mut failed: usize = 0
+    for text in differences {
+      if text != "" {
+        console.print(text)
+        failed += 1
+      }
+    }
+    console.print(f"{modules.len()} modules, {failed} whose flat forms do not read back equal")
+    return if failed == 0 {
+      0
+    } else {
+      1
+    }
   }
   if options.flags.contains("--encode-only") {
     sizes: []usize = spread(context: names, items: modules, work: encoded_size)

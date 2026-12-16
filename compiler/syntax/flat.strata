@@ -97,6 +97,7 @@ use syntax.tree.{
   Wildcard,
   Witness,
 }
+use syntax.flat_payload.Numbered
 use syntax.walk.{
   Node,
   DefinitionNode,
@@ -115,7 +116,8 @@ use syntax.walk.{
 }
 
 /// What a node is: one atom for each form of a definition, an expression, a pattern, a statement and a clause, and for each other kind of node.
-pub type NodeKind =
+pub derive Numbered for
+type NodeKind =
   | FunctionKind
   | ExternKind
   | TypeDefinitionKind
@@ -345,9 +347,11 @@ pub type FlatDefinition = {
   pub parents: []u32,
   /// Each node's type: its place among its module's types (`PackageModule.types`) plus 1, 0 for none or not placed yet.
   pub types: []u32 = [],
-  /// Node i's own fields as words: `payloads[payload_starts[i]..payload_starts[i + 1]]`; empty until written.
+  /// Node i's own fields as words (`syntax.flat_payload`): `payloads[payload_starts[i]..payload_starts[i + 1]]`; empty until written.
   pub payload_starts: []u32 = [],
   pub payloads:       []u64 = [],
+  /// The index of the definition's own node.
+  pub own_node: u32 = 0,
   /// The texts the payloads hold, by offset.
   pub texts: []u8 = [],
   /// The run's module number of each module the payloads' ids name, by slot.
@@ -379,7 +383,7 @@ pub fn flatten(_definition: Definition) -> FlatDefinition {
   mut owners: []u32 = []
   mut pending: []Node = []
   mut found: []u32 = []
-  _ := add_postorder(
+  own := add_postorder(
     node: DefinitionNode(_definition),
     mut flat,
     mut bodies,
@@ -387,6 +391,7 @@ pub fn flatten(_definition: Definition) -> FlatDefinition {
     mut pending,
     mut found,
   )
+  flat.own_node = own
   mut place: usize = 0
   for body in bodies {
     mut none: []Expression = []
