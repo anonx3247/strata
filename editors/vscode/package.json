@@ -2,7 +2,7 @@
   "name": "strata",
   "displayName": "Strata",
   "description": "Syntax highlighting for Strata modules (.strata)",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "strata-lang",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/anonx3247/strata" },
