@@ -2660,18 +2660,16 @@ pub fn decode(code: Code) -> Routine {
       }
       mut arguments.push(given)
     }
-    mut blocks.push(
-      BasicBlock {
-        instructions,
-        end: terminator_at(code, block),
-        parameters,
-        arguments: if any_argument {
-          arguments
-        } else {
-          []
-        },
+    mut blocks.push(BasicBlock {
+      instructions,
+      end: terminator_at(code, block),
+      parameters,
+      arguments: if any_argument {
+        arguments
+      } else {
+        []
       },
-    )
+    })
   }
   Routine {
     ...code.header,

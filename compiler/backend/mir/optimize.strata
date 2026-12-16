@@ -1,0 +1,435 @@
+//! What the backends are given after counting: slots turned into values across blocks (block parameters at joins), constants and branches folded, and small routines inlined.
+
+use backend.mir.{
+  Program,
+  Routine,
+  BasicBlock,
+  BlockParameter,
+  Instruction,
+  ValueIndex,
+  SlotIndex,
+  Code,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  Same,
+  Unreachable,
+  successors,
+  slot_type,
+  slot_kind,
+  encode,
+  decode,
+}
+use backend.mir.shared.{shifted_operation, shifted_end}
+
+/// Each routine of `program` as `promoted` makes it.
+pub fn optimized(program: Program) -> Program {
+  Program { ...program, functions: [promoted(code: function) for function in program.functions] }
+}
+
+/// `code` with each slot it never takes the address of, never swaps and names in no landing pad turned into values (Braun et al. 2013): a read of the slot is the value last written on the way to it, a block reached from more than one block takes such a value as a parameter, and a parameter every edge gives the same value is that value. A slot read where no write reaches it stays a slot.
+pub fn promoted(code: Code) -> Code {
+  routine := decode(code)
+  if routine.slots == 0 {
+    return code
+  }
+  mut kept := kept_slots(routine)
+  mut tries: usize = 0
+  while tries <= routine.slots {
+    match promoted_with(routine, kept) {
+      Ok(made) => return encode(routine: made),
+      Err(slot) => {
+        mut kept.insert(slot)
+      },
+    }
+    tries += 1
+  }
+  code
+}
+
+/// The slots `promoted` leaves as they are: those an instruction takes the address of or swaps, and those a landing pad lets go of.
+fn kept_slots(routine: Routine) -> Set[usize] {
+  mut kept: Set[usize] = Set {}
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        SlotAddress(slot) => {
+          mut kept.insert(slot.value)
+        },
+        SwapSlot { slot, .. } => {
+          mut kept.insert(slot.value)
+        },
+        _ => {},
+      }
+    }
+  }
+  for (_, cleanup) in routine.cleanups {
+    for drop in cleanup.slots {
+      mut kept.insert(drop.held)
+    }
+  }
+  kept
+}
+
+/// The values a landing pad names: a read of a slot that defines one stays an instruction (a `Same`), so the pad finds it defined in its block.
+fn pad_values(routine: Routine) -> Set[usize] {
+  mut named: Set[usize] = Set {}
+  for (_, cleanup) in routine.cleanups {
+    for drop in cleanup.dups {
+      mut named.insert(drop.held)
+    }
+    for drop in cleanup.drops {
+      mut named.insert(drop.held)
+    }
+  }
+  named
+}
+
+/// An edge into a block: the block it leaves and its successor position there.
+type Edge = { from: usize, position: usize }
+
+/// The state of the promotion of one routine.
+type Promotion = {
+  /// The value a slot holds at the end of a block so far, by `slot << 32 | block`.
+  definitions: Dict[u64, usize],
+  /// The edges into each block.
+  predecessors: [][]Edge,
+  sealed:       []Bool,
+  filled:       []Bool,
+  /// The parameters made for each block, each with its slot.
+  parameters: [][](usize, usize),
+  /// The parameters of each block made before it was sealed, each with its slot: given their operands when it is.
+  incomplete: [][](usize, usize),
+  /// What each edge gives each parameter, by `parameter << 32 | edge number` (`edge_number`).
+  operands: Dict[u64, usize],
+  /// A value standing for another, by its index.
+  aliases:    Dict[usize, usize],
+  next_value: usize,
+  new_kinds:  []usize,
+  /// A slot read where no write reaches it.
+  undefined: usize?,
+}
+
+/// The number of an edge: two for each block, one for each successor position.
+fn edge_number(edge: Edge) -> u64 {
+  u64(2 * edge.from + edge.position)
+}
+
+/// `routine` with every slot but those of `kept` turned into values; or a slot read where no write reaches it.
+fn promoted_with(routine: Routine, kept: Set[usize]) -> Routine ! usize {
+  count := routine.blocks.len()
+  mut predecessors: [][]Edge = [[] for _ in 0..count]
+  for (from, block) in routine.blocks.enumerate() {
+    for (position, target) in successors(block.end).enumerate() {
+      if target.value < count {
+        mut into := predecessors.get(target.value) or []
+        mut into.push(Edge { from, position })
+        predecessors[target.value] = into
+        ()
+      }
+    }
+  }
+  mut state := Promotion {
+    definitions: Dict {},
+    predecessors,
+    sealed: [false for _ in 0..count],
+    filled: [false for _ in 0..count],
+    parameters: [[] for _ in 0..count],
+    incomplete: [[] for _ in 0..count],
+    operands: Dict {},
+    aliases: Dict {},
+    next_value: routine.value_kinds.len(),
+    new_kinds: [],
+    undefined: None,
+  }
+  pads := pad_values(routine)
+  mut blocks := [BasicBlock { instructions: [], end: block.end } for block in routine.blocks]
+  for at in in_reverse_post_order(routine) {
+    seal_ready(mut state, routine, block: at)
+    block := routine.blocks.get(at) or BasicBlock { instructions: [], end: Unreachable }
+    mut kept_instructions: []Instruction = []
+    for instruction in block.instructions {
+      match instruction.operation {
+        WriteSlot { slot, value } => if kept.contains(slot.value) {
+          mut kept_instructions.push(instruction)
+        } else {
+          mut state.definitions.insert(key: key_of(slot: slot.value, block: at), value: value.value)
+        },
+        ReadSlot(slot) => if kept.contains(slot.value) {
+          mut kept_instructions.push(instruction)
+        } else {
+          value := read_variable(mut state, routine, slot: slot.value, block: at)
+          if pads.contains(instruction.defines.value) {
+            mut kept_instructions.push(
+              Instruction { ...instruction, operation: Same(ValueIndex(value)) },
+            )
+          } else {
+            mut state.aliases.insert(key: instruction.defines.value, value)
+          }
+        },
+        _ => mut kept_instructions.push(instruction),
+      }
+    }
+    blocks[at] = BasicBlock { instructions: kept_instructions, end: block.end }
+    state.filled[at] = true
+    for target in successors(block.end) {
+      seal_ready(mut state, routine, block: target.value)
+    }
+  }
+  for at in 0..count {
+    if !state.sealed.get(at) or true {
+      seal(mut state, routine, block: at)
+    }
+  }
+  match state.undefined {
+    Some(slot) => return slot,
+    None => {},
+  }
+  removed := trivial_parameters_removed(mut state)
+  if !removed {
+    return Err(state.undefined or 0)
+  }
+  resolve := (value: ValueIndex) -> ValueIndex(resolved(aliases: state.aliases, value: value.value))
+  mut finished: []BasicBlock = []
+  for (at, block) in blocks.enumerate() {
+    instructions := [Instruction {
+      ...instruction,
+      operation: shifted_operation(operation: instruction.operation, shift: resolve),
+    } for instruction in block.instructions]
+    parameters := [BlockParameter {
+      value: parameter.0,
+      gives: slot_type(routine, slot: SlotIndex(parameter.1)),
+    } for parameter in state.parameters.get(at) or []]
+    mut arguments: [][]ValueIndex = []
+    mut any_argument := false
+    for (position, target) in successors(block.end).enumerate() {
+      edge := edge_number(edge: Edge { from: at, position })
+      given := [ValueIndex(
+        resolved(
+          aliases: state.aliases,
+          value:   state.operands.get(u64(parameter.0) << 32 | edge) or parameter.0,
+        ),
+      ) for parameter in state.parameters.get(target.value) or []]
+      if given.len() > 0 {
+        any_argument = true
+      }
+      mut arguments.push(given)
+    }
+    mut finished.push(BasicBlock {
+      instructions,
+      end: shifted_end(end: block.end, shift: resolve),
+      parameters,
+      arguments: if any_argument {
+        arguments
+      } else {
+        []
+      },
+    })
+  }
+  mut kinds := routine.value_kinds
+  for kind in state.new_kinds {
+    mut kinds.push(slot_kind(routine, slot: SlotIndex(kind)))
+  }
+  Routine { ...routine, blocks: finished, value_kinds: kinds }
+}
+
+/// The key of a slot's value at the end of a block.
+fn key_of(slot, block: usize) -> u64 {
+  u64(slot) << 32 | u64(block)
+}
+
+/// The value `value` stands for, following aliases.
+fn resolved(aliases: Dict[usize, usize], value: usize) -> usize {
+  mut at := value
+  mut steps: usize = 0
+  while steps < 1000000 {
+    match aliases.get(at) {
+      Some(next) => if next == at {
+        return at
+      } else {
+        at = next
+      },
+      None => return at,
+    }
+    steps += 1
+  }
+  at
+}
+
+/// The value `slot` holds at the start of the instructions of `block` read so far (Braun et al.'s `readVariable`): its definition there, else a parameter of a block not yet sealed, else the value at the end of its only predecessor, else a new parameter given each predecessor's value. A chain of single predecessors is walked without recursion.
+fn read_variable(mut state: Promotion, routine: Routine, slot, block: usize) -> usize {
+  mut chain: []usize = []
+  mut at := block
+  mut found: usize? = None
+  while found == None {
+    match state.definitions.get(key_of(slot, block: at)) {
+      Some(value) => {
+        found = Some(resolved(aliases: state.aliases, value))
+      },
+      None => {
+        edges := state.predecessors.get(at) or []
+        if !state.sealed.get(at) or false {
+          parameter := new_parameter(mut state, slot, block: at)
+          mut waiting := state.incomplete.get(at) or []
+          mut waiting.push((parameter, slot))
+          state.incomplete[at] = waiting
+          found = Some(parameter)
+        } else if edges.len() == 0 {
+          state.undefined = Some(slot)
+          found = Some(0)
+        } else if edges.len() == 1 {
+          mut chain.push(at)
+          at = (edges.get(0) or Edge { from: 0, position: 0 }).from
+          if chain.len() > routine.blocks.len() {
+            state.undefined = Some(slot)
+            found = Some(0)
+          }
+        } else {
+          parameter := new_parameter(mut state, slot, block: at)
+          mut state.definitions.insert(key: key_of(slot, block: at), value: parameter)
+          given_operands(mut state, routine, parameter, slot, block: at)
+          found = Some(parameter)
+        }
+      },
+    }
+  }
+  value := found or 0
+  for passed in chain {
+    mut state.definitions.insert(key: key_of(slot, block: passed), value)
+  }
+  if !chain.contains(at) {
+    mut state.definitions.insert(key: key_of(slot, block: at), value)
+  }
+  value
+}
+
+/// A new parameter of `block` for `slot`.
+fn new_parameter(mut state: Promotion, slot, block: usize) -> usize {
+  parameter := state.next_value
+  state.next_value += 1
+  mut state.new_kinds.push(slot)
+  mut made := state.parameters.get(block) or []
+  mut made.push((parameter, slot))
+  state.parameters[block] = made
+  parameter
+}
+
+/// Gives `parameter` of `block` the value `slot` holds at the end of each predecessor.
+fn given_operands(mut state: Promotion, routine: Routine, parameter, slot, block: usize) {
+  for edge in state.predecessors.get(block) or [] {
+    value := read_variable(mut state, routine, slot, block: edge.from)
+    mut state.operands.insert(key: u64(parameter) << 32 | edge_number(edge), value)
+  }
+}
+
+/// Seals `block` once every block an edge into it leaves is filled.
+fn seal_ready(mut state: Promotion, routine: Routine, block: usize) {
+  if block >= state.sealed.len() || (state.sealed.get(block) or true) {
+    return
+  }
+  edges := state.predecessors.get(block) or []
+  if edges.all(edge -> state.filled.get(edge.from) or false) {
+    seal(mut state, routine, block)
+  }
+}
+
+/// Seals `block`: its incomplete parameters are given their operands.
+fn seal(mut state: Promotion, routine: Routine, block: usize) {
+  state.sealed[block] = true
+  waiting := state.incomplete.get(block) or []
+  state.incomplete[block] = []
+  for (parameter, slot) in waiting {
+    given_operands(mut state, routine, parameter, slot, block)
+  }
+}
+
+/// Removes each parameter every edge gives one value (or itself), standing it for that value, until none is left; `false` when a parameter is given only itself.
+fn trivial_parameters_removed(mut state: Promotion) -> Bool {
+  mut changed := true
+  while changed {
+    changed = false
+    for block in 0..state.parameters.len() {
+      mut remaining: [](usize, usize) = []
+      for (parameter, slot) in state.parameters.get(block) or [] {
+        mut only: usize? = None
+        mut several := false
+        for edge in state.predecessors.get(block) or [] {
+          given := resolved(
+            aliases: state.aliases,
+            value:   state.operands.get(u64(parameter) << 32 | edge_number(edge)) or parameter,
+          )
+          if given != parameter {
+            match only {
+              Some(seen) => if seen != given {
+                several = true
+              },
+              None => {
+                only = Some(given)
+              },
+            }
+          }
+        }
+        if several {
+          mut remaining.push((parameter, slot))
+        } else {
+          match only {
+            Some(value) => {
+              mut state.aliases.insert(key: parameter, value)
+              changed = true
+            },
+            None => return false,
+          }
+        }
+      }
+      state.parameters[block] = remaining
+      ()
+    }
+  }
+  true
+}
+
+/// The blocks reachable from the first in reverse post-order, then the others in order.
+fn in_reverse_post_order(routine: Routine) -> []usize {
+  count := routine.blocks.len()
+  mut seen: []Bool = [false for _ in 0..count]
+  mut finished: []usize = []
+  mut stack: [](usize, usize) = []
+  if count > 0 {
+    mut stack.push((0, 0))
+    seen[0] = true
+    ()
+  }
+  while stack.len() > 0 {
+    (block, next) := stack.last() or (0, 0)
+    targets := match routine.blocks.get(block) {
+      Some(found) => successors(found.end),
+      None => [],
+    }
+    match targets.get(next) {
+      Some(target) => {
+        stack[stack.len() - 1] = (block, next + 1)
+        if target.value < count && !seen.get(target.value) or true {
+          seen[target.value] = true
+          mut stack.push((target.value, 0))
+        }
+      },
+      None => {
+        mut finished.push(block)
+        _ := mut stack.pop()
+      },
+    }
+  }
+  mut order: []usize = []
+  mut at := finished.len()
+  while at > 0 {
+    at -= 1
+    mut order.push(finished.get(at) or 0)
+  }
+  for block in 0..count {
+    if !seen.get(block) or true {
+      mut order.push(block)
+    }
+  }
+  order
+}

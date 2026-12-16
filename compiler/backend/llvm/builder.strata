@@ -137,6 +137,8 @@ use backend.mir.{
   first_of,
   gives_at,
   instructions_of,
+  parameters_of,
+  edge_arguments_of,
   name_at,
   opcode_at,
   operator_of,
@@ -175,6 +177,9 @@ use backend.llvm.text.{
   HashedText,
 }
 use backend.llvm.llvm_c.{
+  phi,
+  add_incoming,
+  insert_block,
   global_cell,
   LlvmContext,
   LlvmModule,
@@ -1111,6 +1116,29 @@ fn body(
         ()
       }
     }
+    for block_parameter in parameters_of(code, block) {
+      at := block_parameter.value.value
+      if at < value_types.len()
+        && (block_parameter.gives == Wide || is_vector(block_parameter.gives)) {
+        value_types[at] = block_parameter.gives
+        ()
+      }
+    }
+  }
+  for at in 0..block_count(code) {
+    received := parameters_of(code, block: at)
+    if received.len() > 0 {
+      position_at_end(builder, block: blocks.get(at) or entry)
+      for block_parameter in received {
+        if block_parameter.value.value < values.len() {
+          values[block_parameter.value.value] = phi(
+            builder,
+            type_: value_type(types, held: block_parameter.gives),
+          )
+          ()
+        }
+      }
+    }
   }
   place := Place {
     types,
@@ -1141,6 +1169,9 @@ fn body(
         position_at_end(builder, block: llvm_block)
         latest.block += 1
         here.block += 1
+        for block_parameter in parameters_of(code, block: block_number) {
+          mut here.blocks.put(index: block_parameter.value.value, item: here.block)
+        }
         for at in instructions_of(code, block: block_number) {
           defined := defines_at(code, at)
           built: LlvmValue? = if function.cleanups.get(defined) is Some(cleanup) {
@@ -1218,6 +1249,23 @@ fn body(
               mut here.blocks.put(index: defined.value, item: here.block)
             },
             None => {},
+          }
+        }
+        from := insert_block(builder)
+        for position in 0..successor_count(code, block: block_number) {
+          given := edge_arguments_of(code, block: block_number, position)
+          receiving := parameters_of(code, block: successor_at(code, block: block_number, position))
+          for (number, argument) in given.enumerate() {
+            match receiving.get(number) {
+              Some(block_parameter) => add_incoming(
+                phi:   values.get(block_parameter.value.value) or LlvmValue {
+                  pointer: null_pointer(),
+                },
+                value: operand(place, values, index: argument),
+                block: from,
+              ),
+              None => {},
+            }
           }
         }
         block_end(

@@ -486,7 +486,7 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
 }
 
 /// A terminator with each value it reads changed by `shift`.
-fn shifted_end(end: Terminator, shift: (ValueIndex) -> ValueIndex) -> Terminator {
+pub fn shifted_end(end: Terminator, shift: (ValueIndex) -> ValueIndex) -> Terminator {
   match end {
     Branch { condition, then, otherwise } => Branch {
       condition: shift(condition),
@@ -499,7 +499,7 @@ fn shifted_end(end: Terminator, shift: (ValueIndex) -> ValueIndex) -> Terminator
 }
 
 /// An operation with each value it reads changed by `shift`.
-fn shifted_operation(operation: Operation, shift: (ValueIndex) -> ValueIndex) -> Operation {
+pub fn shifted_operation(operation: Operation, shift: (ValueIndex) -> ValueIndex) -> Operation {
   match operation {
     Extend { value, signed } => Extend { value: shift(value), signed },
     Truncate(value) => Truncate(shift(value)),

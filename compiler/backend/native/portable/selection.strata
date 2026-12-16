@@ -208,12 +208,17 @@ pub fn selected(
   mut blocks.push(Block { instructions: state.instructions, end: GoTo(1) })
   kept := slots_kept(routine)
   mut pads: []Block = []
-  first_pad := u32(routine.blocks.len() + 1) except 0
+  mut edge_blocks: []Block = []
+  first_edge := u32(routine.blocks.len() + 1) except 0
+  first_pad := first_edge + (u32(edges_given(routine)) except 0)
   for block in routine.blocks {
     state.instructions = []
     state.known_words = []
     state.known_registers = []
     mut here: Set[usize] = Set {}
+    for block_parameter in block.parameters {
+      mut here.insert(block_parameter.value.value)
+    }
     mut touched: Set[usize] = Set {}
     for instruction in block.instructions {
       start := state.instructions.len()
@@ -254,11 +259,38 @@ pub fn selected(
       }
     }
     end := match block.end {
-      Jump(target) => GoTo(u32(target.value + 1) except 0),
-      Branch { condition, then, otherwise } => BranchIf {
-        condition: value_register(state, value: condition),
-        then: u32(then.value + 1) except 0,
-        otherwise: u32(otherwise.value + 1) except 0,
+      Jump(target) => {
+        given_to_parameters(
+          mut state,
+          routine,
+          arguments: block.arguments.get(0) or [],
+          target:    target.value,
+        )
+        GoTo(u32(target.value + 1) except 0)
+      },
+      Branch { condition, then, otherwise } => {
+        condition_register := value_register(state, value: condition)
+        mut targets: []u32 = []
+        for (position, target) in [then.value, otherwise.value].enumerate() {
+          given := block.arguments.get(position) or []
+          if given.len() == 0 {
+            mut targets.push(u32(target + 1) except 0)
+          } else {
+            body := state.instructions
+            state.instructions = []
+            given_to_parameters(mut state, routine, arguments: given, target)
+            mut targets.push(first_edge + (u32(edge_blocks.len()) except 0))
+            mut edge_blocks.push(
+              Block { instructions: state.instructions, end: GoTo(u32(target + 1) except 0) },
+            )
+            state.instructions = body
+          }
+        }
+        BranchIf {
+          condition: condition_register,
+          then: targets.get(0) or 0,
+          otherwise: targets.get(1) or 0,
+        }
       },
       ReturnValue(value) => {
         words := value_words(state, value)
@@ -274,6 +306,7 @@ pub fn selected(
     }
     mut blocks.push(Block { instructions: state.instructions, end })
   }
+  blocks += edge_blocks
   blocks += pads
   Selected {
     routine: AssemblyRoutine {
@@ -284,6 +317,57 @@ pub fn selected(
       cells,
     },
     symbols: state.symbols,
+  }
+}
+
+/// How many edges of `routine` give arguments from a branch: each gets a block of its own for its copies.
+fn edges_given(routine: Routine) -> usize {
+  mut count: usize = 0
+  for block in routine.blocks {
+    match block.end {
+      Branch { .. } => {
+        for given in block.arguments {
+          if given.len() > 0 {
+            count += 1
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+  count
+}
+
+/// Copies `arguments` into the parameters of block `target`, all read before any is written.
+fn given_to_parameters(
+  mut state: SelectionState,
+  routine: Routine,
+  arguments: []ValueIndex,
+  target: usize,
+) {
+  receiving := match routine.blocks.get(target) {
+    Some(found) => found.parameters,
+    None => [],
+  }
+  mut held: [][]Register = []
+  for argument in arguments {
+    words := value_words(state, value: argument)
+    mut temporaries: []Register = []
+    for word in words {
+      temporary := fresh(mut state)
+      mut state.instructions.push(Copy { into: temporary, from: word })
+      mut temporaries.push(temporary)
+    }
+    mut held.push(temporaries)
+  }
+  for (number, temporaries) in held.enumerate() {
+    match receiving.get(number) {
+      Some(block_parameter) => {
+        into := value_words(state, value: block_parameter.value)
+        copied_words(mut state, into, from: temporaries)
+      },
+      None => {},
+    }
   }
 }
 
@@ -407,6 +491,13 @@ fn types_of_values(routine: Routine) -> []ValueType {
       index := instruction.defines.value
       if index < types.len() {
         types[index] = instruction.gives
+        ()
+      }
+    }
+    for block_parameter in block.parameters {
+      index := block_parameter.value.value
+      if index < types.len() {
+        types[index] = block_parameter.gives
         ()
       }
     }

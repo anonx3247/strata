@@ -55,6 +55,7 @@ use parallel.spread.spread
 use backend.llvm.builder.{BuildPlan, build_plan, module_plan, fallback_plan, module_object}
 use backend.llvm.in_process.{prepare_in_process, CodeGeneration}
 use backend.native.native_part
+use backend.mir.optimize.optimized
 use backend.llvm.link.{
   link,
   linked_executable,
@@ -724,8 +725,13 @@ fn write_and_link(
   } else {
     placed
   }
+  given := if (process.variable("STRATA_MIR_OPTIMIZE") or "") == "1" {
+    optimized(program: finished)
+  } else {
+    finished
+  }
   plan := build_plan(
-    finished,
+    given,
     parts: if release {
       0
     } else {

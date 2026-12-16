@@ -701,6 +701,13 @@ extern c "LLVMBuildRet" fn llvm_build_ret(argument_0, v: Ptr) -> Ptr
 
 extern c "LLVMBuildBr" fn llvm_build_br(argument_0, dest: Ptr) -> Ptr
 
+extern c "LLVMBuildPhi" fn llvm_build_phi(builder, ty: Ptr, name: CString) -> Ptr
+
+extern c "LLVMAddIncoming" fn llvm_add_incoming(phi: Ptr, values, blocks: [..]Ptr, count: u32)
+  requires Int(count) == Int(values.len()) && Int(count) == Int(blocks.len())
+
+extern c "LLVMGetInsertBlock" fn llvm_get_insert_block(builder: Ptr) -> Ptr
+
 extern c "LLVMBuildCondBr" fn llvm_build_cond_br(argument_0, if_, then, else_: Ptr) -> Ptr
 
 extern c "LLVMBuildUnreachable" fn llvm_build_unreachable(_argument_0: Ptr) -> Ptr
@@ -1421,6 +1428,23 @@ pub fn call(
     },
     Err(_) => LlvmValue { pointer: null_pointer() },
   }
+}
+
+/// A `phi` of the type `type_` at the builder's place, its incoming values added later (`add_incoming`).
+pub fn phi(builder: LlvmBuilder, type_: LlvmType) -> LlvmValue {
+  LlvmValue { pointer: llvm_build_phi(builder: builder.pointer, ty: type_.pointer, name: "") }
+}
+
+/// Adds to `phi` the value `value` coming from `block`.
+pub fn add_incoming(phi, value: LlvmValue, block: LlvmBlock) {
+  values := [value.pointer].to_array()
+  blocks := [block.pointer].to_array()
+  llvm_add_incoming(phi: phi.pointer, values, blocks, count: 1)
+}
+
+/// The block the builder adds instructions to.
+pub fn insert_block(builder: LlvmBuilder) -> LlvmBlock {
+  LlvmBlock { pointer: llvm_get_insert_block(builder: builder.pointer) }
 }
 
 pub fn jump(builder: LlvmBuilder, target: LlvmBlock) {
