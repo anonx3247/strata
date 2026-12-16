@@ -1792,24 +1792,18 @@ fn proven_after_callees(
   cap clock: Clock,
 ) -> (KernelProof?, Translator, Int) {
   if ask is WholeLaw {
-    narrow := with_callees_proven(
-      prover: restricted_to(t: prover, key),
-      key,
-      solver,
-      cap process,
-      cap clock,
-    )
+    shared := with_callees_proven(prover, key, solver, cap process, cap clock)
     callees_ready := if timed {
       milliseconds(cap process)
     } else {
       0
     }
-    match proven_in_time(prover: narrow, key, ask, solver, cap process, cap clock) {
+    match proven_in_time(prover: restricted_to(t: shared, key), key, ask, solver, cap process, cap clock) {
       Some(done) => if !(done.verdict is Unknown { .. }) {
-        return (Some(done), with_strings_of(t: prover, proved: done.prover), callees_ready)
+        return (Some(done), with_strings_of(t: shared, proved: done.prover), callees_ready)
       },
       None => {
-        return (None, prover, callees_ready)
+        return (None, shared, callees_ready)
       },
     }
   }
