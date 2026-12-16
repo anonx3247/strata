@@ -12268,7 +12268,13 @@ fn lowered_under(
     }
   }
   _ := foreign_call(mut l, mut f, symbol: UNDER_BEGIN, arguments: marks)
-  value := lower_expression(mut l, mut f, expression: body)
+  first_slot := f.builder.slots
+  lowered := lower_expression(mut l, mut f, expression: body)
+  value := if counted {
+    lowered
+  } else {
+    body_variables_let_go(mut f, value: lowered, first_slot)
+  }
   ended := if counted && !is_arena(l, subject) {
     [constant(b: mut f.builder, value: 0)]
   } else {
@@ -12279,6 +12285,34 @@ fn lowered_under(
   restored := read_slot(mut f, slot: saved)
   _ := word(b: mut f.builder, operation: CallNamed { function: left, arguments: [restored] })
   value
+}
+
+/// The body's value of an allocator block with no heap of its own. When the body bound counted variables (in slots from `first_slot` on), the value is held in a slot of its own and they are let go of in a basic block of their own, so their blocks go back through the allocator's `free` before its block ends.
+fn body_variables_let_go(mut f: Frame, value: ValueIndex, first_slot: usize) -> ValueIndex {
+  mut bound: [](SlotIndex, Kind) = []
+  for (binder, variable) in f.variables.items() {
+    match variable {
+      SlotVariable { slot } => {
+        kind := f.kinds.get(binder) or Plain
+        if slot.value >= first_slot && kind is Counted && f.builder.slot_types.get(slot) is None {
+          mut bound.push((slot, kind))
+        }
+      },
+      _ => {},
+    }
+  }
+  if bound.len() == 0 {
+    return value
+  }
+  out := kept(mut f, value)
+  for (slot, kind) in bound {
+    zero := constant(b: mut f.builder, value: 0)
+    former := word(b: mut f.builder, operation: SwapSlot { slot, value: zero })
+    set_kind(b: mut f.builder, value: former, kind)
+  }
+  next := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Jump(next), next)
+  read_slot(mut f, slot: out)
 }
 
 /// The routine that closes a value of a type implementing `Resource`, or None: for a type that doesn't, or a channel's end, which the runtime closes itself.
