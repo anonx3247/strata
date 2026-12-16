@@ -1,0 +1,474 @@
+//! A model of running abstract assembly, one instruction at a time, over the mid-level IR's model of memory and of the world (`backend.mir.model`): the laws of selection and allocation are stated over it.
+
+use backend.mir.{Routine, Program}
+use backend.mir.{Narrow, Float32, FloatLess, FloatLessOrEqual, Word}
+use backend.mir.model.{
+  World,
+  Ignored,
+  Outcome,
+  Unfinished,
+  Finished,
+  Stopped,
+  Stuck,
+  Memory,
+  ModelBlock,
+  Answered,
+  Halted,
+  run_call,
+  agree,
+  first_memory,
+  reply_to,
+  with_changes,
+  wrapped,
+  as_signed,
+  integer_arithmetic,
+  float_name,
+  compared,
+  overflows,
+  place_of,
+  bytes_read,
+  bytes_written,
+  block_spacing,
+}
+use backend.native.portable.assembly.{
+  AssemblyRoutine,
+  SymbolTable,
+  Register,
+  Virtual,
+  Argument,
+  Returned,
+  Instruction,
+  Constant,
+  Copy,
+  Arithmetic,
+  CompareInto,
+  OverflowInto,
+  FloatRound,
+  FloatApply,
+  SquareRoot,
+  Floor,
+  Ceiling,
+  LoadFrom,
+  StoreTo,
+  SymbolAddress,
+  CellAddress,
+  ThreadRegister,
+  Call,
+  Direct,
+  Indirect,
+  GoTo,
+  BranchIf,
+  Return,
+  Trap,
+}
+use backend.native.portable.selection.{selected, PartConstants}
+
+/// The outcome of calling the routine named `name` of `routines` (their symbols in `symbols`) with `arguments`, in `world`, within `steps` steps: what `run_call` gives for the mid-level IR.
+pub fn run_assembly(
+  routines: []AssemblyRoutine,
+  symbols: SymbolTable,
+  world: World,
+  name: String,
+  arguments: []Int,
+  steps: Int where it >= 0,
+) -> Outcome {
+  start := Machine {
+    memory: Memory { blocks: Dict {}, next_address: block_spacing() },
+    said: [],
+    steps,
+    results: [],
+    ended: None,
+  }
+  symbol := symbol_of(symbols, name: "_" + name) or { return Stuck { why: "no routine " + name } }
+  finished := called(routines, symbols, world, symbol, arguments, machine: start)
+  match finished.ended {
+    Some(outcome) => outcome,
+    None => Finished { code: finished.results.first() or 0, said: finished.said },
+  }
+}
+
+/// Selection keeps what a program computes: a routine and its abstract assembly, called alike in the same world, agree.
+law selection_keeps_meaning(
+  program: Program,
+  routine: Routine,
+  constants: PartConstants,
+  symbols: SymbolTable,
+  world: World,
+  arguments: []Int,
+  steps: Int where it >= 0,
+)
+  requires program.functions.contains(routine)
+  holds agree(
+    first:  run_call(
+      program,
+      world,
+      counts:    Ignored,
+      name:      routine.name,
+      arguments: [[argument] for argument in arguments],
+      memory:    first_memory(program),
+      steps,
+    ),
+    second: match selected(routine, symbols, constants) {
+      Ok(made) => run_assembly(
+        routines: [made.routine],
+        symbols:  made.symbols,
+        world,
+        name: routine.name,
+        arguments,
+        steps,
+      ),
+      Err(_) => Unfinished,
+    },
+  )
+  by ?proof_of_selection_keeps_meaning
+
+/// A run of abstract assembly so far: the memory, the lines said, the steps left, the words the last call returned, and how the run ended, once it has.
+type Machine = { memory: Memory, said: []String, steps: Int, results: []Int, ended: Outcome? }
+
+/// The registers of one call: each virtual register's word and each fixed one's, and the address of each of its cells.
+type Frame = {
+  virtual:   Dict[u32, Int],
+  arguments: Dict[u32, Int],
+  returned:  Dict[u32, Int],
+  cells:     []Int,
+}
+
+/// The number of the symbol named `name`, if the table has it.
+fn symbol_of(symbols: SymbolTable, name: String) -> u32? {
+  symbols.numbers.get(name)
+}
+
+/// The routine of `routines` under the symbol `symbol`.
+fn routine_of(routines: []AssemblyRoutine, symbol: u32) -> AssemblyRoutine? {
+  for routine in routines {
+    if routine.symbol == symbol {
+      return routine
+    }
+  }
+  None
+}
+
+/// The address the model gives the symbol `symbol`: one block's apart from every other, above the blocks a run makes.
+fn symbol_address(symbol: u32) -> Int {
+  block_spacing() * (Int(symbol) + 2 ** 20)
+}
+
+/// The machine ended with `outcome`.
+fn ended_with(machine: Machine, outcome: Outcome) -> Machine {
+  Machine { ...machine, ended: outcome }
+}
+
+/// The word in `register`.
+fn read(frame: Frame, register: Register) -> Int? {
+  match register {
+    Virtual(number) => frame.virtual.get(number),
+    Argument(number) => frame.arguments.get(number),
+    Returned(number) => frame.returned.get(number),
+  }
+}
+
+/// The frame with `value` in `register`.
+fn written(frame: Frame, register: Register, value: Int) -> Frame {
+  mut changed := frame
+  match register {
+    Virtual(number) => mut changed.virtual.insert(key: number, value),
+    Argument(number) => mut changed.arguments.insert(key: number, value),
+    Returned(number) => mut changed.returned.insert(key: number, value),
+  }
+  changed
+}
+
+/// The world's reply to `name` on `arguments`: the machine with its changes and the first word it gave, or ended.
+fn asked_world(world: World, machine: Machine, name: String, arguments: []Int) -> (Machine, Int) {
+  match reply_to(world, memory: machine.memory, name, arguments) {
+    None => (ended_with(machine, outcome: Unfinished), 0),
+    Some(Halted { message }) => (
+      ended_with(machine, outcome: Stopped { message, said: machine.said }),
+      0,
+    ),
+    Some(Answered { changed, values, said }) => (
+      Machine {
+        ...machine,
+        memory: with_changes(memory: machine.memory, changed),
+        said: machine.said + said,
+        results: values,
+      },
+      values.first() or 0,
+    ),
+  }
+}
+
+/// A call of the routine or foreign function under `symbol` with `arguments`: a routine of `routines` runs, another is the world's.
+fn called(
+  routines: []AssemblyRoutine,
+  symbols: SymbolTable,
+  world: World,
+  symbol: u32,
+  arguments: []Int,
+  machine: Machine,
+) -> Machine {
+  routine := routine_of(routines, symbol) or {
+    name := symbols.names.get(usize(symbol)) or ""
+    foreign := if name.starts_with("_") {
+      name.slice(from: 1, to: name.byte_len())
+    } else {
+      name
+    }
+    (answered, _) := asked_world(world, machine, name: foreign, arguments)
+    return answered
+  }
+  mut going := machine
+  mut frame := Frame { virtual: Dict {}, arguments: Dict {}, returned: Dict {}, cells: [] }
+  for at in 0..arguments.len() {
+    frame = written(frame, register: Argument(u32(at) except 0), value: arguments.get(at) or 0)
+  }
+  for cell in routine.cells {
+    address := going.memory.next_address
+    words := (Int(cell.size) + 7) / 8
+    mut going.memory.blocks.insert(
+      key:   address,
+      value: ModelBlock { words: [0 for _ in 0..words], holders: 1, freed: false },
+    )
+    going.memory.next_address = address + block_spacing()
+    mut frame.cells.push(address)
+  }
+  mut block_at: usize = 0
+  while going.steps > 0 {
+    block := routine.blocks.get(block_at) or {
+      return ended_with(machine: going, outcome: Stuck { why: "no block" })
+    }
+    for instruction in block.instructions {
+      going.steps -= 1
+      (next_machine, next_frame) := stepped(
+        routines,
+        symbols,
+        world,
+        machine: going,
+        frame,
+        instruction,
+      )
+      going = next_machine
+      frame = next_frame
+      if going.ended is Some(_) {
+        return going
+      }
+    }
+    match block.end {
+      GoTo(target) => {
+        block_at = usize(target)
+      },
+      BranchIf { condition, then, otherwise } => {
+        value := read(frame, register: condition) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        block_at = if value != 0 {
+          usize(then)
+        } else {
+          usize(otherwise)
+        }
+      },
+      Return { results } => {
+        going.results = [read(
+          frame,
+          register: Returned(u32(position) except 0),
+        ) or 0 for position in 0..usize(results)]
+        return going
+      },
+      Trap => return ended_with(machine: going, outcome: Stuck { why: "trap" }),
+    }
+  }
+  ended_with(machine: going, outcome: Unfinished)
+}
+
+/// One instruction run.
+fn stepped(
+  routines: []AssemblyRoutine,
+  symbols: SymbolTable,
+  world: World,
+  machine: Machine,
+  frame: Frame,
+  instruction: Instruction,
+) -> (Machine, Frame) {
+  unset := (
+    ended_with(machine, outcome: Stuck { why: "a register read before it is written" }),
+    frame,
+  )
+  bad_memory := (
+    ended_with(machine, outcome: Stuck { why: "a memory access outside a block" }),
+    frame,
+  )
+  match instruction {
+    Constant { into, value } => (
+      machine,
+      written(frame, register: into, value: wrapped(value, width: 64)),
+    ),
+    Copy { into, from } => {
+      value := read(frame, register: from) or { return unset }
+      (machine, written(frame, register: into, value))
+    },
+    Arithmetic { into, operator, left, right } => {
+      first := read(frame, register: left) or { return unset }
+      second := read(frame, register: right) or { return unset }
+      match integer_arithmetic(operator, left: first, right: second, width: 64) {
+        Some(value) => (machine, written(frame, register: into, value)),
+        None => match float_name(operator) {
+          Some(name) => {
+            (answered, value) := asked_world(world, machine, name, arguments: [first, second])
+            (answered, written(frame, register: into, value))
+          },
+          None => (
+            ended_with(machine, outcome: Stuck { why: "arithmetic with no meaning" }),
+            frame,
+          ),
+        },
+      }
+    },
+    CompareInto { into, comparison, left, right } => {
+      first := read(frame, register: left) or { return unset }
+      second := read(frame, register: right) or { return unset }
+      if comparison == FloatLess || comparison == FloatLessOrEqual {
+        name := if comparison == FloatLess {
+          "float.less"
+        } else {
+          "float.at_most"
+        }
+        (answered, value) := asked_world(world, machine, name, arguments: [first, second])
+        return (answered, written(frame, register: into, value))
+      }
+      bit := if compared(comparison, left: first, right: second, width: 64) {
+        1
+      } else {
+        0
+      }
+      (machine, written(frame, register: into, value: bit))
+    },
+    OverflowInto { into, operator, signed, left, right } => {
+      first := read(frame, register: left) or { return unset }
+      second := read(frame, register: right) or { return unset }
+      bit := if overflows(operator, signed, left: first, right: second, width: 64) {
+        1
+      } else {
+        0
+      }
+      (machine, written(frame, register: into, value: bit))
+    },
+    FloatRound { into, from, format } => {
+      value := read(frame, register: from) or { return unset }
+      (answered, rounded) := asked_world(
+        world,
+        machine,
+        name:      f"float.rounded.{format}",
+        arguments: [value],
+      )
+      (answered, written(frame, register: into, value: rounded))
+    },
+    FloatApply { into, from, function } => {
+      value := read(frame, register: from) or { return unset }
+      name := match function {
+        SquareRoot => "llvm.sqrt.f64",
+        Floor => "llvm.floor.f64",
+        Ceiling => "llvm.ceil.f64",
+      }
+      (answered, result) := asked_world(world, machine, name, arguments: [value])
+      (answered, written(frame, register: into, value: result))
+    },
+    LoadFrom { into, base, offset, width } => {
+      address := read(frame, register: base) or { return unset }
+      (at, byte) := place_of(address, offset, width, held: Word)
+      block := machine.memory.blocks.get(at) or { return bad_memory }
+      count := match width {
+        Narrow { size, .. } => Int(size) / 8,
+        Float32 => 4,
+        _ => 8,
+      }
+      raw := bytes_read(block, at: byte, count) or { return bad_memory }
+      match width {
+        Narrow { size, signed } => {
+          value := if signed {
+            wrapped(value: as_signed(value: raw, width: Int(size)), width: 64)
+          } else {
+            raw
+          }
+          (machine, written(frame, register: into, value))
+        },
+        Float32 => {
+          (answered, value) := asked_world(world, machine, name: "float.from32", arguments: [raw])
+          (answered, written(frame, register: into, value))
+        },
+        _ => (machine, written(frame, register: into, value: raw)),
+      }
+    },
+    StoreTo { from, base, offset, width } => {
+      address := read(frame, register: base) or { return unset }
+      value := read(frame, register: from) or { return unset }
+      (at, byte) := place_of(address, offset, width, held: Word)
+      block := machine.memory.blocks.get(at) or { return bad_memory }
+      (asked_machine, stored) := if width == Float32 {
+        asked_world(world, machine, name: "float.to32", arguments: [value])
+      } else {
+        (machine, value)
+      }
+      if asked_machine.ended is Some(_) {
+        return (asked_machine, frame)
+      }
+      count := match width {
+        Narrow { size, .. } => Int(size) / 8,
+        Float32 => 4,
+        _ => 8,
+      }
+      changed := bytes_written(block, at: byte, count, value: stored) or { return bad_memory }
+      mut going := asked_machine
+      mut going.memory.blocks.insert(key: at, value: changed)
+      (going, frame)
+    },
+    SymbolAddress { into, symbol, addend } => (
+      machine,
+      written(frame, register: into, value: symbol_address(symbol) + Int(addend)),
+    ),
+    CellAddress { into, cell } => {
+      address := frame.cells.get(usize(cell)) or { return unset }
+      (machine, written(frame, register: into, value: address))
+    },
+    ThreadRegister { .. } => (ended_with(machine, outcome: Unfinished), frame),
+    Call { callee, arguments, results } => {
+      passed: []Int = [read(
+        frame,
+        register: Argument(u32(position) except 0),
+      ) or 0 for position in 0..usize(arguments)]
+      symbol := match callee {
+        Direct(number) => number,
+        Indirect(register) => {
+          address := read(frame, register) or { return unset }
+          match symbol_at(symbols, address) {
+            Some(number) => number,
+            None => return (
+              ended_with(machine, outcome: Stuck { why: "a call of no routine" }),
+              frame,
+            ),
+          }
+        },
+      }
+      after := called(routines, symbols, world, symbol, arguments: passed, machine)
+      mut returned_frame := Frame { ...frame, arguments: Dict {}, returned: Dict {} }
+      for position in 0..results {
+        returned_frame = written(
+          frame:    returned_frame,
+          register: Returned(position),
+          value:    after.results.get(usize(position)) or 0,
+        )
+      }
+      (after, returned_frame)
+    },
+  }
+}
+
+/// The symbol whose model address is `address` (`symbol_address`).
+fn symbol_at(symbols: SymbolTable, address: Int) -> u32? {
+  for number in 0..symbols.names.len() {
+    symbol := u32(number) except 0
+    if symbol_address(symbol) == address {
+      return symbol
+    }
+  }
+  None
+}

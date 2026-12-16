@@ -4,6 +4,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
+  Where: compiler lowering of comprehensions over ranges of narrow unsigned integers. Source: native-hello PR (#1687). Confidence: sure (reproduced with a compiler built from origin/main eefb8511b, 2026-12-16).
+
 - [ ] **a shared body's calls have no landing pad.** `backend.mir.shared` makes one body for alike instances whose release routines differ; their cleanups (SPEC.md 9.2) name the first instance's releases, so `shared_body` clears them. A task stopping in a call from a shared body leaks what that frame holds (no crash). Fix: drop through the body's release-address parameters (`DropBy`) in the pad.
   Where: backend.mir.shared, backend.llvm.builder `landing_pad`. Confidence: sure (by construction).
 
@@ -51,6 +54,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: runtime (`count_sites`, `list_sites`) and the Strata allocator in core. Source: inline-records step B (#1387). Confidence: sure (on origin/main at 14041709, 2026-12-13).
 
 ## Elaborate
+
+- [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
+  Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
 
 - [ ] **A frozen value reached through a field, or made by `region { … }`, stored in a value made before its region is accepted.** #1539 refuses the store only when the stored value is a variable bound to the region's value or a direct `region.freeze(x)` call (`region_value_stored_outside`, `region_of_value`). A field of a region's value (`mut outside.push(held.rows)`) or a value built in `region { … }` stored into an outer receiver while the region is open is not traced. SPEC.md 10.4 says `check` refuses it.
   Where: compiler elaborate (`region_of_value` in infer.strata). Confidence: likely (from reading the code, not reproduced).
