@@ -1,0 +1,13 @@
+//! `scope move` (SPEC.md 9.6): a part of a moved value that holds no block (a number) may be returned; it keeps nothing of the value.
+type Plan = { declared: []String, parts: usize }
+
+fn parts_of(plan: Plan) -> usize {
+  plan.parts
+}
+
+fn f() -> usize {
+  plan := Plan { declared: ["a", "b"], parts: 2 }
+  scope move plan {
+    parts_of(plan)
+  }
+}
