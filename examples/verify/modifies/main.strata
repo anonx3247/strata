@@ -76,3 +76,88 @@ fn second_changed(mut first, second: World)
   modifies first {
   second.round += 1
 }
+
+pub type Module = { pub state: Int, pub name: String }
+
+pub type Program = { pub modules: []Module, pub counts: []Int, pub round: Int }
+
+/// Changes one module, the `index`th.
+fn walk_module(mut program: Program, index: usize)
+  requires index < program.modules.len()
+  modifies program.modules[index] {
+  program.modules[index] = Module { state: 1, name: "walked" }
+  ()
+}
+
+/// Changes the state of one module alone.
+fn settle_module(mut program: Program, index: usize)
+  requires index < program.modules.len()
+  modifies program.modules[index].state {
+  program.modules[index].state = 2
+  ()
+}
+
+/// Changes the counts from `start` up to `end`.
+fn count_chunk(mut program: Program, start, end: usize)
+  requires start <= end <= program.counts.len()
+  modifies program.counts[start..end] {
+  if start < end {
+    program.counts[start] = 0
+    ()
+  }
+}
+
+/// The other modules, the counts and the round are kept through a walk of the first.
+fn first_walked(given: Program) -> Bool where it {
+  if given.modules.len() < 2 {
+    return true
+  }
+  mut program := given
+  walk_module(mut program, index: 0)
+  program.modules[1] == given.modules[1]
+    && program.modules.len() == given.modules.len()
+    && program.counts == given.counts
+    && program.round == given.round
+}
+
+/// A module's name is kept when only its state is settled.
+fn name_kept(given: Program) -> Bool where it {
+  if given.modules.len() < 1 {
+    return true
+  }
+  mut program := given
+  settle_module(mut program, index: 0)
+  program.modules[0].name == given.modules[0].name
+}
+
+/// The counts past a chunk are kept.
+fn rest_kept(given: Program) -> Bool where it {
+  if given.counts.len() < 4 {
+    return true
+  }
+  mut program := given
+  count_chunk(mut program, start: 0, end: 2)
+  program.counts[3] == given.counts[3]
+}
+
+/// Not proven: writes the module after the one named.
+fn walk_next(mut program: Program, index: usize)
+  requires index + 1 < program.modules.len()
+  modifies program.modules[index] {
+  program.modules[index + 1] = Module { state: 1, name: "walked" }
+  ()
+}
+
+/// Not proven: writes a module's name beside its state.
+fn rename_module(mut program: Program, index: usize)
+  requires index < program.modules.len()
+  modifies program.modules[index].state {
+  program.modules[index].name = "renamed"
+  ()
+}
+
+/// Not proven: grows the list whose item is named.
+fn grow_modules(mut program: Program, index: usize)
+  modifies program.modules[index] {
+  mut program.modules.push(Module { state: 0, name: "new" })
+}

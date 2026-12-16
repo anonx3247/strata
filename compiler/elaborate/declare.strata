@@ -8,6 +8,8 @@ use syntax.tree.{
   Id,
   Local,
   FieldAccess,
+  Call,
+  Static,
   ModulePath,
   Definition,
   Function,
@@ -153,6 +155,7 @@ use elaborate.infer.{
   type_node,
   check,
   infer,
+  footprint_place,
   finish_types,
   unit,
   function_type,
@@ -1084,12 +1087,12 @@ fn contracts(
       WrittenModifies { places } => {
         mut stored_places: []Expression = []
         for place in places {
-          found := infer(mut state, written: place, expected: None).expression
+          found := footprint_place(mut state, written: place).expression
           if !is_footprint_place(state, place: found) {
             report(
               mut state,
               position: place.position,
-              message:  "a `modifies` place is a `mut` parameter or a field of one, at any depth",
+              message:  "a `modifies` place is a `mut` parameter, a field of a place, or an item or range of a list place",
             )
           }
           mut stored_places.push(found)
@@ -1105,10 +1108,14 @@ fn contracts(
   stored
 }
 
-/// Whether a `modifies` place is a `mut` parameter or a field path of one (SPEC.md 2, "Footprints").
+/// Whether a `modifies` place is a `mut` parameter, or a path of fields and indexes from one (SPEC.md 2, "Footprints").
 fn is_footprint_place(state: State, place: Expression) -> Bool {
   match place.form {
     FieldAccess { record, .. } => is_footprint_place(state, place: record),
+    Call { target: Static { written_as: Some(method), .. }, arguments } => method
+      == state.core.index_at.method
+      && arguments.len() == 2
+      && is_footprint_place(state, place: arguments[0].value),
     Local { binder } => state.locals.any(local -> local.binder == binder && local.mutable),
     _ => false,
   }

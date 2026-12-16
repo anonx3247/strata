@@ -1,0 +1,8 @@
+type Module = { state: Int, name: String }
+
+type Program = { modules: []Module, counts: []Int }
+
+fn settle(mut program: Program, index: usize, start, end: u32)
+  modifies program.modules[index].state, program.counts[start..end] {
+  ()
+}
