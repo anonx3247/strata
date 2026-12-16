@@ -3600,6 +3600,22 @@ fn read_place(
 /// itself read as an assignment to the field: `p = { ...p, f: v }` is
 /// `p.f = v`.
 fn through_updates(site: Site, read_: PlaceRead, around: Place) -> PlaceRead {
+  match read_.value.written.form {
+    Local { binder } => match site.inlined.get(binder) {
+      Some(inlined) => {
+        return through_updates(
+          site,
+          read_: PlaceRead {
+            ...read_,
+            value: placed(written: inlined.value, start: inlined.start),
+          },
+          around,
+        )
+      },
+      None => (),
+    },
+    _ => (),
+  }
   record := match read_.value.written.form {
     Construct { value, .. } => value,
     _ => read_.value.written,
