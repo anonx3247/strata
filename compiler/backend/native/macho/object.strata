@@ -15,6 +15,7 @@ pub type Section =
   | CodeSection
   | ConstantSection
   | DataSection
+  | ExceptionTableSection
 
 /// A symbol of the object: defined at `offset` of a section, or undefined (`section` is `None`), which the linker finds elsewhere; `external` symbols other objects see.
 pub type ObjectSymbol = {
@@ -24,14 +25,22 @@ pub type ObjectSymbol = {
   pub external: Bool,
 }
 
-/// A compact unwind entry: the routine whose code starts at byte `start` of the code, `length` bytes long, under the symbol `symbol`, with its frame's encoding.
-pub type UnwindEntry = { pub symbol: u32, pub start: u32, pub length: u32, pub encoding: u32 }
+/// A compact unwind entry: the routine whose code starts at byte `start` of the code, `length` bytes long, under the symbol `symbol`, with its frame's encoding; for a routine with landing pads, the symbols of its personality routine and of its exception table.
+pub type UnwindEntry = {
+  pub symbol:          u32,
+  pub start:           u32,
+  pub length:          u32,
+  pub encoding:        u32,
+  pub personality:     u32?,
+  pub exception_table: u32?,
+}
 
 /// What an object holds. Relocations name symbols by their index in `symbols`, at byte offsets of the code.
 pub type ObjectContents = {
   pub code:             []u8,
   pub constants:        []u8,
   pub data:             []u8,
+  pub exception_tables: []u8,
   pub symbols:          []ObjectSymbol,
   pub code_relocations: []CodeRelocation,
   pub unwind:           []UnwindEntry,
@@ -49,14 +58,16 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
   code_size := u64(contents.code.len())
   constants_start := aligned(code_size, alignment: 8)
   data_start := aligned(constants_start + u64(contents.constants.len()), alignment: 8)
-  unwind_start := aligned(data_start + u64(contents.data.len()), alignment: 8)
+  tables_start := aligned(data_start + u64(contents.data.len()), alignment: 4)
+  unwind_start := aligned(tables_start + u64(contents.exception_tables.len()), alignment: 8)
+  unwind_relocations := unwind_relocation_count(entries: contents.unwind)
   unwind_size := u64(contents.unwind.len()) * 32
   sections_size := unwind_start + unwind_size
-  commands_size: u64 = 72 + 80 * 4 + 24 + 24 + 80
+  commands_size: u64 = 72 + 80 * 5 + 24 + 24 + 80
   first_section := 32 + commands_size
   code_relocations_at := aligned(first_section + sections_size, alignment: 8)
   unwind_relocations_at := code_relocations_at + u64(contents.code_relocations.len()) * 8
-  symbols_at := unwind_relocations_at + u64(contents.unwind.len()) * 8
+  symbols_at := unwind_relocations_at + unwind_relocations * 8
   strings_at := symbols_at + u64(contents.symbols.len()) * 16
   mut strings: []u8 = [0]
   mut string_offsets: []u32 = [0 for _ in contents.symbols]
@@ -70,10 +81,10 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
   }
   mut out: []u8 = []
   words(mut out, values: [4277009103, 16777228, 0, 1, 4, commands_size, 8192, 0], width: 4)
-  words(mut out, values: [25, 72 + 80 * 4], width: 4)
+  words(mut out, values: [25, 72 + 80 * 5], width: 4)
   name(mut out, text: "", width: 16)
   words(mut out, values: [0, sections_size, first_section, sections_size], width: 8)
-  words(mut out, values: [7, 7, 4, 0], width: 4)
+  words(mut out, values: [7, 7, 5, 0], width: 4)
   section_header(
     mut out,
     section:        "__text",
@@ -112,6 +123,18 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
   )
   section_header(
     mut out,
+    section:        "__gcc_except_tab",
+    segment:        "__TEXT",
+    address:        tables_start,
+    size:           u64(contents.exception_tables.len()),
+    file_offset:    first_section + tables_start,
+    alignment:      2,
+    relocations_at: 0,
+    relocations:    0,
+    flags:          0,
+  )
+  section_header(
+    mut out,
     section:        "__compact_unwind",
     segment:        "__LD",
     address:        unwind_start,
@@ -119,7 +142,7 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
     file_offset:    first_section + unwind_start,
     alignment:      3,
     relocations_at: unwind_relocations_at,
-    relocations:    u64(contents.unwind.len()),
+    relocations:    unwind_relocations,
     flags:          33554432,
   )
   words(mut out, values: [50, 24, 1, 851968, 0, 0], width: 4)
@@ -145,6 +168,8 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
   out += contents.constants
   padded(mut out, length: first_section + data_start)
   out += contents.data
+  padded(mut out, length: first_section + tables_start)
+  out += contents.exception_tables
   padded(mut out, length: first_section + unwind_start)
   for entry in contents.unwind {
     words(mut out, values: [u64(entry.start)], width: 8)
@@ -166,7 +191,21 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
   mut entry_at: u64 = 0
   for entry in contents.unwind {
     position := position_of.get(usize(entry.symbol)) or 0
-    words(mut out, values: [entry_at, u64(position) | 3 << 25 | 1 << 27], width: 4)
+    words(mut out, values: [entry_at, unsigned_word(symbol: u64(position))], width: 4)
+    match entry.personality {
+      Some(symbol) => {
+        named := position_of.get(usize(symbol)) or 0
+        words(mut out, values: [entry_at + 16, unsigned_word(symbol: u64(named))], width: 4)
+      },
+      None => {},
+    }
+    match entry.exception_table {
+      Some(symbol) => {
+        named := position_of.get(usize(symbol)) or 0
+        words(mut out, values: [entry_at + 24, unsigned_word(symbol: u64(named))], width: 4)
+      },
+      None => {},
+    }
     entry_at += 32
   }
   for index in order {
@@ -175,12 +214,14 @@ pub fn object_bytes(contents: ObjectContents) -> []u8 {
       Some(CodeSection) => 1,
       Some(ConstantSection) => 2,
       Some(DataSection) => 3,
+      Some(ExceptionTableSection) => 4,
       None => 0,
     }
     base := match symbol.section {
       Some(CodeSection) => 0,
       Some(ConstantSection) => constants_start,
       Some(DataSection) => data_start,
+      Some(ExceptionTableSection) => tables_start,
       None => 0,
     }
     kind: u64 = if symbol.section == None {
@@ -288,4 +329,24 @@ fn relocation_word(symbol: u64, kind: RelocationKind) -> u64 {
     GotPageOffset12 => 6,
   }
   symbol | relative << 24 | 2 << 25 | 1 << 27 | type_ << 28
+}
+
+/// The second word of an 8-byte absolute `relocation_info` (`ARM64_RELOC_UNSIGNED`) against the symbol at `symbol` of the table.
+fn unsigned_word(symbol: u64) -> u64 {
+  symbol | 3 << 25 | 1 << 27
+}
+
+/// How many relocations the compact unwind entries need: one for each routine's start, one for each personality and one for each exception table.
+fn unwind_relocation_count(entries: []UnwindEntry) -> u64 {
+  mut count: u64 = 0
+  for entry in entries {
+    count += 1
+    if entry.personality is Some(_) {
+      count += 1
+    }
+    if entry.exception_table is Some(_) {
+      count += 1
+    }
+  }
+  count
 }

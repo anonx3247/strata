@@ -107,13 +107,22 @@ fn virtual_number(register: Register) -> u32? {
   }
 }
 
-/// The blocks a block's end goes to.
+/// The blocks a block goes to: those its end goes to, and the landing pads of its calls.
 fn successors(routine: AssemblyRoutine, block: usize) -> []usize {
   match routine.blocks.get(block) {
-    Some(found) => match found.end {
-      GoTo(target) => [usize(target)],
-      BranchIf { then, otherwise, .. } => [usize(then), usize(otherwise)],
-      _ => [],
+    Some(found) => {
+      mut targets := match found.end {
+        GoTo(target) => [usize(target)],
+        BranchIf { then, otherwise, .. } => [usize(then), usize(otherwise)],
+        _ => [],
+      }
+      for instruction in found.instructions {
+        match instruction {
+          Call { pad: Some(pad), .. } => mut targets.push(usize(pad)),
+          _ => {},
+        }
+      }
+      targets
     },
     None => [],
   }

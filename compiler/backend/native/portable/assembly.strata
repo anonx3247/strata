@@ -60,8 +60,8 @@ pub type Instruction =
   | CellAddress { pub into: Register, pub cell: u32 }
   /// The thread's read-only pointer register, where the thread's slots start.
   | ThreadRegister { pub into: Register }
-  /// A call: the callee reads `%arg0` … `%arg(arguments - 1)` and writes `%ret0` … `%ret(results - 1)`. It keeps every virtual register; it changes every `%argN` and `%retN`.
-  | Call { pub callee: Callee, pub arguments: u32, pub results: u32 }
+  /// A call: the callee reads `%arg0` … `%arg(arguments - 1)` and writes `%ret0` … `%ret(results - 1)`. It keeps every virtual register; it changes every `%argN` and `%retN`. When the callee unwinds, the block `pad` (a landing pad, if any) runs with the exception in `%ret0`.
+  | Call { pub callee: Callee, pub arguments: u32, pub results: u32, pub pad: u32? }
 
 /// How a block ends.
 pub type End =
@@ -158,6 +158,9 @@ pub fn fits(routine: AssemblyRoutine) -> Bool {
       }
       match instruction {
         CellAddress { cell, .. } => if usize(cell) >= routine.cells.len() {
+          return false
+        },
+        Call { pad: Some(pad), .. } => if usize(pad) >= count {
           return false
         },
         _ => {},

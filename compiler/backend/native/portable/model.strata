@@ -430,7 +430,7 @@ fn stepped(
       (machine, written(frame, register: into, value: address))
     },
     ThreadRegister { .. } => (ended_with(machine, outcome: Unfinished), frame),
-    Call { callee, arguments, results } => {
+    Call { callee, arguments, results, .. } => {
       passed: []Int = [read(
         frame,
         register: Argument(u32(position) except 0),

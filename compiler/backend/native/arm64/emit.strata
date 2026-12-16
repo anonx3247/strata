@@ -35,6 +35,7 @@ use backend.mir.{
   Unaligned,
 }
 use backend.native.portable.assembly.{
+  Callee,
   AssemblyRoutine,
   SymbolTable,
   Register,
@@ -151,6 +152,7 @@ pub type EmittedRoutine = {
   pub words:           []u32,
   pub relocations:     []CodeRelocation,
   pub unwind_encoding: u32,
+  pub exception_table: []u8,
 }
 
 /// The code of `routine`, with its registers in the places of `allocation`; a symbol defined in the part is addressed directly, another through the global offset table.
@@ -162,7 +164,15 @@ pub fn emitted(
   relocation -> usize(relocation.offset) < it.words.len() * 4,
 ) {
   frame := frame_of(routine, allocation)
-  mut out := Emission { instructions: [], relocations: [], fixups: [], frame, allocation, symbols }
+  mut out := Emission {
+    instructions: [],
+    relocations: [],
+    fixups: [],
+    call_sites: [],
+    frame,
+    allocation,
+    symbols,
+  }
   prologue(mut out, routine)
   mut starts: []usize = []
   for block in routine.blocks {
@@ -205,6 +215,7 @@ pub fn emitted(
     words: [encoded(instruction) for instruction in out.instructions],
     relocations: out.relocations,
     unwind_encoding: frame_encoding(pairs: saved_pairs(saved: allocation.saved)),
+    exception_table: exception_table(call_sites: out.call_sites, starts),
   }
 }
 
@@ -216,6 +227,9 @@ pub fn frame_only_encoding() -> u32 {
 /// Where a routine's frame keeps things, in bytes above the stack pointer once the prologue has run: the outgoing stack arguments from 0, the spill cells from `spills`, the routine's cells at `cells` (one offset each); `size` is the whole frame below the saved frame record, a multiple of 16.
 type Frame = { spills: u64, cells: []u64, size: u64 }
 
+/// A call with a landing pad: the call instruction at `at`, the pad's block `pad`.
+type CallSite = { at: usize, pad: u32 }
+
 /// A branch whose distance is filled once every block's start is known: the instruction at `at`, to the block `block`.
 type Fixup = { at: usize, block: u32 }
 
@@ -224,6 +238,7 @@ type Emission = {
   instructions: []Arm64,
   relocations:  []CodeRelocation,
   fixups:       []Fixup,
+  call_sites:   []CallSite,
   frame:        Frame,
   allocation:   Allocation,
   symbols:      SymbolTable,
@@ -965,20 +980,30 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       push(mut out, instruction: ThreadPointer { into: result_scratch() })
       store_register(mut out, register: into, from: result_scratch())
     },
-    Call { callee, .. } => match callee {
-      Direct(symbol) => push_relocated(
-        mut out,
-        instruction: BranchBy { link: true, distance: 0 },
-        symbol,
-        kind: Branch26,
-      ),
-      Indirect(register) => {
-        load_register(mut out, register, into: offset_scratch())
-        push(
-          mut out,
-          instruction: BranchTo { link: true, returns: false, target: offset_scratch() },
-        )
-      },
+    Call { callee, pad, .. } => {
+      emitted_call(mut out, callee)
+      match pad {
+        Some(block) => mut out.call_sites.push(
+          CallSite { at: out.instructions.len() - 1, pad: block },
+        ),
+        None => {},
+      }
+    },
+  }
+}
+
+/// A call of `callee`: a branch with link to the symbol, or to the address a register holds.
+fn emitted_call(mut out: Emission, callee: Callee) {
+  match callee {
+    Direct(symbol) => push_relocated(
+      mut out,
+      instruction: BranchBy { link: true, distance: 0 },
+      symbol,
+      kind: Branch26,
+    ),
+    Indirect(register) => {
+      load_register(mut out, register, into: offset_scratch())
+      push(mut out, instruction: BranchTo { link: true, returns: false, target: offset_scratch() })
     },
   }
 }
@@ -1055,4 +1080,36 @@ fn frame_encoding(pairs: []u8) -> u32 {
     encoding += 1 << u32((first - 19) / 2)
   }
   encoding
+}
+
+/// The language-specific data area of a routine for `__gcc_personality_v0`: no landing pad base and no type table (both from the routine's start), then the call-site table in ULEB128, each call one instruction long, landing at its pad's block, with no action (a cleanup).
+fn exception_table(call_sites: []CallSite, starts: []usize) -> []u8 {
+  if call_sites.len() == 0 {
+    return []
+  }
+  mut table: []u8 = []
+  for site in call_sites {
+    unsigned_leb128(out: mut table, value: u64(site.at) * 4)
+    unsigned_leb128(out: mut table, value: 4)
+    pad_start := starts.get(usize(site.pad)) or 0
+    unsigned_leb128(out: mut table, value: u64(pad_start) * 4)
+    unsigned_leb128(out: mut table, value: 0)
+  }
+  mut out: []u8 = [255, 255, 1]
+  unsigned_leb128(mut out, value: u64(table.len()))
+  out += table
+  while out.len() % 4 != 0 {
+    mut out.push(0)
+  }
+  out
+}
+
+/// Appends `value` in ULEB128: seven bits a byte, least significant first, the high bit set on every byte but the last.
+fn unsigned_leb128(mut out: []u8, value: u64) {
+  mut rest := value
+  while rest >= 128 {
+    mut out.push(u8(rest % 128 + 128) except 0)
+    rest /= 128
+  }
+  mut out.push(u8(rest) except 0)
 }

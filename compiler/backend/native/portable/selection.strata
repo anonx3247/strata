@@ -1,6 +1,7 @@
 //! Instruction selection: a mid-level IR routine as abstract assembly. Each value is the virtual register of its index, each slot whose address is not taken a virtual register after them, each slot whose address is taken a frame cell; a call passes its arguments in `%argN` and takes its result from `%ret0`.
 
 use backend.mir.{
+  Cleanup,
   Routine,
   ValueType,
   ArithmeticOperator,
@@ -144,9 +145,15 @@ pub fn selected(
     }
   }
   mut blocks.push(Block { instructions: state.instructions, end: GoTo(1) })
+  kept := slots_kept(routine)
+  mut pads: []Block = []
+  first_pad := u32(routine.blocks.len() + 1) except 0
   for block in routine.blocks {
     state.instructions = []
+    mut here: Set[usize] = Set {}
+    mut touched: Set[usize] = Set {}
     for instruction in block.instructions {
+      start := state.instructions.len()
       problem := selected_instruction(
         mut state,
         into:      value_register(instruction.defines),
@@ -155,6 +162,26 @@ pub fn selected(
       )
       if problem != "" {
         return problem
+      }
+      match routine.cleanups.get(instruction.defines) {
+        Some(cleanup) => {
+          pad := first_pad + (u32(pads.len()) except 0)
+          if with_pad(instructions: mut state.instructions, from: start, pad) {
+            body := state.instructions
+            state.instructions = []
+            selected_landing_pad(mut state, routine, cleanup, here, touched, kept)
+            mut pads.push(Block { instructions: state.instructions, end: Trap })
+            state.instructions = body
+          }
+        },
+        None => {},
+      }
+      mut here.insert(instruction.defines.value)
+      match instruction.operation {
+        ReadSlot(slot) => mut touched.insert(slot.value),
+        WriteSlot { slot, .. } => mut touched.insert(slot.value),
+        SwapSlot { slot, .. } => mut touched.insert(slot.value),
+        _ => {},
       }
     }
     end := match block.end {
@@ -173,6 +200,7 @@ pub fn selected(
     }
     mut blocks.push(Block { instructions: state.instructions, end })
   }
+  blocks += pads
   Selected {
     routine: AssemblyRoutine {
       symbol: symbol_number(table: mut state.symbols, name: symbol_name(routine.name)),
@@ -207,9 +235,6 @@ type SelectionState = {
 
 /// Why the native backend does not select `routine` yet, or "".
 fn unsupported_reason(routine: Routine) -> String {
-  if routine.cleanups.len() > 0 {
-    return "landing pads"
-  }
   if !routine.parameters.all(taken -> passes(taken)) {
     return "a parameter that is not a word"
   }
@@ -306,7 +331,7 @@ fn call(
   } else {
     0
   }
-  mut state.instructions.push(Call { callee, arguments: position, results })
+  mut state.instructions.push(Call { callee, arguments: position, results, pad: None })
   match into {
     Some(register) => if gives != Nothing {
       mut state.instructions.push(Copy { into: register, from: Returned(0) })
@@ -600,4 +625,77 @@ fn write_slot(mut state: SelectionState, slot: SlotIndex, value: Register) {
     },
     None => mut state.instructions.push(Copy { into: slot_register(state, slot), from: value }),
   }
+}
+
+/// Gives the last call of `instructions` from `from` on the landing pad `pad`; false when there is none (the operation was taken in line).
+fn with_pad(mut instructions: []Instruction, from: usize, pad: u32) -> Bool {
+  mut at := instructions.len()
+  while at > from {
+    at -= 1
+    match instructions.get(at) {
+      Some(Call { callee, arguments, results, .. }) => {
+        instructions[at] = Call { callee, arguments, results, pad: pad }
+        return true
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+/// The slots LLVM's builds keep in memory: those whose address is taken, and those read in a block before any write to them in that block. Another slot is let go of by a landing pad only when its block touched it before the call (SPEC.md 9.2).
+fn slots_kept(routine: Routine) -> Set[usize] {
+  mut kept := escaped_slots(routine)
+  for block in routine.blocks {
+    mut written: Set[usize] = Set {}
+    for instruction in block.instructions {
+      match instruction.operation {
+        ReadSlot(slot) => if !written.contains(slot.value) {
+          mut kept.insert(slot.value)
+        },
+        WriteSlot { slot, .. } => mut written.insert(slot.value),
+        SwapSlot { slot, .. } => if !written.contains(slot.value) {
+          mut kept.insert(slot.value)
+        },
+        _ => {},
+      }
+    }
+  }
+  kept
+}
+
+/// The instructions of a landing pad: the exception from `%ret0`; a holder given for each of the cleanup's `dups` and one let go of for each of its `drops` (values built before the call in its block, `here`, or parameters) and `slots`; then unwinding goes on with the exception.
+fn selected_landing_pad(
+  mut state: SelectionState,
+  routine: Routine,
+  cleanup: Cleanup,
+  here, touched, kept: Set[usize],
+) {
+  exception := fresh(mut state)
+  mut state.instructions.push(Copy { into: exception, from: Returned(0) })
+  parameters := routine.parameters.len()
+  for holder in cleanup.dups {
+    if here.contains(holder.held) || holder.held < parameters {
+      call_named(
+        mut state,
+        name:      "strata.dup",
+        arguments: [value_register(holder.held)],
+        into:      None,
+        gives:     Nothing,
+      )
+    }
+  }
+  for holder in cleanup.drops {
+    if here.contains(holder.held) || holder.held < parameters {
+      dropped(mut state, value: value_register(holder.held), release: holder.release)
+    }
+  }
+  for holder in cleanup.slots {
+    if kept.contains(holder.held) || touched.contains(holder.held) {
+      held := fresh(mut state)
+      read_slot(mut state, into: held, slot: holder.held)
+      dropped(mut state, value: held, release: holder.release)
+    }
+  }
+  call_named(mut state, name: "_Unwind_Resume", arguments: [exception], into: None, gives: Nothing)
 }
