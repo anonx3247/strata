@@ -16,16 +16,6 @@ use syntax.tree.{
   ImportedDefinition,
   ImportedModule,
   Definition,
-  Global,
-  Call,
-  Static,
-  Bound,
-  Dynamic,
-  Construct,
-  FieldAccess,
-  RecordLiteral,
-  NamedPattern,
-  RecordPattern,
   Impl,
   TypeDefinition,
   Contract,
@@ -112,11 +102,11 @@ use elaborate.world.{
 }
 use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
 use elaborate.read.{read_names, read_module}
-use syntax.number.{nodes_at, nodes}
-use syntax.flat.FlatDefinition
+use syntax.number.nodes
+use syntax.flat_ids.{flat_at, push_referenced_ids, push_id_field}
+use syntax.flat.{FlatDefinition, GlobalKind, ConstructKind, NamedPatternKind}
 use syntax.flat_builder.{built, payload_difference}
 use elaborate.trivial.{callable_functions, only_builds, literal_text}
-use syntax.walk.{ExpressionNode, PatternNode}
 use elaborate.state.{
   State,
   ModuleScope,
@@ -2259,50 +2249,17 @@ pub fn referenced_modules(
   mut seen: Set[ModulePath] = Set {}
   mut place: usize = 0
   for definition in _module.definitions {
-    ordered := nodes_at(flats, place, definition)
+    flat := flat_at(flats, place, definition)
     place += 1
-    for node in ordered {
-      mut keys: []Id = []
-      match node {
-        ExpressionNode(expression) => match expression.form {
-          Global { key } => mut keys.push(key),
-          Call { target, arguments } => {
-            match target {
-              Static { definition: called, .. } => mut keys.push(called),
-              Bound { method, .. } => mut keys.push(method),
-              Dynamic { method } => mut keys.push(method),
-              _ => (),
-            }
-            for argument in arguments {
-              mut keys.push(argument.parameter)
-            }
-          },
-          Construct { named, .. } => mut keys.push(named),
-          FieldAccess { field, .. } => mut keys.push(field),
-          RecordLiteral { fields, .. } => {
-            for field in fields {
-              mut keys.push(field.field)
-            }
-          },
-          _ => (),
-        },
-        PatternNode(pattern) => match pattern.form {
-          NamedPattern { named, .. } => mut keys.push(named),
-          RecordPattern { fields, .. } => {
-            for field in fields {
-              mut keys.push(field.field)
-            }
-          },
-          _ => (),
-        },
-        _ => (),
-      }
-      for key in keys {
-        module := path_of(modules: table, module_id: key.module_id)
-        if module.path.len() > 0 && !seen.contains(module) {
-          mut seen.insert(module)
-          mut found.push(module)
-        }
+    mut keys: []Id = []
+    for node in 0..flat.kinds.len() {
+      push_referenced_ids(flat, node, into: mut keys)
+    }
+    for key in keys {
+      module := path_of(modules: table, module_id: key.module_id)
+      if module.path.len() > 0 && !seen.contains(module) {
+        mut seen.insert(module)
+        mut found.push(module)
       }
     }
   }
@@ -2764,19 +2721,16 @@ pub fn unused_members(stored: Package) -> []String {
   mut used: Set[Id] = Set {}
   for module in stored.modules {
     for (place, definition) in module.module.definitions.enumerate() {
-      for node in nodes_at(flats: module.flats, place, definition) {
-        match node {
-          ExpressionNode(expression) => match expression.form {
-            Global { key } => mut used.insert(key),
-            Construct { named, .. } => mut used.insert(named),
-            _ => (),
-          },
-          PatternNode(pattern) => match pattern.form {
-            NamedPattern { named, .. } => mut used.insert(named),
-            _ => (),
-          },
-          _ => (),
+      flat := flat_at(flats: module.flats, place, definition)
+      mut keys: []Id = []
+      for node in 0..flat.kinds.len() {
+        kind := flat.kinds.get(node)
+        if kind == Some(GlobalKind) || kind == Some(ConstructKind) || kind == Some(NamedPatternKind) {
+          push_id_field(flat, node, into: mut keys)
         }
+      }
+      for key in keys {
+        mut used.insert(key)
       }
     }
   }

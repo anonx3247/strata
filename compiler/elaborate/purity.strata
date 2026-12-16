@@ -1,24 +1,17 @@
 //! Purity (SPEC.md 6.9), worked out over the stored targets of calls, to a fixed point.
 
-use syntax.walk
-use syntax.tree
 use syntax.tree.{
   Id,
   ModulePath,
   Definition,
-  Function,
   Extern,
   Contract,
   Impl,
-  Static,
-  Bound,
-  Dynamic,
-  Global,
-  Capability,
 }
 use syntax.program.Package
-use syntax.walk.{Node, DefinitionNode, ExpressionNode}
-use syntax.number.nodes_at
+use syntax.flat.{FlatDefinition, FunctionKind, ParameterKind, CallKind, GlobalKind, SpawnKind, AwaitKind, SelectKind, RaceKind}
+use syntax.flat_ids.{flat_at, push_call_target, push_id_field}
+use syntax.flat_payload.{word_field, id_field}
 use stored.index.head_key
 
 /// What is known of one function: whether it is impure by itself, and the
@@ -154,17 +147,23 @@ pub fn waiting_functions(_packages: []Package) -> Set[Id] {
           },
           _ => (),
         }
-        for node in nodes_at(flats: module.flats, place, definition) {
-          match node {
-            DefinitionNode(inner) => match inner.form {
-              Function { body: Some(expression), .. } => if waits_by_itself(
-                node: ExpressionNode(expression),
-              ) {
-                mut waiting.insert(inner.id)
-              },
-              _ => (),
-            },
-            _ => (),
+        flat := flat_at(flats: module.flats, place, definition)
+        bodies := body_ranges(flat)
+        for function in 0..flat.kinds.len() {
+          if flat.kinds.get(function) == Some(FunctionKind) {
+            (start, end) := bodies.get(function) or (0, 0)
+            mut waits := false
+            for node in start..end {
+              if waits_at(flat, node) {
+                waits = true
+              }
+            }
+            if waits {
+              match id_field(flat, node: function, k: 0) {
+                Some(id) => mut waiting.insert(id),
+                None => (),
+              }
+            }
           }
         }
       }
@@ -183,19 +182,37 @@ pub fn waiting_functions(_packages: []Package) -> Set[Id] {
   waiting
 }
 
-/// Whether code spawns, awaits, selects or races, itself.
-fn waits_by_itself(node: Node) -> Bool {
-  match node {
-    ExpressionNode(expression) => match expression.form {
-      tree.Spawn { .. } => return true,
-      tree.Await { .. } => return true,
-      tree.Select { .. } => return true,
-      tree.Race { .. } => return true,
-      _ => (),
-    },
-    _ => (),
+/// Whether node `node` spawns, awaits, selects or races.
+fn waits_at(flat: FlatDefinition, node: usize) -> Bool {
+  kind := flat.kinds.get(node)
+  kind == Some(SpawnKind) || kind == Some(AwaitKind) || kind == Some(SelectKind) || kind == Some(RaceKind)
+}
+
+/// Each definition node's body as the range of its nodes' indices, empty for a node with no body: a body's nodes end at its root, whose parent is a definition node before the definition's own node ends the interface, and start at the root's first descendant.
+fn body_ranges(flat: FlatDefinition) -> [](usize, usize) {
+  count := flat.kinds.len()
+  mut starts: []usize = list_with_room(room: count)
+  for node in 0..count {
+    first: u32 = flat.child_starts.get(node) or 0
+    last: u32 = flat.child_starts.get(node + 1) or 0
+    start := if last > first {
+      child: u32 = flat.children.get(usize(first)) or 0
+      starts.get(usize(child)) or node
+    } else {
+      node
+    }
+    mut starts.push(start)
   }
-  walk.children(node).any(child -> waits_by_itself(node: child))
+  mut ranges: [](usize, usize) = [(0, 0) for _ in 0..count]
+  own := usize(flat.own_node)
+  for root in own + 1..count {
+    parent_word: u32 = flat.parents.get(root) or 0
+    parent := usize(parent_word)
+    if parent > 0 && parent - 1 <= own {
+      mut ranges.put(index: parent - 1, item: (starts.get(root) or root, root + 1))
+    }
+  }
+  ranges
 }
 
 /// A method by its contract and its name: a contract's own, or an impl's.
@@ -244,74 +261,69 @@ fn methods_of(
 fn reach_of(
   path: ModulePath,
   definition: Definition,
-  ordered: []Node,
+  flat: FlatDefinition,
   names: Dict[Id, String],
   trusting: Bool,
   mut reaches: []Reach,
   mut externs: []Id,
 ) {
-  for node in ordered {
-    match node {
-      DefinitionNode(inner) => match inner.form {
-        Function { parameters, body, .. } => {
-          mut impure := parameters.any(parameter -> parameter.mode == Capability)
-          mut calls: []Id = []
-          match body {
-            Some(expression) => {
-              scan(node: ExpressionNode(expression), mut calls, mut impure)
-            },
-            None => (),
+  match definition.form {
+    Extern { pure_: is_pure, .. } => if !is_pure
+      && !(trusting && path.package == "core" && stays_inside(names.get(definition.id) or "")) {
+      mut externs.push(definition.id)
+    },
+    _ => (),
+  }
+  bodies := body_ranges(flat)
+  for function in 0..flat.kinds.len() {
+    if flat.kinds.get(function) == Some(FunctionKind) {
+      mut impure := false
+      first: u32 = flat.child_starts.get(function) or 0
+      last: u32 = flat.child_starts.get(function + 1) or 0
+      for place in usize(first)..usize(last) {
+        child_word: u32 = flat.children.get(place) or 0
+        child := usize(child_word)
+        if flat.kinds.get(child) == Some(ParameterKind) {
+          mode_at := usize(word_field(flat, node: child, k: 0))
+          if word_field(flat, node: child, k: mode_at) == CAPABILITY_PLACE {
+            impure = true
           }
-          mut reaches.push(Reach { key: inner.id, impure, calls })
-        },
-        Extern { pure_: is_pure, .. } => if !is_pure
-          && !(trusting && path.package == "core" && stays_inside(names.get(inner.id) or "")) {
-          mut externs.push(inner.id)
-        },
-        _ => (),
-      },
-      _ => (),
+        }
+      }
+      mut calls: []Id = []
+      (start, end) := bodies.get(function) or (0, 0)
+      for node in start..end {
+        kind := flat.kinds.get(node)
+        if kind == Some(CallKind) {
+          push_call_target(flat, node, into: mut calls)
+        } else if kind == Some(GlobalKind) {
+          push_id_field(flat, node, into: mut calls)
+        } else if waits_at(flat, node) {
+          impure = true
+        }
+      }
+      match id_field(flat, node: function, k: 0) {
+        Some(key) => mut reaches.push(Reach { key, impure, calls: each_once(ids: calls) }),
+        None => (),
+      }
     }
   }
 }
 
-fn scan(node: Node, mut calls: []Id, mut impure: Bool) {
-  match node {
-    ExpressionNode(expression) => match expression.form {
-      tree.Call { target, .. } => match target {
-        Static { definition, .. } => if !calls.contains(definition) {
-          mut calls.push(definition)
-        },
-        Bound { method, .. } => if !calls.contains(method) {
-          mut calls.push(method)
-        },
-        Dynamic { method } => if !calls.contains(method) {
-          mut calls.push(method)
-        },
-        _ => (),
-      },
-      Global { key } => if !calls.contains(key) {
-        mut calls.push(key)
-      },
-      tree.Spawn { .. } => {
-        impure = true
-      },
-      tree.Await { .. } => {
-        impure = true
-      },
-      tree.Select { .. } => {
-        impure = true
-      },
-      tree.Race { .. } => {
-        impure = true
-      },
-      _ => (),
-    },
-    _ => (),
+/// A parameter mode's place among `ParameterMode`'s members: `Capability`'s.
+let CAPABILITY_PLACE: u64 = 2
+
+/// The ids in order, each once.
+fn each_once(ids: []Id) -> []Id {
+  mut seen: Set[Id] = Set {}
+  mut kept: []Id = []
+  for id in ids {
+    if !seen.contains(id) {
+      mut seen.insert(id)
+      mut kept.push(id)
+    }
   }
-  for child in walk.children(node) {
-    scan(node: child, mut calls, mut impure)
-  }
+  kept
 }
 
 /// What is known of every function of these packages, and the externs that
@@ -327,7 +339,7 @@ fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Id) {
         reach_of(
           path: module.path,
           definition,
-          ordered: nodes_at(flats: module.flats, place, definition),
+          flat:    flat_at(flats: module.flats, place, definition),
           names:   module.module.names,
           trusting,
           mut reaches,

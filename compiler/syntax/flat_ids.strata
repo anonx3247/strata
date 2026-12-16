@@ -1,0 +1,76 @@
+//! The ids a flat node's payload names (`syntax.flat_payload`), read from its words without building its box.
+
+use syntax.tree.{Id, Definition}
+use syntax.flat.{
+  FlatDefinition,
+  flatten,
+  GlobalKind,
+  CallKind,
+  ConstructKind,
+  FieldAccessKind,
+  RecordLiteralKind,
+  NamedPatternKind,
+  RecordPatternKind,
+}
+use syntax.flat_payload.{PayloadWriter, payloads_of, word_field, id_field}
+
+/// A definition's flat form with its payloads: the one `flats` holds at `place`, else one built here.
+pub fn flat_at(flats: []FlatDefinition, place: usize, definition: Definition) -> FlatDefinition {
+  match flats.get(place) {
+    Some(flat) => if flat.payload_starts.len() > 0 {
+      flat
+    } else {
+      payloads_of(flat, writer: PayloadWriter {})
+    },
+    None => payloads_of(flat: flatten(definition), writer: PayloadWriter {}),
+  }
+}
+
+/// Appends the id in field `k` of `node`, if it reads as one.
+fn push_id(flat: FlatDefinition, node, k: usize, mut into: []Id) {
+  match id_field(flat, node, k) {
+    Some(id) => mut into.push(id),
+    None => (),
+  }
+}
+
+/// Appends the ids of the list at the offset in field `k` of `node`, each item one word.
+fn push_listed_ids(flat: FlatDefinition, node, k: usize, mut into: []Id) {
+  at := usize(word_field(flat, node, k))
+  count := usize(word_field(flat, node, k: at))
+  for item in 0..count {
+    push_id(flat, node, k: at + 1 + item, mut into)
+  }
+}
+
+/// Appends the id a call's target names, if any: the definition, or the method.
+pub fn push_call_target(flat: FlatDefinition, node: usize, mut into: []Id) {
+  at := usize(word_field(flat, node, k: 0))
+  member := word_field(flat, node, k: at)
+  if member == 0 || member == 2 {
+    push_id(flat, node, k: at + 1, mut into)
+  } else if member == 1 {
+    push_id(flat, node, k: at + 2, mut into)
+  }
+}
+
+/// Appends every id `node` names that `referenced_modules` follows: a global, a call's target and parameters, a constructed type, a field, a named pattern's member.
+pub fn push_referenced_ids(flat: FlatDefinition, node: usize, mut into: []Id) {
+  kind := flat.kinds.get(node)
+  if kind == Some(GlobalKind) || kind == Some(ConstructKind) || kind == Some(FieldAccessKind)
+    || kind == Some(NamedPatternKind) {
+    push_id(flat, node, k: 0, mut into)
+  } else if kind == Some(CallKind) {
+    push_call_target(flat, node, mut into)
+    push_listed_ids(flat, node, k: 1, mut into)
+  } else if kind == Some(RecordLiteralKind) {
+    push_listed_ids(flat, node, k: 1, mut into)
+  } else if kind == Some(RecordPatternKind) {
+    push_listed_ids(flat, node, k: 0, mut into)
+  }
+}
+
+/// Appends the id in `node`'s first field: a global's key, a constructed type, a named pattern's member.
+pub fn push_id_field(flat: FlatDefinition, node: usize, mut into: []Id) {
+  push_id(flat, node, k: 0, mut into)
+}
