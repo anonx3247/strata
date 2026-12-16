@@ -155,7 +155,7 @@ use elaborate.infer.{
   under_capability,
   close_unknowns,
 }
-use elaborate.settle.{SettleContext, settle_definition, settle_expression, settle_type}
+use elaborate.settle.{SettleContext, settle_node, settle_type}
 use elaborate.value_arguments.without_left_out
 
 /// A definition's stored interface, the bodies it still lacks, and how many
@@ -435,7 +435,10 @@ fn function_interface(
         },
       }
       context := settle_context(mut state)
-      settled := settle_definition(context, definition)
+      settled := match settle_node(context, node: walk.DefinitionNode(definition)) {
+        walk.DefinitionNode(found) => found,
+        _ => definition,
+      }
       job: BodyJob? = match body {
         Some(written_body) => {
           mut locals: []LocalBinding = list_with_room(room: state.locals.len())
@@ -1616,7 +1619,10 @@ fn is_own_type(state: State, declared: Type) -> Bool {
 
 fn settled_definition(mut state: State, definition: Definition) -> Definition {
   context := settle_context(mut state)
-  settle_definition(context, definition)
+  match settle_node(context, node: walk.DefinitionNode(definition)) {
+    walk.DefinitionNode(settled) => settled,
+    _ => definition,
+  }
 }
 
 fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> Declared {
@@ -1852,7 +1858,10 @@ fn law_interface(
         },
       }
       context := settle_context(mut state)
-      settled := settle_definition(context, definition)
+      settled := match settle_node(context, node: walk.DefinitionNode(definition)) {
+        walk.DefinitionNode(found) => found,
+        _ => definition,
+      }
       job: BodyJob? = match proof {
         Some(steps) => if in_contract {
           None
@@ -2561,7 +2570,10 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
       }
     }
     context := settle_context(mut state)
-    settled := settle_expression(context, expression: body)
+    settled := match settle_node(context, node: walk.ExpressionNode(body)) {
+      walk.ExpressionNode(found) => found,
+      _ => body,
+    }
     definition = with_body(definition, method: job.method, law_: job.law_, body: settled)
   }
   definition

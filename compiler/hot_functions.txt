@@ -317,8 +317,7 @@ strata:elaborate.infer.statement_node
 strata:elaborate.patterns.missed
 strata:elaborate.prelude_of
 strata:elaborate.referenced_modules
-strata:elaborate.settle.expression
-strata:elaborate.settle.statement
+strata:elaborate.settle.settle_node
 strata:elaborate.settle.settle_typed
 strata:elaborate.types.fits
 strata:elaborate.types.head
@@ -391,8 +390,7 @@ strata:syntax.tree.put_type
 strata:syntax.walk.all_held<strata:syntax.tree>
 strata:syntax.walk.children
 strata:syntax.walk.expression_children
-strata:syntax.walk.map_expression<strata:elaborate.settle>
-strata:syntax.walk.map_statement<strata:elaborate.settle>
+strata:syntax.walk.map_expression
 strata:syntax.walk.pattern_children
 strata:syntax.walk.size
 strata:syntax.walk.push_expression_children
