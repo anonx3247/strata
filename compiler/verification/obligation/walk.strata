@@ -7825,19 +7825,15 @@ fn footprint(
 ) -> Dict[Int, [][]FootprintStep]? {
   mut found: Dict[Int, [][]FootprintStep] = Dict {}
   mut any := false
-  mut clause_at := 0
-  for clause in signature.contracts {
+  for (clause, clause_start) in signature.contracts.zip(layout.contracts) {
     match clause.form {
       Modifies { places } => {
         any = true
-        mut start: usize? = if clause_at < layout.contracts.len().to_int() {
-          layout.contracts[clause_at]
-        } else {
-          None
-        }
+        mut start := Some(clause_start)
         for written in places {
-          match footprint_path(mut walk, mut frame, place: written, start) {
-            Some((binder, path)) => {
+          match footprint_path(place: written, start) {
+            Some((binder, written_path)) => {
+              path := read_steps(mut walk, mut frame, written: written_path)
               mut known := found.get(binder) or []
               mut known.push(path)
               mut found.insert(key: binder, value: known)
@@ -7849,7 +7845,6 @@ fn footprint(
       },
       _ => (),
     }
-    clause_at += 1
   }
   if any {
     found
@@ -7858,38 +7853,48 @@ fn footprint(
   }
 }
 
-/// A `modifies` place whose nodes start at `start`, as its root binder and its steps from it outward, each index read in `frame`'s values on entry, as the index `as_index` gives it.
-fn footprint_path(
-  mut walk: Walk,
-  mut frame: Frame,
-  place: Expression,
-  start: usize?,
-) -> (Int, []FootprintStep)? {
+/// One step of a `modifies` place as written: into a field, by its id, or by an index's key, with the start of the key's nodes.
+type WrittenStep =
+  | FieldStep { name: String }
+  | KeyStep { key: Expression, start: usize? }
+
+/// A `modifies` place whose nodes start at `start`, as its root binder and its steps from it outward.
+fn footprint_path(place: Expression, start: usize?) -> (Int, []WrittenStep)? {
   match place.form {
     Local { binder } => Some((binder.to_int(), [])),
     FieldAccess { record, field } => {
-      (binder, path) := footprint_path(mut walk, mut frame, place: record, start)?
+      (binder, path) := footprint_path(place: record, start)?
       mut longer := path
-      mut longer.push(IntoField { name: f"{field.id}" })
+      mut longer.push(FieldStep { name: f"{field.id}" })
       (binder, longer)
     },
     Call { arguments, .. } => {
       list := arguments.first()?.value
       key := arguments.get(1)?.value
-      (binder, path) := footprint_path(mut walk, mut frame, place: list, start)?
-      mut reader := Frame { ...frame, env: frame.before, emit: false }
-      read := eval(
-        mut walk,
-        frame:      mut reader,
-        expression: key,
-        start:      past(start, count: size(ExpressionNode(list))),
-      )
+      (binder, path) := footprint_path(place: list, start)?
       mut longer := path
-      mut longer.push(footprint_key(mut walk, mut frame, key: read)?)
+      mut longer.push(KeyStep { key, start: past(start, count: size(ExpressionNode(list))) })
       (binder, longer)
     },
     _ => None,
   }
+}
+
+/// The steps of a written path with each key read in `frame`'s values on entry, as the index `as_index` gives it, up to a key of another sort: the path then names the whole list.
+fn read_steps(mut walk: Walk, mut frame: Frame, written: []WrittenStep) -> []FootprintStep {
+  mut steps: []FootprintStep = []
+  for step in written {
+    match step {
+      FieldStep { name } => mut steps.push(IntoField { name }),
+      KeyStep { key, start } => {
+        mut reader := Frame { ...frame, env: frame.before, emit: false }
+        read := eval(mut walk, frame: mut reader, expression: key, start)
+        step_read := footprint_key(mut walk, mut frame, key: read) or { return steps }
+        mut steps.push(step_read)
+      },
+    }
+  }
+  steps
 }
 
 /// The step of an index read as `key`: one item for an integer, the items from its `start` up to its `end` for a range; None for a key of another sort.
@@ -8191,18 +8196,23 @@ fn step_bounds(mut walk: Walk, step: FootprintStep, length: Int) -> (Int, Int, I
 /// `0 <= start <= end <= length` as a term of the logic.
 fn range_inside(mut walk: Walk, start, end, length: Int) -> Int? {
   zero := integer(terms: mut walk.logic.terms, value: 0)
-  mut bounds: []Int = []
-  for (low, high) in [(zero, start), (start, end), (end, length)] {
-    mut bounds.push(
-      apply(
-        terms:     mut walk.logic.terms,
-        operator:  smt_terms.LessEqual,
-        arguments: [low, high],
-      ) except { return None },
-    )
-  }
-  inner := both(mut walk, left: bounds[1], right: bounds[2])
-  both(mut walk, left: bounds[0], right: inner)
+  from_zero := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [zero, start],
+  ) except { return None }
+  ordered := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [start, end],
+  ) except { return None }
+  to_length := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [end, length],
+  ) except { return None }
+  bounded := both(mut walk, left: ordered, right: to_length)
+  both(mut walk, left: from_zero, right: bounded)
 }
 
 /// For each item of a list `now` that was `entry` some path enters with a rest: the condition that it is inside the list and no other path reaches it, the item now and on entry, and the rests.
