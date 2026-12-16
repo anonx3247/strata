@@ -2,6 +2,13 @@
 
 use runtime.{
   runtime_panic,
+  runtime_write,
+  runtime_load_byte,
+  runtime_store_byte,
+  runtime_text_length,
+  runtime_text_address,
+  runtime_map_pages,
+  runtime_unmap_pages,
   word_of,
   value_of,
   owned_of,
@@ -26,6 +33,10 @@ use runtime.{
 }
 use pages.{
   is_alignment,
+  HEAP_FLAGS,
+  HEAP_REGION,
+  NOTED_SITES,
+  REGION_SITES,
   end_record_made,
   task_heap,
   HEAP_ARENA,
@@ -1092,3 +1103,139 @@ pub fn arena_inputs_restore(saved: s64 where it != 0) -> s64 {
   _ := runtime_free(saved)
   0
 }
+
+// ---- allocation sites (STRATA_ALLOCATIONS) ----
+
+/// The slots of the table of allocation sites: each a pair of words, a site's text, then its blocks.
+let SITE_SLOTS: s64 = 65536
+
+/// The bytes after the slots, for a line being written.
+let SITE_LINE_BYTES: s64 = 16384
+
+/// The bytes of the table of allocation sites.
+let SITE_TABLE_BYTES: s64 = 1064960
+
+/// One block more made at `site`, a text naming the routine that made it and what it builds, when the region notes sites; else nothing.
+pub fn strata_site_allocated(site: s64) -> s64 {
+  heap := running_heap()
+  if heap == 0 || site <= 0 || runtime_load(address: heap, offset: HEAP_FLAGS) & NOTED_SITES == 0 {
+    return 0
+  }
+  table := site_table(region: runtime_load(address: heap, offset: HEAP_REGION))
+  mut at := site / 8 % SITE_SLOTS
+  mut tried: s64 = 0
+  while tried < SITE_SLOTS {
+    held := runtime_atomic_load(address: table, offset: 2 * at)
+    if held == site {
+      _ := runtime_atomic_add(address: table, offset: 2 * at + 1, amount: 1)
+      return 0
+    }
+    if held == 0 {
+      _ := runtime_atomic_compare_exchange(
+        address:     table,
+        offset:      2 * at,
+        expected:    0,
+        replacement: site,
+      )
+    } else {
+      at = (at + 1) % SITE_SLOTS
+      tried += 1
+    }
+  }
+  0
+}
+
+/// The region's table of allocation sites, made by the first caller when there is none.
+fn site_table(region: s64) -> s64 {
+  found := runtime_atomic_load(address: region, offset: REGION_SITES)
+  if found != 0 {
+    return found
+  }
+  made := runtime_map_pages(bytes: SITE_TABLE_BYTES)
+  if runtime_atomic_compare_exchange(
+    address:     region,
+    offset:      REGION_SITES,
+    expected:    0,
+    replacement: made,
+  )
+    == 0 {
+    return made
+  }
+  _ := runtime_unmap_pages(address: made, bytes: SITE_TABLE_BYTES)
+  runtime_atomic_load(address: region, offset: REGION_SITES)
+}
+
+/// Lists on standard error the blocks made in all at the sites noted, then the 40 sites that made most, most first.
+pub fn strata_allocations_report() -> s64 {
+  heap := running_heap()
+  if heap == 0 {
+    return 0
+  }
+  table := runtime_atomic_load(address: runtime_load(address: heap, offset: HEAP_REGION), offset: REGION_SITES)
+  if table == 0 {
+    return 0
+  }
+  line := table + SITE_SLOTS * 16
+  mut total: s64 = 0
+  mut at: s64 = 0
+  while at < SITE_SLOTS {
+    total += runtime_load(address: table, offset: 2 * at + 1)
+    at += 1
+  }
+  mut length := written_number(line, at: 0, number: total)
+  length = written_text(line, at: length, text: word_of(" blocks made at the sites noted; the sites that made most:\n"))
+  _ := runtime_write(descriptor: 2, address: line, length)
+  mut rank: s64 = 0
+  while rank < 40 {
+    rank += 1
+    mut best: s64 = 0
+    mut looked: s64 = 0
+    while looked < SITE_SLOTS {
+      if runtime_load(address: table, offset: 2 * looked + 1) > runtime_load(address: table, offset: 2 * best + 1) {
+        best = looked
+      }
+      looked += 1
+    }
+    blocks := runtime_load(address: table, offset: 2 * best + 1)
+    if blocks == 0 {
+      return 0
+    }
+    mut written := written_number(line, at: 0, number: blocks)
+    written = written_text(line, at: written, text: word_of("  "))
+    written = written_text(line, at: written, text: runtime_load(address: table, offset: 2 * best))
+    written = written_text(line, at: written, text: word_of("\n"))
+    _ := runtime_write(descriptor: 2, address: line, length: written)
+    _ := runtime_store(address: table, offset: 2 * best + 1, value: 0)
+  }
+  0
+}
+
+/// Writes `number`'s decimal digits into `line` from byte `at`, right-aligned in 12 bytes: the byte after them.
+fn written_number(line, at, number: s64) -> s64 {
+  mut left := number
+  mut place := at + 11
+  while place >= at {
+    digit := if left > 0 || place == at + 11 {
+      48 + left % 10
+    } else {
+      32
+    }
+    _ := runtime_store_byte(address: line, offset: place, value: digit)
+    left = left / 10
+    place -= 1
+  }
+  at + 12
+}
+
+/// Writes a text's bytes into `line` from byte `at`, as many as fit: the byte after them.
+fn written_text(line, at, text: s64) -> s64 {
+  length := runtime_text_length(text).min(SITE_LINE_BYTES - at)
+  from := runtime_text_address(text)
+  mut copied: s64 = 0
+  while copied < length {
+    _ := runtime_store_byte(address: line, offset: at + copied, value: runtime_load_byte(address: from, offset: copied))
+    copied += 1
+  }
+  at + length
+}
+
