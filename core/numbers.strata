@@ -981,7 +981,7 @@ pub contract MachineInteger: Integer + Eq {
   /// The value nearest an integer.
   fn saturated(_value: Int) -> Self
     ensures it.to_int() == _value.max(Self.minimum().to_int()).min(Self.maximum().to_int()) {
-    Self.maximum().to_int() |> _value.max(Self.minimum().to_int()).min |> Self.exact
+    Self.exact(_value.max(Self.minimum().to_int()).min(Self.maximum().to_int()))
   }
   /// `+` that gives the nearest value when the sum is out of range.
   fn saturating_add(self, _other: Self) -> Self {
