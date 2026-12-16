@@ -7,7 +7,7 @@
 <article>
 <h1>Memory</h1>
 <p>Strata takes a pragmatic approach to memory management. We believe a standard default of cheap reference counting makes most programs much simpler to write, while still being memory safe. Nevertheless, Strata recognises that some programs need optimisations that are simply impossible with the overhead of a reference counter or of a garbage collector.</p>
-<p>For these, Strata gives lower-level tools, such as arenas, owned values, shared references and frozen values, giving programmers more direct control to write performant code when the overhead of reference counting is too much.</p>
+<p>For these, Strata gives lower-level tools, such as allocators (arenas, pools, frozen regions), owned values and shared references, giving programmers more direct control to write performant code when the overhead of reference counting is too much.</p>
 <h2 id="counting">Reference counting</h2>
 <p>Every value on the heap (a list, a string, a record holding them) carries a count of the references to it. Numbers and other small values are copied and have no count.</p>
 <pre class="strata">xs := [1, 2, 3]
@@ -15,9 +15,13 @@ mut ys := xs // no copy: the list's count rises to 2
 mut ys.push(4) // ys is copied here, since xs still holds the list</pre>
 <p>When a value that other references still point to is changed, it is copied, and the copy starts its own counter. At the end of every scope, the counts of the references that go out of scope are decreased, and once a count reaches zero, the memory is freed.</p>
 <p>Counting costs an increment and a decrement per reference. When the compiler sees that a value has one holder, it changes it in place and leaves the counting out.</p>
+<h2 id="allocators">Allocators</h2>
+<p>An allocator is a value that decides where blocks are made and how they are counted. <code>a { body }</code> runs a block under the allocator <code>a</code>: every value the body makes, including in the functions it calls, is made by <code>a</code>. Naming the values the body reads, <code>a (x, y) { body }</code>, seals the block: it reads only those, and changes nothing outside.</p>
+<p>Core gives four allocators: <code>arena()</code>, <code>pool()</code>, <code>frozen()</code> and <code>arc</code>. Anyone can write their own by implementing the <code>Allocator</code> contract. An allocator you make has to be closed, like a file: <code>mut a.close()</code> gives its memory back, and <code>check</code> refuses a path that forgets to.</p>
 <h2 id="arenas">Arenas</h2>
-<p>Arenas allocate a large chunk of memory at once, and free it at once. This is much cheaper than the heap allocation reference counting uses: allocating is just moving a pointer up, and freeing is moving it all the way back down at the end.</p>
-<p>However, since the whole arena is freed, the value it returns has to be copied out. So the best use of an arena is building a large data structure for a computation, then keeping only a small result that is cheap to copy. An arena is a value: <code>arena()</code> makes one, <code>scratch (inputs) { … }</code> runs a block in it, naming the values it reads in parentheses, and <code>close</code> frees it. Below, the lines of the log are split into the arena, only two numbers are returned, and the rest is freed in one go, instead of counting every intermediate object.</p>
+<p>An arena counts nothing. The values made inside it are never counted or freed one by one: when its block ends, all of them go in one step. Making a value still costs what it costs on the heap; what an arena saves is the counting and the freeing.</p>
+<p>The block's value is built outside the arena from the start, so it survives the block, and the arena is emptied for the next block. So the best use of an arena is a unit of work that makes many short-lived values and gives back one result: one request, one file parsed, one frame. Below, the lines of the log are split inside the arena, and only two numbers come out.</p>
+<p><code>arena()</code> grows as it needs; <code>arena(size: mebibytes(8))</code> reserves its whole size up front. An arena used for a single block can be made in its head, and is closed when the block ends: <code>arena() (log) { … }</code>.</p>
 <pre class="strata">type Summary = { errors: Int, longest: Int }
 
 /// Reads every line of a log, but keeps only two numbers.
@@ -38,8 +42,17 @@ fn summarise(log: String) -&gt; Summary {
   mut scratch.close()
   summary
 }</pre>
+<h2 id="pools">Pools</h2>
+<p>A pool is counted like the heap, but has pages of its own, so the blocks of one structure stay together, away from everything else the program makes. The value built in a pool stays in it, so the pool is closed once nothing uses the value any more.</p>
+<pre class="strata">fn answer(documents: []String, query: String) -&gt; Bool {
+  mut p := pool()
+  index := p (documents) { build_index(documents) }
+  found := search(index, query)
+  mut p.close()
+  found
+}</pre>
 <h2 id="owned">Owned values</h2>
-<p>Owned values work like values under Rust's borrow checker: an owned value has a single owner at any moment, and giving it to another place takes the <code>move</code> keyword. <code>owned(value)</code> makes one. Below, once <code>numbers</code> has been moved into the channel, it can no longer be used in the rest of the function. Sending an <code>Owned</code> value to another task hands it over without a copy.</p>
+<p>Owned values work like values under Rust's borrow checker: an owned value has a single owner at any moment, and giving it to another place takes the <code>move</code> keyword. <code>owned(value)</code> makes one. Below, once <code>numbers</code> has been moved into the channel, it can no longer be used in the rest of the function. Sending an <code>Owned</code> value to another task hands it over without a copy. Ownership is deep: everything an <code>Owned</code> value holds has that one owner too, so the whole value moves at once.</p>
 <pre class="strata">fn total(numbers: Owned[[]Int]) -&gt; Int {
   mut sum := 0
   for number in numbers.held() {
@@ -53,7 +66,7 @@ fn hand_over(numbers: Owned[[]Int], out: Sender[Owned[[]Int]]) -&gt; Int {
   out.send(move numbers) except {}
   sum
 }</pre>
-<p><code>total(numbers)</code> only reads <code>numbers</code> (through <code>held()</code>), so it is still ours afterwards; <code>move</code> is needed only to give it away.</p>
+<p><code>total(numbers)</code> only reads <code>numbers</code> (through <code>held()</code>), so it is still ours afterwards. A function that keeps what it is given (stores it, sends it or returns it) has to be given it with <code>move</code>; the compiler reads that from its body, and says so at the call.</p>
 <h2 id="refs">Shared references</h2>
 <p>Shared references are for when several places need to refer to one value. Changing a value normally copies it if anything else refers to it; a <code>Ref</code> is never copied: every <code>mutate</code>, through any of its references, changes the same original value, and each of them sees the change.</p>
 <pre class="strata">fn count_errors(lines: []String, mut errors: Ref[Int]) {
@@ -72,8 +85,8 @@ fn errors_in(today: []String, yesterday: []String) -&gt; Int {
   count_errors(lines: yesterday, mut errors)
   errors.snapshot()
 }</pre>
-<h2 id="frozen">Frozen values</h2>
-<p>Frozen values are useful when many tasks read one value. A value is never shared between tasks implicitly: a task gets plain data, a copy (<code>x.copy()</code>), an <code>Owned</code> value moved in, or a value whose type says it can be shared. A frozen region gives such a value: <code>region { body }</code> builds the body's value in the region and freezes it there, as a <code>Frozen[T]</code> that reads as a <code>T</code>. Every task can read it with no copy and no counting, until the region closes.</p>
+<h2 id="frozen">Frozen regions</h2>
+<p>Frozen values are useful when many tasks read one value. A value is never shared between tasks implicitly: a task gets plain data, a copy (<code>x.copy()</code>), an <code>Owned</code> value moved in, or a value whose type says it can be shared. A frozen region gives such a value: <code>region { body }</code> builds the body's value in the region and freezes it there, as a <code>Frozen[T]</code> that reads as a <code>T</code>. Every task can read it with no copy and no counting, until the region closes. <code>region.freeze(x)</code> freezes a value already made, in place when nothing outside it holds its blocks.</p>
 <pre class="strata">fn matches(words: []String, prefix: String) -&gt; Int {
   mut count := 0
   for word in words {
@@ -96,6 +109,43 @@ fn count_all(words: []String, prefixes: []String) -&gt; Int {
     sum
   }
   mut region.close()
+  total
+}</pre>
+
+<h2 id="arc">Atomic counts</h2>
+<p><code>arc { body }</code> gives the body's value counted atomically, as an <code>Arc[T]</code> that reads as a <code>T</code>. Tasks can share it and let go of it in any order, at the cost of atomic count operations. The compiler refuses an <code>arc</code> value that never reaches a task: a plain value does the same job for less.</p>
+<pre class="strata">words := arc { [f"word {n}" for n in 0..1000] }
+scope {
+  for prefix in prefixes {
+    spawn matches(words, prefix: prefix.copy())
+  }
+}</pre>
+<h2 id="atomic-mutex">Atomic and Mutex</h2>
+<p>Two types let several tasks change one value. <code>Atomic[T]</code> holds one machine word, changed by single instructions that never wait. <code>Mutex[T]</code> holds any value; <code>lock</code> runs a body on it while no other task holds it.</p>
+<pre class="strata">/// Counts the pages and finds the longest, one task per page.
+fn longest(pages: []String) -&gt; Int {
+  visits: Atomic[u64] = atomic(0)
+  most := mutex(0)
+  scope {
+    for page in pages {
+      size := page.byte_len().to_int()
+      spawn {
+        _ := visits.add(1)
+        most.lock(mut longest -&gt; {
+          longest = longest.max(size)
+        })
+      }
+    }
+  }
+  most.lock(mut longest -&gt; longest)
+}</pre>
+<h2 id="noalloc">noalloc</h2>
+<p><code>noalloc</code> marks a function that makes no block on any heap. The compiler checks it, and works it out for every other function too, so writing it is a promise kept in the signature.</p>
+<pre class="strata">noalloc fn sum(xs: [..]s64) -&gt; s64 {
+  mut total: s64 = 0
+  for x in xs {
+    total += x
+  }
   total
 }</pre>
 
