@@ -56,11 +56,12 @@ use core.build.definitions_hash
 use storage.store.PackageFiles
 use syntax.program.Package
 
-/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`; `kept_program` set to the finished program, kept for `exited`. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
+/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`; `kept_program` set to the finished program, kept for `exited`; `lowered` answered once the program is lowered. With `--release` (SPEC.md 14.5), `verify` runs first, every rung, its verdicts kept for the proven checks left out, and the program is linked whole.
 fn build_through_llvm(
   options: Options,
   loaded: LoadedProgram,
   mut kept_program: Program?,
+  lowered: Reply[()]?,
   cap console: Console,
   cap disk: Files,
   cap process: Process,
@@ -170,6 +171,7 @@ fn build_through_llvm(
     },
     debug:          options.flags.contains("--debug"),
     emits_llvm:     options.flags.contains("--emit-llvm"),
+    lowering_done:  lowered,
     cap disk,
     cap process,
   ) {
@@ -390,7 +392,7 @@ fn runtime_path(options: Options, cap process: Process) -> String {
   }
 }
 
-/// `command` once the runtime is warming: the program loaded, then built; its store entries written while the backend runs.
+/// `command` once the runtime is warming: the program loaded, then built; its store entries written once it is lowered, while the backend runs.
 fn built_with_runtime(
   options: Options,
   cap console: Console,
@@ -451,13 +453,21 @@ fn built_with_runtime(
   shared_packages: Arc[[]Package] = arc {
     loaded.packages
   }
+  answering: (Reply[()], Receiver[()]) = reply_channel()
+  (lowered, lowering_ended) := answering
   code: Int = {
     scope {
-      storing: Task[()] = spawn kept(store: store.copy(), packages: shared_packages, cap disk)
+      storing: Task[()] = spawn kept(
+        store:    store.copy(),
+        packages: shared_packages,
+        after:    lowering_ended,
+        cap disk,
+      )
       build_through_llvm(
         options,
         loaded,
         mut kept_program,
+        lowered: lowered,
         cap console,
         cap disk,
         cap process,
@@ -477,8 +487,9 @@ fn exited[T](code: Int, kept: T, cap process: Process) -> (Int, T) {
   (code, kept)
 }
 
-/// `keep_new` into `store`, when there is one.
-fn kept(store: Store?, packages: Arc[[]Package], cap disk: Files) {
+/// `keep_new` into `store`, when there is one, once `after` is answered or closed: the build lowers its program first, with every carrier free.
+fn kept(store: Store?, packages: Arc[[]Package], after: Receiver[()], cap disk: Files) {
+  _ := after.recv()
   match store {
     Some(found) => keep_new(store: found, packages: packages, cap disk),
     None => (),
