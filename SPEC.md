@@ -91,7 +91,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
 | tasks | `spawn` `scope` `await` `select` `race` `supervised` |
-| contracts | `requires` `ensures` `holds` `invariant` `decreases` `where` `assumed` `by` |
+| contracts | `requires` `ensures` `modifies` `holds` `invariant` `decreases` `where` `assumed` `by` |
 | proof steps | `assume` `calc` `simplify` `once` `unfold` `witness` `arithmetic` `nonlinear` `bits` `compute` `auto` |
 
 The groups are only for reading; every keyword is reserved alike. `arena` and `frozen` are no keywords: they are `core.allocator`'s functions that make an arena and a frozen region (sections 10.3, 10.4). `self`, `Self` and `it` are keywords read as expressions: they can't be names. `debug` is no keyword: it is the method of core's `Debug` contract, `x.debug()`, while the statement is `dbg e`.
@@ -226,7 +226,7 @@ A newline ends a statement unless the lexer drops it. It drops a newline when an
 
 The continuing operators are `<=>` `==>` `|>` `**` `<<` `>>` `:=` `->` `=>` `==` `!=` `<=` `>=` `&&` `||` `+=` `-=` `*=` `/=` `%=` `:` `=` `<` `>` `+` `-` `*` `/` `%` `|` `&` `^`. `..` and `..=` don't continue a line, since a range may end open (`xs[2..]`).
 
-The continuing keywords are `else` `or` `except` `with` `where` `requires` `ensures` `holds` `decreases` `invariant` `by` `as`. A line ending in `derive Tr for` also continues: the definition it derives for follows on the next line.
+The continuing keywords are `else` `or` `except` `with` `where` `requires` `ensures` `modifies` `holds` `decreases` `invariant` `by` `as`. A line ending in `derive Tr for` also continues: the definition it derives for follows on the next line.
 
 - A line that begins with `-` starts a new statement, because `-x` can begin one. To continue a sum onto the next line, end the line with the operator: `total +` then `-x`.
 - A line that begins with `!` or `?` starts a new statement.
@@ -363,7 +363,8 @@ param_group = [ "mut" ] "self"
               ":" type [ "=" expression ] ;
 result      = type | "(" identifier ":" type "," identifier ":" type { "," identifier ":" type } ")" ;
 contract    = [ "assumed" ] ( "requires" expression | "ensures" expression )
-            | "decreases" expression { "," expression } ;
+            | "decreases" expression { "," expression }
+            | "modifies" expression { "," expression } ;
 type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value ;
 contract       = "contract" identifier [ type_params ] [ ":" bound { "+" bound } ]
               "{" { contract_item } "}" ;
@@ -527,6 +528,7 @@ The `match m.kind` is decided while compiling: each member compiles one arm. A c
 - **Derives with exceptions.** `derive Tr for T { Member { … } => … }` keeps the arms written by hand, and the `derived impl` fills in the members not written. The stored impl records which arms were written by hand. The printer writes the `derive` line with those arms and nothing else. A call that reaches a hand-written arm, or an impl that isn't the derived one, is marked by `view` and the editor, so the exceptions stay visible.
 - Repeated code is turned into an abstraction, never hidden by a view: text is the source, and there is no reader setting to fold code with (`fix --generalize`, section 14.3).
 - **Ghost state.** A contract may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. `ghost` is the one keyword for it: `model` is an ordinary name.
+- **Footprints: `modifies`** (user, 2026-12-16; first step of proven disjoint writes, IDEAS.md). `modifies p.f, q` names the parts of its `mut` parameters a function may change: each place is a `mut` parameter (`self` included) or a field of one, at any depth (`world.types`, `world.types.size`). A function with a `modifies` clause promises that every other part is as it was on entry: a `mut` parameter it doesn't name is unchanged, and of one named only through fields, each field not on a named path is unchanged. A function with no `modifies` clause promises nothing of the kind. `verify` proves the promise at each return as an `ensures` (`p.g == old p.g` for each field `g` off the footprint, on the logic's values, so no `Eq` is needed), and a caller takes it as a fact after the call, so a write through a callee keeps what the caller knew of the rest. A write outside the footprint leaves that `ensures` unproven (refuted where the prover finds a counterexample), and the build checks nothing for it: the logic's equality has no run-time form. `check` refuses a place that is not a `mut` parameter or a field path of one. Example: `examples/verify/modifies`. Options weighed: footprints inferred from bodies (as "may write a `Ref`" is) were set aside for this step: a declared footprint is a promise callers and tasks can rely on that a change of body can't widen unseen; an inferred one may be added beside it later (IDEAS.md). Indexes (`xs[i]`) and ranges in footprints come with the scoped split.
 - **Contract-level `ensures`** states a rule every `mut` method of the contract keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`. A contract's `ghost` declarations and its own `ensures` come before its laws and methods; `parse` refuses one written after a method.
 - **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a contract, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A contract-level invariant is a law over `Self`.
 - **Proofs.** `by` takes a single step (`by arithmetic`, `by auto`, `by simplify by append_assoc`, `by other_law(a, b)`) or a block holding a whole proof (`by { match xs { … } }`). Section 8.4 gives the steps, and section 8.9 the nodes.
