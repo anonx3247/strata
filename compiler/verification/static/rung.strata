@@ -3206,6 +3206,103 @@ law with_difference_outside_has_keeps_pair(
     simplify
   }
 
+/// A world within a pair's bound and within the new bound is within that pair's bound after `with_difference`.
+law with_difference_pair_holds(
+  known: Known,
+  world: World,
+  high, low, other_high, other_low: usize,
+  limit: s128,
+)
+  requires high < known.names.len()
+    && low < known.names.len()
+    && other_high < known.names.len()
+    && other_low < known.names.len()
+    && pair_holds(known, world, high, low)
+    && pair_holds(known, world, high: other_high, low: other_low)
+    && integer_in(world, name: known.names[high]) - integer_in(world, name: known.names[low])
+      <= Int(limit)
+  holds pair_holds(
+    known: with_difference(known, high, low, limit),
+    world,
+    high: other_high,
+    low:  other_low,
+  )
+  by {
+    if Int(known.bound.len()) <= Int(high) * Int(known.names.len()) + Int(low) {
+      with_difference_outside_bound_keeps_pair(
+        known,
+        world,
+        high,
+        low,
+        other_high,
+        other_low,
+        limit,
+      )
+    } else {
+      if Int(known.has.len()) <= Int(high) * Int(known.names.len()) + Int(low) {
+        with_difference_outside_has_keeps_pair(
+          known,
+          world,
+          high,
+          low,
+          other_high,
+          other_low,
+          limit,
+        )
+      } else {
+        if Int(other_high) * Int(known.names.len()) + Int(other_low)
+          < Int(high) * Int(known.names.len()) + Int(low) {
+          with_difference_keeps_pair_before(known, world, high, low, other_high, other_low, limit)
+        } else {
+          if Int(high) * Int(known.names.len()) + Int(low)
+            < Int(other_high) * Int(known.names.len()) + Int(other_low) {
+            with_difference_keeps_pair_after(known, world, high, low, other_high, other_low, limit)
+          } else {
+            lemma same_place: Int(other_high) * Int(known.names.len()) + Int(other_low)
+              == Int(high) * Int(known.names.len()) + Int(low) by arithmetic
+            with_difference_keeps_same_pair(known, world, high, low, other_high, other_low, limit)
+          }
+        }
+      }
+    }
+  }
+
+/// The pair with_difference sets, named by other indexes at the same place, holds.
+law with_difference_keeps_same_pair(
+  known: Known,
+  world: World,
+  high, low, other_high, other_low: usize,
+  limit: s128,
+)
+  requires high < known.names.len()
+    && low < known.names.len()
+    && other_high < known.names.len()
+    && other_low < known.names.len()
+    && Int(high) * Int(known.names.len()) + Int(low) < Int(known.bound.len())
+    && Int(high) * Int(known.names.len()) + Int(low) < Int(known.has.len())
+    && Int(other_high) * Int(known.names.len()) + Int(other_low)
+      == Int(high) * Int(known.names.len()) + Int(low)
+    && pair_holds(known, world, high, low)
+    && integer_in(world, name: known.names[high]) - integer_in(world, name: known.names[low])
+      <= Int(limit)
+  holds pair_holds(
+    known: with_difference(known, high, low, limit),
+    world,
+    high: other_high,
+    low:  other_low,
+  )
+  by {
+    place_unique(
+      count:      Int(known.names.len()),
+      high:       Int(other_high),
+      low:        Int(other_low),
+      other_high: Int(high),
+      other_low:  Int(low),
+    )
+    with_difference_keeps_set_pair(known, world, high, low, limit)
+    simplify
+  }
+
 /// Where a world is within a pair's bound and the pair has one, its difference is at most that bound.
 law pair_holds_reads(known: Known, world: World, high, low: usize)
   requires high < known.names.len()
