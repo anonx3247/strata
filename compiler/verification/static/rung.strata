@@ -1056,9 +1056,10 @@ fn proves_at_most_zero(known: Known, form: Sum) -> Bool {
   if known.forms.len().to_int() > pairing_limit() {
     return false
   }
-  for first in known.forms {
-    for second in known.forms {
-      if difference_bounded(known, goal: form, first, second, times: 1) {
+  count := known.forms.len()
+  for at in 0..count {
+    for later in at..count {
+      if difference_bounded(known, goal: form, first: known.forms[at], second: known.forms[later], times: 1) {
         return true
       }
     }
