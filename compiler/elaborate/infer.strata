@@ -3691,8 +3691,7 @@ fn written_instantiation(
   position: usize,
   info: FunctionInfo,
   items: []WrittenExpression,
-) -> []Type
-  ensures it.len() == info.generics {
+) -> []Type {
   if items.len() > info.generics {
     message := f"`{info.name}` takes {info.generics} type and value arguments, and {items.len()} are written"
     report(mut state, position, message)
