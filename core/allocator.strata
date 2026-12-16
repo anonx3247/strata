@@ -1,6 +1,7 @@
 //! Allocators as values (SPEC.md 10.3): where blocks are made, and how they are counted.
 
 use runtime.{
+  MEMORY_BOUND,
   runtime_panic,
   word_of,
   value_of,
@@ -14,6 +15,8 @@ use runtime.{
   runtime_heap_copy,
 }
 use pages.{
+  is_alignment,
+  allocate_aligned_in,
   is_foreign,
   foreign_raw,
   strata_free,
@@ -427,9 +430,12 @@ fn words_copied(from, to, words: s64) {
   }
 }
 
-/// `words` words of raw memory from the running heap, which no value holds, for an allocator to hand out: given back by `raw_free` alone.
-pub fn raw_words(words: s64 where it > 0) -> s64 where it != 0 {
-  allocate_in(heap: running_heap(), words, packed: false)
+/// `words` words of raw memory from the running heap lying on `align` bytes (SPEC.md 10.2), which no value holds, for an allocator to hand out: given back by `raw_free` alone.
+pub fn raw_words(
+  words: s64 where 0 < it < MEMORY_BOUND,
+  align: s64 where is_alignment(bytes: it) = 8,
+) -> s64 where it != 0 {
+  allocate_aligned_in(heap: running_heap(), words, align)
 }
 
 /// Gives back memory `raw_words` made.

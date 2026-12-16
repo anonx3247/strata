@@ -248,7 +248,7 @@ fn read_definition(
       Some(info) => mut world.functions.insert(key, value: info),
       None => (),
     },
-    TypeDefinition { distinct_: is_distinct, type_parameters, value } => {
+    TypeDefinition { distinct_: is_distinct, type_parameters, value, .. } => {
       generics := type_parameters.len()
       shape: TypeShape = match value.form {
         Hole { .. } => PrimitiveShape,

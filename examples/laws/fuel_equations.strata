@@ -1,0 +1,29 @@
+//! Laws about functions read with fuel whose rounds are their integer measure plus one: the kernel proves each one's equation, its value is its body calling itself, so an induction hypothesis matches the call.
+
+/// How many steps down from `at` to below zero, at most `fuel`.
+fn hops(at: Int, fuel: usize) -> usize
+  decreases fuel {
+  if fuel == 0 {
+    0
+  } else if at < 0 {
+    0
+  } else {
+    hops(at: at - 1, fuel: fuel - 1) + 1
+  }
+}
+
+/// `hops` takes no more steps than its fuel, by induction on the fuel with its equation.
+law hops_within_fuel(at: Int, fuel: usize)
+  holds hops(at, fuel) <= fuel
+  by {
+    if fuel <= 0 {
+      simplify
+    } else {
+      if at < 0 {
+        simplify
+      } else {
+        hops_within_fuel(at: at - 1, fuel: fuel - 1)
+        simplify
+      }
+    }
+  }

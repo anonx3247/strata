@@ -1288,3 +1288,33 @@ law larger_is_first()
 law smaller_is_second()
   holds (-2).min(4) == 4
   by compute
+
+/// Calls itself at the same measure: the kernel proves no equation of it.
+fn spun(count: Int) -> Int
+  decreases count {
+  if count == 0 {
+    0
+  } else {
+    spun(count) + 1
+  }
+}
+
+/// False of any function: a value is not one more than itself. Only an equation of `spun` would give it.
+law spun_is_one_more()
+  holds spun(count: 1) == spun(count: 1) + 1
+  by simplify
+
+/// Counts down by one from `count` to zero, read with fuel.
+fn counted_to_zero(count: Int) -> Int
+  decreases count {
+  if count == 0 {
+    0
+  } else {
+    counted_to_zero(count: count - 1) + 1
+  }
+}
+
+/// Not proven: below zero `counted_to_zero` never ends, and its equation holds only from zero up.
+law counted_below_zero()
+  holds counted_to_zero(count: -1) == counted_to_zero(count: -2) + 1
+  by simplify

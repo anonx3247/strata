@@ -59,6 +59,7 @@ use syntax.sugar.{
 use syntax.token.{
   Token,
   StringToken,
+  IntegerToken,
   ModuleDocToken,
   KeywordAs,
   KeywordAssumed,
@@ -106,7 +107,7 @@ use syntax.token.{
   MarkPlus,
 }
 use syntax.lex.comment_text
-use syntax.tree.{ForeignLanguage, C, Rust, Python, TypeScript}
+use syntax.tree.{ForeignLanguage, C, Rust, Python, TypeScript, Small}
 use syntax.written.is_value_parameter_name
 use syntax.written.{
   ParseError,
@@ -307,6 +308,31 @@ fn parse_definition(mut _p: Parser) -> WrittenDefinition ! ParseError {
   WrittenDefinition { position, name: named.name, public, doc, comments, derives, form: named.form }
 }
 
+/// The bytes after `align` in a type's definition (SPEC.md 10.2): a power of two up to 256.
+fn parse_alignment(mut _p: Parser) -> usize ! ParseError {
+  position := here(_p)
+  bytes := match peek(_p).kind {
+    IntegerToken(Small(written)) => match usize(written) {
+      Ok(read) => read,
+      Err(_) => 0,
+    },
+    _ => 0,
+  }
+  if !is_alignment(bytes) {
+    return ParseError {
+      position,
+      message: "`align` takes a power of two from 1 to 256: the bytes each value lies on",
+    }
+  }
+  advance(mut _p)
+  bytes
+}
+
+/// Whether `bytes` is an alignment a type may ask for: a power of two up to the 256 bytes core's pages give (`ALIGN_LIMIT_BYTES`).
+pub fn is_alignment(bytes: usize) -> Bool {
+  1 <= bytes <= 256 && bytes & bytes - 1 == 0
+}
+
 /// The definition the keyword at the current token starts.
 fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
   if at_keyword(p: _p, word: KeywordFn) || at_keyword(p: _p, word: KeywordNoalloc) {
@@ -318,9 +344,15 @@ fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
     type_parameters := parse_type_parameters(mut _p)!
     pass_punctuation(p: mut _p, mark: MarkAssign)!
     value := parse_type_value(mut _p)!
+    align := if at_identifier(p: _p, text: "align") {
+      advance(mut _p)
+      parse_alignment(mut _p)!
+    } else {
+      0
+    }
     Named {
       name: given,
-      form: WrittenTypeDefinition { distinct_: is_distinct, type_parameters, value },
+      form: WrittenTypeDefinition { distinct_: is_distinct, type_parameters, value, align },
     }
   } else if at_keyword(p: _p, word: KeywordContract) {
     parse_contract(mut _p)

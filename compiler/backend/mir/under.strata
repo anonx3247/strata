@@ -621,7 +621,7 @@ fn call(defines: ValueIndex, function: String, arguments: []ValueIndex) -> Instr
   Instruction { defines, gives: Word, operation: CallNamed { function, arguments } }
 }
 
-/// The values an allocator's block makes that are let go of after it ends, but are not its value nor a copy of it: a temporary its routine holds until later. Their blocks are made outside the allocator, by the routine as it is, since nothing after the block gives back the allocator's.
+/// The values an allocator's block makes that are let go of after it ends, but are not its value nor a copy of it: a temporary its routine holds until later. Their blocks are made outside the allocator, by the routine as it is, since nothing after the block gives back the allocator's. A value made inside a block is weighed against that block's value alone, not against another block's of the routine.
 fn dropped_after(
   routine: Routine,
   starts: Dict[usize, Region],
@@ -634,10 +634,16 @@ fn dropped_after(
   addresses := function_addresses(routine)
   mut roots: []ValueIndex = []
   mut ends: []ValueIndex = []
+  mut opened: usize = 0
+  mut made_in: Dict[ValueIndex, usize] = Dict {}
+  mut ends_of: Dict[usize, []ValueIndex] = Dict {}
   mut index: usize = 0
   for block in routine.blocks {
     mut current := starts.get(index) or initial
     for instruction in block.instructions {
+      if current.allocate != "" {
+        mut made_in.insert(key: instruction.defines, value: opened)
+      }
       match instruction.operation {
         Drop { value, .. } => if current.allocate == "" {
           mut roots.push(value)
@@ -647,6 +653,10 @@ fn dropped_after(
         },
         CallNamed { function, arguments } => if function == UNDER_END {
           ends += arguments
+          earlier := ends_of.get(opened) or []
+          mut ends_of.insert(key: opened, value: earlier + arguments)
+        } else if function == UNDER_BEGIN {
+          opened += 1
         },
         _ => {},
       }
@@ -657,7 +667,11 @@ fn dropped_after(
   mut temporaries: []ValueIndex = []
   for root in roots {
     reached := values_reaching(routine, roots: [root])
-    if !ends.any(end -> reached.contains(end)) {
+    weighed := match made_in.get(root) {
+      Some(region) => ends_of.get(region) or [],
+      None => ends,
+    }
+    if !weighed.any(end -> reached.contains(end)) {
       mut temporaries.push(root)
     }
   }

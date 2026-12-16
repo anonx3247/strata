@@ -348,10 +348,11 @@ fn map_definition(definition: Definition, change: (Node) -> Node) -> Definition 
       contracts: through_all(change, items: contracts),
       symbol,
     },
-    TypeDefinition { distinct_: is_distinct, type_parameters, value } => TypeDefinition {
+    TypeDefinition { distinct_: is_distinct, type_parameters, value, align } => TypeDefinition {
       distinct_: is_distinct,
       type_parameters: through_all(change, items: type_parameters),
       value: through(change, item: value),
+      align,
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       changed_type_parameters := through_all(change, items: type_parameters)

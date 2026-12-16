@@ -49,6 +49,7 @@ fn stays_inside(_name: String) -> Bool {
     || _name.starts_with("strata_copy_")
     || _name.starts_with("strata_heap_copy")
     || _name.starts_with("strata_allocate")
+    || _name == "strata_aligned"
     || _name.starts_with("strata_free")
     || _name == "strata_drop"
     || _name == "strata_release_last"
