@@ -388,6 +388,7 @@ use stored.numbers.{
 use stored.identity.{TypeIdentity, identity_of, same_type}
 use stored.types.{
   RecordField,
+  folded_arithmetic,
   fields_of,
   unknown_type,
   unrefined,
@@ -669,16 +670,19 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
     Some(found) => if found.form is SelfType {
       l.self_type
     } else {
-      without_names(
+      folded_arithmetic(
         index: l.index,
-        type_: substituted_in(
-          bindings:  l.bindings,
-          self_type: if l.self_type.form is Hole {
-            None
-          } else {
-            l.self_type
-          },
-          type_:     found,
+        type_: without_names(
+          index: l.index,
+          type_: substituted_in(
+            bindings:  l.bindings,
+            self_type: if l.self_type.form is Hole {
+              None
+            } else {
+              l.self_type
+            },
+            type_:     found,
+          ),
         ),
       )
     },

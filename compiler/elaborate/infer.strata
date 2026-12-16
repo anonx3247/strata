@@ -272,6 +272,8 @@ use elaborate.value_arguments.{
   is_left_out,
 }
 use elaborate.builtin_keys.{
+  type_arithmetic_contract,
+  type_arithmetic_contracts,
   OperatorMethod,
   IntegerType,
   integer_type,
@@ -1745,11 +1747,64 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         message: "a value argument is too large for any value parameter's type",
       ),
     },
+    WrittenOperator { operator, operands } => match type_arithmetic_contract(
+      core: state.core,
+      operator,
+    ) {
+      Some(contract_) => match operands {
+        [left, right] => arithmetic_argument(mut state, position, contract_, left, right),
+        _ => refuse(mut state, position, message: "a value argument's operator takes two operands"),
+      },
+      None => refuse(
+        mut state,
+        position,
+        message: "a value argument computes with `+`, `-`, `*`, `/` and `%` only",
+      ),
+    },
     _ => refuse(
       mut state,
       position,
       message: "a type is expected here (type functions and value arguments other than integers are not built yet)",
     ),
+  }
+}
+
+/// A value argument computed from others, `m * n` (SPEC.md 6.7): the type `Mul[m, n]`, the operator's contract applied to its operands, a value once both are.
+fn arithmetic_argument(
+  mut state: State,
+  position: usize,
+  contract_: Id,
+  left, right: WrittenExpression,
+) -> Typed {
+  kind := type_of_types(state)
+  first := value_argument(mut state, written: left, parameter_type: None)
+  second := value_argument(mut state, written: right, parameter_type: None)
+  declared := TypeNamed { key: contract_, arguments: [first.type_, second.type_] }
+  match top(state, declared) {
+    TypeValue { value } => {
+      literal_type := TypeNamed { key: state.core.int, arguments: [] }
+      return Typed {
+        expression: make(
+          mut state,
+          position,
+          declared: literal_type,
+          form:     Integer { value: Small(value) },
+        ),
+        type_: TypeValue { value },
+      }
+    },
+    _ => (),
+  }
+  generic := make(mut state, position, declared: kind, form: Global { key: contract_ })
+  value_type := TypeNamed { key: state.core.int, arguments: [] }
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      declared: value_type,
+      form:     TypeApplication { generic, arguments: [first.expression, second.expression] },
+    ),
+    type_: declared,
   }
 }
 
@@ -2067,6 +2122,11 @@ fn value_argument(mut state: State, written: WrittenExpression, parameter_type: 
     (TypeValue { .. }, None) => (),
     (TypeGeneric { .. }, _) => (),
     (TypeVariable { .. }, _) => (),
+    (TypeNamed { key, .. }, Some(declared)) => if value_parameter
+      && !type_arithmetic_contracts(core: state.core).contains(key) {
+      message := f"a value of type `{show(state, declared)}` is expected here"
+      report(mut state, position, message)
+    },
     (_, Some(declared)) => if value_parameter {
       message := f"a value of type `{show(state, declared)}` is expected here"
       report(mut state, position, message)
@@ -6553,7 +6613,17 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
       for argument in arguments {
         mut nodes.push(synthesized(mut state, position, declared: argument))
       }
-      make(mut state, position, declared: kind, form: TypeApplication { generic, arguments: nodes })
+      application_type: Type = if is_computed_value(state, declared) {
+        TypeNamed { key: state.core.int, arguments: [] }
+      } else {
+        kind
+      }
+      make(
+        mut state,
+        position,
+        declared: application_type,
+        form:     TypeApplication { generic, arguments: nodes },
+      )
     },
     TypeRecord { fields, open } => {
       mut nodes: []Field = []
@@ -11732,5 +11802,27 @@ fn bound_named(state: State, key: Id) -> world.Bound {
         declared: TypeNamed { key, arguments: [] },
       ) or [],
     }
+  }
+}
+
+/// Whether a type is a value argument computed from others, `m * n` (SPEC.md 6.7): core's `Add`, `Sub`, `Mul`, `Div` or `Rem` applied to two values, where the same contract applied to types is a type.
+fn is_computed_value(state: State, declared: Type) -> Bool {
+  match settled(solver: state.solver, declared) {
+    TypeNamed { key, arguments } => type_arithmetic_contracts(core: state.core).contains(key)
+      && arguments.len() == 2
+      && arguments.all(argument -> is_value_argument(state, declared: argument)),
+    _ => false,
+  }
+}
+
+/// Whether a type argument is a value: a number, a value parameter, or a value computed from others.
+fn is_value_argument(state: State, declared: Type) -> Bool {
+  match settled(solver: state.solver, declared) {
+    TypeValue { .. } => true,
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => generic.value_type is Some(_),
+      None => false,
+    },
+    _ => is_computed_value(state, declared),
   }
 }
