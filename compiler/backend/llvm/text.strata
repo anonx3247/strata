@@ -3,7 +3,6 @@
 use bytes.word_hash.text_hash
 use backend.mir.{
   Program,
-  Routine,
   ValueType,
   ForeignFunction,
   Crossing,
@@ -30,13 +29,20 @@ use backend.mir.{
   FloatLane,
   MaskLane,
   Nothing,
-  TextAddress,
-  IntegerAddress,
-  FunctionAddress,
-  Unique,
-  CallNamed,
-  Drop,
-  Release,
+  Code,
+  CallNamedOpcode,
+  DropOpcode,
+  FunctionAddressOpcode,
+  IntegerAddressOpcode,
+  ReleaseOpcode,
+  TextAddressOpcode,
+  UniqueOpcode,
+  block_count,
+  first_of,
+  instructions_of,
+  name_at,
+  opcode_at,
+  second_of,
 }
 
 fn type_text(_type: ValueType) -> String {
@@ -853,9 +859,9 @@ pub fn declarations_text(program: Program) -> Declarations {
   mut declared_symbols := set(fixed_symbols())
   mut exported: []String = []
   for function in program.functions {
-    match exported_symbol(function.name) {
+    match exported_symbol(function.header.name) {
       Some(symbol) => {
-        mut exported.push(function.name)
+        mut exported.push(function.header.name)
         mut declared_symbols.insert(symbol)
       },
       None => {},
@@ -903,14 +909,14 @@ pub fn declarations_text(program: Program) -> Declarations {
 }
 
 /// The routines of core's page allocator (`core:pages.…`) first, then those named in `hot` (`is_hot`), then the others, each group in its order.
-pub fn allocator_ahead(functions: []Routine, hot: Set[String] = Set {}) -> []Routine {
-  mut ahead: []Routine = []
-  mut warm: []Routine = []
-  mut behind: []Routine = []
+pub fn allocator_ahead(functions: []Code, hot: Set[String] = Set {}) -> []Code {
+  mut ahead: []Code = []
+  mut warm: []Code = []
+  mut behind: []Code = []
   for function in functions {
-    if function.name.starts_with("core:pages.") {
+    if function.header.name.starts_with("core:pages.") {
       mut ahead.push(function)
-    } else if is_hot(name: function.name, hot) {
+    } else if is_hot(name: function.header.name, hot) {
       mut warm.push(function)
     } else {
       mut behind.push(function)
@@ -920,10 +926,10 @@ pub fn allocator_ahead(functions: []Routine, hot: Set[String] = Set {}) -> []Rou
 }
 
 /// How many routines of core's page allocator `allocator_ahead` put first.
-pub fn allocator_first(functions: []Routine) -> usize {
+pub fn allocator_first(functions: []Code) -> usize {
   mut count: usize = 0
   for function in functions {
-    if function.name.starts_with("core:pages.") {
+    if function.header.name.starts_with("core:pages.") {
       count += 1
     }
   }
@@ -931,10 +937,10 @@ pub fn allocator_first(functions: []Routine) -> usize {
 }
 
 /// How many routines `allocator_ahead` put after the page allocator's for being named in `hot`.
-fn hot_count(functions: []Routine, hot: Set[String]) -> usize {
+fn hot_count(functions: []Code, hot: Set[String]) -> usize {
   mut count: usize = 0
   for function in functions {
-    if !function.name.starts_with("core:pages.") && is_hot(name: function.name, hot) {
+    if !function.header.name.starts_with("core:pages.") && is_hot(name: function.header.name, hot) {
       count += 1
     }
   }
@@ -986,7 +992,7 @@ pub type Placement = {
 }
 
 /// Where the functions `functions` (in `allocator_ahead`'s order with `hot`) go: with `parts` at least 1, in runs cut after each function whose name ends a run (`ends_run`), so a function added, removed or changed moves no other run's bounds, and after the last of `hot`, whose runs are `optimized`; then a last run of core's page allocator's.
-pub fn placement_of(functions: []Routine, parts: usize, hot: Set[String] = Set {}) -> Placement {
+pub fn placement_of(functions: []Code, parts: usize, hot: Set[String] = Set {}) -> Placement {
   mut runs: []PartRun = []
   count := functions.len()
   rest := allocator_first(functions)
@@ -995,7 +1001,9 @@ pub fn placement_of(functions: []Routine, parts: usize, hot: Set[String] = Set {
     mut from := rest
     for at in rest..count {
       match functions.get(at) {
-        Some(function) => if at + 1 == count || at + 1 == hot_end || ends_run(name: function.name) {
+        Some(function) => if at + 1 == count
+          || at + 1 == hot_end
+          || ends_run(name: function.header.name) {
           mut runs.push(PartRun { from, to: at + 1, optimized: at < hot_end })
           from = at + 1
         },
@@ -1013,8 +1021,8 @@ pub fn placement_of(functions: []Routine, parts: usize, hot: Set[String] = Set {
     for at in run.from..run.to {
       match functions.get(at) {
         Some(function) => {
-          mut owners.insert(key: function.name, value: owner)
-          mut positions.insert(key: function.name, value: at)
+          mut owners.insert(key: function.header.name, value: owner)
+          mut positions.insert(key: function.header.name, value: at)
         },
         None => {},
       }
@@ -1132,25 +1140,7 @@ pub fn part_contents(
   }
 }
 
-/// The texts and integers `function` takes the address of, and the functions it calls or takes the address of, added to `texts`, `integers` and `called`.
-fn uses_of(function: Routine, mut texts, integers: Set[usize], mut called: Set[String]) {
-  for block in function.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        TextAddress(text) => mut texts.insert(text),
-        IntegerAddress(integer) => mut integers.insert(integer),
-        FunctionAddress(name) => mut called.insert(name),
-        CallNamed { function: name, arguments: _ } => mut called.insert(name),
-        Unique { value: _, copy } => mut called.insert(copy),
-        Drop { value: _, release } => mut called.insert(release),
-        Release { value: _, release } => mut called.insert(release),
-        _ => {},
-      }
-    }
-  }
-}
-
-/// The texts, integers and functions a function uses (`uses_of`), and whether it is copied into the parts that call it: small enough (`shared_size_limit`), or shared.
+/// The texts, integers and functions a function uses, and whether it is copied into the parts that call it: small enough (`shared_size_limit`), or shared.
 pub type FunctionUses = {
   pub texts:    []usize,
   pub integers: []usize,
@@ -1161,27 +1151,35 @@ pub type FunctionUses = {
 }
 
 /// The uses of `function`.
-pub fn function_uses(function: Routine) -> FunctionUses {
+pub fn function_uses(code: Code) -> FunctionUses {
   mut texts: Set[usize] = Set {}
   mut integers: Set[usize] = Set {}
   mut called: Set[String] = Set {}
-  uses_of(function, mut texts, mut integers, mut called)
+  mut count: usize = 0
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      count += 1
+      match opcode_at(code, at) {
+        TextAddressOpcode => mut texts.insert(first_of(code, at)),
+        IntegerAddressOpcode => mut integers.insert(first_of(code, at)),
+        FunctionAddressOpcode | CallNamedOpcode => mut called.insert(
+          name_at(code, number: first_of(code, at)),
+        ),
+        UniqueOpcode | DropOpcode | ReleaseOpcode => mut called.insert(
+          name_at(code, number: second_of(code, at)),
+        ),
+        _ => {},
+      }
+    }
+  }
+  shared := code.header.shared
   FunctionUses {
     texts: texts.to_list(),
     integers: integers.to_list(),
     called: called.to_list(),
-    small: function.shared || instruction_count(function) <= shared_size_limit(),
-    everywhere: function.shared,
+    small: shared || count <= shared_size_limit(),
+    everywhere: shared,
   }
-}
-
-/// The instructions of a function, over its blocks.
-fn instruction_count(function: Routine) -> usize {
-  mut count: usize = 0
-  for block in function.blocks {
-    count += block.instructions.len()
-  }
-  count
 }
 
 /// The most instructions a function may have to be copied into the other parts, as `available_externally`, so that their calls of it may be inlined.

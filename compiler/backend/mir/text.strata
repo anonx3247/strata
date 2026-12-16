@@ -72,6 +72,8 @@ use backend.mir.{
   ReturnValue,
   ReturnNothing,
   Unreachable,
+  routines_of,
+  CountedBy,
 }
 
 pub fn type_text(_type: ValueType) -> String {
@@ -102,6 +104,7 @@ fn kind_text(_kind: Kind) -> String {
   match _kind {
     Plain => "Plain",
     Counted { release } => f"Counted \"{release}\"",
+    CountedBy { release } => f"CountedBy v{release.value}",
   }
 }
 
@@ -167,6 +170,7 @@ pub fn instruction_text(routine: Routine, instruction: Instruction) -> String {
   kind := match value_kind(routine, value: instruction.defines) {
     Plain => "",
     Counted { release } => f"    ; counted by \"{release}\"",
+    CountedBy { release } => f"    ; counted by v{release.value}",
   }
   f"  v{instruction.defines.value}{typed} = {operation_text(instruction.operation)}{kind}"
 }
@@ -189,6 +193,7 @@ fn heading(_routine: Routine) -> String {
     mut parameters.push(match value_kind(routine: _routine, value: index) {
       Plain => f"v{index}: {type_text(parameter)}",
       Counted { release } => f"v{index}: {type_text(parameter)} counted by \"{release}\"",
+      CountedBy { release } => f"v{index}: {type_text(parameter)} counted by v{release.value}",
     })
     index += 1
   }
@@ -211,6 +216,9 @@ pub fn routine_lines(_routine: Routine, mut lines: []String) {
       Plain => {},
       Counted { release } => {
         mut slots.push(f"s{slot} \"{release}\"")
+      },
+      CountedBy { release } => {
+        mut slots.push(f"s{slot} v{release.value}")
       },
     }
   }
@@ -263,7 +271,7 @@ pub fn program_text(_program: Program) -> String {
   for declared in _program.externs {
     mut lines.push(extern_text(declared))
   }
-  for function in _program.functions {
+  for function in routines_of(program: _program) {
     mut lines.push("")
     routine_lines(function, mut lines)
   }

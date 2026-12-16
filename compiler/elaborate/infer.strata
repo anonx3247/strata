@@ -8334,7 +8334,7 @@ fn assignment(
     ),
   }
   nested := match place.form {
-    WrittenBracket { base, .. } => !(base.form is WrittenName { .. }),
+    WrittenBracket { base, .. } => has_bracket(base),
     WrittenMember { base, .. } => has_bracket(base),
     _ => false,
   }

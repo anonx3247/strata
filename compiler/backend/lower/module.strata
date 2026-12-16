@@ -127,14 +127,11 @@ use syntax.walk.{
   DefinitionNode,
 }
 use backend.mir.{
-  called_names,
   ValueIndex,
   SlotIndex,
   BlockIndex,
   Program,
   Routine,
-  BasicBlock,
-  Instruction,
   ForeignFunction,
   Crossing,
   CScalar,
@@ -168,16 +165,11 @@ use backend.mir.{
   Bit,
   well_formed,
   settle_types,
-  TextAddress,
-  IntegerAddress,
-  FunctionAddress,
   MemoryWidth,
   Whole,
   Narrow,
   NarrowFloat,
   Unaligned,
-  CallNamed,
-  CallAddress,
   ArithmeticOperator,
   Comparison,
   OverflowOperator,
@@ -248,6 +240,26 @@ use backend.mir.{
   mask_like,
   is_vector,
   Nothing,
+  CountedBy,
+  Code,
+  block_count,
+  instruction_count_of,
+  CallAddressOpcode,
+  CallNamedOpcode,
+  FunctionAddressOpcode,
+  IntegerAddressOpcode,
+  TextAddressOpcode,
+  called_names_of,
+  calls_named,
+  code_with_header,
+  ended_block,
+  first_of,
+  instructions_of,
+  moved_block,
+  name_at,
+  opcode_at,
+  repeated_instruction,
+  set_first,
 }
 use backend.mir.builder.{
   is_word_constant,
@@ -258,7 +270,7 @@ use backend.mir.builder.{
   new_block,
   new_slot,
   end_block,
-  finish,
+  finish_code,
   set_kind,
   value_type,
   set_parameter_type,
@@ -579,7 +591,7 @@ type Lowering = {
   index: Index,
   /// `core.build.definitions_hash`: the hash of the packages lowered, core first, in hexadecimal.
   packages_hash: String,
-  routines:      []Routine,
+  routines:      []Code,
   foreign:       Dict[String, ForeignFunction],
   texts:         []String,
   /// The number of each text of `texts`, by its text: a text is held once however many routines use it.
@@ -702,7 +714,7 @@ type Earlier = { kinds: Dict[TypeIdentity, Kind], released: Dict[String, Express
 type InstanceLowered = {
   /// The instance's name.
   name:      String,
-  routines:  []Routine,
+  routines:  []Code,
   texts:     []String,
   integers:  []Int,
   foreign:   []ForeignFunction,
@@ -848,21 +860,21 @@ fn return_frame(mut l: Lowering, mut f: Frame) {
   result := emit_read_slot(b: mut f.builder, gives: Word, slot)
   dead := new_block(mut f.builder)
   end_block(b: mut f.builder, end: ReturnValue(result), next: dead)
-  routine := bounds_noted(routine: finish(f.builder), f)
+  routine := bounds_noted(code: finish_code(f.builder), f)
   mut l.routines.push(routine)
 }
 
 /// A routine with the callees of its loops that may run without bound, and the routine a bounded lambda runs within (SPEC.md 10.8).
-fn bounds_noted(routine: Routine, f: Frame) -> Routine {
-  mut noted := routine
+fn bounds_noted(code: Code, f: Frame) -> Code {
+  mut noted := code
   for range in f.looped_blocks {
     for function in callees_in(b: f.builder, first: range.first, past: range.past) {
-      mut noted.looped_callees.insert(function)
+      mut noted.header.looped_callees.insert(function)
     }
   }
-  noted.bounded_in = f.bounded_in
-  noted.task_body = f.task_body
-  noted.lent_values = f.lent_values
+  noted.header.bounded_in = f.bounded_in
+  noted.header.task_body = f.task_body
+  noted.header.lent_values = f.lent_values
   noted
 }
 
@@ -2447,7 +2459,7 @@ fn tag_of(mut f: Frame, value: ValueIndex) -> ValueIndex {
 }
 
 /// The routine `strata$tag`.
-fn tag_routine() -> Routine {
+fn tag_routine() -> Code {
   mut b := new_builder(name: "strata$tag", parameters: 1)
   limit := constant(mut b, value: tag_limit())
   small := emit_compare(mut b, gives: Bit, comparison: LessUnsigned, left: 0, right: limit)
@@ -2479,7 +2491,7 @@ fn tag_routine() -> Routine {
   tag := emit_load(mut b, gives: Word, address: 0, offset: 0)
   dead := new_block(mut b)
   end_block(mut b, end: ReturnValue(tag), next: dead)
-  finish(b)
+  finish_code(b)
 }
 
 /// How a sum's member that wraps one value is held (SPEC.md 10.2).
@@ -2902,7 +2914,7 @@ fn aggregate_words(mut l: Lowering, type_: Expression) -> []CountedWord {
         Counted { release } => {
           mut words.push(CountedWord { word: slot.word - 1, release })
         },
-        Plain => {},
+        Plain | CountedBy { .. } => {},
       }
     }
     position += 1
@@ -3716,7 +3728,7 @@ fn counting_class(mut l: Lowering, types: []Expression, by_release: Bool) -> Str
       } else {
         "c"
       },
-      Plain => "p",
+      Plain | CountedBy { .. } => "p",
     }
     held := list_item(mut l, item: type_)
     class += match held.width {
@@ -6379,11 +6391,20 @@ fn place_address(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex
       emit_slot_address(b: mut f.builder, gives: Word, slot: lent)
     },
     InRecordValue { record, slot } => {
+      counted := kind_read(mut l, type_: place.type_) is Counted
+      if counted {
+        match place_word(mut l, mut f, place: record) {
+          InSlot { slot: record_slot } => if slot.inline && slot.word >= 1 && slot.bit == 0 {
+            return field_in_slot(mut l, mut f, record, record_slot, field: slot)
+          },
+          _ => {},
+        }
+      }
       whole := read_place(mut l, mut f, place: record)
       read := load_slot(mut f, address: whole, slot)
       loaded := typed_read(mut l, mut f, value: read, type_: place.type_)
       lent := kept(mut f, value: loaded)
-      if kind_read(mut l, type_: place.type_) is Counted {
+      if counted {
         zero := empty_slot_value(mut f, slot)
         made := with_field(mut f, whole, value: zero, slot)
         cleared := typed_read(mut l, mut f, value: made, type_: record.type_)
@@ -6395,6 +6416,21 @@ fn place_address(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex
     },
     NoPlace => constant(b: mut f.builder, value: 0),
   }
+}
+
+/// The address of the counted field `field` of a record held inline in the slot `record_slot`: the field's words where the slot holds them, written in place by the callee with no second holder.
+fn field_in_slot(
+  mut l: Lowering,
+  mut f: Frame,
+  record: Expression,
+  record_slot: SlotIndex,
+  field: FieldSlot,
+) -> ValueIndex {
+  held_type := machine_type(l, type_: concrete(l, type_: record.type_))
+  held := emit_read_slot(b: mut f.builder, gives: held_type, slot: record_slot)
+  set_kind(b: mut f.builder, value: held, kind: kind_read(mut l, type_: record.type_))
+  address := emit_slot_address(b: mut f.builder, gives: Word, slot: record_slot)
+  emit_part_address(b: mut f.builder, gives: Word, block: address, offset: field.word - 1)
 }
 
 /// An expression's value, a word in the open block. The expression's nodes are walked: `strata` ends after its own.
@@ -7674,7 +7710,7 @@ fn function_value(
       },
       None => {},
     }
-    mut l.routines.push(finish(b))
+    mut l.routines.push(finish_code(b))
   }
   address := emit_function_address(b: mut f.builder, gives: Word, function: name)
   none := constant(b: mut f.builder, value: 0)
@@ -7752,7 +7788,7 @@ fn lower_closure(
       Counted { release } => {
         _ := boxes_aggregate(mut l, release)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
     held := match f.variables.get(binder) {
       Some(SlotVariable { slot }) => f.builder.slot_types.get(slot) or Word,
@@ -7851,7 +7887,7 @@ fn lower_closure(
       made := make_block(mut l, f: mut inner, tag, values: [value])
       dead := new_block(mut inner.builder)
       end_block(b: mut inner.builder, end: ReturnValue(made), next: dead)
-      mut l.routines.push(bounds_noted(routine: finish(inner.builder), f: inner))
+      mut l.routines.push(bounds_noted(code: finish_code(inner.builder), f: inner))
     },
     None => return_frame(mut l, f: mut inner),
   }
@@ -8003,7 +8039,7 @@ fn may_hold_ref(mut l: Lowering, release: String, mut seen: []String) -> Bool {
   if holds_items(l, type_: subject) {
     return match kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type()) {
       Counted { release: item } => may_hold_ref(mut l, release: item, mut seen),
-      Plain => false,
+      Plain | CountedBy { .. } => false,
     }
   }
   match head_key(subject) {
@@ -8024,7 +8060,7 @@ fn may_hold_ref(mut l: Lowering, release: String, mut seen: []String) -> Bool {
                 return true
               }
             },
-            Plain => {},
+            Plain | CountedBy { .. } => {},
           }
         }
       }
@@ -8059,7 +8095,7 @@ fn copy_address(mut l: Lowering, mut f: Frame, kind: Kind) -> ValueIndex {
       routine := copy_routine(mut l, release)
       emit_function_address(b: mut f.builder, gives: Word, function: routine)
     },
-    Plain => constant(b: mut f.builder, value: 0),
+    Plain | CountedBy { .. } => constant(b: mut f.builder, value: 0),
   }
 }
 
@@ -8071,7 +8107,7 @@ fn release_address(mut l: Lowering, mut f: Frame, kind: Kind) -> ValueIndex {
     } else {
       emit_function_address(b: mut f.builder, gives: Word, function: release)
     },
-    Plain => constant(b: mut f.builder, value: 0),
+    Plain | CountedBy { .. } => constant(b: mut f.builder, value: 0),
   }
 }
 
@@ -8098,32 +8134,32 @@ fn closure_copy(mut l: Lowering, mut f: Frame, lambda: String, kinds: []Kind) ->
         copied := emit_call_named(mut b, gives: Word, function: routine, arguments: [held])
         _ := emit_store(mut b, gives: Nothing, address: 0, offset, value: copied)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
     offset += 1
   }
   zero := constant(mut b, value: 0)
   dead := new_block(mut b)
   end_block(mut b, end: ReturnValue(zero), next: dead)
-  mut l.routines.push(finish(b))
+  mut l.routines.push(finish_code(b))
   emit_function_address(b: mut f.builder, gives: Word, function: name)
 }
 
 /// The routines with the checks the program needs (SPEC.md 9.7): none at all in a program that may start no task (`may_start_tasks`), whose `arc` values then stay counted plainly (`plain_arc_seal`); else a check at each loop's back edge, and at the entry of a routine only when it lies on a cycle of calls (`on_call_cycles`). Between two checks a task then runs a bounded time: each routine's body without its back edges runs once through, and the routines with no check at their entry call each other without a cycle, so to a bounded depth.
-fn placed_polls(routines: []Routine, releases: Set[String]) -> []Routine {
+fn placed_polls(routines: []Code, releases: Set[String]) -> []Code {
   starts_tasks := may_start_tasks(routines, releases)
   cyclic: Set[String] = if starts_tasks {
     on_call_cycles(routines, releases)
   } else {
     Set {}
   }
-  mut kept: []Routine = []
+  mut kept: []Code = []
   for routine in routines {
     if !starts_tasks && is_arc_seal(routine) {
       mut kept.push(plain_arc_seal(routine))
-    } else if !starts_tasks || never_polls(routine.name) {
+    } else if !starts_tasks || never_polls(routine.header.name) {
       mut kept.push(without_polls(routine))
-    } else if cyclic.contains(routine.name) {
+    } else if cyclic.contains(routine.header.name) {
       mut kept.push(routine)
     } else {
       mut kept.push(without_entry_poll(routine))
@@ -8133,11 +8169,11 @@ fn placed_polls(routines: []Routine, releases: Set[String]) -> []Routine {
 }
 
 /// Whether a routine reached from the program's entry, or from a release of an `Owned` (which the runtime calls), calls the runtime's `strata_task_spawn`. A routine is reached when a reached routine names it: calls it, takes its address (a function value can only be called after its address was taken) or releases with it. So a call through an address reaches no routine whose address no reached routine took.
-fn may_start_tasks(routines: []Routine, releases: Set[String]) -> Bool {
-  mut by_name: Dict[String, Routine] = Dict {}
+fn may_start_tasks(routines: []Code, releases: Set[String]) -> Bool {
+  mut by_name: Dict[String, Code] = Dict {}
   mut spawns := false
   for routine in routines {
-    mut by_name.insert(key: routine.name, value: routine)
+    mut by_name.insert(key: routine.header.name, value: routine)
     if spawns_task(routine) {
       spawns = true
     }
@@ -8156,7 +8192,7 @@ fn may_start_tasks(routines: []Routine, releases: Set[String]) -> Bool {
     if spawns_task(routine) {
       return true
     }
-    for callee in called_names(routine) {
+    for callee in called_names_of(code: routine) {
       if !seen.contains(callee) {
         mut seen.insert(callee)
         mut waiting.push(callee)
@@ -8167,14 +8203,11 @@ fn may_start_tasks(routines: []Routine, releases: Set[String]) -> Bool {
 }
 
 /// Whether `routine` calls the runtime's `strata_task_spawn` (a `spawn`, or a `race`'s arms).
-noalloc fn spawns_task(routine: Routine) -> Bool {
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        CallNamed { function, .. } => if function == "strata_task_spawn" {
-          return true
-        },
-        _ => {},
+fn spawns_task(routine: Code) -> Bool {
+  for block in 0..block_count(code: routine) {
+    for at in instructions_of(code: routine, block) {
+      if calls_named(code: routine, at, name: "strata_task_spawn") {
+        return true
       }
     }
   }
@@ -8182,26 +8215,31 @@ noalloc fn spawns_task(routine: Routine) -> Bool {
 }
 
 /// The routines that lie on a cycle of the call graph: a strongly connected component of more than one node, or a node that calls itself (Tarjan's algorithm, iterative). Two stand-in nodes make it conservative: `@address`, which every routine that calls through an address calls, and which calls every routine whose address is taken; and `@release`, which every routine may call (a drop added later may run a release of an `Owned`), and which calls each such release.
-fn on_call_cycles(routines: []Routine, releases: Set[String]) -> Set[String] {
+fn on_call_cycles(routines: []Code, releases: Set[String]) -> Set[String] {
   mut successors: Dict[String, []String] = Dict {}
   for routine in routines {
-    mut successors.insert(key: routine.name, value: [])
+    mut successors.insert(key: routine.header.name, value: [])
   }
   mut addressed: []String = []
   mut taken: Set[String] = Set {}
   for routine in routines {
     mut next: []String = []
-    for block in routine.blocks {
-      for instruction in block.instructions {
-        match instruction.operation {
-          CallNamed { function, .. } => if successors.contains(function) {
-            mut next.push(function)
+    for block in 0..block_count(code: routine) {
+      for at in instructions_of(code: routine, block) {
+        match opcode_at(code: routine, at) {
+          CallNamedOpcode => {
+            function := name_at(code: routine, number: first_of(code: routine, at))
+            if successors.contains(function) {
+              mut next.push(function)
+            }
           },
-          CallAddress { .. } => mut next.push("@address"),
-          FunctionAddress(function) => if successors.contains(function)
-            && !taken.contains(function) {
-            mut taken.insert(function)
-            mut addressed.push(function)
+          CallAddressOpcode => mut next.push("@address"),
+          FunctionAddressOpcode => {
+            function := name_at(code: routine, number: first_of(code: routine, at))
+            if successors.contains(function) && !taken.contains(function) {
+              mut taken.insert(function)
+              mut addressed.push(function)
+            }
           },
           _ => {},
         }
@@ -8210,7 +8248,7 @@ fn on_call_cycles(routines: []Routine, releases: Set[String]) -> Set[String] {
     if releases.len() > 0 {
       mut next.push("@release")
     }
-    mut successors.insert(key: routine.name, value: next)
+    mut successors.insert(key: routine.header.name, value: next)
   }
   mut released: []String = []
   for name in releases {
@@ -8338,74 +8376,76 @@ fn never_polls(_name: String) -> Bool {
 }
 
 /// `routine` without any call of `strata.poll`.
-fn without_polls(routine: Routine) -> Routine {
-  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
-  for block in routine.blocks {
-    mut instructions: []Instruction = []
-    for instruction in block.instructions {
-      polls := match instruction.operation {
-        CallNamed { function, .. } => function == "strata.poll",
-        _ => false,
-      }
-      if !polls {
-        mut instructions.push(instruction)
+fn without_polls(routine: Code) -> Code {
+  mut kept := routine
+  for block in 0..block_count(code: routine) {
+    range := instructions_of(code: routine, block)
+    mut polls := false
+    for at in range {
+      if calls_named(code: routine, at, name: "strata.poll") {
+        polls = true
       }
     }
-    mut blocks.push(BasicBlock { ...block, instructions })
+    if polls {
+      start := kept.opcodes.len()
+      for at in range {
+        if !calls_named(code: routine, at, name: "strata.poll") {
+          repeated_instruction(code: mut kept, at)
+        }
+      }
+      moved_block(code: mut kept, block, start)
+    }
   }
-  Routine { ...routine, blocks }
+  kept
 }
 
 /// Whether `routine` is an instance of `core:memory.arc_sealed`, which takes the value and gives it back.
-fn is_arc_seal(routine: Routine) -> Bool {
-  routine.name.starts_with("core:memory.arc_sealed#") && routine.parameters.len() == 1
+fn is_arc_seal(routine: Code) -> Bool {
+  routine.header.name.starts_with("core:memory.arc_sealed#") && routine.header.parameters.len() == 1
 }
 
 /// `arc_sealed`'s instance as "give back the parameter": with no task, no block is counted by two tasks, so a plain count serves (SPEC.md 10.5).
-fn plain_arc_seal(routine: Routine) -> Routine {
-  Routine {
-    ...routine,
-    slots: 0,
-    blocks: [BasicBlock { instructions: [], end: ReturnValue(ValueIndex(0)) }],
-    value_kinds: routine.value_kinds.take(1),
-    slot_kinds: [],
-    slot_types: Dict {},
-    uncounted: Set {},
-    looped_callees: Set {},
-  }
+fn plain_arc_seal(routine: Code) -> Code {
+  mut sealed := code_with_header(
+    routine: Routine {
+      ...routine.header,
+      slots: 0,
+      slot_types: Dict {},
+      uncounted: Set {},
+      looped_callees: Set {},
+    },
+  )
+  sealed.value_kinds = routine.value_kinds.take(1)
+  ended_block(code: mut sealed, start: 0, end: ReturnValue(ValueIndex(0)))
+  sealed
 }
 
-law plain_arcs_without_tasks(routine: Routine)
+law plain_arcs_without_tasks(routine: Code)
   requires is_arc_seal(routine)
-  holds plain_arc_seal(routine).blocks.len() == 1
-    && plain_arc_seal(routine).blocks.all(block -> block.instructions.len() == 0)
+  holds block_count(code: plain_arc_seal(routine)) == 1
+    && instruction_count_of(code: plain_arc_seal(routine), block: 0) == 0
 
 /// `routine` without the first call of `strata.poll` in its first block: the check at its entry.
-fn without_entry_poll(routine: Routine) -> Routine {
-  mut blocks: []BasicBlock = []
-  mut first := true
-  for block in routine.blocks {
-    if first {
-      first = false
-      mut instructions: []Instruction = []
-      mut removed := false
-      for instruction in block.instructions {
-        polls := match instruction.operation {
-          CallNamed { function, .. } => function == "strata.poll",
-          _ => false,
-        }
-        if !removed && polls {
-          removed = true
-          continue
-        }
-        mut instructions.push(instruction)
-      }
-      mut blocks.push(BasicBlock { ...block, instructions })
-    } else {
-      mut blocks.push(block)
-    }
+fn without_entry_poll(routine: Code) -> Code {
+  if block_count(code: routine) == 0 {
+    return routine
   }
-  Routine { ...routine, blocks }
+  range := instructions_of(code: routine, block: 0)
+  mut kept := routine
+  start := kept.opcodes.len()
+  mut removed := false
+  for at in range {
+    if !removed && calls_named(code: routine, at, name: "strata.poll") {
+      removed = true
+      continue
+    }
+    repeated_instruction(code: mut kept, at)
+  }
+  if !removed {
+    return routine
+  }
+  moved_block(code: mut kept, block: 0, start)
+  kept
 }
 
 /// The check at a function's entry and at a loop's back edge, before `placed_polls` keeps the ones the program needs (SPEC.md 9.5, 9.7): when the runtime asks, the task yields, or stops if it was cancelled.
@@ -8932,14 +8972,14 @@ fn closure_release(mut l: Lowering, mut f: Frame, lambda: String, kinds: []Kind)
         held := emit_load(mut b, gives: Word, address: 0, offset)
         _ := emit_release(mut b, gives: Nothing, value: held, release)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
     offset += 1
   }
   zero := constant(mut b, value: 0)
   dead := new_block(mut b)
   end_block(mut b, end: ReturnValue(zero), next: dead)
-  mut l.routines.push(finish(b))
+  mut l.routines.push(finish_code(b))
   emit_function_address(b: mut f.builder, gives: Word, function: name)
 }
 
@@ -9467,7 +9507,7 @@ fn lower_call(
                   arguments: [values.get(0) or ValueIndex(0), values.get(1) or ValueIndex(0)],
                 )
               },
-              Plain => constant(b: mut f.builder, value: 0),
+              Plain | CountedBy { .. } => constant(b: mut f.builder, value: 0),
             }
           } else if name == "hash_of" {
             hash_value(mut l, mut f, given: subject, value: values.get(0) or ValueIndex(0))
@@ -12461,7 +12501,7 @@ fn lowered_arena(
           arguments: [read, saved_counts],
         )
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
   }
   first := f.builder.slots
@@ -12607,7 +12647,7 @@ fn close_routine(mut l: Lowering, type_: Expression?, kind: Kind) -> String? {
     Counted { release } => if release == "strata_resource_drop" {
       return None
     },
-    Plain => {},
+    Plain | CountedBy { .. } => {},
   }
   resource := core_key(index: l.index, name: "core:resource.Resource") or { return None }
   subject := concrete(l, type_: given)
@@ -12632,7 +12672,7 @@ fn hold_resource(mut l: Lowering, mut f: Frame, value: ValueIndex, routine: Stri
     Counted { .. } => {
       _ := emit_retain(b: mut f.builder, gives: Nothing, value)
     },
-    Plain => {},
+    Plain | CountedBy { .. } => {},
   }
   close := emit_function_address(b: mut f.builder, gives: Word, function: routine)
   hold := core_routine(mut l, name: "core:memory.resource_held", arguments: [])
@@ -12670,7 +12710,7 @@ fn release_when(mut f: Frame, flag: ValueIndex, set: Bool, value: ValueIndex, ki
       end_block(b: mut f.builder, end: Jump(after), next: kept_)
       end_block(b: mut f.builder, end: Jump(after), next: after)
     },
-    Plain => {},
+    Plain | CountedBy { .. } => {},
   }
 }
 
@@ -15030,7 +15070,7 @@ fn add_part(mut l: Lowering, mut parts: []Part, type_: Expression, offset: usize
     } else {
       mut parts.push(Part { offset, kind })
     },
-    Plain => {},
+    Plain | CountedBy { .. } => {},
   }
 }
 
@@ -15201,7 +15241,7 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
                 end_block(b: mut f.builder, end: Jump(exit), next: other)
               }
             },
-            Plain => {},
+            Plain | CountedBy { .. } => {},
           }
         }
       },
@@ -15308,7 +15348,7 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
         _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
         end_block(b: mut f.builder, end: Jump(head), next: after)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
   } else {
     match parts_of(mut l, subject) {
@@ -15353,7 +15393,7 @@ fn holds_nothing_counted(mut l: Lowering, subject: Expression) -> Bool {
 fn release_name(_kind: Kind) -> String {
   match _kind {
     Counted { release } => release,
-    Plain => "strata_drop",
+    Plain | CountedBy { .. } => "strata_drop",
   }
 }
 
@@ -15495,7 +15535,7 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
                 end_block(b: mut f.builder, end: Jump(exit), next: other)
               }
             },
-            Plain => {},
+            Plain | CountedBy { .. } => {},
           }
         }
       },
@@ -15528,7 +15568,7 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
     } else {
       match payload_kind {
         Counted { release } => copy_routine(mut l, release),
-        Plain => "",
+        Plain | CountedBy { .. } => "",
       }
     }
     if routine != "" {
@@ -15639,7 +15679,7 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
         _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
         end_block(b: mut f.builder, end: Jump(head), next: after)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
   } else {
     match parts_of(mut l, subject) {
@@ -15748,7 +15788,7 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
                 end_block(b: mut f.builder, end: Jump(exit), next: other)
               }
             },
-            Plain => {},
+            Plain | CountedBy { .. } => {},
           }
         }
       },
@@ -15825,7 +15865,7 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
         stop_when_found(mut f, found)
         end_block(b: mut f.builder, end: Jump(head), next: after)
       },
-      Plain => {},
+      Plain | CountedBy { .. } => {},
     }
   } else {
     match parts_of(mut l, subject) {
@@ -16129,9 +16169,9 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
   }
   integers := l.integers.len()
   for routine in lowered.routines {
-    if !l.made.contains(routine.name) {
-      mut l.made.insert(routine.name)
-      mut l.routines.push(shifted_addresses(routine, texts, integers))
+    if !l.made.contains(routine.header.name) {
+      mut l.made.insert(routine.header.name)
+      mut l.routines.push(shifted_addresses(code: routine, texts, integers))
     }
   }
   for integer in lowered.integers {
@@ -16171,33 +16211,21 @@ fn generic_name(instance: String) -> String {
 }
 
 /// A routine lowered apart, its text `at` numbered `texts[at]` and its integers from `integers`.
-fn shifted_addresses(_routine: Routine, texts: []usize, integers: usize) -> Routine {
-  mut blocks: []BasicBlock = []
-  for block in _routine.blocks {
-    if block.instructions.any(
-      instruction -> instruction.operation is TextAddress(_)
-        || instruction.operation is IntegerAddress(_),
-    ) {
-      mut moved: []Instruction = list_with_room(room: block.instructions.len())
-      for instruction in block.instructions {
-        mut moved.push(match instruction.operation {
-          TextAddress(at) => Instruction {
-            ...instruction,
-            operation: TextAddress(texts.get(at) or at),
-          },
-          IntegerAddress(at) => Instruction {
-            ...instruction,
-            operation: IntegerAddress(at + integers),
-          },
-          _ => instruction,
-        })
-      }
-      mut blocks.push(BasicBlock { ...block, instructions: moved })
-    } else {
-      mut blocks.push(block)
+fn shifted_addresses(code: Code, texts: []usize, integers: usize) -> Code {
+  mut shifted := code
+  for at in 0..code.opcodes.len() {
+    match opcode_at(code, at) {
+      TextAddressOpcode => {
+        text := first_of(code, at)
+        set_first(code: mut shifted, at, value: texts.get(text) or text)
+      },
+      IntegerAddressOpcode => {
+        set_first(code: mut shifted, at, value: first_of(code, at) + integers)
+      },
+      _ => {},
     }
   }
-  Routine { ..._routine, blocks }
+  shifted
 }
 
 /// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code. `core.build.definitions_hash` gives the packages' hash in a `release` build, and `dev_hash()` in any other (SPEC.md 8.8). `made_index` is `lowering_index(packages)`, made here when it is None.
@@ -16550,11 +16578,11 @@ fn marked_noalloc(l: Lowering) -> Set[String] {
 
 /// `l` lowered against `library`: without the routines the library defines (those every program has, as `strata$tag`), with each of them it calls declared as a foreign function, and with the library's aggregate parts and owned releases.
 fn against_library(mut l: Lowering, library: LibraryFacts) {
-  mut own: []Routine = []
+  mut own: []Code = []
   mut called: Set[String] = Set {}
   for routine in l.routines {
-    if !library.routines.contains(routine.name) {
-      for name in called_names(routine) {
+    if !library.routines.contains(routine.header.name) {
+      for name in called_names_of(code: routine) {
         if library.routines.contains(name) {
           mut called.insert(name)
         }

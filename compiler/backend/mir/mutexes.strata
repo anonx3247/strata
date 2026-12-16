@@ -8,9 +8,18 @@ use backend.mir.{
   ValueIndex,
   Word,
   CallNamed,
-  FunctionAddress,
   IntegerConstant,
   Plain,
+  CallNamedOpcode,
+  Code,
+  block_count,
+  decode,
+  encode,
+  instructions_of,
+  name_at,
+  opcode_at,
+  FunctionAddressOpcode,
+  first_of,
 }
 
 /// The prefix of the instances of core's `mutex`, and of `mutex_at`, which takes the site.
@@ -22,9 +31,9 @@ let MUTEX_AT_PREFIX: String = "core:memory.mutex_at#"
 pub fn mutexes_placed(program: Program) -> Program {
   mut taking_site: Dict[String, String] = Dict {}
   for routine in program.functions {
-    if routine.name.starts_with(MUTEX_PREFIX) {
+    if routine.header.name.starts_with(MUTEX_PREFIX) {
       match site_taker(routine) {
-        Some(taker) => mut taking_site.insert(key: routine.name, value: taker),
+        Some(taker) => mut taking_site.insert(key: routine.header.name, value: taker),
         None => {},
       }
     }
@@ -34,17 +43,16 @@ pub fn mutexes_placed(program: Program) -> Program {
   }
   unbounded := unbounded_routines(program, makers: taking_site)
   mut site: s64 = 0
-  mut functions: []Routine = []
+  mut functions: []Code = []
   for routine in program.functions {
     if makes_mutex(routine, makers: taking_site) {
-      mut functions.push(
-        routine_placed(
-          routine,
-          makers: taking_site,
-          whole:  unbounded.contains(routine.name),
-          mut site,
-        ),
+      placed_routine := routine_placed(
+        routine: decode(code: routine),
+        makers:  taking_site,
+        whole:   unbounded.contains(routine.header.name),
+        mut site,
       )
+      mut functions.push(encode(routine: placed_routine))
     } else {
       mut functions.push(routine)
     }
@@ -55,12 +63,14 @@ pub fn mutexes_placed(program: Program) -> Program {
 }
 
 /// The instance of `mutex_at` an instance of `mutex` calls.
-fn site_taker(routine: Routine) -> String? {
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      if instruction.operation is (CallNamed { function, .. })
-        && function.starts_with(MUTEX_AT_PREFIX) {
-        return function
+fn site_taker(routine: Code) -> String? {
+  for block_at in 0..block_count(code: routine) {
+    for at in instructions_of(code: routine, block: block_at) {
+      if opcode_at(code: routine, at) == CallNamedOpcode {
+        function := name_at(code: routine, number: first_of(code: routine, at))
+        if function.starts_with(MUTEX_AT_PREFIX) {
+          return function
+        }
       }
     }
   }
@@ -68,13 +78,16 @@ fn site_taker(routine: Routine) -> String? {
 }
 
 /// Whether a routine calls an instance of `mutex` itself.
-fn makes_mutex(routine: Routine, makers: Dict[String, String]) -> Bool {
-  routine.blocks.any(
-    block -> block.instructions.any(
-      instruction -> instruction.operation is CallNamed { function, .. }
-        && makers.contains(function),
-    ),
-  )
+fn makes_mutex(routine: Code, makers: Dict[String, String]) -> Bool {
+  for block in 0..block_count(code: routine) {
+    for at in instructions_of(code: routine, block) {
+      if opcode_at(code: routine, at) == CallNamedOpcode
+        && makers.contains(name_at(code: routine, number: first_of(code: routine, at))) {
+        return true
+      }
+    }
+  }
+  false
 }
 
 /// What a routine runs: the routines it calls by name, and the bounded lambdas it writes (`bounded_in`). `looped` is whether the call is in a loop that may run without bound.
@@ -85,23 +98,29 @@ fn unbounded_routines(program: Program, makers: Dict[String, String]) -> Set[Str
   mut runs: Dict[String, []Runs] = Dict {}
   mut addressed: Set[String] = Set {}
   for routine in program.functions {
-    mut running := runs.get(routine.name) or []
-    for block in routine.blocks {
-      for instruction in block.instructions {
-        match instruction.operation {
-          CallNamed { function, .. } => mut running.push(
-            Runs { callee: function, looped: routine.looped_callees.contains(function) },
-          ),
-          FunctionAddress(name) => mut addressed.insert(name),
+    mut running := runs.get(routine.header.name) or []
+    for block_at in 0..block_count(code: routine) {
+      for at in instructions_of(code: routine, block: block_at) {
+        match opcode_at(code: routine, at) {
+          CallNamedOpcode => {
+            function := name_at(code: routine, number: first_of(code: routine, at))
+            mut running.push(
+              Runs { callee: function, looped: routine.header.looped_callees.contains(function) },
+            )
+          },
+          FunctionAddressOpcode => {
+            name := name_at(code: routine, number: first_of(code: routine, at))
+            mut addressed.insert(name)
+          },
           _ => {},
         }
       }
     }
-    mut runs.insert(key: routine.name, value: running)
-    match routine.bounded_in {
+    mut runs.insert(key: routine.header.name, value: running)
+    match routine.header.bounded_in {
       Some(writer) => {
         mut written := mut runs.swap(key: writer, value: []) or []
-        mut written.push(Runs { callee: routine.name, looped: false })
+        mut written.push(Runs { callee: routine.header.name, looped: false })
         mut runs.insert(key: writer, value: written)
       },
       None => {},
@@ -109,8 +128,8 @@ fn unbounded_routines(program: Program, makers: Dict[String, String]) -> Set[Str
   }
   mut bounded_lambdas: Set[String] = Set {}
   for routine in program.functions {
-    if routine.bounded_in is Some(_) {
-      mut bounded_lambdas.insert(routine.name)
+    if routine.header.bounded_in is Some(_) {
+      mut bounded_lambdas.insert(routine.header.name)
     }
   }
   reaching := reaching_makers(program, runs, makers)
@@ -149,11 +168,11 @@ fn reaching_makers(
   while changed {
     changed = false
     for routine in program.functions {
-      if !reaching.contains(routine.name)
-        && (runs.get(routine.name) or []).any(
+      if !reaching.contains(routine.header.name)
+        && (runs.get(routine.header.name) or []).any(
           run -> makers.contains(run.callee) || reaching.contains(run.callee),
         ) {
-        mut reaching.insert(routine.name)
+        mut reaching.insert(routine.header.name)
         changed = true
       }
     }

@@ -1,6 +1,6 @@
 //! A model of running abstract assembly, one instruction at a time, over the mid-level IR's model of memory and of the world (`backend.mir.model`): the laws of selection and allocation are stated over it.
 
-use backend.mir.{Routine, Program}
+use backend.mir.{Routine, Program, routines_of}
 use backend.mir.{Narrow, NarrowFloat, FloatLess, FloatLessOrEqual, Word, Whole}
 use backend.mir.model.{
   World,
@@ -103,7 +103,7 @@ law selection_keeps_meaning(
   arguments: []Int,
   steps: Int where it >= 0,
 )
-  requires program.functions.contains(routine)
+  requires routines_of(program).contains(routine)
   holds agree(
     first:  run_call(
       program,

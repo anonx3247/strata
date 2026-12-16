@@ -1,7 +1,7 @@
 //! The native backend: each part of a program as a Mach-O object built in memory, without LLVM; the routines it does not select yet are named for LLVM to build.
 
 use backend.llvm.builder.ModulePlan
-use backend.mir.{Whole, AndBits}
+use backend.mir.{Whole, AndBits, decode}
 use backend.native.portable.assembly.{
   AssemblyRoutine,
   SymbolTable,
@@ -120,13 +120,13 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   mut left_for_llvm: []String = []
   mut reasons: []String = []
   for function in part.functions.take(part.defined_count) {
-    match selected(routine: function, symbols, constants: part_constants) {
+    match selected(routine: decode(code: function), symbols, constants: part_constants) {
       Ok(made) => {
         symbols = made.symbols
         mut routines.push(made.routine)
       },
       Err(reason) => {
-        mut left_for_llvm.push(function.name)
+        mut left_for_llvm.push(function.header.name)
         mut reasons.push(reason)
       },
     }
