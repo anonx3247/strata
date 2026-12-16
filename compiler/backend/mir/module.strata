@@ -1,5 +1,7 @@
 //! The mid-level IR: a program as functions of blocks of typed values, between the stored tree and LLVM.
 
+use backend.mir.slot_flow.{empty_rows, add_slot, remove_slot, row_slots, held_rows}
+
 /// What a value is: a 64-bit word (an integer, an atom's tag or an address), a 128-bit integer (a machine integer wider than 64 bits, extended to 128 by its sign or by zeros; two words in memory), several words held together (a record held in place: the words one after another in memory), a truth bit, SIMD lanes, or nothing.
 pub type ValueType =
   | Word
@@ -914,34 +916,45 @@ pub fn held_step(routine: Routine, mut held: Set[SlotIndex], operation: Operatio
 
 /// The slots of a routine that may hold a value where each block starts: those a path to the block gave a counted value and did not take it out of again, and those whose address a path took.
 pub fn held_at_starts(_routine: Routine) -> []Set[SlotIndex] {
-  mut starts: []Set[SlotIndex] = filled_list(count: _routine.blocks.len(), item: Set {})
-  mut changed := true
-  while changed {
-    changed = false
-    mut index: usize = 0
-    for block in _routine.blocks {
-      mut held := starts.item(index)
-      for instruction in block.instructions {
-        held_step(routine: _routine, mut held, operation: instruction.operation)
-      }
-      for target in successors(block.end) {
-        mut known := starts.item(target.value)
-        mut grew := false
-        for slot in held {
-          if !known.contains(slot) {
-            mut known.insert(slot)
-            grew = true
+  count := _routine.blocks.len()
+  mut set_rows := empty_rows(count, slots: _routine.slots)
+  mut cleared := empty_rows(count, slots: _routine.slots)
+  mut row: usize = 0
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        WriteSlot { slot, value } => {
+          if is_counted(slot_kind(routine: _routine, slot))
+            && is_counted(value_kind(routine: _routine, value)) {
+            add_slot(mut set_rows, row, slot: slot.value)
+            remove_slot(mut cleared, row, slot: slot.value)
           }
-        }
-        if grew {
-          starts[target.value] = known
-          changed = true
-        }
+        },
+        SwapSlot { slot, value } => {
+          if is_counted(slot_kind(routine: _routine, slot)) {
+            if is_counted(value_kind(routine: _routine, value)) {
+              add_slot(mut set_rows, row, slot: slot.value)
+              remove_slot(mut cleared, row, slot: slot.value)
+            } else {
+              remove_slot(mut set_rows, row, slot: slot.value)
+              add_slot(mut cleared, row, slot: slot.value)
+            }
+          }
+        },
+        SlotAddress(slot) => {
+          if is_counted(slot_kind(routine: _routine, slot)) {
+            add_slot(mut set_rows, row, slot: slot.value)
+            remove_slot(mut cleared, row, slot: slot.value)
+          }
+        },
+        _ => {},
       }
-      index += 1
     }
+    row += 1
   }
-  starts
+  targets := [[target.value for target in successors(block.end)] for block in _routine.blocks]
+  held := held_rows(successors: targets, set: set_rows, cleared, mask: set_rows, masked: false)
+  [set([SlotIndex(slot) for slot in row_slots(held, row: index)]) for index in 0..count]
 }
 
 /// Adds `change` to the holders a block has of a counted value.
