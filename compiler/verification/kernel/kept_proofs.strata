@@ -8,7 +8,7 @@ use verification.kernel.core.{Term, Constant, Inductive, Constructor, Recursor, 
 use verification.kernel.names.{Library, KeptProof, show}
 
 /// The first text of a kept proof's file, naming its layout.
-let PROOF_FORMAT: String = "strata kernel proof 1"
+let PROOF_FORMAT: String = "strata kernel proof 2"
 
 /// What a kept proof is found by: the law's name and its statement as shown.
 pub fn proof_key(library: Library, name: String, statement: Term) -> String {
@@ -155,7 +155,7 @@ fn decoded_proof(mut reader: TreeReader) -> KeptProof ! TreeDecodeError {
   TreeDecode.decode(mut reader)
 }
 
-/// Keeps each proof of `found` in the store.
+/// Keeps each proof of `found` in the store, in place of the one kept under its key: a proof is found by search only when the kept one is missing or the kernel refuses it.
 pub fn keep_new_proofs(
   found: Dict[String, KeptProof],
   cap disk: Files,
@@ -165,7 +165,7 @@ pub fn keep_new_proofs(
   mut made := false
   for (key, proof) in found {
     path := proof_file(folder, key)
-    if !disk.exists(path) {
+    {
       if !made {
         _ := disk.make_folder(folder)
         made = true

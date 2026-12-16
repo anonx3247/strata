@@ -1795,8 +1795,11 @@ fn kept_translator(
     Some(read) => read.copy(),
     None => {
       stored := read_kept_proofs(cap disk, cap process)
+      made := kept_library(cap disk, cap process)!
+      keep_new_proofs(found: made.kept_proofs, cap disk, cap process)
       Library {
-        ...kept_library(cap disk, cap process)!,
+        ...made,
+        kept_proofs: Dict {},
         stored_proofs: arc {
           stored
         },
