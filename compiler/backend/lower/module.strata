@@ -4005,8 +4005,7 @@ fn hash_value(mut l: Lowering, mut f: Frame, given: Expression, value: ValueInde
   if is_core(l, type_, name: "core:text.String") {
     return foreign_call(mut l, mut f, symbol: "strata_text_hash", arguments: [value])
   }
-  integer := integer_name(index: l.index, type_) is Some(_)
-  if integer {
+  if integer_name(index: l.index, type_) is Some(_) || is_float(l, type_) {
     seed := constant(b: mut f.builder, value: 17)
     return foreign_call(mut l, mut f, symbol: "strata_hash_mix", arguments: [seed, value])
   }
@@ -16655,6 +16654,15 @@ fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
   is_core(l, type_, name: "core:text.String")
     || is_core(l, type_, name: "core:numbers.Int")
     || integer_name(index: l.index, type_) is Some(_)
+    || is_float(l, type_)
+}
+
+/// Whether a type is one of core's floats, hashed by its word as its `Eq` compares it.
+fn is_float(l: Lowering, type_: Expression) -> Bool {
+  match c_scalar(l, declared: type_) {
+    Some(found) => is_float_scalar(found),
+    None => false,
+  }
 }
 
 /// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
