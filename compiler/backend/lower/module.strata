@@ -5904,7 +5904,10 @@ fn lower_expression(mut l: Lowering, mut f: Frame, expression: Expression) -> Va
   lent_before := f.lent_back.len()
   value := match narrow_form(mut l, mut f, expression) {
     Some(narrowed) => narrowed,
-    None => lower_form(mut l, mut f, expression),
+    None => match machine_comparison(mut l, mut f, expression) {
+      Some(compared) => compared,
+      None => lower_form(mut l, mut f, expression),
+    },
   }
   if f.lent_back.len() > lent_before {
     write_back_lent(mut l, mut f, first: lent_before)
@@ -9387,6 +9390,131 @@ fn narrow_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIn
     compare(mut f, comparison: Equal, left: left_word, right: right_word)
   }
   word(b: mut f.builder, operation: BitWord(bit))
+}
+
+/// A machine integer an `Int` operand is: `x.to_int()` of a machine integer `x` of at most 64 bits, its kind and `x`.
+fn machine_operand(l: Lowering, expression: Expression) -> (IntegerKind, Expression)? {
+  match expression.form {
+    Call { target, arguments } => {
+      key := match target {
+        Static { definition, .. } => definition,
+        Bound { method, .. } => method,
+        Dynamic { method } => method,
+        _ => return None,
+      }
+      if name_of(index: l.index, key) != "to_int"
+        || !in_core_module(index: l.index, key, module: "numbers") {
+        return None
+      }
+      if arguments.len() != 1 {
+        return None
+      }
+      operand := arguments.get(0)?.value
+      type_ := without_names(index: l.index, type_: concrete(l, type_: operand.type_?))
+      kind := integer_kind(integer_name(index: l.index, type_)?)?
+      if kind.width > 64 {
+        return None
+      }
+      (kind, operand)
+    },
+    _ => None,
+  }
+}
+
+/// Whether an integer is a value of a machine integer kind.
+fn kind_holds(kind: IntegerKind, value: Int) -> Bool {
+  if kind.signed == 1 {
+    -2 ** (kind.width.to_int() - 1) <= value < 2 ** (kind.width.to_int() - 1)
+  } else {
+    0 <= value < 2 ** kind.width.to_int()
+  }
+}
+
+/// A comparison of two `Int`s that are machine integers of one kind (`machine_operand`), or one of them and a literal of that kind, as a comparison of their words: `key.to_int() < self.len().to_int()` with `key: usize` compares the two `usize`s, making no `Int`. `to_int` keeps order (the law `to_int_keeps_order`). `None`, with nothing lowered, for any other expression; the expression's own node is left for `lower_expression` to take.
+fn machine_comparison(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex? {
+  call := int_call(l, expression)?
+  if !NARROW_COMPARISONS.contains(call.method) || call.operands.len() != 2 {
+    return None
+  }
+  first := call.operands.get(0)?
+  second := call.operands.get(1)?
+  kind := match (machine_operand(l, expression: first), machine_operand(l, expression: second)) {
+    (Some((left_kind, left_value)), Some((right_kind, right_value))) => {
+      left_type := concrete(l, type_: left_value.type_?)
+      right_type := concrete(l, type_: right_value.type_?)
+      if left_kind != right_kind
+        || integer_name(index: l.index, type_: without_names(index: l.index, type_: left_type))
+          != integer_name(index: l.index, type_: without_names(index: l.index, type_: right_type)) {
+        return None
+      }
+      left_kind
+    },
+    (Some((left_kind, _)), None) => if kind_holds(
+      kind:  left_kind,
+      value: literal_integer(expression: second)?,
+    ) {
+      left_kind
+    } else {
+      return None
+    },
+    (None, Some((right_kind, _))) => if kind_holds(
+      kind:  right_kind,
+      value: literal_integer(expression: first)?,
+    ) {
+      right_kind
+    } else {
+      return None
+    },
+    (None, None) => return None,
+  }
+  start := l.next
+  own := start + size(ExpressionNode(expression)) - 1
+  left_word := machine_word(mut l, mut f, operand: first)
+  left_slot := kept(mut f, value: left_word)
+  right_word := machine_word(mut l, mut f, operand: second)
+  left_word_again := read_slot(mut f, slot: left_slot)
+  l.next = own
+  signed := kind.signed == 1
+  less: Comparison = if signed {
+    LessSigned
+  } else {
+    LessUnsigned
+  }
+  at_most: Comparison = if signed {
+    LessOrEqualSigned
+  } else {
+    LessOrEqualUnsigned
+  }
+  bit := if call.method == "lt" {
+    compare(mut f, comparison: less, left: left_word_again, right: right_word)
+  } else if call.method == "le" {
+    compare(mut f, comparison: at_most, left: left_word_again, right: right_word)
+  } else if call.method == "gt" {
+    compare(mut f, comparison: less, left: right_word, right: left_word_again)
+  } else if call.method == "ge" {
+    compare(mut f, comparison: at_most, left: right_word, right: left_word_again)
+  } else {
+    compare(mut f, comparison: Equal, left: left_word_again, right: right_word)
+  }
+  word(b: mut f.builder, operation: BitWord(bit))
+}
+
+/// The machine word of an operand of `machine_comparison`: a literal's, or that of the machine integer `x.to_int()` converts. Its nodes, its own included, are taken.
+fn machine_word(mut l: Lowering, mut f: Frame, operand: Expression) -> ValueIndex {
+  start := l.next
+  match literal_integer(expression: operand) {
+    Some(number) => {
+      skip(mut l, node: ExpressionNode(operand))
+      return constant(b: mut f.builder, value: number)
+    },
+    None => {},
+  }
+  (_, inner) := machine_operand(l, expression: operand) or {
+    return lower_expression(mut l, mut f, expression: operand)
+  }
+  value := lower_expression(mut l, mut f, expression: inner)
+  l.next = start + size(ExpressionNode(operand))
+  value
 }
 
 /// The `Int` word of a narrow word: `2w + 1`.
