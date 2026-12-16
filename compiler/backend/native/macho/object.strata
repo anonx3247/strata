@@ -1,6 +1,14 @@
 //! Mach-O relocatable objects for arm64 macOS (`MH_OBJECT`), written into bytes in memory: code, constants, data, compact unwind entries, symbols and relocations.
 
-use backend.native.arm64.emit.CodeRelocation
+use backend.native.arm64.emit.{
+  CodeRelocation,
+  RelocationKind,
+  Branch26,
+  Page21,
+  PageOffset12,
+  GotPage21,
+  GotPageOffset12,
+}
 
 /// The section a defined symbol is in.
 pub type Section =
@@ -31,5 +39,253 @@ pub type ObjectContents = {
 
 /// The bytes of the object file of `contents`.
 pub fn object_bytes(contents: ObjectContents) -> []u8 {
-  ?object_bytes
+  order := symbol_order(symbols: contents.symbols)
+  mut position_of: []u32 = [0 for _ in contents.symbols]
+  mut at: u32 = 0
+  for index in order {
+    position_of[index] = at
+    at += 1
+  }
+  code_size := u64(contents.code.len())
+  constants_start := aligned(code_size, alignment: 8)
+  data_start := aligned(constants_start + u64(contents.constants.len()), alignment: 8)
+  unwind_start := aligned(data_start + u64(contents.data.len()), alignment: 8)
+  unwind_size := u64(contents.unwind.len()) * 32
+  sections_size := unwind_start + unwind_size
+  commands_size: u64 = 72 + 80 * 4 + 24 + 24 + 80
+  first_section := 32 + commands_size
+  code_relocations_at := aligned(first_section + sections_size, alignment: 8)
+  unwind_relocations_at := code_relocations_at + u64(contents.code_relocations.len()) * 8
+  symbols_at := unwind_relocations_at + u64(contents.unwind.len()) * 8
+  strings_at := symbols_at + u64(contents.symbols.len()) * 16
+  mut strings: []u8 = [0]
+  mut string_offsets: []u32 = [0 for _ in contents.symbols]
+  for index in 0..contents.symbols.len() {
+    string_offsets[index] = u32(strings.len()) except 0
+    strings += (contents.symbols.get(index) or empty_symbol()).name.bytes()
+    mut strings.push(0)
+  }
+  while strings.len() % 8 != 0 {
+    mut strings.push(0)
+  }
+  mut out: []u8 = []
+  words(mut out, values: [4277009103, 16777228, 0, 1, 4, commands_size, 8192, 0], width: 4)
+  words(mut out, values: [25, 72 + 80 * 4], width: 4)
+  name(mut out, text: "", width: 16)
+  words(mut out, values: [0, sections_size, first_section, sections_size], width: 8)
+  words(mut out, values: [7, 7, 4, 0], width: 4)
+  section_header(
+    mut out,
+    section:        "__text",
+    segment:        "__TEXT",
+    address:        0,
+    size:           code_size,
+    file_offset:    first_section,
+    alignment:      2,
+    relocations_at: code_relocations_at,
+    relocations:    u64(contents.code_relocations.len()),
+    flags:          2147484672,
+  )
+  section_header(
+    mut out,
+    section:        "__const",
+    segment:        "__TEXT",
+    address:        constants_start,
+    size:           u64(contents.constants.len()),
+    file_offset:    first_section + constants_start,
+    alignment:      3,
+    relocations_at: 0,
+    relocations:    0,
+    flags:          0,
+  )
+  section_header(
+    mut out,
+    section:        "__data",
+    segment:        "__DATA",
+    address:        data_start,
+    size:           u64(contents.data.len()),
+    file_offset:    first_section + data_start,
+    alignment:      3,
+    relocations_at: 0,
+    relocations:    0,
+    flags:          0,
+  )
+  section_header(
+    mut out,
+    section:        "__compact_unwind",
+    segment:        "__LD",
+    address:        unwind_start,
+    size:           unwind_size,
+    file_offset:    first_section + unwind_start,
+    alignment:      3,
+    relocations_at: unwind_relocations_at,
+    relocations:    u64(contents.unwind.len()),
+    flags:          33554432,
+  )
+  words(mut out, values: [50, 24, 1, 851968, 0, 0], width: 4)
+  words(
+    mut out,
+    values: [2, 24, symbols_at, u64(contents.symbols.len()), strings_at, u64(strings.len())],
+    width:  4,
+  )
+  locals := u64(contents.symbols.filter(symbol -> !symbol.external).len())
+  undefined := u64(
+    contents.symbols.filter(symbol -> symbol.external && symbol.section == None).len(),
+  )
+  defined_external := u64(contents.symbols.len()) - locals - undefined
+  words(
+    mut out,
+    values: [11, 80, 0, locals, locals, defined_external, locals + defined_external, undefined]
+      + [0 for _ in 0..12],
+    width:  4,
+  )
+  padded(mut out, length: first_section)
+  out += contents.code
+  padded(mut out, length: first_section + constants_start)
+  out += contents.constants
+  padded(mut out, length: first_section + data_start)
+  out += contents.data
+  padded(mut out, length: first_section + unwind_start)
+  for entry in contents.unwind {
+    words(mut out, values: [u64(entry.start)], width: 8)
+    words(mut out, values: [u64(entry.length), u64(entry.encoding)], width: 4)
+    words(mut out, values: [0, 0], width: 8)
+  }
+  padded(mut out, length: code_relocations_at)
+  for relocation in contents.code_relocations {
+    position := position_of.get(usize(relocation.symbol)) or 0
+    words(
+      mut out,
+      values: [
+        u64(relocation.offset),
+        relocation_word(symbol: u64(position), kind: relocation.kind),
+      ],
+      width:  4,
+    )
+  }
+  mut entry_at: u64 = 0
+  for entry in contents.unwind {
+    position := position_of.get(usize(entry.symbol)) or 0
+    words(mut out, values: [entry_at, u64(position) | 3 << 25 | 1 << 27], width: 4)
+    entry_at += 32
+  }
+  for index in order {
+    symbol := contents.symbols.get(index) or empty_symbol()
+    section_number: u64 = match symbol.section {
+      Some(CodeSection) => 1,
+      Some(ConstantSection) => 2,
+      Some(DataSection) => 3,
+      None => 0,
+    }
+    base := match symbol.section {
+      Some(CodeSection) => 0,
+      Some(ConstantSection) => constants_start,
+      Some(DataSection) => data_start,
+      None => 0,
+    }
+    kind: u64 = if symbol.section == None {
+      0
+    } else {
+      14
+    }
+    external: u64 = if symbol.external {
+      1
+    } else {
+      0
+    }
+    string_offset := string_offsets.get(index) or 0
+    words(mut out, values: [u64(string_offset)], width: 4)
+    words(mut out, values: [kind | external, section_number], width: 1)
+    words(mut out, values: [0], width: 2)
+    words(mut out, values: [base + symbol.offset], width: 8)
+  }
+  out += strings
+  out
+}
+
+/// A symbol with no name, for a lookup that cannot miss.
+fn empty_symbol() -> ObjectSymbol {
+  ObjectSymbol { name: "", section: None, offset: 0, external: false }
+}
+
+/// The order of the symbol table: the local symbols, then the external ones the object defines, then the undefined ones, as `LC_DYSYMTAB` counts them.
+fn symbol_order(symbols: []ObjectSymbol) -> []usize {
+  mut locals: []usize = []
+  mut defined: []usize = []
+  mut undefined: []usize = []
+  for index in 0..symbols.len() {
+    symbol := symbols.get(index) or empty_symbol()
+    if !symbol.external {
+      mut locals.push(index)
+    } else if symbol.section == None {
+      mut undefined.push(index)
+    } else {
+      mut defined.push(index)
+    }
+  }
+  locals + defined + undefined
+}
+
+/// `_value` rounded up to a multiple of `alignment`.
+fn aligned(_value: u64, alignment: u64 where it > 0) -> u64 {
+  (_value + alignment - 1) / alignment * alignment
+}
+
+/// Appends each of `values` in `width` bytes, least significant first.
+fn words(mut out: []u8, values: []u64, width: usize) {
+  for value in values {
+    mut rest := value
+    for _ in 0..width {
+      mut out.push(u8(rest % 256) except 0)
+      rest /= 256
+    }
+  }
+}
+
+/// Appends `text` in a field of `width` bytes, padded with zeros.
+fn name(mut out: []u8, text: String, width: usize) {
+  bytes := text.bytes()
+  for at in 0..width {
+    mut out.push(bytes.get(at) or 0)
+  }
+}
+
+/// Appends zeros until `out` is `length` bytes long.
+fn padded(mut out: []u8, length: u64) {
+  while u64(out.len()) < length {
+    mut out.push(0)
+  }
+}
+
+/// Appends a `section_64` header.
+fn section_header(
+  mut out: []u8,
+  section, segment: String,
+  address, size, file_offset, alignment, relocations_at, relocations, flags: u64,
+) {
+  name(mut out, text: section, width: 16)
+  name(mut out, text: segment, width: 16)
+  words(mut out, values: [address, size], width: 8)
+  words(
+    mut out,
+    values: [file_offset, alignment, relocations_at, relocations, flags, 0, 0, 0],
+    width:  4,
+  )
+}
+
+/// The second word of a `relocation_info` against the symbol at `symbol` of the table: its number, whether it is relative to the instruction, its length (4 bytes), that it names a symbol, and its type.
+fn relocation_word(symbol: u64, kind: RelocationKind) -> u64 {
+  relative: u64 = match kind {
+    PageOffset12 => 0,
+    GotPageOffset12 => 0,
+    _ => 1,
+  }
+  type_: u64 = match kind {
+    Branch26 => 2,
+    Page21 => 3,
+    PageOffset12 => 4,
+    GotPage21 => 5,
+    GotPageOffset12 => 6,
+  }
+  symbol | relative << 24 | 2 << 25 | 1 << 27 | type_ << 28
 }

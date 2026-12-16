@@ -1,6 +1,6 @@
 //! Register allocation: a place for each virtual register of a routine.
 
-use backend.native.assembly.{AssemblyRoutine, fits}
+use backend.native.portable.assembly.{AssemblyRoutine, fits}
 
 /// Where a virtual register lives: a general register, or the frame's spill cell of that number.
 pub type Place =
@@ -10,15 +10,37 @@ pub type Place =
 /// The place of each virtual register, by its number, the callee-saved general registers the routine uses (each saved by its prologue), and how many spill cells it needs.
 pub type Allocation = { pub places: []Place, pub saved: []u8, pub spill_cells: u32 }
 
-/// A place for each virtual register of `routine`.
+/// A place for each virtual register of `routine`: a spill cell of its own each.
 pub fn allocated(
   routine: AssemblyRoutine where fits(routine: it),
 ) -> Allocation where places_apart(allocation: it)
   ensures it.places.len() == usize(routine.registers) {
-  ?allocated
+  Allocation {
+    places: [Spilled(u32(number) except 0) for number in 0..usize(routine.registers)],
+    saved: [],
+    spill_cells: routine.registers,
+  }
 }
 
 /// Whether no two virtual registers share a spill cell, nor a general register. Holds of an allocation that spills every register; a linear scan's needs the weaker law that no two registers live at once share one.
 pub fn places_apart(allocation: Allocation) -> Bool {
-  ?places_apart
+  mut cells: Set[u32] = Set {}
+  mut generals: Set[u8] = Set {}
+  for place in allocation.places {
+    match place {
+      Spilled(cell) => {
+        if cells.contains(cell) {
+          return false
+        }
+        mut cells.insert(cell)
+      },
+      InGeneral(register) => {
+        if generals.contains(register) {
+          return false
+        }
+        mut generals.insert(register)
+      },
+    }
+  }
+  true
 }

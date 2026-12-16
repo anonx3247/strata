@@ -5,20 +5,20 @@ pub type GeneralRegister = { pub number: u8 }
 
 /// A condition of a conditional branch or a conditional set, by its 4-bit code.
 pub type Condition =
-  | Equal
-  | NotEqual
-  | HigherOrSame
-  | Lower
-  | Minus
-  | Plus
-  | OverflowSet
-  | OverflowClear
-  | Higher
-  | LowerOrSame
-  | GreaterOrEqual
-  | Less
-  | Greater
-  | LessOrEqual
+  | IfEqual
+  | IfNotEqual
+  | IfHigherOrSame
+  | IfLower
+  | IfMinus
+  | IfPlus
+  | IfOverflowSet
+  | IfOverflowClear
+  | IfHigher
+  | IfLowerOrSame
+  | IfGreaterOrEqual
+  | IfLess
+  | IfGreater
+  | IfLessOrEqual
 
 /// An operation of two registers into a third.
 pub type RegisterOperation =
@@ -129,7 +129,7 @@ pub type Arm64 =
   /// `fcvt` between double, single and half precision: `from_size` and `into_size` are 64, 32 or 16.
   | FloatConvert { pub into: u8, pub from: u8, pub into_size: u64, pub from_size: u64 }
   /// `brk #1`.
-  | Trap
+  | Breakpoint
 
 /// A float function one instruction computes.
 pub type FloatFunctionKind =
@@ -140,40 +140,40 @@ pub type FloatFunctionKind =
 /// The 4-bit code of a condition.
 pub fn condition_code(_condition: Condition) -> u64 where it < 16 {
   match _condition {
-    Equal => 0,
-    NotEqual => 1,
-    HigherOrSame => 2,
-    Lower => 3,
-    Minus => 4,
-    Plus => 5,
-    OverflowSet => 6,
-    OverflowClear => 7,
-    Higher => 8,
-    LowerOrSame => 9,
-    GreaterOrEqual => 10,
-    Less => 11,
-    Greater => 12,
-    LessOrEqual => 13,
+    IfEqual => 0,
+    IfNotEqual => 1,
+    IfHigherOrSame => 2,
+    IfLower => 3,
+    IfMinus => 4,
+    IfPlus => 5,
+    IfOverflowSet => 6,
+    IfOverflowClear => 7,
+    IfHigher => 8,
+    IfLowerOrSame => 9,
+    IfGreaterOrEqual => 10,
+    IfLess => 11,
+    IfGreater => 12,
+    IfLessOrEqual => 13,
   }
 }
 
 /// The condition that holds exactly when `condition` does not.
 pub fn opposite(_condition: Condition) -> Condition {
   match _condition {
-    Equal => NotEqual,
-    NotEqual => Equal,
-    HigherOrSame => Lower,
-    Lower => HigherOrSame,
-    Minus => Plus,
-    Plus => Minus,
-    OverflowSet => OverflowClear,
-    OverflowClear => OverflowSet,
-    Higher => LowerOrSame,
-    LowerOrSame => Higher,
-    GreaterOrEqual => Less,
-    Less => GreaterOrEqual,
-    Greater => LessOrEqual,
-    LessOrEqual => Greater,
+    IfEqual => IfNotEqual,
+    IfNotEqual => IfEqual,
+    IfHigherOrSame => IfLower,
+    IfLower => IfHigherOrSame,
+    IfMinus => IfPlus,
+    IfPlus => IfMinus,
+    IfOverflowSet => IfOverflowClear,
+    IfOverflowClear => IfOverflowSet,
+    IfHigher => IfLowerOrSame,
+    IfLowerOrSame => IfHigher,
+    IfGreaterOrEqual => IfLess,
+    IfLess => IfGreaterOrEqual,
+    IfGreater => IfLessOrEqual,
+    IfLessOrEqual => IfGreater,
   }
 }
 
@@ -390,18 +390,256 @@ pub fn encoded(instruction: Arm64) -> u32 {
       }
       505561088 | kind << 22 | target << 15 | float_field(from) << 5 | float_field(into)
     },
-    Trap => 3558866976,
+    Breakpoint => 3558866976,
   })
 }
 
 /// The instruction a word encodes, among those `encoded` writes; `None` for another word.
 pub fn decoded(_word: u32) -> Arm64? {
-  ?decoded
+  w := u64(_word)
+  first := register_field(w, shift: 0)
+  second := register_field(w, shift: 5)
+  third := register_field(w, shift: 16)
+  wide_kind := w & 4286578688
+  if wide_kind == 3531603968 || wide_kind == 4068474880 || wide_kind == 2457862144 {
+    return MoveWide {
+      keep: wide_kind == 4068474880,
+      inverted: wide_kind == 2457862144,
+      into: first,
+      piece: w >> 5 & 65535,
+      shift: w >> 21 & 3,
+    }
+  }
+  immediate_kind := w & 4278190080
+  if (immediate_kind == 2432696320
+    || immediate_kind == 3506438144
+    || immediate_kind == 2969567232
+    || immediate_kind == 4043309056)
+    && w & 8388608 == 0 {
+    return AddImmediate {
+      subtract: immediate_kind == 3506438144 || immediate_kind == 4043309056,
+      set_flags: immediate_kind == 2969567232 || immediate_kind == 4043309056,
+      into: first,
+      from: second,
+      amount: w >> 10 & 4095,
+      high: w & 4194304 != 0,
+    }
+  }
+  if w & 4292934687 == 3951098911 {
+    return CompareSignOf { left: second, right: third }
+  }
+  three_registers := w & 4292934656
+  operations: [](u64, RegisterOperation) = [
+    (2332033024, AddRegisters),
+    (3405774848, SubtractRegisters),
+    (2868903936, AddSettingFlags),
+    (3942645760, SubtractSettingFlags),
+    (2315255808, AndRegisters),
+    (2852126720, OrRegisters),
+    (3388997632, ExclusiveOrRegisters),
+    (2596282368, ShiftLeftBy),
+    (2596283392, ShiftRightUnsignedBy),
+    (2596284416, ShiftRightSignedBy),
+    (2596277248, DivideSignedBy),
+    (2596276224, DivideUnsignedBy),
+    (2604694528, MultiplyHighSigned),
+    (2613083136, MultiplyHighUnsigned),
+  ]
+  for (pattern, operation) in operations {
+    if three_registers == pattern {
+      return Registers { operation, into: first, left: second, right: third }
+    }
+  }
+  if w & 4292902912 == 2600468480 {
+    return MultiplyAdd {
+      into: first,
+      left: second,
+      right: third,
+      added: register_field(w, shift: 10),
+    }
+  }
+  if w & 4294905824 == 2594113504 {
+    return SetIf { into: first, condition: opposite(condition_of_code(code: w >> 12 & 15)) }
+  }
+  if w & 1056964608 == 956301312 {
+    opcode := w >> 22 & 3
+    size := w >> 30
+    signed := opcode == 2
+    access: Access = if size == 3 {
+      Doubleword
+    } else if size == 2 {
+      Word32 { signed }
+    } else if size == 1 {
+      Halfword { signed }
+    } else {
+      Byte { signed }
+    }
+    return LoadStore {
+      load: opcode != 0,
+      access,
+      value: first,
+      base: second,
+      offset: w >> 10 & 4095,
+    }
+  }
+  if w & 1056964608 == 1023410176 {
+    return FloatLoadStore {
+      load: w & 4194304 != 0,
+      double: w >> 30 == 3,
+      value: float_register_field(w, shift: 0),
+      base: second,
+      offset: w >> 10 & 4095,
+    }
+  }
+  if w & 4294935520 == 2843738112 | 126 << 15 | 31 << 5 {
+    return PairOnStack { load: false, first, second: register_field(w, shift: 10) }
+  }
+  if w & 4294935520 == 2831155200 | 2 << 15 | 31 << 5 {
+    return PairOnStack { load: true, first, second: register_field(w, shift: 10) }
+  }
+  if w & 2080374784 == 335544320 {
+    return BranchBy {
+      link: w & 2147483648 != 0,
+      distance: signed_value(field: w & 67108863, width: 26),
+    }
+  }
+  if w & 4278190096 == 1409286144 {
+    return BranchIf {
+      condition: condition_of_code(code: w & 15),
+      distance: signed_value(field: w >> 5 & 524287, width: 19),
+    }
+  }
+  zero_kind := w & 4278190080
+  if zero_kind == 3019898880 || zero_kind == 3036676096 {
+    return BranchIfZero {
+      nonzero: zero_kind == 3036676096,
+      tested: first,
+      distance: signed_value(field: w >> 5 & 524287, width: 19),
+    }
+  }
+  branch_kind := w & 4294966303
+  if branch_kind == 3592355840 || branch_kind == 3594452992 || branch_kind == 3596550144 {
+    return BranchTo {
+      link: branch_kind == 3594452992,
+      returns: branch_kind == 3596550144,
+      target: second,
+    }
+  }
+  if w & 4294967264 == 2415919104 {
+    return PageAddress { into: first }
+  }
+  if w & 4294967264 == 3577466976 {
+    return ThreadPointer { into: first }
+  }
+  move_kind := w & 4294966272
+  if move_kind == 2657550336 {
+    return FloatMove {
+      to_float: true,
+      general: second.number,
+      float: float_register_field(w, shift: 0),
+    }
+  }
+  if move_kind == 2657484800 {
+    return FloatMove {
+      to_float: false,
+      general: first.number,
+      float: float_register_field(w, shift: 5),
+    }
+  }
+  float_operations: [](u64, FloatOperation) = [
+    (509618176, FloatAddition),
+    (509622272, FloatSubtraction),
+    (509609984, FloatMultiplication),
+    (509614080, FloatDivision),
+  ]
+  for (pattern, operation) in float_operations {
+    if three_registers == pattern {
+      return FloatArithmetic {
+        operation,
+        into: float_register_field(w, shift: 0),
+        left: float_register_field(w, shift: 5),
+        right: float_register_field(w, shift: 16),
+      }
+    }
+  }
+  if w & 4292934687 == 509616128 {
+    return FloatCompare {
+      left: float_register_field(w, shift: 5),
+      right: float_register_field(w, shift: 16),
+    }
+  }
+  unary: [](u64, FloatFunctionKind) = [
+    (509722624, SquareRootOf),
+    (509952000, FloorOf),
+    (509919232, CeilingOf),
+  ]
+  for (pattern, function) in unary {
+    if move_kind == pattern {
+      return FloatUnary {
+        function,
+        into: float_register_field(w, shift: 0),
+        from: float_register_field(w, shift: 5),
+      }
+    }
+  }
+  if w & 4282285056 == 505561088 {
+    return FloatConvert {
+      into: float_register_field(w, shift: 0),
+      from: float_register_field(w, shift: 5),
+      into_size: float_size(code: w >> 15 & 3),
+      from_size: float_size(code: w >> 22 & 3),
+    }
+  }
+  if w == 3558866976 {
+    return Breakpoint
+  }
+  None
 }
 
 /// Whether the fields of an instruction fit the bits `encoded` gives them: register numbers below 32, immediates and distances in their widths.
 pub fn encodable(instruction: Arm64) -> Bool {
-  ?encodable
+  match instruction {
+    MoveWide { keep, inverted, into, piece, shift } => !(keep && inverted)
+      && into.number < 32
+      && piece < 65536
+      && shift < 4,
+    AddImmediate { into, from, amount, .. } => into.number < 32
+      && from.number < 32
+      && amount < 4096,
+    Registers { into, left, right, .. } => into.number < 32
+      && left.number < 32
+      && right.number < 32,
+    CompareSignOf { left, right } => left.number < 32 && right.number < 32,
+    MultiplyAdd { into, left, right, added } => into.number < 32
+      && left.number < 32
+      && right.number < 32
+      && added.number < 32,
+    SetIf { into, .. } => into.number < 32,
+    LoadStore { load, access, value, base, offset } => value.number < 32
+      && base.number < 32
+      && offset < 4096
+      && (load || access_opcode(load: true, access) == 1),
+    FloatLoadStore { value, base, offset, .. } => value < 32 && base.number < 32 && offset < 4096,
+    PairOnStack { first, second, .. } => first.number < 32 && second.number < 32,
+    BranchBy { distance, .. } => distance >= -33554432 && distance < 33554432,
+    BranchIf { distance, .. } => distance >= -262144 && distance < 262144,
+    BranchIfZero { tested, distance, .. } => tested.number < 32
+      && distance >= -262144
+      && distance < 262144,
+    BranchTo { link, returns, target } => target.number < 32 && !(link && returns),
+    PageAddress { into } => into.number < 32,
+    ThreadPointer { into } => into.number < 32,
+    FloatMove { general, float, .. } => general < 32 && float < 32,
+    FloatArithmetic { into, left, right, .. } => into < 32 && left < 32 && right < 32,
+    FloatCompare { left, right } => left < 32 && right < 32,
+    FloatUnary { into, from, .. } => into < 32 && from < 32,
+    FloatConvert { into, from, into_size, from_size } => into < 32
+      && from < 32
+      && into_size != from_size
+      && (into_size == 16 || into_size == 32 || into_size == 64)
+      && (from_size == 16 || from_size == 32 || from_size == 64),
+    Breakpoint => true,
+  }
 }
 
 /// An encodable instruction is the instruction its word decodes to.
@@ -409,3 +647,56 @@ law encoding_round_trip(instruction: Arm64)
   requires encodable(instruction)
   holds decoded(encoded(instruction)) == Some(instruction)
   by ?proof_of_encoding_round_trip
+
+/// The condition of a 4-bit code below 14.
+fn condition_of_code(code: u64) -> Condition {
+  match code {
+    0 => IfEqual,
+    1 => IfNotEqual,
+    2 => IfHigherOrSame,
+    3 => IfLower,
+    4 => IfMinus,
+    5 => IfPlus,
+    6 => IfOverflowSet,
+    7 => IfOverflowClear,
+    8 => IfHigher,
+    9 => IfLowerOrSame,
+    10 => IfGreaterOrEqual,
+    11 => IfLess,
+    12 => IfGreater,
+    _ => IfLessOrEqual,
+  }
+}
+
+/// The two's complement value of the low `width` bits of `field`.
+fn signed_value(field, width: u64) -> s64 {
+  span := 1 << Int(width)
+  value := Int(field)
+  whole := if value >= span / 2 {
+    value - span
+  } else {
+    value
+  }
+  s64(whole) except 0
+}
+
+/// The general register in the 5 bits of `w` from `shift`.
+fn register_field(w, shift: u64) -> GeneralRegister {
+  GeneralRegister { number: u8(w >> shift & 31) except 0 }
+}
+
+/// The float register in the 5 bits of `w` from `shift`.
+fn float_register_field(w, shift: u64) -> u8 {
+  u8(w >> shift & 31) except 0
+}
+
+/// The bits of a float format by its 2-bit code: 64 for 1, 32 for 0, 16 for 3.
+fn float_size(code: u64) -> u64 {
+  if code == 1 {
+    64
+  } else if code == 0 {
+    32
+  } else {
+    16
+  }
+}

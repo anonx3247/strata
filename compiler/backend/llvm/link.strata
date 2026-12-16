@@ -9,7 +9,7 @@ use backend.llvm.builder.{BuildPlan, module_plan, module_object, part_key, part_
 use std.process.program_identity
 
 /// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), inlining of functions under a size limit, then the inlined bodies cleaned (SROA, early CSE, `instcombine`, `simplifycfg`). Everything else LLVM could do is left to suggestions.
-fn always_on_passes() -> String {
+pub fn always_on_passes() -> String {
   "function(sroa,mem2reg,instcombine<no-verify-fixpoint>),cgscc(inline,function(sroa,early-cse,instcombine<no-verify-fixpoint>,simplifycfg))"
 }
 
@@ -56,7 +56,7 @@ fn first_line_holding(output, word: String) -> String {
 }
 
 /// The size under which a function is inlined: tiny functions and the compiler's own (counts, wrappers).
-fn inline_limit() -> Int {
+pub fn inline_limit() -> Int {
   25
 }
 
@@ -178,6 +178,17 @@ pub fn link(
     }
     mut objects.push(runtime)
   }
+  linked_executable(objects, libraries, release, output, cap disk, cap process)
+}
+
+/// `objects` linked with `libraries` into the executable `output`, through a folder beside it (`linking_folder`) and renamed into place; with `release`, dead code stripped.
+pub fn linked_executable(
+  objects, libraries: []String,
+  release: Bool,
+  output: String,
+  cap disk: Files,
+  cap process: Process,
+) -> () ! String {
   linking := linking_folder(output)
   match disk.make_folder(linking) {
     Ok(_) => (),

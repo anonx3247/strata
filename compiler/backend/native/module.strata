@@ -1,11 +1,292 @@
 //! The native backend: each part of a program as a Mach-O object built in memory, without LLVM; the routines it does not select yet are named for LLVM to build.
 
 use backend.llvm.builder.ModulePlan
+use backend.mir.{Whole, AndBits}
+use backend.native.portable.assembly.{
+  AssemblyRoutine,
+  SymbolTable,
+  Block,
+  Virtual,
+  Argument,
+  Returned,
+  Copy,
+  Constant,
+  Arithmetic,
+  SymbolAddress,
+  StoreTo,
+  Call,
+  Direct,
+  BranchIf,
+  Return,
+  Trap,
+  symbol_number,
+}
+use backend.native.portable.selection.{selected, symbol_name, PartConstants}
+use backend.native.portable.allocate.allocated
+use backend.native.arm64.emit.{emitted, CodeRelocation}
+use backend.native.macho.object.{
+  object_bytes,
+  ObjectContents,
+  ObjectSymbol,
+  UnwindEntry,
+  Section,
+  CodeSection,
+  ConstantSection,
+  DataSection,
+}
 
 /// A part's object, and the routines of the part left for LLVM.
 pub type NativePart = { pub object: []u8, pub left_for_llvm: []String }
 
+/// Where a defined symbol is: its section, its offset there, and whether other objects see it.
+type Placed = { section: Section, offset: u64, external: Bool }
+
+/// The header word of a block that is never counted (count -1, as the LLVM builder writes it), as a `u64`.
+fn never_counted_header() -> u64 {
+  18446744069414584320
+}
+
+/// Appends each of `values` as 8 bytes, least significant first.
+fn put_words(mut out: []u8, values: []u64) {
+  for value in values {
+    mut rest := value
+    for _ in 0..8 {
+      mut out.push(u8(rest % 256) except 0)
+      rest /= 256
+    }
+  }
+}
+
+/// Appends zeros until `out`'s length is a multiple of 8.
+fn aligned_to_word(mut out: []u8) {
+  while out.len() % 8 != 0 {
+    mut out.push(0)
+  }
+}
+
+/// The 32-bit limbs of a non-negative `Int`, least significant first, padded to an even count: what the block of a large integer holds after its header words.
+fn limbs_of(value: Int) -> []u64 {
+  mut limbs: []u64 = []
+  mut rest := value
+  while rest > 0 {
+    mut limbs.push(u64(rest % 4294967296) except 0)
+    rest /= 4294967296
+  }
+  limbs
+}
+
 /// The object of `part`: its routines, its constants and, when it holds the entry, `main`, the unwinding stop routine and the program's identity.
 pub fn native_part(part: ModulePlan) -> NativePart {
-  ?native_part
+  mut symbols := SymbolTable { names: [], numbers: Dict {}, defined: Set {} }
+  mut placed: Dict[u32, Placed] = Dict {}
+  mut constants: []u8 = []
+  mut data: []u8 = []
+  mut text_symbols: Dict[usize, u32] = Dict {}
+  mut at: usize = 0
+  for (number, text_) in part.texts {
+    symbol := symbol_number(table: mut symbols, name: f"text.{number}")
+    aligned_to_word(out: mut constants)
+    mut placed.insert(
+      key:   symbol,
+      value: Placed { section: ConstantSection, offset: u64(constants.len()), external: false },
+    )
+    put_words(out: mut constants, values: [never_counted_header(), 0, u64(text_.byte_len())])
+    constants += text_.bytes()
+    mut text_symbols.insert(key: part.text_sources.get(at) or number, value: symbol)
+    at += 1
+  }
+  mut integer_symbols: Dict[usize, u32] = Dict {}
+  at = 0
+  for (number, value) in part.integers {
+    symbol := symbol_number(table: mut symbols, name: f"integer.{number}")
+    aligned_to_word(out: mut constants)
+    mut placed.insert(
+      key:   symbol,
+      value: Placed { section: ConstantSection, offset: u64(constants.len()), external: false },
+    )
+    limbs := limbs_of(value)
+    put_words(out: mut constants, values: [never_counted_header(), 0, 0, u64(limbs.len())])
+    mut padded := limbs
+    if padded.len() % 2 == 1 {
+      mut padded.push(0)
+    }
+    for limb in padded {
+      mut rest := limb
+      for _ in 0..4 {
+        mut constants.push(u8(rest % 256) except 0)
+        rest /= 256
+      }
+    }
+    mut integer_symbols.insert(key: part.integer_sources.get(at) or number, value: symbol)
+    at += 1
+  }
+  part_constants := PartConstants { texts: text_symbols, integers: integer_symbols }
+  mut routines: []AssemblyRoutine = []
+  mut left_for_llvm: []String = []
+  for function in part.functions.take(part.defined_count) {
+    match selected(routine: function, symbols, constants: part_constants) {
+      Ok(made) => {
+        symbols = made.symbols
+        mut routines.push(made.routine)
+      },
+      Err(_) => mut left_for_llvm.push(function.name),
+    }
+  }
+  match part.entry {
+    Some(entry) => {
+      mut routines.push(main_routine(mut symbols, entry))
+      mut routines.push(unwind_stop_routine(mut symbols))
+      unwound := symbol_number(table: mut symbols, name: "strata.unwound_text")
+      aligned_to_word(out: mut constants)
+      mut placed.insert(
+        key:   unwound,
+        value: Placed { section: ConstantSection, offset: u64(constants.len()), external: false },
+      )
+      put_words(out: mut constants, values: [never_counted_header(), 0, 0])
+      identity := symbol_number(table: mut symbols, name: "_strata_program_identity_value")
+      mut placed.insert(
+        key:   identity,
+        value: Placed { section: DataSection, offset: u64(data.len()), external: true },
+      )
+      span := 18446744073709551616
+      put_words(out: mut data, values: [u64((part.identity % span + span) % span) except 0])
+    },
+    None => {},
+  }
+  for routine in routines {
+    mut symbols.defined.insert(routine.symbol)
+  }
+  for (symbol, _) in placed {
+    mut symbols.defined.insert(symbol)
+  }
+  mut code: []u8 = []
+  mut relocations: []CodeRelocation = []
+  mut unwind: []UnwindEntry = []
+  for routine in routines {
+    start := u32(code.len()) except 0
+    made := emitted(routine, allocation: allocated(routine), symbols)
+    for relocation in made.relocations {
+      mut relocations.push(
+        CodeRelocation {
+          offset: start + relocation.offset,
+          symbol: relocation.symbol,
+          kind: relocation.kind,
+        },
+      )
+    }
+    for word in made.words {
+      mut rest := u64(word)
+      for _ in 0..4 {
+        mut code.push(u8(rest % 256) except 0)
+        rest /= 256
+      }
+    }
+    end := u32(code.len()) except 0
+    length := end - start
+    mut placed.insert(
+      key:   routine.symbol,
+      value: Placed {
+        section: CodeSection,
+        offset: u64(start),
+        external: (symbols.names.get(usize(routine.symbol)) or "") != "_strata.unwind_stop",
+      },
+    )
+    mut unwind.push(
+      UnwindEntry { symbol: routine.symbol, start, length, encoding: made.unwind_encoding },
+    )
+  }
+  mut object_symbols: []ObjectSymbol = []
+  mut number: u32 = 0
+  for symbol_name_ in symbols.names {
+    mut object_symbols.push(match placed.get(number) {
+      Some(where_) => ObjectSymbol {
+        name: symbol_name_,
+        section: where_.section,
+        offset: where_.offset,
+        external: where_.external,
+      },
+      None => ObjectSymbol { name: symbol_name_, section: None, offset: 0, external: true },
+    })
+    number += 1
+  }
+  NativePart {
+    object: object_bytes(
+      contents: ObjectContents {
+        code,
+        constants,
+        data,
+        symbols: object_symbols,
+        code_relocations: relocations,
+        unwind,
+      },
+    ),
+    left_for_llvm,
+  }
+}
+
+/// `main`: gives the runtime the stop routine `strata.unwind_stop`, starts the runtime with its two arguments, and returns the entry's word as its status.
+fn main_routine(mut symbols: SymbolTable, entry: String) -> AssemblyRoutine {
+  stop_word := symbol_number(table: mut symbols, name: "_strata_unwind_stop")
+  stop_routine := symbol_number(table: mut symbols, name: "_strata.unwind_stop")
+  start := symbol_number(table: mut symbols, name: "_strata_start")
+  entered := symbol_number(table: mut symbols, name: symbol_name(entry))
+  AssemblyRoutine {
+    symbol: symbol_number(table: mut symbols, name: "_main"),
+    parameters: 2,
+    blocks: [
+      Block {
+        instructions: [
+          Copy { into: Virtual(0), from: Argument(0) },
+          Copy { into: Virtual(1), from: Argument(1) },
+          SymbolAddress { into: Virtual(2), symbol: stop_word, addend: 0 },
+          SymbolAddress { into: Virtual(3), symbol: stop_routine, addend: 0 },
+          StoreTo { from: Virtual(3), base: Virtual(2), offset: 0, width: Whole },
+          Copy { into: Argument(0), from: Virtual(0) },
+          Copy { into: Argument(1), from: Virtual(1) },
+          Call { callee: Direct(start), arguments: 2, results: 0 },
+          Call { callee: Direct(entered), arguments: 0, results: 1 },
+        ],
+        end: Return { results: 1 },
+      },
+    ],
+    registers: 4,
+    cells: [],
+  }
+}
+
+/// `strata.unwind_stop`, the stop routine of the runtime's forced unwinding of a stopping task (SPEC.md 9.2): it lets each frame's landing pad run, and past the last frame (`_UA_END_OF_STACK`, bit 16 of its second argument) calls `strata_panic`, which sees the task unwound and finishes stopping it.
+fn unwind_stop_routine(mut symbols: SymbolTable) -> AssemblyRoutine {
+  unwound := symbol_number(table: mut symbols, name: "strata.unwound_text")
+  panic := symbol_number(table: mut symbols, name: "_strata_panic")
+  AssemblyRoutine {
+    symbol: symbol_number(table: mut symbols, name: "_strata.unwind_stop"),
+    parameters: 6,
+    blocks: [
+      Block {
+        instructions: [
+          Copy { into: Virtual(0), from: Argument(1) },
+          Constant { into: Virtual(1), value: 16 },
+          Arithmetic { into: Virtual(2), operator: AndBits, left: Virtual(0), right: Virtual(1) },
+        ],
+        end: BranchIf { condition: Virtual(2), then: 1, otherwise: 2 },
+      },
+      Block {
+        instructions: [
+          SymbolAddress { into: Virtual(3), symbol: unwound, addend: 0 },
+          Copy { into: Argument(0), from: Virtual(3) },
+          Call { callee: Direct(panic), arguments: 1, results: 1 },
+        ],
+        end: Trap,
+      },
+      Block {
+        instructions: [
+          Constant { into: Virtual(4), value: 0 },
+          Copy { into: Returned(0), from: Virtual(4) },
+        ],
+        end: Return { results: 1 },
+      },
+    ],
+    registers: 5,
+    cells: [],
+  }
 }

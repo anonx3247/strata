@@ -18,3 +18,9 @@ Probe: `scratchpad/native/probe/probe.ll`. Vectors not probed yet (deferred with
 ## MIR size and per-part LLVM time
 
 Not measured yet: needs a cold self-compile (asked for first).
+
+## Milestone 1 (2026-12-16)
+
+- `STRATA_BACKEND=native strata build examples/run/hello` links and prints `hello, world`. Six routines went to the LLVM fallback part (`STRATA_NATIVE_LEFT`): four core atomics, `core:numbers.int_word` and one instance of `core:collections.get` (wide integers).
+- Of the first 12 `examples/run`, 11 match `expected.txt` and `arena_reuse` matches too, but takes 44 s. Every register is spilled to its own cell and nothing is inlined, so the code is slow. The linear scan comes in milestone 2.
+- Compiler bug found on the way: a list comprehension over a range whose end is a `u32` (`[x for x in 0..n]`, `n: u32`) gives an empty list. A `for` loop over the same range runs 5 times, and a `u64` end works. The native code uses `0..usize(n)` to avoid it.

@@ -6,7 +6,7 @@ use backend.mir.{ArithmeticOperator, Comparison, OverflowOperator, MemoryWidth}
 pub type Register =
   | Virtual(u32)
   | Argument(u32)
-  | Result(u32)
+  | Returned(u32)
 
 /// What a call calls: a symbol of the part's table, or the address a register holds.
 pub type Callee =
@@ -51,9 +51,9 @@ pub type Instruction =
   /// A function of the double `from` holds, as a word.
   | FloatApply { pub into: Register, pub from: Register, pub function: FloatFunction }
   /// The value at `base` plus `offset` units of `width`.
-  | Load { pub into: Register, pub base: Register, pub offset: usize, pub width: MemoryWidth }
+  | LoadFrom { pub into: Register, pub base: Register, pub offset: usize, pub width: MemoryWidth }
   /// Writes `from` at `base` plus `offset` units of `width`.
-  | Store { pub from: Register, pub base: Register, pub offset: usize, pub width: MemoryWidth }
+  | StoreTo { pub from: Register, pub base: Register, pub offset: usize, pub width: MemoryWidth }
   /// The address of the symbol `symbol` plus `addend` bytes.
   | SymbolAddress { pub into: Register, pub symbol: u32, pub addend: u64 }
   /// The address of the routine's frame cell `cell`.
@@ -65,7 +65,7 @@ pub type Instruction =
 
 /// How a block ends.
 pub type End =
-  | Jump(u32)
+  | GoTo(u32)
   /// To `then` when `condition` is not 0, else to `otherwise`.
   | BranchIf { pub condition: Register, pub then: u32, pub otherwise: u32 }
   /// Returns `%ret0` … `%ret(results - 1)`.
@@ -89,22 +89,93 @@ pub type AssemblyRoutine = {
 
 /// The registers an instruction reads.
 pub fn registers_read(instruction: Instruction) -> []Register {
-  ?registers_read
+  match instruction {
+    Constant { .. } => [],
+    Copy { from, .. } => [from],
+    Arithmetic { left, right, .. } => [left, right],
+    CompareInto { left, right, .. } => [left, right],
+    OverflowInto { left, right, .. } => [left, right],
+    FloatRound { from, .. } => [from],
+    FloatApply { from, .. } => [from],
+    LoadFrom { base, .. } => [base],
+    StoreTo { from, base, .. } => [from, base],
+    SymbolAddress { .. } => [],
+    CellAddress { .. } => [],
+    ThreadRegister { .. } => [],
+    Call { callee, .. } => match callee {
+      Direct(_) => [],
+      Indirect(register) => [register],
+    },
+  }
 }
 
 /// The register an instruction writes, if any.
 pub fn register_written(instruction: Instruction) -> Register? {
-  ?register_written
+  match instruction {
+    Constant { into, .. } => into,
+    Copy { into, .. } => into,
+    Arithmetic { into, .. } => into,
+    CompareInto { into, .. } => into,
+    OverflowInto { into, .. } => into,
+    FloatRound { into, .. } => into,
+    FloatApply { into, .. } => into,
+    LoadFrom { into, .. } => into,
+    StoreTo { .. } => None,
+    SymbolAddress { into, .. } => into,
+    CellAddress { into, .. } => into,
+    ThreadRegister { into } => into,
+    Call { .. } => None,
+  }
 }
 
 /// Whether a register is one of the routine's: a virtual register below `registers`, or a fixed one.
 pub fn register_in(routine: AssemblyRoutine, register: Register) -> Bool {
-  ?register_in
+  match register {
+    Virtual(number) => number < routine.registers,
+    Argument(_) => true,
+    Returned(_) => true,
+  }
 }
 
-/// Whether a routine fits: it has a block, each block it names exists, each register it names is its own, each cell it names exists, and each `%argN` read outside a call's preparation is one of its parameters.
+/// Whether a routine fits: it has a block, each block it names exists, each register it names is its own, and each cell it names exists.
 pub fn fits(routine: AssemblyRoutine) -> Bool {
-  ?fits
+  if routine.blocks.len() == 0 {
+    return false
+  }
+  count := routine.blocks.len()
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      for register in registers_read(instruction) {
+        if !register_in(routine, register) {
+          return false
+        }
+      }
+      match register_written(instruction) {
+        Some(register) => if !register_in(routine, register) {
+          return false
+        },
+        None => {},
+      }
+      match instruction {
+        CellAddress { cell, .. } => if usize(cell) >= routine.cells.len() {
+          return false
+        },
+        _ => {},
+      }
+    }
+    match block.end {
+      GoTo(target) => if usize(target) >= count {
+        return false
+      },
+      BranchIf { condition, then, otherwise } => if usize(then) >= count
+        || usize(otherwise) >= count
+        || !register_in(routine, register: condition) {
+        return false
+      },
+      _ => {},
+    }
+  }
+  true
 }
 
 /// The symbols of one part's object, by number: each name once, and whether the part defines it (a routine or constant of its own) or the linker finds it elsewhere.
@@ -117,5 +188,13 @@ pub type SymbolTable = {
 /// The number of the symbol `name` in `table`, added when it is not there yet.
 pub fn symbol_number(mut table: SymbolTable, name: String) -> u32
   ensures table.names.get(usize(it)) == Some(name) {
-  ?symbol_number
+  match table.numbers.get(name) {
+    Some(number) => number,
+    None => {
+      number := u32(table.names.len()) except 0
+      mut table.names.push(name)
+      mut table.numbers.insert(key: name, value: number)
+      number
+    },
+  }
 }
