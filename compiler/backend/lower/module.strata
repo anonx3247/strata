@@ -684,6 +684,7 @@ fn lowered_again(l: Lowering, instance: Instance) -> Bool {
     ShowInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
     ReleaseInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
     UniqueInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    UniqueCopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
     CopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
     TextInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
     WalkInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
