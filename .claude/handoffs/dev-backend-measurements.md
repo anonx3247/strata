@@ -54,3 +54,10 @@ Probe: `scratchpad/native/probe/probe.ll`. Vectors not probed yet (deferred with
 | total | 4.79–4.96 s |
 
 - LLVM's phase was 3.7–4.2 s wall (milestone 0). The native parts are already below the 0.8 s target. The serial fallback is what makes the total slower than LLVM, so the next step is to select more routines (wide values, aggregates, cleanups) so that the fallback shrinks. Building the fallback in parts would be the stopgap.
+
+## Milestone 4: nothing of the compiler left for LLVM (2026-12-16)
+
+- Native now selects landing pads (LSDA in `__gcc_except_tab`, `__gcc_personality_v0`), wide integers and aggregates (several registers, arm64's convention), wide comparisons and arithmetic, and atomics (`ldar`, `stlr`, `swpal`, `ldaddal`, `casal`). The compiler leaves nothing for LLVM (5,568 routines before); the examples leave a few vector, bfloat16 and over-8-word routines.
+- Fixed point: the LLVM-built compiler builds A natively, A builds B, B builds C: A, B and C are the same bytes.
+- examples/run, native against LLVM: 157 of 160 match; checks_at_call and extern_requires differ by one trace frame (accepted); world differs from expected.txt on both.
+- Backend phase on a quiet-ish machine (load 6–9): native 1.1–1.4 s, fallback 0.01–0.03 s, link 0.1 s. Under load (18–34) it is 1.5–2.8 s. Gate (1 s) not met yet; next is a flat-array representation of registers and instructions.
