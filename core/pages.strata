@@ -1066,6 +1066,13 @@ pub fn free_from(
   block: s64 where it > 16,
 ) {
   header := get(address: block.wrapping_sub(8), offset: 0)
+  if header & FOREIGN_MARK != 0 {
+    _ := runtime_panic(
+      word_of(
+        "a block an allocator with no heap of its own made is let go of outside its allocator's block, where its `free` is not known",
+      ),
+    )
+  }
   escaped := header & SIZE_FIELD == SIZE_ESCAPE
   slot := if escaped {
     block.wrapping_sub(16)
