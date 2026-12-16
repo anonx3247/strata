@@ -4,7 +4,7 @@ use syntax.flat.{FlatDefinition, NodeKind, IntegerLiteralKind, kind_of, children
 use syntax.flat_payload.{PayloadWriter, put_node_payload}
 use syntax.walk.{Node, push_children}
 
-/// Each node's kind, child count and payload by index, and the owner of each body in the order the bodies are numbered. A node's payload is `writer.words[payload_starts[i]..payload_ends[i]]`, written in the order `written` lists; a node written again leaves its old words unused.
+/// Each node's kind, child count and payload by index, and the owner of each body in the order the bodies are numbered. A node's payload is `writer.words[payload_starts[i]..payload_ends[i]]`; a node written again leaves its old words unused.
 pub type FlatBuilder = {
   pub kinds:          []NodeKind,
   pub child_counts:   []u32,
@@ -12,7 +12,6 @@ pub type FlatBuilder = {
   pub writer:         PayloadWriter,
   pub payload_starts: []u32,
   pub payload_ends:   []u32,
-  pub written:        []u32,
 }
 
 /// A builder with no node.
@@ -24,7 +23,6 @@ pub fn empty_builder() -> FlatBuilder {
     writer: PayloadWriter {},
     payload_starts: [],
     payload_ends: [],
-    written: [],
   }
 }
 
@@ -35,11 +33,10 @@ pub fn record_payload(mut builder: FlatBuilder, index: usize, node: Node) {
   put_node_payload(writer: mut builder.writer, node)
   mut builder.payload_starts.put(index, item: start)
   mut builder.payload_ends.put(index, item: u32(builder.writer.words.len()) except 0)
-  mut builder.written.push(u32(index) except 0)
 }
 
 /// How far a builder's payloads are written: what `rewind_payloads` goes back to.
-pub type PayloadMark = { pub words: usize, pub texts: usize, pub slots: usize, pub written: usize }
+pub type PayloadMark = { pub words: usize, pub texts: usize, pub slots: usize }
 
 /// Where the builder's payloads are now.
 pub fn payload_mark(builder: FlatBuilder) -> PayloadMark {
@@ -47,7 +44,6 @@ pub fn payload_mark(builder: FlatBuilder) -> PayloadMark {
     words: builder.writer.words.len(),
     texts: builder.writer.texts.len(),
     slots: builder.writer.slots.len(),
-    written: builder.written.len(),
   }
 }
 
@@ -66,9 +62,6 @@ pub fn rewind_payloads(mut builder: FlatBuilder, at: PayloadMark) {
       },
       None => (),
     }
-  }
-  while builder.written.len() > at.written {
-    _ := mut builder.written.pop()
   }
 }
 
@@ -160,8 +153,8 @@ pub fn built(builder: FlatBuilder, count: usize) -> FlatDefinition {
   mut words: []u64 = list_with_room(room: builder.writer.words.len())
   mut starts.push(0)
   for index in 0..count {
-    first: u32 = builder.payload_starts.get(index) or 0
-    last: u32 = builder.payload_ends.get(index) or 0
+    first := builder.payload_starts.get(index) or 0
+    last := builder.payload_ends.get(index) or 0
     for place in usize(first)..usize(last) {
       mut words.push(builder.writer.words.item(place))
     }
@@ -180,49 +173,4 @@ pub fn built(builder: FlatBuilder, count: usize) -> FlatDefinition {
     place += 1
   }
   flat
-}
-
-/// The first node whose payload differs from `flat`'s boxed node written in the order the builder wrote, or `count` when the texts or slots differ; None when they agree.
-pub fn payload_difference(builder: FlatBuilder, flat: FlatDefinition) -> String? {
-  mut writer := PayloadWriter {}
-  mut starts: []u32 = [0 for _ in flat.nodes]
-  mut ends: []u32 = [0 for _ in flat.nodes]
-  for written in builder.written {
-    index := usize(written)
-    match flat.nodes.get(index) {
-      Some(node) => {
-        mut starts.put(index, item: u32(writer.words.len()) except 0)
-        put_node_payload(mut writer, node)
-        mut ends.put(index, item: u32(writer.words.len()) except 0)
-      },
-      None => return Some(f"written {index}"),
-    }
-  }
-  for index in 0..flat.nodes.len() {
-    mine_first: u32 = builder.payload_starts.get(index) or 0
-    mine_last: u32 = builder.payload_ends.get(index) or 0
-    their_first := usize(starts.item(index))
-    their_last := usize(ends.item(index))
-    mut differs := usize(mine_last - mine_first) != their_last - their_first
-    for k in 0..their_last - their_first {
-      if builder.writer.words.get(usize(mine_first) + k) != writer.words.get(their_first + k) {
-        differs = true
-      }
-    }
-    if differs {
-      mut shown := f"node {index} {flat.kinds.get(index)}: recorded"
-      for k in usize(mine_first)..usize(mine_last) {
-        shown = f"{shown} {builder.writer.words.get(k)}"
-      }
-      shown = f"{shown}; boxed"
-      for k in their_first..their_last {
-        shown = f"{shown} {writer.words.get(k)}"
-      }
-      return Some(f"{shown}; slots {builder.writer.slots} vs {writer.slots}")
-    }
-  }
-  if builder.writer.texts != writer.texts || builder.writer.slots != writer.slots {
-    return Some(f"texts or slots: {builder.writer.slots} vs {writer.slots}")
-  }
-  None
 }

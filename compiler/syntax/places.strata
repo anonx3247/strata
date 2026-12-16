@@ -16,6 +16,7 @@ use syntax.tree.{
   type_key_of_place,
 }
 use syntax.flat.{FlatDefinition, flatten}
+use syntax.number.nodes
 use syntax.walk.{
   Rewrite,
   ExpressionNode,
@@ -46,8 +47,13 @@ pub fn placed_flat_module(
   mut given_flats: []FlatDefinition = list_with_room(room: module.definitions.len())
   for (at, definition) in module.definitions.enumerate() {
     mut flat := flats.get(at) or flatten(definition)
-    mut types: []u32 = list_with_room(room: flat.nodes.len())
-    for node in flat.nodes {
+    ordered := if flat.nodes.len() > 0 {
+      flat.nodes
+    } else {
+      nodes(definition)
+    }
+    mut types: []u32 = list_with_room(room: ordered.len())
+    for node in ordered {
       type_ := match node {
         ExpressionNode(expression) => expression.type_,
         PatternNode(pattern) => pattern.type_,

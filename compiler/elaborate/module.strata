@@ -102,10 +102,9 @@ use elaborate.world.{
 }
 use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
 use elaborate.read.{read_names, read_module}
-use syntax.number.nodes
 use syntax.flat_ids.{flat_at, push_referenced_ids, push_id_field}
 use syntax.flat.{FlatDefinition, GlobalKind, ConstructKind, NamedPatternKind}
-use syntax.flat_builder.{built, payload_difference}
+use syntax.flat_builder.built
 use elaborate.trivial.{callable_functions, only_builds, literal_text}
 use elaborate.state.{
   State,
@@ -1945,30 +1944,7 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
     }
     match finished {
       Some(definition) => {
-        flat := FlatDefinition {
-          ...built(builder: state.builder, count: state.next_node),
-          nodes: nodes(definition),
-        }
-        match payload_difference(builder: state.builder, flat) {
-          Some(shown) => if state.problems.len() == 0 {
-            mut state.problems.push(
-              Problem {
-                module: work.path,
-                position: written.position,
-                message: f"internal: `{written.name}`'s recorded payload differs: {shown}",
-              },
-            )
-          },
-          None => (),
-        }
-        if flat.nodes.len() != state.next_node && state.problems.len() == 0 {
-          value := Problem {
-            module: work.path,
-            position: written.position,
-            message: f"internal: `{written.name}` was given {state.next_node} node indices and has {flat.nodes.len()} nodes",
-          }
-          mut state.problems.push(value)
-        }
+        flat := built(builder: state.builder, count: state.next_node)
         mut flats.push(flat)
         mut definitions.push(definition)
       },
@@ -2725,7 +2701,9 @@ pub fn unused_members(stored: Package) -> []String {
       mut keys: []Id = []
       for node in 0..flat.kinds.len() {
         kind := flat.kinds.get(node)
-        if kind == Some(GlobalKind) || kind == Some(ConstructKind) || kind == Some(NamedPatternKind) {
+        if kind == Some(GlobalKind)
+          || kind == Some(ConstructKind)
+          || kind == Some(NamedPatternKind) {
           push_id_field(flat, node, into: mut keys)
         }
       }

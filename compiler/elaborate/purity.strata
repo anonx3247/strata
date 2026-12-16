@@ -1,15 +1,18 @@
 //! Purity (SPEC.md 6.9), worked out over the stored targets of calls, to a fixed point.
 
-use syntax.tree.{
-  Id,
-  ModulePath,
-  Definition,
-  Extern,
-  Contract,
-  Impl,
-}
+use syntax.tree.{Id, ModulePath, Definition, Extern, Contract, Impl}
 use syntax.program.Package
-use syntax.flat.{FlatDefinition, FunctionKind, ParameterKind, CallKind, GlobalKind, SpawnKind, AwaitKind, SelectKind, RaceKind}
+use syntax.flat.{
+  FlatDefinition,
+  FunctionKind,
+  ParameterKind,
+  CallKind,
+  GlobalKind,
+  SpawnKind,
+  AwaitKind,
+  SelectKind,
+  RaceKind,
+}
 use syntax.flat_ids.{flat_at, push_call_target, push_id_field}
 use syntax.flat_payload.{word_field, id_field}
 use stored.index.head_key
@@ -185,7 +188,10 @@ pub fn waiting_functions(_packages: []Package) -> Set[Id] {
 /// Whether node `node` spawns, awaits, selects or races.
 fn waits_at(flat: FlatDefinition, node: usize) -> Bool {
   kind := flat.kinds.get(node)
-  kind == Some(SpawnKind) || kind == Some(AwaitKind) || kind == Some(SelectKind) || kind == Some(RaceKind)
+  kind == Some(SpawnKind)
+    || kind == Some(AwaitKind)
+    || kind == Some(SelectKind)
+    || kind == Some(RaceKind)
 }
 
 /// Each definition node's body as the range of its nodes' indices, empty for a node with no body: a body's nodes end at its root, whose parent is a definition node before the definition's own node ends the interface, and start at the root's first descendant.
@@ -193,10 +199,10 @@ fn body_ranges(flat: FlatDefinition) -> [](usize, usize) {
   count := flat.kinds.len()
   mut starts: []usize = list_with_room(room: count)
   for node in 0..count {
-    first: u32 = flat.child_starts.get(node) or 0
-    last: u32 = flat.child_starts.get(node + 1) or 0
+    first := flat.child_starts.get(node) or 0
+    last := flat.child_starts.get(node + 1) or 0
     start := if last > first {
-      child: u32 = flat.children.get(usize(first)) or 0
+      child := flat.children.get(usize(first)) or 0
       starts.get(usize(child)) or node
     } else {
       node
@@ -206,7 +212,7 @@ fn body_ranges(flat: FlatDefinition) -> [](usize, usize) {
   mut ranges: [](usize, usize) = [(0, 0) for _ in 0..count]
   own := usize(flat.own_node)
   for root in own + 1..count {
-    parent_word: u32 = flat.parents.get(root) or 0
+    parent_word := flat.parents.get(root) or 0
     parent := usize(parent_word)
     if parent > 0 && parent - 1 <= own {
       mut ranges.put(index: parent - 1, item: (starts.get(root) or root, root + 1))
@@ -278,10 +284,10 @@ fn reach_of(
   for function in 0..flat.kinds.len() {
     if flat.kinds.get(function) == Some(FunctionKind) {
       mut impure := false
-      first: u32 = flat.child_starts.get(function) or 0
-      last: u32 = flat.child_starts.get(function + 1) or 0
+      first := flat.child_starts.get(function) or 0
+      last := flat.child_starts.get(function + 1) or 0
       for place in usize(first)..usize(last) {
-        child_word: u32 = flat.children.get(place) or 0
+        child_word := flat.children.get(place) or 0
         child := usize(child_word)
         if flat.kinds.get(child) == Some(ParameterKind) {
           mode_at := usize(word_field(flat, node: child, k: 0))
@@ -339,8 +345,8 @@ fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Id) {
         reach_of(
           path: module.path,
           definition,
-          flat:    flat_at(flats: module.flats, place, definition),
-          names:   module.module.names,
+          flat:  flat_at(flats: module.flats, place, definition),
+          names: module.module.names,
           trusting,
           mut reaches,
           mut externs,

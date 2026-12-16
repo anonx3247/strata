@@ -1245,7 +1245,11 @@ fn settle_context(mut _state: State) -> SettleContext {
   }
   for deferred in _state.deferred_nodes {
     settled := Expression { type_: None, form: settle_form(context, form: deferred.form) }
-    record_payload(builder: mut _state.builder, index: deferred.index, node: walk.ExpressionNode(settled))
+    record_payload(
+      builder: mut _state.builder,
+      index:   deferred.index,
+      node:    walk.ExpressionNode(settled),
+    )
   }
   _state.deferred_nodes = []
   context
@@ -2651,10 +2655,7 @@ pub fn whole(mut state: State, written: WrittenDefinition, id: Id) -> Definition
         form: Test { integration_, parameters: stored_parameters, body: stored_body },
       }
       record_payload(builder: mut state.builder, index, node: walk.DefinitionNode(whole_test))
-      settled_definition(
-        mut state,
-        definition: whole_test,
-      )
+      settled_definition(mut state, definition: whole_test)
     },
     _ => None,
   }
@@ -2741,7 +2742,7 @@ fn record_owners(mut state: State, declared: Declared, definition: Definition) {
     index:   declared.nodes - 1,
     node:    walk.DefinitionNode(definition),
   )
-  methods := match definition.form {
+  methods: []Definition = match definition.form {
     Contract { methods, .. } | Impl { methods, .. } => methods,
     TypeDefinition { type_parameters, .. } => {
       mut place: usize = 0
@@ -2751,7 +2752,7 @@ fn record_owners(mut state: State, declared: Declared, definition: Definition) {
             Some(parameter) => record_payload(
               builder: mut state.builder,
               index,
-              node:    walk.TypeParameterNode(parameter),
+              node: walk.TypeParameterNode(parameter),
             ),
             None => (),
           }

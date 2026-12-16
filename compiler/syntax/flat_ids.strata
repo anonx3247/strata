@@ -57,7 +57,9 @@ pub fn push_call_target(flat: FlatDefinition, node: usize, mut into: []Id) {
 /// Appends every id `node` names that `referenced_modules` follows: a global, a call's target and parameters, a constructed type, a field, a named pattern's member.
 pub fn push_referenced_ids(flat: FlatDefinition, node: usize, mut into: []Id) {
   kind := flat.kinds.get(node)
-  if kind == Some(GlobalKind) || kind == Some(ConstructKind) || kind == Some(FieldAccessKind)
+  if kind == Some(GlobalKind)
+    || kind == Some(ConstructKind)
+    || kind == Some(FieldAccessKind)
     || kind == Some(NamedPatternKind) {
     push_id(flat, node, k: 0, mut into)
   } else if kind == Some(CallKind) {
