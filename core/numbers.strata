@@ -2423,6 +2423,12 @@ impl Eq for f64 {
 /// An `Int` as a sign and a magnitude: limbs of 64 bits, least significant first. The word of an `Int` is either small, its low bit set and the integer from -2^62 to 2^62 - 1 in its other 63 bits, or the address of a block: a header word, 1 when negative, the count of 32-bit halves the limbs take up to the last half that is not 0, then the limbs, the last one not 0. An integer a small word holds is always held so, so that equal integers of that size are equal words.
 pub type SignedLimbs = { pub negative: Bool, pub limbs: []u64 }
 
+/// A machine integer's `Int` keeps its order: comparing two of one type compares their `Int`s, which lowering relies on to compare the words (`machine_comparison`).
+law to_int_keeps_order[T: FixedWidth](a, b: T)
+  holds (a < b) == (a.to_int() < b.to_int())
+    && (a <= b) == (a.to_int() <= b.to_int())
+    && (a == b) == (a.to_int() == b.to_int())
+
 /// SPEC.md 12.4: Euclidean division, `a == b * (a / b) + a % b` with `0 <= a % b < |b|`.
 law euclidean_division(a: Int, b: NonZero)
   holds a == b * (a / b) + a % b && 0 <= a % b && a % b < b.abs()
