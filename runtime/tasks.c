@@ -14,7 +14,7 @@
 // Scopes and tasks (9.1, 9.2, 9.9)
 //   word strata_scope_begin(void)     opens a scope in the running task: its handle
 //   word strata_scope_end(scope)      waits until each of its tasks has ended, frees them, closes it
-//   word strata_task_spawn(scope, closure, result_copy, result_release, on_panic, stack, placement, supervised)
+//   word strata_task_spawn(scope, closure, result_copy, result_release, on_panic, stack, placement, flags)  flags: 1 supervised, 2 split (SPEC.md 9.6)
 //                                     starts a task in the scope (0: the innermost the running task has open)
 //                                     that calls the closure (a block [0, routine, release, copy,
 //                                     captures…], copied for it): its handle, good until the scope ends.
@@ -350,6 +350,8 @@ struct Task {
   Scope *scopes;      // the scopes it has open, the innermost first
   Region *regions;
   Task *supervisor;  // the supervised task it is, or is below
+  word split_pages;  // a split task's heap pages, given at its end to its spawner's heap at the scope's end (SPEC.md 9.6); 0 for none
+  int split;         // it writes a variable of its spawner in place: its blocks there outlive it
   Task *ready_after;
   Task *all_before, *all_after;
   Task *await_after;
@@ -1961,6 +1963,8 @@ static void scope_free(Task *me, Scope *scope) {
     Task *next = task->scope_after;
     if (task->taken) drop_by(task->value, task->result_release);
     else message_drop(&task->result);
+    if (task->split_pages) strata_heap_adopt(now()->heap->pages, task->split_pages);
+    task->split_pages = 0;
     free(task->panic_text);
     free(task->panic_trace);
     task->panic_text = task->panic_trace = NULL;
@@ -2065,7 +2069,14 @@ static void task_end(Task *me, int outcome) {
     heap_end(arena, 0);
     record_given_back(arena, sizeof *arena);
   }
-  heap_end(me->heap, outcome == ENDED_WELL);
+  if (me->split) {
+    // its blocks may be held by the variable it wrote: its pages go to the spawner's heap at the scope's end
+    strata_remote_frees_taken(me->heap->pages);
+    me->split_pages = me->heap->pages;
+    me->heap->pages = strata_heap_start(me->heap->pages, 0);
+    strata_heap_set(me->heap->pages);
+  }
+  heap_end(me->heap, outcome == ENDED_WELL && !me->split);
   record_given_back(me->arms, (size_t)me->arm_room * sizeof *me->arms);
   me->arm_room = me->arm_count = 0;
   me->arms = NULL;
@@ -2189,7 +2200,9 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   task->result_copy = result_copy;
   task->result_release = result_release;
   task->on_panic = on_panic;
-  task->supervised = on_panic != 0 || supervised != 0;
+  task->supervised = on_panic != 0 || (supervised & 1) != 0;
+  task->split = (supervised & 2) != 0;
+  task->split_pages = 0;
   task->supervisor = task->supervised ? task : me->supervisor;
   task->scope = scope;
   task->timer_at = -1;

@@ -8570,7 +8570,7 @@ fn panicked_routine(mut _l: Lowering) -> String {
   core_routine(l: mut _l, name: "core:task.panicked", arguments: [unit])
 }
 
-/// A call of the runtime that starts a task in the scope whose handle is in `scope` (None: the innermost the running task has open): the task's handle. `result` is the type of the task's value; `stack` and `placement` are slots, or None for the program's stack and anywhere.
+/// A call of the runtime that starts a task in the scope whose handle is in `scope` (None: the innermost the running task has open): the task's handle. Its flag word: 1 supervised, 2 split (its heap goes to the spawner's at the scope's end, SPEC.md 9.6). `result` is the type of the task's value; `stack` and `placement` are slots, or None for the program's stack and anywhere.
 fn spawn_task(
   mut l: Lowering,
   mut f: Frame,
@@ -8578,6 +8578,7 @@ fn spawn_task(
   closure: ValueIndex,
   result: Expression,
   is_supervised: Bool,
+  is_split: Bool,
   stack, placement: SlotIndex?,
 ) -> ValueIndex {
   kind := kind_of(mut l, given: result)
@@ -8593,6 +8594,16 @@ fn spawn_task(
     routine := panicked_routine(mut l)
     on_panic = emit_function_address(b: mut f.builder, gives: Word, function: routine)
     flag = constant(b: mut f.builder, value: 1)
+  }
+  if is_split {
+    flag = constant(
+      b:     mut f.builder,
+      value: if is_supervised {
+        3
+      } else {
+        2
+      },
+    )
   }
   stack_ := match stack {
     Some(slot) => read_slot(mut f, slot),
@@ -8646,7 +8657,8 @@ fn lower_spawn(
   }
   result := type_arguments(concrete(l, type_: expression.type_)).get(0) or unknown_type()
   split_node := l.next + size(ExpressionNode(task)) - 1
-  if split_binders(l, task).len() > 0 && !l.left_out.contains(f"{l.function} split {split_node}") {
+  is_split := split_binders(l, task).len() > 0
+  if is_split && !l.left_out.contains(f"{l.function} split {split_node}") {
     function := l.function
     report(
       mut l,
@@ -8674,6 +8686,7 @@ fn lower_spawn(
     closure,
     result,
     is_supervised,
+    is_split,
     stack: stack_,
     placement,
   )
@@ -8882,6 +8895,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
         closure,
         result:        whole,
         is_supervised: arm.supervised_,
+        is_split:      false,
         stack:         None,
         placement:     None,
       )
