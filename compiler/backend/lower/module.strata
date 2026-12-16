@@ -117,7 +117,6 @@ use bytes.sha256.hexadecimal
 use syntax.computed.computed_by
 use syntax.walk.{
   Node,
-  push_children,
   size,
   children,
   ClauseNode,
@@ -393,7 +392,6 @@ use stored.numbers.{
 }
 use stored.identity.{TypeIdentity, identity_of, same_type}
 use stored.types.{
-  changes_in_substitution,
   RecordField,
   folded_arithmetic,
   fields_of,
@@ -629,10 +627,6 @@ type Lowering = {
   made: Set[String] = Set {},
   /// The keys of the types `note_held_in_types` looked into.
   types_seen: Set[TypeIdentity] = Set {},
-  /// `concrete` of each closed type met so far (one with no type parameter, `Self` or refinement where substitution looks): the same in every instance, so kept across waves.
-  closed_concrete: Dict[Expression, Expression] = Dict {},
-  /// The closed types this instance added to `closed_concrete`, and their `concrete`, in order.
-  closed_added: [](Expression, Expression) = [],
   /// The routines a precompiled library defines (`lower_library`), by name: asked for, they are called, not lowered.
   library: Set[String] = Set {},
   /// Whether a function takes its parameter as a view (`takes_view`), by `view_key`; a function being looked into counts as taking it.
@@ -661,8 +655,6 @@ type InstanceLowered = {
   needs_tag: Set[Id],
   /// What `takes_view` found while lowering it.
   view_found: []ViewFound,
-  /// The closed types' `concrete` it worked out, in order.
-  closed_added: [](Expression, Expression),
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -686,8 +678,6 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
   match type_ {
     Some(found) => if found.form is SelfType {
       l.self_type
-    } else if !l.binds_numbers && l.closed_concrete.get(found) is Some(done) {
-      done
     } else {
       named := without_names(
         index: l.index,
@@ -708,42 +698,6 @@ fn concrete(l: Lowering, type_: Expression?) -> Expression {
       }
     },
     None => unknown_type(),
-  }
-}
-
-/// Puts `concrete` of each closed type the function's parameters, result and body are of in `l.closed_concrete`, when no number is bound.
-fn note_closed_types(mut l: Lowering, interface: Interface) {
-  if l.binds_numbers {
-    return
-  }
-  note_closed_type(mut l, type_: interface.result)
-  for parameter in interface.parameters {
-    note_closed_type(mut l, type_: parameter.type_)
-  }
-  mut waiting: []Node = []
-  match interface.body {
-    Some(body) => mut waiting.push(ExpressionNode(body)),
-    None => {},
-  }
-  while waiting.len() > 0 {
-    node := mut waiting.pop() or break
-    match node {
-      ExpressionNode(expression) => match expression.type_ {
-        Some(found) => note_closed_type(mut l, type_: found),
-        None => {},
-      },
-      _ => {},
-    }
-    push_children(node, into: mut waiting)
-  }
-}
-
-/// Puts `concrete` of `type_` in `l.closed_concrete` when it is closed and not there yet.
-fn note_closed_type(mut l: Lowering, type_: Expression) {
-  if !changes_in_substitution(type_) && l.closed_concrete.get(type_) is None {
-    done := concrete(l, type_)
-    mut l.closed_concrete.insert(key: type_, value: done)
-    mut l.closed_added.push((type_, done))
   }
 }
 
@@ -14214,7 +14168,6 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     },
     _ => {},
   }
-  note_closed_types(mut l, interface)
   machine := machine_positions(parameters: interface.parameters.len(), views: instance.views)
   mut f := new_frame(
     name:       instance.name,
@@ -15721,7 +15674,6 @@ fn lower_pending(mut _l: Lowering) {
       confused: Set {},
       needs_tag: Set {},
       made: Set {},
-      closed_added: [],
       view_found: [],
     }
     spread_fold(context, items: wave, work: lower_apart, into: mut _l, combine: merge_lowered)
@@ -15761,7 +15713,6 @@ fn lower_apart(context: Lowering, position: usize, instance: Instance) -> Instan
     confused: l.confused,
     needs_tag: l.needs_tag,
     view_found: l.view_found,
-    closed_added: l.closed_added,
   }
 }
 
@@ -15804,11 +15755,6 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
   }
   mut l.confused.insert_all(lowered.confused)
   mut l.needs_tag.insert_all(lowered.needs_tag)
-  for (type_, done) in lowered.closed_added {
-    if l.closed_concrete.get(type_) is None {
-      mut l.closed_concrete.insert(key: type_, value: done)
-    }
-  }
   for found in lowered.view_found {
     mut l.view_takers.insert(key: found.key, value: found.taken)
   }
