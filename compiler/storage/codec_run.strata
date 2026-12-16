@@ -1,6 +1,6 @@
 //! A run's names for the tree codec (`syntax.codec`): each module's path and each top-level definition's name path, so a module's keys are written by name and read back renumbered into another run.
 
-use syntax.tree.{Expression, Module, ModulePath}
+use syntax.tree.{Expression, Module, ModulePath, put_types_first, take_types_first}
 use syntax.walk.without_places
 use syntax.program.{Package, PackageModule}
 use syntax.codec.{
@@ -90,6 +90,7 @@ pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
     types: Dict {},
     by_place: true,
   }
+  put_types_first(mut writer, types: placed.types)
   placed.module.encode(mut writer)
   mut whole := TreeWriter { ...writer, out: [], by_place: false }
   put_key_table(writer: mut whole, keys: writer.keys_written)
@@ -118,6 +119,7 @@ pub fn decoded_module_types(
     types: [],
   }
   take_key_table(mut reader)!
+  take_types_first(mut reader)!
   module := decoded_tree(mut reader)!
   (module, reader.types)
 }

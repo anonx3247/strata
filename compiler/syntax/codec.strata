@@ -17,6 +17,8 @@ pub type TreeWriter = {
   pub types: Dict[[]u8, u64],
   /// Whether a key of another module is written by its place in `keys_written` (`put_key`), else by its module's path and its name or number.
   pub by_place: Bool = false,
+  /// The place `put_type` gave each of the module's types written before its tree (`put_types_first`), by the type's place in the module (`Expression.place`).
+  pub table_places: []u64 = [],
   /// The place of each key of another module written so far, by its packed key.
   pub key_places: Dict[u64, u64] = Dict {},
   /// Each key of another module written so far, packed, in the order first written.

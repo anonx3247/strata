@@ -1700,7 +1700,11 @@ impl Rewrite for PlacesCleared {
     Expression { ...map_expression(expression: _expression, change: self), type_, place: 0 }
   }
   fn pattern(self, _pattern: Pattern) -> Pattern {
-    map_pattern(pattern: _pattern, change: self)
+    type_ := match _pattern.type_ {
+      Some(held) => Some(self.expression(held)),
+      None => None,
+    }
+    Pattern { ...map_pattern(pattern: _pattern, change: self), type_ }
   }
   fn statement(self, _statement: Statement) -> Statement {
     map_statement(statement: _statement, change: self)
