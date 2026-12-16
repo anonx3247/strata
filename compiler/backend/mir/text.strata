@@ -72,6 +72,7 @@ use backend.mir.{
   ReturnValue,
   ReturnNothing,
   Unreachable,
+  routines_of,
 }
 
 pub fn type_text(_type: ValueType) -> String {
@@ -263,7 +264,7 @@ pub fn program_text(_program: Program) -> String {
   for declared in _program.externs {
     mut lines.push(extern_text(declared))
   }
-  for function in _program.functions {
+  for function in routines_of(program: _program) {
     mut lines.push("")
     routine_lines(function, mut lines)
   }

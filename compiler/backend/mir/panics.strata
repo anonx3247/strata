@@ -11,6 +11,8 @@ use backend.mir.{
   Unreachable,
   TextAddress,
   CallNamed,
+  routines_of,
+  encode,
 }
 use backend.mir.control.unreached_removed
 use backend.mir.model.{World, Ignored, run, agree}
@@ -18,7 +20,9 @@ use backend.mir.model.{World, Ignored, run, agree}
 /// A program whose routines each keep one panic block per text (`routine_panics_merged`).
 pub fn panics_merged(program: Program) -> Program {
   mut merged := program
-  merged.functions = [routine_panics_merged(routine) for routine in program.functions]
+  merged.functions = [encode(routine: routine_panics_merged(routine)) for routine in routines_of(
+    program,
+  )]
   merged
 }
 

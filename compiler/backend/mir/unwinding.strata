@@ -12,13 +12,22 @@ use backend.mir.{
   Counted,
   CallNamed,
   CallAddress,
-  FunctionAddress,
   is_counted,
   value_kind,
   slot_kind,
   held_step,
   held_at_starts,
   credits_step,
+  Code,
+  block_count,
+  instructions_of,
+  name_at,
+  opcode_at,
+  routines_of,
+  CallAddressOpcode,
+  CallNamedOpcode,
+  FunctionAddressOpcode,
+  first_of,
 }
 
 /// The C functions of the runtime that may stop the running task (a panic, a cancellation, a wait a cancellation ends), by symbol: a call of any other C function never unwinds.
@@ -93,7 +102,7 @@ pub fn program_unwinds(program: Program) -> Unwinds {
 
 /// The routines a supervised task may run: from the bodies of supervised tasks (every routine, with `every_task_supervised`), each routine one of them calls or takes the address of (a task it starts counts as supervised, SPEC.md 9.2), and, once one of them calls through an address, every routine whose address the program takes.
 pub fn supervised_reach(program: Program) -> Set[String] {
-  all := set([routine.name for routine in program.functions])
+  all := set([routine.header.name for routine in program.functions])
   if program.every_task_supervised {
     return all
   }
@@ -102,17 +111,23 @@ pub fn supervised_reach(program: Program) -> Set[String] {
   mut addressed: Set[String] = Set {}
   mut calling_addresses: Set[String] = Set {}
   for routine in program.functions {
-    for block in routine.blocks {
-      for instruction in block.instructions {
-        match instruction.operation {
-          CallNamed { function, .. } => if all.contains(function) {
-            mut edges.push((routine.name, function))
+    for block_at in 0..block_count(code: routine) {
+      for at in instructions_of(code: routine, block: block_at) {
+        match opcode_at(code: routine, at) {
+          CallNamedOpcode => {
+            function := name_at(code: routine, number: first_of(code: routine, at))
+            if all.contains(function) {
+              mut edges.push((routine.header.name, function))
+            }
           },
-          FunctionAddress(function) => if all.contains(function) {
-            mut edges.push((routine.name, function))
-            mut addressed.insert(function)
+          FunctionAddressOpcode => {
+            function := name_at(code: routine, number: first_of(code: routine, at))
+            if all.contains(function) {
+              mut edges.push((routine.header.name, function))
+              mut addressed.insert(function)
+            }
           },
-          CallAddress { .. } => mut calling_addresses.insert(routine.name),
+          CallAddressOpcode => mut calling_addresses.insert(routine.header.name),
           _ => {},
         }
       }
@@ -140,9 +155,9 @@ pub fn supervised_reach(program: Program) -> Set[String] {
 
 /// A supervised task's reach holds what its routines call: a routine of `program` that a routine in `supervised_reach` calls is in it too.
 law supervised_reach_holds_callees(program: Program, caller, callee: String)
-  requires program.functions.any(found -> found.name == callee)
+  requires routines_of(program).any(found -> found.name == callee)
     && supervised_reach(program).contains(caller)
-    && program.functions.any(found -> found.name == caller
+    && routines_of(program).any(found -> found.name == caller
       && found.blocks.any(block -> block.instructions.any(instruction -> match instruction.operation {
         CallNamed { function, .. } => function == callee,
         _ => false,
@@ -163,20 +178,39 @@ pub fn may_unwind(operation: Operation, foreign, stopping, calm: Set[String]) ->
   }
 }
 
+/// `may_unwind` of instruction `at`.
+pub fn may_unwind_at(code: Code, at: usize, foreign, stopping, calm: Set[String]) -> Bool {
+  match opcode_at(code, at) {
+    CallAddressOpcode => true,
+    CallNamedOpcode => {
+      function := name_at(code, number: first_of(code, at))
+      if foreign.contains(function) {
+        stopping.contains(function)
+      } else {
+        !calm.contains(function)
+      }
+    },
+    _ => false,
+  }
+}
+
 /// The routines of `program` that never stop the running task: the largest set of them none of whose calls may unwind (`may_unwind`) when the set is `calm`. A routine not in the program (a library's) or reached through an address may stop.
 pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[String] {
-  all := set([routine.name for routine in program.functions])
+  all := set([routine.header.name for routine in program.functions])
   mut stops: Set[String] = Set {}
   mut calls: [](String, String) = []
   for routine in program.functions {
-    for block in routine.blocks {
-      for instruction in block.instructions {
-        if may_unwind(operation: instruction.operation, foreign, stopping, calm: all) {
-          mut stops.insert(routine.name)
+    for block_at in 0..block_count(code: routine) {
+      for at in instructions_of(code: routine, block: block_at) {
+        if may_unwind_at(code: routine, at, foreign, stopping, calm: all) {
+          mut stops.insert(routine.header.name)
         }
-        match instruction.operation {
-          CallNamed { function, .. } => if all.contains(function) {
-            mut calls.push((function, routine.name))
+        match opcode_at(code: routine, at) {
+          CallNamedOpcode => {
+            function := name_at(code: routine, number: first_of(code: routine, at))
+            if all.contains(function) {
+              mut calls.push((function, routine.header.name))
+            }
           },
           _ => {},
         }

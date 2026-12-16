@@ -1,6 +1,6 @@
 //! `noalloc` (SPEC.md 10.10): which routines of a counted program make no block, worked out over the call graph, and the problems of the routines marked `noalloc` that may make one.
 
-use backend.mir.{Program, Routine, Instruction, CallNamed, CallAddress, Unique}
+use backend.mir.{Program, Routine, Instruction, CallNamed, CallAddress, Unique, routines_of}
 
 /// Why a routine may make a block: an instruction of its own, or a call of a routine that may.
 pub type Allocation =
@@ -137,13 +137,13 @@ fn routine_reach(routine: Routine, routines: Dict[String, Routine]) -> Reach {
 /// The routines of a program that may make a block, each with why (`Allocation`): the least set closed under calls, so every routine left out makes no block, recursion included (the greatest `noalloc` set).
 pub fn allocating_routines(program: Program) -> Dict[String, Allocation] {
   mut routines: Dict[String, Routine] = Dict {}
-  for routine in program.functions {
+  for routine in routines_of(program) {
     mut routines.insert(key: routine.name, value: routine)
   }
   mut callers: Dict[String, []String] = Dict {}
   mut allocating: Dict[String, Allocation] = Dict {}
   mut waiting: []String = []
-  for routine in program.functions {
+  for routine in routines_of(program) {
     reach := routine_reach(routine, routines)
     for callee in reach.callees {
       mut listed := mut callers.swap(key: callee, value: []) or []
@@ -174,7 +174,7 @@ pub fn allocating_routines(program: Program) -> Dict[String, Allocation] {
 pub fn noalloc_routines(program: Program) -> Set[String] {
   allocating := allocating_routines(program)
   mut found: Set[String] = Set {}
-  for routine in program.functions {
+  for routine in routines_of(program) {
     if !allocating.contains(routine.name) {
       mut found.insert(routine.name)
     }
@@ -217,7 +217,7 @@ pub fn noalloc_problems(program: Program) -> []String {
   }
   allocating := allocating_routines(program)
   mut problems: []String = []
-  for routine in program.functions {
+  for routine in routines_of(program) {
     if is_marked(name: routine.name, marked: program.noalloc_marked)
       && allocating.contains(routine.name) {
       mut problems.push(

@@ -20,6 +20,8 @@ use backend.mir.{
   ReturnValue,
   ReturnNothing,
   values_read,
+  routines_of,
+  encode,
 }
 use backend.mir.stages.{Stage, at_stage}
 use backend.mir.model.{World, Counts, run, agree}
@@ -27,7 +29,7 @@ use backend.mir.model.{World, Counts, run, agree}
 /// A program with the self tail calls of each routine made loops (`routine_looped`).
 pub fn self_tail_calls_looped(program: Program) -> Program {
   mut looped := program
-  looped.functions = [routine_looped(routine) for routine in program.functions]
+  looped.functions = [encode(routine: routine_looped(routine)) for routine in routines_of(program)]
   looped
 }
 

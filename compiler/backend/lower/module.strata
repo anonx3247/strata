@@ -248,6 +248,7 @@ use backend.mir.{
   mask_like,
   is_vector,
   Nothing,
+  encode,
 }
 use backend.mir.builder.{
   is_word_constant,
@@ -16325,7 +16326,10 @@ fn lowered_program(mut l: Lowering, entry: String, every_task_supervised: Bool =
   parts := aggregate_parts(mut l)
   settle_types(
     program: Program {
-      functions: placed_polls(routines: l.routines, releases: owned_releases(l)),
+      functions: [encode(routine) for routine in placed_polls(
+        routines: l.routines,
+        releases: owned_releases(l),
+      )],
       externs: l.foreign.values(),
       texts: l.texts,
       integers: l.integers,

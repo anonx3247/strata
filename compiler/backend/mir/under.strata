@@ -47,6 +47,8 @@ use backend.mir.{
   IntegerConstant,
   ReturnNothing,
   successors,
+  encode,
+  routines_of,
 }
 use backend.mir.destinations.values_reaching
 
@@ -93,22 +95,23 @@ pub fn allocations_under(program: Program) -> Program {
   if !program.externs.any(external -> external.name == UNDER_BEGIN) {
     return program
   }
+  routines := routines_of(program)
   mut by_name: Dict[String, Routine] = Dict {}
-  for routine in program.functions {
+  for routine in routines {
     mut by_name.insert(key: routine.name, value: routine)
   }
   marked := Marked {
-    slots: marker_routines(program, position: 1),
-    sizes: marker_routines(program, position: 2),
-    fillers: marker_routines(program, position: 3),
-    freers: marker_routines(program, position: 5),
-    last_freers: marker_routines(program, position: 6),
-    droppers: marker_routines(program, position: 7),
-    closure_droppers: marker_routines(program, position: 8),
+    slots: marker_routines(routines, position: 1),
+    sizes: marker_routines(routines, position: 2),
+    fillers: marker_routines(routines, position: 3),
+    freers: marker_routines(routines, position: 5),
+    last_freers: marker_routines(routines, position: 6),
+    droppers: marker_routines(routines, position: 7),
+    closure_droppers: marker_routines(routines, position: 8),
   }
   mut functions: []Routine = []
   mut wanted: []Wanted = []
-  for routine in program.functions {
+  for routine in routines {
     mut functions.push(routine_marked(routine, initial: NOWHERE, by_name, marked, mut wanted))
   }
   mut made: Set[String] = Set {}
@@ -128,13 +131,13 @@ pub fn allocations_under(program: Program) -> Program {
       None => {},
     }
   }
-  shared := allocator_routines(program, by_name)
+  shared := allocator_routines(routines, by_name)
   mut result := program
-  result.functions = [if shared.contains(routine.name) {
+  result.functions = [encode(routine: if shared.contains(routine.name) {
     shared_routine(routine)
   } else {
     routine
-  } for routine in functions]
+  }) for routine in functions]
   result.externs = program.externs.filter(
     external -> external.name != UNDER_BEGIN && external.name != UNDER_END,
   )
@@ -419,9 +422,9 @@ fn shared_routine(routine: Routine) -> Routine {
 }
 
 /// The routines the begin markers name (an allocator's allocation, its freers and their helpers) and those they call, transitively: what an allocation under an allocator runs, copied into every part so its calls are inlined.
-fn allocator_routines(program: Program, by_name: Dict[String, Routine]) -> Set[String] {
+fn allocator_routines(routines: []Routine, by_name: Dict[String, Routine]) -> Set[String] {
   mut pending: []String = []
-  for routine in program.functions {
+  for routine in routines {
     addresses := function_addresses(routine)
     for block in routine.blocks {
       for instruction in block.instructions {
@@ -464,9 +467,9 @@ fn allocator_routines(program: Program, by_name: Dict[String, Routine]) -> Set[S
 }
 
 /// The routine a begin marker names at `position`, by the allocation routine it names first.
-fn marker_routines(program: Program, position: usize) -> Dict[String, String] {
+fn marker_routines(routines: []Routine, position: usize) -> Dict[String, String] {
   mut copiers: Dict[String, String] = Dict {}
-  for routine in program.functions {
+  for routine in routines {
     addresses := function_addresses(routine)
     for block in routine.blocks {
       for instruction in block.instructions {

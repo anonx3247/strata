@@ -66,9 +66,12 @@ use backend.mir.{
   VectorOperator,
   MemoryWidth,
   Whole,
-}
-use backend.mir.flat.{
+  CallNamedOpcode,
   Code,
+  IntegerConstantOpcode,
+  ReadSlotOpcode,
+  SameOpcode,
+  WriteSlotOpcode,
   code_with_header,
   type_number,
   kind_number,
@@ -120,14 +123,9 @@ use backend.mir.flat.{
   second_value,
   defines_at,
   callee_at,
-  IntegerConstantOpcode,
-  ReadSlotOpcode,
-  SameOpcode,
   gives_number,
   set_gives,
   made_sign_extension,
-  WriteSlotOpcode,
-  CallNamedOpcode,
 }
 
 /// A function being built, as flat code (`Code`): the instructions of every block closed so far and of the open one, `current`, whose instructions are those of `code` from `open_start` on. A closed block's are `closed_start[b]` up to `closed_end[b]`, and it ends with `ends[b]`. `value_types` is by value, a number in `code.types`; `value_kinds` by value up to the last one given a kind (`kind_number`), 0 past it.

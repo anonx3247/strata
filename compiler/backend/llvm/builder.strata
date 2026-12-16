@@ -132,6 +132,8 @@ use backend.mir.{
   ReturnValue,
   ReturnNothing,
   Unreachable,
+  Code,
+  decode,
 }
 use backend.mir.text.type_text
 use backend.mir.unwinding.{DropChains, shared_chain, chained}
@@ -291,7 +293,8 @@ pub type BuildPlan = {
 type RoutinePiece = { uses: FunctionUses, hash: HashedText, digest: String }
 
 /// The piece of `function`, the `position`th.
-fn routine_piece(nothing: (), position: usize, function: Routine) -> RoutinePiece {
+fn routine_piece(nothing: (), position: usize, code: Code) -> RoutinePiece {
+  function := decode(code)
   digest := f"{function.hash()}"
   text := hashed(digest)
   RoutinePiece {
@@ -381,7 +384,7 @@ pub type ModulePlan = {
   pub integers:      [](usize, Int),
   pub integer_count: usize,
   pub declared:      [](String, Signature),
-  pub functions:     []Routine,
+  pub functions:     []Code,
   /// The hash of each function's mid-level IR (`hash`) in decimal, as `functions` orders them.
   pub digests: []String,
   /// The program's index of each of `texts` and of each of `integers`, in their order: with `digests` they give the functions as numbered.
@@ -476,7 +479,7 @@ pub fn module_plan(plan: BuildPlan, position: usize) -> ModulePlan {
       None => {},
     }
   }
-  mut functions: []Routine = []
+  mut functions: []Code = []
   mut digests: []String = []
   for at in [at for at in run.from..run.to] + contents.shared {
     match program.functions.get(at) {
@@ -768,11 +771,15 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
     {
       made := function_named(
         module,
-        name:  llvm_name(function.name),
-        type_: signature_type(types, parameters: function.parameters, result: function.result),
+        name:  llvm_name(function.header.name),
+        type_: signature_type(
+          types,
+          parameters: function.header.parameters,
+          result:     function.header.result,
+        ),
       )
       add_function_attribute(function: made, attribute: types.frame_pointer)
-      if always_inlined(function.name) || function.shared {
+      if always_inlined(function.header.name) || function.header.shared {
         add_function_attribute(function: made, attribute: types.always_inline)
       }
       mut defined.push(made)
@@ -785,7 +792,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       Some(made) => {
         if index >= part.defined_count {
           set_linkage(global: made, linkage: AvailableExternallyLinkage)
-        } else if part.shares_instances && shared_between_programs(name: function.name) {
+        } else if part.shares_instances && shared_between_programs(name: function.header.name) {
           set_linkage(global: made, linkage: WeakOdrLinkage)
         }
         body(
@@ -796,7 +803,7 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
           integers,
           text_numbers:    part.text_numbers,
           integer_numbers: part.integer_numbers,
-          function,
+          function:        decode(code: function),
           made,
         )
       },
@@ -2487,7 +2494,7 @@ pub fn fallback_plan(
   groups: usize where it > 0,
 ) -> ModulePlan {
   program := plan.program
-  mut functions: []Routine = []
+  mut functions: []Code = []
   mut digests: []String = []
   mut defined: Set[String] = Set {}
   mut called := set(plan.exported)
@@ -2496,12 +2503,12 @@ pub fn fallback_plan(
   mut at: usize = 0
   mut left: usize = 0
   for function in program.functions {
-    if names.contains(function.name) {
+    if names.contains(function.header.name) {
       left += 1
       if (left - 1) % groups == group {
         mut functions.push(function)
         mut digests.push(plan.digests.get(at) or "")
-        mut defined.insert(function.name)
+        mut defined.insert(function.header.name)
         match plan.uses.get(at) {
           Some(uses) => {
             for name in uses.called {
