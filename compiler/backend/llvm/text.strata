@@ -1218,7 +1218,7 @@ pub noalloc fn hashed(_text: String) -> HashedText {
   }
   while at < count
     invariant at <= count {
-    hash = hash.wrapping_mul(step).wrapping_add(usize(_text.byte_at(at)))
+    hash = _text.byte_at(at) |> usize |> hash.wrapping_mul(step).wrapping_add
     power = power.wrapping_mul(step)
     at += 1
   }
