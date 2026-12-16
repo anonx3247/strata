@@ -886,11 +886,18 @@ pub fn verify_packages(
     return 1
   }
   provable_ones := provable(walk, package)
-  placed_ones := law_ordered(mut walk, placed: provable_ones)
-  supporting := laws_relied_on(mut walk, placed: placed_ones, selector)
+  supporting := laws_relied_on(mut walk, placed: provable_ones, selector)
+  mut wanted_ones: []Placed = []
+  for placed in provable_ones {
+    if wanted_by(selector, name: shown_name(walk, placed))
+      || supporting.contains(key_text(placed.function.id, table)) {
+      mut wanted_ones.push(placed)
+    }
+  }
+  placed_ones := law_ordered(mut walk, placed: wanted_ones)
   mut proven_laws: Dict[String, Bool] = Dict {}
   mut law_names: Dict[String, String] = Dict {}
-  for placed in placed_ones {
+  for placed in provable_ones {
     if placed.function.form is (Law { .. }) {
       mut law_names.insert(
         key:   key_text(placed.function.id, table),
