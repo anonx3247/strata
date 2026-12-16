@@ -53,8 +53,7 @@ pub fn placed_flat_module(
         PatternNode(pattern) => pattern.type_,
         _ => None,
       }
-      place_type(mut placed, module_id, type_)
-      mut types.push(place_number(placed, type_))
+      mut types.push(place_type(mut placed, module_id, type_))
     }
     flat.types = types
     mut given_flats.push(flat)
@@ -70,26 +69,20 @@ pub fn placed_flat_module(
   )
 }
 
-/// A node type's place within its module plus 1, as `FlatDefinition.types` holds it; 0 for none.
-fn place_number(placed: PlacedTypes, type_: Expression?) -> u32 {
+/// Gives `type_` a place when it has none yet, and gives its place plus 1 as `FlatDefinition.types` holds it; 0 for none.
+fn place_type(mut placed: PlacedTypes, module_id: u32, type_: Expression?) -> u32 {
   match type_ {
     Some(held) => match placed.places.get(held) {
-      Some(place) => wrap_u32(place & 4294967295),
-      None => 0,
+      Some(place) => u32(place & 4294967295) except 0,
+      None => {
+        number := placed.types.len() + 1
+        place := type_key_of_place(module: module_id, place: placed.types.len())
+        mut placed.places.insert(key: held, value: place)
+        mut placed.types.push(Expression { ...held, place })
+        u32(number) except 0
+      },
     },
     None => 0,
-  }
-}
-
-/// Gives `type_` a place when it has none yet.
-fn place_type(mut placed: PlacedTypes, module_id: u32, type_: Expression?) {
-  match type_ {
-    Some(held) => if placed.places.get(held) is None {
-      place := type_key_of_place(module: module_id, place: placed.types.len())
-      mut placed.places.insert(key: held, value: place)
-      mut placed.types.push(Expression { ...held, place })
-    },
-    None => {},
   }
 }
 

@@ -408,7 +408,7 @@ fn add_postorder(
     placed := add_postorder(node: child, mut flat, mut bodies, mut owners, mut pending, mut found)
     mut found.push(placed)
   }
-  index := wrap_u32(flat.nodes.len())
+  index := u32(flat.nodes.len()) except 0
   mut flat.nodes.push(node)
   mut flat.kinds.push(kind_of(node))
   mut flat.parents.push(0)
@@ -417,7 +417,7 @@ fn add_postorder(
     mut flat.children.push(child)
     mut flat.parents.put(index: usize(child), item: index + 1)
   }
-  mut flat.child_starts.push(wrap_u32(flat.children.len()))
+  mut flat.child_starts.push(u32(flat.children.len()) except 0)
   while found.len() > mark {
     _ := mut found.pop()
   }
