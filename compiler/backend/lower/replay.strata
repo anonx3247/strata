@@ -76,8 +76,7 @@ pub fn reaching(index: Index, changed: Set[Id]) -> Set[Id] {
   while grew {
     grew = false
     for type_ in types {
-      if !reached.contains(type_.key)
-        && mentions(node: type_.node, keys: reached) {
+      if !reached.contains(type_.key) && mentions(node: type_.node, keys: reached) {
         mut reached.insert(type_.key)
         grew = true
       }

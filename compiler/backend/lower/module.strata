@@ -709,7 +709,7 @@ type InstanceLowered = {
   confused:  Set[String],
   needs_tag: Set[Id],
   /// What `takes_view` found while lowering it.
-  view_found: []ViewFound,
+  view_found:   []ViewFound,
   kind_lookups: []KindLookup,
 }
 
