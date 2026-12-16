@@ -964,19 +964,22 @@ fn in_block(shape: MemberShape) -> Bool {
       || shape.held is AsPointer)
 }
 
-/// The member of a sum held as its payload's pointer, when there is one. Every other member must be an atom, or a block could be either: the payload is then noted in `confused`, and lowering runs again with its `Some` in a block.
+/// The member of a sum held as its payload's pointer or as its payload, when there is one. Every other member must be an atom, or a block could be either; beside a member held as its payload, the one other member, if any, is `None`, or a word could be either: the payload is then noted in `confused`, and lowering runs again with its `Some` in a block.
 fn pointer_member(mut l: Lowering, shapes: []MemberShape) -> MemberShape? {
   mut found: MemberShape? = None
   mut others := 0
+  mut atoms := 0
   for shape in shapes {
-    if shape.held is AsPointer {
+    if shape.held is AsPointer || shape.held is AsPayload {
       found = Some(shape)
     } else if !shape.atom {
       others += 1
+    } else {
+      atoms += 1
     }
   }
   match found {
-    Some(shape) => if others > 0 {
+    Some(shape) => if others > 0 || shape.held is AsPayload && atoms > 1 {
       mut l.confused.insert(
         type_key(
           without_names(index: l.index, type_: shape.payload or unknown_type()),
@@ -1004,6 +1007,9 @@ fn sum_tag(mut l: Lowering, mut f: Frame, value: ValueIndex, shapes: []MemberSha
   }
   match pointer_member(mut l, shapes) {
     Some(shape) => {
+      if shape.held is AsPayload {
+        return payload_tag(mut f, value, none: none_tag(l), own: shape.tag)
+      }
       limit := constant(b: mut f.builder, value: tag_limit())
       small := emit(
         b:         mut f.builder,
@@ -1036,6 +1042,46 @@ fn sum_tag(mut l: Lowering, mut f: Frame, value: ValueIndex, shapes: []MemberSha
     },
     None => tag_of(mut f, value),
   }
+}
+
+/// The tag of `None`, the one atom beside a member held as its payload.
+fn none_tag(l: Lowering) -> Int {
+  match core_key(index: l.index, name: "core:types.None") {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(AtomEntry { tag, .. }) => tag,
+      _ => 0,
+    },
+    None => 0,
+  }
+}
+
+/// The tag of an option held as its payload (`AsPayload`): `none` when the word is `None`'s, else `own`, the tag of `Some`. It is read the same whether the shapes the match sees list `None` or `Some` alone.
+fn payload_tag(mut f: Frame, value: ValueIndex, none, own: Int) -> ValueIndex {
+  atom_word := constant(b: mut f.builder, value: none)
+  same := emit(
+    b:         mut f.builder,
+    gives:     Bit,
+    operation: Compare { comparison: Equal, left: value, right: atom_word },
+  )
+  chosen := word(b: mut f.builder, operation: BitWord(same))
+  zero := constant(b: mut f.builder, value: 0)
+  mask := word(
+    b:         mut f.builder,
+    operation: WordArithmetic { operator: WrappingSubtract, left: zero, right: chosen },
+  )
+  own_word := constant(b: mut f.builder, value: own)
+  apart := word(
+    b:         mut f.builder,
+    operation: WordArithmetic { operator: XorBits, left: own_word, right: atom_word },
+  )
+  flip := word(
+    b:         mut f.builder,
+    operation: WordArithmetic { operator: AndBits, left: apart, right: mask },
+  )
+  word(
+    b:         mut f.builder,
+    operation: WordArithmetic { operator: XorBits, left: own_word, right: flip },
+  )
 }
 
 /// The tag of a value of a type: `sum_tag` over its members.
@@ -2203,6 +2249,8 @@ type Wrapper =
   | InWord { signed: Bool }
   /// As the payload itself, a pointer to its block: `Some` of a type whose values are always blocks. `None`, an atom, is below the tag limit, where no block is.
   | AsPointer
+  /// As the payload itself: `Some` of a sum whose values are words (`payload_in_word`). `None` is its own atom's tag, which no value of the payload is: atom tags are unique in a program, a member held in a word is odd and at or above the tag limit, and a block's address is above it.
+  | AsPayload
   /// In place, in two words: the tag, then the value. `Some` of one plain word that no member word holds (`pair_payload`); `None` is its tag and a zero word.
   | InPair
 
@@ -2269,6 +2317,17 @@ fn word_wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
     && always_block(l, type_: plain)
     && !l.boxed.contains(type_key(plain, table: l.index.table)) {
     return AsPointer
+  }
+  if same_key(left: member, right: core_key(index: l.index, name: "core:types.Some")) {
+    concrete_payload := without_names(index: l.index, type_: concrete(l, type_: payload))
+    payload_sum := atom_owner(l, type_: concrete_payload) or concrete_payload
+    if atoms_only(l, type_: payload_sum) {
+      return InWord { signed: false }
+    }
+    if payload_in_word(l, type_: payload_sum)
+      && !l.boxed.contains(type_key(payload_sum, table: l.index.table)) {
+      return AsPayload
+    }
   }
   range := refined_bounds(index: l.index, type_: payload)
   if is_int(index: l.index, type_: plain) {
@@ -2840,6 +2899,43 @@ fn plain_scalar(l: Lowering, type_: Expression, depth: usize) -> Bool {
   atoms_only(l, type_: plain) || held_inline(l, type_: plain, depth: depth + 1)
 }
 
+/// Whether `Some` of a type can be held as the payload itself (`AsPayload`): a named sum with no type parameters (a member written as a type names its sum without them), not `distinct`, not of atoms only, not an option nor one whose members, its unions' included, are `None` or `Some`, whose values are one word.
+fn payload_in_word(l: Lowering, type_: Expression) -> Bool {
+  key := head_key(type_) or { return false }
+  if atoms_only(l, type_)
+    || !(machine_type(l, type_: type_) is Word)
+    || same_key(left: key, right: core_key(index: l.index, name: "core:types.Option")) {
+    return false
+  }
+  match entry_of(index: l.index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { distinct_: false, type_parameters, value } => match unrefined(value).form {
+        SumType { .. } => {
+          if type_parameters.len() > 0 {
+            return false
+          }
+          mut shapes: []MemberShape = []
+          member_shapes(l, type_, found: mut shapes)
+          none := none_tag(l)
+          !shapes.any(shape -> shape.atom && shape.tag == none || shape.name == "Some")
+        },
+        _ => false,
+      },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The sum a type is one member of, when it is one (an atom, or a member as `Some(CMark("("))` types it): `Some` of the member is held as `Some` of its sum is, so that the two compare.
+fn atom_owner(l: Lowering, type_: Expression) -> Expression? {
+  match entry_of(index: l.index, key: head_key(type_)?) {
+    Some(AtomEntry { owner, .. }) => Expression { type_: None, form: Global { key: owner.id } },
+    Some(MemberEntry { owner, .. }) => Expression { type_: None, form: Global { key: owner.id } },
+    _ => None,
+  }
+}
+
 /// Whether a type is a named sum whose members are all atoms: its values are their tags.
 fn atoms_only(l: Lowering, type_: Expression) -> Bool {
   match head_key(type_) {
@@ -3079,6 +3175,11 @@ law in_word_is_no_atom(tag, contents: Int)
   requires 0 <= tag < tag_limit() && 0 <= contents && contents < contents_limit()
   holds in_word(tag, contents) >= tag_limit()
 
+/// An atom's tag fits the 32 bits of a member held in a word: `Some` of a sum of atoms holds its payload's tag there, with no block.
+law atom_tag_fits_in_word(tag: Int)
+  requires 0 <= tag < tag_limit()
+  holds tag < contents_limit()
+
 /// A member held in a word is no block's address: an address is a multiple of 8.
 law in_word_is_no_address(tag, contents: Int)
   requires 0 <= tag < tag_limit() && 0 <= contents && contents < contents_limit()
@@ -3120,6 +3221,7 @@ fn atom_of(mut l: Lowering, mut f: Frame, tag: Int, type_: Expression?) -> Value
 fn wrap(mut l: Lowering, mut f: Frame, tag: Int, value: ValueIndex, held: Wrapper) -> ValueIndex {
   match held {
     AsPointer => value,
+    AsPayload => value,
     InPair => {
       tag_word := constant(b: mut f.builder, value: tag)
       emit(b: mut f.builder, gives: Aggregate { words: 2 }, operation: Assemble([tag_word, value]))
@@ -3151,6 +3253,7 @@ fn wrap(mut l: Lowering, mut f: Frame, tag: Int, value: ValueIndex, held: Wrappe
 fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
   match held {
     AsPointer => whole,
+    AsPayload => whole,
     InPair => word(b: mut f.builder, operation: ExtractWord { aggregate: whole, word: 1 }),
     InBlock => word(b: mut f.builder, operation: Load { address: whole, offset: 1 }),
     InWideBlock => emit(

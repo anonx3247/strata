@@ -1,0 +1,18 @@
+Some(true) Some(false) None
+some false
+green
+true false [Some(Red), None, Some(Green)]
+Some(true) None true
+circle 3
+empty
+named n
+big 5
+none
+Some(Empty) Some(Circle(7)) None true true
+Some(None) Some(Some(Empty)) [Some(Empty), None]
+Some(Plain) Some(Counted { release: r }) None
+unbound
+bound Plain
+bound Counted { release: x }
+out
+true false true
