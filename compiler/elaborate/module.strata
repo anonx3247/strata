@@ -134,6 +134,7 @@ use elaborate.purity.waiting_functions
 use elaborate.constants.constant_problems
 use stored.index.build_index
 use parallel.spread.spread
+use syntax.places.placed_module
 
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.
@@ -333,11 +334,11 @@ pub fn elaborate_package(
   if problems.len() > 0 {
     return problems
   }
-  mut modules: []PackageModule = []
+  mut unplaced: []PackageModule = []
   for source in written.modules {
     for work in finished {
       if work.path == source.path {
-        mut modules.push(
+        mut unplaced.push(
           PackageModule {
             path: work.path,
             module_id: work.module_id,
@@ -348,11 +349,18 @@ pub fn elaborate_package(
       }
     }
   }
+  modules: []PackageModule = spread(context: (), items: unplaced, work: with_places)
   refused := constant_problems(written, modules, dependencies)
   if refused.len() > 0 {
     return refused
   }
   Package { name: written.name, modules }
+}
+
+/// A module elaborated, with its node types placed (`placed_module`).
+fn with_places(context: (), position: usize, placed: PackageModule) -> PackageModule {
+  (module, placed_types) := placed_module(module_id: placed.module_id, module: placed.module)
+  PackageModule { ...placed, module, types: placed_types }
 }
 
 /// The calls that lend an `Owned` variable, with no `move`, to a parameter its callee keeps (SPEC.md 10.7), and that give a lambda capturing what can't cross tasks to a parameter its callee gives to a task (SPEC.md 9.6), each as a problem.

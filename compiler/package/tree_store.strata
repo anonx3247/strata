@@ -25,7 +25,7 @@ use elaborate.unused_members
 pub type Store = { pub folder: String, pub compiler: []u8 }
 
 /// The first text of an entry, naming its layout.
-let ENTRY_FORMAT: String = "strata store 5"
+let ENTRY_FORMAT: String = "strata store 6"
 
 /// The store of this machine, when `HOME` is set and the compiler's own file is found: its bytes are hashed into every key.
 pub fn machine_store(cap disk: Files, cap process: Process) -> Store? {
