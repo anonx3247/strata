@@ -63,7 +63,9 @@ fn main(
     && placed.extras.len() == 0
     && placed.values.len() == 0
     && picks(options: placed, cap terminal, cap process) {
-    picked_options(options: placed, cap disk, cap process) or { return 130 }
+    picked_options(options: placed, cap console, cap disk, cap process, cap terminal) or {
+      return 130
+    }
   } else {
     placed
   }
@@ -106,7 +108,13 @@ fn main(
 
 /// The options of a command given no target, with the one picked among the
 /// package's names; None when the picker is given up.
-fn picked_options(options: Options, cap disk: Files, cap process: Process) -> Options? {
+fn picked_options(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Options? {
   names := found_lines(
     options,
     wanted:   "",
@@ -118,7 +126,7 @@ fn picked_options(options: Options, cap disk: Files, cap process: Process) -> Op
   if names.len() == 0 {
     return options
   }
-  with_picked_target(options, lines: names, cap process)
+  with_picked_target(options, lines: names, cap console, cap disk, cap process, cap terminal)
 }
 
 /// The options with core's and std's folders from the package's strata.toml when the command line gives none (`core = "…"`, `std = "…"` in `[package]`, relative to the package, SPEC.md 9.1): they come before the environment's and a release's.

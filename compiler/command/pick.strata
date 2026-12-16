@@ -1,9 +1,27 @@
 //! Pickers (SPEC.md 14.1): a command given no target at a terminal lets the
-//! user choose one with `fzf`, each line's preview made by `strata` itself.
+//! user choose one in `std.term.pick`, each line previewed in this process
+//! from the package already loaded.
 
+use std.io.Console
+use std.fs.Files
 use std.process.Process
-use std.term.Terminal
-use command.line.{Options, core_folder_of, std_folder_of}
+use std.term.{Terminal, KeyReader, NEW_READER, next_key, measured_size, write_commands}
+use std.term.style.Paint
+use std.term.pick.{
+  Chosen,
+  GivenUp,
+  keyed_picker,
+  step,
+  drawn,
+  list_rows,
+  selected_item,
+  without_escapes,
+}
+use syntax.program.Package
+use print.settings.Settings
+use command.line.{Options, load, settings_of}
+use command.view.run_view
+use command.doc.doc_shown
 
 /// Whether a command missing its target opens a picker: standard input and
 /// output are a terminal, and `STRATA_PICKER` is not `off`.
@@ -13,28 +31,78 @@ pub fn picks(options: Options, cap terminal: Terminal, cap process: Process) -> 
     && terminal.is_terminal()
 }
 
-/// The line chosen among `lines` in `fzf` (`--ansi`, its preview the shell
-/// command `preview` with `{1}` the line's first field); None when it is
-/// given up or fzf cannot run.
-pub fn picked_line(lines: []String, preview: String, cap process: Process) -> String? {
-  finished := process.run(
-    program:   "/bin/sh",
-    arguments: [
-      "-c",
-      "fzf --ansi --delimiter '  ' --preview \"$0\" --preview-window right,60%,wrap",
-      preview,
-    ],
-    input:     joined(lines),
-  ) except { return None }
-  if finished.code != 0 {
-    return None
+/// Enters the terminal's other screen, so the picker leaves what was on it as it was.
+let ENTER_SCREEN: String = "\u{1b}[?1049h"
+
+/// Leaves the other screen.
+let LEAVE_SCREEN: String = "\u{1b}[?1049l"
+
+/// The line chosen among `lines` in a picker that fills the terminal, the
+/// selected line previewed by `preview` (given the line without its
+/// colours); None when it is given up or the terminal cannot be read.
+pub fn picked_line(
+  lines: []String,
+  preview: (String, cap disk: Files, cap console: Console) -> []String,
+  cap console: Console,
+  cap disk: Files,
+  cap terminal: Terminal,
+) -> String? {
+  raw := terminal.raw_mode() except { return None }
+  mut reader := NEW_READER
+  _ := terminal.write(ENTER_SCREEN)
+  chosen := picking(lines, preview, mut reader, cap console, cap disk, cap terminal)
+  _ := terminal.write(LEAVE_SCREEN)
+  raw.close()
+  chosen
+}
+
+/// The keys read and the picker drawn until a line is chosen or the picker
+/// given up. The preview is made again only when the selection changes.
+fn picking(
+  lines: []String,
+  preview: (String, cap disk: Files, cap console: Console) -> []String,
+  mut reader: KeyReader,
+  cap console: Console,
+  cap disk: Files,
+  cap terminal: Terminal,
+) -> String? {
+  size := measured_size(mut reader, cap terminal) except { return None }
+  rows := match usize(size.rows) {
+    Ok(count) => count,
+    Err(_) => 24,
   }
-  chosen := finished.output.split("\n").first()?
-  if chosen == "" {
-    None
-  } else {
-    chosen
+  columns := match usize(size.columns) {
+    Ok(count) => count,
+    Err(_) => 80,
   }
+  mut picker := keyed_picker(lines, keys: [first_field(line) for line in lines])
+  mut previewed: usize? = None
+  mut shown_preview: []String = []
+  loop {
+    selected := selected_item(picker)
+    if selected != previewed {
+      shown_preview = match selected {
+        Some(index) => preview(without_escapes(lines.get(index) or ""), cap disk, cap console),
+        None => [],
+      }
+      previewed = selected
+    }
+    write_commands(drawn(picker, preview: shown_preview, rows, columns), cap terminal) except {
+      return None
+    }
+    key := match next_key(mut reader, cap terminal) {
+      Ok(Some(key)) => key,
+      _ => return None,
+    }
+    (next, choice) := step(picker, key, rows: list_rows(rows))
+    picker = next
+    match choice {
+      Chosen { index } => return lines.get(index),
+      GivenUp => return None,
+      _ => (),
+    }
+  }
+  None
 }
 
 /// The first field of a picked line: the name it starts with, its escape
@@ -45,67 +113,88 @@ pub fn first_field(_line: String) -> String {
 }
 
 /// The options of a command given the target picked among its package's
-/// names, previewed by `strata COMMAND`; None when it is given up.
-pub fn with_picked_target(options: Options, lines: []String, cap process: Process) -> Options? {
-  chosen := picked_line(lines, preview: command_preview(options, cap process), cap process)?
+/// names, each previewed as the command shows it; None when it is given up.
+pub fn with_picked_target(
+  options: Options,
+  lines: []String,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap terminal: Terminal,
+) -> Options? {
+  program := match load(options, cap disk, cap process) {
+    Ok(loaded) => loaded.packages,
+    Err(_) => [],
+  }
+  command := options.command
+  settings := settings_of(options)
+  chosen := picked_line(
+    lines,
+    preview: (line, cap files, cap out) -> definition_preview(
+      program,
+      command,
+      name: first_field(line),
+      settings,
+      console: cap out,
+    ),
+    cap console,
+    cap disk,
+    cap terminal,
+  )?
   Options { ...options, extras: [first_field(chosen)] }
 }
 
-/// The shell command that previews a name: this `strata` running the same
-/// command on it, coloured and unpaged.
-fn command_preview(options: Options, cap process: Process) -> String {
-  "FORCE_COLOR=1 STRATA_PAGER=cat "
-    + quoted(process.program())
-    + " "
-    + options.command
-    + " "
-    + quoted(options.folder)
-    + " {1} --core "
-    + quoted(core_folder_of(options, cap process))
-    + " --std "
-    + quoted(std_folder_of(options, cap process))
-    + " 2>&1"
-}
-
-/// The shell command that previews a `find` line: the lines around the
-/// place it ends with, `FILE:LINE`.
-pub fn place_preview() -> String {
-  "place=$(printf %s {-1}); file=${place%:*}; line=${place##*:}; start=$((line > 6 ? line - 6 : 1)); sed -n \"${start},$((line + 12))p\" \"$file\""
-}
-
-/// A text as one shell word.
-fn quoted(_text: String) -> String {
-  "'" + _text.replace(old_: "'", new: r"'\''") + "'"
-}
-
-/// Lines as one text, each ended by a newline.
-fn joined(_lines: []String) -> String {
-  mut out := ""
-  for line in _lines {
-    out += line + "\n"
+/// A definition as `doc` shows it for `doc`, else as `view` does.
+fn definition_preview(
+  program: []Package,
+  command, name: String,
+  settings: Settings,
+  cap console: Console,
+) -> []String {
+  if program.len() == 0 {
+    return []
+  }
+  shown := if command == "doc" {
+    doc_shown(program, selector: name, settings, json: false, cap console)
+  } else {
+    run_view(
+      program,
+      selector: name,
+      level:    None,
+      kinds:    [],
+      settings,
+      json:  false,
+      paint: Paint { on: true },
+      cap console,
+    )
+  }
+  mut out: []String = []
+  for text in shown.lines {
+    out += text.split("\n")
   }
   out
 }
 
-/// A text without its `ESC [ … m` colour codes.
-fn without_escapes(_text: String) -> String {
-  mut out: []u8 = []
-  bytes := _text.bytes()
-  mut at: usize = 0
-  while at < bytes.len() {
-    if bytes[at] == 27 && at + 1 < bytes.len() && bytes[at + 1] == 91 {
-      at += 2
-      while at < bytes.len() && bytes[at] != 109 {
-        at += 1
-      }
-      at += 1
-    } else {
-      mut out.push(bytes[at])
-      at += 1
-    }
+/// The lines around the place a `find` line ends with (`FILE:LINE`), read
+/// from its file.
+pub fn place_preview(_line: String, cap disk: Files) -> []String {
+  place := _line.trimmed().split(" ").last() or ""
+  parts := place.split(":")
+  if parts.len() < 2 {
+    return []
   }
-  match text_of_bytes(out) {
-    Ok(text) => text,
-    Err(_) => _text,
+  number := (parts.last() or "").parse_int() or { return [] }
+  line := match usize(number) {
+    Ok(at) => at,
+    Err(_) => 1,
   }
+  file := place.slice(from: 0, to: place.byte_len() - (parts.last() or "").byte_len() - 1)
+  text := disk.read(file) except { return [] }
+  all := text.split("\n")
+  start := if line > 7 {
+    line - 7
+  } else {
+    0
+  }
+  all.slice(from: start.min(all.len()), to: (start + 40).min(all.len()))
 }

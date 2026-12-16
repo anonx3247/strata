@@ -3,7 +3,7 @@
 use term.keys.{Key, Character, Paste, Enter, Escape, Backspace, Up, Down, PageUp, PageDown, Control}
 use term.style.{Command, Write, MoveTo, ClearScreen, Span, Style, Basic, PLAIN}
 
-/// What a picker holds. `plain` is `items` without their escape codes, what the query is matched against; `matches` indexes `items`, best first; `selected` and `top` index `matches`.
+/// What a picker holds. `plain` holds what the query is matched against, a key for each item; `matches` indexes `items`, best first; `selected` and `top` index `matches`.
 pub type Picker = {
   pub items:    []String,
   pub plain:    []String,
@@ -22,12 +22,16 @@ pub type Choice =
   /// Escape, Ctrl-C or Ctrl-G, or Enter with nothing matching.
   | GivenUp
 
-/// A picker over lines, the query empty: every line matches, in its order.
+/// A picker over lines, the query empty: every line matches, in its order; the query is matched against each whole line.
 pub fn picker_of(_items: []String) -> Picker {
-  plain := [without_escapes(item) for item in _items]
+  keyed_picker(_items, keys: [without_escapes(item) for item in _items])
+}
+
+/// A picker whose query is matched against a key of each line (its name, say) rather than the whole line.
+pub fn keyed_picker(_items, keys: []String) -> Picker {
   Picker {
     items: _items,
-    plain,
+    plain: keys,
     query: "",
     matches: all_indices(_items.len()),
     selected: 0,
@@ -180,7 +184,34 @@ pub fn score(wanted: []u8, candidate: String) -> Int? {
     previous = Some(found)
     at = found + 1
   }
+  if contains_bytes(haystack: lower, needle: wanted) {
+    points += WHOLE
+  }
   points
+}
+
+/// Extra points for a line that holds the query as it is typed, all together.
+let WHOLE: Int = 24
+
+/// Whether some bytes appear, all together, in others.
+fn contains_bytes(haystack, needle: []u8) -> Bool {
+  if needle.len() > haystack.len() {
+    return false
+  }
+  mut start: usize = 0
+  while start <= haystack.len() - needle.len() {
+    mut same := true
+    mut at: usize = 0
+    while same && at < needle.len() {
+      same = haystack[start + at] == needle[at]
+      at += 1
+    }
+    if same {
+      return true
+    }
+    start += 1
+  }
+  false
 }
 
 /// Where a byte next appears in `lower` from an index: its first place at a word's start when there is one before the next line break's worth of text, else its first place.

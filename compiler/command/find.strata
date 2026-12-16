@@ -58,7 +58,13 @@ pub fn command(
     cap process,
   ) except problem { return failed(messages: ["strata find: " + problem], cap console) }
   if wanted == "" && picks(options, cap terminal, cap process) {
-    chosen := picked_line(lines: all, preview: place_preview(), cap process) or { return 130 }
+    chosen := picked_line(
+      lines:   all,
+      preview: (line, cap files, cap out) -> place_preview(line, disk: cap files),
+      cap console,
+      cap disk,
+      cap terminal,
+    ) or { return 130 }
     console.print(chosen)
     return 0
   }
