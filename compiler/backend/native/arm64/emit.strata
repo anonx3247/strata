@@ -207,15 +207,21 @@ pub fn emitted(
       Trap => push(mut out, instruction: Breakpoint),
     }
   }
-  mut distances: Dict[usize, s64] = Dict {}
-  for fixup in out.fixups {
-    start := starts.get(usize(fixup.block)) or 0
-    mut distances.insert(key: fixup.at, value: s64(Int(start) - Int(fixup.at)) except 0)
-  }
   mut words: []u32 = []
   mut at: usize = 0
+  mut next_fixup: usize = 0
   for instruction in out.instructions {
-    mut words.push(encoded(instruction: branched(instruction, distance: distances.get(at))))
+    distance: s64? = match out.fixups.get(next_fixup) {
+      Some(fixup) => if fixup.at == at {
+        next_fixup += 1
+        start := starts.get(usize(fixup.block)) or 0
+        s64(Int(start) - Int(at)) except Some(0)
+      } else {
+        None
+      },
+      None => None,
+    }
+    mut words.push(encoded(instruction: branched(instruction, distance)))
     at += 1
   }
   EmittedRoutine {
@@ -240,7 +246,7 @@ type CallSite = { at: usize, pad: u32 }
 /// A branch whose distance is filled once every block's start is known: the instruction at `at`, to the block `block`.
 type Fixup = { at: usize, block: u32 }
 
-/// The instructions of a routine so far, their relocations by instruction index, the branches to fill, the frame, the places of the registers and the part's symbols.
+/// The instructions of a routine so far, their relocations by instruction index, the branches to fill in the order of their instructions, the frame, the places of the registers and the part's symbols.
 type Emission = {
   instructions: []Arm64,
   relocations:  []CodeRelocation,
