@@ -1267,3 +1267,15 @@ fn positive_odd(_n: usize) -> Bool {
 /// False: 1 is positive and odd.
 law one_is_not_positive_odd()
   holds !positive_odd(1)
+
+/// A helper for `premise_too_far`: `b + 1 < a` gives `b + 2 <= a`.
+law far_below(a, b: Int)
+  requires b + 1 < a
+  holds b + 2 <= a
+  by arithmetic
+
+/// False for `a == b + 1`: a lemma's premise read from `(a <= b) == false` gets only `b < a`.
+law premise_too_far(a, b: Int)
+  requires (a <= b) == false
+  holds b + 2 <= a
+  by far_below(a, b)

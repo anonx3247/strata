@@ -45,7 +45,7 @@ grep -q "put_keeps_others .*, law: proven \[kernel" "$out/laws.txt" || { echo "F
 grep -q "converted_back .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a conversion from Int to a machine integer is not read"; failed=1; }
 grep -q ", law: proven \[kernel" "$out/laws.txt" || { echo "FAIL no law of examples/laws was read"; tail -5 "$out/laws.txt"; failed=1; }
 run 3000 300 "$next" verify examples/laws-refused --core core > "$out/refused.txt" 2>&1
-if grep ", law: proven" "$out/refused.txt" | grep -v "^main\.sized_nonzero "; then
+if grep ", law: proven" "$out/refused.txt" | grep -v "^main\.sized_nonzero \|^main\.far_below "; then
   echo "FAIL a false law was proven"; failed=1
 fi
 if grep ", assert: proven" "$out/refused.txt"; then
