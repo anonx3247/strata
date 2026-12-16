@@ -287,6 +287,8 @@ pub type Translator = {
   memory_uses: Dict[String, Int],
   /// The functions known by their contract, by key text: a function with a loop or one that calls itself, whose `ensures` and termination the ladder proved. The kernel takes one with a loop as a function of which it knows only its `ensures`, and one that calls itself as its definition and its `ensures` (`ensures_known`), on the word of the oracle `the ladder's proof of F's ensures`.
   pub contracts_proven: Set[String],
+  /// The laws with no written proof that the ladder proved with no other law's statement, by key text. The kernel takes such a law, when another law's proof cites it and its own `auto` proof fails, on the word of the oracle `the ladder's proof of law NAME` (SPEC 8.4).
+  pub laws_proven: Set[String],
 }
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
@@ -488,6 +490,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     named: None,
     memory_uses: Dict {},
     contracts_proven: Set {},
+    laws_proven: Set {},
   }
 }
 
@@ -11897,12 +11900,19 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
           steps: written,
         )!
       } else {
-        proven(
+        match proven(
           library: t.library,
           name,
           statement: for_all(binders, body: statement),
           steps:     written,
-        )!
+        ) {
+          Ok(done) => done,
+          Err(error) => if proof is None && t.busy.len() > 0 && t.laws_proven.contains(text) {
+            ladder_law(library: t.library, name, binders, statement)!
+          } else {
+            return error
+          },
+        }
       }
       t.library = result.0
       mut t.laws.insert(key: text, value: result.1)
@@ -11910,6 +11920,34 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
     },
     _ => unsupported(f"`{name}`, which is no law,"),
   }
+}
+
+/// The law `name` stating `statement` for all `binders`, cited by another law's proof, on the word of the oracle `the ladder's proof of law NAME`: a constant `NAME.by_ladder` admitted with that statement, and the theorem it gives.
+fn ladder_law(
+  library: Library,
+  name: String,
+  binders: [](String, NamedTerm),
+  statement: NamedTerm,
+) -> (Library, Theorem) ! ProofError {
+  admitted_name := f"{name}.by_ladder"
+  whole := for_all(binders, body: statement)
+  admitted := with_admitted(
+    library,
+    oracle:    f"the ladder's proof of law {name}",
+    name:      admitted_name,
+    statement: whole,
+  )!
+  proven(
+    library: admitted,
+    name,
+    statement: whole,
+    steps:     [
+      kernel_steps.Fact {
+        name: "",
+        proof: call(function: admitted_name, arguments: [Name(binder.0) for binder in binders]),
+      },
+    ],
+  )
 }
 
 /// A law whose written proof calls the law itself at smaller integers, proven by `Integer.strong_induction` over one of its integer parameters: the first one for which the kernel accepts the proof. In the proof, a call of the law is `induction.again`: the law's statement for the call's arguments, given the parameter there is at least 0 and below its value here. The `fixed` binders (a generic law's types and their dictionaries) stay the same through the induction, whose motive is then a proposition.

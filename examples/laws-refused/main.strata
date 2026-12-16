@@ -1318,3 +1318,17 @@ fn counted_to_zero(count: Int) -> Int
 law counted_below_zero()
   holds counted_to_zero(count: -1) == counted_to_zero(count: -2) + 1
   by simplify
+
+/// False: at 1 the cube is 1. The ladder refutes it.
+law cube_far(x: Int)
+  requires x >= 1
+  holds x * x * x >= x + 5
+
+/// Not proven: `cube_far` is refuted, so the kernel does not take it on the ladder's word.
+law cube_far_above(x: Int)
+  requires x >= 1
+  holds x * x * x >= x + 4
+  by {
+    cube_far(x)
+    arithmetic
+  }
