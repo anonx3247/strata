@@ -166,7 +166,7 @@ fn build_key(
     + [
       f"stack {task_stack} invariants {checks_invariants} release {release} optimizes {optimizes_code} debug {debug}",
     ]
-  hexadecimal(sha256(join(parts: written, separator: "\n").bytes()))
+  join(parts: written, separator: "\n").bytes() |> sha256 |> hexadecimal
 }
 
 /// The record of the build last written to an output: the file `path` in `folder`, holding `key` then the hash of the output's bytes.
@@ -620,7 +620,7 @@ pub fn precompiled_key(packages: []Package, left_out: Set[String]) -> String {
   written := sources
     + [f"{program_identity()}", "aarch64-apple-darwin jit -O0 fast-isel"]
     + left_out.to_list().sorted()
-  hexadecimal(sha256(join(parts: written, separator: "\n").bytes()))
+  join(parts: written, separator: "\n").bytes() |> sha256 |> hexadecimal
 }
 
 /// The library of `packages` made in `folder` (`precompiled_library`); a problem.

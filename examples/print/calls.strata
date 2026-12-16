@@ -59,6 +59,12 @@ fn piped_on_receivers(start: Int, first, second: Scaler) -> Int {
   first.applied(start) |> step |> second.applied
 }
 
+fn pushed_on_a_marked_receiver(start: Int) -> []Int {
+  mut values: []Int = []
+  mut values.push(step(step(start)))
+  values
+}
+
 fn nested(start: Int) -> Int {
   scale(step(step(start)), factor: 3) + step(scale(step(start)))
 }

@@ -117,7 +117,7 @@ impl Files for Disk {
     held.bytes()
   }
   fn write_bytes(self, path: String, contents: []u8) -> () ! IoError {
-    made := runtime_text_new(word_of(contents.len()))
+    made := contents.len() |> word_of |> runtime_text_new
     store_list_bytes(contents, address: runtime_text_address(made))
     text_: String = owned_of(made)
     if runtime_write_file(path: word_of(path), text: word_of(text_)) == 0 {

@@ -1078,11 +1078,16 @@ pub fn read_piped(site: Site, part: Placed) -> Reading? {
   Piped { first: current, steps }
 }
 
-/// A call of a function by its name, with or without a receiver.
+/// A call of a function by its name, with or without a receiver, and not
+/// marked `mut`: a pipe step has no place for the mark.
 fn read_function_call(site: Site, part: Placed) -> PipeStep? {
   match read(site, part, chained: false) {
-    Called { callee, receiver, arguments, .. } => match callee {
-      NamedCallee(name) => PipeStep { receiver, name, arguments },
+    Called { callee, receiver, marked, arguments } => match callee {
+      NamedCallee(name) => if marked {
+        None
+      } else {
+        PipeStep { receiver, name, arguments }
+      },
       _ => None,
     },
     _ => None,
