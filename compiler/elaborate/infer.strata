@@ -3442,6 +3442,14 @@ fn lent_value(position: usize, place: WrittenExpression) -> WrittenExpression {
   }
 }
 
+/// Whether a pattern binds a nameless binder, as the blocks of `lending` and `place_statements` do: a name no program can write (it starts with a digit), or the name the printer gives one in core form (`binder_` and its node).
+fn nameless_binding(pattern: WrittenPattern) -> Bool {
+  match pattern.form {
+    WrittenBinding { name, .. } => name.starts_with("0") || name.starts_with("binder_"),
+    _ => false,
+  }
+}
+
 /// `f(…, mut xs[i], …)` as the block that lends the element (SPEC.md 6.11):
 /// it is taken out into a nameless variable with `Index.lend`, the call changes that, and it is
 /// set back with `Index.set`. None for a call that lends nothing.
@@ -7267,6 +7275,18 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
       mutable := match pattern.form {
         WrittenBinding { mutable: is_mutable, .. } => is_mutable,
         _ => false,
+      }
+      lent_index := match value.form {
+        WrittenMarked { mark, value: marked } => mark == MarkedMutable
+          && marked.form is WrittenBracket { .. },
+        _ => false,
+      }
+      if lent_index && !nameless_binding(pattern) {
+        report(
+          mut state,
+          position: value.position,
+          message:  "a `mut` mark stands before a call that changes its receiver, or before an argument",
+        )
       }
       named := value.form is WrittenLambda { .. }
         && pattern.form is WrittenBinding { .. }

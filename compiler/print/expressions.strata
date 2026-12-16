@@ -183,6 +183,7 @@ use print.sugar_readers.{
   PrefixSign,
   Compared,
   Indexed,
+  LentIndexed,
   RangeTo,
   RangeFrom,
   WherePredicate,
@@ -378,6 +379,17 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
       }
       Sequence(parts)
     },
+    LentIndexed { base, keys } => Sequence(
+      [
+        Words("mut "),
+        postfix_base(site, part: base, place),
+        listed(
+          opening: "[",
+          items:   [expression(site, part: key, place: inside(place)) for key in keys],
+          closing: "]",
+        ),
+      ],
+    ),
     Indexed { base, keys } => Sequence(
       [
         postfix_base(site, part: base, place),
@@ -2246,6 +2258,17 @@ fn field_name(site: Site, field: Id) -> String {
   }
 }
 
+/// The text of the place a nameless binder was given: `xs[i]` for the lend `mut xs[i]`, else the value's own text.
+fn lent_place_text(site: Site, part: Placed, place: Place) -> String {
+  match sugar_readers.read_operator(site, part) {
+    Some(LentIndexed { base, keys }) => flat_text(site, part: base, place)
+      + "["
+      + keys_text(site, keys, around: place)
+      + "]",
+    _ => flat_text(site, part, place),
+  }
+}
+
 /// `f(mut xs[i])`: the call a block is the stored form of, when the block
 /// copies an element under a binder no program named, calls with the copy
 /// and sets the element back.
@@ -2271,7 +2294,7 @@ fn element_argument_form(site: Site, part: Placed, place: Place) -> Document? {
         _ => return None,
       }
       plain := without_types(site)
-      copied_text := flat_text(
+      copied_text := lent_place_text(
         site:  plain,
         part:  placed(written: copied, start: first_start + 1),
         place: inside(place),
@@ -3546,7 +3569,11 @@ fn read_place(
         _ => return None,
       }
       outer := read_place(site, statements, starts, index: index + 2, around)?
-      copied_text := flat_text(site, part: placed(written: copied, start: start + 1), place: around)
+      copied_text := lent_place_text(
+        site,
+        part:  placed(written: copied, start: start + 1),
+        place: around,
+      )
       match outer.value.written.form {
         Local { binder } => if binder != start || outer.place != copied_text {
           return None
