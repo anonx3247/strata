@@ -1,20 +1,15 @@
 //! A run's names for the tree codec (`syntax.codec`): each module's path and each top-level definition's name path, so a module's keys are written by name and read back renumbered into another run.
 
-use syntax.tree.{Expression, Module, ModulePath, put_types_first, take_types_first}
+use syntax.tree.{Expression, Module, ModulePath}
 use syntax.walk.without_places
 use syntax.program.{Package, PackageModule}
 use syntax.codec.{
-  TreeDecode,
-  TreeWriter,
-  TreeReader,
   TreeDecodeError,
   packed_key,
   named_key_text,
-  put_key_table,
-  take_key_table,
-  put_bytes,
 }
 use storage.hashes.key_names
+use storage.flat_part.{flat_part, read_flat_part, PartReading}
 
 /// The text a module's path is found by.
 pub fn path_text(path: ModulePath) -> String {
@@ -80,25 +75,12 @@ pub fn run_names(packages: []Package) -> RunNames {
   RunNames { module_paths, module_numbers, key_names: keyed, named_keys: named, every_name }
 }
 
-/// A module's bytes in the tree codec: the keys of other modules it refers to, each whole once (`put_key_table`), then its tree, which refers to them by place.
+/// A module's part of a store entry (`storage.flat_part`): its keys of other modules written by name, its definitions as flat arrays.
 pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
-  mut writer := TreeWriter {
-    out: [],
-    own_module: placed.module_id,
-    module_paths: names.module_paths,
-    key_names: names.key_names,
-    types: Dict {},
-    by_place: true,
-  }
-  put_types_first(mut writer, types: placed.types)
-  placed.module.encode(mut writer)
-  mut whole := TreeWriter { ...writer, out: [], by_place: false }
-  put_key_table(writer: mut whole, keys: writer.keys_written)
-  put_bytes(writer: mut whole, bytes: writer.out)
-  whole.out
+  flat_part(module_paths: names.module_paths, key_names: names.key_names, placed)
 }
 
-/// A module read back from its bytes in the tree codec, its keys renumbered into the run `names` names.
+/// A module read back from its part, its keys renumbered into the run `names` names.
 pub fn decoded_module(names: RunNames, module_id: u32, bytes: []u8) -> Module ! TreeDecodeError {
   (module, _) := decoded_module_types(names, module_id, bytes)!
   module
@@ -110,23 +92,16 @@ pub fn decoded_module_types(
   module_id: u32,
   bytes: []u8,
 ) -> (Module, []Expression) ! TreeDecodeError {
-  mut reader := TreeReader {
-    bytes,
-    at: 0,
-    own_module: module_id,
-    module_numbers: names.module_numbers,
-    named_keys: names.named_keys,
-    types: [],
-  }
-  take_key_table(mut reader)!
-  take_types_first(mut reader)!
-  module := decoded_tree(mut reader)!
-  (module, reader.types)
-}
-
-/// A module's tree read by its derived impl.
-fn decoded_tree(mut reader: TreeReader) -> Module ! TreeDecodeError {
-  TreeDecode.decode(mut reader)
+  (_, module, types) := read_flat_part(
+    reading: PartReading {
+      module_numbers: names.module_numbers,
+      named_keys: names.named_keys,
+      module_id,
+      bytes,
+      from: 0,
+    },
+  )!
+  (module, types)
 }
 
 /// A module of a run reads back from its bytes as itself, up to where the store put its types (`without_places`).

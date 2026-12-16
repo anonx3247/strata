@@ -1,0 +1,311 @@
+//! A module's part of a store entry ("strata store 7"): its types, slots and tables in the tree codec, then each definition's flat arrays (`syntax.flat`) laid out as the program's own constant lists are, so a load reads them where they lie, with no decode.
+//! The part: its codec bytes' length as a word, the codec bytes, then the arrays, each a block on an 8-byte boundary: a never-counted header word, its count, its room, then its items.
+
+use std.mapped.{MappedFile, value_in, items_of_bytes, word_at}
+use syntax.tree.{Expression, Module, Definition, put_type, take_type, type_key_of_place}
+use syntax.walk.{DefinitionNode}
+use syntax.program.PackageModule
+use syntax.flat.{FlatDefinition, NodeKind}
+use syntax.flat_payload.{PayloadWriter, with_payloads, unflattened}
+use syntax.places.placed_flat_module
+use syntax.codec.{
+  TreeDecode,
+  TreeWriter,
+  TreeReader,
+  TreeDecodeError,
+  EndOfBytes,
+  UnknownModule,
+  put_number,
+  take_number,
+  put_text,
+  take_text,
+  put_bytes,
+  put_key_table,
+  take_key_table,
+}
+
+/// The header word of a block that is never counted: the count `-1` in its high half.
+let NEVER_COUNTED: u64 = 18446744069414584320
+
+/// How many offsets each definition has in its part's codec bytes: its kinds, child starts, children, parents, types, payload starts, payloads and texts, then the index of its own node.
+let ARRAYS_PER_DEFINITION: usize = 9
+
+/// Appends a word, its bytes from the lowest.
+fn put_word_bytes(mut out: []u8, word: u64) {
+  for shift in 0..8 {
+    mut out.push(u8((word >> (u64(shift) * 8)) & 255) except 0)
+  }
+}
+
+/// Appends zero bytes up to the next multiple of 8.
+pub fn pad_to_word(mut out: []u8) {
+  while out.len() % 8 != 0 {
+    mut out.push(0)
+  }
+}
+
+/// Appends a block of 32-bit items and gives the offset of its value (after its header word), 0 for no items.
+fn put_u32_block(mut out: []u8, items: []u32) -> u64 {
+  if items.len() == 0 {
+    return 0
+  }
+  pad_to_word(mut out)
+  put_word_bytes(mut out, word: NEVER_COUNTED)
+  at := u64(out.len())
+  put_word_bytes(mut out, word: u64(items.len()))
+  put_word_bytes(mut out, word: u64(items.len()))
+  for item in items {
+    mut out.push(u8(item & 255) except 0)
+    mut out.push(u8((item >> 8) & 255) except 0)
+    mut out.push(u8((item >> 16) & 255) except 0)
+    mut out.push(u8(item >> 24) except 0)
+  }
+  pad_to_word(mut out)
+  at
+}
+
+/// Appends a block of 64-bit items and gives the offset of its value, 0 for no items.
+fn put_u64_block(mut out: []u8, items: []u64) -> u64 {
+  if items.len() == 0 {
+    return 0
+  }
+  pad_to_word(mut out)
+  put_word_bytes(mut out, word: NEVER_COUNTED)
+  at := u64(out.len())
+  put_word_bytes(mut out, word: u64(items.len()))
+  put_word_bytes(mut out, word: u64(items.len()))
+  for item in items {
+    put_word_bytes(mut out, word: item)
+  }
+  at
+}
+
+/// Appends a block of bytes and gives the offset of its value, 0 for no bytes.
+fn put_u8_block(mut out: []u8, items: []u8) -> u64 {
+  if items.len() == 0 {
+    return 0
+  }
+  pad_to_word(mut out)
+  put_word_bytes(mut out, word: NEVER_COUNTED)
+  at := u64(out.len())
+  put_word_bytes(mut out, word: u64(items.len()))
+  put_word_bytes(mut out, word: u64(items.len()))
+  mut out.append(items)
+  pad_to_word(mut out)
+  at
+}
+
+/// The slot's text in a part: a module's path, else empty for a module the run fixes, whose number follows.
+fn slot_text(module_paths: []String, module_id: u32) -> String {
+  module_paths.get(usize(module_id)) or ""
+}
+
+/// A module's part: its types and tables in the tree codec, keys of other modules by name (`module_paths`, `key_names`), the slots its definitions' ids name, then each definition's arrays.
+pub fn flat_part(module_paths: []String, key_names: Dict[u64, String], placed: PackageModule) -> []u8 {
+  (_, types, flats) := placed_flat_module(
+    module_id: placed.module_id,
+    module:    placed.module,
+    flats:     if placed.flats.len() == placed.module.definitions.len() {
+      placed.flats
+    } else {
+      []
+    },
+  )
+  mut payloads := PayloadWriter {}
+  mut written: []FlatDefinition = list_with_room(room: flats.len())
+  for flat in flats {
+    mut written.push(with_payloads(flat, writer: mut payloads))
+  }
+  mut header := TreeWriter {
+    out: [],
+    own_module: placed.module_id,
+    module_paths,
+    key_names,
+    types: Dict {},
+    by_place: true,
+  }
+  put_number(writer: mut header, value: u64(types.len()))
+  for type_ in types {
+    put_type(writer: mut header, type_: Some(Expression { ...type_, place: 0 }))
+  }
+  put_number(writer: mut header, value: u64(payloads.slots.len()))
+  for module_id in payloads.slots {
+    text := slot_text(module_paths, module_id)
+    put_text(writer: mut header, text)
+    if text == "" {
+      put_number(writer: mut header, value: u64(module_id))
+    }
+  }
+  Module { ...placed.module, definitions: [] }.encode(writer: mut header)
+  put_number(writer: mut header, value: u64(written.len()))
+  mut arrays: []u8 = []
+  mut offsets: []u64 = []
+  for flat in written {
+    kinds: []u8 = [u8(kind.atom_number()) except 0 for kind in flat.kinds]
+    mut offsets.push(put_u8_block(out: mut arrays, items: kinds))
+    mut offsets.push(put_u32_block(out: mut arrays, items: flat.child_starts))
+    mut offsets.push(put_u32_block(out: mut arrays, items: flat.children))
+    mut offsets.push(put_u32_block(out: mut arrays, items: flat.parents))
+    mut offsets.push(put_u32_block(out: mut arrays, items: flat.types))
+    mut offsets.push(put_u32_block(out: mut arrays, items: flat.payload_starts))
+    mut offsets.push(put_u64_block(out: mut arrays, items: flat.payloads))
+    mut offsets.push(put_u8_block(out: mut arrays, items: flat.texts))
+    mut offsets.push(u64(flat.own_node))
+  }
+  mut whole := TreeWriter { ...header, out: [], by_place: false }
+  put_key_table(writer: mut whole, keys: header.keys_written)
+  put_bytes(writer: mut whole, bytes: header.out)
+  codec_length := u64(whole.out.len())
+  mut part: []u8 = []
+  put_word_bytes(out: mut part, word: codec_length)
+  mut part.append(whole.out)
+  pad_to_word(out: mut part)
+  start := u64(part.len())
+  for (index, offset) in offsets.enumerate() {
+    put_word_bytes(
+      out: mut part,
+      word: if offset == 0 || index % ARRAYS_PER_DEFINITION == ARRAYS_PER_DEFINITION - 1 {
+        offset
+      } else {
+        offset + start + u64(offsets.len()) * 8
+      },
+    )
+  }
+  mut part.append(arrays)
+  part
+}
+
+/// What reads a part: the keys of the run by path and name, and where the part lies.
+pub type PartReading = {
+  pub module_numbers: Dict[String, u32],
+  pub named_keys:     Dict[String, u64],
+  pub module_id:      u32,
+  /// The bytes the part is in, and where in them it starts, a multiple of 8.
+  pub bytes: []u8,
+  pub from:  usize,
+}
+
+/// A module read back from its part: its tree, its types by place, and its flat forms, whose arrays are read where they lie in the bytes.
+/// A module's part read where it lies: each definition's arrays, with no boxes yet, the module's tree without its definitions, and its types by place.
+pub fn flat_arrays(reading: PartReading) -> ([]FlatDefinition, Module, []Expression) ! TreeDecodeError {
+  lying := items_of_bytes(bytes: reading.bytes)
+  if reading.from + 8 > reading.bytes.len() {
+    return EndOfBytes
+  }
+  codec_length := usize(word_in(lying, offset: reading.from))
+  mut reader := TreeReader {
+    bytes: reading.bytes,
+    at: reading.from + 8,
+    own_module: reading.module_id,
+    module_numbers: reading.module_numbers,
+    named_keys: reading.named_keys,
+    types: [],
+  }
+  take_key_table(mut reader)!
+  type_number := take_number(mut reader)!
+  if type_number > u64(reading.bytes.len()) {
+    return EndOfBytes
+  }
+  type_count := usize(type_number)
+  mut section: []Expression = list_with_room(room: type_count)
+  for index in 0..type_count {
+    held := take_type(mut reader)!
+    match held {
+      Some(type_) => mut section.push(
+        Expression { ...type_, place: type_key_of_place(module: reading.module_id, place: index) },
+      ),
+      None => return EndOfBytes,
+    }
+  }
+  slot_number := take_number(mut reader)!
+  slot_count := usize(slot_number)
+  mut slots: []u32 = list_with_room(room: slot_count)
+  for _ in 0..slot_count {
+    mut slots.push(slot_module(mut reader, module_numbers: reading.module_numbers)!)
+  }
+  header := module_header(mut reader)!
+  definition_number := take_number(mut reader)!
+  definition_count := usize(definition_number)
+  start := reading.from + 8 + codec_length
+  table := start + (8 - start % 8) % 8
+  mut flats: []FlatDefinition = list_with_room(room: definition_count)
+  for index in 0..definition_count {
+    at := table + index * ARRAYS_PER_DEFINITION * 8
+    kind_numbers: []u8 = array_in(lying, reading, at)
+    mut kinds: []NodeKind = list_with_room(room: kind_numbers.len())
+    for number in kind_numbers {
+      mut kinds.push(NodeKind.atom_of_number(u64(number))!)
+    }
+    flat := FlatDefinition {
+      nodes: [],
+      kinds,
+      child_starts: array_in(lying, reading, at: at + 8),
+      children: array_in(lying, reading, at: at + 16),
+      parents: array_in(lying, reading, at: at + 24),
+      types: array_in(lying, reading, at: at + 32),
+      payload_starts: array_in(lying, reading, at: at + 40),
+      payloads: array_in(lying, reading, at: at + 48),
+      own_node: u32(word_in(lying, offset: at + 64)) except 0,
+      texts: array_in(lying, reading, at: at + 56),
+      slots,
+    }
+    if usize(flat.own_node) >= kinds.len() || flat.child_starts.len() != kinds.len() + 1 || flat.payload_starts.len() != kinds.len() + 1 {
+      return EndOfBytes
+    }
+    mut flats.push(flat)
+  }
+  (flats, header, section)
+}
+
+/// A module's part read back: each definition's flat form with its boxes, its tree, and its types by place.
+pub fn read_flat_part(reading: PartReading) -> ([]FlatDefinition, Module, []Expression) ! TreeDecodeError {
+  (arrays, header, section) := flat_arrays(reading)!
+  mut flats: []FlatDefinition = list_with_room(room: arrays.len())
+  mut definitions: []Definition = list_with_room(room: arrays.len())
+  for flat in arrays {
+    built := unflattened(flat, types: section)!
+    match built.nodes.get(usize(built.own_node)) {
+      Some(DefinitionNode(definition)) => mut definitions.push(definition),
+      _ => return EndOfBytes,
+    }
+    mut flats.push(built)
+  }
+  (flats, Module { ...header, definitions }, section)
+}
+
+/// The module a slot names: its path's number, or for a path left empty the number written after it.
+fn slot_module(mut reader: TreeReader, module_numbers: Dict[String, u32]) -> u32 ! TreeDecodeError {
+  text := take_text(mut reader)!
+  if text != "" {
+    return match module_numbers.get(text) {
+      Some(number) => Ok(number),
+      None => Err(UnknownModule),
+    }
+  }
+  number := take_number(mut reader)!
+  match u32(number) {
+    Ok(small) => Ok(small),
+    Err(_) => Err(UnknownModule),
+  }
+}
+
+/// A module's tree read by its derived impl.
+fn module_header(mut reader: TreeReader) -> Module ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+/// The word at byte `offset` of the bytes, a multiple of 8 within them.
+fn word_in(lying: MappedFile, offset: usize) -> u64 {
+  word_at(file: lying, offset: s64(offset) except 0)
+}
+
+/// The array whose value's offset in the part is the word at byte `at`: read where it lies.
+fn array_in[T](lying: MappedFile, reading: PartReading, at: usize) -> T {
+  offset := word_in(lying, offset: at)
+  if offset == 0 {
+    value_in(file: lying, offset: 0)
+  } else {
+    position := reading.from + usize(offset)
+    value_in(file: lying, offset: s64(position) except 0)
+  }
+}

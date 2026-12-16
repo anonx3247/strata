@@ -1,0 +1,79 @@
+//! A file mapped into memory and read where it lies (`mmap`): its bytes are never copied. A mapping stays for the rest of the program.
+
+use core.runtime.{value_of, word_of, runtime_load}
+use fs.Files
+
+/// The C library's `open`, with no mode: a mapping only reads.
+extern c fn open(path: CString, flags: s32) -> s32
+
+/// The C library's `close`.
+extern c fn close(_argument_0: s32) -> s32
+
+/// The C library's `lseek`.
+extern c fn lseek(argument_0: s32, argument_1: s64, argument_2: s32) -> s64
+
+/// The C library's `mmap`, called with every argument as a word, as core's allocator calls it.
+extern c fn mmap(address, length, protection, flags, descriptor, offset: s64) -> s64
+
+/// A file's bytes in memory: their address and their count. The file of no bytes has the address 0.
+pub type MappedFile = { pub address: s64, pub length: s64 where it >= 0 }
+
+/// The file at `path` mapped, read only and private to the program.
+pub fn map_file(path: String, cap disk: Files) -> MappedFile ! String {
+  if !disk.exists(path) {
+    return f"{path}: no such file"
+  }
+  read_only: s32 = 0
+  descriptor := open(path, flags: read_only)
+  if descriptor < 0 {
+    return f"{path}: can't be opened"
+  }
+  from_end: s32 = 2
+  length := lseek(argument_0: descriptor, argument_1: 0, argument_2: from_end)
+  if length <= 0 {
+    _ := close(descriptor)
+    if length == 0 {
+      return MappedFile { address: 0, length: 0 }
+    }
+    return f"{path}: its length can't be read"
+  }
+  readable: s64 = 1
+  private: s64 = 2
+  address := mmap(
+    address: 0,
+    length,
+    protection: readable,
+    flags:      private,
+    descriptor: s64(descriptor),
+    offset:     0,
+  )
+  _ := close(descriptor)
+  if address == -1 {
+    return f"{path}: can't be mapped"
+  }
+  MappedFile { address, length }
+}
+
+/// The word at byte `offset` of the file, which is a multiple of 8 and within it.
+pub fn word_at(file: MappedFile, offset: s64 where it >= 0) -> u64 {
+  wrap_u64(runtime_load(address: file.address + offset, offset: 0))
+}
+
+/// The value whose block starts at byte `offset` of the file, a block with a never-counted header word before it (the program's own constants' layout): 0 is the value of no block, as the list of no items. The value is read where it lies, never counted, never freed and never changed.
+pub fn value_in[T](file: MappedFile, offset: s64 where it >= 0) -> T {
+  if offset == 0 {
+    value_of(0)
+  } else {
+    value_of(file.address + offset)
+  }
+}
+
+/// A list's bytes seen as a mapping: where its items lie and how many there are. The list must outlive every value read from it.
+pub fn items_of_bytes(bytes: []u8) -> MappedFile {
+  MappedFile { address: word_of(bytes) + 16, length: s64(bytes.len()) except 0 }
+}
+
+/// The bytes of a file that begins with a list's block (a never-counted header word, its count and its room, then its bytes), read where they lie.
+pub fn bytes_list(file: MappedFile) -> []u8 {
+  value_in(file, offset: 8)
+}
