@@ -2914,7 +2914,21 @@ fn calls_of_head(term, head: Term, depth: usize, mut found: [][]Term) {
   }
 }
 
-/// `lemma`, of type `stated`, at `arguments` for its first binders, then at each premise linear arithmetic proves in `goal`'s context, up to the first it does not: what is left, beta-reduced (the conclusion, or an implication from the premises left), and the proof.
+/// The proof of `goal` by linear arithmetic, also from what its `Bool` hypotheses say (`bool_facts`), up to `rounds` rounds of facts.
+fn linear_reading_facts(library: Library, goal: Goal, rounds: Int) -> Term ! ProofError {
+  direct := linear(library, goal)
+  if direct is Ok || rounds <= 0 {
+    return direct
+  }
+  facts := bool_facts(library, goal)
+  if facts.len() == 0 {
+    return direct
+  }
+  inner := linear_reading_facts(library, goal: with_facts(goal, facts), rounds: rounds - 1)!
+  using_facts(facts, inner)
+}
+
+/// `lemma`, of type `stated`, at `arguments` for its first binders, then at each premise linear arithmetic proves (`linear_reading_facts`) in `goal`'s context, up to the first it does not: what is left, beta-reduced (the conclusion, or an implication from the premises left), and the proof.
 fn instance_at(
   library: Library,
   goal: Goal,
@@ -2936,7 +2950,7 @@ fn instance_at(
   while going {
     match statement {
       Pi { domain, body } => {
-        match linear(library, goal: Goal { ...goal, statement: domain }) {
+        match linear_reading_facts(library, goal: Goal { ...goal, statement: domain }, rounds: 3) {
           Ok(premise) => {
             statement = instantiate(body, value: premise, depth: 0)
             proof = Apply { function: proof, argument: premise }
