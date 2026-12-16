@@ -991,11 +991,15 @@ pub fn verify_packages(
     } else {
       0
     }
+    walk_function(mut walk, placed)
+    mut newly_proven := false
     for callee in calls_of(mut walk, placed).named {
-      if callee != own_key && !equations_asked.contains(callee) {
+      if callee != own_key
+        && walk.equations_wanted.contains(callee)
+        && !equations_asked.contains(callee) {
         mut equations_asked.insert(callee)
         match walk.places.get(callee) {
-          Some(called) => if calls_itself(mut walk, key: callee) {
+          Some(called) => {
             found := match translator {
               Some(kept) => Ok(kept),
               None => kept_translator(packages, base: mut base_library, cap disk, cap process),
@@ -1006,6 +1010,7 @@ pub fn verify_packages(
                   Some(asked) => {
                     if asked.proven {
                       mut walk.equations_proven.insert(callee)
+                      newly_proven = true
                     }
                     translator = Some(asked.prover)
                   },
@@ -1021,7 +1026,9 @@ pub fn verify_packages(
         }
       }
     }
-    walk_function(mut walk, placed)
+    if newly_proven {
+      walk_function(mut walk, placed)
+    }
     mut cache := ProofCache {
       prover: prover_version(),
       verdicts: kept_entries.get(own_key) or [],

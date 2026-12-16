@@ -240,6 +240,8 @@ pub type Walk = {
   pub pure_callees: Set[String],
   /// The functions that call themselves and are known to end (by their measures, or as ones whose equations `f.zero` and `f.step` the kernel proves), by key text (SPEC.md 8.5): a call of one, outside a callee's body, is its body's value, where its own calls are known by contract.
   pub equations_proven: Set[String],
+  /// The functions that call themselves whose equations the definition being walked would read, by key text: each is called outside a callee's body where its body may be read, and is not in `equations_proven`.
+  pub equations_wanted: Set[String],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
@@ -395,6 +397,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     lanes_read: Dict {},
     pure_callees,
     equations_proven: Set {},
+    equations_wanted: Set {},
     unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
@@ -3140,6 +3143,20 @@ pub fn calls_itself(mut walk: Walk, key: String) -> Bool {
   !non_recursive(mut walk, key)
 }
 
+/// Whether a call of `name`, which calls itself, may read its body by its equations: they are proven and the call is outside its own body. A call outside any callee's body whose equations are not yet known adds `name` to `equations_wanted`.
+fn equations_read(mut walk: Walk, frame: Frame, name: String) -> Bool {
+  if frame.origin == (BodyFrame { callee: name }) {
+    return false
+  }
+  if walk.equations_proven.contains(name) {
+    return true
+  }
+  if frame.depth == 0 {
+    mut walk.equations_wanted.insert(name)
+  }
+  false
+}
+
 fn non_recursive(mut walk: Walk, key: String) -> Bool {
   match walk.non_recursive.get(key) {
     Some(known) => return known,
@@ -3951,8 +3968,7 @@ fn eval_call(
     Some(body) => if !is_primitive(body)
       && frame.depth < 2
       && layout.body is Some
-      && (non_recursive(mut walk, key: name)
-        || walk.equations_proven.contains(name) && frame.origin != BodyFrame { callee: name })
+      && (non_recursive(mut walk, key: name) || equations_read(mut walk, frame, name))
       && !(holds_loop(node: ExpressionNode(body)) && states_result(signature)) {
       code := if walk.hashing {
         hashes_of(mut walk, module: placed.module, top: placed.top).1
@@ -8019,6 +8035,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.stated = []
   walk.gaps = Dict {}
   walk.soft = Dict {}
+  walk.equations_wanted = Set {}
   code := if walk.hashing {
     hashes_of(mut walk, module: placed.module, top: placed.top).1
   } else {
