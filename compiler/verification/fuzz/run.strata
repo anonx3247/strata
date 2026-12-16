@@ -229,7 +229,7 @@ fn with_tests(
     (text, starts) := joined(waiting)
     match plan_module(
       files,
-      change: Change { module: member.path, text, removals: [] },
+      change:  Change { module: member.path, text, removals: [] },
       earlier: package,
       dependencies,
       seed: "",

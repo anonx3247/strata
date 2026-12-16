@@ -298,28 +298,14 @@ fn drafted(files: PackageFiles, change: Change) -> Draft ! []Report {
   held := written_module(before) except found {
     place := line_column(text: before, position: found.position)
     return Err(
-      [
-        Located {
-          file: file_name,
-          line: place.line,
-          column: place.column,
-          message: found.message,
-        },
-      ],
+      [Located { file: file_name, line: place.line, column: place.column, message: found.message }],
     )
   }
   padded := " ".repeat(before.byte_len().to_int()) + "\n" + change.text
   given := written_module(padded) except found {
     place := line_column(text: change.text, position: found.position - before.byte_len() - 1)
     return Err(
-      [
-        Located {
-          file: "<input>",
-          line: place.line,
-          column: place.column,
-          message: found.message,
-        },
-      ],
+      [Located { file: "<input>", line: place.line, column: place.column, message: found.message }],
     )
   }
   written := merged(
@@ -347,7 +333,13 @@ pub fn plan_module(
     return Err([Unplaced { message: f"{dotted(change.module)}: no such module" }])
   }
   others := earlier.filter(each -> each.path != change.module)
-  elaborate_into(stored, written: draft.written, others, around: dependencies, seed) except problems {
+  elaborate_into(
+    stored,
+    written: draft.written,
+    others,
+    around: dependencies,
+    seed,
+  ) except problems {
     mut messages: []Report = list_with_room(room: problems.len())
     for found in problems {
       mut messages.push(placed_problem(drafts: [draft], sources: [], problem: found))
