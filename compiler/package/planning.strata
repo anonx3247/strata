@@ -19,7 +19,14 @@ use syntax.lex.line_column
 use print.print_module_beside
 use print.settings.{default_settings, module_scope}
 use storage.store.PackageFiles
-use package.loading.{folder_among, written_module, elaborate_among, settled_package, located}
+use package.loading.{
+  folder_among,
+  written_module,
+  elaborate_among,
+  elaborate_into,
+  settled_package,
+  located,
+}
 
 /// A change to one module: the text given for it, and the definitions and
 /// imports to remove (`NAME`, or `use a.b`).
@@ -278,6 +285,77 @@ fn printed(_plan: Narrow) -> Planned {
   Planned { ..._plan.planned, texts }
 }
 
+/// A change's module read: its text as it is now, merged with the text given.
+fn drafted(files: PackageFiles, change: Change) -> Draft ! []Report {
+  mut before := ""
+  mut file_name := dotted(change.module)
+  for source in files.texts {
+    if source.path == change.module {
+      before = source.text
+      file_name = source.file
+    }
+  }
+  held := written_module(before) except found {
+    place := line_column(text: before, position: found.position)
+    return Err(
+      [
+        Located {
+          file: file_name,
+          line: place.line,
+          column: place.column,
+          message: found.message,
+        },
+      ],
+    )
+  }
+  padded := " ".repeat(before.byte_len().to_int()) + "\n" + change.text
+  given := written_module(padded) except found {
+    place := line_column(text: change.text, position: found.position - before.byte_len() - 1)
+    return Err(
+      [
+        Located {
+          file: "<input>",
+          line: place.line,
+          column: place.column,
+          message: found.message,
+        },
+      ],
+    )
+  }
+  written := merged(
+    earlier:      held,
+    earlier_text: before,
+    given,
+    given_text: padded,
+    removals:   change.removals,
+  ) except problem { return Err([Unplaced { message: f"{dotted(change.module)}: {problem}" }]) }
+  Draft { path: change.module, file: file_name, before, given: change.text, written }
+}
+
+/// What `plan_trees` gives for one change, its module elaborated alone
+/// (`elaborate_into`) against the package's other modules as `earlier`
+/// holds them: the modules that import it are not checked again.
+pub fn plan_module(
+  files: PackageFiles,
+  change: Change,
+  earlier: []PackageModule,
+  dependencies: []Package,
+  seed: String,
+) -> PackageModule ! []Report {
+  draft := drafted(files, change)!
+  stored := earlier.find(each -> each.path == change.module) or {
+    return Err([Unplaced { message: f"{dotted(change.module)}: no such module" }])
+  }
+  others := earlier.filter(each -> each.path != change.module)
+  elaborate_into(stored, written: draft.written, others, around: dependencies, seed) except problems {
+    mut messages: []Report = list_with_room(room: problems.len())
+    for found in problems {
+      mut messages.push(placed_problem(drafts: [draft], sources: [], problem: found))
+    }
+    return messages
+  }
+}
+
 fn plan_with(
   files: PackageFiles,
   changes: []Change,
@@ -287,51 +365,7 @@ fn plan_with(
 ) -> Narrow ! []Report {
   mut drafts: []Draft = []
   for change in changes {
-    mut before := ""
-    mut file_name := dotted(change.module)
-    for source in files.texts {
-      if source.path == change.module {
-        before = source.text
-        file_name = source.file
-      }
-    }
-    held := written_module(before) except found {
-      place := line_column(text: before, position: found.position)
-      return Err(
-        [
-          Located {
-            file: file_name,
-            line: place.line,
-            column: place.column,
-            message: found.message,
-          },
-        ],
-      )
-    }
-    padded := " ".repeat(before.byte_len().to_int()) + "\n" + change.text
-    given := written_module(padded) except found {
-      place := line_column(text: change.text, position: found.position - before.byte_len() - 1)
-      return Err(
-        [
-          Located {
-            file: "<input>",
-            line: place.line,
-            column: place.column,
-            message: found.message,
-          },
-        ],
-      )
-    }
-    written := merged(
-      earlier:      held,
-      earlier_text: before,
-      given,
-      given_text: padded,
-      removals:   change.removals,
-    ) except problem { return Err([Unplaced { message: f"{dotted(change.module)}: {problem}" }]) }
-    mut drafts.push(
-      Draft { path: change.module, file: file_name, before, given: change.text, written },
-    )
+    mut drafts.push(drafted(files, change)!)
   }
   mut modules: []WrittenPackageModule = []
   mut sources: []SourceModule = []

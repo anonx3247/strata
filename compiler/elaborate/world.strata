@@ -396,13 +396,118 @@ pub fn held_keys_within(world: World, declared: Type, mut found, seen: Set[Id]) 
   }
 }
 
+/// Whether a type holds a function before any named type is looked into; the named types it names, its type arguments' among them, are added to `named`.
+fn holds_function_here(world: World, declared: Type, mut named: Set[Id]) -> Bool {
+  match unrefined(world, declared) {
+    TypeFunction { .. } => true,
+    TypeTuple { elements } => {
+      mut found := false
+      for element in elements {
+        if holds_function_here(world, declared: element, mut named) {
+          found = true
+        }
+      }
+      found
+    },
+    TypeRecord { fields, .. } => {
+      mut found := false
+      for field in fields {
+        if holds_function_here(world, declared: field.type_, mut named) {
+          found = true
+        }
+      }
+      found
+    },
+    TypeSum { members } => {
+      mut found := false
+      for member in members {
+        if holds_function_here(world, declared: member, mut named) {
+          found = true
+        }
+      }
+      found
+    },
+    TypeNamed { key, arguments } => {
+      mut found := false
+      for argument in arguments {
+        if holds_function_here(world, declared: argument, mut named) {
+          found = true
+        }
+      }
+      mut named.insert(key)
+      found
+    },
+    _ => false,
+  }
+}
+
+/// The named types among `keys` whose values hold a function (`holds_function_within`), and the members and other named types they reach whose answer is not recorded: each is looked into once, and the answer walks back from those that hold one in their own parts along the named types each part names.
+fn function_holders_among(world: World, keys: []Id) -> Set[Id] {
+  mut nodes: []Id = list_with_room(room: keys.len())
+  mut among: Set[Id] = Set {}
+  for key in keys {
+    if !among.contains(key) {
+      mut among.insert(key)
+      mut nodes.push(key)
+    }
+  }
+  mut holders: Set[Id] = Set {}
+  mut waiting: []Id = []
+  mut naming: Dict[Id, []Id] = Dict {}
+  mut at: usize = 0
+  while at < nodes.len() {
+    key := nodes.get(at) or break
+    mut named: Set[Id] = Set {}
+    mut direct := false
+    for part in named_parts(world, key) {
+      if holds_function_here(world, declared: part, mut named) {
+        direct = true
+      }
+    }
+    for other in named {
+      if !among.contains(other) {
+        match world.function_holders.get(other) {
+          Some(answer) => {
+            if answer {
+              direct = true
+            }
+            continue
+          },
+          None => {
+            mut among.insert(other)
+            mut nodes.push(other)
+          },
+        }
+      }
+      mut namers := naming.get(other) or []
+      mut namers.push(key)
+      mut naming.insert(key: other, value: namers)
+    }
+    if direct {
+      mut holders.insert(key)
+      mut waiting.push(key)
+    }
+    at += 1
+  }
+  mut place: usize = 0
+  while place < waiting.len() {
+    current := waiting.get(place) or break
+    for namer in naming.get(current) or [] {
+      if !holders.contains(namer) {
+        mut holders.insert(namer)
+        mut waiting.push(namer)
+      }
+    }
+    place += 1
+  }
+  holders
+}
+
 /// Records, for each of the named types with these keys, whether its values hold a function and the named types they hold, each looked into once.
 pub fn record_held_types(mut _world: World, keys: []Id) {
+  holders := function_holders_among(world: _world, keys)
   for key in keys {
-    holds_one := named_parts(world: _world, key).any(
-      part -> holds_function_within(world: _world, declared: part, seen: [key]),
-    )
-    mut _world.function_holders.insert(key, value: holds_one)
+    mut _world.function_holders.insert(key, value: holders.contains(key))
     mut found: Set[Id] = Set {}
     mut seen: Set[Id] = Set {}
     held_keys_within(world: _world, declared: TypeNamed { key, arguments: [] }, mut found, mut seen)
