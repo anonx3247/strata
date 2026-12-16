@@ -717,7 +717,10 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         inner := run(library, goal: widened, steps)!
         return using_facts(facts: ensured, inner)
       }
-      bounded := fresh_facts(goal, found: remainder_facts(library, goal))
+      bounded := fresh_facts(
+        goal,
+        found: remainder_facts(library, goal) + equation_facts(library, goal),
+      )
       if bounded.len() > 0 {
         inner := run(library, goal: with_facts(goal, facts: bounded), steps)!
         return using_facts(facts: bounded, inner)
@@ -3691,4 +3694,97 @@ fn put_facts(library: Library, goal: Goal) -> [](Term, Term) {
     mut found.push((conclusion, whole))
   }
   found
+}
+
+/// For each call in `goal`, outside its binders, of a function with the equations `name.zero` and `name.step` (`decisions.integer_recursion_lemmas`): the equation whose condition arithmetic proves, at the call's arguments, where the function gives an integer. Hypotheses are read this way too, which rewriting the goal alone does not.
+fn equation_facts(library: Library, goal: Goal) -> [](Term, Term) {
+  environment := library.environment
+  size := goal.context.len()
+  mut terms := [goal.statement]
+  for position in 0..size {
+    mut terms.push(lift(term: goal.context[position], amount: size - position, cutoff: 0))
+  }
+  mut facts: [](Term, Term) = []
+  for (function, lemmas) in library.loop_lemmas.items() {
+    head := library.table.get(function) or continue
+    if !(head is Constant(_)) || !terms.any(term -> uses_constant(term, id: constant_id(head))) {
+      continue
+    }
+    for equation in [f"{function}.zero", f"{function}.step"] {
+      if !lemmas.contains(equation) {
+        continue
+      }
+      law_ := library.table.get(equation) or continue
+      statement := infer(environment, context: goal.context, term: law_, fuel: DEFAULT_FUEL) except {
+        continue
+      }
+      count := binder_count(statement) - 1
+      mut calls: [][]Term = []
+      for term in terms {
+        calls_of(term, head, count, depth: 0, found: mut calls)
+      }
+      for arguments in calls {
+        applied := apply(function: law_, arguments)
+        condition_type := infer(environment, context: goal.context, term: applied, fuel: DEFAULT_FUEL) except {
+          continue
+        }
+        match condition_type {
+          Pi { domain, body } => if !(equality_sides(body) is Some((Integer, _, _))) {
+            ()
+          } else {
+            match linear(library, goal: Goal { ...goal, statement: domain }) {
+            Ok(condition_proof) => mut facts.push(
+              (
+                instantiate(body, value: condition_proof, depth: 0),
+                apply(function: applied, arguments: [condition_proof]),
+              ),
+            ),
+            Err(_) => (),
+            }
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  facts
+}
+
+/// The number of `Pi` binders at the top of `statement`.
+fn binder_count(statement: Term) -> usize {
+  match statement {
+    Pi { body, .. } => 1 + binder_count(statement: body),
+    _ => 0,
+  }
+}
+
+/// The number of the constant `head`.
+fn constant_id(head: Term) -> usize {
+  match head {
+    Constant(id) => id,
+    _ => 0,
+  }
+}
+
+/// Adds to `found` the arguments of each application of `head` to `count` arguments in `term`, outside its binders (`depth` binders in), each once.
+fn calls_of(term, head: Term, count, depth: usize, mut found: [][]Term) {
+  (called, arguments) := spine(term)
+  if depth == 0 && called == head && arguments.len() == count && !found.contains(arguments) {
+    mut found.push(arguments)
+  }
+  match term {
+    Pi { domain, body } => {
+      calls_of(term: domain, head, count, depth, mut found)
+      calls_of(term: body, head, count, depth: depth + 1, mut found)
+    },
+    Lambda { domain, body } => {
+      calls_of(term: domain, head, count, depth, mut found)
+      calls_of(term: body, head, count, depth: depth + 1, mut found)
+    },
+    Apply { function, argument } => {
+      calls_of(term: function, head, count, depth, mut found)
+      calls_of(term: argument, head, count, depth, mut found)
+    },
+    _ => (),
+  }
 }
