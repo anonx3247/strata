@@ -110,7 +110,6 @@ use syntax.tree.{
   Old,
   Mock,
 }
-use parallel.spread.spread_fold
 use syntax.program.{Package, Problem}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
@@ -674,6 +673,8 @@ type Lowering = {
   replay_definitions: Set[Id] = Set {},
   /// What this attempt lowered, by instance name, for the next attempt's `replayed`.
   lowered_apart: Dict[String, InstanceLowered] = Dict {},
+  /// The instances made once for a class of type arguments asked for since the queue was last empty, by name (`request_merged`).
+  class_requests: Dict[String, Instance] = Dict {},
   /// The kinds the instance being lowered asked for that `kinds` did not hold, in order: whether `earlier` held each.
   kind_lookups: []KindLookup = [],
 }
@@ -3740,6 +3741,26 @@ fn request(mut l: Lowering, instance: Instance) -> String {
     mut l.pending.push(instance)
   }
   instance.name
+}
+
+/// `request` of what a lowered batch asked for: an instance made once for a class of type arguments (`shared_class`) waits until the queue is empty (`lower_pending`), and is made for the least arguments asked for by then, whichever batch ended first.
+fn request_merged(mut l: Lowering, instance: Instance) {
+  if !instance.name.contains("<class ") || l.requested.contains(instance.name) {
+    _ := request(mut l, instance)
+    return
+  }
+  match l.class_requests.get(instance.name) {
+    Some(waiting) => if arguments_text(l, arguments: instance.arguments)
+      < arguments_text(l, arguments: waiting.arguments) {
+      mut l.class_requests.insert(key: instance.name, value: instance)
+    },
+    None => mut l.class_requests.insert(key: instance.name, value: instance),
+  }
+}
+
+/// Type arguments as one text, to order them.
+fn arguments_text(l: Lowering, arguments: []Expression) -> String {
+  join(parts: [type_key(argument, table: l.index.table) for argument in arguments], separator: ",")
 }
 
 fn request_function(mut l: Lowering, key: Id, home: Home, arguments: []Expression) -> String {
@@ -16175,35 +16196,128 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
   }
 }
 
-/// Lowers the instances asked for, in waves: each wave's instances lowered apart from what the waves before found, spread over the carriers (`spread_fold`), then merged in their order as they come in, which asks for the next wave's in the order lowering them one by one would.
+/// Lowers the instances asked for, and those they ask for in turn, from a queue: at most one batch a carrier runs at once, each lowering its instances apart from a snapshot of what was found before it (`lowering_context`), and each batch merged as it ends, which queues what it asked for. No batch waits for another; the order they end in changes nothing the program holds (`settled_order`).
 fn lower_pending(mut _l: Lowering) {
   note_stored_types(l: mut _l)
+  workers := match usize(carrier_count()) {
+    Ok(carried) => carried.max(1),
+    Err(_) => 1,
+  }
   mut position: usize = 0
-  while position < _l.pending.len() {
-    wave := _l.pending.slice(from: position, to: _l.pending.len())
-    position = _l.pending.len()
-    fold_found(mut _l)
-    context := Lowering {
-      ..._l,
-      routines: [],
-      foreign: Dict {},
-      texts: [],
-      text_numbers: Dict {},
-      integers: [],
-      requested: Set {},
-      pending: [],
-      problems: [],
-      kinds: Dict {},
-      released: Dict {},
-      confused: Set {},
-      needs_tag: Set {},
-      made: Set {},
-      view_found: [],
-      kind_lookups: [],
+  mut context: Arc[Lowering] = lowering_context(mut _l)
+  mut merged_since: usize = 0
+  scope {
+    (finished, done) := batches_ended(capacity: Int(workers))
+    mut running: Dict[usize, Task[[]InstanceLowered]] = Dict {}
+    mut started: usize = 0
+    while position < _l.pending.len() || running.len() > 0 || _l.class_requests.len() > 0 {
+      while running.len() < workers && position < _l.pending.len() {
+        taken := batch_size(waiting: _l.pending.len() - position, workers)
+        batch: Arc[[]Instance] = arc {
+          _l.pending.slice(from: position, to: position + taken)
+        }
+        position += taken
+        sealed := context
+        number := started
+        mut running.insert(
+          key:   number,
+          value: spawn lowered_batch(context: sealed, batch, finished, number),
+        )
+        started += 1
+      }
+      if running.len() == 0 {
+        if _l.class_requests.len() == 0 {
+          break
+        }
+        for name in _l.class_requests.keys().sorted() {
+          match _l.class_requests.get(name) {
+            Some(instance) => {
+              _ := request(l: mut _l, instance)
+            },
+            None => {},
+          }
+        }
+        _l.class_requests = Dict {}
+        continue
+      }
+      match done.recv() {
+        Some(ended) => match running.get(ended) {
+          Some(handle) => {
+            mut running.remove(ended)
+            for lowered in taken_value(handle) {
+              merge_lowered(l: mut _l, lowered)
+              merged_since += 1
+            }
+            if merged_since * 4 > _l.lowered_apart.len() + workers * 64 {
+              context = lowering_context(mut _l)
+              merged_since = 0
+            }
+          },
+          None => {},
+        },
+        None => {
+          break
+        },
+      }
     }
-    spread_fold(context, items: wave, work: lower_apart, into: mut _l, combine: merge_lowered)
+    finished.close()
   }
   fold_found(mut _l)
+}
+
+/// What a batch of instances is lowered from: `_l` with what it found so far moved into `earlier`, and nothing of its own program, sealed for the carriers to read.
+fn lowering_context(mut _l: Lowering) -> Arc[Lowering] {
+  fold_found(mut _l)
+  context := Lowering {
+    ..._l,
+    routines: [],
+    foreign: Dict {},
+    texts: [],
+    text_numbers: Dict {},
+    integers: [],
+    requested: Set {},
+    pending: [],
+    problems: [],
+    kinds: Dict {},
+    released: Dict {},
+    confused: Set {},
+    needs_tag: Set {},
+    made: Set {},
+    view_found: [],
+    lowered_apart: Dict {},
+    class_requests: Dict {},
+    kind_lookups: [],
+  }
+  arc {
+    context
+  }
+}
+
+/// How many instances a batch takes: about a quarter of each carrier's share of those waiting, at least one, at most 32.
+fn batch_size(waiting, workers: usize) -> usize {
+  (waiting / (workers * 4)).max(1).min(32).min(waiting)
+}
+
+/// The channel each batch's task says on that it has ended, by the batch's number.
+fn batches_ended(capacity: Natural) -> (Sender[usize], Receiver[usize]) {
+  channel(capacity)
+}
+
+/// A batch's task: each instance lowered apart from `context`, then the batch's number sent on `finished`.
+fn lowered_batch(
+  context: Arc[Lowering],
+  batch: Arc[[]Instance],
+  finished: Sender[usize],
+  number: usize,
+) -> []InstanceLowered {
+  mut results: []InstanceLowered = list_with_room(room: batch.len())
+  mut position: usize = 0
+  for instance in batch.held() {
+    mut results.push(lower_apart(context: context.held(), position, instance))
+    position += 1
+  }
+  _ := finished.send(number)
+  results
 }
 
 /// Moves the kinds and release routines `_l` found into `earlier`.
@@ -16275,7 +16389,7 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
     }
   }
   for instance in lowered.pending {
-    _ := request(mut l, instance)
+    request_merged(mut l, instance)
   }
   for problem in lowered.problems {
     mut l.problems.push(problem)
@@ -16632,6 +16746,7 @@ fn library_misfit(
 
 /// The program `l` lowered, its entry `entry` ("" for none), its types settled.
 fn lowered_program(mut l: Lowering, entry: String, every_task_supervised: Bool = false) -> Program {
+  settle_order(mut l)
   parts := aggregate_parts(mut l)
   settle_types(
     program: Program {
@@ -16647,6 +16762,76 @@ fn lowered_program(mut l: Lowering, entry: String, every_task_supervised: Bool =
       every_task_supervised,
     },
   )
+}
+
+/// Puts `l`'s routines in the order of their names, its C functions in theirs, and numbers its texts and integers in the order those routines first use them, the texts no routine uses after them in their own order: what the program holds is then the same whatever order its batches ended in (`lower_pending`).
+fn settle_order(mut l: Lowering) {
+  mut by_name: Dict[String, Code] = Dict {}
+  for routine in l.routines {
+    if !by_name.contains(routine.header.name) {
+      mut by_name.insert(key: routine.header.name, value: routine)
+    }
+  }
+  mut text_numbers: Dict[usize, usize] = Dict {}
+  mut texts: []String = []
+  mut integer_numbers: Dict[usize, usize] = Dict {}
+  mut integers: []Int = []
+  mut routines: []Code = list_with_room(room: by_name.len())
+  for name in by_name.keys().sorted() {
+    routine := by_name.get(name) or { continue }
+    mut renumbered := routine
+    for at in 0..routine.opcodes.len() {
+      match opcode_at(code: routine, at) {
+        TextAddressOpcode => {
+          before := first_of(code: routine, at)
+          number := match text_numbers.get(before) {
+            Some(found) => found,
+            None => {
+              mut text_numbers.insert(key: before, value: texts.len())
+              mut texts.push(l.texts.get(before) or "")
+              texts.len() - 1
+            },
+          }
+          set_first(code: mut renumbered, at, value: number)
+        },
+        IntegerAddressOpcode => {
+          before := first_of(code: routine, at)
+          number := match integer_numbers.get(before) {
+            Some(found) => found,
+            None => {
+              mut integer_numbers.insert(key: before, value: integers.len())
+              mut integers.push(l.integers.get(before) or 0)
+              integers.len() - 1
+            },
+          }
+          set_first(code: mut renumbered, at, value: number)
+        },
+        _ => {},
+      }
+    }
+    mut routines.push(renumbered)
+  }
+  mut unused: []String = []
+  for at in 0..l.texts.len() {
+    if !text_numbers.contains(at) {
+      mut unused.push(l.texts.get(at) or "")
+    }
+  }
+  for text in unused.sorted() {
+    mut texts.push(text)
+  }
+  mut foreign: Dict[String, ForeignFunction] = Dict {}
+  for name in l.foreign.keys().sorted() {
+    match l.foreign.get(name) {
+      Some(function) => mut foreign.insert(key: name, value: function),
+      None => {},
+    }
+  }
+  l.foreign = foreign
+  l.routines = routines
+  l.texts = texts
+  l.integers = integers
+  l.text_numbers = Dict {}
 }
 
 /// The routine names, type arguments left out, of the functions and methods marked `noalloc` (SPEC.md 10.10).
