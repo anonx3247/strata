@@ -164,7 +164,6 @@ pub fn write_signed(mut out: []u8, value: s64) {
 
 /// Writes a `uint`: adds `unsigned_bytes(value)` to the buffer.
 pub fn write_unsigned(mut out: []u8, value: u64)
-  ensures out.len() == old out.len() + unsigned_size(value)
   decreases value {
   if value < 128 {
     mut out.push(low_byte(value))

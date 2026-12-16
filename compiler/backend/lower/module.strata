@@ -15477,7 +15477,7 @@ fn lowering_attempt(
       )
     },
   }
-  source := match module_at(index, path: main_module) {
+  source := match module_at(index: index, path: main_module) {
     Some(found) => found,
     None => {
       return Err(
@@ -15696,7 +15696,7 @@ fn lower_library_indexed(
     )
   }
   module := key_module(index: index, key: first.0)
-  source := module_at(index, path: module) or {
+  source := module_at(index: index, path: module) or {
     return Err(
       [
         Problem {

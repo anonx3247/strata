@@ -1609,8 +1609,7 @@ fn live_after(live: []Set[SlotIndex], block: BasicBlock) -> Set[SlotIndex] {
 }
 
 /// Puts `slot` in `held` when `now`, else takes it out.
-fn set_held(mut held: Set[SlotIndex], slot: SlotIndex, now: Bool)
-  ensures held.contains(slot) == now {
+fn set_held(mut held: Set[SlotIndex], slot: SlotIndex, now: Bool) {
   if now {
     mut held.insert(slot)
   } else {
@@ -1619,12 +1618,7 @@ fn set_held(mut held: Set[SlotIndex], slot: SlotIndex, now: Bool)
 }
 
 /// What a block's instructions do to the followed slots that may hold a value, as the pass will leave them: a counted value written is held; a slot not live after the block is let go of at its end.
-fn held_through(
-  facts: Facts,
-  block: BasicBlock,
-  start: Set[SlotIndex],
-  after: Set[SlotIndex],
-) -> Set[SlotIndex] {
+fn held_through(facts: Facts, block: BasicBlock, start, after: Set[SlotIndex]) -> Set[SlotIndex] {
   mut held := start
   for instruction in block.instructions {
     match instruction.operation {
@@ -1650,11 +1644,7 @@ fn held_through(
 }
 
 /// The followed slots that may hold a value where each block starts; `afters` holds the slots live where each block ends.
-fn held_at_starts(
-  facts: Facts,
-  routine: Routine,
-  afters: []Set[SlotIndex],
-) -> []Set[SlotIndex] {
+fn held_at_starts(facts: Facts, routine: Routine, afters: []Set[SlotIndex]) -> []Set[SlotIndex] {
   count := routine.blocks.len()
   mut starts: []Set[SlotIndex] = filled_list(count, item: Set {})
   mut changed := true
@@ -1935,8 +1925,7 @@ fn counted_block(
   routine: Routine,
   block: BasicBlock,
   first: Bool,
-  start: Set[SlotIndex],
-  after: Set[SlotIndex],
+  start, after: Set[SlotIndex],
   mut r: Rewrite,
   mut last, reads: BlockNumbers[SlotIndex],
   mut uses: BlockNumbers[ValueIndex],

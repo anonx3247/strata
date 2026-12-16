@@ -525,7 +525,10 @@ pub fn build_index(_packages: []Package) -> Index {
       mut index.giving.insert(package.name)
     }
     for item in package.modules {
-      mut index.modules.insert(key: number_of(modules: index.table, path: item.path), value: item.module)
+      mut index.modules.insert(
+        key:   number_of(modules: index.table, path: item.path),
+        value: item.module,
+      )
     }
   }
   for package in _packages {
