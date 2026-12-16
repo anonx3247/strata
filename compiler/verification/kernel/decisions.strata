@@ -464,6 +464,36 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
       ),
     ),
   )!
+  library = with_definition(
+    library,
+    name:      "Integer.less_equal_denied",
+    statement: for_all(
+      binders: two,
+      body:    implies(condition: call(function: "Not", arguments: [below]), conclusion: above),
+    ),
+    value:     function_of(
+      binders: two + [("differ", call(function: "Not", arguments: [below]))],
+      body:    call(
+        function:  "Integer.less_equal_total",
+        arguments: [
+          a,
+          b,
+          above,
+          function_of(
+            binders: [("k", below)],
+            body:    call(
+              function:  "False.recursor",
+              arguments: [
+                function_of(binders: [("_", Name("False"))], body: above),
+                call(function: "differ", arguments: [Name("k")]),
+              ],
+            ),
+          ),
+          function_of(binders: [("k", above)], body: Name("k")),
+        ],
+      ),
+    ),
+  )!
   for decision in [
     ("Integer.at_most_value_holds", below, "Integer.choose_at_most", is_true(decided)),
     ("Integer.at_most_value_fails", above, "Integer.choose_above", is_false(decided)),
