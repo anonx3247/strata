@@ -1,5 +1,6 @@
 //! Landing pads of a counted routine (SPEC.md 9.2, unwinding): for each call that may unwind, the holders its frame lets go of when the call does.
 
+use backend.mir.slot_flow.grouped
 use backend.mir.{
   Program,
   Routine,
@@ -165,41 +166,57 @@ pub fn may_unwind(operation: Operation, foreign, stopping, calm: Set[String]) ->
 
 /// The routines of `program` that never stop the running task: the largest set of them none of whose calls may unwind (`may_unwind`) when the set is `calm`. A routine not in the program (a library's) or reached through an address may stop.
 pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[String] {
+  count := program.functions.len()
+  mut position_of: Dict[String, usize] = Dict {}
+  mut index: usize = 0
+  for routine in program.functions {
+    mut position_of.insert(key: routine.name, value: index)
+    index += 1
+  }
   all := set([routine.name for routine in program.functions])
-  mut stops: Set[String] = Set {}
-  mut calls: [](String, String) = []
+  mut stops: []Bool = filled_list(count, item: false)
+  mut edges: [](usize, usize) = []
+  mut pending: []usize = []
+  index = 0
   for routine in program.functions {
     for block in routine.blocks {
       for instruction in block.instructions {
-        if may_unwind(operation: instruction.operation, foreign, stopping, calm: all) {
-          mut stops.insert(routine.name)
+        if !stops.item(index)
+          && may_unwind(operation: instruction.operation, foreign, stopping, calm: all) {
+          stops[index] = true
+          mut pending.push(index)
         }
         match instruction.operation {
-          CallNamed { function, .. } => if all.contains(function) {
-            mut calls.push((function, routine.name))
+          CallNamed { function, .. } => match position_of.get(function) {
+            Some(callee) => {
+              mut edges.push((callee, index))
+            },
+            None => {},
           },
           _ => {},
         }
       }
     }
+    index += 1
   }
-  for _ in 0..program.functions.len() {
-    mut changed := false
-    for (callee, caller) in calls {
-      if stops.contains(callee) && !stops.contains(caller) {
-        mut stops.insert(caller)
-        changed = true
+  callers := grouped(count, pairs: edges)
+  while pending.len() > 0 {
+    callee := mut pending.pop() or break
+    for at in callers.starts.item(callee)..callers.starts.item(callee + 1) {
+      caller := callers.items.item(at)
+      if !stops.item(caller) {
+        stops[caller] = true
+        mut pending.push(caller)
       }
-    }
-    if !changed {
-      break
     }
   }
   mut calm: Set[String] = Set {}
-  for name in all.to_list() {
-    if !stops.contains(name) {
-      mut calm.insert(name)
+  index = 0
+  for routine in program.functions {
+    if !stops.item(index) {
+      mut calm.insert(routine.name)
     }
+    index += 1
   }
   calm
 }

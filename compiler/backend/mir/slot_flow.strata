@@ -58,38 +58,45 @@ pub fn row_slots(_rows: SlotRows, row: usize) -> []usize {
   slots
 }
 
-/// The blocks each block is reached from, given the blocks each goes to: block `b`'s are `sources[starts[b] .. starts[b + 1]]`.
-type Predecessors = { starts: []usize, sources: []usize }
+/// Numbers grouped by key: key `k`'s are `items[starts[k] .. starts[k + 1]]`.
+pub type Grouped = { pub starts: []usize, pub items: []usize }
 
-fn predecessors_of(successors: [][]usize) -> Predecessors {
-  count := successors.len()
+/// The second number of each of `pairs` grouped by its first, for keys below `count`, in the order of `pairs`.
+pub fn grouped(count: usize, pairs: [](usize, usize)) -> Grouped {
   mut starts: []usize = filled_list(count: count + 1, item: 0)
-  for targets in successors {
-    for target in targets {
-      if target < count {
-        seen := starts.item(target + 1) + 1
-        mut starts.put(index: target + 1, item: seen)
-      }
+  for (key, _) in pairs {
+    if key < count {
+      seen := starts.item(key + 1) + 1
+      mut starts.put(index: key + 1, item: seen)
     }
   }
-  for index in 0..count {
-    total := starts.item(index + 1) + starts.item(index)
-    mut starts.put(index: index + 1, item: total)
+  for key in 0..count {
+    total := starts.item(key + 1) + starts.item(key)
+    mut starts.put(index: key + 1, item: total)
   }
   mut filled := starts
-  mut sources: []usize = filled_list(count: starts.item(count), item: 0)
+  mut items: []usize = filled_list(count: starts.item(count), item: 0)
+  for (key, item) in pairs {
+    if key < count {
+      place := filled.item(key)
+      mut items.put(index: place, item)
+      mut filled.put(index: key, item: place + 1)
+    }
+  }
+  Grouped { starts, items }
+}
+
+/// The blocks each block is reached from, given the blocks each goes to.
+fn predecessors_of(successors: [][]usize) -> Grouped {
+  mut pairs: [](usize, usize) = []
   mut index: usize = 0
   for targets in successors {
     for target in targets {
-      if target < count {
-        place := filled.item(target)
-        mut sources.put(index: place, item: index)
-        mut filled.put(index: target, item: place + 1)
-      }
+      mut pairs.push((target, index))
     }
     index += 1
   }
-  Predecessors { starts, sources }
+  grouped(count: successors.len(), pairs)
 }
 
 /// The slots live where each block starts: the least rows with `live[b] = reads[b] | (live[s] & !writes[b])` for each block `s` that `b` goes to. `reads` holds the slots a block reads before it writes them, `writes` those it writes.
@@ -123,7 +130,7 @@ pub fn live_rows(successors: [][]usize, reads, writes: SlotRows) -> SlotRows {
     }
     if grew {
       for at in predecessors.starts.item(block)..predecessors.starts.item(block + 1) {
-        source := predecessors.sources.item(at)
+        source := predecessors.items.item(at)
         if !waiting.item(source) {
           waiting[source] = true
           mut pending.push(source)
