@@ -11,6 +11,7 @@ use syntax.tree.{
   ModulePath,
   Id,
   Definition,
+  TypeParameter,
   Expression,
   Parameter,
   ParameterMode,
@@ -12643,21 +12644,40 @@ fn find_olds(node: Node, start: usize, mut found: []OldValue) {
   }
 }
 
-/// The values of a function's optional value parameters (`size: usize?`, SPEC.md 6.7), known while compiling: `Some(n)` for an argument `n`, `None` for one left out. Its own type parameters are the last of the layout's.
-fn know_optional_values(mut l: Lowering, layout: FunctionLayout, interface: Interface) {
-  own := interface.type_parameters.len()
-  if own > layout.type_parameters.len() {
+/// The values of the optional value parameters (`size: usize?`, SPEC.md 6.7) of a function and of the impl or contract it is in, known while compiling: `Some(n)` for an argument `n`, `None` for one left out. The layout lists the enclosing definition's type parameters, then the function's own; where the enclosing ones are not its first, the function's own only.
+fn know_optional_values(
+  mut l: Lowering,
+  layout: FunctionLayout,
+  top: Definition,
+  interface: Interface,
+) {
+  whole := enclosing_type_parameters(top) + interface.type_parameters
+  parameters := if whole.len() == layout.type_parameters.len() {
+    whole
+  } else {
+    interface.type_parameters
+  }
+  if parameters.len() > layout.type_parameters.len() {
     return
   }
-  first := layout.type_parameters.len() - own
+  first := layout.type_parameters.len() - parameters.len()
   mut position: usize = 0
-  for parameter in interface.type_parameters {
+  for parameter in parameters {
     node := layout.type_parameters.get(first + position) or 0
     position += 1
     match optional_value(index: l.index, parameter, argument: l.bindings.get(node)) {
       Some(known) => mut l.known.insert(key: node, value: known),
       None => {},
     }
+  }
+}
+
+/// The type parameters of the impl or contract a function is in; none for a free function.
+fn enclosing_type_parameters(top: Definition) -> []TypeParameter {
+  match top.form {
+    Impl { type_parameters, .. } => type_parameters,
+    Contract { type_parameters, .. } => type_parameters,
+    _ => [],
   }
 }
 
@@ -13658,7 +13678,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     mut l.bindings.insert(key: node, value: instance.arguments.get(position) or unknown_type())
     position += 1
   }
-  know_optional_values(mut l, layout, interface)
+  know_optional_values(mut l, layout, top: instance.home.top, interface)
   make_applied_types(mut l, instance)
   match instance.home.top.form {
     Impl { target, .. } => {
