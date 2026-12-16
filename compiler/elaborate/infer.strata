@@ -6463,6 +6463,52 @@ fn static_call(
   refuse(mut state, position, message: message_2)
 }
 
+/// A `modifies` place (SPEC.md 2, "Footprints"): a name, a field of a place, or a place of a list indexed by an integer (one item) or by a `Range` (its items from `start` up to `end`).
+pub fn footprint_place(mut state: State, written: WrittenExpression) -> Typed {
+  match written.form {
+    WrittenMember { base, name } => {
+      subject := footprint_place(mut state, written: base)
+      field_access(mut state, position: written.position, subject, name)
+    },
+    WrittenBracket { base, items } => {
+      subject := footprint_place(mut state, written: base)
+      key := index_key(mut state, position: written.position, items)
+      if !is_named(subject: top(state, declared: subject.type_), key: state.core.list) {
+        report(
+          mut state,
+          position: written.position,
+          message:  "an index in a `modifies` place is of a list",
+        )
+      }
+      if !is_footprint_key(state, declared: top(state, declared: key.type_)) {
+        report(
+          mut state,
+          position: match items.first() {
+            Some(item) => item.position,
+            None => written.position,
+          },
+          message:  "a `modifies` place's index is an integer or a range `a..b`",
+        )
+      }
+      method := state.core.index_at
+      operator_call(mut state, position: written.position, method, operands: [subject, key])
+    },
+    _ => infer(mut state, written, expected: None),
+  }
+}
+
+/// Whether a key indexes a footprint: an integer of any type, or a `Range` of one.
+fn is_footprint_key(state: State, declared: Type) -> Bool {
+  match declared {
+    TypeNamed { key, arguments } => key == state.core.int
+      || integer_type(core: state.core, declared) is Some(_)
+      || key == state.core.range_type
+        && arguments.len() == 1
+        && is_footprint_key(state, declared: top(state, declared: arguments[0])),
+    _ => false,
+  }
+}
+
 /// The key of an index: the one item, or a tuple of several.
 fn index_key(mut state: State, position: usize, items: []WrittenExpression) -> Typed {
   if items.len() == 1 {
@@ -8288,7 +8334,7 @@ fn assignment(
     ),
   }
   nested := match place.form {
-    WrittenBracket { base, .. } => !(base.form is WrittenName { .. }),
+    WrittenBracket { base, .. } => has_bracket(base),
     WrittenMember { base, .. } => has_bracket(base),
     _ => false,
   }

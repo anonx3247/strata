@@ -15,7 +15,9 @@ use backend.mir.{
   CallNamed,
   Drop,
   Release,
-  Word,
+  Code,
+  routines_of,
+  CountedBy,
 }
 use parallel.spread.spread
 use backend.mir.model.{World, Ignored, run, agree}
@@ -26,18 +28,18 @@ pub fn alike_merged(program: Program) -> Program {
   mut first: Dict[usize, String] = Dict {}
   mut keeps: []Bool = list_with_room(room: program.functions.len())
   for routine in program.functions {
-    class := classes.get(routine.name) or 0
+    class := classes.get(routine.header.name) or 0
     keep := !first.contains(class)
     if keep {
-      mut first.insert(key: class, value: routine.name)
+      mut first.insert(key: class, value: routine.header.name)
     }
     mut keeps.push(keep)
   }
   mut merged: Dict[String, String] = Dict {}
   for routine in program.functions {
-    representative := first.get(classes.get(routine.name) or 0) or routine.name
-    if representative != routine.name {
-      mut merged.insert(key: routine.name, value: representative)
+    representative := first.get(classes.get(routine.header.name) or 0) or routine.header.name
+    if representative != routine.header.name {
+      mut merged.insert(key: routine.header.name, value: representative)
     }
   }
   if merged.len() == 0 {
@@ -63,26 +65,14 @@ pub fn alike_merged(program: Program) -> Program {
   mut result := program
   mut functions := result.functions
   result.functions = []
-  empty := Routine {
-    name: "",
-    parameters: [],
-    result: Word,
-    slots: 0,
-    blocks: [],
-    value_kinds: [],
-    slot_kinds: [],
-    result_kind: Plain,
-    by_hand: false,
-  }
-  mut kept: []Routine = list_with_room(room: first.len())
+  mut kept: []Code = list_with_room(room: first.len())
   mut index: usize = 0
   count := functions.len()
   while index < count {
     if keeps.item(index) {
-      mut routine := functions.item(index)
-      mut functions.put(index, item: empty)
-      rename_in_place(mut routine, merged)
-      mut kept.push(routine)
+      mut code := functions.item(index)
+      code_renamed(mut code, merged)
+      mut kept.push(code)
     }
     index += 1
   }
@@ -91,6 +81,23 @@ pub fn alike_merged(program: Program) -> Program {
   result.aggregate_parts = parts
   result.owned_releases = owned
   result
+}
+
+/// `rename_in_place` on the flat form: its own name, the names its instructions and kinds hold (the code's names) and its result's kind.
+fn code_renamed(mut code: Code, merged: Dict[String, String]) {
+  rename := (name: String) -> merged.get(name) or name
+  if merged.contains(code.header.name) {
+    code.header.name = rename(name: code.header.name)
+  }
+  for number in 0..code.names.len() {
+    name := code.names.item(number)
+    if merged.contains(name) {
+      mut code.names.put(index: number, item: rename(name))
+    }
+  }
+  if kind_names_merged(kind: code.header.result_kind, merged) {
+    code.header.result_kind = renamed_kind(kind: code.header.result_kind, rename)
+  }
 }
 
 /// A routine renamed by `rename_in_place`.
@@ -164,7 +171,7 @@ fn kinds_renamed(mut kinds: []Kind, merged: Dict[String, String]) {
 fn kind_names_merged(kind: Kind, merged: Dict[String, String]) -> Bool {
   match kind {
     Counted { release } => merged.contains(release),
-    Plain => false,
+    Plain | CountedBy { .. } => false,
   }
 }
 
@@ -194,12 +201,16 @@ fn names_merged(block: BasicBlock, merged: Dict[String, String]) -> Bool {
 pub fn alike_classes(program: Program) -> Dict[String, usize] {
   mut routines: Set[String] = Set {}
   for routine in program.functions {
-    mut routines.insert(routine.name)
+    mut routines.insert(routine.header.name)
   }
   mut shapes: Dict[Shape, usize] = Dict {}
   mut shape_of_routine: []usize = []
   mut references_of: [][]String = []
-  pieces: []RoutineShape = spread(context: routines, items: program.functions, work: routine_shape)
+  pieces: []RoutineShape = spread(
+    context: routines,
+    items:   routines_of(program),
+    work:    routine_shape,
+  )
   for piece in pieces {
     shape := piece.shape
     number := match shapes.get(shape) {
@@ -215,7 +226,7 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
   }
   mut classes: Dict[String, usize] = Dict {}
   for routine in program.functions {
-    mut classes.insert(key: routine.name, value: 0)
+    mut classes.insert(key: routine.header.name, value: 0)
   }
   self_class := program.functions.len()
   mut count: usize = 1
@@ -229,7 +240,7 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
       mut key: []usize = list_with_room(room: references.len() + 1)
       mut key.push(shape_of_routine.item(position))
       for name in references {
-        mut key.push(if name == routine.name {
+        mut key.push(if name == routine.header.name {
           self_class
         } else {
           classes.get(name) or 0
@@ -243,7 +254,7 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
           made
         },
       }
-      mut next.insert(key: routine.name, value: number)
+      mut next.insert(key: routine.header.name, value: number)
       position += 1
     }
     classes = next
@@ -358,6 +369,7 @@ fn unnamed_kind(kind: Kind) -> Kind {
   match kind {
     Counted { .. } => Counted { release: "" },
     Plain => Plain,
+    CountedBy { release } => CountedBy { release },
   }
 }
 
@@ -365,6 +377,7 @@ fn renamed_kind(kind: Kind, rename: (String) -> String) -> Kind {
   match kind {
     Counted { release } => Counted { release: rename(release) },
     Plain => Plain,
+    CountedBy { release } => CountedBy { release },
   }
 }
 

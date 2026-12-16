@@ -27,50 +27,48 @@ pub type RegisterPools = { pub changed_by_calls: []u8, pub kept_by_calls: []u8 }
 pub type Interval = { pub register: u32, pub first: usize, pub last: usize, pub crosses_call: Bool }
 
 /// A place for each virtual register of `routine`, by a linear scan over its intervals (`intervals_of`) in order of their starts, a general register free once the last interval given it has ended: a register live across a call gets one calls keep, another one calls change if one is free, else one calls keep; with none free, a spill cell of its own.
-pub fn allocated(
-  routine: AssemblyRoutine where fits(routine: it),
-  pools: RegisterPools,
-) -> Allocation
+pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
   ensures it.places.len() == usize(routine.registers) {
-  intervals := intervals_of(routine)
   mut places: []Place = [Spilled(0) for _ in 0..usize(routine.registers)]
   mut spills: u32 = 0
   mut busy_until: []usize = [0 for _ in 0..32]
   mut held: []Bool = [false for _ in 0..32]
-  mut used_kept: Set[u8] = Set {}
-  keys := [u64(interval.first) << 32
-    | u64(index) for (index, interval) in intervals.enumerate()].sorted()
-  for key in keys {
-    interval := intervals.get(usize(key & 4294967295)) or Interval {
-      register: 0,
-      first: 0,
-      last: 0,
-      crosses_call: false,
+  mut kept: []Bool = [false for _ in 0..32]
+  for register in pools.kept_by_calls {
+    if usize(register) < 32 {
+      kept[usize(register)] = true
+      ()
     }
+  }
+  mut used: []Bool = [false for _ in 0..32]
+  general := pools.changed_by_calls + pools.kept_by_calls
+  for interval in intervals_of(routine) {
     candidates := if interval.crosses_call {
       pools.kept_by_calls
     } else {
-      pools.changed_by_calls + pools.kept_by_calls
+      general
     }
-    chosen := candidates.find(
-      register -> !held.get(usize(register)) or false
-        || (busy_until.get(usize(register)) or 0) < interval.first,
-    )
+    mut chosen: u8? = None
+    for register in candidates {
+      index := usize(register)
+      if !held.get(index) or false || (busy_until.get(index) or 0) < interval.first {
+        chosen = Some(register)
+        break
+      }
+    }
     at := usize(interval.register)
     match chosen {
       Some(register) => {
+        index := usize(register)
         if at < places.len() {
           places[at] = InGeneral(register)
           ()
         }
-        index := usize(register)
         if index < 32 {
           busy_until[index] = interval.last
           held[index] = true
+          used[index] = true
           ()
-        }
-        if pools.kept_by_calls.contains(register) {
-          mut used_kept.insert(register)
         }
       },
       None => {
@@ -82,7 +80,13 @@ pub fn allocated(
       },
     }
   }
-  Allocation { places, saved: used_kept.to_list().sorted(), spill_cells: spills }
+  mut saved: []u8 = []
+  for index in 0..32 {
+    if (used.get(index) or false) && (kept.get(index) or false) {
+      mut saved.push(u8(index) except 0)
+    }
+  }
+  Allocation { places, saved, spill_cells: spills }
 }
 
 /// Whether two virtual registers live at once never share a place: what makes an allocation keep the routine's meaning.
@@ -124,6 +128,7 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
   mut seen: []Bool = [false for _ in 0..size]
   mut across: []Bool = [false for _ in 0..size]
   mut written_in: []usize = [0 for _ in 0..size]
+  mut sighted: []u32 = []
   mut starts: []usize = []
   mut position: usize = 0
   for block in routine.blocks {
@@ -162,7 +167,7 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
               across[index] = true
               ()
             }
-            widen(mut firsts, mut lasts, mut seen, number, at: position)
+            widen(mut firsts, mut lasts, mut seen, mut sighted, number, at: position)
           },
           None => {},
         }
@@ -175,7 +180,7 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
               written_in[index] = block_number
               ()
             }
-            widen(mut firsts, mut lasts, mut seen, number, at: position)
+            widen(mut firsts, mut lasts, mut seen, mut sighted, number, at: position)
           },
           None => {},
         },
@@ -192,7 +197,7 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
               across[index] = true
               ()
             }
-            widen(mut firsts, mut lasts, mut seen, number, at: end)
+            widen(mut firsts, mut lasts, mut seen, mut sighted, number, at: end)
           },
           None => {},
         }
@@ -211,11 +216,14 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
     position = end + 1
     block_index += 1
   }
+  mut moved: []u32 = []
+  mut moved_flags: []Bool = [false for _ in 0..size]
   if backward.len() > 0 {
-    for number in 0..size {
-      if (across.get(number) or false) && (seen.get(number) or false) {
-        mut first := firsts.get(number) or 0
-        mut last := lasts.get(number) or 0
+    for number in sighted {
+      index := usize(number)
+      if across.get(index) or false {
+        mut first := firsts.get(index) or 0
+        mut last := lasts.get(index) or 0
         mut changed := true
         while changed {
           changed = false
@@ -227,29 +235,83 @@ pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
             }
           }
         }
-        firsts[number] = first
-        lasts[number] = last
+        if first < (firsts.get(index) or 0) {
+          mut moved.push(number)
+          moved_flags[index] = true
+          ()
+        }
+        firsts[index] = first
+        lasts[index] = last
         ()
       }
     }
   }
+  moved_in_order := moved.sorted_by(
+    (left, right) -> (firsts.get(usize(left)) or 0) < (firsts.get(usize(right)) or 0),
+  )
   mut intervals: []Interval = []
-  for number in 0..size {
-    if seen.get(number) or false {
-      first := firsts.get(number) or 0
-      last := lasts.get(number) or 0
-      mut intervals.push(
-        Interval {
-          register: u32(number) except 0,
-          first,
-          last,
-          crosses_call: call_between(calls, after: first, before: last),
-        },
-      )
+  mut next_moved: usize = 0
+  for number in sighted {
+    index := usize(number)
+    if !moved_flags.get(index) or false {
+      first := firsts.get(index) or 0
+      while next_moved < moved_in_order.len()
+        && moved_first(moved: moved_in_order, at: next_moved, firsts) <= first {
+        mut intervals.push(
+          interval_of(number: moved_in_order.get(next_moved) or 0, firsts, lasts, calls),
+        )
+        next_moved += 1
+      }
+      mut intervals.push(interval_of(number, firsts, lasts, calls))
     }
+  }
+  while next_moved < moved_in_order.len() {
+    mut intervals.push(
+      interval_of(number: moved_in_order.get(next_moved) or 0, firsts, lasts, calls),
+    )
+    next_moved += 1
   }
   intervals
 }
+
+/// The first position of the moved register at `at`.
+fn moved_first(moved: []u32, at: usize, firsts: []usize) -> usize {
+  number := moved.get(at) or 0
+  firsts.get(usize(number)) or 0
+}
+
+/// The interval of `number` from its first and last positions, crossing a call when one of `calls` lies strictly inside.
+fn interval_of(number: u32, firsts, lasts, calls: []usize) -> Interval {
+  first := firsts.get(usize(number)) or 0
+  last := lasts.get(usize(number)) or 0
+  Interval {
+    register: number,
+    first,
+    last,
+    crosses_call: call_between(calls, after: first, before: last),
+  }
+}
+
+/// Whether the intervals come in order of their starts.
+pub fn in_start_order(intervals: []Interval) -> Bool {
+  for at in 1..intervals.len() {
+    if (intervals.get(at) or Interval { register: 0, first: 0, last: 0, crosses_call: false }).first
+      < (intervals.get(at - 1) or Interval {
+        register: 0,
+        first: 0,
+        last: 0,
+        crosses_call: false,
+      }).first {
+      return false
+    }
+  }
+  true
+}
+
+/// The liveness walk gives the intervals in order of their starts, for the linear scan.
+law intervals_in_start_order(routine: AssemblyRoutine)
+  holds in_start_order(intervals: intervals_of(routine))
+  by ?proof_of_intervals_in_start_order
 
 /// Records the edge from the end `end` of block `from` to block `to` when it goes backward (`to` at or before `from`): the span from `to`'s start to `end`.
 fn backward_edge(mut backward: [](usize, usize), starts: []usize, from, to, end: usize) {
@@ -259,7 +321,7 @@ fn backward_edge(mut backward: [](usize, usize), starts: []usize, from, to, end:
 }
 
 /// Widens the interval of `number` to hold the position `at`.
-fn widen(mut firsts, lasts: []usize, mut seen: []Bool, number: u32, at: usize) {
+fn widen(mut firsts, lasts: []usize, mut seen: []Bool, mut sighted: []u32, number: u32, at: usize) {
   index := usize(number)
   if index >= firsts.len() {
     return
@@ -271,6 +333,9 @@ fn widen(mut firsts, lasts: []usize, mut seen: []Bool, number: u32, at: usize) {
   if at > (lasts.get(index) or 0) {
     lasts[index] = at
     ()
+  }
+  if !seen.get(index) or true {
+    mut sighted.push(number)
   }
   seen[index] = true
   ()

@@ -47,6 +47,12 @@ use backend.mir.{
   IntegerConstant,
   ReturnNothing,
   successors,
+  encode,
+  Code,
+  decode,
+  block_count,
+  calls_named,
+  instructions_of,
 }
 use backend.mir.destinations.values_reaching
 
@@ -93,23 +99,39 @@ pub fn allocations_under(program: Program) -> Program {
   if !program.externs.any(external -> external.name == UNDER_BEGIN) {
     return program
   }
-  mut by_name: Dict[String, Routine] = Dict {}
-  for routine in program.functions {
-    mut by_name.insert(key: routine.name, value: routine)
+  mut by_name: Dict[String, Code] = Dict {}
+  mut routines: []Routine = []
+  mut marking: []Bool = list_with_room(room: program.functions.len())
+  for code in program.functions {
+    mut by_name.insert(key: code.header.name, value: code)
+    calls_under := code_calls(code, name: UNDER_BEGIN)
+    mut marking.push(calls_under)
+    if calls_under {
+      mut routines.push(decode(code))
+    }
   }
   marked := Marked {
-    slots: marker_routines(program, position: 1),
-    sizes: marker_routines(program, position: 2),
-    fillers: marker_routines(program, position: 3),
-    freers: marker_routines(program, position: 5),
-    last_freers: marker_routines(program, position: 6),
-    droppers: marker_routines(program, position: 7),
-    closure_droppers: marker_routines(program, position: 8),
+    slots: marker_routines(routines, position: 1),
+    sizes: marker_routines(routines, position: 2),
+    fillers: marker_routines(routines, position: 3),
+    freers: marker_routines(routines, position: 5),
+    last_freers: marker_routines(routines, position: 6),
+    droppers: marker_routines(routines, position: 7),
+    closure_droppers: marker_routines(routines, position: 8),
   }
-  mut functions: []Routine = []
+  mut functions: []Code = []
   mut wanted: []Wanted = []
-  for routine in program.functions {
-    mut functions.push(routine_marked(routine, initial: NOWHERE, by_name, marked, mut wanted))
+  mut next_marked: usize = 0
+  for (position, code) in program.functions.enumerate() {
+    if marking.item(position) {
+      routine := routines.item(next_marked)
+      next_marked += 1
+      mut functions.push(
+        encode(routine: routine_marked(routine, initial: NOWHERE, by_name, marked, mut wanted)),
+      )
+    } else {
+      mut functions.push(code)
+    }
   }
   mut made: Set[String] = Set {}
   while wanted.len() > 0 {
@@ -120,25 +142,37 @@ pub fn allocations_under(program: Program) -> Program {
     }
     mut made.insert(copy_name)
     match by_name.get(next.name) {
-      Some(routine) => {
-        mut copy := copy_under(routine, request: next, by_name, marked, mut wanted)
+      Some(code) => {
+        mut copy := copy_under(routine: decode(code), request: next, by_name, marked, mut wanted)
         copy.name = copy_name
-        mut functions.push(copy)
+        mut functions.push(encode(routine: copy))
       },
       None => {},
     }
   }
-  shared := allocator_routines(program, by_name)
+  shared := allocator_routines(routines, by_name)
   mut result := program
-  result.functions = [if shared.contains(routine.name) {
-    shared_routine(routine)
+  result.functions = [if shared.contains(code.header.name) {
+    encode(routine: shared_routine(routine: decode(code)))
   } else {
-    routine
-  } for routine in functions]
+    code
+  } for code in functions]
   result.externs = program.externs.filter(
     external -> external.name != UNDER_BEGIN && external.name != UNDER_END,
   )
   result
+}
+
+/// Whether a routine's code calls `name`.
+fn code_calls(code: Code, name: String) -> Bool {
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      if calls_named(code, at, name) {
+        return true
+      }
+    }
+  }
+  false
 }
 
 /// The name of a routine's copy that allocates by `allocate`: `|given:` for one taking the allocator's word's address as a parameter.
@@ -154,7 +188,7 @@ fn under_name(name, allocate: String, given: Bool) -> String {
 fn copy_under(
   routine: Routine,
   request: Wanted,
-  by_name: Dict[String, Routine],
+  by_name: Dict[String, Code],
   marked: Marked,
   mut wanted: []Wanted,
 ) -> Routine {
@@ -419,9 +453,9 @@ fn shared_routine(routine: Routine) -> Routine {
 }
 
 /// The routines the begin markers name (an allocator's allocation, its freers and their helpers) and those they call, transitively: what an allocation under an allocator runs, copied into every part so its calls are inlined.
-fn allocator_routines(program: Program, by_name: Dict[String, Routine]) -> Set[String] {
+fn allocator_routines(routines: []Routine, by_name: Dict[String, Code]) -> Set[String] {
   mut pending: []String = []
-  for routine in program.functions {
+  for routine in routines {
     addresses := function_addresses(routine)
     for block in routine.blocks {
       for instruction in block.instructions {
@@ -446,7 +480,8 @@ fn allocator_routines(program: Program, by_name: Dict[String, Routine]) -> Set[S
       continue
     }
     match by_name.get(name) {
-      Some(routine) => if inlined_under(name) {
+      Some(code) => if inlined_under(name) {
+        routine := decode(code)
         mut found.insert(name)
         for block in routine.blocks {
           for instruction in block.instructions {
@@ -464,9 +499,9 @@ fn allocator_routines(program: Program, by_name: Dict[String, Routine]) -> Set[S
 }
 
 /// The routine a begin marker names at `position`, by the allocation routine it names first.
-fn marker_routines(program: Program, position: usize) -> Dict[String, String] {
+fn marker_routines(routines: []Routine, position: usize) -> Dict[String, String] {
   mut copiers: Dict[String, String] = Dict {}
-  for routine in program.functions {
+  for routine in routines {
     addresses := function_addresses(routine)
     for block in routine.blocks {
       for instruction in block.instructions {
@@ -534,7 +569,7 @@ fn after_marker(
 fn routine_marked(
   routine: Routine,
   initial: Region,
-  by_name: Dict[String, Routine],
+  by_name: Dict[String, Code],
   marked: Marked,
   mut wanted: []Wanted,
 ) -> Routine {
@@ -695,7 +730,7 @@ fn allocating_by(
   instruction: Instruction,
   allocate: String,
   slot: ValueIndex?,
-  by_name: Dict[String, Routine],
+  by_name: Dict[String, Code],
   marked: Marked,
   mut wanted: []Wanted,
 ) -> Instruction {
@@ -781,9 +816,9 @@ fn freed_by_allocator(allocate: String, marked: Marked) -> Bool {
 }
 
 /// Whether a routine of the program gets a copy under an allocator.
-fn wants_copy(name: String, by_name: Dict[String, Routine]) -> Bool {
+fn wants_copy(name: String, by_name: Dict[String, Code]) -> Bool {
   match by_name.get(name) {
-    Some(routine) => copyable(routine),
+    Some(code) => copyable(routine: code.header),
     None => false,
   }
 }

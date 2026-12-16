@@ -1,6 +1,7 @@
 //! A run's names for the tree codec (`syntax.codec`): each module's path and each top-level definition's name path, so a module's keys are written by name and read back renumbered into another run.
 
-use syntax.tree.{Module, ModulePath}
+use syntax.tree.{Expression, Module, ModulePath, put_types_first, take_types_first}
+use syntax.walk.without_places
 use syntax.program.{Package, PackageModule}
 use syntax.codec.{
   TreeDecode,
@@ -89,6 +90,7 @@ pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
     types: Dict {},
     by_place: true,
   }
+  put_types_first(mut writer, types: placed.types)
   placed.module.encode(mut writer)
   mut whole := TreeWriter { ...writer, out: [], by_place: false }
   put_key_table(writer: mut whole, keys: writer.keys_written)
@@ -98,6 +100,16 @@ pub fn encoded_module(names: RunNames, placed: PackageModule) -> []u8 {
 
 /// A module read back from its bytes in the tree codec, its keys renumbered into the run `names` names.
 pub fn decoded_module(names: RunNames, module_id: u32, bytes: []u8) -> Module ! TreeDecodeError {
+  (module, _) := decoded_module_types(names, module_id, bytes)!
+  module
+}
+
+/// `decoded_module`, with the node types its tree holds, each once, by place.
+pub fn decoded_module_types(
+  names: RunNames,
+  module_id: u32,
+  bytes: []u8,
+) -> (Module, []Expression) ! TreeDecodeError {
   mut reader := TreeReader {
     bytes,
     at: 0,
@@ -107,11 +119,24 @@ pub fn decoded_module(names: RunNames, module_id: u32, bytes: []u8) -> Module ! 
     types: [],
   }
   take_key_table(mut reader)!
+  take_types_first(mut reader)!
+  module := decoded_tree(mut reader)!
+  (module, reader.types)
+}
+
+/// A module's tree read by its derived impl.
+fn decoded_tree(mut reader: TreeReader) -> Module ! TreeDecodeError {
   TreeDecode.decode(mut reader)
 }
 
-/// A module of a run reads back from its bytes as itself.
+/// A module of a run reads back from its bytes as itself, up to where the store put its types (`without_places`).
 pub law tree_round_trip(names: RunNames, placed: PackageModule)
-  holds decoded_module(names, module_id: placed.module_id, bytes: encoded_module(names, placed))
-    == Ok(placed.module)
+  holds match decoded_module(
+    names,
+    module_id: placed.module_id,
+    bytes:     encoded_module(names, placed),
+  ) {
+    Ok(read) => without_places(module: read) == without_places(module: placed.module),
+    Err(_) => false,
+  }
   by ?proof_of_tree_round_trip

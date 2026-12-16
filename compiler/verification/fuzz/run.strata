@@ -239,7 +239,7 @@ fn with_tests(
         for each in waiting {
           mut ready.push(Prepared { ...each, tied })
         }
-        return PackageModule { ...member, module: stored.module }
+        return PackageModule { ...member, module: stored.module, flats: [] }
       },
       Err(messages) => {
         mut refused: Set[Int] = Set {}

@@ -28,6 +28,9 @@ use backend.mir.{
   SlotIndex,
   is_aggregate,
   words_held,
+  routines_of,
+  encode,
+  CountedBy,
 }
 
 /// A program whose count operations on aggregates are spread over their counted words: no count operation is left on an aggregate.
@@ -36,11 +39,9 @@ pub fn spread_aggregate_counts(program: Program) -> Program {
     return program
   }
   mut spread := program
-  spread.functions = [spread_routine(
-    parts: program.aggregate_parts,
-    routine,
-    spreads: true,
-  ) for routine in program.functions]
+  spread.functions = [encode(
+    routine: spread_routine(parts: program.aggregate_parts, routine, spreads: true),
+  ) for routine in routines_of(program)]
   spread
 }
 
@@ -69,11 +70,9 @@ pub fn typed_after_counting(program: Program) -> Program {
     return program
   }
   mut typed := program
-  typed.functions = [spread_routine(
-    parts: program.aggregate_parts,
-    routine,
-    spreads: false,
-  ) for routine in program.functions]
+  typed.functions = [encode(
+    routine: spread_routine(parts: program.aggregate_parts, routine, spreads: false),
+  ) for routine in routines_of(program)]
   typed
 }
 
@@ -81,7 +80,7 @@ pub fn typed_after_counting(program: Program) -> Program {
 fn words_of_kind(_kind: Kind, parts: Dict[String, []CountedWord]) -> []CountedWord {
   match _kind {
     Counted { release } => parts.get(release) or [],
-    Plain => [],
+    Plain | CountedBy { .. } => [],
   }
 }
 

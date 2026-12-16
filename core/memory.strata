@@ -49,6 +49,7 @@ use pages.{
   running_heap,
   HEAP_COUNTING,
 }
+use machine.WORD_BYTES
 use allocator.{Allocator, Counting, OwnHeap, FreezingHeap, Frozen}
 use channel.{Sender, Receiver}
 use numbers.{MachineInteger, int_word}
@@ -267,8 +268,11 @@ fn cell_made(value: s64, align: s64 where is_alignment(bytes: it)) -> s64 where 
   block
 }
 
-/// A new `Atomic` holding `_value`, its cell lying on `align` bytes (SPEC.md 10.2): `align: 128` gives it cache lines of its own, against false sharing.
-pub fn atomic[T: AtomicWord](_value: T, align: s64 where is_alignment(bytes: it) = 8) -> Atomic[T] {
+/// A new `Atomic` holding `_value`, its cell lying on `align` bytes (SPEC.md 10.2): `align: CACHE_LINE` gives it a cache line of its own, against false sharing.
+pub fn atomic[T: AtomicWord](
+  _value: T,
+  align: s64 where is_alignment(bytes: it) = WORD_BYTES,
+) -> Atomic[T] {
   cell: Buffer[T] = owned_of(cell_made(value: word_of(_value), align))
   Atomic { cell }
 }

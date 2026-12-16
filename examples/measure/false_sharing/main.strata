@@ -1,11 +1,11 @@
-//! False sharing: four tasks each add to their own `Atomic` a million times, the cells made one after another (`packed`: neighbours in one cache line) or each on 128 bytes (`aligned`: a line of its own, `atomic(0, align: 128)`).
+//! False sharing: four tasks each add to their own `Atomic` a million times, the cells made one after another (`packed`: neighbours in one cache line) or each on a cache line (`aligned`: a line of its own, `atomic(0, align: CACHE_LINE)`).
 
 use std.io.Console
 use std.process.Process
 use std.time.Clock
 
 /// A task's running total, its block on a cache line of its own.
-type Shard = { task: s64, total: s64 } align 128
+type Shard = { task: s64, total: s64 } align CACHE_LINE
 
 /// Adds 1 to `cell` `rounds` times.
 fn added(cell: Atomic[s64], rounds: s64) -> s64 {
@@ -19,10 +19,10 @@ fn main(cap console: Console, cap process: Process, cap clock: Clock) {
   what := process.arguments()[0]
   tasks: s64 = 4
   rounds: s64 = 1000000
-  align: s64 = if what == "aligned" {
-    128
+  align := if what == "aligned" {
+    CACHE_LINE
   } else {
-    8
+    WORD_BYTES
   }
   cells: []Atomic[s64] = [atomic((0: s64), align) for _ in 0..tasks]
   start := clock.now()

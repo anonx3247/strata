@@ -2,7 +2,7 @@
 
 use std.fs.Files
 use std.process.Process
-use syntax.tree.{Module, ModulePath, Modules, numbered_path}
+use syntax.tree.{Expression, Module, ModulePath, Modules, numbered_path}
 use syntax.program.{Package, PackageModule, StoreMark, PendingEntry, numbers_for_paths}
 use syntax.codec.{
   put_text,
@@ -17,7 +17,7 @@ use syntax.codec.{
 use storage.store.PackageFiles
 use bytes.word_hash.{word_hash, take_text as hash_text, take_bytes, take_hash, finished}
 use bytes.sha256.hexadecimal
-use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module, path_text}
+use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module_types, path_text}
 use parallel.spread.spread
 use elaborate.unused_members
 
@@ -25,7 +25,7 @@ use elaborate.unused_members
 pub type Store = { pub folder: String, pub compiler: []u8 }
 
 /// The first text of an entry, naming its layout.
-let ENTRY_FORMAT: String = "strata store 5"
+let ENTRY_FORMAT: String = "strata store 6"
 
 /// The store of this machine, when `HOME` is set and the compiler's own file is found: its bytes are hashed into every key.
 pub fn machine_store(cap disk: Files, cap process: Process) -> Store? {
@@ -282,12 +282,16 @@ pub fn decoded_package(package: Package) -> Package? {
       },
     )
   }
-  decoded: []Module? = spread(context: (names, entry.bytes), items: parts, work: decoded_part)
+  decoded: [](Module, []Expression)? = spread(
+    context: (names, entry.bytes),
+    items:   parts,
+    work:    decoded_part,
+  )
   mut placed: []PackageModule = []
   for index in 0..parts.len() {
-    module := decoded[index] or { return None }
+    (module, types) := decoded[index] or { return None }
     mut placed.push(
-      PackageModule { path: parts[index].path, module_id: parts[index].module_id, module },
+      PackageModule { path: parts[index].path, module_id: parts[index].module_id, module, types },
     )
   }
   Package { ...package, modules: placed, pending: None }
@@ -306,9 +310,13 @@ pub fn all_decoded(packages: []Package) -> ([]Package)? {
 pub type EntryPart = { pub path: ModulePath, pub module_id: u32, pub from: usize, pub to: usize }
 
 /// One module of an entry decoded.
-fn decoded_part(context: (RunNames, []u8), position: usize, part: EntryPart) -> Module? {
+fn decoded_part(
+  context: (RunNames, []u8),
+  position: usize,
+  part: EntryPart,
+) -> (Module, []Expression)? {
   (names, bytes) := context
-  decoded_module(
+  decoded_module_types(
     names,
     module_id: part.module_id,
     bytes:     bytes.slice(from: part.from, to: part.to),

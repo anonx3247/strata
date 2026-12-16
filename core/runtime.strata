@@ -1,8 +1,9 @@
 //! The C runtime's declarations (SPEC.md 11.1, 12.12): what every built-in of core is written over. Each C function is an `extern c` with its contracts, and the function `runtime_…` of the same name wraps it for core's other modules. Every one takes and gives words, as compiled code holds values.
 //! A C function that never returns (`strata_panic`, `strata_fail`, `strata_exit`) ensures `it != it`, a result no value meets: nothing after its call is reached.
-//! This module refers to `core.numbers` for the word type `s64` and for `Int`, and to `core.pages` for `held_once_word`.
+//! This module refers to `core.numbers` for the word type `s64` and for `Int`, to `core.pages` for `held_once_word`, and to `core.machine` for `SYSTEM_PAGE_BYTES`, what `runtime_map_pages`, `runtime_unmap_pages` and `runtime_give_back_pages` round to.
 
 use pages.held_once_word
+use machine.SYSTEM_PAGE_BYTES
 
 /// A value as the word compiled code holds it.
 pub fn word_of[T](_value: T) -> s64 {
@@ -258,9 +259,6 @@ pub fn runtime_atomic_add(address: s64, offset: s64 where it >= 0, amount: s64) 
 }
 
 /// The platform layer: the only calls of the operating system the allocator makes, and nothing else of the C library (no `malloc`). macOS arm64 today; another platform replaces this section alone (on Linux, system calls without libc).
-/// The size of the system's page on macOS arm64, in bytes: what `runtime_map_pages`, `runtime_unmap_pages` and `runtime_give_back_pages` round to.
-pub let SYSTEM_PAGE_BYTES: s64 = 16384
-
 /// The C library's `mmap`, called with every argument as a word: its `int` parameters read the low 32 bits.
 extern c fn mmap(address, length, protection, flags, descriptor, offset: s64) -> s64
 

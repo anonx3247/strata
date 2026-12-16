@@ -694,14 +694,14 @@ fn search(
   mut modules: []PackageModule = []
   for member in package.modules {
     if member.path == module.path {
-      mut modules.push(PackageModule { ...member, module: changed })
+      mut modules.push(PackageModule { ...member, module: changed, flats: [] })
     } else {
       mut modules.push(member)
     }
   }
   tried_package := Package { name: package.name, modules }
   mut walk := start_walk(packages: dependencies + [tried_package], hashing: false)
-  changed_module := PackageModule { ...module, module: changed }
+  changed_module := PackageModule { ...module, module: changed, flats: [] }
   mut nodes_found: [][]Int = []
   for placed in functions_of(
     walk,
@@ -913,7 +913,7 @@ pub fn command(
       match with_clauses(module: module.module, top, loops, chosen: found.kept) {
         Some((changed, definition)) => if !dry {
           given := print_definition(
-            module: PackageModule { ...module, module: changed },
+            module: PackageModule { ...module, module: changed, flats: [] },
             program,
             settings: default_settings(),
             definition,

@@ -8,6 +8,8 @@ use syntax.tree.{
   Id,
   Local,
   FieldAccess,
+  Call,
+  Static,
   ModulePath,
   Definition,
   Function,
@@ -153,6 +155,7 @@ use elaborate.infer.{
   type_node,
   check,
   infer,
+  footprint_place,
   finish_types,
   unit,
   function_type,
@@ -1084,12 +1087,12 @@ fn contracts(
       WrittenModifies { places } => {
         mut stored_places: []Expression = []
         for place in places {
-          found := infer(mut state, written: place, expected: None).expression
+          found := footprint_place(mut state, written: place).expression
           if !is_footprint_place(state, place: found) {
             report(
               mut state,
               position: place.position,
-              message:  "a `modifies` place is a `mut` parameter or a field of one, at any depth",
+              message:  "a `modifies` place is a `mut` parameter, a field of a place, or an item or range of a list place",
             )
           }
           mut stored_places.push(found)
@@ -1105,10 +1108,14 @@ fn contracts(
   stored
 }
 
-/// Whether a `modifies` place is a `mut` parameter or a field path of one (SPEC.md 2, "Footprints").
+/// Whether a `modifies` place is a `mut` parameter, or a path of fields and indexes from one (SPEC.md 2, "Footprints").
 fn is_footprint_place(state: State, place: Expression) -> Bool {
   match place.form {
     FieldAccess { record, .. } => is_footprint_place(state, place: record),
+    Call { target: Static { written_as: Some(method), .. }, arguments } => method
+      == state.core.index_at.method
+      && arguments.len() == 2
+      && is_footprint_place(state, place: arguments[0].value),
     Local { binder } => state.locals.any(local -> local.binder == binder && local.mutable),
     _ => false,
   }
@@ -1223,11 +1230,21 @@ fn remember_names(mut state: State, position: usize, declared: Type) {
   }
 }
 
+/// The value written after a type's `align`, a constant expression its checking evaluates (SPEC.md 10.2).
+fn alignment_value(mut state: State, written: WrittenExpression) -> Expression {
+  if state.expressions {
+    infer(mut state, written, expected: None).expression
+  } else {
+    declared := kind_type(state)
+    make(mut state, position: written.position, declared, form: Hole { choices: [] })
+  }
+}
+
 fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Declared {
   match written.form {
     WrittenTypeDefinition { distinct_: is_distinct, type_parameters: written_type_parameters, value, align } => {
       require_upper_camel(mut state, position: written.position, what: "a type", name: written.name)
-      if align != 0 && !(value.form is WrittenRecordType { .. }) {
+      if align is Some(_) && !(value.form is WrittenRecordType { .. }) {
         report(
           mut state,
           position: written.position,
@@ -1349,6 +1366,10 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           type_node(mut state, written: value).expression
         },
       }
+      stored_align := match align {
+        Some(given) => Some(alignment_value(mut state, written: given)),
+        None => None,
+      }
       index := count_node(mut state)
       document(mut state, index, doc: written.doc)
       comment(mut state, index, lines: written.comments)
@@ -1359,7 +1380,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           distinct_: is_distinct,
           type_parameters: stored_type_parameters,
           value: stored_value,
-          align,
+          align: stored_align,
         },
       }
       Declared {

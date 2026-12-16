@@ -1,0 +1,195 @@
+//! Data flow over a routine's slots as bit rows: one row of words per block, one bit per slot. Counting's slot liveness and the slots that may hold a value are each a least fixpoint found with a worklist, a row changed a word at a time.
+
+/// A set of slots for each of `rows` blocks: row `r`'s words are `words[r * width .. (r + 1) * width]`, slot `s` is bit `s % 64` of the row's word `s / 64`.
+pub type SlotRows = { pub width: usize, pub words: []u64 }
+
+/// Every bit of a word set.
+noalloc fn all_bits() -> u64 {
+  18446744073709551615
+}
+
+/// Rows for `count` blocks of `slots` slots, each empty.
+pub fn empty_rows(count, slots: usize) -> SlotRows {
+  width := (slots + 63) / 64
+  SlotRows { width, words: filled_list(count: count * width, item: 0) }
+}
+
+/// Puts `slot` in row `row`.
+pub fn add_slot(mut _rows: SlotRows, row, slot: usize) {
+  at := row * _rows.width + slot / 64
+  if at < _rows.words.len() {
+    one: u64 = 1
+    word := _rows.words.item(at) | one << u64(slot % 64)
+    mut _rows.words.put(index: at, item: word)
+  }
+}
+
+/// Takes `slot` out of row `row`.
+pub fn remove_slot(mut _rows: SlotRows, row, slot: usize) {
+  at := row * _rows.width + slot / 64
+  if at < _rows.words.len() {
+    one: u64 = 1
+    word := _rows.words.item(at) & (one << u64(slot % 64) ^ all_bits())
+    mut _rows.words.put(index: at, item: word)
+  }
+}
+
+/// Whether row `row` holds `slot`.
+pub noalloc fn has_slot(_rows: SlotRows, row, slot: usize) -> Bool {
+  at := row * _rows.width + slot / 64
+  one: u64 = 1
+  at < _rows.words.len() && _rows.words.item(at) & one << u64(slot % 64) != 0
+}
+
+/// Row `row` of `rows`, alone.
+pub fn row_of(_rows: SlotRows, row: usize) -> SlotRows {
+  width := _rows.width
+  SlotRows { width, words: [_rows.words.item(row * width + word) for word in 0..width] }
+}
+
+/// The slots of row `row`, from the lowest.
+pub fn row_slots(_rows: SlotRows, row: usize) -> []usize {
+  mut slots: []usize = []
+  for word in 0.._rows.width {
+    mut remaining := _rows.words.item(row * _rows.width + word)
+    mut bit: usize = 0
+    while remaining != 0 {
+      if remaining & 1 != 0 {
+        mut slots.push(word * 64 + bit)
+      }
+      remaining = remaining >> 1
+      bit += 1
+    }
+  }
+  slots
+}
+
+/// Numbers grouped by key: key `k`'s are `items[starts[k] .. starts[k + 1]]`.
+pub type Grouped = { pub starts: []usize, pub items: []usize }
+
+/// The second number of each of `pairs` grouped by its first, for keys below `count`, in the order of `pairs`.
+pub fn grouped(count: usize, pairs: [](usize, usize)) -> Grouped {
+  mut starts: []usize = filled_list(count: count + 1, item: 0)
+  for (key, _) in pairs {
+    if key < count {
+      seen := starts.item(key + 1) + 1
+      mut starts.put(index: key + 1, item: seen)
+    }
+  }
+  for key in 0..count {
+    total := starts.item(key + 1) + starts.item(key)
+    mut starts.put(index: key + 1, item: total)
+  }
+  mut filled := starts
+  mut items: []usize = filled_list(count: starts.item(count), item: 0)
+  for (key, item) in pairs {
+    if key < count {
+      place := filled.item(key)
+      mut items.put(index: place, item)
+      mut filled.put(index: key, item: place + 1)
+    }
+  }
+  Grouped { starts, items }
+}
+
+/// The blocks each block is reached from, given the blocks each goes to.
+fn predecessors_of(successors: [][]usize) -> Grouped {
+  mut pairs: [](usize, usize) = []
+  mut index: usize = 0
+  for targets in successors {
+    for target in targets {
+      mut pairs.push((target, index))
+    }
+    index += 1
+  }
+  grouped(count: successors.len(), pairs)
+}
+
+/// The slots live where each block starts: the least rows with `live[b] = reads[b] | (live[s] & !writes[b])` for each block `s` that `b` goes to. `reads` holds the slots a block reads before it writes them, `writes` those it writes.
+pub fn live_rows(successors: [][]usize, reads, writes: SlotRows) -> SlotRows {
+  count := successors.len()
+  width := reads.width
+  mut live := reads
+  predecessors := predecessors_of(successors)
+  mut waiting := filled_list(count, item: true)
+  mut pending: []usize = list_with_room(room: count)
+  for index in 0..count {
+    mut pending.push(index)
+  }
+  while pending.len() > 0 {
+    block := mut pending.pop() or break
+    waiting[block] = false
+    mut grew := false
+    for word in 0..width {
+      at := block * width + word
+      mut joined := live.words.item(at)
+      kept := writes.words.item(at) ^ all_bits()
+      for target in successors.item(block) {
+        if target < count {
+          joined = joined | live.words.item(target * width + word) & kept
+        }
+      }
+      if joined != live.words.item(at) {
+        mut live.words.put(index: at, item: joined)
+        grew = true
+      }
+    }
+    if grew {
+      for at in predecessors.starts.item(block)..predecessors.starts.item(block + 1) {
+        source := predecessors.items.item(at)
+        if !waiting.item(source) {
+          waiting[source] = true
+          mut pending.push(source)
+        }
+      }
+    }
+  }
+  live
+}
+
+/// The slots that may hold a value where each block starts: the least rows with `held[s] ⊇ ((held[b] & !cleared[b]) | set[b]) & mask[b]` for each block `s` that `b` goes to, `mask` all slots when `masked` is false. `set` holds the slots a block leaves holding a value, `cleared` those it leaves holding none.
+pub fn held_rows(successors: [][]usize, set, cleared, mask: SlotRows, masked: Bool) -> SlotRows {
+  count := successors.len()
+  width := set.width
+  mut held := empty_rows(count, slots: width * 64)
+  mut waiting := filled_list(count, item: true)
+  mut pending: []usize = list_with_room(room: count)
+  mut back := count
+  while back > 0 {
+    back -= 1
+    mut pending.push(back)
+  }
+  while pending.len() > 0 {
+    block := mut pending.pop() or break
+    waiting[block] = false
+    for word in 0..width {
+      at := block * width + word
+      mut out := held.words.item(at) & (cleared.words.item(at) ^ all_bits()) | set.words.item(at)
+      if masked {
+        out = out & mask.words.item(at)
+      }
+      for target in successors.item(block) {
+        if target < count {
+          into := target * width + word
+          joined := held.words.item(into) | out
+          if joined != held.words.item(into) {
+            mut held.words.put(index: into, item: joined)
+            if !waiting.item(target) {
+              waiting[target] = true
+              mut pending.push(target)
+            }
+          }
+        }
+      }
+    }
+  }
+  held
+}
+
+/// The live rows are the least fixpoint: each block's row holds its reads, and what a block it goes to has live that it doesn't write.
+law live_rows_hold_reads(successors: [][]usize, reads, writes: SlotRows, block, slot: usize)
+  requires reads.width == writes.width
+    && reads.words.len() == successors.len() * reads.width
+    && writes.words.len() == reads.words.len()
+    && has_slot(reads, row: block, slot)
+  holds has_slot(live_rows(successors, reads, writes), row: block, slot)

@@ -63,7 +63,7 @@ fn measure(texts: Receiver[String], out: Sender[Int]) {
   }
 }
 
-fn total_length(words: []String) -&gt; Int {
+fn total_length(words: Arc[[]String]) -&gt; Int {
   scope {
     (word_tx, word_rx) := channel()
     (size_tx, size_rx) := channel(capacity: 2)

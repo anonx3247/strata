@@ -1,0 +1,19 @@
+//! The facts of the target a program is built for (SPEC.md 7.7): what core's `machine` constants are while compiling.
+
+/// The facts of one target, in bytes or bits as named.
+pub type Target = { pub word_bits: Int, pub cache_line_bytes: Int, pub system_page_bytes: Int }
+
+/// The target the compiler builds for: arm64 macOS, the only one (SPEC.md 14).
+pub fn build_target() -> Target {
+  Target { word_bits: 64, cache_line_bytes: 128, system_page_bytes: 16384 }
+}
+
+/// The value of the target fact core's `machine` primitive `name` gives, or None for any other name.
+pub fn target_fact(target: Target, name: String) -> Int? {
+  match name {
+    "word_bits" => target.word_bits,
+    "cache_line_bytes" => target.cache_line_bytes,
+    "system_page_bytes" => target.system_page_bytes,
+    _ => None,
+  }
+}

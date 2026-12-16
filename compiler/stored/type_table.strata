@@ -1,0 +1,241 @@
+//! Types as words: each type held once in a `Table` (`interning.table`), a type its id there, so equal types have one id.
+
+use syntax.tree.{
+  Id,
+  NodeIndex,
+  Expression,
+  ExpressionForm,
+  Parameter,
+  ParameterMode,
+  Field,
+  Local,
+  KnownType,
+  SelfType,
+  Global,
+  TypeApplication,
+  TupleType,
+  SumType,
+  FunctionType,
+  RecordType,
+  Refinement,
+  Named,
+  Hole,
+}
+use stored.identity.same_type
+use interning.table.{Table, Parts, NodeId, NODES_BOUND, intern, holds_node, node_of}
+
+/// A function type's parameter, its type by id.
+pub type ParameterPart = {
+  pub id:      Id?,
+  pub type_:   NodeId,
+  pub mode:    ParameterMode,
+  pub default: Expression?,
+}
+
+/// A record type's field, its type by id.
+pub type FieldPart = { pub id: Id, pub public: Bool, pub type_: NodeId, pub default: Expression? }
+
+/// One type, its parts by id: hashing and comparing a node reads its own words, not its parts' trees.
+pub type TypeNode =
+  | NamedNode { pub key: Id }
+  | AppliedNode { pub generic: NodeId, pub arguments: []NodeId }
+  | TupleNode { pub elements: []NodeId }
+  | SumNode { pub members: []NodeId }
+  | FunctionNode { pub parameters: []ParameterPart, pub result: NodeId }
+  | RecordNode { pub fields: []FieldPart, pub open: Bool }
+  | ParameterNode { pub binder: NodeIndex }
+  | KnownNode { pub binder: NodeIndex }
+  | SelfNode
+  | RefinedNode { pub base: NodeId, pub predicate: Expression }
+  | NamedRefinementNode { pub id: Id, pub inner: NodeId }
+  /// Any other form a type is written in (a hole, arithmetic in a type, a value argument): kept whole.
+  | WholeNode { pub form: ExpressionForm }
+
+/// A type's parts renumbered.
+impl Parts for TypeNode {
+  fn with_parts(self, change: (NodeId) -> NodeId) -> TypeNode {
+    match self {
+      AppliedNode { generic, arguments } => AppliedNode {
+        generic: change(generic),
+        arguments: [change(argument) for argument in arguments],
+      },
+      TupleNode { elements } => TupleNode { elements: [change(element) for element in elements] },
+      SumNode { members } => SumNode { members: [change(member) for member in members] },
+      FunctionNode { parameters, result } => FunctionNode {
+        parameters: [ParameterPart { ...part, type_: change(part.type_) } for part in parameters],
+        result: change(result),
+      },
+      RecordNode { fields, open } => RecordNode {
+        fields: [FieldPart { ...part, type_: change(part.type_) } for part in fields],
+        open,
+      },
+      RefinedNode { base, predicate } => RefinedNode { base: change(base), predicate },
+      NamedRefinementNode { id, inner } => NamedRefinementNode { id, inner: change(inner) },
+      _ => self,
+    }
+  }
+}
+
+/// The id of a type written as an expression, its parts interned first.
+pub fn intern_type(mut table: Table[TypeNode], type_: Expression) -> NodeId {
+  node: TypeNode = match type_.form {
+    Global { key } => NamedNode { key },
+    TypeApplication { generic, arguments } => AppliedNode {
+      generic: intern_type(mut table, type_: generic),
+      arguments: interned_all(mut table, types: arguments),
+    },
+    TupleType { elements } => TupleNode { elements: interned_all(mut table, types: elements) },
+    SumType { members } => SumNode { members: interned_all(mut table, types: members) },
+    FunctionType { parameters, result } => {
+      mut parts: []ParameterPart = list_with_room(room: parameters.len())
+      for parameter in parameters {
+        mut parts.push(
+          ParameterPart {
+            id: parameter.id,
+            type_: intern_type(mut table, type_: parameter.type_),
+            mode: parameter.mode,
+            default: parameter.default,
+          },
+        )
+      }
+      FunctionNode { parameters: parts, result: intern_type(mut table, type_: result) }
+    },
+    RecordType { fields, open } => {
+      mut parts: []FieldPart = list_with_room(room: fields.len())
+      for field in fields {
+        mut parts.push(
+          FieldPart {
+            id: field.id,
+            public: field.public,
+            type_: intern_type(mut table, type_: field.type_),
+            default: field.default,
+          },
+        )
+      }
+      RecordNode { fields: parts, open }
+    },
+    Local { binder } => ParameterNode { binder },
+    KnownType { binder } => KnownNode { binder },
+    SelfType => SelfNode,
+    Refinement { base, predicate } => RefinedNode {
+      base: intern_type(mut table, type_: base),
+      predicate,
+    },
+    Named { id, inner } => NamedRefinementNode { id, inner: intern_type(mut table, type_: inner) },
+    form => WholeNode { form },
+  }
+  if table.nodes.len() >= NODES_BOUND {
+    return 0
+  }
+  intern(mut table, node)
+}
+
+/// The ids of `types`, in order.
+fn interned_all(mut table: Table[TypeNode], types: []Expression) -> []NodeId {
+  mut ids: []NodeId = list_with_room(room: types.len())
+  for item in types {
+    mut ids.push(intern_type(mut table, type_: item))
+  }
+  ids
+}
+
+/// The type `id` numbers, as an expression; an id the table lacks, or a part not numbered below its type (`intern_type` numbers parts first), gives a hole.
+pub fn expression_of(table: Table[TypeNode], id: NodeId) -> Expression
+  decreases id.value {
+  if !holds_node(table, id) {
+    return unknown_part()
+  }
+  form := match node_of(table, id) {
+    NamedNode { key } => Global { key },
+    AppliedNode { generic, arguments } => TypeApplication {
+      generic: if generic.value < id.value {
+        expression_of(table, id: generic)
+      } else {
+        unknown_part()
+      },
+      arguments: [if argument.value < id.value {
+        expression_of(table, id: argument)
+      } else {
+        unknown_part()
+      } for argument in arguments],
+    },
+    TupleNode { elements } => TupleType {
+      elements: [if element.value < id.value {
+        expression_of(table, id: element)
+      } else {
+        unknown_part()
+      } for element in elements],
+    },
+    SumNode { members } => SumType {
+      members: [if member.value < id.value {
+        expression_of(table, id: member)
+      } else {
+        unknown_part()
+      } for member in members],
+    },
+    FunctionNode { parameters, result } => FunctionType {
+      parameters: [Parameter {
+        id: part.id,
+        type_: if part.type_.value < id.value {
+          expression_of(table, id: part.type_)
+        } else {
+          unknown_part()
+        },
+        mode: part.mode,
+        default: part.default,
+      } for part in parameters],
+      result: if result.value < id.value {
+        expression_of(table, id: result)
+      } else {
+        unknown_part()
+      },
+    },
+    RecordNode { fields, open } => RecordType {
+      fields: [Field {
+        id: part.id,
+        public: part.public,
+        type_: if part.type_.value < id.value {
+          expression_of(table, id: part.type_)
+        } else {
+          unknown_part()
+        },
+        default: part.default,
+      } for part in fields],
+      open,
+    },
+    ParameterNode { binder } => Local { binder },
+    KnownNode { binder } => KnownType { binder },
+    SelfNode => SelfType,
+    RefinedNode { base, predicate } => Refinement {
+      base: if base.value < id.value {
+        expression_of(table, id: base)
+      } else {
+        unknown_part()
+      },
+      predicate,
+    },
+    NamedRefinementNode { id: named, inner } => Named {
+      id: named,
+      inner: if inner.value < id.value {
+        expression_of(table, id: inner)
+      } else {
+        unknown_part()
+      },
+    },
+    WholeNode { form } => form,
+  }
+  Expression { type_: None, form }
+}
+
+/// A type part `expression_of` cannot read.
+fn unknown_part() -> Expression {
+  Expression { type_: None, form: Hole { choices: [] } }
+}
+
+/// A type read back from its id is the same type.
+law interned_same_type(table: Table[TypeNode], type_: Expression)
+  holds {
+    mut grown := table
+    id := intern_type(table: mut grown, type_)
+    same_type(first: expression_of(table: grown, id), second: type_)
+  }
