@@ -6335,11 +6335,20 @@ fn place_address(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex
       emit_slot_address(b: mut f.builder, gives: Word, slot: lent)
     },
     InRecordValue { record, slot } => {
+      counted := kind_read(mut l, type_: place.type_) is Counted
+      if counted {
+        match place_word(mut l, mut f, place: record) {
+          InSlot { slot: record_slot } => if slot.inline && slot.word >= 1 && slot.bit == 0 {
+            return field_in_slot(mut l, mut f, record, record_slot, field: slot)
+          },
+          _ => {},
+        }
+      }
       whole := read_place(mut l, mut f, place: record)
       read := load_slot(mut f, address: whole, slot)
       loaded := typed_read(mut l, mut f, value: read, type_: place.type_)
       lent := kept(mut f, value: loaded)
-      if kind_read(mut l, type_: place.type_) is Counted {
+      if counted {
         zero := empty_slot_value(mut f, slot)
         made := with_field(mut f, whole, value: zero, slot)
         cleared := typed_read(mut l, mut f, value: made, type_: record.type_)
@@ -6351,6 +6360,21 @@ fn place_address(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex
     },
     NoPlace => constant(b: mut f.builder, value: 0),
   }
+}
+
+/// The address of the counted field `field` of a record held inline in the slot `record_slot`: the field's words where the slot holds them, written in place by the callee with no second holder.
+fn field_in_slot(
+  mut l: Lowering,
+  mut f: Frame,
+  record: Expression,
+  record_slot: SlotIndex,
+  field: FieldSlot,
+) -> ValueIndex {
+  held_type := machine_type(l, type_: concrete(l, type_: record.type_))
+  held := emit_read_slot(b: mut f.builder, gives: held_type, slot: record_slot)
+  set_kind(b: mut f.builder, value: held, kind: kind_read(mut l, type_: record.type_))
+  address := emit_slot_address(b: mut f.builder, gives: Word, slot: record_slot)
+  emit_part_address(b: mut f.builder, gives: Word, block: address, offset: field.word - 1)
 }
 
 /// An expression's value, a word in the open block. The expression's nodes are walked: `strata` ends after its own.
