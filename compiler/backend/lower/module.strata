@@ -302,6 +302,7 @@ use backend.mir.count.counted_program
 use backend.mir.under.{UNDER_BEGIN, UNDER_END}
 use backend.mir.library.{LibraryFacts, library_externs}
 use backend.lower.debug_texts.{debug_key, debug_texts}
+use backend.lower.replay.{reaching, reached_definitions, type_mentions}
 use backend.lower.narrow.{
   IntRange,
   NARROW_LOW,
@@ -648,6 +649,43 @@ type Lowering = {
   view_takers: Dict[String, Bool] = Dict {},
   /// What `takes_view` found since the wave began, in order.
   view_found: []ViewFound = [],
+  /// What the attempt before lowered, by instance name, when it gave `Again` with the same `boxed` (`Replay`).
+  replayed: Dict[String, InstanceLowered] = Dict {},
+  /// The type definitions whose layout may hang on a record tagged since that attempt (`backend.lower.replay.reaching`).
+  replay_types: Set[Id] = Set {},
+  /// The top-level definitions that name one of `replay_types`.
+  replay_definitions: Set[Id] = Set {},
+  /// What this attempt lowered, by instance name, for the next attempt's `replayed`.
+  lowered_apart: Dict[String, InstanceLowered] = Dict {},
+  /// The kinds the instance being lowered asked for that `kinds` did not hold, in order: whether `earlier` held each.
+  kind_lookups: []KindLookup = [],
+}
+
+/// A kind `kind_of` looked for past the instance's own: whether the instances lowered before it had found it. An instance that finds one asks for less, so a replayed instance must see the same answers (`lowered_again`).
+type KindLookup = { key: TypeIdentity, earlier: Bool }
+
+/// Whether an instance the attempt before lowered must be lowered again: its definition, type arguments, subject or known values may read a layout a newly tagged record changed.
+fn lowered_again(l: Lowering, instance: Instance) -> Bool {
+  if l.replay_definitions.contains(instance.home.top.id) || instance.known.len() > 0 {
+    return true
+  }
+  if instance.arguments.any(argument -> type_mentions(type_: argument, keys: l.replay_types)) {
+    return true
+  }
+  match instance.kind {
+    DynamicInstance { .. } => true,
+    EqualInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    HashInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    OrderInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    LessInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    ShowInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    ReleaseInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    UniqueInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    CopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    TextInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
+    WalkInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
+    _ => false,
+  }
 }
 
 /// One answer of `takes_view`, by its key.
@@ -658,6 +696,8 @@ type Earlier = { kinds: Dict[TypeIdentity, Kind], released: Dict[String, Express
 
 /// What lowering one instance on its own adds to the program, merged in the instances' order (`merge_lowered`): its routines, with its texts and integers numbered from 0; the C functions it calls and the instances it asks for, in the order it first does; what it found.
 type InstanceLowered = {
+  /// The instance's name.
+  name:      String,
   routines:  []Routine,
   texts:     []String,
   integers:  []Int,
@@ -669,7 +709,8 @@ type InstanceLowered = {
   confused:  Set[String],
   needs_tag: Set[Id],
   /// What `takes_view` found while lowering it.
-  view_found: []ViewFound,
+  view_found:   []ViewFound,
+  kind_lookups: []KindLookup,
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -1295,10 +1336,12 @@ fn kind_of(mut l: Lowering, given: Expression) -> Kind {
   }
   match l.earlier.kinds.get(key) {
     Some(found) => {
+      mut l.kind_lookups.push(KindLookup { key, earlier: true })
       return found
     },
     None => {},
   }
+  mut l.kind_lookups.push(KindLookup { key, earlier: false })
   // a list's kind asks its item's, which may hold the list: counted until found
   if holds_items(l, type_) {
     mut l.kinds.insert(key, value: released_kind(mut l, type_))
@@ -15917,6 +15960,7 @@ fn lower_pending(mut _l: Lowering) {
       needs_tag: Set {},
       made: Set {},
       view_found: [],
+      kind_lookups: [],
     }
     spread_fold(context, items: wave, work: lower_apart, into: mut _l, combine: merge_lowered)
   }
@@ -15941,9 +15985,19 @@ fn fold_found(mut _l: Lowering) {
 
 /// One instance lowered on its own from `context`: what it adds to the program.
 fn lower_apart(context: Lowering, position: usize, instance: Instance) -> InstanceLowered {
+  match context.replayed.get(instance.name) {
+    Some(done) => if !lowered_again(l: context, instance)
+      && done.kind_lookups.all(
+        lookup -> (context.earlier.kinds.get(lookup.key) is Some(_)) == lookup.earlier,
+      ) {
+      return done
+    },
+    None => {},
+  }
   mut l := context
   lower_instance(mut l, instance)
   InstanceLowered {
+    name: instance.name,
     routines: l.routines,
     texts: l.texts,
     integers: l.integers,
@@ -15955,11 +16009,13 @@ fn lower_apart(context: Lowering, position: usize, instance: Instance) -> Instan
     confused: l.confused,
     needs_tag: l.needs_tag,
     view_found: l.view_found,
+    kind_lookups: l.kind_lookups,
   }
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
 fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
+  mut l.lowered_apart.insert(key: lowered.name, value: lowered)
   mut texts: []usize = list_with_room(room: lowered.texts.len())
   for text in lowered.texts {
     mut texts.push(text_number(mut l, text))
@@ -16074,6 +16130,7 @@ pub fn lower_program(
       None => tagged,
     },
     library,
+    previous: None,
   )
 }
 
@@ -16137,6 +16194,7 @@ fn lower_indexed(
   boxed: Set[String],
   tagged: Set[Id],
   library: LibraryFacts?,
+  previous: Replay?,
 ) -> Program ! []Problem {
   match lowering_attempt(
     index,
@@ -16148,9 +16206,10 @@ fn lower_indexed(
     boxed,
     tagged,
     library,
+    previous,
   )! {
     Lowered { program } => program,
-    Again { boxed: more_boxed, tagged: more_tagged } => lower_indexed(
+    Again { boxed: more_boxed, tagged: more_tagged, lowered } => lower_indexed(
       index,
       packages,
       packages_hash,
@@ -16160,14 +16219,18 @@ fn lower_indexed(
       boxed:  more_boxed,
       tagged: more_tagged,
       library,
+      previous: Replay { boxed, tagged, lowered },
     ),
   }
 }
 
+/// What an attempt that gave `Again` lowered, with the layouts it lowered with: the next attempt reuses each instance no newly tagged record reaches (`backend.lower.replay`).
+type Replay = { boxed: Set[String], tagged: Set[Id], lowered: Dict[String, InstanceLowered] }
+
 /// What one attempt at lowering gives: the program, or the layouts to lower again with, the attempt's state let go of.
 type LoweringAttempt =
   | Lowered { program: Program }
-  | Again { boxed: Set[String], tagged: Set[Id] }
+  | Again { boxed: Set[String], tagged: Set[Id], lowered: Dict[String, InstanceLowered] }
 
 /// One attempt of `lower_indexed` with the layouts `boxed` and `tagged`; its state is kept until the process exits when it gives the program (`kept_until_exit`), since freeing it would only cost time.
 fn lowering_attempt(
@@ -16179,6 +16242,7 @@ fn lowering_attempt(
   boxed: Set[String],
   tagged: Set[Id],
   library: LibraryFacts?,
+  previous: Replay?,
 ) -> LoweringAttempt ! []Problem {
   nowhere := numbered_path(package: "", path: [])
   key := match main_key(index: index, packages) {
@@ -16254,6 +16318,14 @@ fn lowering_attempt(
       None => Set {},
     },
   )
+  match previous {
+    Some(replay) => if replay.boxed == boxed {
+      l.replay_types = reaching(index: l.index, changed: tagged.difference(replay.tagged))
+      l.replay_definitions = reached_definitions(index: l.index, reached: l.replay_types)
+      l.replayed = replay.lowered
+    },
+    None => {},
+  }
   entry := request_function(mut l, key, home, arguments: [])
   _ := core_routine(mut l, name: "core:numbers.int_word", arguments: [])
   options := options_routine(mut l, home)
@@ -16268,7 +16340,11 @@ fn lowering_attempt(
     }
   }
   if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
-    return Again { boxed: boxed.union(l.confused), tagged: tagged.union(l.needs_tag) }
+    return Again {
+      boxed: boxed.union(l.confused),
+      tagged: tagged.union(l.needs_tag),
+      lowered: l.lowered_apart,
+    }
   }
   if l.problems.len() > 0 {
     return l.problems
