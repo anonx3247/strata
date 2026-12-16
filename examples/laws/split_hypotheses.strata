@@ -1,0 +1,24 @@
+//! A split on a `Bool` puts its value in the hypotheses that name it, as well as in the goal.
+
+/// Whether a size grown from `source` to `result` is valid: from 1 when broadcast, else kept.
+pub fn grown_valid(source, result: Int, broadcast: Bool) -> Bool {
+  if broadcast {
+    source == 1
+  } else {
+    source == result
+  }
+}
+
+/// A valid broadcast grows from at most the result's size, when the result is at least 1.
+law grown_from_at_most(source, result: Int, broadcast: Bool)
+  requires grown_valid(source, result, broadcast) && result >= 1
+  holds source <= result
+  by {
+    if broadcast {
+      simplify
+      arithmetic
+    } else {
+      simplify
+      arithmetic
+    }
+  }

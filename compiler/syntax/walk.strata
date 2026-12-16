@@ -37,12 +37,14 @@ use syntax.tree.{
   Call,
   Conflict,
   Constant,
+  GlobalVariable,
   Construct,
   Continue,
   Debug,
   Decide,
   Decimal,
   Decreases,
+  Modifies,
   Dynamic,
   Ensures,
   Evaluate,
@@ -323,6 +325,7 @@ pub fn map_children(node: Node, change: (Node) -> Node) -> Node {
           Requires { condition } => Requires { condition: through(change, item: condition) },
           Ensures { condition } => Ensures { condition: through(change, item: condition) },
           Decreases { measures } => Decreases { measures: through_all(change, items: measures) },
+          Modifies { places } => Modifies { places: through_all(change, items: places) },
         },
       },
     ),
@@ -348,10 +351,11 @@ fn map_definition(definition: Definition, change: (Node) -> Node) -> Definition 
       contracts: through_all(change, items: contracts),
       symbol,
     },
-    TypeDefinition { distinct_: is_distinct, type_parameters, value } => TypeDefinition {
+    TypeDefinition { distinct_: is_distinct, type_parameters, value, align } => TypeDefinition {
       distinct_: is_distinct,
       type_parameters: through_all(change, items: type_parameters),
       value: through(change, item: value),
+      align,
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       changed_type_parameters := through_all(change, items: type_parameters)
@@ -396,6 +400,11 @@ fn map_definition(definition: Definition, change: (Node) -> Node) -> Definition 
       type_: through(change, item: declared),
       value: through(change, item: value),
     },
+    GlobalVariable { mutable_, type_: declared, value } => GlobalVariable {
+      mutable_,
+      type_: through(change, item: declared),
+      value: through_optional(change, item: value),
+    },
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => Law {
       type_parameters: through_all(change, items: type_parameters),
       parameters: through_all(change, items: parameters),
@@ -422,7 +431,7 @@ fn through_optional[T: Child](change: (Node) -> Node, item: T?) -> T? {
 
 /// `change` applied to each item of a list.
 fn through_all[T: Child](change: (Node) -> Node, items: []T) -> []T {
-  mut changed: []T = []
+  mut changed: []T = list_with_room(room: items.len())
   for item in items {
     mut changed.push(through(change, item))
   }
@@ -830,6 +839,7 @@ pub fn push_children(_node: Node, mut into: []Node) {
       Requires { condition } => mut into.push(ExpressionNode(condition)),
       Ensures { condition } => mut into.push(ExpressionNode(condition)),
       Decreases { measures } => push_nodes(items: measures, mut into),
+      Modifies { places } => push_nodes(items: places, mut into),
     },
   }
 }
@@ -920,6 +930,10 @@ fn push_definition_children(_definition: Definition, mut into: []Node) {
     Constant { type_: declared, value } => {
       mut into.push(ExpressionNode(declared))
       mut into.push(ExpressionNode(value))
+    },
+    GlobalVariable { type_: declared, value, .. } => {
+      mut into.push(ExpressionNode(declared))
+      push_optional(item: value, mut into)
     },
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
       push_nodes(items: type_parameters, mut into)
@@ -1466,7 +1480,7 @@ impl Holder for CalcStep {
 
 /// `change` applied to what each holder of a list holds.
 fn all_held_through[T: Holder](change: (Node) -> Node, items: []T) -> []T {
-  mut changed: []T = []
+  mut changed: []T = list_with_room(room: items.len())
   for item in items {
     mut changed.push(item.held_through(change))
   }

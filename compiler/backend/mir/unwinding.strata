@@ -5,7 +5,6 @@ use backend.mir.{
   Routine,
   Operation,
   ValueIndex,
-  SlotIndex,
   CountedWord,
   Cleanup,
   CleanupDrop,
@@ -17,7 +16,6 @@ use backend.mir.{
   is_counted,
   value_kind,
   slot_kind,
-  may_hold,
   held_step,
   held_at_starts,
   credits_step,
@@ -248,7 +246,7 @@ pub fn routine_cleanups(
   mut index: usize = 0
   for block in routine.blocks {
     if !routine.uncounted.contains(index) {
-      mut held: Dict[SlotIndex, Bool] = starts.get(index) or { Dict {} }
+      mut held := starts.item(index)
       mut credits: Dict[ValueIndex, Int] = Dict {}
       if index == 0 {
         for parameter in routine.kept.to_list() {
@@ -273,10 +271,8 @@ pub fn routine_cleanups(
             }
           }
           mut slots: []CleanupDrop = []
-          for slot in held.keys() {
-            if may_hold(held, slot) {
-              slots += drops_of(parts, kind: slot_kind(routine, slot), held: slot.value)
-            }
+          for slot in held {
+            slots += drops_of(parts, kind: slot_kind(routine, slot), held: slot.value)
           }
           if drops.len() > 0 || slots.len() > 0 {
             mut cleanups.insert(key: instruction.defines, value: Cleanup { dups, drops, slots })

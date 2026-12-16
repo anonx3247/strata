@@ -57,6 +57,7 @@ use syntax.written.{
   WrittenBracket,
   WrittenMarked,
   WrittenLambda,
+  WrittenWherePredicate,
   WrittenRecord,
   WrittenTuple,
   WrittenList,
@@ -223,6 +224,7 @@ use syntax.token.{
   KeywordName,
   PunctuationMark,
   keyword_text,
+  keyword_use,
   token_text,
   KeywordArithmetic,
   KeywordAs,
@@ -893,6 +895,10 @@ fn parse_keyword_form(mut p: Parser, word: KeywordName) -> WrittenExpression ! P
     parse_race(mut p)
   } else if word == KeywordMock {
     parse_mock(mut p)
+  } else if word == KeywordWhere {
+    advance(mut p)
+    body := parse_expression_here(mut p)!
+    expression(position, form: WrittenWherePredicate { body })
   } else {
     unexpected(p, expected: "an expression")
   }
@@ -1210,6 +1216,16 @@ fn parse_parenthesized(mut _p: Parser) -> WrittenExpression ! ParseError {
 /// `[a, b]`, or the comprehension `[e for x in xs where c]`.
 fn parse_list(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
+  if array_type_starts(_p) {
+    written := parse_list_type(mut _p)!
+    return match member_after_type(written) {
+      Some((array, member)) => expression(
+        position,
+        form: WrittenMember { base: array, name: member },
+      ),
+      None => written,
+    }
+  }
   advance(mut _p)
   was := enter(mut _p)
   mut elements: []WrittenExpression = []
@@ -1263,9 +1279,22 @@ fn type_starts(_p: Parser) -> Bool {
   identifier_ahead(p: ahead, offset: 0)
 }
 
+/// Whether `[..]` starts the type `[..]T` in an expression (`[..]f32.filled`): a type touches its `]`.
+fn array_type_starts(_p: Parser) -> Bool {
+  if !punctuation_ahead(p: _p, offset: 1, mark: MarkRange)
+    || !punctuation_ahead(p: _p, offset: 2, mark: MarkCloseBracket) {
+    return false
+  }
+  mut ahead := _p
+  advance(mut ahead)
+  advance(mut ahead)
+  advance(mut ahead)
+  touching(ahead) && type_starts(ahead)
+}
+
 /// The type and the member named after it, where a type read after `[n]`
 /// ends in a lowercase name: `s64.filled` is `s64` and `filled`, and
-/// `[4]s64.filled` is `[4]s64` and `filled`. Types are capitalized or core's,
+/// `[4]s64.filled` is `[4]s64` and `filled`, `[..]s64.filled` is `[..]s64` and `filled`. Types are capitalized or core's,
 /// so a lowercase last name is never one.
 fn member_after_type(_written: WrittenExpression) -> (WrittenExpression, String)? {
   match _written.form {
@@ -1278,6 +1307,10 @@ fn member_after_type(_written: WrittenExpression) -> (WrittenExpression, String)
       (WrittenCore { item: CoreArray }, Some(element), Some(size)) => {
         (inner, member) := member_after_type(element)?
         (desugared(position: _written.position, sugar: FixedArrayType { inner, size }), member)
+      },
+      (WrittenCore { item: CoreArray }, Some(element), None) => {
+        (inner, member) := member_after_type(element)?
+        (desugared(position: _written.position, sugar: ArrayType { inner }), member)
       },
       _ => None,
     },
@@ -1370,7 +1403,17 @@ fn parse_arguments(mut _p: Parser) -> []WrittenArgument ! ParseError {
         mark_at(_p)
       }
       if mark != Unmarked {
+        written_mark := token_text(source: _p.source, token: peek(_p))
         advance(mut _p)
+        if given == None
+          && identifier_ahead(p: _p, offset: 0)
+          && punctuation_ahead(p: _p, offset: 1, mark: MarkColon) {
+          written_name := token_text(source: _p.source, token: peek(_p))
+          return ParseError {
+            position,
+            message: f"the mark goes after the argument's name: write `{written_name}: {written_mark} value`, not `{written_mark} {written_name}: value`",
+          }
+        }
       }
       value := parse_expression_here(mut _p)!
       mut arguments.push(WrittenArgument { position, name: given, mark, spread: false, value })
@@ -2128,7 +2171,9 @@ pub fn parse_type_value(mut _p: Parser) -> WrittenExpression ! ParseError {
   mut attempt := _p
   read := parse_type(mut attempt)
   match read {
-    Ok(value) => if at_newline(attempt) || at_end(attempt) {
+    Ok(value) => if at_newline(attempt)
+      || at_end(attempt)
+      || at_identifier(p: attempt, text: "align") {
       _p = attempt
       value
     } else {
@@ -2612,7 +2657,7 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
         || punctuation_ahead(p: _p, offset: offset + 1, mark: MarkDeclare)) {
       return ParseError {
         position: peek_at(p: _p, offset).position,
-        message: f"`{keyword_text(word)}` is a keyword: a variable takes another name",
+        message: f"`{keyword_text(word)}` is a keyword ({keyword_use(word)}): a variable takes another name",
       }
     },
     _ => (),

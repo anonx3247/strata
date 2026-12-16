@@ -205,7 +205,20 @@ pub type MethodName = { pub name: String, pub key: Id }
 /// A contract's ghost state: `ghost name: T`.
 pub type ModelInfo = { pub name: String, pub key: Id, pub type_: Type }
 
-pub type ConstantInfo = { pub key: Id, pub name: String, pub public: Bool, pub type_: Type }
+/// A constant or a global: a name read as a value (SPEC.md 2.3, 6.7).
+pub type ConstantInfo = {
+  pub key:     Id,
+  pub name:    String,
+  pub public:  Bool,
+  pub type_:   Type,
+  pub storage: Storage,
+}
+
+/// Where a `ConstantInfo`'s value comes from: evaluated while compiling (`let`), set once at run time (`global`), or changed at run time (`global mut`).
+pub type Storage =
+  | ConstantStorage
+  | GlobalStorage
+  | MutableGlobalStorage
 
 /// An impl. `arguments` are the contract's type arguments after `Self`.
 pub type ImplInfo = {
@@ -571,7 +584,7 @@ fn settle_member_bounds(mut _world: World) {
       None => (),
     }
   }
-  mut impls: []ImplInfo = []
+  mut impls: []ImplInfo = list_with_room(room: _world.impls.len())
   for implementation in _world.impls {
     mut impls.push(
       ImplInfo {
@@ -585,7 +598,7 @@ fn settle_member_bounds(mut _world: World) {
 
 /// The bounds of each type parameter, a sum's name read as its members.
 fn member_bounds(world: World, bounds: [][]Bound) -> [][]Bound {
-  mut settled: [][]Bound = []
+  mut settled: [][]Bound = list_with_room(room: bounds.len())
   for of_parameter in bounds {
     mut each: []Bound = []
     for bound in of_parameter {
@@ -720,7 +733,7 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
       arguments: substitute_all(declared: inner, arguments),
     },
     TypeRecord { fields, open } => {
-      mut changed: []RecordField = []
+      mut changed: []RecordField = list_with_room(room: fields.len())
       for field in fields {
         mut changed.push(
           RecordField {
@@ -735,7 +748,7 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
     TypeTuple { elements } => TypeTuple { elements: substitute_all(declared: elements, arguments) },
     TypeSum { members } => TypeSum { members: substitute_all(declared: members, arguments) },
     TypeFunction { parameters, result } => {
-      mut changed: []FunctionParameter = []
+      mut changed: []FunctionParameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
@@ -760,7 +773,7 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
 }
 
 pub fn substitute_all(declared, arguments: []Type) -> []Type {
-  mut changed: []Type = []
+  mut changed: []Type = list_with_room(room: declared.len())
   for item in declared {
     mut changed.push(substitute(declared: item, arguments))
   }
@@ -801,7 +814,7 @@ pub fn fields_of(world: World, declared: Type) -> ([]FieldInfo)? {
       },
     },
     TypeRecord { fields, .. } => {
-      mut infos: []FieldInfo = []
+      mut infos: []FieldInfo = list_with_room(room: fields.len())
       for field in fields {
         mut infos.push(
           FieldInfo {
@@ -820,7 +833,7 @@ pub fn fields_of(world: World, declared: Type) -> ([]FieldInfo)? {
 }
 
 fn substitute_fields(fields: []FieldInfo, arguments: []Type) -> []FieldInfo {
-  mut changed: []FieldInfo = []
+  mut changed: []FieldInfo = list_with_room(room: fields.len())
   for field in fields {
     mut changed.push(FieldInfo { ...field, type_: substitute(declared: field.type_, arguments) })
   }
@@ -962,7 +975,7 @@ fn stored_of(declared: Type) -> Expression? {
       if arguments.len() == 0 {
         return generic
       }
-      mut stored: []Expression = []
+      mut stored: []Expression = list_with_room(room: arguments.len())
       for argument in arguments {
         mut stored.push(stored_of(declared: argument)?)
       }
@@ -973,7 +986,7 @@ fn stored_of(declared: Type) -> Expression? {
       form: tree.Integer { value: tree.Small(value) },
     },
     TypeTuple { elements } => {
-      mut stored: []Expression = []
+      mut stored: []Expression = list_with_room(room: elements.len())
       for element in elements {
         mut stored.push(stored_of(declared: element)?)
       }
@@ -989,7 +1002,7 @@ fn closed_type(_stored: Expression) -> Type? {
     tree.Global { key } => TypeNamed { key, arguments: [] },
     tree.TypeApplication { generic, arguments } => match generic.form {
       tree.Global { key } => {
-        mut read: []Type = []
+        mut read: []Type = list_with_room(room: arguments.len())
         for argument in arguments {
           mut read.push(closed_type(argument)?)
         }
@@ -1002,7 +1015,7 @@ fn closed_type(_stored: Expression) -> Type? {
       _ => None,
     },
     tree.TupleType { elements } => {
-      mut read: []Type = []
+      mut read: []Type = list_with_room(room: elements.len())
       for element in elements {
         mut read.push(closed_type(element)?)
       }

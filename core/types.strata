@@ -60,6 +60,16 @@ pub type Option[T] =
   | Some(T)
   | None
 
+/// A predicate over `T` as a value (SPEC.md 6.7): `where e`, `e` over `it`, is `Where { predicate: (it) -> e }`.
+pub type Where[T] = { pub predicate: (T) -> Bool }
+
+impl[T] Where[T] {
+  /// Whether `_value` meets the predicate.
+  pub fn accepts(self, _value: T) -> Bool {
+    self.predicate(_value)
+  }
+}
+
 /// A success, or an error.
 pub type Result[T, E] =
   | Ok(T)

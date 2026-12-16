@@ -49,12 +49,24 @@ use backend.mir.destinations.destinations_placed
 use backend.mir.under.allocations_under
 use backend.mir.mutexes.mutexes_placed
 use parallel.spread.spread
-use backend.llvm.builder.{BuildPlan, build_plan, module_plan}
-use backend.llvm.link.{link, runtime_object, clang_runtime_archive, library_object, runtime_sources}
+use backend.llvm.builder.{BuildPlan, build_plan, module_plan, fallback_plan, module_object}
+use backend.llvm.in_process.{prepare_in_process, CodeGeneration}
+use backend.native.native_part
+use backend.llvm.link.{
+  link,
+  linked_executable,
+  always_on_passes,
+  inline_limit,
+  runtime_object,
+  clang_runtime_archive,
+  library_object,
+  runtime_sources,
+}
 use bytes.word_hash.bytes_hash
+use stored.index.Index
 use backend.llvm.jit.{run_jit, JitInput, LiveJit, started_live_jit, entry_called}
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8). Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`; with `emits_llvm`, beside its LLVM IR as built, before the passes, `output.ll` (its parts' modules one after the other). `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time; `checks_mir` checks the lowered program is well formed (a check of the compiler, for its tests); `libraries` the C libraries to link, `sqlite3` for `-lsqlite3`; `optimizes_code` generates code at `-O1` instead of `-O0` (`code_generation = "O1"` in the package's strata.toml); `hot_functions`, when `optimizes_code` is false, names the functions (as `stable_name` writes them) whose code is generated at `-O1` all the same; `release` links it as one optimised whole (SPEC.md 14.5); `debug` keeps the `dbg` statements (SPEC.md 2.8); `lowering_done` is answered once the program is lowered; `index` is `lowering_index(packages)` when given. Gives the finished program, for the caller to let go of (or to keep until it exits), or None when the output was already built; else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
@@ -68,6 +80,8 @@ pub fn build_llvm(
   hot_functions: []String = [],
   debug: Bool = false,
   emits_llvm: Bool = false,
+  lowering_done: Reply[()]? = None,
+  index: Index? = None,
   cap disk: Files,
   cap process: Process,
 ) -> Program? ! []Report {
@@ -98,15 +112,26 @@ pub fn build_llvm(
     },
     None => {},
   }
-  lowered := match lower_program(packages, left_out, checks_invariants, release, debug) {
+  lowered := match lower_program(
+    packages,
+    left_out,
+    checks_invariants,
+    release,
+    debug,
+    made_index: index,
+  ) {
     Ok(found) => found,
     Err(problems) => {
-      mut messages: []Report = []
+      mut messages: []Report = list_with_room(room: problems.len())
       for problem in problems {
         mut messages.push(without_place(problem))
       }
       return messages
     },
+  }
+  match lowering_done {
+    Some(reply) => reply.send(()),
+    None => {},
   }
   finished := write_and_link(
     lowered,
@@ -152,7 +177,7 @@ fn build_key(
     + [
       f"stack {task_stack} invariants {checks_invariants} release {release} optimizes {optimizes_code} debug {debug}",
     ]
-  hexadecimal(sha256(join(parts: written, separator: "\n").bytes()))
+  join(parts: written, separator: "\n").bytes() |> sha256 |> hexadecimal
 }
 
 /// The record of the build last written to an output: the file `path` in `folder`, holding `key` then the hash of the output's bytes.
@@ -596,7 +621,7 @@ pub fn precompiled_library(
 
 /// The key of a precompiled library: the SHA-256, in hexadecimal, of what its code depends on: core's and std's store keys (the hash of their files and their dependencies' keys; their `definitions_hash` when read from no store), the running compiler's identity, how it is compiled, and the checks left out of it.
 pub fn precompiled_key(packages: []Package, left_out: Set[String]) -> String {
-  mut sources: []String = []
+  mut sources: []String = list_with_room(room: packages.len())
   for package in packages {
     mut sources.push(match package.stored {
       Some(mark) => package.name + " " + hexadecimal(mark.key),
@@ -606,7 +631,7 @@ pub fn precompiled_key(packages: []Package, left_out: Set[String]) -> String {
   written := sources
     + [f"{program_identity()}", "aarch64-apple-darwin jit -O0 fast-isel"]
     + left_out.to_list().sorted()
-  hexadecimal(sha256(join(parts: written, separator: "\n").bytes()))
+  join(parts: written, separator: "\n").bytes() |> sha256 |> hexadecimal
 }
 
 /// The library of `packages` made in `folder` (`precompiled_library`); a problem.
@@ -696,6 +721,13 @@ fn write_and_link(
     },
     hot:   hot_set,
   )
+  if !release && (process.variable("STRATA_BACKEND") or "") == "native" {
+    match native_link(plan, runtime_path, output, task_stack, libraries, cap disk, cap process) {
+      Ok(_) => {},
+      Err(problem) => return Err([Unplaced { message: problem }]),
+    }
+    return finished
+  }
   mut llvm_paths: []String = []
   for position in 0..plan.parts {
     mut llvm_paths.push(f"{output}.part{position}.ll")
@@ -922,4 +954,95 @@ fn entry_renamed(program: Program, entry: String) -> Program where it.entry == "
     } for function in program.functions],
     entry: "",
   }
+}
+
+/// What building one part natively gives: a problem or "", and the routines left for LLVM.
+type NativeBuilt = { problem: String, left_for_llvm: []String }
+
+/// The part `position` of `plan` built by the native backend and written as the object `path`.
+fn native_object(
+  plan: Arc[BuildPlan],
+  position: usize,
+  path: String,
+  cap disk: Files,
+) -> NativeBuilt {
+  made := native_part(part: module_plan(plan: plan, position))
+  problem := match disk.write_bytes(path, contents: made.object) {
+    Ok(_) => "",
+    Err(written) => path + ": " + written.message,
+  }
+  NativeBuilt { problem, left_for_llvm: made.left_for_llvm }
+}
+
+/// `plan` built by the native backend, a part a task, with the routines it leaves and the definitions native code calls compiled by LLVM into one more object (`fallback_plan`), and linked with the runtime as `output`. With `$STRATA_NATIVE_LEFT` naming a file, the routines left for LLVM are written there, a line each.
+fn native_link(
+  plan: BuildPlan,
+  runtime_path, output: String,
+  task_stack: Int,
+  libraries: []String,
+  cap disk: Files,
+  cap process: Process,
+) -> () ! String {
+  runtime := runtime_object(
+    runtime_path,
+    output,
+    task_stack,
+    bitcode_with: None,
+    cap disk,
+    cap process,
+  )!
+  count := plan.parts.max(1)
+  paths: []String = [f"{output}.part{position}.o" for position in 0..count]
+  shared_plan: Arc[BuildPlan] = arc {
+    plan
+  }
+  built: []NativeBuilt = scope {
+    mut handles: []Task[NativeBuilt] = []
+    for position in 0..count {
+      path := paths.get(position) or ""
+      mut handles.push(
+        spawn native_object(plan: shared_plan, position, path: path.copy(), cap disk),
+      )
+    }
+    await handles
+  }
+  mut left: Set[String] = Set {}
+  for part in built {
+    if part.problem != "" {
+      return part.problem
+    }
+    for name in part.left_for_llvm {
+      mut left.insert(name)
+    }
+  }
+  match process.variable("STRATA_NATIVE_LEFT") {
+    Some(report) => {
+      _ := disk.write(path: report, text: join(parts: left.to_list().sorted(), separator: "\n"))
+    },
+    None => {},
+  }
+  prepare_in_process(inline_limit: inline_limit())
+  fallback := output + ".fallback.o"
+  problem := module_object(
+    part:         fallback_plan(plan: shared_plan, names: left),
+    bitcode_path: "",
+    object_path:  fallback,
+    passes:       always_on_passes(),
+    generation:   CodeGeneration { level: 0, fast_selection: true },
+  )
+  if problem != "" {
+    return problem
+  }
+  linked_executable(
+    objects: paths + [fallback, runtime],
+    libraries,
+    release: false,
+    output,
+    cap disk,
+    cap process,
+  )!
+  for path in paths + [fallback] {
+    _ := disk.remove(path)
+  }
+  ()
 }

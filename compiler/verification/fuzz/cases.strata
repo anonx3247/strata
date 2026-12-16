@@ -732,7 +732,7 @@ fn named_value(
   }
   definition := context.types.get(key) or { return f"no generator for `{name}`" }
   match definition.form {
-    TypeDefinition { distinct_, type_parameters, value } => if distinct_
+    TypeDefinition { distinct_, type_parameters, value, .. } => if distinct_
       || type_parameters.len() > 0 {
       f"no generator for `{name}`"
     } else {

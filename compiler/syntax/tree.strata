@@ -192,6 +192,8 @@ type DefinitionForm =
     pub distinct_:       Bool,
     pub type_parameters: []TypeParameter,
     pub value:           Expression,
+    /// The bytes each value of the type lies on, written `align N` after it (SPEC.md 10.2): 0 for none asked.
+    pub align: usize = 0,
   }
   | Contract {
     pub type_parameters: []TypeParameter,
@@ -216,6 +218,8 @@ type DefinitionForm =
   | Test { pub integration_: Bool, pub parameters: []Parameter, pub body: Expression }
   | Conflict { pub ours: Definition, pub theirs: Definition }
   | Constant { pub type_: Expression, pub value: Expression }
+  /// `global name: T` or `global mut name: T`, with its first value if written (SPEC.md 2.3).
+  | GlobalVariable { pub mutable_: Bool, pub type_: Expression, pub value: Expression? }
   | Law {
     pub type_parameters: []TypeParameter,
     pub parameters:      []Parameter,
@@ -534,6 +538,7 @@ type ClauseForm =
   | Requires { pub condition: Expression }
   | Ensures { pub condition: Expression }
   | Decreases { pub measures: []Expression }
+  | Modifies { pub places: []Expression }
 
 pub derive TreeEncode, TreeDecode for
 type ForeignLanguage =

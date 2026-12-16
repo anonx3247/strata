@@ -100,7 +100,7 @@ fn interface_children(definition: Definition, mut bodies: []Expression) -> []Nod
     },
     Test { parameters, body, .. } => {
       mut bodies.push(body)
-      mut kept: []Node = []
+      mut kept: []Node = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut kept.push(ParameterNode(parameter))
       }
@@ -128,7 +128,7 @@ fn interface_children(definition: Definition, mut bodies: []Expression) -> []Nod
       )
     },
     Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
-      mut unproven: []LawProof = []
+      mut unproven: []LawProof = list_with_room(room: laws.len())
       for stated in laws {
         match stated.proof {
           Some(expression) => mut bodies.push(expression),

@@ -1,0 +1,1058 @@
+//! Allocated abstract assembly as arm64 words: the frame, each instruction, the branches between blocks, and the relocations the linker fills.
+
+use backend.mir.{
+  ArithmeticOperator,
+  Comparison,
+  MemoryWidth,
+  WrappingAdd,
+  WrappingSubtract,
+  AndBits,
+  OrBits,
+  XorBits,
+  ShiftLeft,
+  ShiftRightSigned,
+  ShiftRightUnsigned,
+  DivideSigned,
+  DivideUnsigned,
+  FloatAdd,
+  FloatSubtract,
+  FloatMultiply,
+  FloatDivide,
+  Equal,
+  NotEqual,
+  LessSigned,
+  LessOrEqualSigned,
+  LessUnsigned,
+  LessOrEqualUnsigned,
+  FloatLess,
+  FloatLessOrEqual,
+  AddOverflows,
+  SubtractOverflows,
+  MultiplyOverflows,
+  Whole,
+  Narrow,
+  Float32,
+  Unaligned,
+}
+use backend.native.portable.assembly.{
+  AssemblyRoutine,
+  SymbolTable,
+  Register,
+  Virtual,
+  Argument,
+  Returned,
+  Instruction,
+  Constant,
+  Copy,
+  Arithmetic,
+  CompareInto,
+  OverflowInto,
+  FloatRound,
+  FloatApply,
+  SquareRoot,
+  Floor,
+  Ceiling,
+  LoadFrom,
+  StoreTo,
+  SymbolAddress,
+  CellAddress,
+  ThreadRegister,
+  Call,
+  Direct,
+  Indirect,
+  GoTo,
+  BranchIf,
+  Return,
+  Trap,
+}
+use backend.native.portable.allocate.{Allocation, Spilled, InGeneral, RegisterPools}
+use backend.native.arm64.instruction.{
+  Arm64,
+  GeneralRegister,
+  Condition,
+  RegisterOperation,
+  FloatOperation,
+  Breakpoint,
+  IfEqual,
+  IfNotEqual,
+  IfHigherOrSame,
+  IfLower,
+  IfMinus,
+  IfOverflowSet,
+  IfLowerOrSame,
+  IfLess,
+  IfLessOrEqual,
+  Access,
+  Doubleword,
+  Word32,
+  Halfword,
+  Byte,
+  MoveWide,
+  AddImmediate,
+  Registers,
+  CompareSignOf,
+  MultiplyAdd,
+  SetIf,
+  LoadStore,
+  FloatLoadStore,
+  PairOnStack,
+  BranchBy,
+  BranchIfZero,
+  BranchTo,
+  PageAddress,
+  ThreadPointer,
+  FloatMove,
+  FloatArithmetic,
+  FloatCompare,
+  FloatUnary,
+  FloatConvert,
+  AddRegisters,
+  SubtractRegisters,
+  AddSettingFlags,
+  SubtractSettingFlags,
+  AndRegisters,
+  OrRegisters,
+  ExclusiveOrRegisters,
+  ShiftLeftBy,
+  ShiftRightUnsignedBy,
+  ShiftRightSignedBy,
+  DivideSignedBy,
+  DivideUnsignedBy,
+  MultiplyHighSigned,
+  MultiplyHighUnsigned,
+  FloatAddition,
+  FloatSubtraction,
+  FloatMultiplication,
+  FloatDivision,
+  SquareRootOf,
+  FloorOf,
+  CeilingOf,
+  encoded,
+}
+
+/// How the linker fills a word of code from a symbol's address.
+pub type RelocationKind =
+  /// `bl`: the distance to the symbol, in instructions.
+  | Branch26
+  /// `adrp`: the distance to the symbol's page.
+  | Page21
+  /// `add`: the symbol's offset in its page.
+  | PageOffset12
+  /// `adrp`: the distance to the page of the symbol's entry in the global offset table.
+  | GotPage21
+  /// `ldr`: the offset of that entry in its page, in words.
+  | GotPageOffset12
+
+/// A relocation of the word at byte `offset` of a routine's code.
+pub type CodeRelocation = { pub offset: u32, pub symbol: u32, pub kind: RelocationKind }
+
+/// A routine's code: its words, its relocations, and the compact unwind encoding of its frame.
+pub type EmittedRoutine = {
+  pub words:           []u32,
+  pub relocations:     []CodeRelocation,
+  pub unwind_encoding: u32,
+}
+
+/// The code of `routine`, with its registers in the places of `allocation`; a symbol defined in the part is addressed directly, another through the global offset table.
+pub fn emitted(
+  routine: AssemblyRoutine,
+  allocation: Allocation,
+  symbols: SymbolTable,
+) -> EmittedRoutine where it.relocations.all(
+  relocation -> usize(relocation.offset) < it.words.len() * 4,
+) {
+  frame := frame_of(routine, allocation)
+  mut out := Emission { instructions: [], relocations: [], fixups: [], frame, allocation, symbols }
+  prologue(mut out, routine)
+  mut starts: []usize = []
+  for block in routine.blocks {
+    mut starts.push(out.instructions.len())
+    for instruction in block.instructions {
+      emitted_instruction(mut out, instruction)
+    }
+    match block.end {
+      GoTo(target) => branch_to_block(mut out, block: target),
+      BranchIf { condition, then, otherwise } => {
+        load_register(mut out, register: condition, into: first_scratch())
+        mut out.fixups.push(Fixup { at: out.instructions.len(), block: then })
+        push(
+          mut out,
+          instruction: BranchIfZero { nonzero: true, tested: first_scratch(), distance: 0 },
+        )
+        branch_to_block(mut out, block: otherwise)
+      },
+      Return { .. } => epilogue(mut out),
+      Trap => push(mut out, instruction: Breakpoint),
+    }
+  }
+  for fixup in out.fixups {
+    start := starts.get(usize(fixup.block)) or 0
+    target := Int(start)
+    distance := s64(target - Int(fixup.at)) except 0
+    match out.instructions.get(fixup.at) {
+      Some(BranchIfZero { nonzero, tested, .. }) => {
+        out.instructions[fixup.at] = BranchIfZero { nonzero, tested, distance }
+        ()
+      },
+      Some(BranchBy { link, .. }) => {
+        out.instructions[fixup.at] = BranchBy { link, distance }
+        ()
+      },
+      _ => {},
+    }
+  }
+  EmittedRoutine {
+    words: [encoded(instruction) for instruction in out.instructions],
+    relocations: out.relocations,
+    unwind_encoding: frame_encoding(pairs: saved_pairs(saved: allocation.saved)),
+  }
+}
+
+/// Compact unwind's encoding of a frame that saves the frame pointer and the link register below the caller's stack and nothing else (`UNWIND_ARM64_MODE_FRAME`).
+pub fn frame_only_encoding() -> u32 {
+  67108864
+}
+
+/// Where a routine's frame keeps things, in bytes above the stack pointer once the prologue has run: the outgoing stack arguments from 0, the spill cells from `spills`, the routine's cells at `cells` (one offset each); `size` is the whole frame below the saved frame record, a multiple of 16.
+type Frame = { spills: u64, cells: []u64, size: u64 }
+
+/// A branch whose distance is filled once every block's start is known: the instruction at `at`, to the block `block`.
+type Fixup = { at: usize, block: u32 }
+
+/// The instructions of a routine so far, their relocations by instruction index, the branches to fill, the frame, the places of the registers and the part's symbols.
+type Emission = {
+  instructions: []Arm64,
+  relocations:  []CodeRelocation,
+  fixups:       []Fixup,
+  frame:        Frame,
+  allocation:   Allocation,
+  symbols:      SymbolTable,
+}
+
+/// `value` rounded up to a multiple of 16.
+fn rounded_to_sixteen(_value: u64) -> u64 {
+  (_value + 15) / 16 * 16
+}
+
+/// The frame of `routine`: room for the most stack arguments a call passes, its spill cells and its cells.
+fn frame_of(routine: AssemblyRoutine, allocation: Allocation) -> Frame {
+  mut outgoing: u64 = 0
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      match instruction {
+        Call { arguments, .. } => if arguments > 8 {
+          outgoing = outgoing.max(u64(arguments - 8) * 8)
+        },
+        _ => {},
+      }
+    }
+  }
+  spills := rounded_to_sixteen(outgoing)
+  mut at := spills + u64(allocation.spill_cells) * 8
+  mut cells: []u64 = []
+  for cell in routine.cells {
+    mut cells.push(at)
+    at += (u64(cell.size) + 7) / 8 * 8
+  }
+  Frame { spills, cells, size: rounded_to_sixteen(at) }
+}
+
+/// The scratch registers instructions are built in: x9, x10, x11 and x12 (caller-saved; the convention passes nothing in them).
+fn first_scratch() -> GeneralRegister {
+  GeneralRegister { number: 9 }
+}
+
+fn second_scratch() -> GeneralRegister {
+  GeneralRegister { number: 10 }
+}
+
+fn result_scratch() -> GeneralRegister {
+  GeneralRegister { number: 11 }
+}
+
+fn fourth_scratch() -> GeneralRegister {
+  GeneralRegister { number: 12 }
+}
+
+/// x16, the register a large offset is built in; x17 holds an address built from it.
+fn offset_scratch() -> GeneralRegister {
+  GeneralRegister { number: 16 }
+}
+
+fn address_scratch() -> GeneralRegister {
+  GeneralRegister { number: 17 }
+}
+
+/// Register 31: the stack pointer or the zero register, by the instruction.
+fn register_thirty_one() -> GeneralRegister {
+  GeneralRegister { number: 31 }
+}
+
+fn frame_pointer() -> GeneralRegister {
+  GeneralRegister { number: 29 }
+}
+
+fn link_register() -> GeneralRegister {
+  GeneralRegister { number: 30 }
+}
+
+/// Adds an instruction.
+fn push(mut out: Emission, instruction: Arm64) {
+  mut out.instructions.push(instruction)
+}
+
+/// Adds an instruction the linker fills from `symbol`.
+fn push_relocated(mut out: Emission, instruction: Arm64, symbol: u32, kind: RelocationKind) {
+  offset := u32(out.instructions.len() * 4) except 0
+  mut out.relocations.push(CodeRelocation { offset, symbol, kind })
+  push(mut out, instruction)
+}
+
+/// A `b` to the start of `block`, filled later.
+fn branch_to_block(mut out: Emission, block: u32) {
+  mut out.fixups.push(Fixup { at: out.instructions.len(), block })
+  push(mut out, instruction: BranchBy { link: false, distance: 0 })
+}
+
+/// `into` = `from` + `amount` (or − with `subtract`), for an amount below 2^24; register 31 is the stack pointer on both sides.
+fn add_amount(mut out: Emission, into, from: GeneralRegister, amount: u64, subtract: Bool) {
+  high := amount / 4096 % 4096
+  low := amount % 4096
+  mut source := from
+  if high > 0 {
+    push(
+      mut out,
+      instruction: AddImmediate {
+        subtract,
+        set_flags: false,
+        into,
+        from: source,
+        amount: high,
+        high: true,
+      },
+    )
+    source = into
+  }
+  if low > 0 || high == 0 {
+    push(
+      mut out,
+      instruction: AddImmediate {
+        subtract,
+        set_flags: false,
+        into,
+        from: source,
+        amount: low,
+        high: false,
+      },
+    )
+  }
+}
+
+/// `into` = the word `value` (an `s64`'s bits), in at most four instructions.
+fn materialized(mut out: Emission, into: GeneralRegister, value: Int) {
+  span := 18446744073709551616
+  pattern := (value % span + span) % span
+  mut first := true
+  for shift in 0..4 {
+    piece := u64(pattern / (1 << shift * 16) % 65536) except 0
+    if piece != 0 || shift == 3 && first {
+      push(
+        mut out,
+        instruction: MoveWide {
+          keep: !first,
+          inverted: false,
+          into,
+          piece,
+          shift: u64(shift) except 0,
+        },
+      )
+      first = false
+    }
+  }
+}
+
+/// A load or store of the doubleword `value` at the stack pointer plus `bytes`.
+fn stack_access(mut out: Emission, load: Bool, value: GeneralRegister, bytes: u64) {
+  if bytes / 8 < 4096 {
+    push(
+      mut out,
+      instruction: LoadStore {
+        load,
+        access: Doubleword,
+        value,
+        base: register_thirty_one(),
+        offset: bytes / 8,
+      },
+    )
+  } else {
+    add_amount(
+      mut out,
+      into:     address_scratch(),
+      from:     register_thirty_one(),
+      amount:   bytes,
+      subtract: false,
+    )
+    push(
+      mut out,
+      instruction: LoadStore {
+        load,
+        access: Doubleword,
+        value,
+        base: address_scratch(),
+        offset: 0,
+      },
+    )
+  }
+}
+
+/// The byte offset above the stack pointer of a virtual register's spill cell.
+fn spill_offset(out: Emission, number: u32) -> u64 {
+  cell := match out.allocation.places.get(usize(number)) {
+    Some(Spilled(at)) => at,
+    _ => number,
+  }
+  out.frame.spills + u64(cell) * 8
+}
+
+/// `mov into, from` of general registers (`orr into, xzr, from`).
+fn moved(mut out: Emission, into, from: GeneralRegister) {
+  push(
+    mut out,
+    instruction: Registers {
+      operation: OrRegisters,
+      into,
+      left: register_thirty_one(),
+      right: from,
+    },
+  )
+}
+
+/// The word in `register` into the general register `into`.
+fn load_register(mut out: Emission, register: Register, into: GeneralRegister) {
+  match register {
+    Virtual(number) => match out.allocation.places.get(usize(number)) {
+      Some(InGeneral(held)) => moved(mut out, into, from: GeneralRegister { number: held }),
+      _ => {
+        bytes := spill_offset(out, number)
+        stack_access(mut out, load: true, value: into, bytes)
+      },
+    },
+    Argument(position) => if position < 8 {
+      moved(mut out, into, from: GeneralRegister { number: u8(position) except 0 })
+    } else {
+      push(
+        mut out,
+        instruction: LoadStore {
+          load: true,
+          access: Doubleword,
+          value: into,
+          base: frame_pointer(),
+          offset: 2 + u64(position - 8),
+        },
+      )
+    },
+    Returned(position) => moved(
+      mut out,
+      into,
+      from: GeneralRegister { number: u8(position) except 0 },
+    ),
+  }
+}
+
+/// The word in the general register `from` into `register`.
+fn store_register(mut out: Emission, register: Register, from: GeneralRegister) {
+  match register {
+    Virtual(number) => match out.allocation.places.get(usize(number)) {
+      Some(InGeneral(held)) => moved(mut out, into: GeneralRegister { number: held }, from),
+      _ => {
+        bytes := spill_offset(out, number)
+        stack_access(mut out, load: false, value: from, bytes)
+      },
+    },
+    Argument(position) => if position < 8 {
+      moved(mut out, into: GeneralRegister { number: u8(position) except 0 }, from)
+    } else {
+      stack_access(mut out, load: false, value: from, bytes: u64(position - 8) * 8)
+    },
+    Returned(position) => moved(
+      mut out,
+      into: GeneralRegister { number: u8(position) except 0 },
+      from,
+    ),
+  }
+}
+
+/// The prologue: the frame record saved and pointed to, the frame made, the zeroed cells cleared.
+fn prologue(mut out: Emission, routine: AssemblyRoutine) {
+  push(
+    mut out,
+    instruction: PairOnStack { load: false, first: frame_pointer(), second: link_register() },
+  )
+  push(
+    mut out,
+    instruction: AddImmediate {
+      subtract: false,
+      set_flags: false,
+      into: frame_pointer(),
+      from: register_thirty_one(),
+      amount: 0,
+      high: false,
+    },
+  )
+  for first in saved_pairs(saved: out.allocation.saved) {
+    push(
+      mut out,
+      instruction: PairOnStack {
+        load: false,
+        first: GeneralRegister { number: first + 1 },
+        second: GeneralRegister { number: first },
+      },
+    )
+  }
+  size := out.frame.size
+  if size > 0 {
+    add_amount(
+      mut out,
+      into:     register_thirty_one(),
+      from:     register_thirty_one(),
+      amount:   size,
+      subtract: true,
+    )
+  }
+  mut at: usize = 0
+  for cell in routine.cells {
+    if cell.zeroed {
+      bytes := out.frame.cells.get(at) or 0
+      stack_access(mut out, load: false, value: register_thirty_one(), bytes)
+    }
+    at += 1
+  }
+}
+
+/// The epilogue: the stack pointer back at the saved pairs, the pairs and the frame record restored, the return.
+fn epilogue(mut out: Emission) {
+  pairs := saved_pairs(saved: out.allocation.saved)
+  push(
+    mut out,
+    instruction: AddImmediate {
+      subtract: true,
+      set_flags: false,
+      into: register_thirty_one(),
+      from: frame_pointer(),
+      amount: u64(pairs.len()) * 16,
+      high: false,
+    },
+  )
+  mut at := pairs.len()
+  while at > 0 {
+    at -= 1
+    first := pairs.get(at) or 19
+    push(
+      mut out,
+      instruction: PairOnStack {
+        load: true,
+        first: GeneralRegister { number: first + 1 },
+        second: GeneralRegister { number: first },
+      },
+    )
+  }
+  push(
+    mut out,
+    instruction: PairOnStack { load: true, first: frame_pointer(), second: link_register() },
+  )
+  push(mut out, instruction: BranchTo { link: false, returns: true, target: link_register() })
+}
+
+/// The register operation of an integer operator, or `None` for a multiplication or a float operator.
+fn register_operation(operator: ArithmeticOperator) -> RegisterOperation? {
+  match operator {
+    WrappingAdd => AddRegisters,
+    WrappingSubtract => SubtractRegisters,
+    AndBits => AndRegisters,
+    OrBits => OrRegisters,
+    XorBits => ExclusiveOrRegisters,
+    ShiftLeft => ShiftLeftBy,
+    ShiftRightSigned => ShiftRightSignedBy,
+    ShiftRightUnsigned => ShiftRightUnsignedBy,
+    DivideSigned => DivideSignedBy,
+    DivideUnsigned => DivideUnsignedBy,
+    _ => None,
+  }
+}
+
+/// The float operation of a float operator, or `None` for an integer one.
+fn float_operation(operator: ArithmeticOperator) -> FloatOperation? {
+  match operator {
+    FloatAdd => FloatAddition,
+    FloatSubtract => FloatSubtraction,
+    FloatMultiply => FloatMultiplication,
+    FloatDivide => FloatDivision,
+    _ => None,
+  }
+}
+
+/// The condition after a compare of two words or two doubles under which `comparison` holds.
+fn condition_of(comparison: Comparison) -> Condition {
+  match comparison {
+    Equal => IfEqual,
+    NotEqual => IfNotEqual,
+    LessSigned => IfLess,
+    LessOrEqualSigned => IfLessOrEqual,
+    LessUnsigned => IfLower,
+    LessOrEqualUnsigned => IfLowerOrSame,
+    FloatLess => IfMinus,
+    FloatLessOrEqual => IfLowerOrSame,
+  }
+}
+
+/// The general register `from` moved to the double register `float`, or back.
+fn to_float(mut out: Emission, float: u8, from: GeneralRegister) {
+  push(mut out, instruction: FloatMove { to_float: true, general: from.number, float })
+}
+
+fn from_float(mut out: Emission, into: GeneralRegister, float: u8) {
+  push(mut out, instruction: FloatMove { to_float: false, general: into.number, float })
+}
+
+/// The access of a memory width, and how many bytes one unit of its offset is.
+fn access_of(width: MemoryWidth) -> Access {
+  match width {
+    Whole => Doubleword,
+    Unaligned => Doubleword,
+    Float32 => Word32 { signed: false },
+    Narrow { size, signed } => if size == 32 {
+      Word32 { signed }
+    } else if size == 16 {
+      Halfword { signed }
+    } else {
+      Byte { signed }
+    },
+  }
+}
+
+fn unit_bytes(width: MemoryWidth) -> u64 {
+  match width {
+    Whole => 8,
+    Unaligned => 8,
+    Float32 => 4,
+    Narrow { size, .. } => u64(size / 8),
+  }
+}
+
+/// The base register and unit offset of an access at the address in `base` plus `offset` units: the offset in the instruction when it fits 12 bits, else added to the address in x17.
+fn access_place(
+  mut out: Emission,
+  base: GeneralRegister,
+  offset: usize,
+  width: MemoryWidth,
+) -> (GeneralRegister, u64) {
+  units := u64(offset)
+  if units < 4096 {
+    return (base, units)
+  }
+  materialized(mut out, into: offset_scratch(), value: Int(units * unit_bytes(width)))
+  push(
+    mut out,
+    instruction: Registers {
+      operation: AddRegisters,
+      into: address_scratch(),
+      left: base,
+      right: offset_scratch(),
+    },
+  )
+  (address_scratch(), 0)
+}
+
+/// The arm64 instructions of one instruction.
+fn emitted_instruction(mut out: Emission, instruction: Instruction) {
+  match instruction {
+    Constant { into, value } => {
+      held := target(out, register: into, scratch: first_scratch())
+      materialized(mut out, into: held, value)
+      finish(mut out, register: into, held)
+    },
+    Copy { into, from } => {
+      source_held := source(mut out, register: from, scratch: first_scratch())
+      held := target(out, register: into, scratch: first_scratch())
+      if held != source_held {
+        moved(mut out, into: held, from: source_held)
+      }
+      finish(mut out, register: into, held)
+    },
+    Arithmetic { into, operator, left, right } => {
+      result_held := target(out, register: into, scratch: result_scratch())
+      first_held := source(mut out, register: left, scratch: first_scratch())
+      second_held := source(mut out, register: right, scratch: second_scratch())
+      match register_operation(operator) {
+        Some(operation) => push(
+          mut out,
+          instruction: Registers {
+            operation,
+            into: result_held,
+            left: first_held,
+            right: second_held,
+          },
+        ),
+        None => match float_operation(operator) {
+          Some(operation) => {
+            to_float(mut out, float: 0, from: first_held)
+            to_float(mut out, float: 1, from: second_held)
+            push(mut out, instruction: FloatArithmetic { operation, into: 0, left: 0, right: 1 })
+            from_float(mut out, into: result_held, float: 0)
+          },
+          None => push(
+            mut out,
+            instruction: MultiplyAdd {
+              into: result_held,
+              left: first_held,
+              right: second_held,
+              added: register_thirty_one(),
+            },
+          ),
+        },
+      }
+      finish(mut out, register: into, held: result_held)
+    },
+    CompareInto { into, comparison, left, right } => {
+      result_held := target(out, register: into, scratch: result_scratch())
+      first_held := source(mut out, register: left, scratch: first_scratch())
+      second_held := source(mut out, register: right, scratch: second_scratch())
+      if comparison == FloatLess || comparison == FloatLessOrEqual {
+        to_float(mut out, float: 0, from: first_held)
+        to_float(mut out, float: 1, from: second_held)
+        push(mut out, instruction: FloatCompare { left: 0, right: 1 })
+      } else {
+        push(
+          mut out,
+          instruction: Registers {
+            operation: SubtractSettingFlags,
+            into: register_thirty_one(),
+            left: first_held,
+            right: second_held,
+          },
+        )
+      }
+      push(mut out, instruction: SetIf { into: result_held, condition: condition_of(comparison) })
+      finish(mut out, register: into, held: result_held)
+    },
+    OverflowInto { into, operator, signed, left, right } => {
+      load_register(mut out, register: left, into: first_scratch())
+      load_register(mut out, register: right, into: second_scratch())
+      condition: Condition = match operator {
+        AddOverflows => {
+          push(
+            mut out,
+            instruction: Registers {
+              operation: AddSettingFlags,
+              into: register_thirty_one(),
+              left: first_scratch(),
+              right: second_scratch(),
+            },
+          )
+          if signed {
+            IfOverflowSet
+          } else {
+            IfHigherOrSame
+          }
+        },
+        SubtractOverflows => {
+          push(
+            mut out,
+            instruction: Registers {
+              operation: SubtractSettingFlags,
+              into: register_thirty_one(),
+              left: first_scratch(),
+              right: second_scratch(),
+            },
+          )
+          if signed {
+            IfOverflowSet
+          } else {
+            IfLower
+          }
+        },
+        MultiplyOverflows => {
+          if signed {
+            push(
+              mut out,
+              instruction: MultiplyAdd {
+                into: result_scratch(),
+                left: first_scratch(),
+                right: second_scratch(),
+                added: register_thirty_one(),
+              },
+            )
+            push(
+              mut out,
+              instruction: Registers {
+                operation: MultiplyHighSigned,
+                into: fourth_scratch(),
+                left: first_scratch(),
+                right: second_scratch(),
+              },
+            )
+            push(
+              mut out,
+              instruction: CompareSignOf { left: fourth_scratch(), right: result_scratch() },
+            )
+          } else {
+            push(
+              mut out,
+              instruction: Registers {
+                operation: MultiplyHighUnsigned,
+                into: fourth_scratch(),
+                left: first_scratch(),
+                right: second_scratch(),
+              },
+            )
+            push(
+              mut out,
+              instruction: Registers {
+                operation: SubtractSettingFlags,
+                into: register_thirty_one(),
+                left: fourth_scratch(),
+                right: register_thirty_one(),
+              },
+            )
+          }
+          IfNotEqual
+        },
+      }
+      push(mut out, instruction: SetIf { into: result_scratch(), condition })
+      store_register(mut out, register: into, from: result_scratch())
+    },
+    FloatRound { into, from, format } => {
+      load_register(mut out, register: from, into: first_scratch())
+      to_float(mut out, float: 0, from: first_scratch())
+      push(
+        mut out,
+        instruction: FloatConvert { into: 0, from: 0, into_size: format, from_size: 64 },
+      )
+      push(
+        mut out,
+        instruction: FloatConvert { into: 0, from: 0, into_size: 64, from_size: format },
+      )
+      from_float(mut out, into: result_scratch(), float: 0)
+      store_register(mut out, register: into, from: result_scratch())
+    },
+    FloatApply { into, from, function } => {
+      load_register(mut out, register: from, into: first_scratch())
+      to_float(mut out, float: 0, from: first_scratch())
+      applied := match function {
+        SquareRoot => SquareRootOf,
+        Floor => FloorOf,
+        Ceiling => CeilingOf,
+      }
+      push(mut out, instruction: FloatUnary { function: applied, into: 0, from: 0 })
+      from_float(mut out, into: result_scratch(), float: 0)
+      store_register(mut out, register: into, from: result_scratch())
+    },
+    LoadFrom { into, base, offset, width } => {
+      result_held := target(out, register: into, scratch: result_scratch())
+      first_held := source(mut out, register: base, scratch: first_scratch())
+      (address, units) := access_place(mut out, base: first_held, offset, width)
+      if width == Float32 {
+        push(
+          mut out,
+          instruction: FloatLoadStore {
+            load: true,
+            double: false,
+            value: 0,
+            base: address,
+            offset: units,
+          },
+        )
+        push(mut out, instruction: FloatConvert { into: 0, from: 0, into_size: 64, from_size: 32 })
+        from_float(mut out, into: result_held, float: 0)
+      } else {
+        push(
+          mut out,
+          instruction: LoadStore {
+            load: true,
+            access: access_of(width),
+            value: result_held,
+            base: address,
+            offset: units,
+          },
+        )
+      }
+      finish(mut out, register: into, held: result_held)
+    },
+    StoreTo { from, base, offset, width } => {
+      first_held := source(mut out, register: base, scratch: first_scratch())
+      second_held := source(mut out, register: from, scratch: second_scratch())
+      (address, units) := access_place(mut out, base: first_held, offset, width)
+      if width == Float32 {
+        to_float(mut out, float: 0, from: second_held)
+        push(mut out, instruction: FloatConvert { into: 0, from: 0, into_size: 32, from_size: 64 })
+        push(
+          mut out,
+          instruction: FloatLoadStore {
+            load: false,
+            double: false,
+            value: 0,
+            base: address,
+            offset: units,
+          },
+        )
+      } else {
+        push(
+          mut out,
+          instruction: LoadStore {
+            load: false,
+            access: access_of(width),
+            value: second_held,
+            base: address,
+            offset: units,
+          },
+        )
+      }
+    },
+    SymbolAddress { into, symbol, addend } => {
+      result_held := target(out, register: into, scratch: result_scratch())
+      if out.symbols.defined.contains(symbol) {
+        push_relocated(
+          mut out,
+          instruction: PageAddress { into: result_held },
+          symbol,
+          kind: Page21,
+        )
+        push_relocated(
+          mut out,
+          instruction: AddImmediate {
+            subtract: false,
+            set_flags: false,
+            into: result_held,
+            from: result_held,
+            amount: 0,
+            high: false,
+          },
+          symbol,
+          kind: PageOffset12,
+        )
+      } else {
+        push_relocated(
+          mut out,
+          instruction: PageAddress { into: result_held },
+          symbol,
+          kind: GotPage21,
+        )
+        push_relocated(
+          mut out,
+          instruction: LoadStore {
+            load: true,
+            access: Doubleword,
+            value: result_held,
+            base: result_held,
+            offset: 0,
+          },
+          symbol,
+          kind: GotPageOffset12,
+        )
+      }
+      if addend > 0 {
+        add_amount(mut out, into: result_held, from: result_held, amount: addend, subtract: false)
+      }
+      finish(mut out, register: into, held: result_held)
+    },
+    CellAddress { into, cell } => {
+      result_held := target(out, register: into, scratch: result_scratch())
+      amount := out.frame.cells.get(usize(cell)) or 0
+      add_amount(mut out, into: result_held, from: register_thirty_one(), amount, subtract: false)
+      finish(mut out, register: into, held: result_held)
+    },
+    ThreadRegister { into } => {
+      push(mut out, instruction: ThreadPointer { into: result_scratch() })
+      store_register(mut out, register: into, from: result_scratch())
+    },
+    Call { callee, .. } => match callee {
+      Direct(symbol) => push_relocated(
+        mut out,
+        instruction: BranchBy { link: true, distance: 0 },
+        symbol,
+        kind: Branch26,
+      ),
+      Indirect(register) => {
+        load_register(mut out, register, into: offset_scratch())
+        push(
+          mut out,
+          instruction: BranchTo { link: true, returns: false, target: offset_scratch() },
+        )
+      },
+    },
+  }
+}
+
+/// The general registers the allocator may give on arm64: x8 and x13 to x15, which a call may change, and x19 to x28, which a call keeps. x0 to x7 carry arguments and results, x9 to x12 and x16, x17 are the emitter's scratch, x18 is the platform's, x29 and x30 the frame record's.
+pub fn arm64_pools() -> RegisterPools {
+  RegisterPools {
+    changed_by_calls: [8, 13, 14, 15],
+    kept_by_calls: [19, 20, 21, 22, 23, 24, 25, 26, 27, 28],
+  }
+}
+
+/// The general register that holds `register` for an instruction to read: its own when the allocation gave it one or the convention fixes it, else `scratch`, loaded.
+fn source(mut out: Emission, register: Register, scratch: GeneralRegister) -> GeneralRegister {
+  match direct_register(out, register) {
+    Some(held) => held,
+    None => {
+      load_register(mut out, register, into: scratch)
+      scratch
+    },
+  }
+}
+
+/// The general register an instruction writes `register`'s new word to: its own, or `scratch` (then `finish` stores it).
+fn target(out: Emission, register: Register, scratch: GeneralRegister) -> GeneralRegister {
+  direct_register(out, register) or scratch
+}
+
+/// Stores the word an instruction wrote to `held` into `register`, unless `held` is `register`'s own general register.
+fn finish(mut out: Emission, register: Register, held: GeneralRegister) {
+  match direct_register(out, register) {
+    Some(own) => if own != held {
+      moved(mut out, into: own, from: held)
+    },
+    None => store_register(mut out, register, from: held),
+  }
+}
+
+/// The general register `register` is in, when it is one: a virtual register the allocation keeps in one, or `%argN` and `%retN` below 8.
+fn direct_register(out: Emission, register: Register) -> GeneralRegister? {
+  match register {
+    Virtual(number) => match out.allocation.places.get(usize(number)) {
+      Some(InGeneral(held)) => GeneralRegister { number: held },
+      _ => None,
+    },
+    Argument(position) => if position < 8 {
+      GeneralRegister { number: u8(position) except 0 }
+    } else {
+      None
+    },
+    Returned(position) => if position < 8 {
+      GeneralRegister { number: u8(position) except 0 }
+    } else {
+      None
+    },
+  }
+}
+
+/// The pairs of registers a call keeps that a routine saves, by the first of each (x19, x21, …, x27), in order: each pair holding one of `saved`.
+fn saved_pairs(saved: []u8) -> []u8 {
+  mut pairs: []u8 = []
+  for first in [19, 21, 23, 25, 27] {
+    if saved.contains(first) || saved.contains(first + 1) {
+      mut pairs.push(first)
+    }
+  }
+  pairs
+}
+
+/// Compact unwind's encoding of a frame whose record is followed by the saved pairs `pairs` (`UNWIND_ARM64_MODE_FRAME` with a bit for each pair, x19 and x20 first).
+fn frame_encoding(pairs: []u8) -> u32 {
+  mut encoding := frame_only_encoding()
+  for first in pairs {
+    encoding += 1 << u32((first - 19) / 2)
+  }
+  encoding
+}

@@ -1288,3 +1288,104 @@ law larger_is_first()
 law smaller_is_second()
   holds (-2).min(4) == 4
   by compute
+
+/// Calls itself at the same measure: the kernel proves no equation of it.
+fn spun(count: Int) -> Int
+  decreases count {
+  if count == 0 {
+    0
+  } else {
+    spun(count) + 1
+  }
+}
+
+/// False of any function: a value is not one more than itself. Only an equation of `spun` would give it.
+law spun_is_one_more()
+  holds spun(count: 1) == spun(count: 1) + 1
+  by simplify
+
+/// Counts down by one from `count` to zero, read with fuel.
+fn counted_to_zero(count: Int) -> Int
+  decreases count {
+  if count == 0 {
+    0
+  } else {
+    counted_to_zero(count: count - 1) + 1
+  }
+}
+
+/// Not proven: below zero `counted_to_zero` never ends, and its equation holds only from zero up.
+law counted_below_zero()
+  holds counted_to_zero(count: -1) == counted_to_zero(count: -2) + 1
+  by simplify
+
+/// One axis of a reversal, as in examples/laws.
+type Reversal = { position: Int, size: Int, reversed: Bool }
+
+/// The position read on the axis: counted from the end when reversed.
+fn read_position(_axis: Reversal) -> Int {
+  if _axis.reversed {
+    _axis.size - 1 - _axis.position
+  } else {
+    _axis.position
+  }
+}
+
+/// Reads inside the axis when the position lies in it.
+law reversal_within(_axis: Reversal)
+  requires 0 <= _axis.position && _axis.position < _axis.size
+  holds 0 <= read_position(_axis)
+  by {
+    if _axis.reversed {
+      simplify
+      arithmetic
+    } else {
+      simplify
+      arithmetic
+    }
+  }
+
+/// False at a position past the end: the condition of `reversal_within` is not met, so citing it gives no fact.
+law reversal_within_past_end(_axis: Reversal)
+  requires 0 <= _axis.position && _axis.position <= _axis.size
+  holds 0 <= read_position(_axis)
+  by {
+    reversal_within(_axis)
+    simplify
+  }
+
+/// False: at 1 the cube is 1. The ladder refutes it.
+law cube_far(x: Int)
+  requires x >= 1
+  holds x * x * x >= x + 5
+
+/// Not proven: `cube_far` is refuted, so the kernel does not take it on the ladder's word.
+law cube_far_above(x: Int)
+  requires x >= 1
+  holds x * x * x >= x + 4
+  by {
+    cube_far(x)
+    arithmetic
+  }
+
+/// Whether a size grown from `source` to `result` is valid: from 1 when broadcast, else kept.
+fn grown_valid(source, result: Int, broadcast: Bool) -> Bool {
+  if broadcast {
+    source == 1
+  } else {
+    source == result
+  }
+}
+
+/// False when not broadcast and `source == result == 2`: the split gives `source == result` there, not `source == 1`.
+law grown_from_one(source, result: Int, broadcast: Bool)
+  requires grown_valid(source, result, broadcast)
+  holds source == 1
+  by {
+    if broadcast {
+      simplify
+    } else {
+      simplify
+      arithmetic
+    }
+  }

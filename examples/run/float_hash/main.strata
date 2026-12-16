@@ -1,0 +1,19 @@
+//! Floats hash by their bits, as their `Eq` compares them: equal floats, lists of floats and sets of floats agree.
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  half: f32 = 0.5
+  quarter: f64 = 0.25
+  weights: []f32 = [0.5, 1.5, 2.5]
+  quarters: f32 = 0.25
+  same: []f32 = [0.5, 1.5, 2.5]
+  shorter: []f32 = [0.5, 1.5]
+  console.print(f"{half.hash() == (quarters + quarters).hash()} {quarter.hash() == quarter.hash()}")
+  console.print(f"{weights.hash() == same.hash()} {weights.hash() == shorter.hash()}")
+  mut seen: Set[f64] = Set {}
+  for weight in [0.25, 0.5, 0.25] {
+    mut seen.insert(weight)
+  }
+  console.print(f"{seen.len()} {seen.contains(0.5)}")
+}

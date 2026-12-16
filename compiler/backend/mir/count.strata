@@ -38,6 +38,7 @@ use backend.mir.{
   TextAddress,
   IntegerAddress,
   FunctionAddress,
+  GlobalAddress,
   WordArithmetic,
   Overflows,
   FloatRounded,
@@ -1080,7 +1081,7 @@ impl[I: Indexed] BlockNumbers[I] {
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 noalloc fn never_counted(_operation: Operation) -> Bool {
   match _operation {
-    IntegerConstant(_) | Extend { .. } | Truncate(_) | Assemble(_) | ExtractWord { .. } | InsertWord { .. } | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | OnVectors { .. } | SlotAddress(_) | PartAddress { .. } => true,
+    IntegerConstant(_) | Extend { .. } | Truncate(_) | Assemble(_) | ExtractWord { .. } | InsertWord { .. } | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | GlobalAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | FloatRounded { .. } | FloatFunction { .. } | BitWord(_) | OnVectors { .. } | SlotAddress(_) | PartAddress { .. } => true,
     _ => false,
   }
 }
@@ -1608,23 +1609,17 @@ fn live_after(live: []Set[SlotIndex], block: BasicBlock) -> Set[SlotIndex] {
   after
 }
 
-fn holds_now(held: Dict[SlotIndex, Bool], slot: SlotIndex) -> Bool {
-  held.get(slot) or false
-}
-
-fn set_held(mut held: Dict[SlotIndex, Bool], slot: SlotIndex, now: Bool) {
-  if holds_now(held, slot) != now {
-    mut held.insert(key: slot, value: now)
+/// Puts `slot` in `held` when `now`, else takes it out.
+fn set_held(mut held: Set[SlotIndex], slot: SlotIndex, now: Bool) {
+  if now {
+    mut held.insert(slot)
+  } else {
+    mut held.remove(slot)
   }
 }
 
 /// What a block's instructions do to the followed slots that may hold a value, as the pass will leave them: a counted value written is held; a slot not live after the block is let go of at its end.
-fn held_through(
-  facts: Facts,
-  block: BasicBlock,
-  start: Dict[SlotIndex, Bool],
-  after: Set[SlotIndex],
-) -> Dict[SlotIndex, Bool] {
+fn held_through(facts: Facts, block: BasicBlock, start, after: Set[SlotIndex]) -> Set[SlotIndex] {
   mut held := start
   for instruction in block.instructions {
     match instruction.operation {
@@ -1641,22 +1636,18 @@ fn held_through(
       _ => {},
     }
   }
-  for slot in held.keys() {
-    if holds_now(held, slot) && !after.contains(slot) {
-      mut held.insert(key: slot, value: false)
+  for slot in held {
+    if !after.contains(slot) {
+      mut held.remove(slot)
     }
   }
   held
 }
 
 /// The followed slots that may hold a value where each block starts; `afters` holds the slots live where each block ends.
-fn held_at_starts(
-  facts: Facts,
-  routine: Routine,
-  afters: []Set[SlotIndex],
-) -> []Dict[SlotIndex, Bool] {
+fn held_at_starts(facts: Facts, routine: Routine, afters: []Set[SlotIndex]) -> []Set[SlotIndex] {
   count := routine.blocks.len()
-  mut starts: []Dict[SlotIndex, Bool] = filled_list(count, item: Dict {})
+  mut starts: []Set[SlotIndex] = filled_list(count, item: Set {})
   mut changed := true
   while changed {
     changed = false
@@ -1669,9 +1660,9 @@ fn held_at_starts(
         }
         mut known := starts.item(target.value)
         mut grew := false
-        for slot in held.keys() {
-          if holds_now(held, slot) && !holds_now(held: known, slot) {
-            mut known.insert(key: slot, value: true)
+        for slot in held {
+          if !known.contains(slot) {
+            mut known.insert(slot)
             grew = true
           }
         }
@@ -1935,8 +1926,7 @@ fn counted_block(
   routine: Routine,
   block: BasicBlock,
   first: Bool,
-  start: Dict[SlotIndex, Bool],
-  after: Set[SlotIndex],
+  start, after: Set[SlotIndex],
   mut r: Rewrite,
   mut last, reads: BlockNumbers[SlotIndex],
   mut uses: BlockNumbers[ValueIndex],
@@ -1995,7 +1985,7 @@ fn counted_block(
     match instruction.operation {
       ReadSlot(slot) => {
         if followed(facts, slot)
-          && holds_now(held, slot)
+          && held.contains(slot)
           && !after.contains(slot)
           && last.number(slot, otherwise: -1) == position
           && reads.number(slot, otherwise: 0) == 1 {
@@ -2003,7 +1993,7 @@ fn counted_block(
           mut r.instructions.push(
             Instruction { defines: own, gives: Word, operation: SwapSlot { slot, value: zero } },
           )
-          mut held.insert(key: slot, value: false)
+          mut held.remove(slot)
           hold(facts, mut r, value: own)
           match r.slot_carried_on(slot) {
             Some(on) => {
@@ -2046,7 +2036,7 @@ fn counted_block(
             Some(carried) => mut r.carry_slot(slot, on: carried),
             None => mut r.drop_slot_carried(slot),
           }
-          if facts.pinned.contains(slot) || holds_now(held, slot) {
+          if facts.pinned.contains(slot) || held.contains(slot) {
             former := add(mut r, gives: Word, operation: SwapSlot { slot, value })
             kind := facts.slots.kind(slot)
             mut r.made.insert(key: former, value: kind)
@@ -2178,8 +2168,8 @@ fn counted_block(
         },
         _ => {},
       }
-      for slot in held.keys() {
-        if holds_now(held, slot) && !after.contains(slot) {
+      for slot in held {
+        if !after.contains(slot) {
           let_go(facts, mut r, slot)
         }
       }
@@ -2685,7 +2675,7 @@ fn use_index(blocks: []BasicBlock, slots: Set[SlotIndex], values: Set[ValueIndex
 /// The values of `wanted` an operation reads, each once; a list is made only when there is one.
 fn wanted_reads(_operation: Operation, wanted: Set[ValueIndex]) -> []ValueIndex {
   match _operation {
-    IntegerConstant(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | ReadSlot(_) | SlotAddress(_) => [],
+    IntegerConstant(_) | TextAddress(_) | IntegerAddress(_) | FunctionAddress(_) | GlobalAddress(_) | ReadSlot(_) | SlotAddress(_) => [],
     CallNamed { arguments, .. } => {
       if !arguments.any(argument -> wanted.contains(argument)) {
         return []

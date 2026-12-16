@@ -197,7 +197,7 @@ pub fn write_steps(
       return folder + "/.strata: " + problem.message
     },
   }
-  mut lines: []String = []
+  mut lines: []String = list_with_room(room: files.len())
   for file in files {
     mut lines.push("write " + file)
   }

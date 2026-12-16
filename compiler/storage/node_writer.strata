@@ -14,6 +14,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   ExpressionForm,
@@ -98,6 +99,7 @@ use syntax.tree.{
   Requires,
   Ensures,
   Decreases,
+  Modifies,
   Static,
   Bound,
   Dynamic,
@@ -299,6 +301,11 @@ fn write_own(mut writer: Writer, node: Node) {
         put_flags(mut writer, flags: [clause.assumed_])
         put(mut writer, value: measures.len())
       },
+      Modifies { places } => {
+        put(mut writer, value: node_tag(node))
+        put_flags(mut writer, flags: [clause.assumed_])
+        put(mut writer, value: places.len())
+      },
     },
     SelectArmNode(arm) => {
       put(mut writer, value: node_tag(node))
@@ -333,10 +340,11 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put(mut writer, value: parameters.len())
       put(mut writer, value: contracts.len())
     },
-    TypeDefinition { distinct_: is_distinct, type_parameters, .. } => {
+    TypeDefinition { distinct_: is_distinct, type_parameters, align, .. } => {
       put_flags(mut writer, flags: [definition.public, is_distinct])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
+      put(mut writer, value: align)
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       put_flags(mut writer, flags: [definition.public])
@@ -381,6 +389,10 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put_flags(mut writer, flags: [definition.public])
       put_id(mut writer, id: definition.id)
     },
+    GlobalVariable { mutable_, value, .. } => {
+      put_flags(mut writer, flags: [definition.public, mutable_, value is Some(_)])
+      put_id(mut writer, id: definition.id)
+    },
     Law { type_parameters, parameters, requires_: required, proof, .. } => {
       put_flags(mut writer, flags: [definition.public, required is Some(_), proof is Some(_)])
       put_id(mut writer, id: definition.id)
@@ -402,6 +414,7 @@ pub fn definition_tag(_definition: Definition) -> usize {
     Conflict { .. } => 6,
     Law { .. } => 7,
     Constant { .. } => 8,
+    GlobalVariable { .. } => 9,
   }
 }
 
@@ -1002,6 +1015,7 @@ pub fn node_tag(_node: Node) -> usize {
       Requires { .. } => 100,
       Ensures { .. } => 101,
       Decreases { .. } => 102,
+      Modifies { .. } => 105,
     },
     SelectArmNode(_) => 103,
     RaceArmNode(_) => 104,

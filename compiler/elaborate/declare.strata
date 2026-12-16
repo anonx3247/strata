@@ -7,6 +7,7 @@ use syntax.walk
 use syntax.tree.{
   Id,
   Local,
+  FieldAccess,
   ModulePath,
   Definition,
   Function,
@@ -15,6 +16,7 @@ use syntax.tree.{
   Impl,
   Test,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   Global,
@@ -40,6 +42,7 @@ use syntax.tree.{
   Requires,
   Ensures,
   Decreases,
+  Modifies,
   Extern,
   Refinement,
 }
@@ -57,6 +60,7 @@ use syntax.written.{
   WrittenImpl,
   WrittenTest,
   WrittenConstant,
+  WrittenGlobal,
   WrittenLaw,
   WrittenLawProof,
   WrittenLambda,
@@ -77,6 +81,7 @@ use syntax.written.{
   WrittenRequires,
   WrittenEnsures,
   WrittenDecreases,
+  WrittenModifies,
 }
 use elaborate.world.{
   module_of,
@@ -252,6 +257,43 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
         id,
         public: written.public,
         form: Constant { type_: typed.expression, value: stored_value },
+      }
+      Declared {
+        definition: settled_definition(mut state, definition),
+        jobs: [],
+        nodes: state.next_node,
+      }
+    },
+    WrittenGlobal { mutable_, type_: declared, value } => {
+      require_snake_case(
+        mut state,
+        position: written.position,
+        what:     "a global",
+        name:     written.name,
+      )
+      typed := type_node(mut state, written: declared)
+      stored_value := match value {
+        Some(given) => Some(
+          if state.expressions {
+            check(mut state, written: given, expected: typed.type_)
+          } else {
+            make(
+              mut state,
+              position: written.position,
+              declared: typed.type_,
+              form:     Hole { choices: [] },
+            )
+          },
+        ),
+        None => None,
+      }
+      index := count_node(mut state)
+      document(mut state, index, doc: written.doc)
+      comment(mut state, index, lines: written.comments)
+      definition := Definition {
+        id,
+        public: written.public,
+        form: GlobalVariable { mutable_, type_: typed.expression, value: stored_value },
       }
       Declared {
         definition: settled_definition(mut state, definition),
@@ -441,7 +483,7 @@ fn function_interface(
       }
       job: BodyJob? = match body {
         Some(written_body) => {
-          mut locals: []LocalBinding = []
+          mut locals: []LocalBinding = list_with_room(room: state.locals.len())
           for binding in state.locals {
             mut locals.push(
               LocalBinding {
@@ -763,7 +805,7 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
   mut state.generics.push(
     GenericBinder { name: parameter.name, binder: placeholder, bounds: [], value_type: typed.type_ },
   )
-  mut elaborated: []Expression = []
+  mut elaborated: []Expression = list_with_room(room: written_conditions.len())
   for written_condition in written_conditions {
     mut elaborated.push(check(mut state, written: written_condition, expected: truth))
   }
@@ -854,7 +896,7 @@ fn contract_use(mut state: State, written: WrittenExpression) -> ContractUse? {
       match written.form {
         WrittenBracket { items, .. } => {
           mut nodes: []Expression = []
-          mut arguments: []Type = []
+          mut arguments: []Type = list_with_room(room: items.len())
           for item in items {
             typed := type_node(mut state, written: item)
             mut nodes.push(typed.expression)
@@ -1036,11 +1078,26 @@ fn contracts(
         Ensures { condition: ensured }
       },
       WrittenDecreases { measures } => {
-        mut stored_measures: []Expression = []
+        mut stored_measures: []Expression = list_with_room(room: measures.len())
         for measure in measures {
           mut stored_measures.push(infer(mut state, written: measure, expected: None).expression)
         }
         Decreases { measures: stored_measures }
+      },
+      WrittenModifies { places } => {
+        mut stored_places: []Expression = []
+        for place in places {
+          found := infer(mut state, written: place, expected: None).expression
+          if !is_footprint_place(state, place: found) {
+            report(
+              mut state,
+              position: place.position,
+              message:  "a `modifies` place is a `mut` parameter or a field of one, at any depth",
+            )
+          }
+          mut stored_places.push(found)
+        }
+        Modifies { places: stored_places }
       },
     }
     leave_scope(mut state, count: mark)
@@ -1049,6 +1106,15 @@ fn contracts(
   }
   state.in_clause = false
   stored
+}
+
+/// Whether a `modifies` place is a `mut` parameter or a field path of one (SPEC.md 2, "Footprints").
+fn is_footprint_place(state: State, place: Expression) -> Bool {
+  match place.form {
+    FieldAccess { record, .. } => is_footprint_place(state, place: record),
+    Local { binder } => state.locals.any(local -> local.binder == binder && local.mutable),
+    _ => false,
+  }
 }
 
 fn boolean(_state: State) -> Type {
@@ -1097,7 +1163,7 @@ fn settle_context(mut _state: State) -> SettleContext {
     remember_names(state: mut _state, position, declared: slot)
     index += 1
   }
-  mut binders: []usize = []
+  mut binders: []usize = list_with_room(room: _state.generics.len())
   for generic in _state.generics {
     mut binders.push(if generic.known {
       generic.binder + types.known_binder_mark()
@@ -1162,8 +1228,15 @@ fn remember_names(mut state: State, position: usize, declared: Type) {
 
 fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Declared {
   match written.form {
-    WrittenTypeDefinition { distinct_: is_distinct, type_parameters: written_type_parameters, value } => {
+    WrittenTypeDefinition { distinct_: is_distinct, type_parameters: written_type_parameters, value, align } => {
       require_upper_camel(mut state, position: written.position, what: "a type", name: written.name)
+      if align != 0 && !(value.form is WrittenRecordType { .. }) {
+        report(
+          mut state,
+          position: written.position,
+          message:  "only a record type takes `align`: its values are blocks of their own (SPEC.md 10.2)",
+        )
+      }
       stored_type_parameters := type_parameters(
         mut state,
         written:  written_type_parameters,
@@ -1289,6 +1362,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           distinct_: is_distinct,
           type_parameters: stored_type_parameters,
           value: stored_value,
+          align,
         },
       }
       Declared {
@@ -1414,7 +1488,7 @@ fn sum_value(
   members: []WrittenExpression,
   shared: []WrittenField,
 ) -> Expression {
-  mut shared_ids: []Id = []
+  mut shared_ids: []Id = list_with_room(room: shared.len())
   for field in shared {
     mut shared_ids.push(draw_id(mut state, name: field.name))
   }
@@ -1679,7 +1753,7 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
           None => (),
         }
       }
-      mut stored_models: []tree.ModelDeclaration = []
+      mut stored_models: []tree.ModelDeclaration = list_with_room(room: models.len())
       for model in models {
         require_snake_case(
           mut state,
@@ -1714,7 +1788,7 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
         assumed_allowed: false,
       )
       state.self_as_it = false
-      mut stored_laws: []Definition = []
+      mut stored_laws: []Definition = list_with_room(room: laws.len())
       for stated in laws {
         law_id := draw_id(mut state, name: stated.name)
         mut stored_laws.push(
@@ -1858,7 +1932,7 @@ fn law_interface(
         Some(steps) => if in_contract {
           None
         } else {
-          mut locals: []LocalBinding = []
+          mut locals: []LocalBinding = list_with_room(room: state.locals.len())
           for binding in state.locals {
             mut locals.push(
               LocalBinding {
@@ -2287,7 +2361,7 @@ fn check_impl(
     }
     index += 1
   }
-  mut given: []String = []
+  mut given: []String = list_with_room(room: methods.len())
   for method in methods {
     name := state.names.get(method.id) or ""
     mut given.push(name)
@@ -2618,7 +2692,7 @@ fn law_proof_job(
     TypeFunction { parameters: taken, .. } => TypeFunction { parameters: taken, result: unit() },
     other => other,
   }
-  mut named: []WrittenParameter = []
+  mut named: []WrittenParameter = list_with_room(room: info.parameters.len())
   for parameter in info.parameters {
     mut named.push(
       WrittenParameter {

@@ -34,7 +34,8 @@ use stored.index.{
   MemberEntry,
   AtomEntry,
   key_text,
-  module_text,
+  module_at,
+  core_key,
   entry_of,
   head_key,
   name_of,
@@ -63,7 +64,7 @@ fn substituted_all(
   self_type: Expression?,
   types: []Expression,
 ) -> []Expression {
-  mut changed: []Expression = []
+  mut changed: []Expression = list_with_room(room: types.len())
   for item in types {
     mut changed.push(substituted_walk(bindings, self_type, type_: item))
   }
@@ -163,7 +164,7 @@ fn substituted_walk(
       form: SumType { members: substituted_all(bindings, self_type, types: members) },
     },
     FunctionType { parameters, result } => {
-      mut changed: []Parameter = []
+      mut changed: []Parameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut changed.push(
           Parameter {
@@ -183,7 +184,7 @@ fn substituted_walk(
       }
     },
     RecordType { fields, open } => {
-      mut changed: []Field = []
+      mut changed: []Field = list_with_room(room: fields.len())
       for field in fields {
         mut changed.push(
           Field {
@@ -206,7 +207,7 @@ fn substituted_walk(
 }
 
 fn joined_keys(types: []Expression, key_name: (Id) -> String) -> String {
-  mut parts: []String = []
+  mut parts: []String = list_with_room(room: types.len())
   for item in types {
     mut parts.push(type_key_naming(item, key_name))
   }
@@ -237,14 +238,14 @@ pub fn type_key_naming(_type: Expression, key_name: (Id) -> String) -> String {
     TupleType { elements } => "(" + joined_keys(types: elements, key_name) + ")",
     SumType { members } => "sum(" + joined_keys(types: members, key_name) + ")",
     FunctionType { parameters, result } => {
-      mut taken: []Expression = []
+      mut taken: []Expression = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut taken.push(parameter.type_)
       }
       "fn(" + joined_keys(types: taken, key_name) + ")" + type_key_naming(result, key_name)
     },
     RecordType { fields, .. } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: fields.len())
       for field in fields {
         mut parts.push(f"{field.id}=" + type_key_naming(field.type_, key_name))
       }
@@ -292,7 +293,7 @@ pub fn fields_of(
   bindings: Dict[usize, Expression],
   fields: []Field,
 ) -> []RecordField {
-  mut found: []RecordField = []
+  mut found: []RecordField = list_with_room(room: fields.len())
   for field in fields {
     mut found.push(
       RecordField {
@@ -327,7 +328,7 @@ fn by_name(_fields: []RecordField) -> []RecordField {
 }
 
 fn names_of(index: Index, module: ModulePath) -> Dict[Id, String] {
-  match index.modules.get(module_text(module)) {
+  match module_at(index, path: module) {
     Some(found) => found.names,
     None => Dict {},
   }
@@ -795,4 +796,102 @@ fn four_bytes(_digest: []u8, offset: usize where it <= 4) -> u32 {
     value = value << 8 | u32(byte)
   }
   value
+}
+
+/// A type with each value argument computed from known values worked out (SPEC.md 6.7): `Vector[Mul[64, 10]]`, `64 * 10` written, is `Vector[640]`.
+pub fn folded_arithmetic(index: Index, type_: Expression) -> Expression {
+  if !may_fold(type_) {
+    return type_
+  }
+  match type_.form {
+    TypeApplication { generic, arguments } => {
+      mut folded: []Expression = []
+      for argument in arguments {
+        mut folded.push(folded_arithmetic(index, type_: argument))
+      }
+      match folded_value(index, generic, operands: folded) {
+        Some(value) => return value,
+        None => (),
+      }
+      Expression { type_: type_.type_, form: TypeApplication { generic, arguments: folded } }
+    },
+    TupleType { elements } => {
+      mut folded: []Expression = []
+      for element in elements {
+        mut folded.push(folded_arithmetic(index, type_: element))
+      }
+      Expression { type_: type_.type_, form: TupleType { elements: folded } }
+    },
+    _ => type_,
+  }
+}
+
+/// Whether `folded_arithmetic` may change a type: it applies a type to two or more arguments, at its top or in a type argument or a tuple's element.
+noalloc fn may_fold(_type: Expression) -> Bool {
+  match _type.form {
+    TypeApplication { arguments, .. } => {
+      if arguments.len() >= 2 {
+        return true
+      }
+      for argument in arguments {
+        if may_fold(argument) {
+          return true
+        }
+      }
+      false
+    },
+    TupleType { elements } => {
+      for element in elements {
+        if may_fold(element) {
+          return true
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+/// The value of `left op right`, `key` the core contract `op` calls (`core:ops.Mul` for `*`); None for another key, or a quotient or remainder by zero.
+fn arithmetic_value(index: Index, key: Id, left, right: Int) -> Int? {
+  if Some(key) == core_key(index, name: "core:ops.Add") {
+    return left + right
+  }
+  if Some(key) == core_key(index, name: "core:ops.Sub") {
+    return left - right
+  }
+  if Some(key) == core_key(index, name: "core:ops.Mul") {
+    return left * right
+  }
+  if right == 0 {
+    return None
+  }
+  if Some(key) == core_key(index, name: "core:ops.Div") {
+    return left / right
+  }
+  if Some(key) == core_key(index, name: "core:ops.Rem") {
+    return left % right
+  }
+  None
+}
+
+/// `generic` applied to `operands` as a value, when `generic` is a core contract an arithmetic operator calls and both operands are numbers.
+fn folded_value(index: Index, generic: Expression, operands: []Expression) -> Expression? {
+  key := match generic.form {
+    Global { key } => key,
+    _ => return None,
+  }
+  if operands.len() != 2 {
+    return None
+  }
+  left := match operands[0].form {
+    Integer { value: Small(number) } => number,
+    _ => return None,
+  }
+  right := match operands[1].form {
+    Integer { value: Small(number) } => number,
+    _ => return None,
+  }
+  value := arithmetic_value(index, key, left, right)?
+  Expression { type_: operands[0].type_, form: Integer { value: Small(value) } }
 }

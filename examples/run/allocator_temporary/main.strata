@@ -1,0 +1,64 @@
+//! Values an allocator's block lets go of after it ends (SPEC.md 10.3): a temporary of the body, held until its statement ends, is made outside the allocator, so no block of the allocator's is given back where its `free` is not known. Both blocks' values are read with `base`, which once made the first block's temporary count as the second block's value.
+
+use std.io.Console
+use core.allocator.{Allocator, Counting, Uncounted, raw_free, raw_load, raw_store, raw_words}
+use core.collections.elements_address
+
+/// A buffer handed out front to back, whose first two words are the next free word and the blocks live; it keeps no size per block.
+type Ramp = { base: s64 }
+
+impl Allocator for Ramp {
+  fn counting(self) -> Counting {
+    Uncounted
+  }
+  fn allocate(mut self, words: s64 where it >= 0) -> s64 where it != 0 {
+    next := raw_load(address: self.base, offset: 0)
+    raw_store(address: self.base, offset: 0, value: next + words)
+    raw_store(address: self.base, offset: 1, value: raw_load(address: self.base, offset: 1) + 1)
+    self.base + next * 8
+  }
+  fn free(mut self, block: s64 where it > 16) {
+    raw_store(address: self.base, offset: 1, value: raw_load(address: self.base, offset: 1) - 1)
+  }
+  fn live(self) -> s64 where it >= 0 {
+    raw_load(address: self.base, offset: 1)
+  }
+  fn close(mut self)
+    requires self.live() == 0 {
+    raw_free(block: self.base)
+  }
+}
+
+/// The numbers 0 to `_count`, pushed one by one.
+fn ramp(_count: s64) -> [..]f32 {
+  mut made: []f32 = []
+  mut x: f32 = 0.0
+  for _ in 0.._count {
+    mut made.push(x)
+    x += 1.0
+  }
+  made.to_array()
+}
+
+/// Whether an array's items are in the `words` words at `base`.
+fn in_buffer(_array: [..]f32, base, words: s64) -> Bool {
+  address := elements_address(_array)
+  address >= base && address < base + words * 8
+}
+
+fn main(cap console: Console) {
+  base := raw_words(words: 100000)
+  raw_store(address: base, offset: 0, value: 2)
+  raw_store(address: base, offset: 1, value: 0)
+  mut ramps := Ramp { base }
+  inside: Bool = ramps {
+    in_buffer(ramp(1000), base, words: 100000)
+  }
+  kept: [..]f32 = ramps {
+    ramp(1000)
+  }
+  console.print(
+    f"temporary in the buffer: {inside}; value in the buffer: {in_buffer(kept, base, words: 100000)}; last {kept[999]}; live {ramps.live()}",
+  )
+  mut ramps.close()
+}

@@ -1,0 +1,52 @@
+use std.io.Console
+
+/// A tensor of rank at most 2, its shape in its type.
+type Tensor[d0: usize?, d1: usize?] = { data: [..]f32 }
+
+/// A size as an `Int`.
+fn int_of(_n: usize) -> Int {
+  _n.to_int()
+}
+
+/// How many of the sizes are given.
+fn rank_of(a, b: usize?) -> Int {
+  match b {
+    Some(_) => 2,
+    None => match a {
+      Some(_) => 1,
+      None => 0,
+    },
+  }
+}
+
+impl[d0: usize?, d1: usize?] Tensor[d0, d1] {
+  fn rank(self) -> Int {
+    _ := self
+    rank_of(a: d0, b: d1)
+  }
+}
+
+impl[d0: usize, d1: usize] Tensor[d0, d1] {
+  fn rows(self) -> Int {
+    _ := self
+    int_of(d0)
+  }
+}
+
+/// The one size, read with a method on the value parameter.
+fn width[m: usize](t: Tensor[m]) -> Int {
+  _ := t
+  m.to_int()
+}
+
+/// The rank, from a generic function's own optional value parameters.
+fn dims[d0: usize?, d1: usize?](t: Tensor[d0, d1]) -> Int {
+  _ := t
+  rank_of(a: d0, b: d1)
+}
+
+fn main(cap console: Console) {
+  t: Tensor[3, 4] = Tensor { data: [].to_array() }
+  u: Tensor[5] = Tensor { data: [].to_array() }
+  console.print(f"{t.rank()} {u.rank()} {t.rows()} {width(t: u)} {dims(t)} {dims(t: u)}")
+}

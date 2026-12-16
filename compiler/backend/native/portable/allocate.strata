@@ -1,0 +1,271 @@
+//! Register allocation: a place for each virtual register of a routine.
+
+use backend.native.portable.assembly.{
+  AssemblyRoutine,
+  Register,
+  Virtual,
+  Call,
+  GoTo,
+  BranchIf,
+  fits,
+  registers_read,
+  register_written,
+}
+
+/// Where a virtual register lives: a general register, or the frame's spill cell of that number.
+pub type Place =
+  | InGeneral(u8)
+  | Spilled(u32)
+
+/// The place of each virtual register, by its number, the callee-saved general registers the routine uses (each saved by its prologue), and how many spill cells it needs.
+pub type Allocation = { pub places: []Place, pub saved: []u8, pub spill_cells: u32 }
+
+/// The general registers a target gives the allocator: those a call may change (for registers live across no call) and those a call keeps, which a routine that uses one saves.
+pub type RegisterPools = { pub changed_by_calls: []u8, pub kept_by_calls: []u8 }
+
+/// The positions from the first to the last at which a virtual register is live, the instructions numbered through the blocks in order (each block's end counting as one more position); `crosses_call` when a call lies strictly inside.
+pub type Interval = { pub register: u32, pub first: usize, pub last: usize, pub crosses_call: Bool }
+
+/// A place for each virtual register of `routine`, by a linear scan over its intervals (`intervals_of`): a register live across a call gets one calls keep, another one calls change if one is free, else one calls keep; with none free, a spill cell of its own.
+pub fn allocated(
+  routine: AssemblyRoutine where fits(routine: it),
+  pools: RegisterPools,
+) -> Allocation
+  ensures it.places.len() == usize(routine.registers) {
+  intervals := intervals_of(routine)
+  mut places: []Place = [Spilled(0) for _ in 0..usize(routine.registers)]
+  mut spills: u32 = 0
+  mut active: []Interval = []
+  mut used_kept: Set[u8] = Set {}
+  for interval in intervals.sorted_by((left, right) -> left.first < right.first) {
+    active = active.filter(held -> held.last >= interval.first)
+    mut taken: Set[u8] = Set {}
+    for held in active {
+      match places.get(usize(held.register)) {
+        Some(InGeneral(register)) => mut taken.insert(register),
+        _ => {},
+      }
+    }
+    candidates := if interval.crosses_call {
+      pools.kept_by_calls
+    } else {
+      pools.changed_by_calls + pools.kept_by_calls
+    }
+    chosen := candidates.find(register -> !taken.contains(register))
+    at := usize(interval.register)
+    match chosen {
+      Some(register) => {
+        if at < places.len() {
+          places[at] = InGeneral(register)
+          ()
+        }
+        if pools.kept_by_calls.contains(register) {
+          mut used_kept.insert(register)
+        }
+        mut active.push(interval)
+      },
+      None => {
+        if at < places.len() {
+          places[at] = Spilled(spills)
+          ()
+        }
+        spills += 1
+      },
+    }
+  }
+  Allocation { places, saved: used_kept.to_list().sorted(), spill_cells: spills }
+}
+
+/// Whether two virtual registers live at once never share a place: what makes an allocation keep the routine's meaning.
+pub fn no_two_live_share(routine: AssemblyRoutine, allocation: Allocation) -> Bool {
+  intervals := intervals_of(routine)
+  for first in intervals {
+    for second in intervals {
+      if first.register < second.register
+        && first.first <= second.last
+        && second.first <= first.last
+        && allocation.places.get(usize(first.register))
+          == allocation.places.get(usize(second.register)) {
+        return false
+      }
+    }
+  }
+  true
+}
+
+/// The linear scan gives no two live registers one place.
+law allocation_apart(routine: AssemblyRoutine, pools: RegisterPools)
+  requires fits(routine)
+  holds no_two_live_share(routine, allocation: allocated(routine, pools))
+  by ?proof_of_allocation_apart
+
+/// The virtual register a register is, if it is one.
+fn virtual_number(register: Register) -> u32? {
+  match register {
+    Virtual(number) => number,
+    _ => None,
+  }
+}
+
+/// The blocks a block's end goes to.
+fn successors(routine: AssemblyRoutine, block: usize) -> []usize {
+  match routine.blocks.get(block) {
+    Some(found) => match found.end {
+      GoTo(target) => [usize(target)],
+      BranchIf { then, otherwise, .. } => [usize(then), usize(otherwise)],
+      _ => [],
+    },
+    None => [],
+  }
+}
+
+/// The live interval of each virtual register the routine names: from block liveness (a register read in a block before it is written there, or live out of it and not written, is live into it), widened over whole blocks it is live into or out of.
+pub fn intervals_of(routine: AssemblyRoutine) -> []Interval {
+  count := routine.blocks.len()
+  mut uses: []Set[u32] = []
+  mut defines: []Set[u32] = []
+  for block in routine.blocks {
+    mut read: Set[u32] = Set {}
+    mut written: Set[u32] = Set {}
+    for instruction in block.instructions {
+      for register in registers_read(instruction) {
+        match virtual_number(register) {
+          Some(number) => if !written.contains(number) {
+            mut read.insert(number)
+          },
+          None => {},
+        }
+      }
+      match register_written(instruction) {
+        Some(register) => match virtual_number(register) {
+          Some(number) => mut written.insert(number),
+          None => {},
+        },
+        None => {},
+      }
+    }
+    match block.end {
+      BranchIf { condition, .. } => match virtual_number(register: condition) {
+        Some(number) => if !written.contains(number) {
+          mut read.insert(number)
+        },
+        None => {},
+      },
+      _ => {},
+    }
+    mut uses.push(read)
+    mut defines.push(written)
+  }
+  mut live_in: []Set[u32] = [Set {} for _ in 0..count]
+  mut live_out: []Set[u32] = [Set {} for _ in 0..count]
+  mut changed := true
+  while changed {
+    changed = false
+    mut block := count
+    while block > 0 {
+      block -= 1
+      mut out: Set[u32] = Set {}
+      for successor in successors(routine, block) {
+        following: Set[u32] = live_in.get(successor) or { Set {} }
+        for number in following {
+          mut out.insert(number)
+        }
+      }
+      mut into: Set[u32] = uses.get(block) or { Set {} }
+      written: Set[u32] = defines.get(block) or { Set {} }
+      for number in out {
+        if !written.contains(number) {
+          mut into.insert(number)
+        }
+      }
+      before_in: Set[u32] = live_in.get(block) or { Set {} }
+      before_out: Set[u32] = live_out.get(block) or { Set {} }
+      if into.len() != before_in.len() || out.len() != before_out.len() {
+        changed = true
+      }
+      live_in[block] = into
+      live_out[block] = out
+      ()
+    }
+  }
+  size := usize(routine.registers)
+  mut firsts: []usize = [18446744073709551615 for _ in 0..size]
+  mut lasts: []usize = [0 for _ in 0..size]
+  mut seen: []Bool = [false for _ in 0..size]
+  mut calls: []usize = []
+  mut position: usize = 0
+  mut block_index: usize = 0
+  for block in routine.blocks {
+    start := position
+    end := start + block.instructions.len()
+    entering: Set[u32] = live_in.get(block_index) or { Set {} }
+    for number in entering {
+      widen(mut firsts, mut lasts, mut seen, number, at: start)
+    }
+    for instruction in block.instructions {
+      match instruction {
+        Call { .. } => mut calls.push(position),
+        _ => {},
+      }
+      mut touched := registers_read(instruction)
+      match register_written(instruction) {
+        Some(written) => mut touched.push(written),
+        None => {},
+      }
+      for register in touched {
+        match virtual_number(register) {
+          Some(number) => widen(mut firsts, mut lasts, mut seen, number, at: position),
+          None => {},
+        }
+      }
+      position += 1
+    }
+    match block.end {
+      BranchIf { condition, .. } => match virtual_number(register: condition) {
+        Some(number) => widen(mut firsts, mut lasts, mut seen, number, at: end),
+        None => {},
+      },
+      _ => {},
+    }
+    leaving: Set[u32] = live_out.get(block_index) or { Set {} }
+    for number in leaving {
+      widen(mut firsts, mut lasts, mut seen, number, at: end)
+    }
+    position = end + 1
+    block_index += 1
+  }
+  mut intervals: []Interval = []
+  for number in 0..size {
+    if seen.get(number) or false {
+      first := firsts.get(number) or 0
+      last := lasts.get(number) or 0
+      mut intervals.push(
+        Interval {
+          register: u32(number) except 0,
+          first,
+          last,
+          crosses_call: calls.any(call -> call > first && call < last),
+        },
+      )
+    }
+  }
+  intervals
+}
+
+/// Widens the interval of `number` to hold the position `at`.
+fn widen(mut firsts, lasts: []usize, mut seen: []Bool, number: u32, at: usize) {
+  index := usize(number)
+  if index >= firsts.len() {
+    return
+  }
+  if at < (firsts.get(index) or 0) {
+    firsts[index] = at
+    ()
+  }
+  if at > (lasts.get(index) or 0) {
+    lasts[index] = at
+    ()
+  }
+  seen[index] = true
+  ()
+}

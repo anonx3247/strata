@@ -59,6 +59,7 @@ use syntax.sugar.{
 use syntax.token.{
   Token,
   StringToken,
+  IntegerToken,
   ModuleDocToken,
   KeywordAs,
   KeywordAssumed,
@@ -66,6 +67,7 @@ use syntax.token.{
   KeywordBy,
   KeywordContract,
   KeywordDecreases,
+  KeywordModifies,
   KeywordDerive,
   KeywordDerived,
   KeywordDistinct,
@@ -80,6 +82,7 @@ use syntax.token.{
   KeywordLaw,
   KeywordLemma,
   KeywordLet,
+  KeywordMut,
   KeywordNoalloc,
   KeywordPub,
   KeywordPure,
@@ -106,7 +109,7 @@ use syntax.token.{
   MarkPlus,
 }
 use syntax.lex.comment_text
-use syntax.tree.{ForeignLanguage, C, Rust, Python, TypeScript}
+use syntax.tree.{ForeignLanguage, C, Rust, Python, TypeScript, Small}
 use syntax.written.is_value_parameter_name
 use syntax.written.{
   ParseError,
@@ -127,12 +130,14 @@ use syntax.written.{
   WrittenImpl,
   WrittenTest,
   WrittenConstant,
+  WrittenGlobal,
   WrittenLaw,
   WrittenTypeParameter,
   WrittenClause,
   WrittenRequires,
   WrittenEnsures,
   WrittenDecreases,
+  WrittenModifies,
   WrittenModelDeclaration,
   WrittenModelValue,
   WrittenLawProof,
@@ -307,6 +312,31 @@ fn parse_definition(mut _p: Parser) -> WrittenDefinition ! ParseError {
   WrittenDefinition { position, name: named.name, public, doc, comments, derives, form: named.form }
 }
 
+/// The bytes after `align` in a type's definition (SPEC.md 10.2): a power of two up to 256.
+fn parse_alignment(mut _p: Parser) -> usize ! ParseError {
+  position := here(_p)
+  bytes := match peek(_p).kind {
+    IntegerToken(Small(written)) => match usize(written) {
+      Ok(read) => read,
+      Err(_) => 0,
+    },
+    _ => 0,
+  }
+  if !is_alignment(bytes) {
+    return ParseError {
+      position,
+      message: "`align` takes a power of two from 1 to 256: the bytes each value lies on",
+    }
+  }
+  advance(mut _p)
+  bytes
+}
+
+/// Whether `bytes` is an alignment a type may ask for: a power of two up to the 256 bytes core's pages give (`ALIGN_LIMIT_BYTES`).
+pub fn is_alignment(bytes: usize) -> Bool {
+  1 <= bytes <= 256 && bytes & bytes - 1 == 0
+}
+
 /// The definition the keyword at the current token starts.
 fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
   if at_keyword(p: _p, word: KeywordFn) || at_keyword(p: _p, word: KeywordNoalloc) {
@@ -318,9 +348,15 @@ fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
     type_parameters := parse_type_parameters(mut _p)!
     pass_punctuation(p: mut _p, mark: MarkAssign)!
     value := parse_type_value(mut _p)!
+    align := if at_identifier(p: _p, text: "align") {
+      advance(mut _p)
+      parse_alignment(mut _p)!
+    } else {
+      0
+    }
     Named {
       name: given,
-      form: WrittenTypeDefinition { distinct_: is_distinct, type_parameters, value },
+      form: WrittenTypeDefinition { distinct_: is_distinct, type_parameters, value, align },
     }
   } else if at_keyword(p: _p, word: KeywordContract) {
     parse_contract(mut _p)
@@ -344,10 +380,12 @@ fn parse_definition_form(mut _p: Parser) -> Named ! ParseError {
     parse_law(mut _p)
   } else if at_keyword(p: _p, word: KeywordLet) {
     parse_constant(mut _p)
+  } else if at_identifier(p: _p, text: "global") {
+    parse_global(mut _p)
   } else {
     unexpected(
       p:        _p,
-      expected: "a definition (`fn`, `type`, `contract`, `impl`, `test`, `extern`, `law` or `let`)",
+      expected: "a definition (`fn`, `type`, `contract`, `impl`, `test`, `extern`, `law`, `let` or `global`)",
     )
   }
 }
@@ -423,7 +461,7 @@ fn parse_result(mut _p: Parser) -> (WrittenExpression, []String) ! ParseError {
   (expression(position: at, form: WrittenTupleType { elements }), names)
 }
 
-/// The contracts after a signature: `requires`, `ensures` and `decreases`,
+/// The contracts after a signature: `requires`, `ensures`, `decreases` and `modifies`,
 /// each with `assumed` before it or not.
 fn parse_contracts(mut p: Parser, mut signature: Signature, in_contract: Bool) -> () ! ParseError {
   loop {
@@ -434,6 +472,7 @@ fn parse_contracts(mut p: Parser, mut signature: Signature, in_contract: Bool) -
     starts := at_keyword(p, word: KeywordRequires)
       || at_keyword(p, word: KeywordEnsures)
       || at_keyword(p, word: KeywordDecreases)
+      || at_keyword(p, word: KeywordModifies)
     if !starts && !at_keyword(p, word: KeywordAssumed) {
       break
     }
@@ -449,6 +488,14 @@ fn parse_contracts(mut p: Parser, mut signature: Signature, in_contract: Bool) -
       }
       mut signature.contracts.push(
         WrittenClause { position, assumed_, form: WrittenDecreases { measures } },
+      )
+    } else if !assumed_ && accept_keyword(mut p, word: KeywordModifies) {
+      mut places := [parse_head(mut p)!]
+      while accept_punctuation(mut p, mark: MarkComma) {
+        mut places.push(parse_head(mut p)!)
+      }
+      mut signature.contracts.push(
+        WrittenClause { position, assumed_, form: WrittenModifies { places } },
       )
     } else {
       return unexpected(p, expected: "`requires` or `ensures` after `assumed`")
@@ -895,6 +942,22 @@ fn parse_constant(mut _p: Parser) -> Named ! ParseError {
   pass_punctuation(p: mut _p, mark: MarkAssign)!
   value := parse_expression_here(mut _p)!
   Named { name: given, form: WrittenConstant { type_: declared, value } }
+}
+
+/// `global name: T = e` or `global mut name: T`, its value made at run time (SPEC.md 2.3).
+fn parse_global(mut _p: Parser) -> Named ! ParseError {
+  _ := expect_identifier(p: mut _p, what: "`global`")!
+  mutable_ := accept_keyword(p: mut _p, word: KeywordMut)
+  given := expect_identifier(p: mut _p, what: "a global's name")!
+  pass_punctuation(p: mut _p, mark: MarkColon)!
+  declared := parse_type(mut _p)!
+  value: WrittenExpression? = if at_punctuation(p: _p, mark: MarkAssign) {
+    pass_punctuation(p: mut _p, mark: MarkAssign)!
+    Some(parse_expression_here(mut _p)!)
+  } else {
+    None
+  }
+  Named { name: given, form: WrittenGlobal { mutable_, type_: declared, value } }
 }
 
 /// The expression a text writes, from its tokens, or its first error.

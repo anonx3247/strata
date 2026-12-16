@@ -18,6 +18,7 @@ use syntax.tree.{
   Test,
   Conflict,
   Constant,
+  GlobalVariable,
   Law,
   Expression,
   Global,
@@ -31,6 +32,7 @@ use syntax.tree.{
   Requires,
   Ensures,
   Decreases,
+  Modifies,
   C,
   Rust,
   Python,
@@ -377,7 +379,7 @@ fn definition_form(
         contracts_form(site, contracts, start: next + expression_size(result)),
       ]
     },
-    TypeDefinition { distinct_: is_distinct, type_parameters, value } => {
+    TypeDefinition { distinct_: is_distinct, type_parameters, value, align } => {
       derives := derived_for(site, id: definition.id)
       mut text := visibility
       if derives.len() > 0 && !site.settings.core {
@@ -423,6 +425,9 @@ fn definition_form(
             value: true,
           ),
         ]
+      }
+      if align != 0 {
+        mut parts.push(Words(f" align {align}"))
       }
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
@@ -659,6 +664,30 @@ fn definition_form(
           place: Place { ...anywhere(), untyped: true },
         ),
       ]
+    },
+    GlobalVariable { mutable_, type_: declared, value } => {
+      keyword := if mutable_ {
+        "global mut "
+      } else {
+        "global "
+      }
+      parts += [
+        Words(visibility + keyword + name + ": "),
+        type_document(site, part: placed(written: declared, start), place: anywhere()),
+      ]
+      match value {
+        Some(given) => {
+          parts += [
+            Words(" = "),
+            expression(
+              site,
+              part:  placed(written: given, start: start + expression_size(declared)),
+              place: Place { ...anywhere(), untyped: true },
+            ),
+          ]
+        },
+        None => (),
+      }
     },
     Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
       mut next := start
@@ -1055,6 +1084,18 @@ fn clause_form(site: Site, clause: Clause, start: usize) -> Document {
             place: head,
             limit: 17,
           ) for measure in placed_in_order(items: measures, start)],
+          separator: ", ",
+        ),
+      ],
+    ),
+    Modifies { places } => Sequence(
+      [
+        Words("modifies "),
+        joined(
+          items:     [operand(site, part: place, place: head, limit: 17) for place in placed_in_order(
+            items: places,
+            start,
+          )],
           separator: ", ",
         ),
       ],

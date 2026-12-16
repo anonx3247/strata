@@ -59,6 +59,8 @@ pub type WrittenExpressionForm =
   // prefix `mut e` or `move e`
   | WrittenMarked { pub mark: ArgumentMark, pub value: WrittenExpression }
   | WrittenLambda { pub parameters: []WrittenParameter, pub body: WrittenExpression }
+  // `where e`, a predicate over `it` (SPEC.md 6.7)
+  | WrittenWherePredicate { pub body: WrittenExpression }
   | WrittenRecord { pub named: WrittenExpression?, pub fields: []WrittenFieldValue }
   | WrittenTuple { pub elements: []WrittenExpression }
   | WrittenList { pub elements: []WrittenExpression }
@@ -175,6 +177,7 @@ pub type CoreItem =
   | CoreRangeFrom
   | CoreSigned
   | CoreUnsigned
+  | CoreWhere
 
 /// A parameter; `declared` is None for `self` and for a lambda's parameter
 /// with no type.
@@ -340,6 +343,8 @@ pub type WrittenDefinitionForm =
     pub distinct_:       Bool,
     pub type_parameters: []WrittenTypeParameter,
     pub value:           WrittenExpression,
+    /// The bytes each value of the type lies on, written `align N` after it (SPEC.md 10.2): 0 for none asked.
+    pub align: usize = 0,
   }
   | WrittenContract {
     pub type_parameters: []WrittenTypeParameter,
@@ -365,6 +370,11 @@ pub type WrittenDefinitionForm =
     pub body:         WrittenExpression,
   }
   | WrittenConstant { pub type_: WrittenExpression, pub value: WrittenExpression }
+  | WrittenGlobal {
+    pub mutable_: Bool,
+    pub type_:    WrittenExpression,
+    pub value:    WrittenExpression?,
+  }
   | WrittenLaw {
     pub type_parameters: []WrittenTypeParameter,
     pub parameters:      []WrittenParameter,
@@ -391,6 +401,7 @@ pub type WrittenClauseForm =
   | WrittenRequires { pub condition: WrittenExpression }
   | WrittenEnsures { pub condition: WrittenExpression }
   | WrittenDecreases { pub measures: []WrittenExpression }
+  | WrittenModifies { pub places: []WrittenExpression }
 
 pub type WrittenModelDeclaration = {
   pub position: usize,

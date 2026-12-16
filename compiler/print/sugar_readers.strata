@@ -57,7 +57,7 @@ use syntax.tree.{
   NamedPattern,
   Arm,
 }
-use syntax.walk.{PatternNode, StatementNode, ArmNode, size}
+use syntax.walk.{PatternNode, StatementNode, ArmNode, ParameterNode, size}
 use print.settings.{
   key_path,
   Site,
@@ -69,12 +69,13 @@ use print.settings.{
   is_core,
   is_core_global,
   local_name,
+  binder_name,
   is_closed,
   generics_in,
   expression_size,
 }
 use elaborate.world.{Type, TypeFunction, FunctionInfo}
-use print.expressions.{synthesizes, integer_spelled_type}
+use print.expressions.{synthesizes, integer_spelled_type, placed_parameters}
 
 /// The form an expression is written in.
 pub type Reading =
@@ -87,6 +88,8 @@ pub type Reading =
   | Indexed { pub base: Placed, pub keys: []Placed }
   | RangeTo { pub end: Placed }
   | RangeFrom { pub begin: Placed }
+  // `where e`
+  | WherePredicate { pub body: Placed }
   | Called {
     pub callee:    Callee,
     pub receiver:  Placed?,
@@ -162,7 +165,8 @@ pub type PlacedPattern = { pub pattern: Pattern, pub start: usize }
 
 /// A step of a pipe: the callee and the arguments written after the piped
 /// value.
-pub type PipeStep = { pub name: String, pub arguments: []NamedArgument }
+/// A step of a pipe: `|> name(arguments)`, or `|> receiver.name(arguments)` for a call on a receiver whose piped value goes to its first `_` parameter.
+pub type PipeStep = { pub receiver: Placed?, pub name: String, pub arguments: []NamedArgument }
 
 pub type OperatorSign = { pub symbol: String, pub level: Int, pub shape: OperatorShape }
 
@@ -386,7 +390,7 @@ pub fn read(site: Site, part: Placed, chained: Bool) -> Reading {
       read_call(site, part) or PlainForm
     },
     Not { .. } => read_operator(site, part) or PlainForm,
-    Construct { .. } => read_range(site, part) or PlainForm,
+    Construct { .. } => read_range(site, part) or { read_where_predicate(site, part) or PlainForm },
     Match { .. } => read_propagated(site, part) or { read_handled(site, part) or PlainForm },
     And { .. } => read_compared(site, part) or PlainForm,
     Block { .. } => read_compared(site, part) or PlainForm,
@@ -807,6 +811,35 @@ pub fn read_range(site: Site, part: Placed) -> Reading? {
   }
 }
 
+/// `where e`: the body, when a record literal is of core's `Where` and its one field is a lambda over `it`.
+pub fn read_where_predicate(site: Site, part: Placed) -> Reading? {
+  match part.written.form {
+    Construct { named, value } => match value.form {
+      RecordLiteral { base, fields } => {
+        if base is Some(_) || fields.len() != 1 || !is_core(site, key: named, name: "Where") {
+          return None
+        }
+        match fields.get(0)?.value.form {
+          Lambda { parameters, body } => {
+            if parameters.len() != 1 {
+              return None
+            }
+            item := placed_parameters(parameters, start: part.start).get(0)?
+            body_start := item.start + size(ParameterNode(item.parameter))
+            if binder_name(site, index: body_start - 1) != "it" {
+              return None
+            }
+            WherePredicate { body: placed(written: body, start: body_start) }
+          },
+          _ => None,
+        }
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
 /// `f"{a} b"`: the pieces, when a call is `concat` of a list of texts and
 /// `Display.text` calls that an f-string reads back as the same list.
 pub fn read_formatted(site: Site, part: Placed) -> Reading? {
@@ -1044,7 +1077,9 @@ pub fn read_piped(site: Site, part: Placed) -> Reading? {
           Some(first) => {
             inner_is_call := read_function_call(site, part: first.value) != None
             if is_positional(first.name) && first.mode == Plain && inner_is_call {
-              mut steps_reversed.push(PipeStep { name, arguments: without_first(arguments) })
+              mut steps_reversed.push(
+                PipeStep { receiver: step.receiver, name, arguments: without_first(arguments) },
+              )
               current = first.value
             } else {
               going = false
@@ -1075,11 +1110,16 @@ pub fn read_piped(site: Site, part: Placed) -> Reading? {
   Piped { first: current, steps }
 }
 
-/// A call of a function by its name, with no receiver.
+/// A call of a function by its name, with or without a receiver, and not
+/// marked `mut`: a pipe step has no place for the mark.
 fn read_function_call(site: Site, part: Placed) -> PipeStep? {
   match read(site, part, chained: false) {
-    Called { callee, receiver, arguments, .. } => match (callee, receiver) {
-      (NamedCallee(name), None) => PipeStep { name, arguments },
+    Called { callee, receiver, marked, arguments } => match callee {
+      NamedCallee(name) => if marked {
+        None
+      } else {
+        PipeStep { receiver, name, arguments }
+      },
       _ => None,
     },
     _ => None,
@@ -1572,6 +1612,7 @@ pub fn level_of(reading: Reading, written: Expression) -> Int where 1 <= it <= 1
     Indexed { .. } => 2,
     RangeTo { .. } => 11,
     RangeFrom { .. } => 11,
+    WherePredicate { .. } => 18,
     Called { marked, .. } => if marked {
       4
     } else {

@@ -1,0 +1,3 @@
+//! A counter its own module changes.
+
+pub global mut count: u64 = 0

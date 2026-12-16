@@ -7,6 +7,7 @@ use verification.kernel.core.{
   Lambda,
   Apply,
   Constant,
+  Constructor,
   Recursor,
   IntegerChoose,
   Equal,
@@ -17,6 +18,9 @@ use verification.kernel.core.{
   Environment,
   weak_head,
   constant_value,
+  parameter_count,
+  group_of,
+  constructor_count,
   convertible,
   infer,
   sort_of,
@@ -481,6 +485,66 @@ fn folded_back(_term: Term, foldings: []Folding) -> Term? {
   None
 }
 
+/// The argument a whole call of `head` waits on, when the first folding of `head` is a recursor on one of its parameters and names each of them: the call stays itself unless that argument is a constructor.
+fn waited_position(
+  environment: Environment,
+  head: Term,
+  count: Int,
+  foldings: []Folding,
+) -> usize? ! KernelError {
+  id := match head {
+    Constant(id) => id,
+    _ => return Ok(None),
+  }
+  folding := match foldings.find(folding -> folding.constant == id) {
+    Some(found) => found,
+    None => return Ok(None),
+  }
+  if folding.variables.to_int() != count || folding.pattern == Constant(id) {
+    return Ok(None)
+  }
+  (recursor, pattern_arguments) := spine(folding.pattern)
+  inductive := match recursor {
+    Recursor { inductive, .. } => inductive,
+    _ => return Ok(None),
+  }
+  (first, size) := group_of(environment, id: inductive)!
+  mut before := parameter_count(environment, id: inductive)! + size
+  for member in 0..size {
+    before += constructor_count(environment, id: first + member)!
+  }
+  if pattern_arguments.len() <= before {
+    return Ok(None)
+  }
+  waited := match pattern_arguments[before] {
+    Variable(index) => index,
+    _ => return Ok(None),
+  }
+  if waited >= folding.variables {
+    return Ok(None)
+  }
+  for index in 0..folding.variables {
+    if !holds_variable(term: folding.pattern, index) {
+      return Ok(None)
+    }
+  }
+  Ok(Some(folding.variables - 1 - waited))
+}
+
+/// Whether `term` holds the variable `index`, counted outside its binders.
+fn holds_variable(term: Term, index: usize) -> Bool {
+  match term {
+    Variable(found) => found == index,
+    Pi { domain, body } => holds_variable(term: domain, index)
+      || holds_variable(term: body, index: index + 1),
+    Lambda { domain, body } => holds_variable(term: domain, index)
+      || holds_variable(term: body, index: index + 1),
+    Apply { function, argument } => holds_variable(term: function, index)
+      || holds_variable(term: argument, index),
+    _ => false,
+  }
+}
+
 /// `term`, an application, with each argument in normal form.
 fn with_settled_arguments(
   environment: Environment,
@@ -505,11 +569,22 @@ fn settled(
   mut foldings: []Folding,
   known: []Folding,
 ) -> Term ! KernelError {
+  settled_from(environment, term, head_normal: None, fuel, mut foldings, known)
+}
+
+/// `settled`, given `term`'s weak head normal form when it is known.
+fn settled_from(
+  environment: Environment,
+  term: Term,
+  head_normal: Term?,
+  fuel: u64,
+  mut foldings: []Folding,
+  known: []Folding,
+) -> Term ! KernelError {
   if fuel <= 0 {
     return OutOfFuel
   }
-  (head, _) := head_and_count(term)
-  reduced := weak_head(environment, term, fuel: DEFAULT_FUEL)!
+  (head, count) := head_and_count(term)
   match head {
     Constant(id) => {
       match constant_value(environment, id)! {
@@ -520,6 +595,44 @@ fn settled(
       }
     },
     _ => {},
+  }
+  mut subject := term
+  if head_normal is None {
+    match waited_position(environment, head, count, foldings)! {
+      Some(position) => {
+        (_, arguments) := spine(term)
+        major := weak_head(environment, term: arguments[position], fuel: DEFAULT_FUEL)!
+        (major_head, _) := spine(major)
+        if !(major_head is Constructor { .. }) {
+          mut result := head
+          for index in 0..arguments.len() {
+            normal := settled_from(
+              environment,
+              term:        arguments[index],
+              head_normal: if index == position {
+                major
+              } else {
+                None
+              },
+              fuel:        fuel - 1,
+              mut foldings,
+              known,
+            )!
+            result = Apply { function: result, argument: normal }
+          }
+          return result
+        }
+        subject = apply(
+          function:  head,
+          arguments: arguments.take(position) + [major] + arguments.drop(position + 1),
+        )
+      },
+      None => {},
+    }
+  }
+  reduced := match head_normal {
+    Some(known_normal) => known_normal,
+    None => weak_head(environment, term: subject, fuel: DEFAULT_FUEL)!,
   }
   if is_waiting(reduced) {
     own := match head {
@@ -1245,7 +1358,7 @@ pub fn simplified(
   }
   mut closed := kept_folded(library)
   for (function, lemmas) in library.loop_lemmas.items() {
-    if lemmas.contains(f"{function}.step") {
+    if lemmas.contains(f"{function}.step") || lemmas.contains(f"{function}.unfolded") {
       match library.table.get(function) {
         Some(constant) => {
           mut closed.push(constant)

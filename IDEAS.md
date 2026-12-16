@@ -8,6 +8,13 @@ Removed for now, because the design needs more thought; `mock T` gives only do-n
 ### A filter written on a value: `xs where it > 0`
 The refinement syntax could filter a list. It reads like a refinement type, which may confuse. (user, 2026-11-20)
 
+### Reading a `Where`'s expression in a library (grada, 2026-12-16)
+A `Where[T]` (SPEC.md 6.7) is built: `where e` is `Where { predicate: (it) -> e }`. A tensor library wants to read `e` as a tree, to compile `x.where_(where it > limit, then: x, otherwise: zeros)` into graph nodes (a `Greater` and a `Select` in one GPU kernel) instead of calling `predicate` once per element. Captured values (`limit`) are known only at run time. Three ways:
+
+1. **A run-time tree of core's `Expression`.** `mask.expression()` gives core's general expression nodes (the type `Field.default` waits for, section 12), captured values as `Constant` nodes holding a dynamic value. Reads any `e`, calls included. Costs: a tree built at each `where`; constants of any type need a dynamic value type core doesn't have; a library matching it must handle every node. Proof: a core `evaluate(expression, value)` and the law `evaluate(mask.expression(), x) == mask.accepts(x)`, an obligation at each `where` the compiler builds, unfolded on the known tree.
+2. **Read while compiling.** A function whose `Where` argument is known while compiling (section 7.7) reads its tree then: the tree's shape is a compile-time value, and captures are `Captured(index)` nodes beside a run-time tuple of their values. A library caches one kernel per `where` written. Needs functions specialised per argument's tree, which only type functions are today. Proof: as in 1, per site, and the kernel's shape is fixed by the source.
+3. **A typed view (recommended).** Core's `Predicate[T]`: `Compare { comparison: Comparison, left: Operand[T], right: Operand[T] } | All([]Predicate[T]) | Any([]Predicate[T]) | Not(Predicate[T])`, `Operand[T] = It | Constant(T)` (arithmetic on operands can follow). `Where[T]` gains `pub view: Predicate[T]?`: the compiler fills it when `e` fits that grammar, each capture a `Constant` holding its value read when the `where` is made, and leaves `None` otherwise. Example: `where it > limit && it < 2.0` gives `All([Compare { comparison: Greater, left: It, right: Constant(limit) }, Compare { comparison: Less, left: It, right: Constant(2.0) }])`; grada matches it and hashes its shape, constants left out, for the kernel cache. Proof: `Where`'s invariant `self.view is Some(view) implies forall x: T. view.evaluate(x) == self.predicate(x)`, checked where the record is built (refinements are checked at assignment) and proven there by unfolding `evaluate` on the tree the compiler wrote; a library relying on the view then knows it computes the same mask. Typed, cheap (built only from the comparisons written), and no dynamic values.
+
 ### More patterns in lambdas
 A lambda's parameter is a name: a tuple pattern `((i, x)) -> …` and a nested one `(acc, (k, v)) -> …` are parse errors ("expected a parameter's name"), and typed parameters where a pair is expected are not accepted. Each is a syntax change to ask about. (agent report, 2026-11-25)
 
@@ -271,6 +278,33 @@ A built-in string table shared by every entry of the store's tree codec (`Int`, 
 
 ### Viewer hints
 There is no viewer. In one, holding a key could show hints: a type expanded into its members, parameter names at a call. (user, 2026-11-21)
+
+### Proven disjoint writes across tasks (user, 2026-12-16)
+Several tasks write to one value at once, each to its own part, with no lock, because `verify` proves the parts disjoint. The compiler's case: walkers that each change one module of the program tree take a `Mutex` of the whole tree, though their writes are disjoint by construction. Step 1, `modifies` footprints on functions, is built (SPEC.md 2, "Footprints"); the rest is open.
+
+```strata
+type World = { types: TypeTable, names: NameTable, modules: []ModuleState }
+
+fn settle_types(mut world: World) modifies world.types { … }
+fn settle_names(mut world: World) modifies world.names { … }
+fn walk_module(mut world: World, i: usize) modifies world.modules[i] { … }
+
+scope {
+  spawn settle_types(mut world)            // footprints {types} and {names}: disjoint
+  spawn settle_names(mut world)
+}
+scope {
+  for i in 0..world.modules.len() { spawn walk_module(mut world, i) }   // {modules[i]}, distinct i
+}
+```
+
+- **Footprints** (built). `modifies` lists the parts a function may change; every other part of its `mut` parameters is proven unchanged, as an `ensures` (`p.g == old p.g`), and callers take it as a fact. The obligation is found the way #1663's loop field havoc finds a loop's written fields, but proven rather than inferred: a write outside the footprint is an unproven `ensures`.
+- **Footprint places to add.** `xs[i]` (one element); `xs[a..b]` (a range, e.g. `N*i..N*(i+1)` for a chunk per task); a field of each element (`modules[i].state`). Two places are disjoint when their field paths part, or their indexes are proven distinct (`i != j`), or their ranges proven not to meet (`b1 <= a2 || b2 <= a1`): each a query to the prover over the spawns' arguments, with the loop variable's distinct values as the hypothesis for spawns in a `for`.
+- **The scoped split.** Several `spawn`s in one `scope` may take the same variable `mut` when the footprints of the functions they call, with their arguments put in, are proven pairwise disjoint (the reads of each, too, are kept off the others' writes: a task may read a part another writes only if that part is in neither's footprint, or the read is in its own). The value is not copied: each task gets the address of the parent's block, and the scope's end joins them. Until the end, the parent can't touch the variable.
+- **Counts.** No count in the shared value may change during the scope: two threads would change one plain count. A task writing its part replaces a block only below its footprint, and the blocks above it (the record, the list holding `modules`) are held by the scope, so their counts stay. A part's block replaced by a write is let go by the writing task (its count is that part's alone). Open: a block reachable from two parts (shared by both, e.g. a common `String`) has its count changed by both: forbid writes that let go of a block reachable from outside the part (proven by "held once"), or count such blocks atomically (`arc`, SPEC.md 10.5).
+- **Growth.** A write that grows a part may move its block (a `push` past room). That is safe only when the part is a block of its own (a field holding a list, an element that is a block): the move changes only the word in the part. A range of an array's items is not a block: no growth of the array inside the scope, the array's length is fixed for the scope (the footprint excludes `len`).
+- **A narrow lock for overlapping writes.** Where two tasks' footprints may overlap (unproven disjointness), the program can declare a lock per part instead of one per value: `type World = { modules: []Mutex[ModuleState] }` today; later a footprint-keyed lock taken only by the tasks whose footprints meet, chosen at compile time from the unproven pairs.
+- **Open questions.** Declared versus inferred footprints (inferred from bodies is more convenient and can't be wrong, but a change of body silently changes what callers can run in parallel; declared keeps the promise in the signature; both could coexist, inferred checked against declared). How to state counts of blocks reachable from two parts. Relation to `Owned[T]` (SPEC.md 10.7): a part given to a task is like a temporarily moved `Owned` slice; maybe the split is `Owned` borrowing with footprints as the borrow's extent. Whether reads need footprints too (`reads p.f`) so a task may read what another doesn't write, or reads of written parts are refused outright.
 
 ## Standard library
 
