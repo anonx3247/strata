@@ -1330,14 +1330,14 @@ noalloc fn all_lasting(_arguments: []ValueIndex, lasting, never: []Bool) -> Bool
 
 /// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself; one written with a word the caller holds for the whole routine (a parameter the routine does not keep, or a read of a slot only lent one) may be read in any block, each read then the parameter or a read of that slot. So is one written with a lent result (an item read out of a list, or a plain word seen as a counted value, `value_of` of a word read out of memory) when no call that may be given a place (a `mut` argument, `may_give_a_place`) or through a function value, or a `release` written by hand, comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
 fn without_copies(facts: Facts, routine: Routine) -> Routine {
-  mut written: IndexDict[SlotIndex, Int] = index_dict()
+  mut written: IndexDict[SlotIndex, s64] = index_dict()
   mut source: IndexDict[SlotIndex, ValueIndex] = index_dict()
   mut refused: IndexSet[SlotIndex] = index_set()
-  mut calls_before: IndexDict[SlotIndex, Int] = index_dict()
+  mut calls_before: IndexDict[SlotIndex, s64] = index_dict()
   mut read_elsewhere: IndexSet[SlotIndex] = index_set()
   mut lent_reads: IndexDict[ValueIndex, SlotIndex] = index_dict()
   mut held_by_caller: IndexDict[SlotIndex, Operation] = index_dict()
-  mut at := 0
+  mut at: s64 = 0
   mut borrowed: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
   mut lent_results: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
   mut plain_words: BlockNumbers[ValueIndex] = block_numbers(count: routine.value_kinds.len())
@@ -1347,7 +1347,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
       mut lent_results.next_block()
       mut plain_words.next_block()
     }
-    mut calls := 0
+    mut calls: s64 = 0
     for instruction in block.instructions {
       if is_plain_word(instruction.operation) {
         mut plain_words.set(key: instruction.defines, number: 1)
@@ -1357,14 +1357,14 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
           if facts.results.get(function) is Some(Plain) {
             mut lent_results.set(key: instruction.defines, number: 1)
           } else if may_give_a_place(facts, arguments, plain_words) {
-            calls += 1
+            calls = calls.wrapping_add(1)
           }
         },
         CallAddress { .. } => {
-          calls += 1
+          calls = calls.wrapping_add(1)
         },
         Release { .. } => {
-          calls += 1
+          calls = calls.wrapping_add(1)
         },
         Same(value) => {
           if facts.values.contains(instruction.defines) && !facts.values.contains(value) {
@@ -1416,7 +1416,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         _ => {},
       }
     }
-    at += 1
+    at = at.wrapping_add(1)
   }
   mut copies: IndexSet[SlotIndex] = index_set()
   for slot in written.keys() {
