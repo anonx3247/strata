@@ -33,6 +33,40 @@ use backend.mir.{
   words_held,
   Compare,
   NotEqual,
+  Truncate,
+  ExtractWord,
+  InsertWord,
+  TextAddress,
+  IntegerAddress,
+  FunctionAddress,
+  GlobalAddress,
+  WordArithmetic,
+  Overflows,
+  FloatRounded,
+  FloatFunction,
+  BitWord,
+  OnVectors,
+  Load,
+  Store,
+  PartAddress,
+  SlotAddress,
+  Take,
+  Move,
+  Unique,
+  CallNamed,
+  CallAddress,
+  Dup,
+  TakeOut,
+  Drop,
+  Retain,
+  Release,
+  DropBy,
+  ArithmeticOperator,
+  Comparison,
+  OverflowOperator,
+  VectorOperator,
+  MemoryWidth,
+  Whole,
 }
 
 /// A function being built. `instructions` are those of the open block, `current`. `kinds` holds the kind of each counted value; the others are plain.
@@ -170,19 +204,217 @@ pub fn retype(mut b: Builder, value: ValueIndex, type_: ValueType) {
   b.instructions = instructions
 }
 
+/// Adds a `IntegerConstant` giving `gives` to the open block; the value it defines.
+pub fn emit_integer_constant(mut b: Builder, gives: ValueType, value: Int) -> ValueIndex {
+  emit(mut b, gives, operation: IntegerConstant(value))
+}
+
+/// Adds a `Extend` giving `gives` to the open block; the value it defines.
+pub fn emit_extend(mut b: Builder, gives: ValueType, value: ValueIndex, signed: Bool) -> ValueIndex {
+  emit(mut b, gives, operation: Extend { value, signed })
+}
+
+/// Adds a `Truncate` giving `gives` to the open block; the value it defines.
+pub fn emit_truncate(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Truncate(value))
+}
+
+/// Adds a `Assemble` giving `gives` to the open block; the value it defines.
+pub fn emit_assemble(mut b: Builder, gives: ValueType, parts: []ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Assemble(parts))
+}
+
+/// Adds a `ExtractWord` giving `gives` to the open block; the value it defines.
+pub fn emit_extract_word(mut b: Builder, gives: ValueType, aggregate: ValueIndex, word: usize) -> ValueIndex {
+  emit(mut b, gives, operation: ExtractWord { aggregate, word })
+}
+
+/// Adds a `InsertWord` giving `gives` to the open block; the value it defines.
+pub fn emit_insert_word(mut b: Builder, gives: ValueType, aggregate: ValueIndex, word: usize, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: InsertWord { aggregate, word, value })
+}
+
+/// Adds a `TextAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_text_address(mut b: Builder, gives: ValueType, text: usize) -> ValueIndex {
+  emit(mut b, gives, operation: TextAddress(text))
+}
+
+/// Adds a `IntegerAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_integer_address(mut b: Builder, gives: ValueType, integer: usize) -> ValueIndex {
+  emit(mut b, gives, operation: IntegerAddress(integer))
+}
+
+/// Adds a `FunctionAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_function_address(mut b: Builder, gives: ValueType, function: String) -> ValueIndex {
+  emit(mut b, gives, operation: FunctionAddress(function))
+}
+
+/// Adds a `GlobalAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_global_address(mut b: Builder, gives: ValueType, cell: String) -> ValueIndex {
+  emit(mut b, gives, operation: GlobalAddress(cell))
+}
+
+/// Adds a `WordArithmetic` giving `gives` to the open block; the value it defines.
+pub fn emit_word_arithmetic(mut b: Builder, gives: ValueType, operator: ArithmeticOperator, left: ValueIndex, right: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: WordArithmetic { operator, left, right })
+}
+
+/// Adds a `Compare` giving `gives` to the open block; the value it defines.
+pub fn emit_compare(mut b: Builder, gives: ValueType, comparison: Comparison, left: ValueIndex, right: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Compare { comparison, left, right })
+}
+
+/// Adds a `Overflows` giving `gives` to the open block; the value it defines.
+pub fn emit_overflows(mut b: Builder, gives: ValueType, operator: OverflowOperator, signed: Bool, left: ValueIndex, right: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Overflows { operator, signed, left, right })
+}
+
+/// Adds a `FloatRounded` giving `gives` to the open block; the value it defines.
+pub fn emit_float_rounded(mut b: Builder, gives: ValueType, value: ValueIndex, format: Int) -> ValueIndex {
+  emit(mut b, gives, operation: FloatRounded { value, format })
+}
+
+/// Adds a `FloatFunction` giving `gives` to the open block; the value it defines.
+pub fn emit_float_function(mut b: Builder, gives: ValueType, value: ValueIndex, function: String) -> ValueIndex {
+  emit(mut b, gives, operation: FloatFunction { value, function })
+}
+
+/// Adds a `BitWord` giving `gives` to the open block; the value it defines.
+pub fn emit_bit_word(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: BitWord(value))
+}
+
+/// Adds a `OnVectors` giving `gives` to the open block; the value it defines.
+pub fn emit_on_vectors(mut b: Builder, gives: ValueType, operator: VectorOperator, operands: []ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: OnVectors { operator, operands })
+}
+
+/// Adds a `Load` giving `gives` to the open block; the value it defines.
+pub fn emit_load(mut b: Builder, gives: ValueType, address: ValueIndex, offset: usize, width: MemoryWidth = Whole) -> ValueIndex {
+  emit(mut b, gives, operation: Load { address, offset, width })
+}
+
+/// Adds a `Store` giving `gives` to the open block; the value it defines.
+pub fn emit_store(mut b: Builder, gives: ValueType, address: ValueIndex, offset: usize, value: ValueIndex, width: MemoryWidth = Whole) -> ValueIndex {
+  emit(mut b, gives, operation: Store { address, offset, value, width })
+}
+
+/// Adds a `Replace` giving `gives` to the open block; the value it defines.
+pub fn emit_replace(mut b: Builder, gives: ValueType, address: ValueIndex, offset: usize, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Replace { address, offset, value })
+}
+
+/// Adds a `PartAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_part_address(mut b: Builder, gives: ValueType, block: ValueIndex, offset: usize) -> ValueIndex {
+  emit(mut b, gives, operation: PartAddress { block, offset })
+}
+
+/// Adds a `ReadSlot` giving `gives` to the open block; the value it defines.
+pub fn emit_read_slot(mut b: Builder, gives: ValueType, slot: SlotIndex) -> ValueIndex {
+  emit(mut b, gives, operation: ReadSlot(slot))
+}
+
+/// Adds a `WriteSlot` giving `gives` to the open block; the value it defines.
+pub fn emit_write_slot(mut b: Builder, gives: ValueType, slot: SlotIndex, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: WriteSlot { slot, value })
+}
+
+/// Adds a `SwapSlot` giving `gives` to the open block; the value it defines.
+pub fn emit_swap_slot(mut b: Builder, gives: ValueType, slot: SlotIndex, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: SwapSlot { slot, value })
+}
+
+/// Adds a `SlotAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_slot_address(mut b: Builder, gives: ValueType, slot: SlotIndex) -> ValueIndex {
+  emit(mut b, gives, operation: SlotAddress(slot))
+}
+
+/// Adds a `Same` giving `gives` to the open block; the value it defines.
+pub fn emit_same(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Same(value))
+}
+
+/// Adds a `Take` giving `gives` to the open block; the value it defines.
+pub fn emit_take(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Take(value))
+}
+
+/// Adds a `Move` giving `gives` to the open block; the value it defines.
+pub fn emit_move(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Move(value))
+}
+
+/// Adds a `Unique` giving `gives` to the open block; the value it defines.
+pub fn emit_unique(mut b: Builder, gives: ValueType, value: ValueIndex, copy: String) -> ValueIndex {
+  emit(mut b, gives, operation: Unique { value, copy })
+}
+
+/// Adds a `CallNamed` giving `gives` to the open block; the value it defines.
+pub fn emit_call_named(mut b: Builder, gives: ValueType, function: String, arguments: []ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: CallNamed { function, arguments })
+}
+
+/// Adds a `CallAddress` giving `gives` to the open block; the value it defines.
+pub fn emit_call_address(mut b: Builder, gives: ValueType, address: ValueIndex, arguments: []ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: CallAddress { address, arguments })
+}
+
+/// Adds a `Dup` giving `gives` to the open block; the value it defines.
+pub fn emit_dup(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Dup(value))
+}
+
+/// Adds a `TakeOut` giving `gives` to the open block; the value it defines.
+pub fn emit_take_out(mut b: Builder, gives: ValueType, value: ValueIndex, block: ValueIndex, offset: usize) -> ValueIndex {
+  emit(mut b, gives, operation: TakeOut { value, block, offset })
+}
+
+/// Adds a `Drop` giving `gives` to the open block; the value it defines.
+pub fn emit_drop(mut b: Builder, gives: ValueType, value: ValueIndex, release: String) -> ValueIndex {
+  emit(mut b, gives, operation: Drop { value, release })
+}
+
+/// Adds a `Retain` giving `gives` to the open block; the value it defines.
+pub fn emit_retain(mut b: Builder, gives: ValueType, value: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: Retain(value))
+}
+
+/// Adds a `Release` giving `gives` to the open block; the value it defines.
+pub fn emit_release(mut b: Builder, gives: ValueType, value: ValueIndex, release: String) -> ValueIndex {
+  emit(mut b, gives, operation: Release { value, release })
+}
+
+/// Adds a `DropBy` giving `gives` to the open block; the value it defines.
+pub fn emit_drop_by(mut b: Builder, gives: ValueType, value: ValueIndex, release: ValueIndex) -> ValueIndex {
+  emit(mut b, gives, operation: DropBy { value, release })
+}
+
+/// The kind of a value of the function being built.
+pub fn built_kind(b: Builder, value: ValueIndex) -> Kind {
+  b.kinds.get(value) or Plain
+}
+
+/// The names the instructions of the blocks `first` up to `past` call (`CallNamed`), of those closed and the open one.
+pub fn callees_in(b: Builder, first, past: usize) -> []String {
+  mut names: []String = []
+  for at in first..past {
+    instructions := if at == b.current.value {
+      b.instructions
+    } else {
+      (b.done.get(BlockIndex(at)) or BasicBlock { instructions: [], end: Unreachable }).instructions
+    }
+    for instruction in instructions {
+      if instruction.operation is (CallNamed { function, .. }) {
+        mut names.push(function)
+      }
+    }
+  }
+  names
+}
+
 /// The integer `value` as a value of the type `type_`: a word or a wide integer.
 pub fn typed_constant[N: Integer](mut b: Builder, value: N, type_: ValueType) -> ValueIndex {
   emit(mut b, gives: type_, operation: IntegerConstant(value.to_int()))
-}
-
-/// Adds an instruction that gives a word.
-pub fn word(mut b: Builder, operation: Operation) -> ValueIndex {
-  emit(mut b, gives: Word, operation)
-}
-
-/// Adds an instruction that gives nothing.
-pub fn effect(mut b: Builder, operation: Operation) {
-  _ := emit(mut b, gives: Nothing, operation)
 }
 
 /// The word `value`.
