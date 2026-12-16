@@ -657,7 +657,12 @@ type Lowering = {
   replay_definitions: Set[Id] = Set {},
   /// What this attempt lowered, by instance name, for the next attempt's `replayed`.
   lowered_apart: Dict[String, InstanceLowered] = Dict {},
+  /// The kinds the instance being lowered asked for that `kinds` did not hold, in order: whether `earlier` held each.
+  kind_lookups: []KindLookup = [],
 }
+
+/// A kind `kind_of` looked for past the instance's own: whether the instances lowered before it had found it. An instance that finds one asks for less, so a replayed instance must see the same answers (`lowered_again`).
+type KindLookup = { key: TypeIdentity, earlier: Bool }
 
 /// Whether an instance the attempt before lowered must be lowered again: its definition, type arguments, subject or known values may read a layout a newly tagged record changed.
 fn lowered_again(l: Lowering, instance: Instance) -> Bool {
@@ -705,6 +710,7 @@ type InstanceLowered = {
   needs_tag: Set[Id],
   /// What `takes_view` found while lowering it.
   view_found: []ViewFound,
+  kind_lookups: []KindLookup,
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -1330,10 +1336,12 @@ fn kind_of(mut l: Lowering, given: Expression) -> Kind {
   }
   match l.earlier.kinds.get(key) {
     Some(found) => {
+      mut l.kind_lookups.push(KindLookup { key, earlier: true })
       return found
     },
     None => {},
   }
+  mut l.kind_lookups.push(KindLookup { key, earlier: false })
   // a list's kind asks its item's, which may hold the list: counted until found
   if holds_items(l, type_) {
     mut l.kinds.insert(key, value: released_kind(mut l, type_))
@@ -15952,6 +15960,7 @@ fn lower_pending(mut _l: Lowering) {
       needs_tag: Set {},
       made: Set {},
       view_found: [],
+      kind_lookups: [],
     }
     spread_fold(context, items: wave, work: lower_apart, into: mut _l, combine: merge_lowered)
   }
@@ -15977,7 +15986,10 @@ fn fold_found(mut _l: Lowering) {
 /// One instance lowered on its own from `context`: what it adds to the program.
 fn lower_apart(context: Lowering, position: usize, instance: Instance) -> InstanceLowered {
   match context.replayed.get(instance.name) {
-    Some(done) => if !lowered_again(l: context, instance) {
+    Some(done) => if !lowered_again(l: context, instance)
+      && done.kind_lookups.all(
+        lookup -> (context.earlier.kinds.get(lookup.key) is Some(_)) == lookup.earlier,
+      ) {
       return done
     },
     None => {},
@@ -15997,6 +16009,7 @@ fn lower_apart(context: Lowering, position: usize, instance: Instance) -> Instan
     confused: l.confused,
     needs_tag: l.needs_tag,
     view_found: l.view_found,
+    kind_lookups: l.kind_lookups,
   }
 }
 
