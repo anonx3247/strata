@@ -4,6 +4,10 @@ use elaborate.types
 use syntax.tree
 use syntax.tree.numbered_path
 use syntax.walk
+use syntax.flat.flatten_expression
+use syntax.flat.TestKind
+use syntax.flat_builder
+use syntax.flat_builder.{FlatBuilder, empty_builder, record_flat, own_body}
 use syntax.tree.{
   Id,
   Local,
@@ -130,6 +134,7 @@ use elaborate.state.{
   not_built,
   make,
   count_node,
+  record_node,
   name_node,
   comment,
   document,
@@ -168,12 +173,19 @@ use elaborate.value_arguments.without_left_out
 
 /// A definition's stored interface, the bodies it still lacks, and how many
 /// nodes the interface has.
-pub type Declared = { pub definition: Definition, pub jobs: []BodyJob, pub nodes: usize }
+pub type Declared = {
+  pub definition: Definition,
+  pub jobs:       []BodyJob,
+  pub nodes:      usize,
+  /// The interface's nodes' kinds and child counts.
+  pub builder: FlatBuilder = empty_builder(),
+}
 
 /// A function body still to elaborate, with what was in scope at the end of
 /// its signature. `method` is the function's place among its contract's or
 /// impl's methods, or None for a function of the module.
 pub type BodyJob = {
+  pub owner:           usize,  // the index of the definition node whose body this is
   pub method:          usize?,
   pub body:            WrittenExpression,
   pub generics:        []GenericBinder,
@@ -199,6 +211,14 @@ type ContractUse = { key: Id, node: Expression, arguments: []Type }
 /// A definition's interface, stored and settled: None for a test, which has
 /// no interface and is elaborated whole with the bodies.
 pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declared? {
+  match declared_interface(mut state, written, id) {
+    Some(declared) => Declared { ...declared, builder: state.builder },
+    None => None,
+  }
+}
+
+/// A definition's interface, stored and settled, before its nodes' records are kept.
+fn declared_interface(mut state: State, written: WrittenDefinition, id: Id) -> Declared? {
   begin_definition(mut state, id)
   match written.form {
     WrittenFunction { .. } => {
@@ -261,6 +281,7 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
         public: written.public,
         form: Constant { type_: typed.expression, value: stored_value },
       }
+      record_node(mut state, index, node: walk.DefinitionNode(definition))
       Declared {
         definition: settled_definition(mut state, definition),
         jobs: [],
@@ -298,6 +319,7 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
         public: written.public,
         form: GlobalVariable { mutable_, type_: typed.expression, value: stored_value },
       }
+      record_node(mut state, index, node: walk.DefinitionNode(definition))
       Declared {
         definition: settled_definition(mut state, definition),
         jobs: [],
@@ -362,6 +384,7 @@ pub fn interface(mut state: State, written: WrittenDefinition, id: Id) -> Declar
           symbol,
         },
       }
+      record_node(mut state, index, node: walk.DefinitionNode(definition))
       Declared {
         definition: settled_definition(mut state, definition),
         jobs: [],
@@ -479,6 +502,7 @@ fn function_interface(
           noalloc_,
         },
       }
+      record_node(mut state, index, node: walk.DefinitionNode(definition))
       context := settle_context(mut state)
       settled := settle_definition(context, definition)
       job: BodyJob? = match body {
@@ -498,6 +522,7 @@ fn function_interface(
             None => None,
           }
           BodyJob {
+            owner: index,
             method,
             body: written_body,
             generics: settled_generics(context, generics: state.generics),
@@ -716,13 +741,13 @@ fn type_parameters(
       },
       None => None,
     }
-    mut stored_size := walk.size(walk.ExpressionNode(declared))
+    mut stored_size := record_stored(mut state, at: start, expression: declared)
     for bound in stored_bounds {
-      stored_size += walk.size(walk.ExpressionNode(bound))
+      stored_size += record_stored(mut state, at: start + stored_size, expression: bound)
     }
     match default {
       Some(expression) => {
-        stored_size += walk.size(walk.ExpressionNode(expression))
+        stored_size += record_stored(mut state, at: start + stored_size, expression)
       },
       None => (),
     }
@@ -732,9 +757,14 @@ fn type_parameters(
       GenericBinder { name: parameter.name, binder: index, bounds, value_type: None },
     )
     name_node(mut state, index, name: parameter.name)
-    mut stored.push(
-      TypeParameter { type_: declared, bounds: stored_bounds, variance: Invariant, default },
-    )
+    type_parameter := TypeParameter {
+      type_: declared,
+      bounds: stored_bounds,
+      variance: Invariant,
+      default,
+    }
+    record_node(mut state, index, node: walk.TypeParameterNode(type_parameter))
+    mut stored.push(type_parameter)
   }
   stored
 }
@@ -809,9 +839,9 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
   for written_condition in written_conditions {
     mut elaborated.push(check(mut state, written: written_condition, expected: truth))
   }
-  mut stored_size := walk.size(walk.ExpressionNode(typed.expression))
+  mut stored_size := record_stored(mut state, at: start, expression: typed.expression)
   for condition in elaborated {
-    stored_size += walk.size(walk.ExpressionNode(condition))
+    stored_size += record_stored(mut state, at: start + stored_size, expression: condition)
   }
   state.next_node = start + stored_size
   index := count_node(mut state)
@@ -828,7 +858,21 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> TypePar
     to:         index,
   ) for condition in elaborated]
   name_node(mut state, index, name: parameter.name)
-  TypeParameter { type_: typed.expression, bounds: conditions, variance: Invariant, default: None }
+  type_parameter := TypeParameter {
+    type_: typed.expression,
+    bounds: conditions,
+    variance: Invariant,
+    default: None,
+  }
+  record_node(mut state, index, node: walk.TypeParameterNode(type_parameter))
+  type_parameter
+}
+
+/// Records a stored expression's nodes from `at` on, and gives how many there are.
+fn record_stored(mut state: State, at: usize, expression: Expression) -> usize {
+  copied := flatten_expression(expression)
+  record_flat(builder: mut state.builder, base: at, flat: copied)
+  copied.kinds.len()
 }
 
 fn kind_type(_state: State) -> Type {
@@ -1035,7 +1079,9 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
     )
     document(mut state, index, doc: parameter.doc)
     comment(mut state, index, lines: parameter.comments)
-    mut stored.push(Parameter { id: id, type_: typed.expression, mode: parameter.mode, default })
+    parameter_node := Parameter { id: id, type_: typed.expression, mode: parameter.mode, default }
+    record_node(mut state, index, node: walk.ParameterNode(parameter_node))
+    mut stored.push(parameter_node)
   }
   stored
 }
@@ -1101,8 +1147,10 @@ fn contracts(
       },
     }
     leave_scope(mut state, count: mark)
-    _ := count_node(mut state)
-    mut stored.push(Clause { assumed_: clause.assumed_, form })
+    index := count_node(mut state)
+    clause_node := Clause { assumed_: clause.assumed_, form }
+    record_node(mut state, index, node: walk.ClauseNode(clause_node))
+    mut stored.push(clause_node)
   }
   state.in_clause = false
   stored
@@ -1369,6 +1417,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           align,
         },
       }
+      record_node(mut state, index, node: walk.DefinitionNode(definition))
       Declared {
         definition: settled_definition(mut state, definition),
         jobs: [],
@@ -1480,7 +1529,9 @@ fn field_node(mut state: State, field: WrittenField, id: Id) -> Field {
   index := count_node(mut state)
   document(mut state, index, doc: field.doc)
   comment(mut state, index, lines: field.comments)
-  Field { id, public: field.public, type_: typed.expression, default }
+  field_node := Field { id, public: field.public, type_: typed.expression, default }
+  record_node(mut state, index, node: walk.FieldNode(field_node))
+  field_node
 }
 
 /// The value of a sum's definition: each member a type or atom the sum
@@ -1718,9 +1769,14 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
       mut state.generics.push(
         GenericBinder { name: "Self", binder: self_index, bounds: [], value_type: None },
       )
-      mut stored_type_parameters := [
-        TypeParameter { type_: self_declared, bounds: [], variance: Invariant, default: None },
-      ]
+      self_parameter := TypeParameter {
+        type_: self_declared,
+        bounds: [],
+        variance: Invariant,
+        default: None,
+      }
+      record_node(mut state, index: self_index, node: walk.TypeParameterNode(self_parameter))
+      mut stored_type_parameters := [self_parameter]
       for parameter in type_parameters(
         mut state,
         written:  written_type_parameters,
@@ -1843,6 +1899,7 @@ fn contract_definition(mut state: State, written: WrittenDefinition, id: Id) -> 
           methods: stored_methods,
         },
       }
+      record_node(mut state, index, node: walk.DefinitionNode(definition))
       Declared {
         definition: settled_definition(mut state, definition),
         jobs,
@@ -1924,6 +1981,7 @@ fn law_interface(
           proof: None,
         },
       }
+      record_node(mut state, index, node: walk.DefinitionNode(definition))
       context := settle_context(mut state)
       settled := settle_definition(context, definition)
       job: BodyJob? = match proof {
@@ -1941,6 +1999,7 @@ fn law_interface(
             )
           }
           BodyJob {
+            owner: index,
             method: None,
             body: steps,
             generics: settled_generics(context, generics: state.generics),
@@ -2237,6 +2296,11 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
         }
       }
       index := count_node(mut state)
+      jobs = [if job.law_ != None {
+        BodyJob { ...job, owner: index }
+      } else {
+        job
+      } for job in jobs]
       document(mut state, index, doc: written.doc)
       comment(mut state, index, lines: written.comments)
       stored_implemented := match used {
@@ -2257,6 +2321,7 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           methods: stored_methods,
         },
       }
+      record_node(mut state, index, node: walk.DefinitionNode(definition))
       Declared {
         definition: settled_definition(mut state, definition),
         jobs,
@@ -2556,6 +2621,13 @@ pub fn whole(mut state: State, written: WrittenDefinition, id: Id) -> Definition
       index := count_node(mut state)
       document(mut state, index, doc: written.doc)
       comment(mut state, index, lines: written.comments)
+      flat_builder.record(
+        builder: mut state.builder,
+        index,
+        kind:        TestKind,
+        child_count: stored_parameters.len(),
+      )
+      own_body(builder: mut state.builder, owner: index)
       state.result = Some(unit())
       state.in_test = true
       stored_body := check(mut state, written: body, expected: unit())
@@ -2578,6 +2650,7 @@ pub fn whole(mut state: State, written: WrittenDefinition, id: Id) -> Definition
 pub fn bodies(mut state: State, declared: Declared) -> Definition {
   begin_definition(mut state, id: declared.definition.id)
   state.next_node = declared.nodes
+  state.builder = declared.builder
   mut definition := declared.definition
   for job in declared.jobs {
     state.generics = job.generics
@@ -2594,6 +2667,7 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
     state.used_capabilities = []
     state.used_fields = []
     state.in_clause = job.is_proof
+    own_body(builder: mut state.builder, owner: job.owner)
     body := if job.law_ != None {
       infer(mut state, written: job.body, expected: job.result).expression
     } else if job.is_proof {
@@ -2704,6 +2778,7 @@ fn law_proof_job(
   LawProofJob {
     law_,
     job: BodyJob {
+      owner: 0,
       method: None,
       body: WrittenExpression {
         position: proven.position,

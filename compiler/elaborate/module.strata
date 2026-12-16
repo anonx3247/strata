@@ -114,6 +114,7 @@ use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
 use elaborate.read.{read_names, read_module}
 use syntax.number.nodes_at
 use syntax.flat.{FlatDefinition, flatten}
+use syntax.flat_builder.{built, first_difference, describe}
 use elaborate.trivial.{callable_functions, only_builds, literal_text}
 use syntax.walk.{ExpressionNode, PatternNode}
 use elaborate.state.{
@@ -1962,6 +1963,19 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
             message: f"internal: `{written.name}` was given {state.next_node} node indices and has {flat.nodes.len()} nodes",
           }
           mut state.problems.push(value)
+        }
+        recorded := built(builder: state.builder, count: state.next_node)
+        match first_difference(built: recorded, flat) {
+          Some(index) => if state.problems.len() == 0 {
+            mut state.problems.push(
+              Problem {
+                module: work.path,
+                position: written.position,
+                message: f"internal: `{written.name}`'s recorded nodes differ from its flat form at node {index} ({flat.kinds.len()} nodes): recorded {describe(flat: recorded, index)}, flat {describe(flat, index)}",
+              },
+            )
+          },
+          None => (),
         }
         mut flats.push(flat)
         mut definitions.push(definition)

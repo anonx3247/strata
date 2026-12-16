@@ -5,6 +5,7 @@ use syntax.tree.{
   Expression,
   LawProof,
   Allocated,
+  ArmGenerator,
   Alternatives,
   And,
   AnyValue,
@@ -90,6 +91,7 @@ use syntax.tree.{
   TypeDefinition,
   TypeTest,
   Unfold,
+  Value,
   While,
   Wildcard,
   Witness,
@@ -527,4 +529,156 @@ fn interface_children(definition: Definition, mut bodies: []Expression) -> []Nod
     },
     _ => children(DefinitionNode(definition)),
   }
+}
+
+/// How many children a node has, as `children` gives them, without listing them; a definition's counts its interface's only, as `flatten` numbers it.
+pub fn child_count(_node: Node) -> usize {
+  match _node {
+    DefinitionNode(definition) => interface_child_count(definition),
+    ExpressionNode(expression) => expression_child_count(expression),
+    PatternNode(pattern) => match pattern.form {
+      Wildcard | Binding { .. } => 0,
+      LiteralPattern { .. } => 1,
+      NamedPattern { .. } => 1,
+      RecordPattern { fields, .. } => fields.len(),
+      ListPattern { elements, rest } => elements.len() + optional_count(rest),
+      TuplePattern { elements } => elements.len(),
+      TypeTest { binding, .. } => 1 + optional_count(binding),
+      MemberPayload { .. } => 2,
+      Alternatives { patterns: alternatives } => alternatives.len(),
+    },
+    StatementNode(statement) => match statement {
+      Bind { .. } | Assign { .. } | Lemma { .. } => 2,
+      While { invariants, decreases_: decreasing, .. } => 2 + invariants.len() + decreasing.len(),
+      For { invariants, decreases_: decreasing, .. } => 3 + invariants.len() + decreasing.len(),
+      Assert { proof, .. } => 1 + optional_count(proof),
+      Debug { .. } | Evaluate { .. } | Fact { .. } | Witness { .. } => 1,
+      Simplify { laws, .. } => laws.len(),
+      Assume { condition } => optional_count(condition),
+      Calc { steps, .. } => {
+        mut count: usize = 1
+        for step in steps {
+          count += 1 + optional_count(step.proof)
+        }
+        count
+      },
+      Unfold { .. } | Decide { .. } => 0,
+    },
+    ParameterNode(parameter) => 1 + optional_count(parameter.default),
+    TypeParameterNode(type_parameter) => 1
+      + type_parameter.bounds.len()
+      + optional_count(type_parameter.default),
+    FieldNode(field) => 1 + optional_count(field.default),
+    ArmNode(arm) => 2 + generator_count(arm.generator) + optional_count(arm.condition),
+    SelectArmNode(arm) => 2 + optional_count(arm.binding),
+    RaceArmNode(arm) => 2 + optional_count(arm.binding),
+    ClauseNode(clause) => match clause.form {
+      Requires { .. } | Ensures { .. } => 1,
+      Decreases { measures } => measures.len(),
+      Modifies { places } => places.len(),
+    },
+  }
+}
+
+/// How many children an expression has, as `children` gives them.
+pub fn expression_child_count(_expression: Expression) -> usize {
+  match _expression.form {
+    Call { target, arguments } => match target {
+      Value { .. } => 1 + arguments.len(),
+      _ => arguments.len(),
+    },
+    Lambda { parameters, .. } => parameters.len() + 1,
+    Construct { .. } | FieldAccess { .. } | TupleElement { .. } | Return { .. } | Not { .. } | Await { .. } | Move { .. } | Mock { .. } | Old { .. } | Named { .. } => 1,
+    RecordLiteral { base, fields } => optional_count(base) + fields.len(),
+    RecordComprehension { generator, .. } => generator_count(generator) + 1,
+    MemberConstruct { payload, .. } => 1 + optional_count(payload),
+    Tuple { elements } | ListLiteral { elements } | TupleType { elements } => elements.len(),
+    Block { statements, .. } => statements.len() + 1,
+    If { .. } => 3,
+    Match { name, arms, .. } => 1 + optional_count(name) + arms.len(),
+    And { .. } | Or { .. } | Implies { .. } | Iff { .. } | Is { .. } | Refinement { .. } => 2,
+    Scope { moved, .. } => moved.len() + 1,
+    Spawn { given, stack, on, .. } => given.len() + optional_count(stack) + optional_count(on) + 1,
+    Select { arms } => arms.len(),
+    Race { given, arms } => given.len() + arms.len(),
+    Allocated { inputs, .. } => 2 + inputs.len(),
+    RecordType { fields, .. } => fields.len(),
+    SumType { members } => members.len(),
+    FunctionType { parameters, .. } => parameters.len() + 1,
+    TypeApplication { arguments, .. } => 1 + arguments.len(),
+    Hole { choices } => choices.len(),
+    Integer { .. } | Decimal { .. } | Text { .. } | Local { .. } | Global { .. } | KnownType { .. } | SelfType | Break { .. } | Continue | It | SelfValue | AnyValue | Atom { .. } => 0,
+  }
+}
+
+/// How many children a definition's interface has: its `children` with each body left out.
+fn interface_child_count(definition: Definition) -> usize {
+  match definition.form {
+    Function { type_parameters, parameters, contracts, .. } => type_parameters.len()
+      + parameters.len()
+      + 1
+      + contracts.len(),
+    Extern { parameters, contracts, .. } => parameters.len() + 1 + contracts.len(),
+    TypeDefinition { type_parameters, .. } => type_parameters.len() + 1,
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => type_parameters.len()
+      + supercontracts.len()
+      + models.len()
+      + contracts.len()
+      + laws.len()
+      + methods.len(),
+    Impl { type_parameters, contract_: implemented, models, methods, .. } => type_parameters.len()
+      + optional_count(implemented)
+      + 1
+      + models.len()
+      + methods.len(),
+    Test { parameters, .. } => parameters.len(),
+    Conflict { .. } | Constant { .. } => 2,
+    GlobalVariable { value, .. } => 1 + optional_count(value),
+    Law { type_parameters, parameters, requires_: required, .. } => type_parameters.len()
+      + parameters.len()
+      + optional_count(required)
+      + 1,
+  }
+}
+
+/// 1 for an item, 0 for none.
+fn optional_count[T](_item: T?) -> usize {
+  match _item {
+    Some(_) => 1,
+    None => 0,
+  }
+}
+
+/// 2 for an arm's generator (its pattern and what it goes through), 0 for none.
+fn generator_count(_generator: ArmGenerator?) -> usize {
+  match _generator {
+    Some(_) => 2,
+    None => 0,
+  }
+}
+
+/// `child_count` agrees with `children`, and a definition's with its interface's children.
+law child_count_is_children(node: Node)
+  holds match node {
+    DefinitionNode(_) => true,
+    _ => child_count(node) == children(node).len(),
+  }
+  by ?hole
+
+/// The flat form of an expression alone: its nodes in postorder, the expression last.
+pub fn flatten_expression(_expression: Expression) -> FlatDefinition {
+  mut flat := FlatDefinition { nodes: [], kinds: [], child_starts: [0], children: [], parents: [] }
+  mut bodies: []Expression = []
+  mut owners: []u32 = []
+  mut pending: []Node = []
+  mut found: []u32 = []
+  _ := add_postorder(
+    node: ExpressionNode(_expression),
+    mut flat,
+    mut bodies,
+    mut owners,
+    mut pending,
+    mut found,
+  )
+  flat
 }

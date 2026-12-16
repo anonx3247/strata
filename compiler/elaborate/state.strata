@@ -17,6 +17,9 @@ use syntax.tree.{
   Global,
 }
 use syntax.program.Problem
+use syntax.flat.{kind_of, child_count, expression_child_count}
+use syntax.walk.{Node, PatternNode, ExpressionNode}
+use syntax.flat_builder.{FlatBuilder, empty_builder, record}
 use syntax.sugar.integer_spelling
 use elaborate.world.{World, Type, Entry, with_derived_name}
 use stored.types.structural_id
@@ -38,6 +41,7 @@ pub type State = {
   pub comments:          Dict[NodeKey, []String],
   pub definition:        Id,
   pub next_node:         usize,
+  pub builder:           FlatBuilder,           // each node's kind and child count by index, for the definition's flat form
   pub slots:             []Type,
   pub slot_positions:    []usize,
   pub solver:            Solver,
@@ -302,6 +306,7 @@ pub fn new_state(
     comments: Dict {},
     definition: Id { module_id, id: 1 },
     next_node: 0,
+    builder: empty_builder(),
     slots: [],
     slot_positions: [],
     solver: empty_solver(),
@@ -349,6 +354,7 @@ pub fn new_state(
 pub fn begin_definition(mut state: State, id: Id) {
   state.definition = id
   state.next_node = 0
+  state.builder = empty_builder()
   state.slots = []
   state.slot_positions = []
   state.solver = empty_solver()
@@ -456,7 +462,14 @@ pub fn make_pattern(
   form: PatternForm,
 ) -> MadePattern {
   index := count_node(mut state)
-  MadePattern { pattern: Pattern { type_: slot(mut state, position, declared), form }, index }
+  pattern := Pattern { type_: slot(mut state, position, declared), form }
+  record_node(mut state, index, node: PatternNode(pattern))
+  MadePattern { pattern, index }
+}
+
+/// Records node `index` in the builder: its kind and child count.
+pub fn record_node(mut state: State, index: usize, node: Node) {
+  record(builder: mut state.builder, index, kind: kind_of(node), child_count: child_count(node))
 }
 
 /// The index of a node that holds no type, as it is made.
@@ -901,8 +914,16 @@ pub fn deferred_type(mut state: State, position: usize, kind, declared: Type) ->
 
 /// Makes an expression node of a type.
 pub fn make(mut state: State, position: usize, declared: Type, form: ExpressionForm) -> Expression {
-  state.next_node += 1
-  Expression { type_: slot(mut state, position, declared), form }
+  index := state.next_node
+  state.next_node = index + 1
+  made := Expression { type_: slot(mut state, position, declared), form }
+  record(
+    builder: mut state.builder,
+    index,
+    kind:        kind_of(ExpressionNode(made)),
+    child_count: expression_child_count(made),
+  )
+  made
 }
 
 /// Reports a field or a local variable named with a leading `_`. A trailing `_` escapes a keyword and means nothing else.

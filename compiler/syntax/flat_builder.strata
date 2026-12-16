@@ -1,140 +1,118 @@
-//! Builds a definition's flat form node by node in postorder, as elaboration meets the nodes: each node's kind, its children as the nodes added just before it, its payload words and its type's place.
+//! Builds a definition's flat form from each node's kind and child count, recorded by index in any order as elaboration numbers the nodes.
 
-use syntax.flat.{FlatDefinition, NodeKind}
+use syntax.flat.{FlatDefinition, NodeKind, IntegerLiteralKind}
 
-/// A flat form being built: `open` holds the nodes added and not yet claimed as a child, in order; `words` the payload of the node being written.
-pub type FlatBuilder = { pub flat: FlatDefinition, pub open: []u32, pub words: []u64 }
-
-/// Where a builder was: what `rewind` goes back to, so a node tried and dropped leaves nothing.
-pub type BuilderMark = {
-  pub nodes:    usize,
-  pub children: usize,
-  pub payloads: usize,
-  pub texts:    usize,
-  /// The open nodes then: a later node may have claimed some of them.
-  pub open:  []u32,
-  pub words: usize,
-}
+/// Each node's kind and child count by index, and the owner of each body in the order the bodies are numbered.
+pub type FlatBuilder = { pub kinds: []NodeKind, pub child_counts: []u32, pub body_owners: []u32 }
 
 /// A builder with no node.
 pub fn empty_builder() -> FlatBuilder {
-  FlatBuilder {
-    flat: FlatDefinition {
-      nodes: [],
-      kinds: [],
-      child_starts: [0],
-      children: [],
-      parents: [],
-      types: [],
-      payload_starts: [0],
-      payloads: [],
-      texts: [],
-      slots: [],
-    },
-    open: [],
-    words: [],
+  FlatBuilder { kinds: [], child_counts: [], body_owners: [] }
+}
+
+/// Records node `index`'s kind and child count, growing the builder to hold it.
+pub fn record(mut builder: FlatBuilder, index: usize, kind: NodeKind, child_count: usize) {
+  while builder.kinds.len() <= index {
+    mut builder.kinds.push(IntegerLiteralKind)
+    mut builder.child_counts.push(0)
+  }
+  mut builder.kinds.put(index, item: kind)
+  mut builder.child_counts.put(index, item: u32(child_count) except 0)
+}
+
+/// Records the nodes of `flat` at `base` onwards.
+pub fn record_flat(mut builder: FlatBuilder, base: usize, flat: FlatDefinition) {
+  for (at, kind) in flat.kinds.enumerate() {
+    first := flat.child_starts.get(at) or 0
+    last := flat.child_starts.get(at + 1) or 0
+    record(mut builder, index: base + at, kind, child_count: usize(last - first))
   }
 }
 
-/// Appends a word to the payload of the node being written.
-pub fn put_payload_word(mut builder: FlatBuilder, word: u64) {
-  mut builder.words.push(word)
+/// Records that the next body numbered belongs to the definition node `owner`.
+pub fn own_body(mut builder: FlatBuilder, owner: usize) {
+  mut builder.body_owners.push(u32(owner) except 0)
 }
 
-/// Appends a text to the definition's texts and its offset and length to the payload of the node being written.
-pub fn put_payload_text(mut builder: FlatBuilder, text: String) {
-  mut builder.words.push(u64(builder.flat.texts.len()))
-  mut builder.words.push(u64(text.byte_len()))
-  for byte in text.bytes() {
-    mut builder.flat.texts.push(byte)
+/// The flat form of the first `count` nodes recorded, without boxed nodes: node i's children are the nodes left unclaimed just before it, the last `child_counts[i]` of them; the roots left after the definition's own node are the bodies, each under its owner.
+pub fn built(builder: FlatBuilder, count: usize) -> FlatDefinition {
+  mut flat := FlatDefinition {
+    nodes: [],
+    kinds: list_with_room(room: count),
+    child_starts: list_with_room(room: count + 1),
+    children: list_with_room(room: count),
+    parents: list_with_room(room: count),
   }
+  mut flat.child_starts.push(0)
+  mut open: []u32 = []
+  for index in 0..count {
+    kind := builder.kinds.get(index) or IntegerLiteralKind
+    counted := builder.child_counts.get(index) or 0
+    child_count := usize(counted)
+    first := if open.len() >= child_count {
+      open.len() - child_count
+    } else {
+      0
+    }
+    for at in first..open.len() {
+      child := open.item(at)
+      mut flat.children.push(child)
+      mut flat.parents.put(index: usize(child), item: u32(index + 1) except 0)
+    }
+    while open.len() > first {
+      _ := mut open.pop()
+    }
+    mut flat.kinds.push(kind)
+    mut flat.parents.push(0)
+    mut flat.child_starts.push(u32(flat.children.len()) except 0)
+    mut open.push(u32(index) except 0)
+  }
+  mut place: usize = 0
+  for at in 1..open.len() {
+    root := open.item(at)
+    owner := builder.body_owners.get(place) or 0
+    mut flat.parents.put(index: usize(root), item: owner + 1)
+    place += 1
+  }
+  flat
 }
 
-/// Adds a node of `kind` whose children are the last `child_count` open nodes, with the payload written since the last node and the type at `type_place` (0 for none); gives its index.
-pub fn add_node(
-  mut builder: FlatBuilder,
-  kind: NodeKind,
-  child_count: usize,
-  type_place: u32,
-) -> u32 {
-  index := u32(builder.flat.kinds.len()) except 0
-  first := if builder.open.len() >= child_count {
-    builder.open.len() - child_count
-  } else {
-    0
-  }
-  for at in first..builder.open.len() {
-    child := builder.open.item(at)
-    mut builder.flat.children.push(child)
-    mut builder.flat.parents.put(index: usize(child), item: index + 1)
-  }
-  while builder.open.len() > first {
-    _ := mut builder.open.pop()
-  }
-  mut builder.flat.kinds.push(kind)
-  mut builder.flat.parents.push(0)
-  mut builder.flat.types.push(type_place)
-  mut builder.flat.child_starts.push(u32(builder.flat.children.len()) except 0)
-  for word in builder.words {
-    mut builder.flat.payloads.push(word)
-  }
-  builder.words = []
-  mut builder.flat.payload_starts.push(u32(builder.flat.payloads.len()) except 0)
-  mut builder.open.push(index)
-  index
-}
-
-/// Where the builder is now.
-pub fn mark(builder: FlatBuilder) -> BuilderMark {
-  BuilderMark {
-    nodes: builder.flat.kinds.len(),
-    children: builder.flat.children.len(),
-    payloads: builder.flat.payloads.len(),
-    texts: builder.flat.texts.len(),
-    open: builder.open,
-    words: builder.words.len(),
-  }
-}
-
-/// The builder as it was at `at`, when nothing before `at` changed since: every node added after it dropped.
-pub fn rewind(mut builder: FlatBuilder, at: BuilderMark) {
-  for node in at.nodes..builder.flat.kinds.len() {
-    first := builder.flat.child_starts.get(node) or 0
-    last := builder.flat.child_starts.get(node + 1) or 0
-    for place in usize(first)..usize(last) {
-      claimed := builder.flat.children.get(place) or 0
-      child := usize(claimed)
-      if child < at.nodes {
-        mut builder.flat.parents.put(index: child, item: 0)
+/// The first index at which two flat forms differ in kind, children or parent, or None when they agree.
+pub fn first_difference(built, flat: FlatDefinition) -> usize? {
+  for index in 0..flat.kinds.len() {
+    differs := built.kinds.get(index) != flat.kinds.get(index)
+      || built.child_starts.get(index + 1) != flat.child_starts.get(index + 1)
+    if differs {
+      return index
+    }
+    start := flat.child_starts.get(index) or 0
+    end := flat.child_starts.get(index + 1) or 0
+    first := usize(start)
+    last := usize(end)
+    for place in first..last {
+      if built.children.get(place) != flat.children.get(place) {
+        return index
       }
     }
   }
-  cut(list: mut builder.flat.kinds, length: at.nodes)
-  cut(list: mut builder.flat.parents, length: at.nodes)
-  cut(list: mut builder.flat.types, length: at.nodes)
-  cut(list: mut builder.flat.child_starts, length: at.nodes + 1)
-  cut(list: mut builder.flat.payload_starts, length: at.nodes + 1)
-  cut(list: mut builder.flat.children, length: at.children)
-  cut(list: mut builder.flat.payloads, length: at.payloads)
-  cut(list: mut builder.flat.texts, length: at.texts)
-  cut(list: mut builder.words, length: at.words)
-  builder.open = at.open
+  if built.kinds.len() != flat.kinds.len() {
+    return flat.kinds.len()
+  }
+  for index in 0..flat.kinds.len() {
+    if built.parents.get(index) != flat.parents.get(index) {
+      return index
+    }
+  }
+  None
 }
 
-/// Drops the items of a list past `length`.
-fn cut[T](mut list: []T, length: usize) {
-  while list.len() > length {
-    _ := mut list.pop()
+/// Node `index` of a flat form, for a report: its kind, children and parent.
+pub fn describe(flat: FlatDefinition, index: usize) -> String {
+  start := flat.child_starts.get(index) or 0
+  end := flat.child_starts.get(index + 1) or 0
+  mut shown := f"kind {flat.kinds.get(index)}, parent {flat.parents.get(index)}, children"
+  for place in usize(start)..usize(end) {
+    shown = f"{shown} {flat.children.get(place)}"
   }
+  shown
 }
-
-/// Rewinding to a mark taken just before gives the builder back.
-law rewind_after_mark(builder: FlatBuilder, kind: NodeKind, child_count: usize, type_place: u32)
-  holds {
-    mut changed := builder
-    taken := mark(builder)
-    _ := add_node(builder: mut changed, kind, child_count, type_place)
-    rewind(builder: mut changed, at: taken)
-    changed == builder
-  }
-  by ?hole
