@@ -1,0 +1,38 @@
+//! Allocated abstract assembly as arm64 words: the frame, each instruction, the branches between blocks, and the relocations the linker fills.
+
+use backend.native.assembly.{AssemblyRoutine, SymbolTable}
+use backend.native.allocate.Allocation
+
+/// How the linker fills a word of code from a symbol's address.
+pub type RelocationKind =
+  /// `bl`: the distance to the symbol, in instructions.
+  | Branch26
+  /// `adrp`: the distance to the symbol's page.
+  | Page21
+  /// `add`: the symbol's offset in its page.
+  | PageOffset12
+  /// `adrp`: the distance to the page of the symbol's entry in the global offset table.
+  | GotPage21
+  /// `ldr`: the offset of that entry in its page, in words.
+  | GotPageOffset12
+
+/// A relocation of the word at byte `offset` of a routine's code.
+pub type CodeRelocation = { pub offset: u32, pub symbol: u32, pub kind: RelocationKind }
+
+/// A routine's code: its words, its relocations, and the compact unwind encoding of its frame.
+pub type EmittedRoutine = {
+  pub words:           []u32,
+  pub relocations:     []CodeRelocation,
+  pub unwind_encoding: u32,
+}
+
+/// The code of `routine`, with its registers in the places of `allocation`; a symbol defined in the part is addressed directly, another through the global offset table.
+pub fn emitted(
+  routine: AssemblyRoutine,
+  allocation: Allocation,
+  symbols: SymbolTable,
+) -> EmittedRoutine where it.relocations.all(
+  relocation -> usize(relocation.offset) < it.words.len() * 4,
+) {
+  ?emitted
+}

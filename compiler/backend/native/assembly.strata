@@ -1,0 +1,121 @@
+//! The abstract assembly: routines of blocks of instructions on mutable virtual registers, below the mid-level IR and above a target's instructions (no SSA, no phi).
+
+use backend.mir.{ArithmeticOperator, Comparison, OverflowOperator, MemoryWidth}
+
+/// A register: virtual (any number, given a place by the allocator), or one the convention fixes: `%argN`, the `N`th word a call passes or a routine is given, and `%retN`, the `N`th word a call gives back or a routine returns.
+pub type Register =
+  | Virtual(u32)
+  | Argument(u32)
+  | Result(u32)
+
+/// What a call calls: a symbol of the part's table, or the address a register holds.
+pub type Callee =
+  | Direct(u32)
+  | Indirect(Register)
+
+/// A function of a double that one instruction computes.
+pub type FloatFunction =
+  | SquareRoot
+  | Floor
+  | Ceiling
+
+/// An instruction. Each writes at most one register, `into`, and may write it again later: registers are mutable.
+pub type Instruction =
+  /// The word `value`, in the range of an `s64`.
+  | Constant { pub into: Register, pub value: Int }
+  | Copy { pub into: Register, pub from: Register }
+  /// Arithmetic on two words, or on the doubles two words hold for the float operators.
+  | Arithmetic {
+    pub into:     Register,
+    pub operator: ArithmeticOperator,
+    pub left:     Register,
+    pub right:    Register,
+  }
+  /// 1 when the comparison holds, else 0.
+  | CompareInto {
+    pub into:       Register,
+    pub comparison: Comparison,
+    pub left:       Register,
+    pub right:      Register,
+  }
+  /// 1 when the exact result of the operation is outside the words of its sign, else 0.
+  | OverflowInto {
+    pub into:     Register,
+    pub operator: OverflowOperator,
+    pub signed:   Bool,
+    pub left:     Register,
+    pub right:    Register,
+  }
+  /// The double `from` holds rounded to the float format `format` (16 or 32 bits) and back, as a word.
+  | FloatRound { pub into: Register, pub from: Register, pub format: u64 }
+  /// A function of the double `from` holds, as a word.
+  | FloatApply { pub into: Register, pub from: Register, pub function: FloatFunction }
+  /// The value at `base` plus `offset` units of `width`.
+  | Load { pub into: Register, pub base: Register, pub offset: usize, pub width: MemoryWidth }
+  /// Writes `from` at `base` plus `offset` units of `width`.
+  | Store { pub from: Register, pub base: Register, pub offset: usize, pub width: MemoryWidth }
+  /// The address of the symbol `symbol` plus `addend` bytes.
+  | SymbolAddress { pub into: Register, pub symbol: u32, pub addend: u64 }
+  /// The address of the routine's frame cell `cell`.
+  | CellAddress { pub into: Register, pub cell: u32 }
+  /// The thread's read-only pointer register, where the thread's slots start.
+  | ThreadRegister { pub into: Register }
+  /// A call: the callee reads `%arg0` … `%arg(arguments - 1)` and writes `%ret0` … `%ret(results - 1)`. It keeps every virtual register; it changes every `%argN` and `%retN`.
+  | Call { pub callee: Callee, pub arguments: u32, pub results: u32 }
+
+/// How a block ends.
+pub type End =
+  | Jump(u32)
+  /// To `then` when `condition` is not 0, else to `otherwise`.
+  | BranchIf { pub condition: Register, pub then: u32, pub otherwise: u32 }
+  /// Returns `%ret0` … `%ret(results - 1)`.
+  | Return { pub results: u32 }
+  /// Stops the program: a block no path should reach.
+  | Trap
+
+pub type Block = { pub instructions: []Instruction, pub end: End }
+
+/// A frame cell: `size` bytes, at an address the routine can take; `zeroed` cells hold 0 when the routine starts.
+pub type Cell = { pub size: u32, pub zeroed: Bool }
+
+/// A routine: its symbol, the words it is given (`%arg0` … at its start), its blocks (block 0 first), how many virtual registers it uses, and its frame cells.
+pub type AssemblyRoutine = {
+  pub symbol:     u32,
+  pub parameters: u32,
+  pub blocks:     []Block,
+  pub registers:  u32,
+  pub cells:      []Cell,
+}
+
+/// The registers an instruction reads.
+pub fn registers_read(instruction: Instruction) -> []Register {
+  ?registers_read
+}
+
+/// The register an instruction writes, if any.
+pub fn register_written(instruction: Instruction) -> Register? {
+  ?register_written
+}
+
+/// Whether a register is one of the routine's: a virtual register below `registers`, or a fixed one.
+pub fn register_in(routine: AssemblyRoutine, register: Register) -> Bool {
+  ?register_in
+}
+
+/// Whether a routine fits: it has a block, each block it names exists, each register it names is its own, each cell it names exists, and each `%argN` read outside a call's preparation is one of its parameters.
+pub fn fits(routine: AssemblyRoutine) -> Bool {
+  ?fits
+}
+
+/// The symbols of one part's object, by number: each name once, and whether the part defines it (a routine or constant of its own) or the linker finds it elsewhere.
+pub type SymbolTable = {
+  pub names:   []String,
+  pub numbers: Dict[String, u32],
+  pub defined: Set[u32],
+}
+
+/// The number of the symbol `name` in `table`, added when it is not there yet.
+pub fn symbol_number(mut table: SymbolTable, name: String) -> u32
+  ensures table.names.get(usize(it)) == Some(name) {
+  ?symbol_number
+}
