@@ -166,6 +166,6 @@ pub fn keep_fact[V](mut facts: Facts[V], id: NodeId, value: V)
     decreases at + 1 - facts.values.len() {
     mut facts.values.push(None)
   }
-  facts.values[at] = Some(value)
+  mut facts.values.put(index: at, item: Some(value))
   ()
 }
