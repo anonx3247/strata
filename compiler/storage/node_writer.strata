@@ -344,7 +344,14 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put_flags(mut writer, flags: [definition.public, is_distinct])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
-      put(mut writer, value: align)
+      put(
+        mut writer,
+        value: if align is Some(_) {
+          1
+        } else {
+          0
+        },
+      )
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       put_flags(mut writer, flags: [definition.public])

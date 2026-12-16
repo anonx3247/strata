@@ -457,7 +457,10 @@ pub fn map_definition[R: Rewrite](definition: Definition, change: R) -> Definiti
       distinct_: is_distinct,
       type_parameters: through_all(change, items: type_parameters),
       value: through(change, item: value),
-      align,
+      align: match align {
+        Some(given) => through(change, item: given),
+        None => None,
+      },
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       changed_type_parameters := through_all(change, items: type_parameters)
@@ -1007,9 +1010,10 @@ fn push_definition_children(_definition: Definition, mut into: []Node) {
       mut into.push(ExpressionNode(result))
       push_nodes(items: contracts, mut into)
     },
-    TypeDefinition { type_parameters, value, .. } => {
+    TypeDefinition { type_parameters, value, align, .. } => {
       push_nodes(items: type_parameters, mut into)
       mut into.push(ExpressionNode(value))
+      push_optional(item: align, mut into)
     },
     Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       push_nodes(items: type_parameters, mut into)

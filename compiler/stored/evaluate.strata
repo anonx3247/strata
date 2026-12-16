@@ -110,10 +110,12 @@ use stored.index.{
   primitive_for_subject,
   bounds_admit,
 }
+use stored.target.{build_target, target_fact}
 use stored.layout.{
   function_layouts,
   interfaces,
   constant_value_start,
+  alignment_start,
   impl_type_parameters,
   type_definition_parameters,
   type_value_start,
@@ -222,6 +224,21 @@ pub fn evaluate_constant(index: Index, home: Home) -> Expression ! Unevaluated {
       Expression { type_: declared, form: written.form }
     },
     _ => NotYet { what: "a constant whose definition was not found" },
+  }
+}
+
+/// The bytes a type definition's values lie on, its `align` value evaluated (SPEC.md 10.2): 0 when it asks for none.
+pub fn alignment_bytes(index: Index, top: Definition) -> Int ! Unevaluated {
+  match top.form {
+    TypeDefinition { align: Some(given), .. } => match evaluate_closed(
+      index,
+      expression: given,
+      start:      alignment_start(top),
+    )!.form {
+      IntegerValue(bytes) => bytes,
+      _ => NotYet { what: "an `align` whose value is not an integer" },
+    },
+    _ => 0,
   }
 }
 
@@ -1301,6 +1318,12 @@ fn call(
     }
     position += 1
   }
+  match machine_fact(index: e.index, key: definition) {
+    Some(fact) => return Gave(
+      Value { type_: expression.type_ or expression, form: IntegerValue(fact) },
+    ),
+    None => {},
+  }
   result := match entry_of(index: e.index, key: definition) {
     Some(entry) => match entry {
       FunctionEntry { home } => match core_list_method(
@@ -1703,6 +1726,15 @@ fn text_method(e: Evaluation, name: String, values: []Value) -> Flow? {
     },
     _ => None,
   }
+}
+
+/// The build target's fact (`stored.target`) when `key` is one of core's `machine` functions that give one, whatever its body.
+fn machine_fact(index: Index, key: Id) -> Int? {
+  name := name_of(index, key)
+  if core_key(index, name: "core:machine." + name) != Some(key) {
+    return None
+  }
+  target_fact(target: build_target(), name)
 }
 
 /// One of core's integer primitives on integer values: `Add.s64.add`, `Ord.Int.lt`, `.u8.wrapping_add`.
