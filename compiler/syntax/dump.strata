@@ -155,7 +155,7 @@ fn expression_text(names: Dict[Id, String], expression: Expression) -> String {
     tree.Global { key } => f"Global {key_text(names, key)}",
     tree.SelfType => "SelfType",
     tree.Call { target, arguments } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: arguments.len())
       for argument in arguments {
         mut parts.push(key_text(names, key: argument.parameter))
       }
@@ -173,7 +173,7 @@ fn expression_text(names: Dict[Id, String], expression: Expression) -> String {
     tree.Lambda { parameters, .. } => f"Lambda of {parameters.len()}",
     tree.Construct { named, .. } => f"Construct {key_text(names, key: named)}",
     tree.RecordLiteral { base, fields } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: fields.len())
       for field in fields {
         mut parts.push(key_text(names, key: field.field))
       }
@@ -239,14 +239,14 @@ pub fn type_text(names: Dict[Id, String], declared: Expression) -> String {
     tree.SelfType => "Self",
     tree.TupleType { elements } => f"({types_text(names, items: elements)})",
     tree.SumType { members } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: members.len())
       for member in members {
         mut parts.push(type_text(names, declared: member))
       }
       join(parts, separator: " | ")
     },
     tree.RecordType { fields, open } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: fields.len())
       for field in fields {
         mut parts.push(
           f"{key_text(names, key: field.id)}: {type_text(names, declared: field.type_)}",
@@ -258,7 +258,7 @@ pub fn type_text(names: Dict[Id, String], declared: Expression) -> String {
       "{ " + join(parts, separator: ", ") + " }"
     },
     tree.FunctionType { parameters, result } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut parts.push(type_text(names, declared: parameter.type_))
       }
@@ -272,7 +272,7 @@ pub fn type_text(names: Dict[Id, String], declared: Expression) -> String {
 }
 
 fn types_text(names: Dict[Id, String], items: []Expression) -> String {
-  mut parts: []String = []
+  mut parts: []String = list_with_room(room: items.len())
   for item in items {
     mut parts.push(type_text(names, declared: item))
   }
@@ -290,7 +290,7 @@ fn pattern_text(names: Dict[Id, String], pattern: Pattern) -> String {
     tree.LiteralPattern { .. } => "LiteralPattern",
     tree.NamedPattern { named, .. } => f"NamedPattern {key_text(names, key: named)}",
     tree.RecordPattern { fields, rest } => {
-      mut parts: []String = []
+      mut parts: []String = list_with_room(room: fields.len())
       for field in fields {
         mut parts.push(key_text(names, key: field.field))
       }

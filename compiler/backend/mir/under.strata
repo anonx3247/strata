@@ -213,9 +213,9 @@ let NOWHERE: Region = Region { allocate: "", slot: None }
 /// A routine with one more parameter, a word, last: the values its instructions define are each one further on.
 fn with_parameter(routine: Routine) -> Routine {
   first := routine.parameters.len()
-  mut blocks: []BasicBlock = []
+  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
   for block in routine.blocks {
-    mut instructions: []Instruction = []
+    mut instructions: []Instruction = list_with_room(room: block.instructions.len())
     for instruction in block.instructions {
       mut moved := instruction
       moved.defines = shifted(value: instruction.defines, first)

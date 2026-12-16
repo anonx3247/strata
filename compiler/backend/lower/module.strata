@@ -345,6 +345,8 @@ use stored.index.{
   AtomEntry,
   ConstantEntry,
   build_index,
+  module_at,
+  module_of_key,
   module_text,
   key_text,
   key_of_text,
@@ -825,7 +827,7 @@ fn foreign_call(
   arguments: []ValueIndex,
 ) -> ValueIndex {
   if !l.foreign.contains(symbol) {
-    mut parameters: []ValueType = []
+    mut parameters: []ValueType = list_with_room(room: arguments.len())
     for _ in arguments {
       mut parameters.push(Word)
     }
@@ -1936,7 +1938,7 @@ fn element_slot(l: Lowering, tuple: Expression, position: usize) -> FieldSlot {
 
 /// The slots of a record's fields, by their types in the order the record declares them.
 fn record_slots(l: Lowering, types: []Expression) -> []FieldSlot {
-  mut kinds: []IntegerKind? = []
+  mut kinds: []IntegerKind? = list_with_room(room: types.len())
   for type_ in types {
     mut kinds.push(own_size_kind(l, type_))
   }
@@ -1956,7 +1958,7 @@ fn record_slots(l: Lowering, types: []Expression) -> []FieldSlot {
 
 /// The slots of the fields of a record's declaration.
 fn declared_slots(l: Lowering, fields: []Field) -> []FieldSlot {
-  mut types: []Expression = []
+  mut types: []Expression = list_with_room(room: fields.len())
   for field in fields {
     mut types.push(field.type_)
   }
@@ -1965,7 +1967,7 @@ fn declared_slots(l: Lowering, fields: []Field) -> []FieldSlot {
 
 /// The slots of a record type's fields.
 fn slots_of_fields(l: Lowering, fields: []RecordField) -> []FieldSlot {
-  mut types: []Expression = []
+  mut types: []Expression = list_with_room(room: fields.len())
   for field in fields {
     mut types.push(field.declared)
   }
@@ -3265,7 +3267,7 @@ fn routine_name(l: Lowering, key: Id, arguments: []Expression) -> String {
   if arguments.len() == 0 {
     return base
   }
-  mut parts: []String = []
+  mut parts: []String = list_with_room(room: arguments.len())
   for argument in arguments {
     mut parts.push(type_key(argument, table: l.index.table))
   }
@@ -3742,7 +3744,7 @@ fn call_extern(
   crossing := Crossing { symbol, parameters: passings, result: passing }
   routine_name := crossing_routine_name(crossing)
   if !l.foreign.contains(routine_name) {
-    mut word_types: []ValueType = []
+    mut word_types: []ValueType = list_with_room(room: words.len())
     for _ in words {
       mut word_types.push(Word)
     }
@@ -3891,7 +3893,7 @@ fn layout_at(mut l: Lowering, home: Home) -> FunctionLayout? {
 
 /// The type arguments in the order of the callee's type parameters: what `found` holds for each, or the unknown type.
 fn arguments_in_order(nodes: []usize, found: Dict[usize, Expression]) -> []Expression {
-  mut ordered: []Expression = []
+  mut ordered: []Expression = list_with_room(room: nodes.len())
   for node in nodes {
     mut ordered.push(found.get(node) or unknown_type())
   }
@@ -4322,7 +4324,7 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
       if elements.len() == 0 {
         return constant(b: mut f.builder, value: 0)
       }
-      mut values: []ValueIndex = []
+      mut values: []ValueIndex = list_with_room(room: elements.len())
       for element in elements {
         held := without_names(index: l.index, type_: element)
         mut values.push(zero_value(mut l, mut f, type_: held)?)
@@ -4379,7 +4381,7 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
     return constant(b: mut f.builder, value: 0)
   }
   fields := record_fields(index: l.index, source: l.source, type_)?
-  mut values: []ValueIndex = []
+  mut values: []ValueIndex = list_with_room(room: fields.len())
   for field in fields {
     declared := without_names(index: l.index, type_: field.declared)
     mut values.push(zero_value(mut l, mut f, type_: declared)?)
@@ -4744,7 +4746,7 @@ fn default_method(
   subject: Expression,
   contract_arguments, method_arguments: []Expression,
 ) -> String? {
-  source := l.index.modules.get(module_text(key_module(index: l.index, key: implemented)))?
+  source := module_of_key(index: l.index, key: implemented)?
   for candidate in source.definitions {
     if candidate.id == implemented {
       match candidate.form {
@@ -5201,7 +5203,7 @@ fn check_in_definition(
   variables := f.variables
   l.function = ""
   l.module = module
-  l.source = l.index.modules.get(module_text(module)) or source
+  l.source = module_at(index: l.index, path: module) or source
   l.definition = top.id
   l.bindings = Dict {}
   f.variables = Dict {}
@@ -6347,7 +6349,7 @@ fn built_record_fields(l: Lowering, record: Expression) -> ([]RecordField, Int)?
         ) {
           Some(payload) => match payload.form {
             RecordType { fields, .. } => {
-              names := match l.index.modules.get(module_text(module)) {
+              names := match module_at(index: l.index, path: module) {
                 Some(declaring) => declaring.names,
                 None => l.source.names,
               }
@@ -6435,7 +6437,7 @@ fn lower_record_comprehension(
   }
   l.next = value_start + size(ExpressionNode(value))
   mut values: []ValueIndex = []
-  mut types: []Expression = []
+  mut types: []Expression = list_with_room(room: fields.len())
   for field in fields {
     match given.get(field.name) {
       Some(found) => mut values.push(read_slot(mut f, slot: found)),
@@ -6923,7 +6925,7 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
 /// Walks past the nodes below an expression that is not lowered; the word 0.
 /// Whether `key` names a law: a call of one is a proof step, with nothing to run.
 fn names_a_law(index: Index, key: Id) -> Bool {
-  match index.modules.get(module_text(key_module(index, key))) {
+  match module_of_key(index, key) {
     Some(module) => module.definitions.any(
       definition -> definition.id == key && definition.form is Law { .. },
     ),
@@ -7805,7 +7807,7 @@ fn never_polls(_name: String) -> Bool {
 
 /// `routine` without any call of `strata.poll`.
 fn without_polls(routine: Routine) -> Routine {
-  mut blocks: []BasicBlock = []
+  mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
   for block in routine.blocks {
     mut instructions: []Instruction = []
     for instruction in block.instructions {
@@ -8157,7 +8159,7 @@ fn await_value(mut l: Lowering, mut f: Frame, type_: Expression, value: ValueInd
         mut slots.push(kept(mut f, value: got))
         position += 1
       }
-      mut values: []ValueIndex = []
+      mut values: []ValueIndex = list_with_room(room: slots.len())
       for slot in slots {
         mut values.push(read_slot(mut f, slot))
       }
@@ -8625,7 +8627,7 @@ fn build_construct(
     RecordType { fields, .. } => match value.form {
       RecordLiteral { base, fields: given } => {
         mut declared: []Id = []
-        mut types: []Expression = []
+        mut types: []Expression = list_with_room(room: fields.len())
         for field in fields {
           mut declared.push(field.id)
           mut types.push(field.type_)
@@ -8787,7 +8789,7 @@ fn lower_default(
   variables := f.variables
   l.function = ""
   l.module = home.module
-  l.source = l.index.modules.get(module_text(home.module)) or source
+  l.source = module_at(index: l.index, path: home.module) or source
   l.definition = home.top.id
   l.next = start
   l.bindings = Dict {}
@@ -9169,7 +9171,7 @@ fn int_call(l: Lowering, expression: Expression) -> IntCall? {
           if parts.len() != 3 || (parts.get(1) or "") != "Int" {
             return None
           }
-          mut operands: []Expression = []
+          mut operands: []Expression = list_with_room(room: arguments.len())
           for argument in arguments {
             mut operands.push(argument.value)
           }
@@ -9330,7 +9332,7 @@ fn lower_narrow(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueI
     whole := lower_expression(mut l, mut f, expression)
     return untagged(mut f, value: whole)
   }
-  mut slots: []SlotIndex = []
+  mut slots: []SlotIndex = list_with_room(room: call.operands.len())
   for operand in call.operands {
     operand_word := lower_narrow(mut l, mut f, expression: operand)
     mut slots.push(kept(mut f, value: operand_word))
@@ -9754,7 +9756,7 @@ fn lower_int(
   if !inline.contains(method) {
     return numbers_call(mut l, mut f, name: routine, arguments: given)
   }
-  mut slots: []SlotIndex = []
+  mut slots: []SlotIndex = list_with_room(room: given.len())
   for value in given {
     mut slots.push(kept(mut f, value))
   }
@@ -9776,7 +9778,7 @@ fn lower_int(
     end:  Branch { condition: not_small, then: slow, otherwise: fast },
     next: fast,
   )
-  mut words: []ValueIndex = []
+  mut words: []ValueIndex = list_with_room(room: slots.len())
   for slot in slots {
     mut words.push(read_slot(mut f, slot))
   }
@@ -9817,7 +9819,7 @@ fn lower_int(
   value := small_int_operation(mut f, method, words)
   effect(b: mut f.builder, operation: WriteSlot { slot: result, value })
   end_block(b: mut f.builder, end: Jump(after), next: slow)
-  mut arguments: []ValueIndex = []
+  mut arguments: []ValueIndex = list_with_room(room: slots.len())
   for slot in slots {
     mut arguments.push(read_slot(mut f, slot))
   }
@@ -10270,7 +10272,7 @@ fn as_declared(
 }
 
 fn lower_arguments(mut l: Lowering, mut f: Frame, arguments: []Argument) -> []ValueIndex {
-  mut expressions: []Expression = []
+  mut expressions: []Expression = list_with_room(room: arguments.len())
   for argument in arguments {
     mut expressions.push(argument.value)
   }
@@ -11339,7 +11341,7 @@ fn lower_pattern(
         RecordType { fields, .. } => match inner.form {
           RecordPattern { fields: wanted_fields, .. } => {
             mut declared: []Id = []
-            mut types: []Expression = []
+            mut types: []Expression = list_with_room(room: fields.len())
             for field in fields {
               mut declared.push(field.id)
               mut types.push(field.type_)
@@ -12610,7 +12612,7 @@ fn function_key(home: Home) -> Id {
 
 fn enter(mut l: Lowering, instance: Instance) {
   l.module = instance.home.module
-  l.source = l.index.modules.get(module_text(instance.home.module)) or l.source
+  l.source = module_at(index: l.index, path: instance.home.module) or l.source
   l.definition = instance.home.top.id
   l.function = key_text(function_key(home: instance.home), table: l.index.table)
   l.next = 0
@@ -13085,7 +13087,7 @@ fn in_place_write(l: Lowering, f: Frame, key: Id, arguments: []Argument) -> InPl
   if written.parameters.len() != 3 || arguments.len() != 3 {
     return None
   }
-  mut given: []Expression = []
+  mut given: []Expression = list_with_room(room: written.parameters.len())
   for parameter in written.parameters {
     id := parameter.id?
     mut found: Expression? = None
@@ -15218,7 +15220,7 @@ fn lower_apart(context: Lowering, position: usize, instance: Instance) -> Instan
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
 fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
-  mut texts: []usize = []
+  mut texts: []usize = list_with_room(room: lowered.texts.len())
   for text in lowered.texts {
     mut texts.push(text_number(mut l, text))
   }
@@ -15273,7 +15275,7 @@ fn shifted_addresses(_routine: Routine, texts: []usize, integers: usize) -> Rout
       instruction -> instruction.operation is TextAddress(_)
         || instruction.operation is IntegerAddress(_),
     ) {
-      mut moved: []Instruction = []
+      mut moved: []Instruction = list_with_room(room: block.instructions.len())
       for instruction in block.instructions {
         mut moved.push(match instruction.operation {
           TextAddress(at) => Instruction {
@@ -15475,7 +15477,7 @@ fn lowering_attempt(
       )
     },
   }
-  source := match index.modules.get(module_text(main_module)) {
+  source := match module_at(index, path: main_module) {
     Some(found) => found,
     None => {
       return Err(
@@ -15694,7 +15696,7 @@ fn lower_library_indexed(
     )
   }
   module := key_module(index: index, key: first.0)
-  source := index.modules.get(module_text(module)) or {
+  source := module_at(index, path: module) or {
     return Err(
       [
         Problem {
@@ -15921,7 +15923,7 @@ fn lower_tests_indexed(
           Test { integration_: marked, parameters, .. } => {
             if (integration_ || !marked) && name.contains(filter) {
               mut real.push(marked)
-              mut wanted: []Expression = []
+              mut wanted: []Expression = list_with_room(room: parameters.len())
               for parameter in parameters {
                 mut wanted.push(parameter.type_)
               }
@@ -16995,7 +16997,7 @@ fn stop_when(
   if l.left_out.contains(every_check()) {
     return carried
   }
-  mut slots: []SlotIndex = []
+  mut slots: []SlotIndex = list_with_room(room: carried.len())
   for value in carried {
     mut slots.push(kept(mut f, value))
   }
@@ -17015,7 +17017,7 @@ fn stop_when(
   }
   panic(mut l, mut f, message)
   end_block(b: mut f.builder, end: Unreachable, next: ok)
-  mut values: []ValueIndex = []
+  mut values: []ValueIndex = list_with_room(room: slots.len())
   for slot in slots {
     mut values.push(read_slot(mut f, slot))
   }

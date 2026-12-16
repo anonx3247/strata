@@ -1608,13 +1608,13 @@ fn live_after(live: []Set[SlotIndex], block: BasicBlock) -> Set[SlotIndex] {
   after
 }
 
-fn holds_now(held: Dict[SlotIndex, Bool], slot: SlotIndex) -> Bool {
-  held.get(slot) or false
-}
-
-fn set_held(mut held: Dict[SlotIndex, Bool], slot: SlotIndex, now: Bool) {
-  if holds_now(held, slot) != now {
-    mut held.insert(key: slot, value: now)
+/// Puts `slot` in `held` when `now`, else takes it out.
+fn set_held(mut held: Set[SlotIndex], slot: SlotIndex, now: Bool)
+  ensures held.contains(slot) == now {
+  if now {
+    mut held.insert(slot)
+  } else {
+    mut held.remove(slot)
   }
 }
 
@@ -1622,9 +1622,9 @@ fn set_held(mut held: Dict[SlotIndex, Bool], slot: SlotIndex, now: Bool) {
 fn held_through(
   facts: Facts,
   block: BasicBlock,
-  start: Dict[SlotIndex, Bool],
+  start: Set[SlotIndex],
   after: Set[SlotIndex],
-) -> Dict[SlotIndex, Bool] {
+) -> Set[SlotIndex] {
   mut held := start
   for instruction in block.instructions {
     match instruction.operation {
@@ -1641,9 +1641,9 @@ fn held_through(
       _ => {},
     }
   }
-  for slot in held.keys() {
-    if holds_now(held, slot) && !after.contains(slot) {
-      mut held.insert(key: slot, value: false)
+  for slot in held {
+    if !after.contains(slot) {
+      mut held.remove(slot)
     }
   }
   held
@@ -1654,9 +1654,9 @@ fn held_at_starts(
   facts: Facts,
   routine: Routine,
   afters: []Set[SlotIndex],
-) -> []Dict[SlotIndex, Bool] {
+) -> []Set[SlotIndex] {
   count := routine.blocks.len()
-  mut starts: []Dict[SlotIndex, Bool] = filled_list(count, item: Dict {})
+  mut starts: []Set[SlotIndex] = filled_list(count, item: Set {})
   mut changed := true
   while changed {
     changed = false
@@ -1669,9 +1669,9 @@ fn held_at_starts(
         }
         mut known := starts.item(target.value)
         mut grew := false
-        for slot in held.keys() {
-          if holds_now(held, slot) && !holds_now(held: known, slot) {
-            mut known.insert(key: slot, value: true)
+        for slot in held {
+          if !known.contains(slot) {
+            mut known.insert(slot)
             grew = true
           }
         }
@@ -1935,7 +1935,7 @@ fn counted_block(
   routine: Routine,
   block: BasicBlock,
   first: Bool,
-  start: Dict[SlotIndex, Bool],
+  start: Set[SlotIndex],
   after: Set[SlotIndex],
   mut r: Rewrite,
   mut last, reads: BlockNumbers[SlotIndex],
@@ -1995,7 +1995,7 @@ fn counted_block(
     match instruction.operation {
       ReadSlot(slot) => {
         if followed(facts, slot)
-          && holds_now(held, slot)
+          && held.contains(slot)
           && !after.contains(slot)
           && last.number(slot, otherwise: -1) == position
           && reads.number(slot, otherwise: 0) == 1 {
@@ -2003,7 +2003,7 @@ fn counted_block(
           mut r.instructions.push(
             Instruction { defines: own, gives: Word, operation: SwapSlot { slot, value: zero } },
           )
-          mut held.insert(key: slot, value: false)
+          mut held.remove(slot)
           hold(facts, mut r, value: own)
           match r.slot_carried_on(slot) {
             Some(on) => {
@@ -2046,7 +2046,7 @@ fn counted_block(
             Some(carried) => mut r.carry_slot(slot, on: carried),
             None => mut r.drop_slot_carried(slot),
           }
-          if facts.pinned.contains(slot) || holds_now(held, slot) {
+          if facts.pinned.contains(slot) || held.contains(slot) {
             former := add(mut r, gives: Word, operation: SwapSlot { slot, value })
             kind := facts.slots.kind(slot)
             mut r.made.insert(key: former, value: kind)
@@ -2178,8 +2178,8 @@ fn counted_block(
         },
         _ => {},
       }
-      for slot in held.keys() {
-        if holds_now(held, slot) && !after.contains(slot) {
+      for slot in held {
+        if !after.contains(slot) {
           let_go(facts, mut r, slot)
         }
       }

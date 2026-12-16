@@ -867,7 +867,7 @@ pub fn show(state: State, declared: Type) -> String {
 
 /// The names of the type parameters in scope, for messages.
 pub fn generic_names(_state: State) -> []String {
-  mut names: []String = []
+  mut names: []String = list_with_room(room: _state.generics.len())
   for generic in _state.generics {
     mut names.push(generic.name)
   }

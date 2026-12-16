@@ -1573,7 +1573,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
     },
     WrittenTupleType { elements } => {
       mut nodes: []Expression = []
-      mut declared: []Type = []
+      mut declared: []Type = list_with_room(room: elements.len())
       for element in elements {
         typed := type_node(mut state, written: element)
         mut nodes.push(typed.expression)
@@ -1817,7 +1817,7 @@ fn named_type(mut state: State, written: WrittenExpression, items: []WrittenExpr
     return Typed { expression: generic, type_: TypeNamed { key: entry.key, arguments: [] } }
   }
   mut nodes: []Expression = []
-  mut arguments: []Type = []
+  mut arguments: []Type = list_with_room(room: items.len())
   for item in items {
     typed := value_argument(
       mut state,
@@ -2559,7 +2559,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
     },
     WrittenConflict { sides } => {
       declared := expected or variable(mut state)
-      mut choices: []Expression = []
+      mut choices: []Expression = list_with_room(room: sides.len())
       for side in sides {
         mut choices.push(check(mut state, written: side, expected: declared))
       }
@@ -2597,7 +2597,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
         }
       }
       mark := state.locals.len()
-      mut given: []Statement = []
+      mut given: []Statement = list_with_room(room: statements.len())
       for statement in statements {
         mut given.push(statement_node(mut state, written: statement))
       }
@@ -2807,7 +2807,7 @@ fn global_value(mut state: State, position: usize, entry: Entry, expected: Type?
               TypeFunction { parameters, result: own }
             },
             RecordPayload { fields } => {
-              mut parameters: []FunctionParameter = []
+              mut parameters: []FunctionParameter = list_with_room(room: fields.len())
               for field in fields {
                 mut parameters.push(
                   FunctionParameter {
@@ -2897,7 +2897,7 @@ fn member_arguments(mut state: State, member: MemberInfo, expected: Type?) -> []
 
 /// A function's type, its type parameters replaced by `arguments`.
 pub fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
-  mut parameters: []FunctionParameter = []
+  mut parameters: []FunctionParameter = list_with_room(room: info.parameters.len())
   for parameter in info.parameters {
     mut parameters.push(
       FunctionParameter {
@@ -3607,7 +3607,7 @@ fn call_value(
   }
   match top(state, declared: callee.type_) {
     TypeFunction { parameters, result } => {
-      mut infos: []ParameterInfo = []
+      mut infos: []ParameterInfo = list_with_room(room: parameters.len())
       for parameter in parameters {
         mut infos.push(
           ParameterInfo {
@@ -4156,7 +4156,7 @@ fn plan_arguments(
   first: usize,
   arguments: []WrittenArgument,
 ) -> ArgumentPlan {
-  mut sources: []usize? = []
+  mut sources: []usize? = list_with_room(room: parameters.len())
   for _ in parameters {
     mut sources.push(None)
   }
@@ -5843,7 +5843,7 @@ fn lock_body_scan(node: walk.Node, inside_lambda: Bool, mut found: []String, mut
 fn display(mut state: State, position: usize, arguments: []WrittenArgument) -> Typed {
   method := state.core.display_text
   text := named(state.core.string)
-  mut operands: []Typed = []
+  mut operands: []Typed = list_with_room(room: arguments.len())
   for argument in arguments {
     mut operands.push(infer(mut state, written: argument.value, expected: None))
   }
@@ -5903,7 +5903,7 @@ fn operator_call(
   method: OperatorMethod,
   operands: []Typed,
 ) -> Typed {
-  mut declared: []Type = []
+  mut declared: []Type = list_with_room(room: operands.len())
   for operand in operands {
     mut declared.push(operand.type_)
   }
@@ -6135,7 +6135,7 @@ fn operator_call(
       result: result_2,
     )
   }
-  mut shown: []String = []
+  mut shown: []String = list_with_room(room: declared.len())
   for operand in declared {
     mut shown.push(f"`{show(state, declared: operand)}`")
   }
@@ -6295,7 +6295,7 @@ fn index_key(mut state: State, position: usize, items: []WrittenExpression) -> T
     }
   }
   mut nodes: []Expression = []
-  mut declared: []Type = []
+  mut declared: []Type = list_with_room(room: items.len())
   for item in items {
     typed := infer(mut state, written: item, expected: None)
     mut nodes.push(typed.expression)
@@ -6549,14 +6549,14 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
       if arguments.len() == 0 {
         return generic
       }
-      mut nodes: []Expression = []
+      mut nodes: []Expression = list_with_room(room: arguments.len())
       for argument in arguments {
         mut nodes.push(synthesized(mut state, position, declared: argument))
       }
       make(mut state, position, declared: kind, form: TypeApplication { generic, arguments: nodes })
     },
     TypeRecord { fields, open } => {
-      mut nodes: []Field = []
+      mut nodes: []Field = list_with_room(room: fields.len())
       for field in fields {
         inner := synthesized(mut state, position, declared: field.type_)
         mut nodes.push(Field { id: field.id, public: true, type_: inner, default: None })
@@ -6565,21 +6565,21 @@ fn synthesized(mut state: State, position: usize, declared: Type) -> Expression 
       make(mut state, position, declared: kind, form: RecordType { fields: nodes, open })
     },
     TypeTuple { elements } => {
-      mut nodes: []Expression = []
+      mut nodes: []Expression = list_with_room(room: elements.len())
       for element in elements {
         mut nodes.push(synthesized(mut state, position, declared: element))
       }
       make(mut state, position, declared: kind, form: TupleType { elements: nodes })
     },
     TypeSum { members } => {
-      mut nodes: []Expression = []
+      mut nodes: []Expression = list_with_room(room: members.len())
       for member in members {
         mut nodes.push(synthesized(mut state, position, declared: member))
       }
       make(mut state, position, declared: kind, form: SumType { members: nodes })
     },
     TypeFunction { parameters, result } => {
-      mut nodes: []Parameter = []
+      mut nodes: []Parameter = list_with_room(room: parameters.len())
       for parameter in parameters {
         inner := synthesized(mut state, position, declared: parameter.type_)
         mut nodes.push(
@@ -6721,7 +6721,7 @@ fn block(
   expected: Type?,
 ) -> Typed {
   mark := state.locals.len()
-  mut stored: []Statement = []
+  mut stored: []Statement = list_with_room(room: statements.len())
   for statement in statements {
     state.exit_facts = []
     mut stored.push(statement_node(mut state, written: statement))
@@ -6869,12 +6869,12 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
       for fact in tested.when_true {
         narrow(mut state, fact)
       }
-      mut stored_invariants: []Expression = []
+      mut stored_invariants: []Expression = list_with_room(room: invariants.len())
       for invariant_ in invariants {
         expected := boolean(state)
         mut stored_invariants.push(check(mut state, written: invariant_, expected))
       }
-      mut stored_decreasing: []Expression = []
+      mut stored_decreasing: []Expression = list_with_room(room: decreasing.len())
       for measure in decreasing {
         mut stored_decreasing.push(infer(mut state, written: measure, expected: None).expression)
       }
@@ -6911,12 +6911,12 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
       stored_pattern := late_pattern(mut state, written: pattern, declared: element, base, size)
       each_closed := loop_duty(mut state, locals_before: locals_before_pattern, iterable)
       hold_replies(mut state, locals_before: locals_before_pattern)
-      mut stored_invariants: []Expression = []
+      mut stored_invariants: []Expression = list_with_room(room: invariants.len())
       for invariant_ in invariants {
         expected_2 := boolean(state)
         mut stored_invariants.push(check(mut state, written: invariant_, expected: expected_2))
       }
-      mut stored_decreasing: []Expression = []
+      mut stored_decreasing: []Expression = list_with_room(room: decreasing.len())
       for measure in decreasing {
         mut stored_decreasing.push(infer(mut state, written: measure, expected: None).expression)
       }
@@ -6956,7 +6956,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
       Evaluate { value: typed.expression }
     },
     WrittenSimplify { laws, once_ } => {
-      mut stored_laws: []Expression = []
+      mut stored_laws: []Expression = list_with_room(room: laws.len())
       for used in laws {
         named := infer(mut state, written: used, expected: None)
         close_unknowns(mut state, declared: named.type_)
@@ -7010,7 +7010,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
     },
     WrittenCalc { first, steps } => {
       start := infer(mut state, written: first, expected: None)
-      mut stored_steps: []tree.CalcStep = []
+      mut stored_steps: []tree.CalcStep = list_with_room(room: steps.len())
       for step in steps {
         relation := match operator_method(core: state.core, operator: step.relation) {
           Some(method) => method.method,
@@ -7477,7 +7477,7 @@ fn pattern_node(
       },
       None => {
         if is_never(state, declared: expected) {
-          mut unknown: []Type = []
+          mut unknown: []Type = list_with_room(room: elements.len())
           for _ in elements {
             mut unknown.push(never(state))
           }
@@ -7499,7 +7499,7 @@ fn pattern_node(
       match element {
         Some(declared) => {
           mut stored: []Pattern = []
-          mut shapes: []Shape = []
+          mut shapes: []Shape = list_with_room(room: elements.len())
           for item in elements {
             inner := pattern_node(mut state, written: item, expected: declared, binds)
             mut stored.push(inner.pattern)
@@ -7730,7 +7730,7 @@ fn tested_pattern(
 fn shape_of_type(state: State, declared: Type) -> Shape {
   match flattened_members(world: state.world, declared: top(state, declared)) {
     Some(members) => {
-      mut options: []Shape = []
+      mut options: []Shape = list_with_room(room: members.len())
       for member in members {
         mut options.push(shape_of_type(state, declared: member))
       }
@@ -7823,7 +7823,7 @@ fn tuple_pattern(
   binds: Bool,
 ) -> PatternResult {
   mut stored: []Pattern = []
-  mut shapes: []Shape = []
+  mut shapes: []Shape = list_with_room(room: elements.len())
   for element in elements {
     inner := pattern_node(
       mut state,
@@ -8331,7 +8331,7 @@ fn rest_of_errors(_whole: WrittenExpression) -> WrittenExpression? {
             _ => return None,
           }
           position := _whole.position
-          mut wrapped: []WrittenArm = []
+          mut wrapped: []WrittenArm = list_with_room(room: inner_arms.len())
           for arm in inner_arms {
             mut wrapped.push(WrittenArm { ...arm, body: wrapped_in(value: arm.body, item: CoreOk) })
           }
@@ -9588,7 +9588,7 @@ fn spawn_expression(
   match moved_arguments(mut state, task) {
     Some(hoisted) => {
       mark := state.locals.len()
-      mut given: []Statement = []
+      mut given: []Statement = list_with_room(room: hoisted.statements.len())
       for statement in hoisted.statements {
         mut given.push(statement_node(mut state, written: statement))
       }
@@ -9693,7 +9693,7 @@ fn await_type(state: State, declared: Type) -> Type? {
       None
     },
     TypeTuple { elements } => {
-      mut values: []Type = []
+      mut values: []Type = list_with_room(room: elements.len())
       for element in elements {
         mut values.push(await_type(state, declared: element)?)
       }
@@ -10959,7 +10959,7 @@ fn merged_linear(before: []Linear, ends: [][]Linear) -> []Linear {
   if ends.len() == 0 {
     return before
   }
-  mut merged: []Linear = []
+  mut merged: []Linear = list_with_room(room: before.len())
   for entry in before {
     mut gone_in_all := entry.gone
     mut gone_in_any := entry.gone
