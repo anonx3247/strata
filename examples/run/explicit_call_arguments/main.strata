@@ -1,0 +1,27 @@
+//! Type and value arguments written at a call, in the order of the parameters: `zeros[4]()`, `copies[f64, 2](…)`, `grown[T, n + 1](…)`.
+
+use std.io.Console
+
+/// An array of `n` zeros.
+fn zeros[n: (usize where it < 1000)]() -> [n]s64 {
+  [n]s64.filled(element: 0)
+}
+
+/// An array of `n` copies of `element`.
+fn copies[T, n: (usize where it < 1000)](element: T) -> [n]T {
+  [n]T.filled(element)
+}
+
+/// One more copy than the array given has elements.
+fn grown[T, n: (usize where it < 999)](given: [n]T, element: T) -> [n + 1]T {
+  copies(element)
+}
+
+fn main(cap console: Console) {
+  four: [4]s64 = zeros()
+  console.print(f"{four.len()} {four[3]}")
+  halves: [2]f64 = copies(element: 0.5)
+  console.print(f"{halves[0] + halves[1]}")
+  three: [2 + 1]String = grown(given: copies[String, 2](element: "a"), element: "b")
+  console.print(f"{three.len()} {three[2]}")
+}
