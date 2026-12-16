@@ -130,6 +130,21 @@ pub type Arm64 =
   | FloatConvert { pub into: u8, pub from: u8, pub into_size: u64, pub from_size: u64 }
   /// `brk #1`.
   | Breakpoint
+  /// A sequentially consistent atomic on the doubleword at `base` (`ldar`, `stlr`, `swpal`, `ldaddal`, `casal`): `value` gets what was there (stored, for a store); `source` is what is swapped in or added, or for a compare-and-swap the expected word, which gets what was there. A load or store has `source` 31.
+  | Atomic {
+    pub operation: AtomicOperation,
+    pub value:     GeneralRegister,
+    pub source:    GeneralRegister,
+    pub base:      GeneralRegister,
+  }
+
+/// An atomic instruction's operation.
+pub type AtomicOperation =
+  | AtomicLoad
+  | AtomicStore
+  | AtomicSwap
+  | AtomicAdd
+  | AtomicCompareSwap
 
 /// A float function one instruction computes.
 pub type FloatFunctionKind =
@@ -391,6 +406,21 @@ pub fn encoded(instruction: Arm64) -> u32 {
       505561088 | kind << 22 | target << 15 | float_field(from) << 5 | float_field(into)
     },
     Breakpoint => 3558866976,
+    Atomic { operation, value, source, base } => {
+      opcode: u64 = match operation {
+        AtomicLoad => 3370122240,
+        AtomicStore => 3365927936,
+        AtomicSwap => 4175462400,
+        AtomicAdd => 4175429632,
+        AtomicCompareSwap => 3370187776,
+      }
+      sourced := match operation {
+        AtomicLoad => 0,
+        AtomicStore => 0,
+        _ => field(source) << 16,
+      }
+      opcode | sourced | field(base) << 5 | field(value)
+    },
   })
 }
 
@@ -593,7 +623,36 @@ pub fn decoded(_word: u32) -> Arm64? {
   if w == 3558866976 {
     return Breakpoint
   }
-  None
+  if w & 4294966272 == 3370122240 || w & 4294966272 == 3365927936 {
+    return Atomic {
+      operation: if w & 4294966272 == 3370122240 {
+        AtomicLoad
+      } else {
+        AtomicStore
+      },
+      value: first,
+      source: GeneralRegister { number: 31 },
+      base: register_field(w, shift: 5),
+    }
+  }
+  operation: AtomicOperation? = if w & 4292934656 == 4175462400 {
+    AtomicSwap
+  } else if w & 4292934656 == 4175429632 {
+    AtomicAdd
+  } else if w & 4292934656 == 3370187776 {
+    AtomicCompareSwap
+  } else {
+    None
+  }
+  match operation {
+    Some(found) => Atomic {
+      operation: found,
+      value: first,
+      source: register_field(w, shift: 16),
+      base: register_field(w, shift: 5),
+    },
+    None => None,
+  }
 }
 
 /// Whether the fields of an instruction fit the bits `encoded` gives them: register numbers below 32, immediates and distances in their widths.
@@ -639,6 +698,10 @@ pub fn encodable(instruction: Arm64) -> Bool {
       && (into_size == 16 || into_size == 32 || into_size == 64)
       && (from_size == 16 || from_size == 32 || from_size == 64),
     Breakpoint => true,
+    Atomic { operation, value, source, base } => value.number < 32
+      && base.number < 32
+      && source.number < 32
+      && (operation != AtomicLoad && operation != AtomicStore || source.number == 31),
   }
 }
 

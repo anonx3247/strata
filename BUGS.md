@@ -4,6 +4,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **a list literal of wide integers crashes LLVM.** `for shift in [0, 1, 5]` with `shift` used as a `u128`, or `values: []s128 = [0, 1, -1]`, stops `strata build` with "a memory fault" inside LLVM's `computeKnownBits`, with the seed of main too. The native backend builds it, but the loop sees other values than the literal's.
+  Where: lowering of a list literal of wide elements. Source: native-self branch. Confidence: sure (seed of main, 2026-12-16).
 - [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
   Where: compiler lowering of comprehensions over ranges of narrow unsigned integers. Source: native-hello PR (#1687). Confidence: sure (reproduced with a compiler built from origin/main eefb8511b, 2026-12-16).
 
@@ -93,6 +95,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Core and verify
 
+- [ ] **`checked_add` and `checked_mul` of `u128` fail an `ensures`; `checked_add`, `checked_sub` and `checked_mul` of `s128` give `None`.** `fn f(a, b: u128) -> u128? { a.checked_mul(b) }` with `a: 18446744073709551616, b: 18446744073709551615` panics "an `ensures` is false"; `(3: s128).checked_mul(-7)` prints `None`. The same with LLVM and with the native backend.
+  Where: `Self.checked` of `core/numbers.strata` for wide integers. Source: native-self branch. Confidence: sure (2026-12-16).
 - [ ] **verify cannot prove an `ensures` on a `mut` list or set after a call, so it runs at run time.** `bytes.write_unsigned` (`ensures out == old out + unsigned_bytes(value)`, or the weaker `out.len() == old out.len() + unsigned_size(value)`) and `backend.mir.count.set_held` (`ensures held.contains(slot) == now`) come back unknown: "not encoded: it rests on a `mut` argument after a call" (push, insert and remove are known by their contracts alone). Left unproven, the check runs on each call, and `old out` keeps a copy of the buffer, so every push copied it (a build ran for minutes). Both contracts were dropped in #1686. Put them back once verify proves them.
   Where: verification encoder (`mut` arguments after a call; `Set` and `List` models for push/insert/remove). Source: compiler-allocations (#1686). Confidence: sure.
 
