@@ -8,7 +8,8 @@
 #   stage 2 stage 1 builds it                    -> target/strata
 #   The LLVM texts of the two stages must be the same bytes. When the seed is
 #   an older compiler they may differ; then stage 3 (stage 2 builds it) must
-#   give stage 2's text.
+#   give stage 2's text, else stage 4 (stage 3 builds it) must give stage 3's,
+#   and stage 3 is the build.
 # The built compiler replaces the shared seed only with STRATA_UPDATE_SEED=1. Heavy commands run under
 # GUARD when there is one (STRATA_BUILD_MB is its cap for a build of the
 # compiler). Each step prints its time; its output is in target/logs.
@@ -68,8 +69,16 @@ else
   if cmp -s "$target/strata.ll" "$target/stage3/strata.ll"; then
     echo "the fixed point holds: stages 2 and 3 give the same LLVM text (the seed's differed)"
   else
-    echo "no fixed point: the LLVM texts of stages 2 and 3 differ"
-    exit 1
+    # a change to the compiler's data layout reaches the program identity one stage late
+    mkdir -p "$target/stage4"
+    step "stage 3 builds stage 4" build "$target/stage3/strata" "$target/stage4" "" --emit-llvm
+    if cmp -s "$target/stage3/strata.ll" "$target/stage4/strata.ll"; then
+      cp "$target/stage3/strata" "$target/strata" && cp "$target/stage3/strata.ll" "$target/strata.ll"
+      echo "the fixed point holds: stages 3 and 4 give the same LLVM text (stage 3 is the build)"
+    else
+      echo "no fixed point: the LLVM texts of stages 3 and 4 differ"
+      exit 1
+    fi
   fi
 fi
 # a native-built compiler must give the LLVM text the LLVM-built one gives, so a native seed builds the same release

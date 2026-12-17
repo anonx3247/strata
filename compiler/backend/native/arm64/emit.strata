@@ -1,6 +1,7 @@
 //! Allocated abstract assembly as arm64 words: the frame, each instruction, the branches between blocks, and the relocations the linker fills.
 
 use backend.mir.{
+  OverflowOperator,
   ArithmeticOperator,
   Comparison,
   MemoryWidth,
@@ -69,6 +70,8 @@ use backend.native.portable.assembly.{
   Indirect,
   GoTo,
   BranchIf,
+  BranchCompared,
+  BranchOverflows,
   Return,
   Trap,
 }
@@ -119,7 +122,13 @@ use backend.native.arm64.instruction.{
   Halfword,
   Byte,
   BranchBy,
+  BranchIf as BranchOnCondition,
   BranchIfZero,
+  IfPlus,
+  IfOverflowClear,
+  IfHigher,
+  IfGreaterOrEqual,
+  IfGreater,
   AddRegisters,
   SubtractRegisters,
   AddSettingFlags,
@@ -216,6 +225,24 @@ pub fn emitted(
             branch_to_block(mut out, block: otherwise)
           }
         }
+      },
+      BranchCompared { comparison, left, right, then, otherwise } => {
+        first_held := source(mut out, register: left, scratch: first_scratch())
+        second_held := source(mut out, register: right, scratch: second_scratch())
+        put(
+          mut out,
+          word: registers_word(
+            operation: SubtractSettingFlags,
+            into:      register_thirty_one(),
+            left:      first_held,
+            right:     second_held,
+          ),
+        )
+        branch_on(mut out, condition: condition_of(comparison), then, otherwise, next)
+      },
+      BranchOverflows { operator, signed, left, right, then, otherwise } => {
+        condition := overflow_flags(mut out, operator, signed, left, right)
+        branch_on(mut out, condition, then, otherwise, next)
       },
       Return { .. } => epilogue(mut out),
       Trap => put(mut out, word: breakpoint_word()),
@@ -645,6 +672,130 @@ fn condition_of(comparison: Comparison) -> Condition {
   }
 }
 
+/// Sets the flags so that the returned condition holds exactly when `left` `operator` `right` leaves the words of its sign (`signed`).
+fn overflow_flags(
+  mut out: Emission,
+  operator: OverflowOperator,
+  signed: Bool,
+  left, right: Register,
+) -> Condition {
+  first_held := source(mut out, register: left, scratch: first_scratch())
+  second_held := source(mut out, register: right, scratch: second_scratch())
+  match operator {
+    AddOverflows => {
+      put(
+        mut out,
+        word: registers_word(
+          operation: AddSettingFlags,
+          into:      register_thirty_one(),
+          left:      first_held,
+          right:     second_held,
+        ),
+      )
+      if signed {
+        IfOverflowSet
+      } else {
+        IfHigherOrSame
+      }
+    },
+    SubtractOverflows => {
+      put(
+        mut out,
+        word: registers_word(
+          operation: SubtractSettingFlags,
+          into:      register_thirty_one(),
+          left:      first_held,
+          right:     second_held,
+        ),
+      )
+      if signed {
+        IfOverflowSet
+      } else {
+        IfLower
+      }
+    },
+    MultiplyOverflows => {
+      if signed {
+        put(
+          mut out,
+          word: multiply_add_word(
+            into:  result_scratch(),
+            left:  first_held,
+            right: second_held,
+            added: register_thirty_one(),
+          ),
+        )
+        put(
+          mut out,
+          word: registers_word(
+            operation: MultiplyHighSigned,
+            into:      fourth_scratch(),
+            left:      first_held,
+            right:     second_held,
+          ),
+        )
+        put(mut out, word: compare_sign_of_word(left: fourth_scratch(), right: result_scratch()))
+      } else {
+        put(
+          mut out,
+          word: registers_word(
+            operation: MultiplyHighUnsigned,
+            into:      fourth_scratch(),
+            left:      first_held,
+            right:     second_held,
+          ),
+        )
+        put(
+          mut out,
+          word: registers_word(
+            operation: SubtractSettingFlags,
+            into:      register_thirty_one(),
+            left:      fourth_scratch(),
+            right:     register_thirty_one(),
+          ),
+        )
+      }
+      IfNotEqual
+    },
+  }
+}
+
+/// Branches to `then` when the flags meet `condition`, else to `otherwise`, leaving out a branch to `next`, the block that follows.
+fn branch_on(mut out: Emission, condition: Condition, then, otherwise, next: u32) {
+  if then == next {
+    branch_later(
+      mut out,
+      instruction: BranchOnCondition { condition: inverse_of(condition), distance: 0 },
+      block:       otherwise,
+    )
+  } else {
+    branch_later(mut out, instruction: BranchOnCondition { condition, distance: 0 }, block: then)
+    if otherwise != next {
+      branch_to_block(mut out, block: otherwise)
+    }
+  }
+}
+
+/// The condition that holds exactly when `condition` does not.
+fn inverse_of(condition: Condition) -> Condition {
+  match condition {
+    IfEqual => IfNotEqual,
+    IfNotEqual => IfEqual,
+    IfHigherOrSame => IfLower,
+    IfLower => IfHigherOrSame,
+    IfMinus => IfPlus,
+    IfPlus => IfMinus,
+    IfOverflowSet => IfOverflowClear,
+    IfOverflowClear => IfOverflowSet,
+    IfHigher => IfLowerOrSame,
+    IfLowerOrSame => IfHigher,
+    IfGreaterOrEqual => IfLess,
+    IfLess => IfGreaterOrEqual,
+    IfGreater => IfLessOrEqual,
+    IfLessOrEqual => IfGreater,
+  }
+}
+
 /// The general register `from` moved to the double register `float`, or back.
 fn to_float(mut out: Emission, float: u8, from: GeneralRegister) {
   put(mut out, word: float_move_word(to_float: true, general: from.number, float))
@@ -771,90 +922,10 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       finish(mut out, register: into, held: result_held)
     },
     OverflowInto { into, operator, signed, left, right } => {
-      load_register(mut out, register: left, into: first_scratch())
-      load_register(mut out, register: right, into: second_scratch())
-      condition: Condition = match operator {
-        AddOverflows => {
-          put(
-            mut out,
-            word: registers_word(
-              operation: AddSettingFlags,
-              into:      register_thirty_one(),
-              left:      first_scratch(),
-              right:     second_scratch(),
-            ),
-          )
-          if signed {
-            IfOverflowSet
-          } else {
-            IfHigherOrSame
-          }
-        },
-        SubtractOverflows => {
-          put(
-            mut out,
-            word: registers_word(
-              operation: SubtractSettingFlags,
-              into:      register_thirty_one(),
-              left:      first_scratch(),
-              right:     second_scratch(),
-            ),
-          )
-          if signed {
-            IfOverflowSet
-          } else {
-            IfLower
-          }
-        },
-        MultiplyOverflows => {
-          if signed {
-            put(
-              mut out,
-              word: multiply_add_word(
-                into:  result_scratch(),
-                left:  first_scratch(),
-                right: second_scratch(),
-                added: register_thirty_one(),
-              ),
-            )
-            put(
-              mut out,
-              word: registers_word(
-                operation: MultiplyHighSigned,
-                into:      fourth_scratch(),
-                left:      first_scratch(),
-                right:     second_scratch(),
-              ),
-            )
-            put(
-              mut out,
-              word: compare_sign_of_word(left: fourth_scratch(), right: result_scratch()),
-            )
-          } else {
-            put(
-              mut out,
-              word: registers_word(
-                operation: MultiplyHighUnsigned,
-                into:      fourth_scratch(),
-                left:      first_scratch(),
-                right:     second_scratch(),
-              ),
-            )
-            put(
-              mut out,
-              word: registers_word(
-                operation: SubtractSettingFlags,
-                into:      register_thirty_one(),
-                left:      fourth_scratch(),
-                right:     register_thirty_one(),
-              ),
-            )
-          }
-          IfNotEqual
-        },
-      }
-      put(mut out, word: set_if_word(into: result_scratch(), condition))
-      store_register(mut out, register: into, from: result_scratch())
+      condition := overflow_flags(mut out, operator, signed, left, right)
+      result_held := target(out, register: into, scratch: result_scratch())
+      put(mut out, word: set_if_word(into: result_held, condition))
+      finish(mut out, register: into, held: result_held)
     },
     FloatRound { into, from, format } => {
       load_register(mut out, register: from, into: first_scratch())
@@ -1188,6 +1259,7 @@ fn branched(instruction: Arm64, distance: s64?) -> Arm64 {
   match distance {
     Some(filled) => match instruction {
       BranchIfZero { nonzero, tested, .. } => BranchIfZero { nonzero, tested, distance: filled },
+      BranchOnCondition { condition, .. } => BranchOnCondition { condition, distance: filled },
       BranchBy { link, .. } => BranchBy { link, distance: filled },
       _ => instruction,
     },

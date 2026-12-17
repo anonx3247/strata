@@ -699,6 +699,13 @@ type Lowering = {
   class_requests: Dict[String, Instance] = Dict {},
   /// The kinds the instance being lowered asked for that `kinds` did not hold, in order: whether `earlier` held each.
   kind_lookups: []KindLookup = [],
+  /// Changed whenever `bindings` or `self_type` change: what was read under one number holds while it stays.
+  bindings_version: u64 = 0,
+  /// `kind_read` of each type read from the stored trees, by its place, under the bindings numbered `read_kinds_version`.
+  read_kinds: Dict[u64, Kind] = Dict {},
+  /// `machine_read` of each type read from the stored trees, by its place, under the same bindings as `read_kinds`.
+  read_machines:      Dict[u64, ValueType] = Dict {},
+  read_kinds_version: u64 = 0,
   /// What sharing settled for each shape asked for (`shape_key`), by the shape.
   shapes: Dict[String, ShapeVerdict] = Dict {},
   /// How many instances of each shape were asked for.
@@ -716,6 +723,10 @@ type Lowering = {
   machine: Dict[NodeId, ValueType] = Dict {},
   /// `kind_key_of` of each type read from the store, by its place, from the batches merged so far in this attempt.
   kind_keys: Dict[u64, KindKey] = Dict {},
+  /// `BatchTypes.field_slots` of the batches merged so far in this attempt.
+  field_slots: Dict[(TypeIdentity, ModulePath), []FieldSlot] = Dict {},
+  /// `BatchTypes.member_shapes` of the batches merged so far in this attempt.
+  member_shapes: Dict[TypeIdentity, []MemberShape] = Dict {},
   /// What the batch being lowered adds to `types`, kept from one of its instances to the next.
   batch: BatchTypes = BatchTypes {
     overlay: types_overlay(
@@ -736,6 +747,10 @@ type BatchTypes = {
   machine: Dict[NodeId, ValueType],
   /// `kind_key_of` of each type read from the store, by its place.
   kind_keys: Dict[u64, KindKey] = Dict {},
+  /// `field_place`'s slots of each concrete record type, by its identity and the module reading it.
+  field_slots: Dict[(TypeIdentity, ModulePath), []FieldSlot] = Dict {},
+  /// `member_shapes` of each sum type `tag_in` reads a tag of, by its identity.
+  member_shapes: Dict[TypeIdentity, []MemberShape] = Dict {},
 }
 
 /// What `kind_of` looks a type's kind up by: none for a type whose values are plain words whatever it is, else the key and the type `find_kind` works the kind out of.
@@ -929,6 +944,13 @@ fn bind(mut l: Lowering, key: usize, value: Expression) {
     l.binds_numbers = true
   }
   mut l.bindings.insert(key, value)
+  l.bindings_version += 1
+}
+
+/// Notes that `l.bindings` or `l.self_type` changed: `l.binds_numbers` worked out again, `l.bindings_version` moved on.
+fn bindings_changed(mut l: Lowering) {
+  l.binds_numbers = binds_a_number(l.bindings)
+  l.bindings_version += 1
 }
 
 /// Whether a value parameter is bound to a number: only then can arithmetic in a type (`Vector[rows * columns]`) be worked out.
@@ -1357,8 +1379,21 @@ fn payload_tag(mut f: Frame, value: ValueIndex, none, own: Int) -> ValueIndex {
 
 /// The tag of a value of a type: `sum_tag` over its members.
 fn tag_in(mut l: Lowering, mut f: Frame, value: ValueIndex, type_: Expression) -> ValueIndex {
-  mut shapes: []MemberShape = []
-  member_shapes(l, type_, found: mut shapes)
+  key := identity_of(type_)
+  merged := l.member_shapes.get(key)
+  shapes := match if merged is Some(_) {
+    merged
+  } else {
+    l.batch.member_shapes.get(key)
+  } {
+    Some(known) => known,
+    None => {
+      mut found: []MemberShape = []
+      member_shapes(l, type_, mut found)
+      mut l.batch.member_shapes.insert(key, value: found)
+      found
+    },
+  }
   sum_tag(mut l, mut f, value, shapes)
 }
 
@@ -1507,14 +1542,61 @@ fn kind_by_key(mut l: Lowering, key: TypeIdentity, type_: Expression) -> Kind {
 
 /// `kind_of` for a type as the definition being walked writes it.
 fn kind_read(mut l: Lowering, type_: Expression?) -> Kind {
+  place := match type_ {
+    Some(found) => found.place,
+    None => 0,
+  }
+  if place != 0 {
+    reads_kept(mut l)
+    match l.read_kinds.get(place) {
+      Some(known) => {
+        return known
+      },
+      None => {},
+    }
+  }
   subject := concrete(l, type_)
-  kind_of(mut l, given: subject)
+  kind := kind_of(mut l, given: subject)
+  if place != 0 {
+    mut l.read_kinds.insert(key: place, value: kind)
+  }
+  kind
+}
+
+/// Empties `read_kinds` and `read_machines` when the bindings they were read under changed.
+fn reads_kept(mut l: Lowering) {
+  if l.read_kinds_version != l.bindings_version {
+    l.read_kinds = Dict {}
+    l.read_machines = Dict {}
+    l.read_kinds_version = l.bindings_version
+  }
+}
+
+/// `machine_type` of a type as the definition being walked writes it, kept by its place while the bindings stay.
+fn machine_read(mut l: Lowering, type_: Expression?) -> ValueType {
+  place := match type_ {
+    Some(found) => found.place,
+    None => 0,
+  }
+  if place == 0 {
+    return machine_type(l, type_)
+  }
+  reads_kept(mut l)
+  match l.read_machines.get(place) {
+    Some(known) => known,
+    None => {
+      found := machine_type(l, type_)
+      mut l.read_machines.insert(key: place, value: found)
+      found
+    },
+  }
 }
 
 /// `typed` for a type as the definition being walked writes it.
 fn typed_read(mut l: Lowering, mut f: Frame, value: ValueIndex, type_: Expression?) -> ValueIndex {
-  subject := concrete(l, type_)
-  typed(mut l, mut f, value, type_: subject)
+  kind := kind_read(mut l, type_)
+  set_kind(b: mut f.builder, value, kind)
+  value
 }
 
 /// Says a value is of a type, for counting; the value.
@@ -5213,6 +5295,15 @@ fn lower_dynamic_instance(mut l: Lowering, instance: Instance, implemented: Id, 
         values:           arguments,
         method_arguments: [],
       )
+      match interface_at(instance.home) {
+        Some(interface) => {
+          result_type := machine_type(l, type_: interface.result)
+          if result_type != Word && value_type(b: f.builder, value: result) == Word {
+            retype(b: mut f.builder, value: result, type_: result_type)
+          }
+        },
+        None => {},
+      }
       slot := f.result_slot
       exit := f.exit_block
       _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot, value: result)
@@ -6129,7 +6220,7 @@ fn check_in_definition(
   l.source = module_at(index: l.index, path: module) or source
   l.definition = top.id
   l.bindings = Dict {}
-  l.binds_numbers = binds_a_number(l.bindings)
+  bindings_changed(mut l)
   f.variables = Dict {}
   check_refinement(mut l, mut f, declared: placed.declared, start: placed.start, slot, what)
   l.module = module_
@@ -6138,7 +6229,7 @@ fn check_in_definition(
   l.function = function
   l.next = next
   l.bindings = bindings
-  l.binds_numbers = binds_a_number(l.bindings)
+  bindings_changed(mut l)
   f.variables = variables
 }
 
@@ -6352,7 +6443,20 @@ fn field_place(mut l: Lowering, record: Expression, field: Id) -> FieldSlot {
   whole := FieldSlot { word: 1, bit: 0, width: 64, signed: false }
   match record_fields(index: l.index, source: l.source, type_: subject) {
     Some(fields) => {
-      slots := slots_held(l, record: subject, slots: slots_of_fields(l, fields))
+      key := (identity_of(subject), l.module)
+      merged := l.field_slots.get(key)
+      slots := match if merged is Some(_) {
+        merged
+      } else {
+        l.batch.field_slots.get(key)
+      } {
+        Some(known) => known,
+        None => {
+          found := slots_held(l, record: subject, slots: slots_of_fields(l, fields))
+          mut l.batch.field_slots.insert(key, value: found)
+          found
+        },
+      }
       mut position: usize = 0
       for field_ in fields {
         if field_.id == field {
@@ -6997,7 +7101,7 @@ fn lower_expression(mut l: Lowering, mut f: Frame, expression: Expression) -> Va
   match expression.type_ {
     Some(given) => {
       note_held_in_types(mut l, type_: given)
-      held := machine_type(l, type_: expression.type_)
+      held := machine_read(mut l, type_: expression.type_)
       if held != Word
         && is_word_constant(b: f.builder, value)
         && pair_option(l, type_: given) is Some(_) {
@@ -7222,7 +7326,7 @@ fn lower_known_match(
               chosen = known_arm(mut l, mut f, arm, value, chosen)
               l.known = saved
               l.bindings = saved_bindings
-              l.binds_numbers = binds_a_number(l.bindings)
+              bindings_changed(mut l)
             },
             _ => report(mut l, message: "an arm comprehension's pattern does not take an item"),
           }
@@ -7517,7 +7621,7 @@ fn lower_record_comprehension(
     }
     l.known = saved
     l.bindings = saved_bindings
-    l.binds_numbers = binds_a_number(l.bindings)
+    bindings_changed(mut l)
   }
   l.next = value_start + size(ExpressionNode(value))
   mut values: []ValueIndex = []
@@ -7563,7 +7667,7 @@ fn lower_member_construct(
       bind(mut l, key: member_node, value: inner)
       value := lower_expression(mut l, mut f, expression: given)
       l.bindings = saved_bindings
-      l.binds_numbers = binds_a_number(l.bindings)
+      bindings_changed(mut l)
       held := wrapper_of(l, member: key, payload: inner)
       wrap(mut l, mut f, tag, value, held)
     },
@@ -7627,7 +7731,7 @@ fn lower_unrolled_for(
     end_block(b: mut f.builder, end: Jump(again), next: again)
     l.known = saved
     l.bindings = saved_bindings
-    l.binds_numbers = binds_a_number(l.bindings)
+    bindings_changed(mut l)
   }
   end_block(b: mut f.builder, end: Jump(after), next: after)
   l.next = body_start + size(ExpressionNode(body))
@@ -9980,7 +10084,7 @@ fn lower_default(
   l.definition = home.top.id
   l.next = start
   l.bindings = Dict {}
-  l.binds_numbers = binds_a_number(l.bindings)
+  bindings_changed(mut l)
   f.variables = given
   value := lower_expression(mut l, mut f, expression: default)
   l.module = module
@@ -9989,7 +10093,7 @@ fn lower_default(
   l.function = function
   l.next = next
   l.bindings = bindings
-  l.binds_numbers = binds_a_number(l.bindings)
+  bindings_changed(mut l)
   f.variables = variables
   value
 }
@@ -12382,7 +12486,7 @@ fn lower_generated_arms(
     lower_arm(mut l, mut f, subject, subject_, result, done, arm)
     l.known = saved
     l.bindings = saved_bindings
-    l.binds_numbers = binds_a_number(l.bindings)
+    bindings_changed(mut l)
   }
   l.next = arm_end
 }
@@ -12556,7 +12660,7 @@ fn member_generated_arm(
         picked = Some(lower_expression(mut l, mut f, expression: arm.body))
         l.known = saved
         l.bindings = saved_bindings
-        l.binds_numbers = binds_a_number(l.bindings)
+        bindings_changed(mut l)
       },
       _ => report(mut l, message: "an arm comprehension's pattern does not take an item"),
     }
@@ -14043,8 +14147,10 @@ fn enter(mut l: Lowering, instance: Instance) {
   l.function = key_text(function_key(home: instance.home), table: l.index.table)
   l.next = 0
   l.bindings = Dict {}
-  l.binds_numbers = binds_a_number(l.bindings)
   l.self_type = unknown_type()
+  bindings_changed(mut l)
+  l.read_kinds = Dict {}
+  l.read_machines = Dict {}
   l.instance = instance.name
   l.lambdas = 0
   l.known = instance.known
@@ -15139,6 +15245,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     },
     _ => {},
   }
+  l.bindings_version += 1
   machine := machine_positions(parameters: interface.parameters.len(), views: instance.views)
   mut f := new_frame(
     name:       instance.name,
@@ -16887,6 +16994,12 @@ fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
   }
   for (place, found) in batch.kind_keys.items() {
     mut l.kind_keys.insert(key: place, value: found)
+  }
+  for (key, slots) in batch.field_slots.items() {
+    mut l.field_slots.insert(key, value: slots)
+  }
+  for (key, shapes) in batch.member_shapes.items() {
+    mut l.member_shapes.insert(key, value: shapes)
   }
 }
 
