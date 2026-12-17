@@ -1,0 +1,66 @@
+//! A tree whose nodes hold a sum held in place, with counted values in it.
+
+use std.io.Console
+
+/// A written number.
+type Number =
+  | Small(Int)
+  | Large([]u8)
+
+/// An expression of numbers.
+type Formula =
+  | Literal { place: u32, number: Number }
+  | Named { name: String, scale: s64 }
+  | Both { first: Formula, second: Formula, wide: s64 }
+
+/// The sum of a formula's numbers.
+fn total(tree: Flat[Formula, Never], id: u32) -> Int {
+  match tree[id] {
+    Literal { number, place } => match number {
+      Small(value) => value + place.to_int(),
+      Large(bytes) => bytes.len().to_int(),
+    },
+    Named { name, scale } => name.byte_len().to_int() * scale.to_int(),
+    Both { first, second, wide } => total(tree, id: first)
+      + total(tree, id: second)
+      + wide.to_int(),
+  }
+}
+
+/// A tree changed while one of its nodes is read: what was read stays.
+fn renamed(tree: Flat[Formula, Never], id: u32) -> String {
+  mut changed := tree
+  match changed[id] {
+    Named { name, .. } => {
+      changed[id] = Named { name: name + name, scale: 0 }
+      for at in 0..2000 {
+        _ := mut changed.push(node: Named { name: f"n{at}", scale: 1 })
+      }
+      match changed[id] {
+        Named { name: after, .. } => f"{name} {after}",
+        _ => "lost",
+      }
+    },
+    _ => "none",
+  }
+}
+
+fn main(cap console: Console) {
+  mut tree: Flat[Formula, Never] = empty()
+  small: u32 = mut tree.push(node: Literal { place: 3, number: Small(2 ** 80) })
+  large: u32 = mut tree.push(node: Literal { place: 4, number: Large([1, 2, 3]) })
+  named: u32 = mut tree.push(node: Named { name: "a name longer than a word", scale: -2 })
+  both: u32 = mut tree.push(node: Both { first: small, second: large, wide: 5 })
+  top: u32 = mut tree.push(node: Both { first: both, second: named, wide: -1 })
+  console.print(f"{total(tree, id: top)}")
+  console.print(renamed(tree, id: named))
+  console.print(
+    f"{total(tree, id: top)} {tree[small] == tree[small]} {tree[small] == tree[large]} {tree[both] == tree[top]}",
+  )
+  former := tree
+  tree[large] = Both { first: small, second: small, wide: 0 }
+  tree[both] = Literal { place: 1, number: Small(1) }
+  console.print(
+    f"{total(tree, id: top)} {total(tree: former, id: top)} {tree.references(id: large)}",
+  )
+}

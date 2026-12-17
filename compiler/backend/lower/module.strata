@@ -3910,6 +3910,11 @@ fn stored_in_words(mut l: Lowering, type_: Expression) -> Bool {
   }
 }
 
+/// Whether a type is a sum held in place, its words counted by its own routines.
+fn holds_sum_in_place(mut l: Lowering, type_: Expression) -> Bool {
+  sum_in_place(l, type_: without_names(index: l.index, type_: concrete(mut l, type_: type_))) > 0
+}
+
 /// The words a value of a type takes in a member's block: a record held in place its words, an option held in place two, any other one.
 fn stored_words(mut l: Lowering, type_: Expression) -> usize {
   plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
@@ -3937,7 +3942,9 @@ fn made_sum_words(mut l: Lowering) -> Dict[Id, usize] {
               Some(fields) => {
                 mut types: []Expression = []
                 for field in fields {
-                  fits = fits && stored_in_words(mut l, type_: field.type_)
+                  fits = fits
+                    && (stored_in_words(mut l, type_: field.type_)
+                      || holds_sum_in_place(mut l, type_: field.type_))
                   mut types.push(field.type_)
                 }
                 widest = record_slots(mut l, types) |> slot_words |> widest.max
