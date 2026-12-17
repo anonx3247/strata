@@ -5922,6 +5922,19 @@ fn lower_dynamic_instance(mut l: Lowering, instance: Instance, implemented: Id, 
   for position in 0..count {
     mut arguments.push(ValueIndex(position))
   }
+  match interface_at(instance.home) {
+    Some(interface) => {
+      mut position: usize = 0
+      for parameter in interface.parameters {
+        if position > 0 && !(parameter.mode is Mutable) {
+          held := machine_read(mut l, type_: parameter.type_)
+          set_parameter_type(b: mut f.builder, position, type_: held)
+        }
+        position += 1
+      }
+    },
+    None => {},
+  }
   changed := match interface_at(instance.home) {
     Some(interface) => match interface.parameters.get(0) {
       Some(first) => first.mode is Mutable,

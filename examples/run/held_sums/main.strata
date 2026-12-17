@@ -38,6 +38,35 @@ fn shapes(round: Int) -> []Shape {
   ]
 }
 
+/// A position, held in its two words.
+type Place = { row: s64, column: s64 }
+
+/// What gives a shape for a place and another shape.
+contract Maker {
+  fn made(self, at: Place, shape: Shape) -> Shape
+}
+
+type Doubler = { prefix: String }
+
+type Keeper = { count: Int }
+
+impl Maker for Doubler {
+  fn made(self, at: Place, shape: Shape) -> Shape {
+    Count(f"{self.prefix} {shown(shape)} at {at.row}, {at.column}")
+  }
+}
+
+impl Maker for Keeper {
+  fn made(self, at: Place, shape: Shape) -> Shape {
+    Named { sides: self.count + Int(at.row), name: shown(shape) }
+  }
+}
+
+/// Each maker's shape, its method called through the contract's value.
+fn made_by_all(makers: []Maker, at: Place, shape: Shape) -> []Shape {
+  [maker.made(at, shape) for maker in makers]
+}
+
 fn all_shown(shapes: []Shape) -> String {
   joined([shown(one_) for one_ in shapes])
 }
@@ -108,4 +137,7 @@ fn main(cap console: Console) {
   console.print(lengths.0)
   console.print(lengths.1)
   console.print(joined([shown(one_) for one_ in lengths.2]))
+  makers: []Maker = [Doubler { prefix: "two of" }, Keeper { count: 1 }]
+  made := made_by_all(makers, at: Place { row: 2, column: 3 }, shape: one)
+  console.print(joined([shown(each) for each in made]))
 }

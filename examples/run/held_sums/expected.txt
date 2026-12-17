@@ -8,3 +8,4 @@ stopped: frame 0 marked 1
 shape 7 of 7 sides; tag 7 marked 2; count 7; nothing; 
 shape 7 of 7 sides
 shape 8 of 8 sides; tag 8 marked 2; count 8; nothing; 
+count two of shape 7 of 7 sides at 2, 3; shape 7 of 7 sides of 3 sides; 
