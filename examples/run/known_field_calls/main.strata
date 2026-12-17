@@ -1,0 +1,65 @@
+//! Contract calls on the fields of a type known while compiling: each field's value, and each column of a record of arrays.
+
+use std.io.Console
+
+/// A value said in a word.
+contract Shown {
+  fn shown(self) -> String
+}
+
+impl Shown for s64 {
+  fn shown(self) -> String {
+    "number"
+  }
+}
+
+impl Shown for String {
+  fn shown(self) -> String {
+    "text"
+  }
+}
+
+/// A column said with its length.
+contract Counted {
+  fn counted(self) -> String
+}
+
+impl Counted for []s64 {
+  fn counted(self) -> String {
+    f"{self.len()} numbers"
+  }
+}
+
+impl Counted for []String {
+  fn counted(self) -> String {
+    f"{self.len()} texts"
+  }
+}
+
+type Pair = { left: s64, right: String }
+
+/// What each field of a pair holds.
+fn described(pair: Pair) -> []String {
+  mut words: []String = []
+  for f in Pair.fields {
+    mut words.push(f.get(pair).shown())
+  }
+  words
+}
+
+/// How many items each column of the rows holds.
+fn columns(rows: ROA[[]Pair]) -> []String {
+  mut counts: []String = []
+  for f in Pair.fields {
+    mut counts.push(f.get(rows).counted())
+  }
+  counts
+}
+
+fn main(cap console: Console) {
+  mut rows: ROA[[]Pair] = no_rows()
+  mut rows.push(row: Pair { left: 1, right: "a" })
+  mut rows.push(row: Pair { left: 2, right: "b" })
+  console.print(join(parts: described(pair: Pair { left: 1, right: "a" }), separator: " "))
+  console.print(join(parts: columns(rows), separator: ", "))
+}
