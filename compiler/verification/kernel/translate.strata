@@ -1117,7 +1117,9 @@ fn taken_in(
   for change in translation.changes {
     match change {
       KeptGrowth(kept) => {
-        take_kept(library: mut t.library, kept)!
+        if !kept_names(kept).all(name -> t.library.table.contains(name)) {
+          take_kept(library: mut t.library, kept)!
+        }
         for name in kept_names(kept) {
           mut t.made_by.insert(key: name, value: request)
         }
@@ -1224,14 +1226,15 @@ fn begin_reading(mut t: Translator) -> []Id {
   outer
 }
 
-/// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
+/// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read; one still being made has no reads of its own yet.
 fn end_reading(mut t: Translator, item: String, outer: []Id, made: Bool) {
   mine := t.reading
-  if made && !t.read_for.contains(item) {
+  unfinished := t.making.any(text -> "type:" + text == item)
+  if made && !unfinished && !t.read_for.contains(item) {
     mut t.read_for.insert(key: item, value: mine)
     if item.starts_with("type:") {
       for other in t.types.keys() {
-        if !t.read_for.contains("type:" + other) {
+        if !t.read_for.contains("type:" + other) && !t.making.contains(other) {
           mut t.read_for.insert(key: "type:" + other, value: mine)
         }
       }
