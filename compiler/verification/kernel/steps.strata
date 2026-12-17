@@ -37,7 +37,7 @@ use verification.kernel.core.{
   equal,
   less_equal,
   prove,
-  proven_constant,
+  proven_constant_checked_before,
   constructor_count,
   field_count,
   constant_value,
@@ -3405,15 +3405,20 @@ pub fn proven(
   key := proof_key(library, name, statement: statement_)
   match library.stored_proofs.get(key) {
     Some(kept) => match restored(library, kept) {
-      Some(stored) => match proven_constant(
+      Some(stored) => match proven_constant_checked_before(
         environment: library.environment,
         statement:   statement_,
         proof:       stored,
+        checked:     library.stored_checks,
       ) {
-        Ok(defined) => return (
-          with_defined(library, name, environment: defined.0, id: defined.1),
-          defined.2,
-        ),
+        Ok(defined) => {
+          mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
+          match defined.3 {
+            Some(checked) => mut larger.kept_checks.push(checked),
+            None => (),
+          }
+          return (larger, defined.2)
+        },
         Err(_) => (),
       },
       None => (),
@@ -3443,9 +3448,18 @@ pub fn proven(
       key:   failed_at,
     )
   }
-  match proven_constant(environment: library.environment, statement: statement_, proof) {
+  match proven_constant_checked_before(
+    environment: library.environment,
+    statement:   statement_,
+    proof,
+    checked: library.stored_checks,
+  ) {
     Ok(defined) => {
       mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
+      match defined.3 {
+        Some(checked) => mut larger.kept_checks.push(checked),
+        None => (),
+      }
       match kept_form(library, proof) {
         Some(kept) => {
           mut larger.kept_proofs.insert(key, value: kept)

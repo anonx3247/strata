@@ -66,6 +66,8 @@ use verification.kernel.kept_proofs.{
   read_kept_proofs,
   keep_new_proofs,
   read_kept_failures,
+  read_kept_checks,
+  keep_new_checks,
   keep_new_failures,
 }
 use verification.kernel.translate.{
@@ -1031,9 +1033,11 @@ pub fn verify_packages(
                       cap disk,
                       cap process,
                     )
+                    keep_new_checks(found: asked.prover.library.kept_checks, cap disk, cap process)
                     mut after := asked.prover
                     after.library.kept_proofs = Dict {}
                     after.library.kept_failures = Dict {}
+                    after.library.kept_checks = []
                     translator = Some(after)
                   },
                   None => {
@@ -1792,9 +1796,11 @@ fn proven_in_time(
     Some(done) => {
       keep_new_proofs(found: done.prover.library.kept_proofs, cap disk, cap process)
       keep_new_failures(found: done.prover.library.kept_failures, cap disk, cap process)
+      keep_new_checks(found: done.prover.library.kept_checks, cap disk, cap process)
       mut kept := done
       kept.prover.library.kept_proofs = Dict {}
       kept.prover.library.kept_failures = Dict {}
+      kept.prover.library.kept_checks = []
       kept
     },
     None => None,
@@ -1813,8 +1819,10 @@ fn kept_translator(
     None => {
       stored := read_kept_proofs(cap disk, cap process)
       failed := read_kept_failures(cap disk, cap process)
+      checked := read_kept_checks(cap disk, cap process)
       made := kept_library(cap disk, cap process)!
       keep_new_proofs(found: made.kept_proofs, cap disk, cap process)
+      keep_new_checks(found: made.kept_checks, cap disk, cap process)
       Library {
         ...made,
         kept_proofs: Dict {},
@@ -1824,6 +1832,10 @@ fn kept_translator(
         stored_failures: arc {
           failed
         },
+        stored_checks: arc {
+          checked
+        },
+        kept_checks: [],
       }
     },
   }
@@ -1862,6 +1874,7 @@ fn proven_after_callees(
         mut kept := with_strings_of(t: shared, proved: done.prover)
         kept.library.kept_proofs = done.prover.library.kept_proofs
         kept.library.kept_failures = done.prover.library.kept_failures
+        kept.library.kept_checks = done.prover.library.kept_checks
         return (Some(done), kept, callees_ready)
       },
       None => {
@@ -2073,19 +2086,24 @@ pub fn command(
   loaded := command_line.load(options, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
   }
-  if options.flags.contains("--prover-hash") {
-    decoded := all_decoded(packages: loaded.packages) or {
-      console.print("the stored compiler package does not read back")
-      return 1
-    }
-    hash := folder_hash(
-      packages: decoded,
-      package:  "strata",
-      folder:   "verification",
-      leaving:  ["verification", "prover_hash"],
-    )
-    console.print(hexadecimal(hash).slice(from: 0, to: 16))
-    return 0
+  hashed: ([]String, []String)? = if options.flags.contains("--prover-hash") {
+    (["verification"], ["verification", "prover_hash"])
+  } else if options.flags.contains("--core-hash") {
+    Some((["verification", "kernel", "core"], []))
+  } else {
+    None
+  }
+  match hashed {
+    Some((within, leaving)) => {
+      decoded := all_decoded(packages: loaded.packages) or {
+        console.print("the stored compiler package does not read back")
+        return 1
+      }
+      hash := folder_hash(packages: decoded, package: "strata", within, leaving)
+      console.print(hexadecimal(hash).slice(from: 0, to: 16))
+      return 0
+    },
+    None => (),
   }
   verify_packages(
     packages:  loaded.packages,

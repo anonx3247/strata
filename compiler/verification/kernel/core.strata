@@ -1,6 +1,8 @@
 //! The trusted part of the kernel (SPEC.md section 8.5): the terms of a dependent type theory, type inference, reduction and conversion, inductive types with their recursors, the built-in equality, integers and axioms, and the three ways to add a constant. Constants are numbered; it holds no names.
 
-use syntax.codec.{TreeEncode, TreeDecode}
+use syntax.codec.{TreeEncode, TreeDecode, TreeWriter, put_text, put_number}
+use bytes.sha256.{sha256, hexadecimal}
+use verification.kernel.core_hash.core_hash
 
 /// A term. Variables are de Bruijn indices: `Variable(0)` is the nearest binder.
 pub derive TreeEncode, TreeDecode for
@@ -1368,8 +1370,13 @@ pub fn check(
 pub fn prove(environment: Environment, statement, proof: Term) -> Theorem ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   check(environment, context: [], term: proof, expected: statement, fuel: DEFAULT_FUEL)!
+  Theorem { statement, proof, basis: oracle_basis(environment, term: proof) }
+}
+
+/// The names of the oracles the constants `term` mentions rest on.
+fn oracle_basis(environment: Environment, term: Term) -> []String {
   mut basis: []String = []
-  for id in term_basis(environment, term: proof) {
+  for id in term_basis(environment, term) {
     match environment.constants[id].oracle {
       Some(name) => {
         if !basis.contains(name) {
@@ -1379,7 +1386,7 @@ pub fn prove(environment: Environment, statement, proof: Term) -> Theorem ! Kern
       None => {},
     }
   }
-  Theorem { statement, proof, basis }
+  basis
 }
 
 /// Adds a constant with the type `statement` and the value `value`, both closed, `value` of type `statement`. Gives the environment and the constant's id.
@@ -1434,6 +1441,136 @@ law proven_constant_is_prove_and_define(
   requires proven_constant(environment, statement, proof) == Ok((larger, id, theorem))
   holds prove(environment, statement, proof) == Ok(theorem)
     && define(environment, statement, value: proof) == Ok((larger, id))
+
+/// What names one check of `proof` against `statement` in `environment`: the hash of this core's code (`core_hash`), the two terms, the opaque constants, and every constant and inductive type the terms reach through statements, values, fields and groups, each with its number. Checks with one key check the same terms against the same definitions with the same code.
+pub fn check_key(environment: Environment, statement, proof: Term) -> String {
+  mut writer := TreeWriter {
+    out: [],
+    own_module: 0,
+    module_paths: [],
+    key_names: Dict {},
+    types: Dict {},
+  }
+  put_text(mut writer, text: core_hash())
+  statement.encode(mut writer)
+  proof.encode(mut writer)
+  environment.opaque.encode(mut writer)
+  mut constants: Set[usize] = empty_set()
+  mut inductives: Set[usize] = empty_set()
+  mut waiting := [statement, proof]
+  while waiting.len() > 0 {
+    match mut waiting.pop() {
+      Some(Constant(id)) => if !constants.contains(id) && id < environment.constants.len() {
+        mut constants.insert(id)
+        entry := environment.constants[id]
+        put_number(mut writer, value: u64(id))
+        entry.encode(mut writer)
+        mut waiting.push(entry.statement)
+        match entry.body {
+          Some(body) => mut waiting.push(body),
+          None => {},
+        }
+      },
+      Some(Inductive(id)) => reach_inductive(
+        environment,
+        id,
+        mut inductives,
+        mut waiting,
+        mut writer,
+      ),
+      Some(Constructor { inductive, .. }) => reach_inductive(
+        environment,
+        id: inductive,
+        mut inductives,
+        mut waiting,
+        mut writer,
+      ),
+      Some(Recursor { inductive, .. }) => reach_inductive(
+        environment,
+        id: inductive,
+        mut inductives,
+        mut waiting,
+        mut writer,
+      ),
+      Some(Pi { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+      },
+      Some(Lambda { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+      },
+      Some(Apply { function, argument }) => {
+        mut waiting.push(function)
+        mut waiting.push(argument)
+      },
+      _ => {},
+    }
+  }
+  hexadecimal(sha256(writer.out))
+}
+
+/// Writes the group of the inductive type `id` into `writer` when not reached before, and queues the terms its entries hold.
+fn reach_inductive(
+  environment: Environment,
+  id: usize,
+  mut inductives: Set[usize],
+  mut waiting: []Term,
+  mut writer: TreeWriter,
+) {
+  if inductives.contains(id) || id >= environment.inductives.len() {
+    return
+  }
+  first := environment.inductives[id].first
+  for member in first..first + environment.inductives[id].group_size {
+    if !inductives.contains(member) && member < environment.inductives.len() {
+      mut inductives.insert(member)
+      entry := environment.inductives[member]
+      put_number(mut writer, value: u64(member))
+      entry.encode(mut writer)
+      mut waiting.push(entry.statement)
+      for parameter in entry.parameters {
+        mut waiting.push(parameter)
+      }
+      for constructor in entry.constructors {
+        mut waiting.push(constructor.statement)
+        for field in constructor.fields {
+          mut waiting.push(field)
+        }
+      }
+    }
+  }
+}
+
+/// `proven_constant`, without checking again when `checked` holds the check's `check_key`; and the key when it checked. Trusted: a key is in `checked` only when this core's `proven_constant` accepted the terms it names (the store's `checked-` folder, written by `strata verify`), so the result is what checking would give.
+pub fn proven_constant_checked_before(
+  environment: Environment,
+  statement, proof: Term,
+  checked: Set[String],
+) -> (Environment, usize, Theorem, String?) ! KernelError {
+  key := check_key(environment, statement, proof)
+  if checked.contains(key) {
+    defined := with_checked_constant(environment, statement, value: proof)
+    theorem := Theorem { statement, proof, basis: oracle_basis(environment, term: proof) }
+    return Ok((defined.0, defined.1, theorem, None))
+  }
+  done := proven_constant(environment, statement, proof)!
+  (done.0, done.1, done.2, Some(key))
+}
+
+/// `proven_constant_checked_before` gives what `proven_constant` gives, whenever that accepts the proof.
+law checked_before_is_proven_constant(
+  environment, larger: Environment,
+  statement, proof: Term,
+  checked: Set[String],
+  id: usize,
+  theorem: Theorem,
+)
+  requires proven_constant(environment, statement, proof) == Ok((larger, id, theorem))
+  holds match proven_constant_checked_before(environment, statement, proof, checked) {
+    Ok(done) => done.0 == larger && done.1 == id && done.2 == theorem,
+    Err(_) => false,
+  }
 
 /// Whether `term` is a sort under any number of `Pi`s, without reducing it.
 fn ends_in_sort(_term: Term) -> Bool {
