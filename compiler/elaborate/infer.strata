@@ -151,11 +151,11 @@ use syntax.written.{
   WrittenConflict,
   WrittenArgument,
   ArgumentMark,
+  Operator,
   Unmarked,
   MarkedMutable,
   MarkedCapability,
   MarkedMove,
-  Operator,
   OperatorNegate,
   OperatorEqual,
   OperatorLess,
@@ -237,7 +237,7 @@ use elaborate.world.{
   ConstantStorage,
   MutableGlobalStorage,
   made_key,
-  made_shape,
+  made_shape_and_members,
   Type,
   named_capability,
   contract_under_capability,
@@ -342,6 +342,7 @@ use elaborate.state.{
   PendingOwned,
   RegionValue,
   ScopeMoved,
+  VariableUse,
   RegionTask,
   LockBody,
   Lent,
@@ -804,7 +805,11 @@ fn meets(mut state: State, declared: Type, bound: world.Bound, depth: Int) -> Bo
         }
         for place in state.world.impls_of.get(implemented) or [] {
           match state.world.impls.get(place) {
-            Some(implementation) => {
+            Some(implementation) => if !named_apart(
+              known:    state.world,
+              receiver: subject,
+              target:   implementation.target,
+            ) {
               at := types.mark(solver: mut state.solver)
               instantiation := fresh_in(solver: mut state.solver, count: implementation.generics)
               met := targets(
@@ -1420,6 +1425,56 @@ fn type_entry(mut state: State, written: WrittenExpression) -> Entry? {
   }
 }
 
+/// `type_entry`, or for a plain name a member the expected type's type function makes (SPEC.md 6.7), found by its name through that type.
+fn type_entry_expected(mut state: State, written: WrittenExpression, expected: Type?) -> Entry? {
+  match type_entry(mut state, written) {
+    Some(entry) => entry,
+    None => match written.form {
+      WrittenName { name } => made_member_entry(
+        mut state,
+        position: written.position,
+        name,
+        expected,
+      ),
+      _ => None,
+    },
+  }
+}
+
+/// `find_global`, or a member named `name` the expected type's type function makes.
+fn global_or_made(mut state: State, position: usize, name: String, expected: Type?) -> Entry? {
+  match find_global(mut state, name) {
+    Some(entry) => entry,
+    None => made_member_entry(mut state, position, name, expected),
+  }
+}
+
+/// The member named `name` that the type function applied in `expected` makes in its sum (SPEC.md 6.7): None when `expected` is no made sum or makes no such member.
+fn made_member_entry(mut state: State, position: usize, name: String, expected: Type?) -> Entry? {
+  (key, arguments) := match top(state, declared: expected?) {
+    TypeNamed { key, arguments } => (key, arguments),
+    _ => return None,
+  }
+  apply_type_function(mut state, position, function: key, arguments)
+  shape := state.world.made.get(made_key(function: key, arguments)?)?
+  members := match shape {
+    SumShape { members } => members,
+    _ => return None,
+  }
+  for member in members {
+    match member {
+      TypeNamed { key: member_key, .. } => match state.world.members.get(member_key) {
+        Some(info) => if info.made_in is Some(_) && info.name == name {
+          return Entry { key: member_key, public: true, kind: MemberEntry }
+        },
+        None => (),
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
 fn written(position: usize, form: WrittenExpressionForm) -> WrittenExpression {
   WrittenExpression { position, annotation: None, form }
 }
@@ -2005,16 +2060,13 @@ fn apply_type_function(mut state: State, position: usize, function: Id, argument
     return
   }
   name := state.world.names.get(function) or "?"
-  match made_shape(world: state.world, function, arguments) {
-    Ok(shape) => {
-      if shape is (SumShape { .. }) {
-        report(
-          mut state,
-          position,
-          message: f"`{name}` makes a sum: applying a type function that makes a `Sum` is not built yet (SPEC.md 6.7)",
-        )
+  match made_shape_and_members(world: state.world, function, arguments) {
+    Ok(made) => {
+      for member in made.members {
+        mut state.world.members.insert(key: member.key, value: member)
+        mut state.world.names.insert(key: member.key, value: member.name)
       }
-      mut state.world.made.insert(key: known, value: shape)
+      mut state.world.made.insert(key: known, value: made.shape)
     },
     Err(reason) => report(mut state, position, message: f"`{name}[…]` can't be made: {reason}"),
   }
@@ -2348,7 +2400,7 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
         }
         place += 1
       }
-      match find_global(mut state, name) {
+      match global_or_made(mut state, position, name, expected) {
         Some(entry) => global_value(mut state, position, entry, expected),
         None => match bound_law(mut state, name, only: None) {
           Some(stated) => law_value(mut state, position, stated),
@@ -2411,10 +2463,37 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
     },
     WrittenMarked { mark, value } => match value.form {
       WrittenApply { function, arguments } => {
+        match receiver_lending(position, mark, function, arguments) {
+          Some(lent) => return infer(mut state, written: lent, expected),
+          None => (),
+        }
         if mark == MarkedMove {
           return moved_value(mut state, position, value, expected)
         }
         apply(mut state, position: value.position, function, arguments, call_mark: mark, expected)
+      },
+      WrittenBracket { base, items } => if mark == MarkedMutable && range_index(value) is None {
+        subject := infer(mut state, written: base, expected: None)
+        key := index_key(mut state, position, items)
+        mut trial := state
+        method := state.core.index_lend
+        lent := operator_call(state: mut trial, position, method, operands: [subject, key])
+        if trial.problems.len() == state.problems.len() {
+          state = trial
+          lent
+        } else {
+          copied := state.core.index_at
+          operator_call(mut state, position, method: copied, operands: [subject, key])
+        }
+      } else {
+        if mark == MarkedMove {
+          return moved_value(mut state, position, value, expected)
+        }
+        refuse(
+          mut state,
+          position,
+          message: "a view `mut a[i..j]` is lent only as an argument: it is never stored or returned",
+        )
       },
       _ => {
         if mark == MarkedMove {
@@ -2791,7 +2870,16 @@ fn local_value(mut state: State, position: usize, binding: LocalBinding) -> Type
       message: f"a lambda can't capture the capability `{binding.name}`: give the lambda a `cap` parameter",
     )
   }
-  if binding.task < state.task_depth {
+  split := state.split_allowed.contains(binding.binder)
+  if split {
+    state.split_allowed = [held for held in state.split_allowed where held != binding.binder]
+  }
+  if state.scopes > 0 {
+    mut state.variable_uses.push(
+      VariableUse { binder: binding.binder, name: binding.name, position, split },
+    )
+  }
+  if binding.task < state.task_depth && !split {
     captured_by_task(mut state, position, binding)
   }
   if binding.depth < state.lambda_depth
@@ -3389,7 +3477,7 @@ fn range_index(_written: WrittenExpression) -> (WrittenExpression, WrittenExpres
   }
 }
 
-/// What a lent place `mut xs[k]` is taken out as: `mut a.lend_range(i..j)` for a view `mut a[i..j]`, which the callee changes where it is; else the element `xs[k]` itself.
+/// What a lent place `mut xs[k]` is taken out as: `mut a.lend_range(i..j)` for a view `mut a[i..j]`, which the callee changes where it is; else `mut xs[k]`, `Index.lend`.
 fn lent_value(position: usize, place: WrittenExpression) -> WrittenExpression {
   match range_index(place) {
     Some(parts) => WrittenExpression {
@@ -3419,12 +3507,96 @@ fn lent_value(position: usize, place: WrittenExpression) -> WrittenExpression {
         },
       },
     },
-    None => place,
+    None => WrittenExpression {
+      position,
+      annotation: None,
+      form: WrittenMarked { mark: MarkedMutable, value: place },
+    },
+  }
+}
+
+/// Whether a pattern binds a nameless binder, as the blocks of `lending` and `place_statements` do: a name no program can write (it starts with a digit), or the name the printer gives one in core form (`binder_` and its node).
+fn nameless_binding(pattern: WrittenPattern) -> Bool {
+  match pattern.form {
+    WrittenBinding { name, .. } => name.starts_with("0") || name.starts_with("binder_"),
+    _ => false,
+  }
+}
+
+/// `mut xs[i].f(…)` as the block that lends the element to the call's receiver, as `lending` does an argument: None for any other call.
+fn receiver_lending(
+  position: usize,
+  mark: ArgumentMark,
+  function: WrittenExpression,
+  arguments: []WrittenArgument,
+) -> WrittenExpression? {
+  if mark != MarkedMutable {
+    return None
+  }
+  (place, name) := match function.form {
+    WrittenMember { base, name } => if base.form is (WrittenBracket { .. })
+      && range_index(base) is None {
+      (base, name)
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  lent := f"0lent{position}"
+  result := f"0result{position}"
+  name_of := (_text: String) -> WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenName { name: _text },
+  }
+  bind := (_text: String, _mutable: Bool, _value: WrittenExpression) -> WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name: _text, mutable: _mutable },
+      },
+      value: _value,
+    },
+  }
+  call := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenMarked {
+      mark,
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenApply {
+          function: WrittenExpression {
+            position,
+            annotation: None,
+            form: WrittenMember { base: name_of(lent), name },
+          },
+          arguments,
+        },
+      },
+    },
+  }
+  back := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenAssign { marked: true, place, value: name_of(lent) },
+  }
+  WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock {
+      statements: [bind(lent, true, lent_value(position, place)), bind(result, false, call), back],
+      result: Some(name_of(result)),
+    },
   }
 }
 
 /// `f(…, mut xs[i], …)` as the block that lends the element (SPEC.md 6.11):
-/// it is taken out into a nameless variable, the call changes that, and it is
+/// it is taken out into a nameless variable with `Index.lend`, the call changes that, and it is
 /// set back with `Index.set`. None for a call that lends nothing.
 fn lending(
   position: usize,
@@ -4552,7 +4724,7 @@ fn record(
   mut declared_fields: []FieldInfo = []
   match record_name {
     Some(written_name) => {
-      entry := type_entry(mut state, written: written_name) or {
+      entry := type_entry_expected(mut state, written: written_name, expected) or {
         return refuse(
           mut state,
           position: written_name.position,
@@ -5225,7 +5397,11 @@ fn methods_of(mut state: State, receiver: Type, name: String, only: Id?) -> []Me
     for own in state.world.own_methods.get(name) or [] {
       match state.world.impls.get(own.implementation) {
         Some(implementation) => match state.world.functions.get(own.method) {
-          Some(info) => {
+          Some(info) => if !named_apart(
+            known:    state.world,
+            receiver: subject,
+            target:   implementation.target,
+          ) {
             at := types.mark(solver: mut state.solver)
             instantiation := fresh_in(solver: mut state.solver, count: info.generics)
             if targets(
@@ -7249,6 +7425,18 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         WrittenBinding { mutable: is_mutable, .. } => is_mutable,
         _ => false,
       }
+      lent_index := match value.form {
+        WrittenMarked { mark, value: marked } => mark == MarkedMutable
+          && marked.form is WrittenBracket { .. },
+        _ => false,
+      }
+      if lent_index && !nameless_binding(pattern) {
+        report(
+          mut state,
+          position: value.position,
+          message:  "a `mut` mark stands before a call that changes its receiver, or before an argument",
+        )
+      }
       named := value.form is WrittenLambda { .. }
         && pattern.form is WrittenBinding { .. }
         && !mutable
@@ -7602,7 +7790,7 @@ fn pattern_node(
           },
           None => (),
         }
-        match find_global(mut state, name) {
+        match global_or_made(mut state, position, name, expected: expected) {
           Some(entry) => {
             is_atom := match state.world.members.get(entry.key) {
               Some(member) => member.payload == AtomPayload,
@@ -7637,7 +7825,7 @@ fn pattern_node(
     },
     WrittenLiteralPattern { value } => constant_pattern(mut state, position, value, expected),
     WrittenNamedPattern { named: named_written, arguments } => {
-      entry := type_entry(mut state, written: named_written) or {
+      entry := type_entry_expected(mut state, written: named_written, expected: expected) or {
         return refuse_pattern(mut state, position, expected, message: "no such member is in scope")
       }
       match state.world.members.get(entry.key) {
@@ -7804,7 +7992,7 @@ fn pattern_node(
       mut member_key: Id? = None
       match record_name {
         Some(written_name) => {
-          entry := type_entry(mut state, written: written_name) or {
+          entry := type_entry_expected(mut state, written: written_name, expected: expected) or {
             return refuse_pattern(
               mut state,
               position,
@@ -8334,7 +8522,7 @@ fn assignment(
     ),
   }
   nested := match place.form {
-    WrittenBracket { base, .. } => !(base.form is WrittenName { .. }),
+    WrittenBracket { base, .. } => has_bracket(base),
     WrittenMember { base, .. } => has_bracket(base),
     _ => false,
   }
@@ -8352,6 +8540,60 @@ fn assignment(
             Local { binder: binding.binder }
           } else {
             Hole { choices: [] }
+          }
+          match appended_to(state, binding, value) {
+            Some(more) => {
+              call := WrittenExpression {
+                position,
+                annotation: None,
+                form: WrittenMarked {
+                  mark: MarkedMutable,
+                  value: WrittenExpression {
+                    position,
+                    annotation: None,
+                    form: WrittenApply {
+                      function: WrittenExpression {
+                        position,
+                        annotation: None,
+                        form: WrittenMember { base: place, name: "append" },
+                      },
+                      arguments: [
+                        WrittenArgument {
+                          position,
+                          name: None,
+                          mark: Unmarked,
+                          spread: false,
+                          value: WrittenExpression {
+                            position,
+                            annotation: None,
+                            form: WrittenName { name: f"0more{position}" },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              }
+              bound := WrittenStatement {
+                position,
+                comments: [],
+                form: WrittenBind {
+                  pattern: WrittenPattern {
+                    position,
+                    annotation: None,
+                    form: WrittenBinding { name: f"0more{position}", mutable: false },
+                  },
+                  value: more,
+                },
+              }
+              block := WrittenExpression {
+                position,
+                annotation: None,
+                form: WrittenBlock { statements: [bound], result: call },
+              }
+              return Evaluate { value: infer(mut state, written: block, expected: None).expression }
+            },
+            None => (),
           }
           target := make(mut state, position: place.position, declared: binding.original, form)
           stored := check(mut state, written: value, expected: binding.original)
@@ -8481,6 +8723,37 @@ fn global_assignment(
   Assign { place: target, value: check(mut state, written: value, expected: info.type_) }
 }
 
+/// The list `ys` of `xs = xs + ys` for a list variable `xs`: appended where `xs` is, with no copy of it when it is held once.
+fn appended_to(
+  state: State,
+  binding: LocalBinding,
+  value: WrittenExpression,
+) -> WrittenExpression? {
+  match binding.original {
+    TypeNamed { key, .. } => if key != state.core.list {
+      return None
+    },
+    _ => return None,
+  }
+  match value.form {
+    WrittenOperator { operator, operands } => if operator_method(core: state.core, operator)
+      == Some(state.core.add)
+      && operands.len() == 2 {
+      match (operands.item(0).form, operands.item(1).form) {
+        (WrittenName { name }, _) => if name == binding.name {
+          operands.item(1)
+        } else {
+          None
+        },
+        _ => None,
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
 fn has_bracket(_written: WrittenExpression) -> Bool {
   match _written.form {
     WrittenBracket { .. } => true,
@@ -8490,7 +8763,7 @@ fn has_bracket(_written: WrittenExpression) -> Bool {
 }
 
 /// A nested place assigned from the inside out (SPEC.md 2.8): an element of a
-/// place that is no variable is set in a nameless copy of that place, which
+/// place that is no variable is set in a nameless variable given that place (lent with `Index.lend` when it is an element), which
 /// is then assigned back; a field of an element is the element updated.
 fn place_statements(
   position: usize,
@@ -8502,7 +8775,55 @@ fn place_statements(
       if base.form is (WrittenName { .. }) {
         return [written_assign(position, marked: true, place, value)]
       }
+      match item_under_fields(base) {
+        Some(item) => {
+          lent := f"0place{depth}"
+          inner := written(
+            position,
+            form: WrittenBracket {
+              base: with_root(
+                written: base,
+                root:    written(position, form: WrittenName { name: lent }),
+              ),
+              items,
+            },
+          )
+          take := WrittenStatement {
+            position,
+            comments: [],
+            form: WrittenBind {
+              pattern: WrittenPattern {
+                position,
+                annotation: None,
+                form: WrittenBinding { name: lent, mutable: true },
+              },
+              value: WrittenExpression {
+                position,
+                annotation: None,
+                form: WrittenMarked { mark: MarkedMutable, value: item },
+              },
+            },
+          }
+          return [take, written_assign(position, marked: true, place: inner, value)]
+            + place_statements(
+              position,
+              place: item,
+              value: written(position, form: WrittenName { name: lent }),
+              depth: depth + 1,
+            )
+        },
+        None => (),
+      }
       temporary := f"0place{depth}"
+      taken := if base.form is (WrittenBracket { .. }) && range_index(base) is None {
+        WrittenExpression {
+          position,
+          annotation: None,
+          form: WrittenMarked { mark: MarkedMutable, value: base },
+        }
+      } else {
+        base
+      }
       copy := WrittenStatement {
         position,
         comments: [],
@@ -8512,7 +8833,7 @@ fn place_statements(
             annotation: None,
             form: WrittenBinding { name: temporary, mutable: true },
           },
-          value: base,
+          value: taken,
         },
       }
       inner := written(
@@ -8547,6 +8868,37 @@ fn place_statements(
       place_statements(position, place: base, value: updated, depth: depth + 1)
     },
     _ => [written_assign(position, marked: false, place, value)],
+  }
+}
+
+/// The item `xs[i]` a chain of fields `xs[i].a.b` starts from, when the chain has at least one field and no other bracket.
+fn item_under_fields(_written: WrittenExpression) -> WrittenExpression? {
+  match _written.form {
+    WrittenMember { base, .. } => match base.form {
+      WrittenBracket { base: inner, .. } => if !has_bracket(inner) && range_index(base) is None {
+        base
+      } else {
+        None
+      },
+      WrittenMember { .. } => item_under_fields(base),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// A chain of fields with its root, the item `item_under_fields` finds, replaced by `root`.
+fn with_root(written, root: WrittenExpression) -> WrittenExpression {
+  match written.form {
+    WrittenMember { base, name } => if base.form is (WrittenBracket { .. }) {
+      WrittenExpression { ...written, form: WrittenMember { base: root, name } }
+    } else {
+      WrittenExpression {
+        ...written,
+        form: WrittenMember { base: with_root(written: base, root), name },
+      }
+    },
+    _ => root,
   }
 }
 
@@ -9491,7 +9843,12 @@ fn scope_block(
     }
   }
   state.scopes += 1
+  uses_before := state.variable_uses.len()
   typed := infer(mut state, written: ending_in_a_statement(body), expected)
+  refuse_split_uses(mut state, from: uses_before)
+  if state.scopes == 1 {
+    state.variable_uses = []
+  }
   value := match expected {
     Some(wanted) => coerce(mut state, typed, expected: wanted, position: body.position),
     None => typed.expression,
@@ -9563,6 +9920,49 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   typed
 }
 
+/// The variables of the scope around a spawned call that it takes `mut` as whole arguments, `spawn f(mut x, …)` (SPEC.md 9.6, "Split among a scope's tasks"): each is given to the task in place, once.
+fn split_arguments(state: State, task: WrittenExpression) -> []usize {
+  mut found: []usize = []
+  match task.form {
+    WrittenApply { arguments, .. } => {
+      for argument in arguments {
+        if argument.mark == MarkedMutable {
+          match argument.value.form {
+            WrittenName { name } => match find_local(state, name) {
+              Some(binding) => if binding.mutable && binding.task == state.task_depth {
+                mut found.push(binding.binder)
+              },
+              None => (),
+            },
+            _ => (),
+          }
+        }
+      }
+    },
+    _ => (),
+  }
+  found
+}
+
+/// Refuses each use, from the `from`th on, of a variable some spawned call of the scope took `mut` whole: the scope's tasks hold it until the scope's end (SPEC.md 9.6, "Split among a scope's tasks").
+fn refuse_split_uses(mut state: State, from: usize) {
+  mut split: []usize = []
+  for each_use in state.variable_uses.drop(from) {
+    if each_use.split && !split.contains(each_use.binder) {
+      mut split.push(each_use.binder)
+    }
+  }
+  for each_use in state.variable_uses.drop(from) {
+    if !each_use.split && split.contains(each_use.binder) {
+      report(
+        mut state,
+        position: each_use.position,
+        message:  f"`{each_use.name}` is split among this scope's tasks (a `spawn` takes it `mut`): nothing else in the scope may use it until the scope's end (SPEC.md 9.6)",
+      )
+    }
+  }
+}
+
 /// Whether a variable is moved into an open scope (`scope move`, SPEC.md 9.6): read-only, and read by its tasks in place.
 fn moved_into_scope(state: State, binder: usize) -> Bool {
   state.scope_moved.any(held -> held.binder == binder)
@@ -9570,6 +9970,11 @@ fn moved_into_scope(state: State, binder: usize) -> Bool {
 
 /// Refuses a change to a variable moved into an open scope (SPEC.md 9.6), `how` the change.
 fn refuse_moved_change(mut state: State, position: usize, binding: LocalBinding, how: String) {
+  if state.scopes > 0 && !state.split_allowed.contains(binding.binder) {
+    mut state.variable_uses.push(
+      VariableUse { binder: binding.binder, name: binding.name, position, split: false },
+    )
+  }
   if moved_into_scope(state, binder: binding.binder) {
     report(
       mut state,
@@ -10227,7 +10632,10 @@ fn spawned(
     Some(place) => Some(check(mut state, written: place, expected: place_type)),
     None => None,
   }
+  outer_allowed := state.split_allowed
+  state.split_allowed = split_arguments(state, task)
   body := task_body(mut state, task)
+  state.split_allowed = outer_allowed
   if holds_identity(state, declared: body.type_) {
     message_7 := f"a task's value can't hold a `Ref` or a `Weak`, and this one is a `{show(state, declared: body.type_)}`: they are one task's (SPEC.md 10.6)"
     report(mut state, position, message: message_7)

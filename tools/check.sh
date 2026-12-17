@@ -181,6 +181,13 @@ prover_hash() {
     { echo "stale: run tools/prover-hash.sh --write, then refresh each strata.proofs"; return 1; }
 }
 
+# core_hash: compiler/verification/kernel/core_hash.strata holds the hash
+# tools/core-hash.sh computes, so a change to the trusted core forgets its checks.
+core_hash() {
+  grep -q "\"$(STRATA="$next" "$root/tools/core-hash.sh")\"" "$root/compiler/verification/kernel/core_hash.strata" ||
+    { echo "stale: run tools/core-hash.sh --write"; return 1; }
+}
+
 # example FOLDER: builds the program through LLVM, runs it with its
 # arguments, and compares what it prints and its exit code.
 example() {
@@ -196,9 +203,10 @@ example() {
   # an example with a proven-calls.txt is verified first, so its build reads
   # its proofs: each name the file lists is then called through the entry
   # that checks nothing (SPEC.md 7.6: a proven check never runs)
-  # (proven-ensures.txt and checked-ensures.txt likewise)
+  # (proven-ensures.txt and checked-ensures.txt likewise; verify-first.txt
+  # for a build that refuses what is not proven, a split among tasks)
   local verified=
-  for listed in proven-calls proven-ensures checked-ensures; do
+  for listed in proven-calls proven-ensures checked-ensures verify-first; do
     [ -f "$folder/$listed.txt" ] && verified=1
   done
   if [ -n "$verified" ]; then
@@ -763,6 +771,7 @@ for part in $parts; do
     check)
       step "core, std and compiler are in canonical form" in_form
       step "the prover hash is current" prover_hash
+      step "the core hash is current" core_hash
       step "check core and std" run 4000 300 "$next" check "$root/examples/run/hello" --core "$core" --std "$std"
       for package in compiler; do
         step "check $package" run "$cap" 600 "$next" check "$root/$package" --core "$core" --std "$std"

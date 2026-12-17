@@ -87,6 +87,7 @@ use syntax.written.{
 }
 use elaborate.world.{
   module_of,
+  World,
   FieldInfo,
   ModelInfo,
   DeriveBound,
@@ -1230,11 +1231,21 @@ fn remember_names(mut state: State, position: usize, declared: Type) {
   }
 }
 
+/// The value written after a type's `align`, a constant expression its checking evaluates (SPEC.md 10.2).
+fn alignment_value(mut state: State, written: WrittenExpression) -> Expression {
+  if state.expressions {
+    infer(mut state, written, expected: None).expression
+  } else {
+    declared := kind_type(state)
+    make(mut state, position: written.position, declared, form: Hole { choices: [] })
+  }
+}
+
 fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Declared {
   match written.form {
     WrittenTypeDefinition { distinct_: is_distinct, type_parameters: written_type_parameters, value, align } => {
       require_upper_camel(mut state, position: written.position, what: "a type", name: written.name)
-      if align != 0 && !(value.form is WrittenRecordType { .. }) {
+      if align is Some(_) && !(value.form is WrittenRecordType { .. }) {
         report(
           mut state,
           position: written.position,
@@ -1356,6 +1367,10 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           type_node(mut state, written: value).expression
         },
       }
+      stored_align := match align {
+        Some(given) => Some(alignment_value(mut state, written: given)),
+        None => None,
+      }
       index := count_node(mut state)
       document(mut state, index, doc: written.doc)
       comment(mut state, index, lines: written.comments)
@@ -1366,7 +1381,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
           distinct_: is_distinct,
           type_parameters: stored_type_parameters,
           value: stored_value,
-          align,
+          align: stored_align,
         },
       }
       Declared {
@@ -1650,6 +1665,19 @@ fn member_checks(mut state: State, position: usize, declared: Type, shared: Bool
     )
   }
   match declared {
+    TypeNamed { key, .. } => match state.world.types.get(key) {
+      Some(info) => if info.distinct_ && !is_machine_word(world: state.world, key) {
+        report(
+          mut state,
+          position,
+          message: f"`{info.name}` is a distinct type: a sum can't list it as a member, as its values carry no tag of their own: write a member that holds it, `Of{info.name}({info.name})`",
+        )
+      },
+      None => (),
+    },
+    _ => (),
+  }
+  match declared {
     TypeGeneric { .. } => {
       report(
         mut state,
@@ -1677,6 +1705,15 @@ fn member_checks(mut state: State, position: usize, declared: Type, shared: Bool
   } else {
     0
   }
+}
+
+/// Whether `key` is core's `usize`, a machine integer the number sums list (SPEC.md 12).
+fn is_machine_word(world: World, key: Id) -> Bool {
+  module_of(world, key).package == "core"
+    && match world.types.get(key) {
+      Some(info) => info.name == "usize",
+      None => false,
+    }
 }
 
 fn is_own_type(state: State, declared: Type) -> Bool {

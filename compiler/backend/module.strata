@@ -16,6 +16,8 @@ use backend.mir.{
   Unique,
   well_formed,
   first_misfit,
+  Code,
+  decode,
 }
 use backend.lower.{
   lower_program,
@@ -25,7 +27,7 @@ use backend.lower.{
   library_mismatch,
   every_check,
 }
-use backend.mir.count.{counted_program, library_misuse, finished_routine}
+use backend.mir.count.{counted_program, library_misuse, finished_code}
 use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.lent.{lent_copies, values_counting_moved}
 use backend.mir.library.{
@@ -86,6 +88,7 @@ pub fn build_llvm(
   cap disk: Files,
   cap process: Process,
 ) -> Program? ! []Report {
+  notes_allocations := (process.variable("STRATA_NOTE_ALLOCATIONS") or "") != ""
   stamp := if emits_llvm || checks_mir {
     None
   } else {
@@ -99,7 +102,14 @@ pub fn build_llvm(
         release,
         optimizes_code,
         debug,
-        libraries: libraries + ["hot"] + hot_functions,
+        libraries: libraries
+          + ["hot"]
+          + hot_functions
+          + if notes_allocations {
+            ["noted allocations"]
+          } else {
+            []
+          },
         cap disk,
         cap process,
       ),
@@ -120,6 +130,7 @@ pub fn build_llvm(
     release,
     debug,
     made_index: index,
+    notes_allocations,
   ) {
     Ok(found) => found,
     Err(problems) => {
@@ -832,26 +843,26 @@ fn finished_routines(program: Program) -> Program {
 }
 
 /// One routine of `finished_routines`.
-fn finished_at(parts: Dict[String, []CountedWord], position: usize, routine: Routine) -> Routine {
-  finished_routine(parts, routine)
+fn finished_at(parts: Dict[String, []CountedWord], position: usize, code: Code) -> Code {
+  finished_code(parts, code)
 }
 
 /// The routines of core's page allocator, and every routine they call, run with no allocation: no count operation, no call through an address, and no call of a foreign function but the words-only ones of `allocator_foreign`. A problem's message, or `None`.
 fn allocating_allocator(program: Program) -> String? {
-  mut routines: Dict[String, Routine] = Dict {}
-  for routine in program.functions {
-    mut routines.insert(key: routine.name, value: routine)
+  mut routines: Dict[String, Code] = Dict {}
+  for code in program.functions {
+    mut routines.insert(key: code.header.name, value: code)
   }
   mut waiting: []String = []
-  for routine in program.functions {
-    if routine.name.starts_with("core:pages.") {
-      mut waiting.push(routine.name)
+  for code in program.functions {
+    if code.header.name.starts_with("core:pages.") {
+      mut waiting.push(code.header.name)
     }
   }
   mut seen := set(waiting)
   while waiting.len() > 0 {
     name := mut waiting.pop() or break
-    routine := routines.get(name) or continue
+    routine := decode(code: routines.get(name) or continue)
     for block in routine.blocks {
       for instruction in block.instructions {
         match instruction.operation {
@@ -961,8 +972,8 @@ pub fn live_run(session: LiveProgram, packages: []Package, entry: String) -> Int
 fn entry_renamed(program: Program, entry: String) -> Program where it.entry == "" {
   Program {
     ...program,
-    functions: [if function.name == program.entry {
-      Routine { ...function, name: entry }
+    functions: [if function.header.name == program.entry {
+      Code { ...function, header: Routine { ...function.header, name: entry } }
     } else {
       function
     } for function in program.functions],

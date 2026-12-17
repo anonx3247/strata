@@ -41,7 +41,7 @@ use storage.files.{
   hot_functions_file,
   leaves_out_every_check,
 }
-use backend.mir.{Program, Routine}
+use backend.mir.{Program, Code}
 use backend.lower.{lower_program, lowering_index, every_check}
 use stored.index.Index
 use backend.mir.passes.{pass_names, program_after}
@@ -329,9 +329,9 @@ fn dump_mir(options: Options, loaded: LoadedProgram, cap console: Console, cap d
     },
   }
   reached := program_after(translated, pass)
-  mut kept: []Routine = []
+  mut kept: []Code = []
   for function in reached.functions {
-    if function.name.contains(options.filter) {
+    if function.header.name.contains(options.filter) {
       mut kept.push(function)
     }
   }

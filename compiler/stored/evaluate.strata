@@ -87,6 +87,7 @@ use syntax.walk.{
 use stored.index.{
   key_module,
   MadeField,
+  MadeMember,
   MadeType,
   MadeRecord,
   MadeSum,
@@ -110,10 +111,12 @@ use stored.index.{
   primitive_for_subject,
   bounds_admit,
 }
+use stored.target.{build_target, target_fact}
 use stored.layout.{
   function_layouts,
   interfaces,
   constant_value_start,
+  alignment_start,
   impl_type_parameters,
   type_definition_parameters,
   type_value_start,
@@ -126,6 +129,7 @@ use stored.types.{
   type_key,
   bind_type_parameters,
   structural_id,
+  made_member_id,
 }
 
 /// A value computed while compiling, with the type of the expression that made it.
@@ -222,6 +226,21 @@ pub fn evaluate_constant(index: Index, home: Home) -> Expression ! Unevaluated {
       Expression { type_: declared, form: written.form }
     },
     _ => NotYet { what: "a constant whose definition was not found" },
+  }
+}
+
+/// The bytes a type definition's values lie on, its `align` value evaluated (SPEC.md 10.2): 0 when it asks for none.
+pub fn alignment_bytes(index: Index, top: Definition) -> Int ! Unevaluated {
+  match top.form {
+    TypeDefinition { align: Some(given), .. } => match evaluate_closed(
+      index,
+      expression: given,
+      start:      alignment_start(top),
+    )!.form {
+      IntegerValue(bytes) => bytes,
+      _ => NotYet { what: "an `align` whose value is not an integer" },
+    },
+    _ => 0,
   }
 }
 
@@ -1301,6 +1320,12 @@ fn call(
     }
     position += 1
   }
+  match machine_fact(index: e.index, key: definition) {
+    Some(fact) => return Gave(
+      Value { type_: expression.type_ or expression, form: IntegerValue(fact) },
+    ),
+    None => {},
+  }
   result := match entry_of(index: e.index, key: definition) {
     Some(entry) => match entry {
       FunctionEntry { home } => match core_list_method(
@@ -1705,6 +1730,15 @@ fn text_method(e: Evaluation, name: String, values: []Value) -> Flow? {
   }
 }
 
+/// The build target's fact (`stored.target`) when `key` is one of core's `machine` functions that give one, whatever its body.
+fn machine_fact(index: Index, key: Id) -> Int? {
+  name := name_of(index, key)
+  if core_key(index, name: "core:machine." + name) != Some(key) {
+    return None
+  }
+  target_fact(target: build_target(), name)
+}
+
 /// One of core's integer primitives on integer values: `Add.s64.add`, `Ord.Int.lt`, `.u8.wrapping_add`.
 fn primitive(e: Evaluation, name: String, values: []Value, result_type: Expression) -> Flow {
   parts := name.split(".")
@@ -1994,7 +2028,13 @@ fn made_type_read(e: Evaluation, generic: Expression, arguments: []Expression, f
         open: false,
       },
     },
-    Ok(MadeSum(members)) => Expression { type_: None, form: SumType { members } },
+    Ok(MadeSum { members, made: made_members }) => Expression {
+      type_: None,
+      form: SumType {
+        members: members
+          + [Expression { type_: None, form: Global { key: member.id } } for member in made_members],
+      },
+    },
     Err(_) => return Stopped(
       NotYet {
         what: "a read of a type applied to arguments that are not types a type function takes",
@@ -2371,7 +2411,18 @@ pub fn made_type(index: Index, function: Id, arguments: []Expression) -> MadeTyp
     Stopped(reason) => return reason,
     _ => return NotYet { what: "a `break` or `continue` outside a loop" },
   }
-  made_of(e, value: given)
+  made := if arguments.len() == 0 {
+    Expression { type_: None, form: Global { key: function } }
+  } else {
+    Expression {
+      type_: None,
+      form: TypeApplication {
+        generic: Expression { type_: None, form: Global { key: function } },
+        arguments,
+      },
+    }
+  }
+  made_of(e, value: given, made)
 }
 
 /// The value an optional value parameter (`size: usize?`, SPEC.md 6.7) reads for its argument: `Some(n)` for an argument `n`, `None` for one left out. None when the parameter is no optional value parameter.
@@ -2403,9 +2454,9 @@ pub fn optional_value(index: Index, parameter: TypeParameter, argument: Expressi
   Value { type_: parameter.type_, form }
 }
 
-/// A `Record` or `Sum` value read as the type it describes.
-fn made_of(e: Evaluation, value: Value) -> MadeType ! Unevaluated {
-  made := match value.type_.form {
+/// A `Record` or `Sum` value read as the type it describes, `made`: the members a `Sum` makes take keys from `made` and their names.
+fn made_of(e: Evaluation, value: Value, made: Expression) -> MadeType ! Unevaluated {
+  kind := match value.type_.form {
     Global { key } => declared_name_of(e, key),
     _ => "",
   }
@@ -2413,65 +2464,112 @@ fn made_of(e: Evaluation, value: Value) -> MadeType ! Unevaluated {
     MemberValue { payload, .. } => payload,
     _ => value,
   }
-  listed := match record.form {
-    RecordValue { fields } => match fields.get(0) {
-      Some(only) => match only.value.form {
-        ListValue(items) => items,
-        _ => return NotYet { what: "a type function's value that holds no list" },
-      },
-      None => return NotYet { what: "a type function's value that holds no list" },
-    },
+  parts := match record.form {
+    RecordValue { fields } => fields,
     TypeValue(_) => return NotYet {
       what: "a type function whose value is a `Type` (only `Record` and `Sum` are made)",
     },
     _ => return NotYet { what: "a type function's value that is no `Record` or `Sum`" },
   }
-  if made == "Sum" {
+  if kind == "Sum" {
     mut members: []Expression = []
-    for item in listed {
+    for item in listed_part(e, parts, name: "members") {
       match item.form {
         TypeValue(type_) => mut members.push(type_),
         _ => return NotYet { what: "a sum member that is not a type" },
       }
     }
-    return MadeSum(members)
+    mut made_members: []MadeMember = []
+    for item in listed_part(e, parts, name: "made") {
+      mut made_members.push(made_member(e, item, made)!)
+    }
+    return MadeSum { members, made: made_members }
   }
   mut fields: []MadeField = []
-  for item in listed {
-    mut name := ""
-    mut type_: Expression? = None
-    mut public := false
-    described := match item.form {
-      MemberValue { payload, .. } => payload,
-      _ => item,
-    }
-    match described.form {
-      RecordValue { fields: parts } => {
-        for part in parts {
-          match (declared_name_of(e, key: part.field), part.value.form) {
-            ("name", TextValue(text_)) => {
-              name = text_
-            },
-            ("type_", TypeValue(found)) => {
-              type_ = Some(found)
-            },
-            ("public", AtomValue(key)) => {
-              public = Some(key) == e.true_key
-            },
-            _ => (),
-          }
-        }
-      },
-      _ => return NotYet { what: "a field that is not a `Field`" },
-    }
-    match type_ {
-      Some(found) => mut fields.push(
-        MadeField { id: structural_id(name), name, type_: found, public },
-      ),
-      None => return NotYet { what: "a field whose type is not known" },
-    }
+  for item in listed_part(e, parts, name: "fields") {
+    mut fields.push(made_field(e, item)!)
   }
   MadeRecord(fields)
+}
+
+/// The items of the list a `Record` or `Sum` value holds in its field `name`: none when it holds no such list.
+fn listed_part(e: Evaluation, parts: []FieldOfValue, name: String) -> []Value {
+  for part in parts {
+    if declared_name_of(e, key: part.field) == name {
+      match part.value.form {
+        ListValue(items) => return items,
+        _ => (),
+      }
+    }
+  }
+  []
+}
+
+/// A `Field` value read as a made field, its id derived from its name.
+fn made_field(e: Evaluation, item: Value) -> MadeField ! Unevaluated {
+  mut name := ""
+  mut type_: Expression? = None
+  mut public := false
+  described := match item.form {
+    MemberValue { payload, .. } => payload,
+    _ => item,
+  }
+  match described.form {
+    RecordValue { fields: parts } => {
+      for part in parts {
+        match (declared_name_of(e, key: part.field), part.value.form) {
+          ("name", TextValue(text_)) => {
+            name = text_
+          },
+          ("type_", TypeValue(found)) => {
+            type_ = Some(found)
+          },
+          ("public", AtomValue(key)) => {
+            public = Some(key) == e.true_key
+          },
+          _ => (),
+        }
+      }
+    },
+    _ => return NotYet { what: "a field that is not a `Field`" },
+  }
+  match type_ {
+    Some(found) => MadeField { id: structural_id(name), name, type_: found, public },
+    None => NotYet { what: "a field whose type is not known" },
+  }
+}
+
+/// A `Member` value read as a member `made` makes (SPEC.md 6.7): an atom for `AtomKind`, a record member for `RecordKind { fields }`.
+fn made_member(e: Evaluation, item: Value, made: Expression) -> MadeMember ! Unevaluated {
+  described := match item.form {
+    MemberValue { payload, .. } => payload,
+    _ => item,
+  }
+  parts := match described.form {
+    RecordValue { fields } => fields,
+    _ => return NotYet { what: "a made member that is not a `Member`" },
+  }
+  mut name := ""
+  mut fields: ([]MadeField)? = None
+  for part in parts {
+    match (declared_name_of(e, key: part.field), part.value.form) {
+      ("name", TextValue(text_)) => {
+        name = text_
+      },
+      ("kind", MemberValue { payload: { form: RecordValue { fields: kind_parts }, .. }, .. }) | ("kind", RecordValue { fields: kind_parts }) => {
+        mut found: []MadeField = []
+        for field in listed_part(e, parts: kind_parts, name: "fields") {
+          mut found.push(made_field(e, item: field)!)
+        }
+        fields = Some(found)
+      },
+      _ => (),
+    }
+  }
+  if name == "" {
+    return NotYet { what: "a made member with no name" }
+  }
+  MadeMember { id: made_member_id(table: e.index.table, made, name), name, fields }
 }
 
 /// What is known while compiling in the code being lowered (SPEC.md 6.7): the values of locals, by their binders, and the type arguments, by the nodes of the type parameters.

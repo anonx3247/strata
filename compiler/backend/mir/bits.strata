@@ -1,0 +1,84 @@
+//! Sets of small numbers as dense bit words: for dataflow over a routine's values, slots and blocks.
+
+/// A set of numbers below `64 * words.len()`: number `n` is in it when bit `n % 64` of word `n / 64` is set.
+pub type Bits = { pub words: []u64 }
+
+/// The empty set with room for the numbers below `count`.
+pub fn bits_for(count: usize) -> Bits {
+  Bits { words: filled_list(count: (count + 63) / 64, item: 0) }
+}
+
+impl Bits {
+  /// Whether `number` is in the set.
+  pub noalloc fn contains(self, _number: usize) -> Bool {
+    word := _number / 64
+    word < self.words.len() && self.words.item(word) >> u64(_number % 64) & 1 == 1
+  }
+  /// Puts `number` in the set, growing it to reach the number.
+  pub fn set(mut self, _number: usize) {
+    word := _number / 64
+    while self.words.len() <= word {
+      mut self.words.push(0)
+    }
+    found := self.words.item(word)
+    mut self.words.put(index: word, item: found | 1 << u64(_number % 64))
+  }
+  /// Takes `number` out of the set.
+  pub fn clear(mut self, _number: usize) {
+    word := _number / 64
+    if word < self.words.len() {
+      found := self.words.item(word)
+      mask := 1 << u64(_number % 64)
+      mut self.words.put(index: word, item: found ^ found & mask)
+    }
+  }
+  /// Adds every number of `other`; whether the set grew.
+  pub fn union_with(mut self, other: Bits) -> Bool {
+    while self.words.len() < other.words.len() {
+      mut self.words.push(0)
+    }
+    mut grew := false
+    for at in 0..other.words.len() {
+      before := self.words.item(at)
+      after := before | other.words.item(at)
+      if after != before {
+        mut self.words.put(index: at, item: after)
+        grew = true
+      }
+    }
+    grew
+  }
+  /// Takes out every number of `other`.
+  pub fn difference_with(mut self, other: Bits) {
+    count := if self.words.len() < other.words.len() {
+      self.words.len()
+    } else {
+      other.words.len()
+    }
+    for at in 0..count {
+      here := self.words.item(at)
+      kept := here ^ here & other.words.item(at)
+      mut self.words.put(index: at, item: kept)
+    }
+  }
+  /// The numbers in the set, in increasing order.
+  pub fn members(self) -> []usize {
+    mut found: []usize = []
+    for at in 0..self.words.len() {
+      mut word := self.words.item(at)
+      mut bit: usize = 0
+      while word != 0 {
+        if word & 1 == 1 {
+          mut found.push(at * 64 + bit)
+        }
+        word = word >> 1
+        bit += 1
+      }
+    }
+    found
+  }
+}
+
+/// An empty set holds no number.
+law empty_holds_nothing(count, number: usize)
+  holds !bits_for(count).contains(number)

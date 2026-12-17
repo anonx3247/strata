@@ -1,6 +1,7 @@
 //! Control flow made simpler, in the mid-level IR, after counting: a branch on a constant becomes a jump, a jump to a block that only jumps goes to that block's target, a block jumped to from one block alone joins it, and a block nothing reaches is left out. What LLVM's `simplifycfg` would do, done before the text is written.
 
 use backend.mir.{
+  pushed_ending,
   Program,
   Routine,
   BasicBlock,
@@ -22,6 +23,29 @@ use backend.mir.{
   LessOrEqualUnsigned,
   successors,
   well_formed,
+  BranchEnding,
+  Code,
+  CompareOpcode,
+  IntegerConstantOpcode,
+  JumpEnding,
+  block_count,
+  comparison_of,
+  constant_at,
+  defines_at,
+  end_first_of,
+  ending_at,
+  first_of,
+  instruction_count_of,
+  instructions_of,
+  jumped,
+  moved_block,
+  opcode_at,
+  repeated_instruction,
+  second_of,
+  successor_at,
+  successor_count,
+  terminator_at,
+  DropOpcode,
 }
 use backend.mir.stages.{Stage, at_stage}
 use backend.mir.model.{World, Counts, run, agree}
@@ -29,7 +53,7 @@ use backend.mir.model.{World, Counts, run, agree}
 /// A program with the control flow of each routine made simpler (`simplified_routine`).
 pub fn simplified_control(program: Program) -> Program {
   mut simplified := program
-  simplified.functions = [simplified_routine(routine) for routine in program.functions]
+  simplified.functions = [simplified_code(code) for code in program.functions]
   simplified
 }
 
@@ -47,6 +71,292 @@ pub fn simplified_routine(routine: Routine) -> Routine {
   reached := reached_blocks(routine: simplified)
   joined_in_place(mut simplified, reached)
   unreached_removed(routine: simplified)
+}
+
+/// `simplified_routine` on the flat form: ends folded and taken past empty blocks in place, blocks joined by extending or copying their ranges to the end of the code, unreached blocks dropped from the block arrays.
+pub fn simplified_code(code: Code) -> Code {
+  mut simplified := code
+  for block in 0..block_count(code) {
+    end := code_end_past_empty(code, end: code_folded_end(code, block))
+    if end != terminator_at(code, block) {
+      set_terminator(code: mut simplified, block, end)
+    }
+  }
+  reached := code_reached(code: simplified)
+  code_joined_in_place(code: mut simplified, reached)
+  code_unreached_removed(code: simplified)
+}
+
+/// `folded_end` of block `block`.
+fn code_folded_end(code: Code, block: usize) -> Terminator {
+  end := terminator_at(code, block)
+  match end {
+    Branch { condition, then, otherwise } => {
+      if then == otherwise {
+        return Jump(then)
+      }
+      match code_constant_condition(code, block, condition) {
+        Some(true) => Jump(then),
+        Some(false) => Jump(otherwise),
+        None => end,
+      }
+    },
+    _ => end,
+  }
+}
+
+/// `constant_condition` of block `block`.
+fn code_constant_condition(code: Code, block: usize, condition: ValueIndex) -> Bool? {
+  mut constants: Dict[ValueIndex, Int] = Dict {}
+  for at in instructions_of(code, block) {
+    match opcode_at(code, at) {
+      IntegerConstantOpcode => {
+        mut constants.insert(
+          key:   defines_at(code, at),
+          value: constant_at(code, number: first_of(code, at)),
+        )
+      },
+      CompareOpcode => if defines_at(code, at) == condition {
+        match (
+          constants.get(ValueIndex(first_of(code, at))),
+          constants.get(ValueIndex(second_of(code, at))),
+        ) {
+          (Some(first), Some(second)) => return compared_constants(
+            comparison: comparison_of(code, at),
+            left:       first,
+            right:      second,
+          ),
+          _ => return None,
+        }
+      },
+      _ => {},
+    }
+  }
+  None
+}
+
+/// `only_jump` of block `at`.
+fn code_only_jump(code: Code, at: BlockIndex) -> BlockIndex? {
+  if at.value >= block_count(code) || instruction_count_of(code, block: at.value) != 0 {
+    return None
+  }
+  match terminator_at(code, block: at.value) {
+    Jump(next) => next,
+    Branch { then, otherwise, .. } => if then == otherwise {
+      then
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// `past_empty` of `block`.
+fn code_past_empty(code: Code, block: BlockIndex) -> BlockIndex {
+  if code_only_jump(code, at: block) is None {
+    return block
+  }
+  mut at := block
+  mut passed: Set[usize] = Set {}
+  loop {
+    mut passed.insert(at.value)
+    match code_only_jump(code, at) {
+      Some(next) => {
+        if passed.contains(next.value) {
+          return block
+        }
+        at = next
+      },
+      None => return at,
+    }
+  }
+  at
+}
+
+/// `end_past_empty` of `end`.
+fn code_end_past_empty(code: Code, end: Terminator) -> Terminator {
+  match end {
+    Jump(target) => Jump(code_past_empty(code, block: target)),
+    Branch { condition, then, otherwise } => {
+      first := code_past_empty(code, block: then)
+      second := code_past_empty(code, block: otherwise)
+      if first == second {
+        Jump(first)
+      } else {
+        Branch { condition, then: first, otherwise: second }
+      }
+    },
+    _ => end,
+  }
+}
+
+/// Makes block `block` end with `end`, a jump or a branch.
+fn set_terminator(mut code: Code, block: usize, end: Terminator) {
+  match end {
+    Jump(target) => jumped(mut code, block, target: target.value),
+    Branch { condition, then, otherwise } => {
+      mut code.endings.put(index: block, item: BranchEnding)
+      mut code.end_first.put(index: block, item: condition.value)
+      mut code.end_second.put(index: block, item: then.value)
+      mut code.end_third.put(index: block, item: otherwise.value)
+    },
+    _ => {},
+  }
+}
+
+/// Which blocks a path from the first reaches, by index.
+fn code_reached(code: Code) -> []Bool {
+  count := block_count(code)
+  mut reached := filled_list(count, item: false)
+  if count == 0 {
+    return reached
+  }
+  reached[0] = true
+  mut waiting: []usize = [0]
+  while waiting.len() > 0 {
+    block := mut waiting.pop() or 0
+    for position in 0..successor_count(code, block) {
+      target := successor_at(code, block, position)
+      if target < count && !reached.item(target) {
+        reached[target] = true
+        mut waiting.push(target)
+      }
+    }
+  }
+  reached
+}
+
+/// Whether block `block` holds a `Drop`.
+fn code_holds_drop(code: Code, block: usize) -> Bool {
+  instructions_of(code, block).any(at -> opcode_at(code, at) == DropOpcode)
+}
+
+/// Whether every instruction of block `block` is a `Drop`.
+fn code_only_drops(code: Code, block: usize) -> Bool {
+  instructions_of(code, block).all(at -> opcode_at(code, at) == DropOpcode)
+}
+
+/// `joined_in_place` on the flat form: a block joining the next takes the next's instructions after its own (its range extended when they follow it, else both copied to the end of the code) and the next's end.
+fn code_joined_in_place(mut code: Code, reached: []Bool) {
+  count := block_count(code)
+  mut arriving: []usize = filled_list(count, item: 0)
+  if count > 0 {
+    arriving[0] = 1
+    ()
+  }
+  for block in 0..count {
+    if reached.item(block) {
+      for position in 0..successor_count(code, block) {
+        target := successor_at(code, block, position)
+        if target < count {
+          arriving[target] = arriving.item(target) + 1
+          ()
+        }
+      }
+    }
+  }
+  mut joined := filled_list(count, item: false)
+  for index in 0..count {
+    if !reached.item(index) || joined.item(index) {
+      continue
+    }
+    mut going := true
+    while going {
+      going = false
+      if ending_at(code, block: index) != JumpEnding {
+        break
+      }
+      next := end_first_of(code, block: index)
+      if next != 0
+        && next != index
+        && next < count
+        && !joined.item(next)
+        && arriving.item(next) == 1
+        && code.header.uncounted.contains(index) == code.header.uncounted.contains(next)
+        && (!code_holds_drop(code, block: index) || code_only_drops(code, block: next)) {
+        first := instructions_of(code, block: index)
+        second := instructions_of(code, block: next)
+        if first.end == second.start {
+          mut code.block_end.put(index, item: second.end)
+        } else {
+          start := code.opcodes.len()
+          if first.end != start {
+            for at in first {
+              repeated_instruction(mut code, at)
+            }
+          } else {
+            mut code.block_start.put(index, item: first.start)
+          }
+          for at in second {
+            repeated_instruction(mut code, at)
+          }
+          if first.end != start {
+            moved_block(mut code, block: index, start)
+          } else {
+            mut code.block_end.put(index, item: code.opcodes.len())
+          }
+        }
+        ending := ending_at(code, block: next)
+        first_end := code.end_first.item(next)
+        second_end := code.end_second.item(next)
+        third_end := code.end_third.item(next)
+        mut code.endings.put(index, item: ending)
+        mut code.end_first.put(index, item: first_end)
+        mut code.end_second.put(index, item: second_end)
+        mut code.end_third.put(index, item: third_end)
+        joined[next] = true
+        going = true
+      }
+    }
+  }
+}
+
+/// `unreached_removed` on the flat form: the reached blocks kept in their order, their targets and the uncounted blocks renumbered.
+fn code_unreached_removed(code: Code) -> Code {
+  reached := code_reached(code)
+  count := block_count(code)
+  mut renumbered: []usize = filled_list(count, item: 0)
+  mut kept: usize = 0
+  for block in 0..count {
+    if reached.item(block) {
+      renumbered[block] = kept
+      kept += 1
+    }
+  }
+  if kept == count {
+    return code
+  }
+  mut result := code
+  result.block_start = list_with_room(room: kept)
+  result.block_end = list_with_room(room: kept)
+  result.endings = list_with_room(room: kept)
+  result.end_first = list_with_room(room: kept)
+  result.end_second = list_with_room(room: kept)
+  result.end_third = list_with_room(room: kept)
+  mut uncounted: Set[usize] = Set {}
+  for block in 0..count {
+    if !reached.item(block) {
+      continue
+    }
+    if code.header.uncounted.contains(block) {
+      mut uncounted.insert(renumbered.item(block))
+    }
+    ending := ending_at(code, block)
+    mut first := code.end_first.item(block)
+    mut second := code.end_second.item(block)
+    mut third := code.end_third.item(block)
+    if ending == JumpEnding {
+      first = renumbered.get(first) or 0
+    } else if ending == BranchEnding {
+      second = renumbered.get(second) or 0
+      third = renumbered.get(third) or 0
+    }
+    mut result.block_start.push(code.block_start.item(block))
+    mut result.block_end.push(code.block_end.item(block))
+    pushed_ending(code: mut result, ending, first, second, third)
+  }
+  result.header.uncounted = uncounted
+  result
 }
 
 /// Law: simplifying in place gives what the passes one after the other give.

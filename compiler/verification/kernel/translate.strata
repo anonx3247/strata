@@ -186,6 +186,7 @@ use verification.kernel.decisions.{
   returning_loop_lemma,
   plus_minus_one,
   integer_recursion_lemmas,
+  with_kept_folded,
   fuel_recursion_equations,
 }
 use verification.kernel.linear_arithmetic.LARGEST_STRING_LENGTH
@@ -230,7 +231,7 @@ type InvariantLoop = {
 /// What has been translated so far: the library, and what each key became.
 pub type Translator = {
   pub library: Library,
-  index:       Index,
+  index:       Arc[Index],
   types:       Dict[String, TypeInfo],
   members:     Dict[String, MemberInfo],
   functions:   Dict[String, String],
@@ -465,7 +466,9 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
   }
   Translator {
     library,
-    index,
+    index: arc {
+      index
+    },
     types,
     members,
     functions: Dict {},
@@ -780,6 +783,7 @@ fn named_type_read(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
   match named_type_made(mut t, key) {
     Ok(term) => term,
     Err(error) => {
+      noted_failures(mut t, error)
       if error.reason.contains("refers to itself") {
         return error
       }
@@ -1874,7 +1878,9 @@ pub fn with_strings_of(t, proved: Translator) -> Translator {
   mut ready := t
   match string_ready(t: mut ready) {
     Ok(_) => ready,
-    Err(_) => t,
+    Err(error_) => {
+      t
+    },
   }
 }
 
@@ -3586,7 +3592,7 @@ fn dict_method(mut t: Translator, f: Frame, key: Id, arguments: []Argument) -> S
         Ok(_) => {
           return method
         },
-        Err(_) => {},
+        Err(error_) => noted_failures(mut t, error: error_),
       }
     }
   }
@@ -3804,7 +3810,10 @@ fn is_integer(mut t: Translator, frame: Frame, type_: Expression?) -> Bool {
   match type_ {
     Some(given) => match type_term(mut t, frame, type_: given) {
       Ok(term) => term == Name("Integer"),
-      Err(_) => false,
+      Err(error_) => {
+        noted_failures(mut t, error: error_)
+        false
+      },
     },
     None => false,
   }
@@ -3861,7 +3870,7 @@ fn calls(node: Node, key: String, table: Modules) -> Bool {
 fn value(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofError {
   end := f.next + size(ExpressionNode(e)).to_int()
   was := f.may_return
-  if was && is_push_call(t, e) {
+  if was && is_growth_call(t, e) {
     f.next = end
     return Name("trivial")
   }
@@ -4374,7 +4383,7 @@ fn changing_target(mut t: Translator, e: Expression) -> (Id, []Argument)? {
     ).len()
       > 0
       || memory_use(mut t, key: definition) == 2)
-      && !is_push(t, key: definition) {
+      && !is_growth(t, key: definition) {
       (definition, arguments)
     } else {
       None
@@ -5254,7 +5263,8 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
       saved := f
       match flat_match(mut t, mut f, subject, arms, matched, domain, result) {
         Ok(translated) => translated,
-        Err(_) => {
+        Err(error_) => {
+          noted_failures(mut t, error: error_)
           f = saved
           mut read: [](Tested, NamedTerm) = []
           for arm in arms {
@@ -5830,10 +5840,10 @@ fn is_nothing(_expression: Expression) -> Bool {
 /// A variable a statement changes: its binder's node, its name and its type.
 type Changed = { binder: Int, name: String, domain: NamedTerm }
 
-/// Whether `e` calls core's `push` on a list.
-fn is_push_call(t: Translator, e: Expression) -> Bool {
+/// Whether `e` calls core's `push` or `append` on a list.
+fn is_growth_call(t: Translator, e: Expression) -> Bool {
   match e.form {
-    Call { target: Static { definition, .. }, arguments } => is_push(t, key: definition)
+    Call { target: Static { definition, .. }, arguments } => is_growth(t, key: definition)
       && arguments.len() == 2,
     _ => false,
   }
@@ -5842,6 +5852,11 @@ fn is_push_call(t: Translator, e: Expression) -> Bool {
 /// Whether a key is core's `push` on a list.
 fn is_push(t: Translator, key: Id) -> Bool {
   Some(key) == core_key(index: t.index, name: "core:collections.List.push")
+}
+
+/// Whether a key is core's `push` or `append` on a list: a call that grows the list in place.
+fn is_growth(t: Translator, key: Id) -> Bool {
+  is_push(t, key) || Some(key) == core_key(index: t.index, name: "core:collections.List.append")
 }
 
 /// Whether a call is core's `Index.at` (`method` "at") or `Index.set` ("set") on a list.
@@ -5857,7 +5872,10 @@ fn is_list_index(
   }
   match type_info(mut t, frame: f, type_: arguments[0].value.type_) {
     Ok(info) => info.name == "List",
-    Err(_) => false,
+    Err(error_) => {
+      noted_failures(mut t, error: error_)
+      false
+    },
   }
 }
 
@@ -6141,7 +6159,7 @@ fn changed_by(
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
-        if is_push(t, key: definition) && arguments.len() == 2
+        if is_growth(t, key: definition) && arguments.len() == 2
           || is_list_put(mut t, f, key: definition, arguments)
           || dict_method(mut t, f, key: definition, arguments) == "insert" {
           note_changed(mut t, f, place: arguments[0].value, before, mut found)!
@@ -6451,17 +6469,17 @@ fn effect_inside(
           f.next = after
           return Ok([Entry { name: root.name, domain: root.domain, term, parts: None }])
         }
-        if !is_push(t, key: definition)
+        if !is_growth(t, key: definition)
           && (mutable_positions(t, key: definition).len() > 0
             || memory_use(mut t, key: definition) == 2) {
           (_, after, changed) := changing_call(mut t, mut f, definition, arguments, type_: e.type_)!
           return rebound(mut t, changed, term: after)
         }
-        if !is_push(t, key: definition) || arguments.len() != 2 {
+        if !is_growth(t, key: definition) || arguments.len() != 2 {
           if f.discards_result && quiet(mut t, f, e, start)! {
             return Ok([])
           }
-          return unsupported("a call in a statement's place that is no push onto a list")
+          return unsupported("a call in a statement's place that grows no list")
         }
         listed := arguments[0].value.type_
         items := type_arguments(mut t, frame: f, type_: listed)!
@@ -6470,17 +6488,15 @@ fn effect_inside(
         operands := values(mut t, mut f, arguments)!
         after := f.next
         f.next = at
-        appended := call(
-          function:  "List.append",
-          arguments: items
-            + [
-              operands[0],
-              call(
-                function:  "prepend",
-                arguments: items + [operands[1], call(function: "empty", arguments: items)],
-              ),
-            ],
-        )
+        added := if is_push(t, key: definition) {
+          call(
+            function:  "prepend",
+            arguments: items + [operands[1], call(function: "empty", arguments: items)],
+          )
+        } else {
+          operands[1]
+        }
+        appended := call(function: "List.append", arguments: items + [operands[0], added])
         term := updated_root(mut t, mut f, place: arguments[0].value, new: appended)!
         f.next = after
         Ok([Entry { name: root.name, domain: root.domain, term, parts: None }])
@@ -6488,7 +6504,7 @@ fn effect_inside(
       _ => if f.discards_result && quiet(mut t, f, e, start)! {
         Ok([])
       } else {
-        unsupported("a call in a statement's place that is no push onto a list")
+        unsupported("a call in a statement's place that grows no list")
       },
     },
     If { condition, then, otherwise } => {
@@ -6807,6 +6823,7 @@ fn fold_of(
     match proposition(mut t, mut f, e: clause) {
       Ok(term) => mut invariant_terms.push(term),
       Err(error) => {
+        noted_failures(mut t, error)
         invariants_read = false
         mut t.loop_refusals.push(f"an invariant is not read: {error.reason}")
       },
@@ -7100,7 +7117,10 @@ fn read_lemma(
         mut t.loop_lemmas.push(name)
         mut t.loop_lemma_variables.insert(key: name, value: free_names)
       },
-      Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
+      Err(error) => {
+        noted_failures(mut t, error)
+        mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+      },
     }
     return None
   }
@@ -7110,6 +7130,7 @@ fn read_lemma(
       name + ".passes"
     },
     Err(error) => {
+      noted_failures(mut t, error)
       mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
       None
     },
@@ -7206,7 +7227,7 @@ fn read_while_lemma(
         Ok(added) => if !unfolded.contains(added) {
           mut unfolded.push(added)
         },
-        Err(_) => {},
+        Err(error_) => noted_failures(mut t, error: error_),
       }
     }
   }
@@ -7231,7 +7252,10 @@ fn read_while_lemma(
     unfolded,
   ) {
     Ok(library) => noted_lemma(mut t, library, name, free_names),
-    Err(error) => mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}"),
+    Err(error) => {
+      noted_failures(mut t, error)
+      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+    },
   }
 }
 
@@ -7249,7 +7273,7 @@ fn read_before(mut t: Translator, f: Frame, node: Node, before: Int, mut found: 
                 domain,
               },
             ),
-            Err(_) => {},
+            Err(error_) => noted_failures(mut t, error: error_),
           }
         }
       },
@@ -7339,6 +7363,7 @@ fn repeat_of(
     match proposition(mut t, mut f, e: clause) {
       Ok(term) => mut invariant_terms.push(term),
       Err(error) => {
+        noted_failures(mut t, error)
         invariants_read = false
         mut t.loop_refusals.push(f"an invariant is not read: {error.reason}")
       },
@@ -8457,7 +8482,10 @@ fn function_added(mut t: Translator, key: Id) -> String ! ProofError {
 pub fn recursion_equations_proven(mut t: Translator, key: Id) -> Bool {
   name := match function_added(mut t, key) {
     Ok(added) => added,
-    Err(_) => return false,
+    Err(error_) => {
+      noted_failures(mut t, error: error_)
+      return false
+    },
   }
   lemmas := t.library.loop_lemmas.get(name) or []
   lemmas.contains(f"{name}.zero") && lemmas.contains(f"{name}.step")
@@ -8956,7 +8984,10 @@ fn member_read(
         } for position in mutable],
         result:  result_type,
       ),
-      Err(error) => error,
+      Err(error) => {
+        noted_failures(mut t, error)
+        error
+      },
     }
   } else {
     Name("trivial")
@@ -8987,7 +9018,7 @@ fn integer_measure(
               return measure
             }
           },
-          Err(_) => {},
+          Err(error_) => noted_failures(mut t, error: error_),
         }
       },
       _ => {},
@@ -9886,6 +9917,7 @@ pub fn law_proven(mut t: Translator, key: Id) -> Theorem ! ProofError {
   result: Theorem ! ProofError = match made {
     Ok(_) => made,
     Err(error) => {
+      noted_failures(mut t, error)
       mut t.read_when_refused.insert(key: item, value: t.reading)
       ProofError { ...error, reason: with_loop_refusals(t, reason: error.reason) }
     },
@@ -9924,9 +9956,14 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
     match law_proven(t: mut restricted, key) {
       Ok(theorem) => {
         t.read_for = restricted.read_for
+        t.library.kept_proofs = restricted.library.kept_proofs
+        t.library.kept_failures = restricted.library.kept_failures
+        t.library.kept_checks = restricted.library.kept_checks
         return Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false }
       },
       Err(error) => if error.step != "translate" {
+        t.library.kept_failures = restricted.library.kept_failures
+        noted_failures(mut t, error)
         t.read_when_refused = restricted.read_when_refused
         t.question = error.question
         return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
@@ -9938,6 +9975,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
+      noted_failures(mut t, error)
       t.question = error.question
       FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
@@ -10428,6 +10466,7 @@ fn invariant_entered(mut t: Translator, key: Id, node: usize) -> Theorem ! Proof
         return made.1
       },
       Err(error) => {
+        noted_failures(mut t, error)
         refusal = error
       },
     }
@@ -10441,7 +10480,10 @@ pub fn prove_invariant_with(mut t: Translator, key: Id, node: usize, on_entry: B
   result: []String ! ProofError = if on_entry {
     match invariant_entered(mut t, key, node) {
       Ok(theorem) => basis_of(theorem),
-      Err(error) => error,
+      Err(error) => {
+        noted_failures(mut t, error)
+        error
+      },
     }
   } else {
     match invariant_loop(mut t, key, node) {
@@ -10451,7 +10493,10 @@ pub fn prove_invariant_with(mut t: Translator, key: Id, node: usize, on_entry: B
           with_loop_refusals(t, reason: "a pass of a loop whose lemma the kernel refused"),
         ),
       },
-      Err(error) => error,
+      Err(error) => {
+        noted_failures(mut t, error)
+        error
+      },
     }
   }
   key_table := t.index.table
@@ -10483,7 +10528,9 @@ pub fn prove_by_kernel(packages: []Package, key: Id) -> Verdict {
       mut started := translator
       prove_with(t: mut started, key)
     },
-    Err(error) => FailedProof { step: error.step, goal: error.goal, reason: error.reason },
+    Err(error) => {
+      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+    },
   }
 }
 
@@ -11208,7 +11255,8 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
               fact_name := f"instance.{law_name}.{steps.len()}"
               value := match inhabitant(t, type_: target or Name("Self")) {
                 Ok(made) => [made],
-                Err(_) => {
+                Err(error_) => {
+                  noted_failures(mut t, error: error_)
                   continue
                 },
               }
@@ -11232,7 +11280,7 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
               }
             }
           },
-          Err(_) => {},
+          Err(error_) => noted_failures(mut t, error: error_),
         }
       }
     }
@@ -11272,6 +11320,7 @@ fn truncated_ready(mut t: Translator, remainder: Bool) -> String ! ProofError {
   if remainder {
     truncated_remainder_bounds(mut t)!
   }
+  t.library = with_kept_folded(library: t.library, names: [name])
   name
 }
 
@@ -11697,7 +11746,10 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
             fuel_after = Some(both.1)
             both.0
           },
-          Err(error) => error,
+          Err(error) => {
+            noted_failures(mut t, error)
+            error
+          },
         }
       } else if recursive {
         structural := recursive_value(
@@ -11711,7 +11763,8 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
         )
         match structural {
           Ok(_) => structural,
-          Err(_) => {
+          Err(error_) => {
+            noted_failures(mut t, error: error_)
             frame = start_frame
             t.integer_recursion = None
             past := f"{name_}.past_fuel"
@@ -11853,7 +11906,7 @@ fn function_made(mut t: Translator, key: Id) -> String ! ProofError {
               t.library = larger
               lemmas += equations
             },
-            Err(_) => {},
+            Err(error_) => noted_failures(mut t, error: error_),
           }
         },
         None => {},
@@ -12024,12 +12077,13 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
           steps: written,
         )!
       } else {
-        match proven(
+        attempt := proven(
           library: t.library,
           name,
           statement: for_all(binders, body: statement),
           steps:     written,
-        ) {
+        )
+        match attempt {
           Ok(done) => done,
           Err(error) => if proof is None && t.busy.len() > 0 && t.laws_proven.contains(text) {
             ladder_law(library: t.library, name, binders, statement)!
@@ -12247,5 +12301,12 @@ fn rounds_of(measure: NamedTerm, with_lemma: Bool) -> NamedTerm {
       function:  "successor",
       arguments: [call(function: "Integer.to_natural", arguments: [measure])],
     )
+  }
+}
+
+/// Keeps in `t`'s library the searches `error` met failing.
+fn noted_failures(mut t: Translator, error: ProofError) {
+  for (key, failure) in error.failed_searches {
+    mut t.library.kept_failures.insert(key, value: failure)
   }
 }

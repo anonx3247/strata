@@ -21,7 +21,7 @@ use backend.mir.{
   Nothing,
   Whole,
   Narrow,
-  Float32,
+  NarrowFloat,
   Unaligned,
   IntegerConstant,
   Extend,
@@ -91,6 +91,7 @@ use backend.mir.{
   AddOverflows,
   SubtractOverflows,
   MultiplyOverflows,
+  routines_of,
 }
 
 /// A block of the model's memory: its 64-bit words, how many places hold it (`held_for_the_run` for a block the program holds for its whole run), and whether it was freed.
@@ -107,7 +108,7 @@ pub type Reply =
 /// One call of a foreign function, by its name and its argument words as the world sees them (`seen_arguments`), and the world's reply to it.
 pub type Answer = { pub name: String, pub arguments: []Int, pub reply: Reply }
 
-/// The foreign functions of a run, as data: the reply to each call the world answers. They are the runtime's C routines, the world outside them, and what the model leaves to the machine: float arithmetic (`float.<operator>`, `float.rounded.<format>`, `llvm.<function>.f64`, `float.from32`, `float.to32`) and vector operations (`vector.<operator>`). A call the world has no answer for ends the run as `Unfinished`: the run is not judged past it.
+/// The foreign functions of a run, as data: the reply to each call the world answers. They are the runtime's C routines, the world outside them, and what the model leaves to the machine: float arithmetic (`float.<operator>`, `float.rounded.<format>`, `llvm.<function>.f64`, `float.from<format>`, `float.to<format>`) and vector operations (`vector.<operator>`). A call the world has no answer for ends the run as `Unfinished`: the run is not judged past it.
 pub type World = { pub answers: []Answer }
 
 /// A call's arguments as the world sees them: a word that is the address of a block, or of a byte inside one, is seen as 0. So no reply depends on where a block is, and a run that copies a block and a run that does not are answered alike.
@@ -304,7 +305,11 @@ pub fn bytes_written(block: ModelBlock, at, count, value: Int) -> ModelBlock? {
 pub fn access_bytes(width: MemoryWidth, held: ValueType) -> Int {
   match width {
     Narrow { size, .. } => Int(size) / 8,
-    Float32 => 4,
+    NarrowFloat { format } => if format == 32 {
+      4
+    } else {
+      2
+    },
     _ => 8 * words_of(held),
   }
 }
@@ -372,7 +377,7 @@ pub fn integer_address(program: Program, at: usize) -> Int {
 /// The address of a function: a number no block has, by the function's place among the program's routines then its foreign functions.
 pub fn function_address(program: Program, name: String) -> Int? {
   mut index := 1
-  for routine in program.functions {
+  for routine in routines_of(program) {
     if routine.name == name {
       return -index
     }
@@ -394,14 +399,14 @@ pub fn function_at(program: Program, address: Int) -> String? {
   }
   index := usize(-address - 1) except { return None }
   if index < program.functions.len() {
-    return (program.functions.get(index) or { return None }).name
+    return (program.functions.get(index) or { return None }).header.name
   }
   (program.externs.get(index - program.functions.len()) or { return None }).name
 }
 
 /// The routine of the program named `name`.
 pub fn routine_named(program: Program, name: String) -> Routine? {
-  for routine in program.functions {
+  for routine in routines_of(program) {
     if routine.name == name {
       return routine
     }
@@ -840,7 +845,13 @@ pub fn run_instruction(
             },
           ],
         ),
-        Float32 => asked(world, machine, name: "float.from32", arguments: [read], defines),
+        NarrowFloat { format } => asked(
+          world,
+          machine,
+          name:      f"float.from{format}",
+          arguments: [read],
+          defines,
+        ),
         _ => defined(machine, defines, words: split(value: read, held: instruction.gives)),
       }
     },
@@ -850,10 +861,10 @@ pub fn run_instruction(
       (at, byte) := place_of(address: base, offset, width: memory_width, held: Word)
       block := live_block(memory: machine.memory, counts, address: at) or { return bad_memory }
       stored := match memory_width {
-        Float32 => match reply_to(
+        NarrowFloat { format } => match reply_to(
           world,
           memory:    machine.memory,
-          name:      "float.to32",
+          name:      f"float.to{format}",
           arguments: words,
         ) {
           None => return Ended { outcome: Unfinished },

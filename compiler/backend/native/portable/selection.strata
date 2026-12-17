@@ -13,8 +13,10 @@ use backend.mir.{
   Aggregate,
   Bit,
   Nothing,
+  MemoryWidth,
   Whole,
   Narrow,
+  NarrowFloat,
   WrappingAdd,
   WrappingSubtract,
   ShiftLeft,
@@ -176,6 +178,8 @@ pub fn selected(
     slot_widths,
     cell_of_slot,
     constants,
+    known_words: [],
+    known_registers: [],
   }
   mut blocks: []Block = []
   positions := argument_positions(shapes: [shape_of(taken) for taken in routine.parameters])
@@ -203,6 +207,8 @@ pub fn selected(
   first_pad := u32(routine.blocks.len() + 1) except 0
   for block in routine.blocks {
     state.instructions = []
+    state.known_words = []
+    state.known_registers = []
     mut here: Set[usize] = Set {}
     mut touched: Set[usize] = Set {}
     for instruction in block.instructions {
@@ -221,10 +227,16 @@ pub fn selected(
           pad := first_pad + (u32(pads.len()) except 0)
           if with_pad(instructions: mut state.instructions, from: start, pad) {
             body := state.instructions
+            known_words := state.known_words
+            known_registers := state.known_registers
             state.instructions = []
+            state.known_words = []
+            state.known_registers = []
             selected_landing_pad(mut state, routine, cleanup, here, touched, kept)
             mut pads.push(Block { instructions: state.instructions, end: Trap })
             state.instructions = body
+            state.known_words = known_words
+            state.known_registers = known_registers
           }
         },
         None => {},
@@ -337,17 +349,19 @@ pub fn symbol_name(_name: String) -> String {
   "_" + llvm_name(_name)
 }
 
-/// What selection carries through a routine: the instructions of the block being selected, the next free virtual register, the part's symbols, the first register and the type of each value, the first register and the width of each slot (after the values'), the cell of each slot whose address is taken, and the part's constants.
+/// What selection carries through a routine: the instructions of the block being selected, the next free virtual register, the part's symbols, the first register and the type of each value, the first register and the width of each slot (after the values'), the cell of each slot whose address is taken, the part's constants, and the words the block has built with the register holding each.
 type SelectionState = {
-  instructions: []Instruction,
-  next:         u32,
-  symbols:      SymbolTable,
-  value_bases:  []u32,
-  value_types:  []ValueType,
-  slot_bases:   []u32,
-  slot_widths:  []u32,
-  cell_of_slot: Dict[usize, u32],
-  constants:    PartConstants,
+  instructions:    []Instruction,
+  next:            u32,
+  symbols:         SymbolTable,
+  value_bases:     []u32,
+  value_types:     []ValueType,
+  slot_bases:      []u32,
+  slot_widths:     []u32,
+  cell_of_slot:    Dict[usize, u32],
+  constants:       PartConstants,
+  known_words:     []Int,
+  known_registers: []u32,
 }
 
 /// Why the native backend does not select `routine` yet, or "".
@@ -441,11 +455,38 @@ fn fresh(mut state: SelectionState) -> Register {
   register
 }
 
-/// A fresh register holding the word `value`.
+/// The register the block holds `word` in, if it holds it.
+fn known_register(state: SelectionState, word: Int) -> u32? {
+  for at in 0..state.known_words.len() {
+    if state.known_words.get(at) == Some(word) {
+      return state.known_registers.get(at)
+    }
+  }
+  None
+}
+
+/// Records that the block holds `word` in register `number`, while it holds fewer than 16 words.
+fn remember(mut state: SelectionState, word: Int, number: u32) {
+  if state.known_words.len() < 16 {
+    mut state.known_words.push(word)
+    mut state.known_registers.push(number)
+  }
+}
+
+/// A register holding the word `value`: the one the block already holds it in, else a fresh one.
 fn constant_register(mut state: SelectionState, value: Int) -> Register {
-  register := fresh(mut state)
-  mut state.instructions.push(Constant { into: register, value })
-  register
+  match known_register(state, word: value) {
+    Some(number) => Virtual(number),
+    None => {
+      register := fresh(mut state)
+      mut state.instructions.push(Constant { into: register, value })
+      match register {
+        Virtual(number) => remember(mut state, word: value, number),
+        _ => {},
+      }
+      register
+    },
+  }
 }
 
 /// A fresh register holding `left` `operator` `right`.
@@ -629,7 +670,12 @@ fn selected_instruction(
       mut state.instructions.push(Constant { into: targets.get(0) or into, value: low })
       mut state.instructions.push(Constant { into: targets.get(1) or into, value: high })
     } else {
-      mut state.instructions.push(Constant { into, value: in_signed_range(value, wide: false) })
+      word := in_signed_range(value, wide: false)
+      mut state.instructions.push(Constant { into, value: word })
+      match into {
+        Virtual(number) => remember(mut state, word, number),
+        _ => {},
+      }
     },
     Extend { value, signed } => {
       low := value_register(state, value)
@@ -759,6 +805,9 @@ fn selected_instruction(
       mut state.instructions.push(Copy { into, from })
     },
     Load { address, offset, width } => {
+      if sixteen_bit_float(width) {
+        return "a load of a 16-bit float"
+      }
       base := value_register(state, value: address)
       if targets.len() > 1 && width != Whole {
         return "a load of more than a word that is not whole"
@@ -770,6 +819,9 @@ fn selected_instruction(
       }
     },
     Store { address, offset, value, width } => {
+      if sixteen_bit_float(width) {
+        return "a store of a 16-bit float"
+      }
       base := value_register(state, value: address)
       words := value_words(state, value)
       if words.len() > 1 && width != Whole {
@@ -1005,7 +1057,20 @@ fn selected_landing_pad(
     if here.contains(holder.held) || holder.held < parameters {
       words := value_words(state, value: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
-      dropped(mut state, value: held, release: holder.release)
+      match holder.released_by {
+        Some(release_value) => if here.contains(release_value.value)
+          || release_value.value < parameters {
+          routine_word := value_register(state, value: release_value)
+          call_named(
+            mut state,
+            name:      "strata.drop",
+            arguments: [held, routine_word],
+            into:      None,
+            gives:     Nothing,
+          )
+        },
+        None => dropped(mut state, value: held, release: holder.release),
+      }
     }
   }
   for holder in cleanup.slots {
@@ -1017,7 +1082,20 @@ fn selected_landing_pad(
       }
       read_slot(mut state, into: words, slot: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
-      dropped(mut state, value: held, release: holder.release)
+      match holder.released_by {
+        Some(release_value) => if here.contains(release_value.value)
+          || release_value.value < parameters {
+          routine_word := value_register(state, value: release_value)
+          call_named(
+            mut state,
+            name:      "strata.drop",
+            arguments: [held, routine_word],
+            into:      None,
+            gives:     Nothing,
+          )
+        },
+        None => dropped(mut state, value: held, release: holder.release),
+      }
     }
   }
   call_named(mut state, name: "_Unwind_Resume", arguments: [exception], into: None, gives: Nothing)
@@ -1477,4 +1555,12 @@ fn signed_multiply_overflow(mut state: SelectionState, left, right: []Register, 
   mut state.instructions.push(
     Arithmetic { into, operator: OrBits, left: unsigned_out, right: too_large },
   )
+}
+
+/// Whether a memory access is of a 16-bit float (`f16` or `bf16`), which the native backend leaves to LLVM.
+fn sixteen_bit_float(width: MemoryWidth) -> Bool {
+  match width {
+    NarrowFloat { format } => format != 32,
+    _ => false,
+  }
 }
