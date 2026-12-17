@@ -127,6 +127,7 @@ use verification.obligation.walk.{
   holds_proof_step,
   start_walk,
   walk_function,
+  may_state_ending,
   provable,
   doubt_of,
   kernel_reason,
@@ -361,8 +362,12 @@ fn end_facts(
     mut seen.insert(key)
     callees := match walk.places.get(key) {
       Some(placed) => {
-        walk_function(mut walk, placed)
-        measured := walk.stated.filter(stated -> stated.kind == Terminates)
+        measured := if may_state_ending(mut walk, key, placed) {
+          walk_function(mut walk, placed)
+          walk.stated.filter(stated -> stated.kind == Terminates)
+        } else {
+          []
+        }
         called := calls_of(mut walk, placed).named
         if measured.len() == 0 {
           mut facts.insert(key, value: EndFacts { own: true, measured: false, callees: called })

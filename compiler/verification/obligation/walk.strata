@@ -2782,6 +2782,23 @@ pub fn holds_loop(node: Node) -> Bool {
   }
 }
 
+/// Whether walking the function placed at `key` may state that it ends: it holds a loop, calls what cannot be known, or calls itself or a function whose body leads back to it. When not, its walk states no `Terminates` (`oblige` states only in the walked function's own frame).
+pub fn may_state_ending(mut walk: Walk, key: String, placed: Placed) -> Bool {
+  if holds_loop(node: DefinitionNode(placed.function)) {
+    return true
+  }
+  calls := calls_of(mut walk, placed)
+  if calls.unknown is Some(_) {
+    return true
+  }
+  for callee in calls.named + stated_calls_of(mut walk, placed).named + direct_calls(mut walk, placed) {
+    if callee == key || leads_to(mut walk, from: callee, to: key) {
+      return true
+    }
+  }
+  false
+}
+
 /// Whether the nodes at and below `node` hold an `assert` or a `lemma`: a step of a proof written in a function's body.
 pub fn holds_proof_step(node: Node) -> Bool {
   match node {
