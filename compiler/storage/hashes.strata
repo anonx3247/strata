@@ -220,8 +220,13 @@ pub fn definition_hashes(packages: []Package) -> []Hash {
   hashes
 }
 
-/// The hash of the code hashes of the definitions in `package`'s modules whose path starts with `within`, but the module `leaving`: their formatting and comments don't enter it.
-pub fn folder_hash(packages: []Package, package: String, within, leaving: []String) -> Hash {
+/// The hash of the code hashes of the definitions in `package`'s modules whose path starts with `within`, but those whose path starts with one of `leaving`: their formatting and comments don't enter it.
+pub fn folder_hash(
+  packages: []Package,
+  package: String,
+  within: []String,
+  leaving: [][]String,
+) -> Hash {
   table := modules_of(packages)
   names := key_names(packages)
   mut hash := word_hash()
@@ -231,7 +236,9 @@ pub fn folder_hash(packages: []Package, package: String, within, leaving: []Stri
         path := placed.path.path
         if path.len() >= within.len()
           && path.slice(from: 0, to: within.len()) == within
-          && path != leaving {
+          && !leaving.any(
+            left -> path.len() >= left.len() && path.slice(from: 0, to: left.len()) == left,
+          ) {
           own := Own { path: placed.path, module_id: placed.module_id, table, names }
           for definition in placed.module.definitions {
             take_hash(mut hash, taken: entry_hashes(own, definition).code_hash)

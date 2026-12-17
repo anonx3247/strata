@@ -41,6 +41,14 @@ pub noalloc fn has_slot(_rows: SlotRows, row, slot: usize) -> Bool {
   at < _rows.words.len() && _rows.words.item(at) & one << u64(slot % 64) != 0
 }
 
+/// Puts row `row` of `from` into the one row of `into`, of the same width.
+pub fn copy_row(mut into: SlotRows, from: SlotRows, row: usize) {
+  width := from.width
+  for word in 0..width {
+    mut into.words.put(index: word, item: from.words.item(row * width + word))
+  }
+}
+
 /// Row `row` of `rows`, alone.
 pub fn row_of(_rows: SlotRows, row: usize) -> SlotRows {
   width := _rows.width

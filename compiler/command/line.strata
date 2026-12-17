@@ -764,10 +764,8 @@ type Command =
     seed: String?,
     /// Read and keep no proofs in strata.proofs.
     no_cache: Bool,
-    /// Print the prover's hash: the hash of the code hashes of the definitions of `verification` (run on `compiler`).
-    prover_hash: Bool,
-    /// Print the trusted core's hash: the hash of the code hashes of the definitions of `verification.kernel.core` (run on `compiler`).
-    core_hash: Bool,
+    /// Print the hash of a part of the prover (run on `compiler`): prover, walker, static, smt, kernel or core.
+    hash: String?,
     /// Results as JSON, one object a line.
     json: Bool,
     /// The folder of the package core (else `core` in strata.toml, `$STRATA_CORE`, `$STRATA_HOME/core`, `core`).
@@ -1363,15 +1361,21 @@ pub fn without_slash(_path: String) -> String {
 }
 
 /// Core and std, then the program's package against them: the program's
-/// package is read and parsed while they load.
-pub fn load(options: Options, cap disk: Files, cap process: Process) -> LoadedProgram ! []Report {
+/// package is read and parsed while they load. Packages read from the store are left not decoded when `lazy` (`Package.pending`).
+pub fn load(
+  options: Options,
+  lazy: Bool = false,
+  cap disk: Files,
+  cap process: Process,
+) -> LoadedProgram ! []Report {
   if reads_core_or_std(options, cap process) {
-    around := load_around(options, cap disk, cap process)!
+    around := load_around(options, lazy, cap disk, cap process)!
     program := load_current(
       folder:       options.folder,
       name:         around.name,
       dependencies: around.packages,
       store:        store_of(options, cap disk, cap process),
+      lazy,
       cap disk,
     )!
     return LoadedProgram {
@@ -1380,15 +1384,18 @@ pub fn load(options: Options, cap disk: Files, cap process: Process) -> LoadedPr
       files: [program.loaded.files],
     }
   }
-  (around_now, read_now) := around_and_read(options, cap disk, cap process)
+  (around_now, read_now) := around_and_read(options, lazy, cap disk, cap process)
   around := around_now!
-  dependencies := around.dependencies or { load_dependencies(options, cap disk, cap process)! }
+  dependencies := around.dependencies or {
+    load_dependencies(options, lazy, cap disk, cap process)!
+  }
   program := match store_of(options, cap disk, cap process) {
     Some(store) => load_read_stored(
       parsed:       read_now!,
       dependencies: dependencies.direct,
       numbering:    dependencies.modules,
       store,
+      lazy,
       cap disk,
     )!,
     None => load_read(

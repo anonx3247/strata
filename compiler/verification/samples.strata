@@ -67,7 +67,8 @@ use verification.smt.facts.{
 use verification.proof_cache.{
   ProofCache,
   empty_cache,
-  prover_version,
+  deciders_now,
+  Deciders,
   encode,
   decode,
   read_cache,
@@ -224,18 +225,20 @@ fn solver_verdicts(
   mut failed: Int,
   settings: Settings,
   cap console: Console,
+  cap disk: Files,
   cap process: Process,
 ) {
   console.print("solver: one z3 process a query, 2 000 000 units")
   for which in 0..3 {
     mut store := empty_terms()
-    mut cache := empty_cache(settings.prover)
+    mut cache := empty_cache()
     match solver_sample(terms: mut store, which) {
       Ok(obligation) => match decide(
         settings,
         terms: mut store,
         mut cache,
         obligation,
+        cap disk,
         cap process,
       ) {
         Ok(outcome) => {
@@ -357,11 +360,19 @@ fn cache_step(
   clause: Int,
   other: String,
   cap console: Console,
+  cap disk: Files,
   cap process: Process,
 ) {
   mut store := empty_terms()
   match cache_sample(terms: mut store, clause, other) {
-    Ok(obligation) => match decide(settings, terms: mut store, mut cache, obligation, cap process) {
+    Ok(obligation) => match decide(
+      settings,
+      terms: mut store,
+      mut cache,
+      obligation,
+      cap disk,
+      cap process,
+    ) {
       Ok(outcome) => {
         console.print(f"        {verdict_text(outcome.verdict)} ({how_text(outcome.how)})")
         check(mut failed, label, passed: expected(outcome), cap console)
@@ -391,8 +402,10 @@ fn cache_story(
   cap disk: Files,
   cap process: Process,
 ) {
-  console.print("proof cache: verdicts by code hash, stamp and prover version; cores replayed")
-  mut cache := empty_cache(settings.prover)
+  console.print(
+    "proof cache: verdicts by code hash, stamp, statement and the version of their rung; cores replayed",
+  )
+  mut cache := empty_cache()
   cache_step(
     mut failed,
     settings,
@@ -405,6 +418,7 @@ fn cache_story(
     clause:   0,
     other:    stamp("5"),
     cap console,
+    cap disk,
     cap process,
   )
   written := encode(cache)
@@ -423,7 +437,7 @@ fn cache_story(
   match proofs_folder(cap disk) {
     Some(folder) => {
       saved := write_cache(folder, cache, cap disk)
-      cache = read_cache(folder, prover: settings.prover, cap disk)
+      cache = read_cache(folder, deciders: settings.deciders, cap disk)
       check(
         mut failed,
         label:  f"kept in {folder}/strata.proofs and read back",
@@ -432,8 +446,13 @@ fn cache_story(
       )
       check(
         mut failed,
-        label:  "another prover's cache is not read",
-        passed: read_cache(folder, prover: "another prover", cap disk).verdicts.len() == 0,
+        label:  "a verdict another version of its rung found is not read",
+        passed: read_cache(
+          folder,
+          deciders: Deciders { ...settings.deciders, solver: "another solver" },
+          cap disk,
+        ).verdicts.len()
+          == 0,
         cap console,
       )
     },
@@ -448,6 +467,7 @@ fn cache_story(
     clause:   0,
     other:    stamp("5"),
     cap console,
+    cap disk,
     cap process,
   )
   cache_step(
@@ -459,6 +479,7 @@ fn cache_story(
     clause:   0,
     other:    stamp("6"),
     cap console,
+    cap disk,
     cap process,
   )
   cache_step(
@@ -470,6 +491,7 @@ fn cache_story(
     clause:   1,
     other:    stamp("6"),
     cap console,
+    cap disk,
     cap process,
   )
   cache_step(
@@ -485,6 +507,7 @@ fn cache_story(
     clause:   2,
     other:    stamp("6"),
     cap console,
+    cap disk,
     cap process,
   )
 }
@@ -698,6 +721,7 @@ fn static_beside_solver(
   mut failed: Int,
   settings: Settings,
   cap console: Console,
+  cap disk: Files,
   cap process: Process,
 ) {
   console.print("rung 1: one pass, no search; each answer beside z3's")
@@ -708,12 +732,13 @@ fn static_beside_solver(
       Ok(sample) => {
         (name, obligation) := sample
         first := static_verdict(terms: store, obligation)
-        mut cache := empty_cache(settings.prover)
+        mut cache := empty_cache()
         second := decide(
           settings: Settings { ...settings, only: Solver },
           terms:    mut store,
           mut cache,
           obligation,
+          cap disk,
           cap process,
         )
         match second {
@@ -753,15 +778,22 @@ fn static_beside_solver(
 }
 
 /// `--rung static` lets rung 1 alone decide: what it passes up stays unknown.
-fn one_rung_alone(mut failed: Int, settings: Settings, cap console: Console, cap process: Process) {
+fn one_rung_alone(
+  mut failed: Int,
+  settings: Settings,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) {
   mut store := empty_terms()
-  mut cache := empty_cache(settings.prover)
+  mut cache := empty_cache()
   match static_sample(terms: mut store, which: 12) {
     Ok(sample) => match decide(
       settings: Settings { ...settings, only: Static },
       terms:    mut store,
       mut cache,
       obligation: sample.1,
+      cap disk,
       cap process,
     ) {
       Ok(outcome) => check(
@@ -849,11 +881,12 @@ fn verify_story(
   settings: Settings,
   options: Options,
   cap console: Console,
+  cap disk: Files,
   cap process: Process,
 ) {
   console.print("verify: each obligation up the ladder, its verdict with its rung, the counts")
   mut store := empty_terms()
-  mut cache := empty_cache(settings.prover)
+  mut cache := empty_cache()
   stated := stated_sample(mut store) except {
     check(mut failed, label: "the sample obligations are made", passed: false, cap console)
     return
@@ -866,6 +899,7 @@ fn verify_story(
       mut cache,
       stated:      stated.filter(one -> one.obligation.definition == definition),
       callees_end: true,
+      cap disk,
       cap process,
     ) {
       mut lines.push(line)
@@ -930,15 +964,16 @@ integration test the_provers_parts_pass_on_sample_terms(
   settings := Settings {
     solver: z3,
     budget: default_budget(),
-    prover: prover_version(),
+    deciders: deciders_now(solver: z3, cap process),
+    answers: None,
     only: None,
     replaying: false,
   }
-  solver_verdicts(mut failed, settings, cap console, cap process)
+  solver_verdicts(mut failed, settings, cap console, cap disk, cap process)
   cache_story(mut failed, settings, cap console, cap disk, cap process)
-  static_beside_solver(mut failed, settings, cap console, cap process)
-  one_rung_alone(mut failed, settings, cap console, cap process)
-  verify_story(mut failed, settings, options, cap console, cap process)
+  static_beside_solver(mut failed, settings, cap console, cap disk, cap process)
+  one_rung_alone(mut failed, settings, cap console, cap disk, cap process)
+  verify_story(mut failed, settings, options, cap console, cap disk, cap process)
   console.print(if failed == 0 {
     "all checks passed"
   } else {
