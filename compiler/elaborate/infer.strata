@@ -5974,14 +5974,6 @@ fn field_get(
           _ := unify(mut state, left: called.type_, right: field_type)
           return called
         }
-        if derived_contract(state) is None
-          && !(top(state, declared: record) is TypeGeneric { .. }) {
-          return refuse(
-            mut state,
-            position,
-            message: "a field's value is read with `f.get(record)` in a `derived impl`, or from a record a type function makes of the field's type (SPEC.md 6.6)",
-          )
-        }
         _ := unify(mut state, left: called.type_, right: field_type)
       },
     }
@@ -6280,11 +6272,34 @@ fn method_call(
     }
   }
   match top(state, declared: receiver.type_) {
-    TypeGeneric { .. } => {
+    TypeGeneric { index } => {
+      match contract_bound_by_method(mut state, index, name, only) {
+        Some(bounded) => {
+          state.generics = bounded
+          return method_call(mut state, position, receiver, name, only, call_mark, arguments)
+        },
+        None => (),
+      }
       message_2 := f"`{show(state, declared: receiver.type_)}` is a type parameter with no bound that has a method `{name}`"
       return refuse(mut state, position, message: message_2)
     },
     _ => (),
+  }
+  match known_contract_call(mut state, receiver: receiver.type_, name, only) {
+    Some(choice) => {
+      types.replay(solver: mut state.solver, changes: choice.changes)
+      return call_function(
+        mut state,
+        position,
+        info:          choice.info,
+        instantiation: choice.instantiation,
+        target:        choice.target,
+        receiver:      receiver,
+        call_mark,
+        arguments,
+      )
+    },
+    None => (),
   }
   match fields_of(world: state.world, declared: top(state, declared: receiver.type_)) {
     Some(fields) => if fields.any(field -> field.name == name) && only is None {
@@ -6307,6 +6322,105 @@ fn method_call(
   }
   message_3 := f"`{show(state, declared: receiver.type_)}` has no method `{name}`"
   refuse(mut state, position, message: message_3)
+}
+
+/// The type parameters in scope with the parameter `index` bound by the one contract that has a method `name` (`only` when given), when `index` is a field's or member's type known while compiling that no contract bounds (SPEC.md 6.6): a call of it is checked in each unrolled pass, as in a `derived impl`. `None` for any other parameter, or when no contract or several have such a method.
+fn contract_bound_by_method(
+  mut state: State,
+  index: usize,
+  name: String,
+  only: Id?,
+) -> ([]GenericBinder)? {
+  generic := state.generics.get(index) or { return None }
+  if !generic.known || bound_contracts(mut state, index).len() > 0 {
+    return None
+  }
+  mut contracts: []Id = []
+  for contract_method in state.world.contract_methods.get(name) or [] {
+    if (only is None || only == Some(contract_method.contract_))
+      && !contracts.contains(contract_method.contract_) {
+      mut contracts.push(contract_method.contract_)
+    }
+  }
+  if contracts.len() != 1 {
+    return None
+  }
+  mut bounded := state.generics
+  bounded[index] = GenericBinder {
+    ...generic,
+    bounds: generic.bounds + [world.ContractBound { contract_: contracts[0], arguments: [] }],
+  }
+  bounded
+}
+
+/// A call of the contract method `name` on a receiver whose type is built from a type known while compiling that no contract bounds, as `[]T` of a field's type `T` (SPEC.md 6.6): the one contract with such a method (`only` when given), its `Self` the receiver's type, the impl taken in each unrolled pass. `None` when the receiver's type mentions no such type, or no contract or several have the method.
+fn known_contract_call(mut state: State, receiver: Type, name: String, only: Id?) -> MethodChoice? {
+  if !mentions_unbound_known(state, declared: settled(solver: state.solver, declared: receiver)) {
+    return None
+  }
+  mut found: MethodChoice? = None
+  mut count: usize = 0
+  for contract_method in state.world.contract_methods.get(name) or [] {
+    if only is None || only == Some(contract_method.contract_) {
+      match (
+        state.world.contracts.get(contract_method.contract_),
+        state.world.functions.get(contract_method.method),
+      ) {
+        (Some(contract_info), Some(info)) => {
+          at := types.mark(solver: mut state.solver)
+          of_contract := bound_instantiation(
+            solver:  mut state.solver,
+            info:    contract_info,
+            subject: receiver,
+            through: BoundContract { contract_: contract_method.contract_, arguments: [] },
+          )
+          instantiation := of_contract
+            + fresh_in(solver: mut state.solver, count: info.generics - of_contract.len())
+          found = Some(
+            MethodChoice {
+              info,
+              instantiation,
+              target: Static { definition: contract_method.method, written_as: None },
+              changes: types.changes_since(solver: state.solver, at),
+            },
+          )
+          count += 1
+          types.undo(solver: mut state.solver, to: at)
+        },
+        _ => (),
+      }
+    }
+  }
+  if count == 1 {
+    found
+  } else {
+    None
+  }
+}
+
+/// Whether a type mentions a type known while compiling that no contract bounds: a field's or member's type outside a `derived impl`.
+fn mentions_unbound_known(state: State, declared: Type) -> Bool {
+  match declared {
+    TypeNamed { arguments, .. } => arguments.any(
+      argument -> mentions_unbound_known(state, declared: argument),
+    ),
+    TypeRecord { fields, .. } => fields.any(
+      field -> mentions_unbound_known(state, declared: field.type_),
+    ),
+    TypeTuple { elements } => elements.any(
+      element -> mentions_unbound_known(state, declared: element),
+    ),
+    TypeSum { members } => members.any(member -> mentions_unbound_known(state, declared: member)),
+    TypeFunction { .. } => false,
+    TypeRefined { base, .. } => mentions_unbound_known(state, declared: base),
+    TypeValue { .. } => false,
+    TypeAnyValue => false,
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => generic.known && generic.bounds.len() == 0,
+      None => false,
+    },
+    TypeVariable { .. } => false,
+  }
 }
 
 /// Whether a type is a `Mutex` (SPEC.md 10.8).
@@ -7547,19 +7661,50 @@ fn block(
 ) -> Typed {
   mark := state.locals.len()
   mut stored: []Statement = list_with_room(room: statements.len())
-  for statement in statements {
-    state.exit_facts = []
-    mut stored.push(statement_node(mut state, written: statement))
-    is_test := match statement.form {
-      WrittenEvaluate { value } => value.form is WrittenIf { .. },
-      _ => false,
+  mut at: usize = 0
+  while at < statements.len() {
+    match written_back(state, statements, at) {
+      Some(back) => {
+        before := state
+        mut trial: []Statement = []
+        bind := statements.item(at)
+        lent := match bind.form {
+          WrittenBind { pattern, value } => WrittenStatement {
+            ...bind,
+            form: WrittenBind {
+              pattern,
+              value: WrittenExpression {
+                position: value.position,
+                annotation: None,
+                form: WrittenMarked { mark: MarkedMutable, value },
+              },
+            },
+          },
+          _ => bind,
+        }
+        state.lending_back = true
+        mut trial.push(next_statement(mut state, written: lent))
+        state.lending_back = false
+        mut clear := true
+        for between in at + 1..back.end + 1 {
+          made := next_statement(mut state, written: statements.item(between))
+          if between < back.end
+            && node_reads_or_leaves(node: walk.StatementNode(made), binder: back.binder) {
+            clear = false
+          }
+          mut trial.push(made)
+        }
+        if clear {
+          stored += trial
+          at = back.end + 1
+          continue
+        }
+        state = before
+      },
+      None => (),
     }
-    if is_test {
-      for fact in state.exit_facts {
-        narrow(mut state, fact)
-      }
-    }
-    state.exit_facts = []
+    mut stored.push(next_statement(mut state, written: statements.item(at)))
+    at += 1
   }
   value := match result {
     Some(result_written) => {
@@ -7604,6 +7749,85 @@ fn block(
   }
 }
 
+/// A statement of a block, and the facts an `if` statement leaves for the ones after it.
+fn next_statement(mut state: State, written: WrittenStatement) -> Statement {
+  state.exit_facts = []
+  made := statement_node(mut state, written)
+  is_test := match written.form {
+    WrittenEvaluate { value } => value.form is WrittenIf { .. },
+    _ => false,
+  }
+  if is_test {
+    for fact in state.exit_facts {
+      narrow(mut state, fact)
+    }
+  }
+  state.exit_facts = []
+  made
+}
+
+/// Where `mut v := xs[k]` at `at` is written back by `xs[k] = v`, and the binder of `xs`: `xs` a variable, `k` read from integers and variables no statement changes.
+type WrittenBack = { end: usize, binder: usize }
+
+fn written_back(state: State, statements: []WrittenStatement, at: usize) -> WrittenBack? {
+  (name, place) := match statements.item(at).form {
+    WrittenBind { pattern, value } => match pattern.form {
+      WrittenBinding { name, .. } => if pattern.annotation is None {
+        (name, value)
+      } else {
+        return None
+      },
+      _ => return None,
+    },
+    _ => return None,
+  }
+  binder := match place.form {
+    WrittenBracket { base, items } => match base.form {
+      WrittenName { name: base_name } => if items.len() == 1
+        && fixed_key(state, key: items.item(0)) {
+        find_local(state, name: base_name)?.binder
+      } else {
+        return None
+      },
+      _ => return None,
+    },
+    _ => return None,
+  }
+  for end in at + 1..statements.len() {
+    match statements.item(end).form {
+      WrittenAssign { place: written_place, value, .. } => if same_written(
+        left:  written_place,
+        right: place,
+      )
+        && value.form == (WrittenName { name }) {
+        return WrittenBack { end, binder }
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
+/// Whether a key is integers, operators and variables bound without `mut`: it reads the same wherever it is read.
+fn fixed_key(state: State, key: WrittenExpression) -> Bool {
+  match key.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => !binding.mutable,
+      None => false,
+    },
+    WrittenInteger { .. } => true,
+    WrittenOperator { operands, .. } => {
+      for operand in operands {
+        if !fixed_key(state, key: operand) {
+          return false
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
 fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
   position := written.position
   reads_before := state.region_reads.len()
@@ -7631,7 +7855,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
           && marked.form is WrittenBracket { .. },
         _ => false,
       }
-      if lent_index && !nameless_binding(pattern) {
+      if lent_index && !nameless_binding(pattern) && !state.lending_back {
         report(
           mut state,
           position: value.position,
@@ -8906,7 +9130,7 @@ fn appended_to(
   value: WrittenExpression,
 ) -> WrittenExpression? {
   match binding.original {
-    TypeNamed { key, .. } => if key != state.core.list {
+    TypeNamed { key, .. } => if key != state.core.list && key != state.core.string {
       return None
     },
     _ => return None,
