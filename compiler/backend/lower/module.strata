@@ -7,7 +7,6 @@ use syntax.tree.{
   NodeIndex,
   Modules,
   NO_MODULE,
-  STRUCTURAL_MODULE,
   Extern,
   Function,
   Module,
@@ -7628,8 +7627,9 @@ fn lower_known_match(
             value:   item,
           ) {
             Ok(Some(locals)) => {
+              entered := entered_known(outer: saved, locals)
               l.known = locals
-              bind_known_types(mut l, locals)
+              bind_known_types(mut l, locals: entered)
               l.next = arm_start
               chosen = known_arm(mut l, mut f, arm, value, chosen)
               l.known = saved
@@ -8099,6 +8099,17 @@ fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
   place
 }
 
+/// The variables of `locals` that a pass of an unrolled loop binds itself: those not in `outer`, known around the loop.
+fn entered_known(outer, locals: Dict[usize, KnownValue]) -> Dict[usize, KnownValue] {
+  mut entered: Dict[usize, KnownValue] = Dict {}
+  for (binder, value) in locals.items() {
+    if !outer.contains(binder) {
+      mut entered.insert(key: binder, value)
+    }
+  }
+  entered
+}
+
 /// Binds each variable known while compiling that names a type to that type, for the type parameters whose binder is the variable's (SPEC.md 6.6): a `Type` to the type, a `Field` to its field's type.
 fn bind_known_types(mut l: Lowering, locals: Dict[usize, KnownValue]) {
   for binder in locals.keys() {
@@ -8251,9 +8262,10 @@ fn lower_record_comprehension(
       value: item,
     ) {
       Ok(Some(locals)) => {
+        entered := entered_known(outer: saved, locals)
         l.known = locals
-        bind_known_types(mut l, locals)
-        bind_source_field_types(mut l, locals, record)
+        bind_known_types(mut l, locals: entered)
+        bind_source_field_types(mut l, locals: entered, record)
         l.next = value_start
         built := lower_expression(mut l, mut f, expression: value)
         held := kept(mut f, value: built)
@@ -8361,9 +8373,10 @@ fn lower_unrolled_for(
   for item in items {
     match matched_known(index: l.index, known: known_now(l), pattern, start, value: item) {
       Ok(Some(locals)) => {
+        entered := entered_known(outer: saved, locals)
         l.known = locals
-        bind_known_types(mut l, locals)
-        bind_owner_field_types(mut l, locals, iterable)
+        bind_known_types(mut l, locals: entered)
+        bind_owner_field_types(mut l, locals: entered, iterable)
         make_applied_types_in(mut l, node: ExpressionNode(body))
       },
       _ => report(mut l, message: "an unrolled `for`'s pattern does not take an item"),
@@ -10443,16 +10456,6 @@ fn lower_record(
   make_record_block(mut l, mut f, tag, values, slots, align)
 }
 
-/// A member's payload fields in the order its block holds them, with their types: by id when every field is structural (a made member's, as `record_fields` orders a structural record), else as declared.
-fn payload_order(l: Lowering, payload: Expression, fields: []Field) -> ([]Id, []Expression) {
-  if fields.all(field -> field.id.module_id == STRUCTURAL_MODULE) {
-    found := record_fields(index: l.index, source: l.source, type_: payload) or []
-    ([field.id for field in found], [field.declared for field in found])
-  } else {
-    ([field.id for field in fields], [field.type_ for field in fields])
-  }
-}
-
 /// A value of a named type built from its contents, checked against the refinements of its fields' types and of its own.
 fn lower_construct(
   mut l: Lowering,
@@ -10581,7 +10584,8 @@ fn build_construct(
   match payload.form {
     RecordType { fields, .. } => match value.form {
       RecordLiteral { base, fields: given } => {
-        (declared, types) := payload_order(l, payload, fields)
+        declared := [field.id for field in fields]
+        types := [field.type_ for field in fields]
         mut owner: Home? = None
         match entry_of(index: l.index, key: named) {
           Some(entry) => match entry {
@@ -13033,11 +13037,12 @@ fn inline_list_item(mut l: Lowering, key: Id, home: Home, given: []Expression) -
   if module_text(home.module) != "core:collections" || name_of(index: l.index, key) != "at" {
     return None
   }
-  target := match home.top.form {
-    Impl { target, .. } => target,
+  (target, contract_) := match home.top.form {
+    Impl { target, contract_, .. } => (target, contract_?),
     _ => return None,
   }
-  if !is_core(l, type_: target, name: "core:collections.List") {
+  by_range := head_key(type_arguments(contract_).get(0)?) is Some(_)
+  if by_range || !is_core(l, type_: target, name: "core:collections.List") {
     return None
   }
   index_type := given.get(0)?
@@ -13286,9 +13291,10 @@ fn lower_generated_arms(
       value: item,
     ) {
       Ok(Some(locals)) => {
+        entered := entered_known(outer: saved, locals)
         l.known = locals
-        bind_known_types(mut l, locals)
-        bind_owner_field_types(mut l, locals, iterable: generator.iterable)
+        bind_known_types(mut l, locals: entered)
+        bind_owner_field_types(mut l, locals: entered, iterable: generator.iterable)
         make_applied_types_in(mut l, node: ExpressionNode(arm.body))
       },
       _ => report(mut l, message: "an arm comprehension's pattern does not take an item"),
@@ -13607,7 +13613,8 @@ fn lower_pattern(
       match payload.form {
         RecordType { fields, .. } => match inner.form {
           RecordPattern { fields: wanted_fields, .. } => {
-            (declared, types) := payload_order(l, payload, fields)
+            declared := [field.id for field in fields]
+            types := [field.type_ for field in fields]
             record := concrete(mut l, type_: pattern.type_)
             lower_field_patterns(
               mut l,
