@@ -71,6 +71,10 @@ use backend.native.portable.assembly.{
   GoTo,
   BranchIf,
   BranchCompared,
+  FastPath,
+  CountDown,
+  LoadWord,
+  StoreWord,
   BranchOverflows,
   Return,
   Trap,
@@ -90,6 +94,9 @@ use backend.native.arm64.instruction.{
   float_move_word,
   float_unary_word,
   load_store_word,
+  test_bit_word,
+  scaled_register_access_word,
+  branch_if_word,
   move_wide_word,
   multiply_add_word,
   page_address_word,
@@ -1120,7 +1127,13 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       }
       store_register(mut out, register: into, from: result_scratch())
     },
-    Call { callee, pad, .. } => {
+    Call { callee, pad, fast, .. } => {
+      match fast {
+        Some(LoadWord) => accessed_in_line(mut out, load: true),
+        Some(StoreWord) => accessed_in_line(mut out, load: false),
+        Some(change) => counted_in_line(mut out, change),
+        None => {},
+      }
       emitted_call(mut out, callee)
       match pad {
         Some(block) => mut out.call_sites.push(CallSite { at: out.words.len() - 1, pad: block }),
@@ -1128,6 +1141,111 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       }
     },
   }
+}
+
+/// The fast path of a word access at x0 plus x1 words (x2 the word stored, x0 then 0), before the call it skips: a negative offset falls through to the call.
+fn accessed_in_line(mut out: Emission, load: Bool) {
+  base := GeneralRegister { number: 0 }
+  offset := GeneralRegister { number: 1 }
+  if load {
+    put(mut out, word: test_bit_word(nonzero: true, tested: offset, bit: 63, distance: 3))
+    put(mut out, word: scaled_register_access_word(load: true, value: base, base, offset))
+    put(mut out, word: branch_by_word(link: false, distance: 2))
+  } else {
+    put(mut out, word: test_bit_word(nonzero: true, tested: offset, bit: 63, distance: 4))
+    put(
+      mut out,
+      word: scaled_register_access_word(
+        load:  false,
+        value: GeneralRegister { number: 2 },
+        base,
+        offset,
+      ),
+    )
+    put(mut out, word: move_wide_word(keep: false, inverted: false, into: base, piece: 0, shift: 0))
+    put(mut out, word: branch_by_word(link: false, distance: 2))
+  }
+}
+
+/// The fast path of a count operation on x0 (`FastPath`), before the call it skips: a word that is no block's address skips the call, a count above the threshold is changed in place and skips it, any other count falls through to the call.
+fn counted_in_line(mut out: Emission, change: FastPath) {
+  value := GeneralRegister { number: 0 }
+  count := offset_scratch()
+  address := address_scratch()
+  subtract := change == CountDown
+  threshold: u64 = if subtract {
+    1
+  } else {
+    0
+  }
+  put(mut out, word: test_bit_word(nonzero: true, tested: value, bit: 0, distance: 11))
+  put(
+    mut out,
+    word: add_immediate_word(
+      subtract:  true,
+      set_flags: true,
+      into:      register_thirty_one(),
+      from:      value,
+      amount:    256,
+      high:      true,
+    ),
+  )
+  put(mut out, word: branch_if_word(condition: IfLower, distance: 9))
+  put(
+    mut out,
+    word: add_immediate_word(
+      subtract:  true,
+      set_flags: false,
+      into:      address,
+      from:      value,
+      amount:    4,
+      high:      false,
+    ),
+  )
+  put(
+    mut out,
+    word: load_store_word(
+      load:   true,
+      access: Word32 { signed: true },
+      value:  count,
+      base:   address,
+      offset: 0,
+    ),
+  )
+  put(
+    mut out,
+    word: add_immediate_word(
+      subtract:  true,
+      set_flags: true,
+      into:      register_thirty_one(),
+      from:      count,
+      amount:    threshold,
+      high:      false,
+    ),
+  )
+  put(mut out, word: branch_if_word(condition: IfLessOrEqual, distance: 4))
+  put(
+    mut out,
+    word: add_immediate_word(
+      subtract,
+      set_flags: false,
+      into:      count,
+      from:      count,
+      amount:    1,
+      high:      false,
+    ),
+  )
+  put(
+    mut out,
+    word: load_store_word(
+      load:   false,
+      access: Word32 { signed: false },
+      value:  count,
+      base:   address,
+      offset: 0,
+    ),
+  )
+  put(mut out, word: branch_by_word(link: false, distance: 2))
 }
 
 /// A call of `callee`: a branch with link to the symbol, or to the address a register holds.
