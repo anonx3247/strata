@@ -1,0 +1,497 @@
+//! What the C compiler holds while it reads a file, its types, and the LLVM calls `backend.llvm.llvm_c` has no function for.
+
+use c.tokens.{CTokens, CTokenKind, CEnd, CNameToken}
+use backend.llvm.llvm_c.{
+  LlvmContext,
+  LlvmModule,
+  LlvmType,
+  LlvmValue,
+  LlvmBlock,
+  LlvmBuilder,
+  integer_type,
+  float_type,
+  void_type,
+  pointer_type,
+  array_type,
+  append_block,
+  position_at_end,
+  jump,
+}
+
+extern c "LLVMFunctionType" fn function_type_of(
+  result: Ptr,
+  parameters: [..]Ptr,
+  count: u32,
+  variadic: s32,
+) -> Ptr
+  requires Int(count) == Int(parameters.len())
+
+extern c "LLVMConstRealOfString" fn real_of_string(type_: Ptr, text: CString) -> Ptr
+
+extern c "LLVMConstStructInContext" fn struct_constant(
+  context: Ptr,
+  values: [..]Ptr,
+  count: u32,
+  packed: s32,
+) -> Ptr
+  requires Int(count) == Int(values.len())
+
+extern c "LLVMReplaceAllUsesWith" fn replace_all_uses(before, after: Ptr)
+
+extern c "LLVMDeleteGlobal" fn delete_global(_global: Ptr)
+
+extern c "LLVMDeleteFunction" fn delete_function(_function: Ptr)
+
+extern c "LLVMSetValueName2" fn set_value_name(value: Ptr, name: CString, length: usize)
+
+extern c "LLVMSetGlobalConstant" fn set_global_constant(global: Ptr, constant: s32)
+
+extern c "LLVMIsConstant" fn is_constant(_value: Ptr) -> s32
+
+extern c "LLVMGetFirstUse" fn first_use(_value: Ptr) -> Ptr
+
+extern c "LLVMBuildSwitch" fn build_switch(builder, value, otherwise: Ptr, cases: u32) -> Ptr
+
+extern c "LLVMAddCase" fn add_case(switch, value, block: Ptr)
+
+/// A function type, its `...` when `variadic`.
+pub fn signature(result: LlvmType, parameters: []LlvmType, variadic: Bool) -> LlvmType {
+  pointers := [parameter.pointer for parameter in parameters]
+  LlvmType {
+    pointer: function_type_of(
+      result:     result.pointer,
+      parameters: pointers.to_array(),
+      count:      u32(pointers.len()) except 0,
+      variadic:   if variadic {
+        1
+      } else {
+        0
+      },
+    ),
+  }
+}
+
+/// The float constant C writes `text`.
+pub fn constant_float(type_: LlvmType, text: String) -> LlvmValue {
+  LlvmValue { pointer: real_of_string(type_: type_.pointer, text) }
+}
+
+/// The constant of `values` one after the other, with no padding.
+pub fn packed_constant(context: LlvmContext, values: []LlvmValue) -> LlvmValue {
+  pointers := [value.pointer for value in values]
+  LlvmValue {
+    pointer: struct_constant(
+      context: context.pointer,
+      values:  pointers.to_array(),
+      count:   u32(pointers.len()) except 0,
+      packed:  1,
+    ),
+  }
+}
+
+/// Puts the global `after` in place of `before`, under its name.
+pub fn global_replaced(before, after: LlvmValue, name: String) {
+  if before.pointer != null_pointer() {
+    replace_all_uses(before: before.pointer, after: after.pointer)
+    delete_global(before.pointer)
+  }
+  set_value_name(value: after.pointer, name, length: name.byte_len())
+}
+
+pub fn function_deleted(_function: LlvmValue) {
+  delete_function(_function.pointer)
+}
+
+/// Says a global's value may change.
+pub fn made_variable(_global: LlvmValue) {
+  set_global_constant(global: _global.pointer, constant: 0)
+}
+
+pub fn is_used(_value: LlvmValue) -> Bool {
+  first_use(_value.pointer) != null_pointer()
+}
+
+pub fn constant_value(_value: LlvmValue) -> Bool {
+  is_constant(_value.pointer) != 0
+}
+
+/// A `switch` on `value` that ends the block, its cases added by `case_added`.
+pub fn switch_on(builder: LlvmBuilder, value: LlvmValue, otherwise: LlvmBlock) -> LlvmValue {
+  LlvmValue {
+    pointer: build_switch(
+      builder:   builder.pointer,
+      value:     value.pointer,
+      otherwise: otherwise.pointer,
+      cases:     8,
+    ),
+  }
+}
+
+pub fn case_added(switch, value: LlvmValue, block: LlvmBlock) {
+  add_case(switch: switch.pointer, value: value.pointer, block: block.pointer)
+}
+
+/// What sort of C type a type is.
+pub type CTypeKind =
+  | VoidType
+  | BooleanType
+  | IntegerType
+  | FloatType
+  | PointerType
+  | ArrayType
+  | RecordType
+  | FunctionType
+
+/// A C type: `inner` what a pointer points to, an array holds or a function gives; `count` an array's length; `parameters` a function's; `members` a struct's or union's; `complete` false for an array of no length, a struct with no body and a function declared `()`.
+pub type CType = {
+  pub kind:       CTypeKind,
+  pub size:       usize = 0,
+  pub alignment:  usize = 1,
+  pub signed:     Bool = false,
+  pub inner:      usize = 0,
+  pub count:      usize = 0,
+  pub parameters: []usize = [],
+  pub variadic:   Bool = false,
+  pub members:    []CMember = [],
+  pub union:      Bool = false,
+  pub complete:   Bool = true,
+}
+
+/// A member of a struct or union: `named` false for an anonymous one; `bits` 0 for one that is no bit-field.
+pub type CMember = {
+  pub name:      usize,
+  pub named:     Bool,
+  pub type_:     usize,
+  pub offset:    usize,
+  pub first_bit: usize = 0,
+  pub bit_count:      usize = 0,
+}
+
+/// The numbers of the types every file has, in the order `first_types` makes them.
+pub let VOID: usize = 0
+
+pub let BOOLEAN: usize = 1
+
+pub let CHAR: usize = 2
+
+pub let INT: usize = 6
+
+pub let UNSIGNED: usize = 7
+
+pub let LONG: usize = 8
+
+pub let UNSIGNED_LONG: usize = 9
+
+pub let FLOAT: usize = 10
+
+pub let DOUBLE: usize = 11
+
+pub let INT128: usize = 12
+
+pub fn first_types() -> []CType {
+  mut types := [CType { kind: VoidType, size: 1 }, CType { kind: BooleanType, size: 1 }]
+  for size in [1, 2, 4, 8] {
+    mut types.push(CType { kind: IntegerType, size, alignment: size, signed: true })
+    mut types.push(CType { kind: IntegerType, size, alignment: size, signed: false })
+  }
+  types
+    + [
+      CType { kind: FloatType, size: 4, alignment: 4 },
+      CType { kind: FloatType, size: 8, alignment: 8 },
+      CType { kind: RecordType, size: 16, alignment: 16 },
+    ]
+}
+
+/// The LLVM types of a context the compiler reads often.
+pub type CommonTypes = {
+  pub void:    LlvmType,
+  pub pointer: LlvmType,
+  pub byte:    LlvmType,
+  pub half:    LlvmType,
+  pub int:     LlvmType,
+  pub long:    LlvmType,
+  pub float:   LlvmType,
+  pub double:  LlvmType,
+}
+
+pub fn common_types(_context: LlvmContext) -> CommonTypes {
+  CommonTypes {
+    void: void_type(context: _context),
+    pointer: pointer_type(context: _context),
+    byte: integer_type(context: _context, width: 8),
+    half: integer_type(context: _context, width: 16),
+    int: integer_type(context: _context, width: 32),
+    long: integer_type(context: _context, width: 64),
+    float: float_type(context: _context, width: 32),
+    double: float_type(context: _context, width: 64),
+  }
+}
+
+/// A value an expression gives, or the place of one when `place` (`value` is then its address; a struct is always one). `known` is an integer constant's value; `text` the string literal it is; `bits` the width of a bit-field's place, from `first_bit`.
+pub type Operand = {
+  pub type_:     usize,
+  pub value:     LlvmValue,
+  pub place:     Bool = false,
+  pub known:     Int? = None,
+  pub text:      usize? = None,
+  pub first_bit: usize = 0,
+  pub bit_count:      usize = 0,
+}
+
+/// What a name stands for.
+pub type Symbol =
+  | Variable { pub operand: Operand }
+  | TypeName { pub type_: usize }
+  | Constant { pub value: Int }
+
+/// A function's code being built: `slots` adds to its first block, where its variables are.
+pub type Target = {
+  pub function:      LlvmValue,
+  pub result:        usize,
+  pub result_place:  LlvmValue,
+  pub labels:        Dict[usize, LlvmBlock],
+  pub breaks:        []LlvmBlock,
+  pub continues:     []LlvmBlock,
+  pub switches:      []OpenSwitch,
+}
+
+/// A `switch` whose body is being read: its `default` block, and whether that was placed.
+pub type OpenSwitch = {
+  pub switch:    LlvmValue,
+  pub type_:     usize,
+  pub otherwise: LlvmBlock,
+  pub placed:    Bool,
+}
+
+/// The compiler at a token of a file.
+pub type Compiler = {
+  pub source:    String,
+  pub tokens:    CTokens,
+  pub at:        usize,
+  pub types:     []CType,
+  pub pointers:  Dict[usize, usize],
+  pub symbols:   Dict[usize, Symbol],
+  pub tags:      Dict[usize, usize],
+  pub undo:      [](Bool, usize, Symbol?, usize?),
+  pub scopes:    []usize,
+  pub context:   LlvmContext,
+  pub module:    LlvmModule,
+  pub builder:   LlvmBuilder,
+  pub slots:     LlvmBuilder,
+  pub common:    CommonTypes,
+  pub target:    Target,
+  pub in_function: Bool,
+  /// The names of the functions defined, and of those called that take or give a struct.
+  pub defined:   Set[String],
+  pub by_struct: Set[String],
+  pub externals: Dict[String, LlvmValue],
+  /// The globals declared with no value so far, and whether each is `static`.
+  pub tentative: Dict[usize, Bool],
+  /// A block nothing runs, for code outside a function.
+  pub scratch:   LlvmBlock,
+  pub made:      usize,
+}
+
+/// The current token's kind.
+pub fn kind(_c: Compiler) -> CTokenKind {
+  kind_ahead(c: _c, offset: 0)
+}
+
+pub fn kind_ahead(c: Compiler, offset: usize) -> CTokenKind {
+  if c.at + offset < c.tokens.kinds.len() {
+    c.tokens.kinds.item(c.at + offset)
+  } else {
+    CEnd
+  }
+}
+
+/// Moves past the current token; its number.
+pub fn advance(mut _c: Compiler) -> usize {
+  number := _c.tokens.numbers.get(_c.at) or 0
+  _c.at += 1
+  number
+}
+
+/// Moves past the current token when it is `wanted`; whether it was.
+pub fn taken(mut c: Compiler, wanted: CTokenKind) -> Bool {
+  if kind(c) == wanted {
+    c.at += 1
+    true
+  } else {
+    false
+  }
+}
+
+/// `message` with the line of the current token.
+pub fn problem(c: Compiler, message: String) -> String {
+  position := c.tokens.starts.get(c.at) or 0
+  before := c.source.slice(from: 0, to: position).split("\n")
+  line := c.source.split("\n").get(before.len() - 1) or ""
+  f"line {before.len()}: {message}: {line.trimmed()}"
+}
+
+pub fn expect(mut c: Compiler, wanted: CTokenKind, shown: String) -> () ! String {
+  if taken(mut c, wanted) {
+    ()
+  } else {
+    Err(problem(c, message: f"expected `{shown}`"))
+  }
+}
+
+pub fn expect_name(mut c: Compiler) -> usize ! String {
+  if kind(c) == CNameToken {
+    Ok(advance(mut c))
+  } else {
+    Err(problem(c, message: "expected a name"))
+  }
+}
+
+pub fn name_text(c: Compiler, name: usize) -> String {
+  c.tokens.names.get(name) or ""
+}
+
+pub fn type_at(c: Compiler, type_: usize) -> CType {
+  c.types.item(type_)
+}
+
+pub fn kind_of(c: Compiler, type_: usize) -> CTypeKind {
+  c.types.item(type_).kind
+}
+
+pub fn new_type(mut c: Compiler, type_: CType) -> usize {
+  mut c.types.push(type_)
+  c.types.len() - 1
+}
+
+pub fn pointer_to(mut c: Compiler, type_: usize) -> usize {
+  match c.pointers.get(type_) {
+    Some(known) => known,
+    None => {
+      made := new_type(mut c, type_: CType { kind: PointerType, size: 8, alignment: 8, inner: type_ })
+      mut c.pointers.insert(key: type_, value: made)
+      made
+    },
+  }
+}
+
+pub fn array_of(mut c: Compiler, inner, count: usize, complete: Bool) -> usize {
+  held := type_at(c, type_: inner)
+  new_type(
+    mut c,
+    type_: CType {
+      kind: ArrayType,
+      size: held.size * count,
+      alignment: held.alignment,
+      inner,
+      count,
+      complete,
+    },
+  )
+}
+
+/// Whether a type is an integer's, a truth value's among them.
+pub fn is_integer(c: Compiler, type_: usize) -> Bool {
+  type_ >= BOOLEAN && type_ <= UNSIGNED_LONG
+}
+
+pub fn is_float(c: Compiler, type_: usize) -> Bool {
+  type_ == FLOAT || type_ == DOUBLE
+}
+
+/// The LLVM type of a scalar, or the bytes of an array or a struct.
+pub fn llvm_type(c: Compiler, type_: usize) -> LlvmType {
+  held := type_at(c, type_)
+  match held.kind {
+    VoidType => c.common.void,
+    PointerType | FunctionType => c.common.pointer,
+    FloatType => if held.size == 4 {
+      c.common.float
+    } else {
+      c.common.double
+    },
+    ArrayType | RecordType => array_type(element: c.common.byte, count: Int(held.size)),
+    _ => match held.size {
+      1 => c.common.byte,
+      2 => c.common.half,
+      4 => c.common.int,
+      _ => c.common.long,
+    },
+  }
+}
+
+/// The LLVM type of a function: a struct goes by its address, and comes back through a first parameter.
+pub fn llvm_signature(c: Compiler, type_: usize) -> LlvmType {
+  held := type_at(c, type_)
+  mut parameters: []LlvmType = []
+  if kind_of(c, type_: held.inner) == RecordType {
+    mut parameters.push(c.common.pointer)
+  }
+  for parameter in held.parameters {
+    mut parameters.push(if kind_of(c, type_: parameter) == RecordType {
+      c.common.pointer
+    } else {
+      llvm_type(c, type_: parameter)
+    })
+  }
+  signature(
+    result: if kind_of(c, type_: held.inner) == RecordType {
+      c.common.void
+    } else {
+      llvm_type(c, type_: held.inner)
+    },
+    parameters,
+    variadic: held.variadic,
+  )
+}
+
+pub fn open_scope(mut _c: Compiler) {
+  mut _c.scopes.push(_c.undo.len())
+}
+
+/// Gives the names bound since the scope opened what they stood for before.
+pub fn close_scope(mut _c: Compiler) {
+  start := mut _c.scopes.pop() or 0
+  while _c.undo.len() > start {
+    (tag, name, symbol, type_) := mut _c.undo.pop() or break
+    if tag {
+      match type_ {
+        Some(before) => mut _c.tags.insert(key: name, value: before),
+        None => mut _c.tags.remove(name),
+      }
+    } else {
+      match symbol {
+        Some(before) => mut _c.symbols.insert(key: name, value: before),
+        None => mut _c.symbols.remove(name),
+      }
+    }
+  }
+}
+
+pub fn bind(mut c: Compiler, name: usize, symbol: Symbol) {
+  if c.scopes.len() > 0 {
+    mut c.undo.push((false, name, c.symbols.get(name), None))
+  }
+  mut c.symbols.insert(key: name, value: symbol)
+}
+
+pub fn bind_tag(mut c: Compiler, name, type_: usize) {
+  if c.scopes.len() > 0 {
+    mut c.undo.push((true, name, None, c.tags.get(name)))
+  }
+  mut c.tags.insert(key: name, value: type_)
+}
+
+/// A new block of the function being built.
+pub fn block(_c: Compiler) -> LlvmBlock {
+  append_block(context: _c.context, function: _c.target.function)
+}
+
+pub fn begin(c: Compiler, block: LlvmBlock) {
+  position_at_end(builder: c.builder, block)
+}
+
+/// Ends the current block with a jump to `block` and begins it.
+pub fn flow_into(c: Compiler, block: LlvmBlock) {
+  jump(builder: c.builder, target: block)
+  begin(c, block)
+}

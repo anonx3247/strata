@@ -1,0 +1,570 @@
+//! The words of preprocessed C, read for the compiler of `c.compile`.
+
+/// What a token is: a name, a literal, the end, a punctuation mark or a keyword.
+pub type CTokenKind =
+  | CNameToken
+  | CIntegerToken
+  | CFloatToken
+  | CTextToken
+  | CEnd
+  | COpenParenthesis
+  | CCloseParenthesis
+  | COpenBrace
+  | CCloseBrace
+  | COpenBracket
+  | CCloseBracket
+  | CSemicolon
+  | CComma
+  | CDot
+  | CEllipsis
+  | CArrow
+  | CPlus
+  | CMinus
+  | CStar
+  | CSlash
+  | CPercent
+  | CAmpersand
+  | CBar
+  | CCaret
+  | CTilde
+  | CBang
+  | CAndAnd
+  | COrOr
+  | CQuestion
+  | CColon
+  | CAssign
+  | CPlusAssign
+  | CMinusAssign
+  | CStarAssign
+  | CSlashAssign
+  | CPercentAssign
+  | CAmpersandAssign
+  | CBarAssign
+  | CCaretAssign
+  | CLeftAssign
+  | CRightAssign
+  | CPlusPlus
+  | CMinusMinus
+  | CEqualEqual
+  | CBangEqual
+  | CBelow
+  | CAtMost
+  | CAbove
+  | CAtLeast
+  | CShiftLeftMark
+  | CShiftRightMark
+  | CVoid
+  | CChar
+  | CShort
+  | CInt
+  | CLong
+  | CFloatWord
+  | CDoubleWord
+  | CSigned
+  | CUnsigned
+  | CBool
+  | CStructWord
+  | CUnion
+  | CEnum
+  | CTypedefWord
+  | CExtern
+  | CStatic
+  | CIgnored
+  | CAttribute
+  | CSizeof
+  | CIf
+  | CElse
+  | CWhile
+  | CDo
+  | CFor
+  | CSwitch
+  | CCase
+  | CDefault
+  | CBreak
+  | CContinue
+  | CReturn
+  | CGoto
+  | CInt128
+  | CTypeof
+  | CStaticAssert
+  | CGeneric
+
+/// A text's tokens as arrays: the kind and the first byte of each, and the number of its name or literal in the list its kind has.
+pub type CTokens = {
+  pub kinds:    []CTokenKind,
+  pub starts:   []usize,
+  pub numbers:  []usize,
+  pub names:    []String,
+  pub integers: []CInteger,
+  pub floats:   []String,
+  pub texts:    [][]u8,
+}
+
+/// An integer literal: its value, whether it is written unsigned (`u`) or in a base other than ten, and whether it is written long (`l`).
+pub type CInteger = { pub value: Int, pub unsigned: Bool, pub based: Bool, pub long: Bool }
+
+/// The keywords by their spelling.
+fn keywords() -> Dict[String, CTokenKind] {
+  mut found: Dict[String, CTokenKind] = Dict {}
+  mut found.insert(key: "void", value: CVoid)
+  mut found.insert(key: "char", value: CChar)
+  mut found.insert(key: "short", value: CShort)
+  mut found.insert(key: "int", value: CInt)
+  mut found.insert(key: "long", value: CLong)
+  mut found.insert(key: "float", value: CFloatWord)
+  mut found.insert(key: "double", value: CDoubleWord)
+  mut found.insert(key: "signed", value: CSigned)
+  mut found.insert(key: "__signed__", value: CSigned)
+  mut found.insert(key: "__signed", value: CSigned)
+  mut found.insert(key: "unsigned", value: CUnsigned)
+  mut found.insert(key: "_Bool", value: CBool)
+  mut found.insert(key: "struct", value: CStructWord)
+  mut found.insert(key: "union", value: CUnion)
+  mut found.insert(key: "enum", value: CEnum)
+  mut found.insert(key: "typedef", value: CTypedefWord)
+  mut found.insert(key: "extern", value: CExtern)
+  mut found.insert(key: "static", value: CStatic)
+  mut found.insert(key: "const", value: CIgnored)
+  mut found.insert(key: "volatile", value: CIgnored)
+  mut found.insert(key: "restrict", value: CIgnored)
+  mut found.insert(key: "inline", value: CIgnored)
+  mut found.insert(key: "register", value: CIgnored)
+  mut found.insert(key: "auto", value: CIgnored)
+  mut found.insert(key: "_Noreturn", value: CIgnored)
+  mut found.insert(key: "__inline", value: CIgnored)
+  mut found.insert(key: "__inline__", value: CIgnored)
+  mut found.insert(key: "__restrict", value: CIgnored)
+  mut found.insert(key: "__restrict__", value: CIgnored)
+  mut found.insert(key: "__const", value: CIgnored)
+  mut found.insert(key: "__volatile__", value: CIgnored)
+  mut found.insert(key: "__volatile", value: CIgnored)
+  mut found.insert(key: "__extension__", value: CIgnored)
+  mut found.insert(key: "_Nullable", value: CIgnored)
+  mut found.insert(key: "_Nonnull", value: CIgnored)
+  mut found.insert(key: "_Null_unspecified", value: CIgnored)
+  mut found.insert(key: "__attribute__", value: CAttribute)
+  mut found.insert(key: "__asm", value: CAttribute)
+  mut found.insert(key: "__asm__", value: CAttribute)
+  mut found.insert(key: "asm", value: CAttribute)
+  mut found.insert(key: "_Alignas", value: CAttribute)
+  mut found.insert(key: "sizeof", value: CSizeof)
+  mut found.insert(key: "_Alignof", value: CSizeof)
+  mut found.insert(key: "if", value: CIf)
+  mut found.insert(key: "else", value: CElse)
+  mut found.insert(key: "while", value: CWhile)
+  mut found.insert(key: "do", value: CDo)
+  mut found.insert(key: "for", value: CFor)
+  mut found.insert(key: "switch", value: CSwitch)
+  mut found.insert(key: "case", value: CCase)
+  mut found.insert(key: "default", value: CDefault)
+  mut found.insert(key: "break", value: CBreak)
+  mut found.insert(key: "continue", value: CContinue)
+  mut found.insert(key: "return", value: CReturn)
+  mut found.insert(key: "goto", value: CGoto)
+  mut found.insert(key: "__int128", value: CInt128)
+  mut found.insert(key: "__uint128_t", value: CInt128)
+  mut found.insert(key: "__int128_t", value: CInt128)
+  mut found.insert(key: "typeof", value: CTypeof)
+  mut found.insert(key: "__typeof__", value: CTypeof)
+  mut found.insert(key: "__typeof", value: CTypeof)
+  mut found.insert(key: "_Static_assert", value: CStaticAssert)
+  mut found.insert(key: "_Generic", value: CGeneric)
+  found
+}
+
+/// The byte of `text` at `at`, 0 past its end.
+fn byte_or_zero(text: String, at: usize) -> u8 {
+  if at < text.byte_len() {
+    text.byte_at(at)
+  } else {
+    0
+  }
+}
+
+fn is_letter(_byte: u8) -> Bool {
+  _byte >= 97 && _byte <= 122 || _byte >= 65 && _byte <= 90 || _byte == 95 || _byte == 36 || _byte >= 128
+}
+
+fn is_digit(_byte: u8) -> Bool {
+  _byte >= 48 && _byte <= 57
+}
+
+/// The value of a digit of base 16, 16 for another byte.
+fn digit_value(_byte: u8) -> Int {
+  if _byte >= 48 && _byte <= 57 {
+    Int(_byte) - 48
+  } else if _byte >= 97 && _byte <= 102 {
+    Int(_byte) - 87
+  } else if _byte >= 65 && _byte <= 70 {
+    Int(_byte) - 55
+  } else {
+    16
+  }
+}
+
+/// The mark at `at`, the longest there is, and its length; length 0 for none.
+fn mark_at(text: String, at: usize) -> (CTokenKind, usize) {
+  first := byte_or_zero(text, at)
+  second := byte_or_zero(text, at: at + 1)
+  third := byte_or_zero(text, at: at + 2)
+  if first == 46 && second == 46 && third == 46 {
+    return (CEllipsis, 3)
+  }
+  if first == 60 && second == 60 && third == 61 {
+    return (CLeftAssign, 3)
+  }
+  if first == 62 && second == 62 && third == 61 {
+    return (CRightAssign, 3)
+  }
+  if first == 45 && second == 62 {
+    return (CArrow, 2)
+  }
+  if first == 38 && second == 38 {
+    return (CAndAnd, 2)
+  }
+  if first == 124 && second == 124 {
+    return (COrOr, 2)
+  }
+  if first == 43 && second == 61 {
+    return (CPlusAssign, 2)
+  }
+  if first == 45 && second == 61 {
+    return (CMinusAssign, 2)
+  }
+  if first == 42 && second == 61 {
+    return (CStarAssign, 2)
+  }
+  if first == 47 && second == 61 {
+    return (CSlashAssign, 2)
+  }
+  if first == 37 && second == 61 {
+    return (CPercentAssign, 2)
+  }
+  if first == 38 && second == 61 {
+    return (CAmpersandAssign, 2)
+  }
+  if first == 124 && second == 61 {
+    return (CBarAssign, 2)
+  }
+  if first == 94 && second == 61 {
+    return (CCaretAssign, 2)
+  }
+  if first == 43 && second == 43 {
+    return (CPlusPlus, 2)
+  }
+  if first == 45 && second == 45 {
+    return (CMinusMinus, 2)
+  }
+  if first == 61 && second == 61 {
+    return (CEqualEqual, 2)
+  }
+  if first == 33 && second == 61 {
+    return (CBangEqual, 2)
+  }
+  if first == 60 && second == 61 {
+    return (CAtMost, 2)
+  }
+  if first == 62 && second == 61 {
+    return (CAtLeast, 2)
+  }
+  if first == 60 && second == 60 {
+    return (CShiftLeftMark, 2)
+  }
+  if first == 62 && second == 62 {
+    return (CShiftRightMark, 2)
+  }
+  if first == 40 {
+    return (COpenParenthesis, 1)
+  }
+  if first == 41 {
+    return (CCloseParenthesis, 1)
+  }
+  if first == 123 {
+    return (COpenBrace, 1)
+  }
+  if first == 125 {
+    return (CCloseBrace, 1)
+  }
+  if first == 91 {
+    return (COpenBracket, 1)
+  }
+  if first == 93 {
+    return (CCloseBracket, 1)
+  }
+  if first == 59 {
+    return (CSemicolon, 1)
+  }
+  if first == 44 {
+    return (CComma, 1)
+  }
+  if first == 46 {
+    return (CDot, 1)
+  }
+  if first == 43 {
+    return (CPlus, 1)
+  }
+  if first == 45 {
+    return (CMinus, 1)
+  }
+  if first == 42 {
+    return (CStar, 1)
+  }
+  if first == 47 {
+    return (CSlash, 1)
+  }
+  if first == 37 {
+    return (CPercent, 1)
+  }
+  if first == 38 {
+    return (CAmpersand, 1)
+  }
+  if first == 124 {
+    return (CBar, 1)
+  }
+  if first == 94 {
+    return (CCaret, 1)
+  }
+  if first == 126 {
+    return (CTilde, 1)
+  }
+  if first == 33 {
+    return (CBang, 1)
+  }
+  if first == 63 {
+    return (CQuestion, 1)
+  }
+  if first == 58 {
+    return (CColon, 1)
+  }
+  if first == 61 {
+    return (CAssign, 1)
+  }
+  if first == 60 {
+    return (CBelow, 1)
+  }
+  if first == 62 {
+    return (CAbove, 1)
+  }
+  (CEnd, 0)
+}
+
+/// Adds the bytes of the code point `point` in UTF-8.
+fn push_code_point(mut bytes: []u8, point: Int) {
+  match String.from_code_point(point) {
+    Some(text) => mut bytes.append(text.bytes()),
+    None => {},
+  }
+}
+
+/// The bytes of the literal whose opening quote is at `opening`, its escapes read, and the place after its closing quote.
+fn literal_bytes(text: String, opening: usize) -> ([]u8, usize) {
+  quote := byte_or_zero(text, at: opening)
+  mut bytes: []u8 = []
+  mut at := opening + 1
+  while at < text.byte_len() && text.byte_at(at) != quote {
+    byte := text.byte_at(at)
+    at += 1
+    if byte != 92 {
+      mut bytes.push(byte)
+      continue
+    }
+    escape := byte_or_zero(text, at)
+    at += 1
+    if escape == 120 || escape == 117 || escape == 85 {
+      mut value := 0
+      while digit_value(byte_or_zero(text, at)) < 16 {
+        value = value * 16 + digit_value(byte_or_zero(text, at))
+        at += 1
+      }
+      if escape == 120 {
+        mut bytes.push(u8(value % 256) except 0)
+      } else {
+        push_code_point(mut bytes, point: value)
+      }
+    } else if escape >= 48 && escape <= 55 {
+      mut value := Int(escape) - 48
+      mut read := 1
+      while read < 3 && digit_value(byte_or_zero(text, at)) < 8 {
+        value = value * 8 + digit_value(byte_or_zero(text, at))
+        at += 1
+        read += 1
+      }
+      mut bytes.push(u8(value % 256) except 0)
+    } else {
+      mut bytes.push(match escape {
+        110 => 10,
+        116 => 9,
+        114 => 13,
+        97 => 7,
+        98 => 8,
+        102 => 12,
+        118 => 11,
+        101 => 27,
+        _ => escape,
+      })
+    }
+  }
+  (bytes, at + 1)
+}
+
+/// The tokens of preprocessed C text; a line that starts with `#` is passed over. Else the first byte no token starts with.
+pub fn c_tokens(_text: String) -> CTokens ! String {
+  words := keywords()
+  mut name_numbers: Dict[String, usize] = Dict {}
+  mut tokens := CTokens {
+    kinds: [],
+    starts: [],
+    numbers: [],
+    names: [],
+    integers: [],
+    floats: [],
+    texts: [],
+  }
+  count := _text.byte_len()
+  mut at: usize = 0
+  while at < count {
+    byte := _text.byte_at(at)
+    start := at
+    if byte <= 32 {
+      at += 1
+      continue
+    }
+    if byte == 35 {
+      while at < count && _text.byte_at(at) != 10 {
+        at += 1
+      }
+      continue
+    }
+    if (byte == 76 || byte == 117 || byte == 85)
+      && (byte_or_zero(text: _text, at: at + 1) == 34 || byte_or_zero(text: _text, at: at + 1) == 39) {
+      return Err("wide character literals are not supported")
+    }
+    mut kind := CEnd
+    mut number: usize = 0
+    if is_letter(byte) {
+      while at < count && (is_letter(_text.byte_at(at)) || is_digit(_text.byte_at(at))) {
+        at += 1
+      }
+      word := _text.slice(from: start, to: at)
+      match words.get(word) {
+        Some(found) => {
+          kind = found
+        },
+        None => {
+          kind = CNameToken
+          number = match name_numbers.get(word) {
+            Some(known) => known,
+            None => {
+              made := tokens.names.len()
+              mut tokens.names.push(word)
+              mut name_numbers.insert(key: word, value: made)
+              made
+            },
+          }
+        },
+      }
+    } else if is_digit(byte) || byte == 46 && is_digit(byte_or_zero(text: _text, at: at + 1)) {
+      hexadecimal := byte == 48 && (byte_or_zero(text: _text, at: at + 1) | 32) == 120
+      mut floating := false
+      while at < count {
+        next := _text.byte_at(at)
+        sign_follows := byte_or_zero(text: _text, at: at + 1) == 43
+          || byte_or_zero(text: _text, at: at + 1) == 45
+        exponent := if hexadecimal {
+          (next | 32) == 112
+        } else {
+          (next | 32) == 101
+        }
+        if next == 46 || exponent {
+          floating = true
+        }
+        if exponent && sign_follows {
+          at += 2
+        } else if next == 46 || is_letter(next) || is_digit(next) {
+          at += 1
+        } else {
+          break
+        }
+      }
+      if floating {
+        kind = CFloatToken
+        number = tokens.floats.len()
+        mut tokens.floats.push(_text.slice(from: start, to: at))
+      } else {
+        kind = CIntegerToken
+        number = tokens.integers.len()
+        mut tokens.integers.push(integer_of(text: _text, start, end: at))
+      }
+    } else if byte == 34 {
+      (bytes, end) := literal_bytes(text: _text, opening: at)
+      kind = CTextToken
+      number = tokens.texts.len()
+      mut tokens.texts.push(bytes)
+      at = end
+    } else if byte == 39 {
+      (bytes, end) := literal_bytes(text: _text, opening: at)
+      mut value := 0
+      for each in bytes {
+        value = value * 256 + Int(each)
+      }
+      if bytes.len() == 1 && value > 127 {
+        value -= 256
+      }
+      kind = CIntegerToken
+      number = tokens.integers.len()
+      mut tokens.integers.push(CInteger { value, unsigned: false, based: false, long: false })
+      at = end
+    } else {
+      (mark, length) := mark_at(text: _text, at)
+      if length == 0 {
+        return Err(f"a byte no C token starts with: {byte}")
+      }
+      kind = mark
+      at += length
+    }
+    mut tokens.kinds.push(kind)
+    mut tokens.starts.push(start)
+    mut tokens.numbers.push(number)
+  }
+  mut tokens.kinds.push(CEnd)
+  mut tokens.starts.push(count)
+  mut tokens.numbers.push(0)
+  Ok(tokens)
+}
+
+/// The integer literal written from `start` to `end`.
+fn integer_of(text: String, start, end: usize) -> CInteger {
+  second := byte_or_zero(text, at: start + 1) | 32
+  zero := byte_or_zero(text, at: start) == 48
+  base: Int = if zero && second == 120 {
+    16
+  } else if zero && second == 98 {
+    2
+  } else if zero && end > start + 1 {
+    8
+  } else {
+    10
+  }
+  skipped: usize = match base {
+    10 => 0,
+    8 => 1,
+    _ => 2,
+  }
+  mut at := start + skipped
+  mut value := 0
+  while at < end && digit_value(byte_or_zero(text, at)) < base {
+    value = value * base + digit_value(byte_or_zero(text, at))
+    at += 1
+  }
+  mut unsigned := false
+  mut long := false
+  while at < end {
+    if (byte_or_zero(text, at) | 32) == 117 {
+      unsigned = true
+    } else {
+      long = true
+    }
+    at += 1
+  }
+  CInteger { value, unsigned, based: base != 10, long }
+}
