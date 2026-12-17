@@ -369,7 +369,14 @@ use stored.evaluate.{
   literal as literal_of,
 }
 use syntax.bounds.Bounds
-use stored.made.{with_made_types, made_from, open_applications_in, Unmade, is_closed}
+use stored.made.{
+  with_made_types,
+  made_from,
+  open_applications_in,
+  Unmade,
+  is_closed,
+  source_field_type,
+}
 use stored.index.{
   key_module,
   Index,
@@ -7641,7 +7648,10 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
     Some(fields) => join(parts: [field_.name for field_ in fields], separator: ", "),
     None => "no fields known",
   }
-  report(mut l, message: f"`get` reads no field `{name}` of {type_key(subject, table: key_table)}, which has: {held}")
+  report(
+    mut l,
+    message: f"`get` reads no field `{name}` of {type_key(subject, table: key_table)}, which has: {held}",
+  )
   base
 }
 
@@ -7789,7 +7799,7 @@ fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
       if at > 0 {
         own := constant(b: mut f.builder, value: member_tag)
         same := emit_compare(b: mut f.builder, gives: Bit, comparison: Equal, left: tag, right: own)
-        wide := emit_extend(b: mut f.builder, gives: Word, value: same, signed: false)
+        wide := emit_bit_word(b: mut f.builder, gives: Word, value: same)
         step := constant(b: mut f.builder, value: at)
         counted := emit_word_arithmetic(
           b:        mut f.builder,
@@ -7825,6 +7835,26 @@ fn bind_known_types(mut l: Lowering, locals: Dict[usize, KnownValue]) {
           Some(named) => bind(mut l, key: binder, value: named),
           None => (),
         },
+      },
+      None => (),
+    }
+  }
+}
+
+/// Rebinds each field variable of a comprehension building `record`, a type function's application, to the type its made field was made from, the type the checker gave it (`source_field_type`).
+fn bind_source_field_types(mut l: Lowering, locals: Dict[usize, KnownValue], record: Expression) {
+  for binder in locals.keys() {
+    match locals.get(binder) {
+      Some(value) => match field_type_of(l, value) {
+        Some(named) => match source_field_type(
+          index: l.index,
+          record,
+          made_field: concrete(l, type_: named),
+        ) {
+          Some(source) => bind(mut l, key: binder, value: source),
+          None => (),
+        },
+        None => (),
       },
       None => (),
     }
@@ -7935,6 +7965,7 @@ fn lower_record_comprehension(
       Ok(Some(locals)) => {
         l.known = locals
         bind_known_types(mut l, locals)
+        bind_source_field_types(mut l, locals, record)
         l.next = value_start
         built := lower_expression(mut l, mut f, expression: value)
         held := kept(mut f, value: built)
@@ -15080,17 +15111,19 @@ fn make_applied_types_in(mut l: Lowering, node: Node) {
     return
   }
   mut unmade: []Unmade = []
-  l.index = made_from(index: l.index, applications: pending, unmade: mut unmade)
+  l.index = made_from(index: l.index, applications: pending, mut unmade)
   report_unmade(mut l, unmade)
 }
 
 /// Makes a type a type function applies to known arguments, when no step before made it (an impl's own type, say), reporting why if it can't be made.
 fn made_if_missing(mut l: Lowering, type_: Expression) {
-  if !(type_.form is TypeApplication) || !is_closed(type_) || l.index.made.contains(identity_of(type_)) {
+  if !(type_.form is TypeApplication)
+    || !is_closed(type_)
+    || l.index.made.contains(identity_of(type_)) {
     return
   }
   mut unmade: []Unmade = []
-  l.index = made_from(index: l.index, applications: [type_], unmade: mut unmade)
+  l.index = made_from(index: l.index, applications: [type_], mut unmade)
   report_unmade(mut l, unmade)
 }
 

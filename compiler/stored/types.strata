@@ -334,11 +334,18 @@ fn names_of(index: Index, module: ModulePath) -> Dict[Id, String] {
   }
 }
 
-/// The fields of the record a type's values are, in the order their block holds them. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
+/// The fields of the record a type's values are, in the order their block holds them: by name for a structural or a made record, so that a made record read as a structural one is laid out the same. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
 pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]RecordField)? {
   match type_.form {
     Refinement { base, .. } => record_fields(index, source, type_: base),
-    RecordType { fields, .. } => by_name(fields_of(names: source.names, bindings: Dict {}, fields)),
+    RecordType { fields, .. } => by_name([RecordField {
+      ...field,
+      name: if field.name == "" {
+        index.names.get(field.id) or ""
+      } else {
+        field.name
+      },
+    } for field in fields_of(names: source.names, bindings: Dict {}, fields)]),
     _ => match head_key(type_) {
       Some(key) => match entry_of(index, key) {
         Some(entry) => match entry {
@@ -346,11 +353,13 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
             TypeDefinition { value, .. } => {
               match index.made.get(identity_of(type_)) {
                 Some(MadeRecord(made)) => {
-                  return [RecordField {
-                    id: field.id,
-                    name: field.name,
-                    declared: field.type_,
-                  } for field in made]
+                  return by_name(
+                    [RecordField {
+                      id: field.id,
+                      name: field.name,
+                      declared: field.type_,
+                    } for field in made],
+                  )
                 },
                 _ => (),
               }
