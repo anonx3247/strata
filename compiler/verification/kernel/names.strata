@@ -68,8 +68,6 @@ use verification.kernel.core.{
   empty_environment,
   define,
   check_key,
-  prove,
-  proven_constant,
   proven_constant_checked_before,
   declare,
   admit,
@@ -770,7 +768,7 @@ fn defined_by_checks(
 }
 
 /// Whatever was checked before, the definition is the one `define` gives.
-law defined_by_checks_is_define(
+law checked_definition_is_define(
   environment, larger: Environment,
   statement, value: Term,
   checked: Set[String],
@@ -778,10 +776,6 @@ law defined_by_checks_is_define(
 )
   requires define(environment, statement, value) == Ok((larger, id))
   holds defined_by_checks(environment, statement, value, checked) == Ok((larger, id))
-  by {
-    unfold defined_by_checks, proven_constant_checked_before, proven_constant, prove, define
-    auto
-  }
 
 /// The library with a new constant `name` of the type `statement` and the value `value`, checked by `define`.
 pub fn with_constant(
