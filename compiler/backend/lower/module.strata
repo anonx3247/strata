@@ -3827,6 +3827,9 @@ fn sum_definition_words(mut l: Lowering, key: Id) -> usize {
           needs_block = needs_block
             || (payload.form is RecordType { .. })
             || word_wrapper_of(mut l, member: id, payload) is InBlock
+          if counted_fields(mut l, payload) > counted_limit() {
+            return 0
+          }
           if words > widest {
             widest = words
           }
@@ -3860,6 +3863,28 @@ fn member_words(mut l: Lowering, payload: Expression) -> usize {
       0
     },
   }
+}
+
+/// How many counted words a member's contents hold in its block: those of its record's fields, else of the one value it wraps.
+fn counted_fields(mut l: Lowering, payload: Expression) -> usize {
+  match payload.form {
+    RecordType { fields, .. } => counted_among(mut l, types: [field.type_ for field in fields]),
+    _ => counted_among(mut l, types: [payload]),
+  }
+}
+
+/// How many counted words values of `types` hold, each held in place or one word.
+fn counted_among(mut l: Lowering, types: []Expression) -> usize {
+  mut counted: usize = 0
+  for type_ in types {
+    plain := without_names(index: l.index, type_: concrete(mut l, type_))
+    if held_words(mut l, type_: plain, depth: 0) > 0 {
+      counted += counted_held(mut l, type_: plain, depth: 0)
+    } else if !plain_scalar(mut l, type_: plain, depth: 0) && counted_word(mut l, type_: plain) {
+      counted += 1
+    }
+  }
+  counted
 }
 
 /// Whether a member of a sum held in place may hold a value of a type in its words: not a wide integer, a vector, nor a sum held in place.
@@ -3904,6 +3929,7 @@ fn made_sum_words(mut l: Lowering) -> Dict[Id, usize] {
                   fits = fits && stored_in_words(mut l, type_: field.type_)
                   mut types.push(field.type_)
                 }
+                fits = fits && counted_among(mut l, types) <= counted_limit()
                 widest = widest.max(slot_words(record_slots(mut l, types)))
               },
               None => {},
@@ -4043,7 +4069,7 @@ fn fill_sum_words(mut l: Lowering, types: []Id) {
 
 /// The most counted words a record held in place holds: each copy of it counts each of them, where a block is counted once.
 fn counted_limit() -> usize {
-  4
+  1
 }
 
 /// Whether a value of a type is one word that may be the address of a counted block, which a record held in place can hold: a text, an `Int`, a list, a record or tuple held in a block, a sum, a function. Not a channel's end, whose count is the runtime's, nor a type parameter.
