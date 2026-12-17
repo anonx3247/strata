@@ -82,7 +82,9 @@ pub fn attempted(
   mut modules: []ModuleWork = spread(context: known, items: known.opened, work: with_interfaces)
   types := with_predicates(types: known.types, modules)
   for at in 0..modules.len() {
-    modules[at].state.solver.types.shared_predicates = types.shared_predicates
+    mut working := modules[at]
+    working.state.solver.types.shared_predicates = types.shared_predicates
+    modules[at] = working
   }
   early := type_functions_ready(mut modules, written, dependencies)
   checked: []CheckedModule = spread(context: early, items: modules, work: with_definitions)
@@ -485,7 +487,9 @@ fn type_functions_ready(
       place += 1
       (module, at) := place_of(modules, key) or continue
       interface := modules[module].interfaces[at] or continue
-      definition := with_bodies(state: mut modules[module].state, interface)
+      mut working := modules[module]
+      definition := with_bodies(state: mut working.state, interface)
+      modules[module] = working
       mut early.insert(key, value: definition)
       for named in called_from(meanings, node: walk.DefinitionNode(definition)) {
         if !waiting.contains(named) {
@@ -504,12 +508,14 @@ fn type_functions_ready(
   }
   index := build_index(dependencies + [own])
   for at in 0..modules.len() {
-    modules[at].state.solver.meanings.index = Some(index)
-    applications := modules[at].state.applications
-    modules[at].state.applications = []
+    mut working := modules[at]
+    working.state.solver.meanings.index = Some(index)
+    applications := working.state.applications
+    working.state.applications = []
     for (position, type_) in applications {
-      applied_here(state: mut modules[at].state, position, type_)
+      applied_here(state: mut working.state, position, type_)
     }
+    modules[at] = working
   }
   early
 }
