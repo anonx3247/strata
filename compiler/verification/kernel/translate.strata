@@ -251,7 +251,9 @@ pub type Translator = {
   members:     Dict[String, MemberInfo],
   functions:   Dict[String, String],
   laws:        Dict[String, Theorem],
-  busy:        []String,
+  /// The laws of contracts proven at impls, by their library names.
+  instance_laws: Set[String],
+  busy:          []String,
   /// The types being made, the innermost last.
   making: []String,
   /// The types being made together, as one group.
@@ -411,6 +413,7 @@ type Learning =
   | LoopsRefused { key: String, refusals: []String }
   | LoopsWithInvariants { key: String, loops: []InvariantLoop, body: NamedTerm }
   | LemmasOf { function: String, lemmas: []String }
+  | InstanceProven { law_: String, reads: []Id }
 
 /// A function that calls itself at its integer parameter `counted` minus 1: its value when `counted <= 0`, and otherwise, with each call of itself as `again` at the same arguments.
 type IntegerRecursion = { counted: String, base: NamedTerm, step: NamedTerm, again: String }
@@ -591,6 +594,7 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
     members,
     functions: Dict {},
     laws: Dict {},
+    instance_laws: Set {},
     busy: [],
     making: [],
     together: [],
@@ -715,6 +719,12 @@ fn take_fact(mut t: Translator, fact: Learning) {
       key,
       value: (loops, body),
     ),
+    InstanceProven { law_, reads } => {
+      mut t.instance_laws.insert(law_)
+      if !t.read_for.contains("law:" + law_) {
+        mut t.read_for.insert(key: "law:" + law_, value: reads)
+      }
+    },
     LemmasOf { function, lemmas } => mut t.library.loop_lemmas.insert(key: function, value: lemmas),
   }
 }
@@ -733,6 +743,7 @@ fn log_additions(mut t: Translator) {
 /// Logs that the constant `name`, there already, is one the request being made would add.
 fn log_present(mut t: Translator, name: String) {
   if logs(t) {
+    log_additions(mut t)
     match t.library.table.get(name) {
       Some(kernel_terms.Constant(id)) => mut t.log.push(Present(id)),
       _ => (),
@@ -11808,7 +11819,9 @@ fn instance(
       where position.to_int() >= methods => {
         name := f"{qualified(t, key)}.{short}@{target_text}"
         before := begin_reading(mut t)
-        if !t.laws.contains(name) {
+        if t.instance_laws.contains(name) {
+          log_present(mut t, name)
+        } else {
           statement := substituted(binder.1, replaced)
           mut stated_id: Id? = None
           match found.1.form {
@@ -11837,10 +11850,11 @@ fn instance(
             return error
           }
           t.library = made.0
-          unshared(mut t)
-          mut t.laws.insert(key: name, value: made.1)
+          log_additions(mut t)
         }
         end_reading(mut t, item: "law:" + name, outer: before, made: true)
+        reads := t.read_for.get("law:" + name) or []
+        learn(mut t, fact: InstanceProven { law_: name, reads })
         mut theorems.push(name)
         mut arguments.push(Name(name))
       },

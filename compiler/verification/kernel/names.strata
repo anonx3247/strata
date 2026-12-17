@@ -168,7 +168,12 @@ fn followed_by(additions: Additions, addition: Addition) -> Additions {
 }
 
 /// The kernel proofs found in this run, by `kept_proofs.proof_key`, and the checks the core made in it, by `core.check_key`: one cell each, shared by every worker's copy of the library, so a law proven once is restored, not searched, by every law after it, and a check made once is not made again. Not kept between runs: it encodes as nothing.
-pub type RunMemory = { pub proofs: Mutex[Dict[String, KeptProof]], pub checks: Mutex[Set[String]] }
+pub type RunMemory = {
+  pub proofs: Mutex[Dict[String, KeptProof]],
+  pub checks: Mutex[Set[String]],
+  /// The checks of definitions, by `core.check_key`.
+  pub definitions: Mutex[Set[String]],
+}
 
 impl TreeEncode for RunMemory {
   fn encode(self, mut writer: TreeWriter) {}
@@ -176,7 +181,13 @@ impl TreeEncode for RunMemory {
 
 impl TreeDecode for RunMemory {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
-    Ok(RunMemory { proofs: mutex(Dict {}), checks: mutex(empty_set()) })
+    Ok(
+      RunMemory {
+        proofs: mutex(Dict {}),
+        checks: mutex(empty_set()),
+        definitions: mutex(empty_set()),
+      },
+    )
   }
 }
 
@@ -733,7 +744,8 @@ pub fn checked_definition(
 ) -> (Environment, usize) ! KernelError {
   run := library.run or { return define(environment: library.environment, statement, value) }
   key := check_key(environment: library.environment, statement, proof: value)
-  if run.checks.lock(mut checks -> checks.contains(key)) {
+  if run.definitions.lock(mut checks -> checks.contains(key))
+    || run.checks.lock(mut checks -> checks.contains(key)) {
     mut checked: Set[String] = empty_set()
     mut checked.insert(key)
     defined := proven_constant_checked_before(
@@ -745,7 +757,7 @@ pub fn checked_definition(
     return (defined.0, defined.1)
   }
   defined := define(environment: library.environment, statement, value)!
-  run.checks.lock(mut checks -> mut checks.insert(key))
+  run.definitions.lock(mut checks -> mut checks.insert(key))
   defined
 }
 
