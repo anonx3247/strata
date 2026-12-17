@@ -146,6 +146,9 @@ pub fn cached_verdicts(_certificate: Certificate) -> []CachedVerdict {
         rung,
         core,
         origins,
+        statement: 0,
+        decider: "",
+        walker: "",
       },
     )
   }
@@ -167,6 +170,9 @@ pub fn cached_verdicts(_certificate: Certificate) -> []CachedVerdict {
         rung: 0,
         core: [],
         origins: [],
+        statement: 0,
+        decider: "",
+        walker: "",
       },
     )
   }
