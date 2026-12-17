@@ -3249,6 +3249,8 @@ fn without_passed_along(code: Code) -> Code {
     for at in instructions_of(code, block) {
       index := at - start
       if opcode_at(code, at) == DupOpcode
+        && (gives_to_slot_next(code, block, at)
+          || source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)
         && !found.removed.contains(place_key(Place { block, index })) {
         value := ValueIndex(first_of(code, at))
         walked := passed_along(code, found, block, at: index, value)
@@ -3322,6 +3324,13 @@ fn without_passed_along(code: Code) -> Code {
   }
   result.header.cleanups = cleanups_without(cleanups: code.header.cleanups, holders)
   result
+}
+
+/// Whether the `Dup` at `at` of `block` is followed in its block by a `WriteSlot` of the value it copies.
+noalloc fn gives_to_slot_next(code: Code, block, at: usize) -> Bool {
+  at + 1 < code.block_end.item(block)
+    && opcode_at(code, at: at + 1) == WriteSlotOpcode
+    && second_of(code, at: at + 1) == first_of(code, at)
 }
 
 /// The pairs `without_passed_along` leaves none of: a routine whose `Dup`s each give a holder kept past the statement.
