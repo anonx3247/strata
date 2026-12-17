@@ -79,6 +79,7 @@ use syntax.written.{
   WrittenTupleType,
 }
 use typecheck.expressions.check
+use typecheck.making.made_application
 use typecheck.meanings.{
   Bound,
   FunctionShape,
@@ -115,7 +116,6 @@ use typecheck.state.{
   report,
   require_snake_case,
   show,
-  unbuilt,
 }
 use typecheck.stored_types.{optional_value_type, required_arguments}
 use typecheck.type_forms.{
@@ -715,12 +715,18 @@ fn refuse_unhashed(mut state: State, position: usize, key: Id, hashed: TypeId) {
 
 /// When `function` is a type function and its arguments are known types, the shape it makes for them (SPEC.md 6.7).
 pub fn apply_type_function(mut state: State, position: usize, function: Id, arguments: []TypeId) {
-  match type_meaning(state.solver.meanings, key: function) {
-    Some(info) => if info.shape == FunctionShape {
-      _ := unbuilt(mut state, position, what: f"a type function applied to {arguments.len()}")
-    },
-    None => (),
+  info := type_meaning(state.solver.meanings, key: function) or return
+  if !(info.shape is FunctionShape { .. }) {
+    return
   }
+  applied := named_type(mut state.solver.types, key: function, arguments)
+  if state.solver.meanings.index is None && !state.signatures_only {
+    mut state.applications.push((position, applied))
+    return
+  }
+  known := made_application(mut state.solver, type_: applied)
+  reason := state.solver.meanings.unmade.get(known) or return
+  report(mut state, position, message: f"`{info.name}[…]` can't be made: {reason}")
 }
 
 /// A type argument, or a value argument checked against its value parameter's type `parameter_type` when that is known: `_` for every value the type allows (SPEC.md 6.7).

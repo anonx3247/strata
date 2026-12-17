@@ -16,18 +16,52 @@ use interning.table.{NodeId as TypeId}
 use stored.types.structural_id
 use syntax.program.Problem
 use syntax.tree.{
+  Arm,
   Atom,
+  Block,
+  Bound as BoundTarget,
+  Call,
+  Construct,
+  Dynamic,
   Expression,
   ExpressionForm,
+  FieldAccess,
   Global,
   Hole,
   Id,
+  If,
   LiteralNumber,
+  Match,
   ModulePath,
   NO_MODULE,
+  NamedPattern,
   NodeKey,
   Pattern,
   PatternForm,
+  RecordLiteral,
+  RecordPattern,
+  Static,
+}
+use typecheck.Unbuilt
+use typecheck.following.{
+  ArcBound,
+  ArcGiven,
+  Fact,
+  LambdaGiven,
+  Lent,
+  Linear,
+  LockBody,
+  OpenArena,
+  OwnedLend,
+  OwnedTake,
+  PartGiven,
+  PendingCapture,
+  PendingOwned,
+  PendingSend,
+  RegionTask,
+  RegionValue,
+  ScopeMoved,
+  VariableUse,
 }
 use typecheck.meanings.{Bound, ImplMeaning, Meaning, Meanings, module_of}
 use typecheck.relations.{Solver, forget_variables, fresh, settled, solver_over}
@@ -97,10 +131,57 @@ pub type State = {
   /// True where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node.
   pub self_as_it: Bool,
   /// True while a `cap` parameter's type is read: a contract may be named there.
-  pub capability_type: Bool,
-  pub literals:        []PendingLiteral,
-  pub obligations:     []Obligation,
-  pub deferred:        []DeferredOperator,
+  pub capability_type:   Bool,
+  pub literals:          []PendingLiteral,
+  pub obligations:       []Obligation,
+  pub deferred:          []DeferredOperator,
+  pub sends:             []PendingSend,
+  pub exit_facts:        []Fact,
+  pub used_capabilities: []usize,
+  pub used_fields:       []String,
+  pub scopes:            Int,
+  pub task_depth:        Int,
+  pub loops_around_task: usize,
+  pub arenas:            []OpenArena,
+  pub owned_lends:       []OwnedLend,
+  pub lock_bodies:       []LockBody,
+  pub linear:            []Linear,
+  pub lambda_scopes:     Int,
+  pub lambda_spawns:     Bool,
+  pub argument_lambda:   Bool,
+  pub lending_back:      Bool,
+  pub named_lambda:      Bool,
+  pub lambda_spawned:    Bool,
+  pub capture_floor:     Int,
+  pub lambda_holds:      Bool,
+  pub holding_names:     []usize,
+  pub lambda_givens:     []LambdaGiven,
+  pub owned_takes:       []OwnedTake,
+  pub arc_givens:        []ArcGiven,
+  pub arc_bounds:        []ArcBound,
+  pub pending_captures:  []PendingCapture,
+  pub pending_owned:     []PendingOwned,
+  pub scope_moved:       []ScopeMoved,
+  pub split_allowed:     []usize,
+  pub variable_uses:     []VariableUse,
+  pub region_values:     []RegionValue,
+  pub closed_regions:    []usize,
+  pub region_reads:      []usize,
+  /// The applications of type functions met before type functions could be evaluated, by position.
+  pub applications: [](usize, TypeId),
+  /// The definitions not checked whole yet.
+  pub unbuilt_definitions: []Unbuilt,
+  /// The modules of the keys the definitions refer to.
+  pub referenced:      []u32,
+  pub written_binders: []usize,
+  pub region_tasks:    []RegionTask,
+  pub parts_given:     []PartGiven,
+  pub spawning_names:  []usize,
+  pub argument_name:   Bool,
+  pub task_serial:     Int,
+  pub current_task:    Int,
+  pub lent:            []Lent,
+  pub moved_serial:    Int,
 }
 
 /// A node whose type was not known when it was made.
@@ -121,14 +202,17 @@ pub type Generic = {
 
 /// A local variable in scope. `type_` is its type here, narrowed or not; `original` the type it was bound with. A `narrowing` entry repeats an earlier binder with a narrower type.
 pub type Variable = {
-  pub name:       String,
-  pub binder:     usize,
-  pub type_:      TypeId,
-  pub original:   TypeId,
-  pub mutable:    Bool,
-  pub capability: Bool,
-  pub depth:      Int,
-  pub narrowing:  Bool,
+  pub name:          String,
+  pub binder:        usize,
+  pub type_:         TypeId,
+  pub original:      TypeId,
+  pub mutable:       Bool,
+  pub capability:    Bool,
+  pub depth:         Int,
+  pub narrowing:     Bool,
+  pub task:          Int,
+  pub scopes:        Int,
+  pub arenas_around: usize,
 }
 
 /// An integer literal whose type was not known where it stood: checked once it is.
@@ -212,6 +296,50 @@ pub fn state_for(
     literals: [],
     obligations: [],
     deferred: [],
+    sends: [],
+    exit_facts: [],
+    used_capabilities: [],
+    used_fields: [],
+    scopes: 0,
+    task_depth: 0,
+    loops_around_task: 0,
+    arenas: [],
+    owned_lends: [],
+    lock_bodies: [],
+    linear: [],
+    lambda_scopes: 0,
+    lambda_spawns: false,
+    argument_lambda: false,
+    lending_back: false,
+    named_lambda: false,
+    lambda_spawned: false,
+    capture_floor: 1000000,
+    lambda_holds: false,
+    holding_names: [],
+    lambda_givens: [],
+    owned_takes: [],
+    arc_givens: [],
+    arc_bounds: [],
+    pending_captures: [],
+    pending_owned: [],
+    scope_moved: [],
+    split_allowed: [],
+    variable_uses: [],
+    region_values: [],
+    closed_regions: [],
+    region_reads: [],
+    applications: [],
+    unbuilt_definitions: [],
+    referenced: [],
+    written_binders: [],
+    region_tasks: [],
+    parts_given: [],
+    spawning_names: [],
+    argument_name: false,
+    task_serial: 0,
+    current_task: 0,
+    lent: [],
+    moved_serial: 0,
   }
 }
 
@@ -250,6 +378,40 @@ pub fn begin_definition(mut _state: State, id: Id) {
   _state.literals = []
   _state.obligations = []
   _state.deferred = []
+  _state.sends = []
+  _state.exit_facts = []
+  _state.used_capabilities = []
+  _state.used_fields = []
+  _state.scopes = 0
+  _state.task_depth = 0
+  _state.loops_around_task = 0
+  _state.arenas = []
+  _state.linear = []
+  _state.lambda_scopes = 0
+  _state.lambda_spawns = false
+  _state.argument_lambda = false
+  _state.lending_back = false
+  _state.named_lambda = false
+  _state.lambda_spawned = false
+  _state.capture_floor = 1000000
+  _state.lambda_holds = false
+  _state.holding_names = []
+  _state.pending_captures = []
+  _state.pending_owned = []
+  _state.scope_moved = []
+  _state.split_allowed = []
+  _state.variable_uses = []
+  _state.region_values = []
+  _state.closed_regions = []
+  _state.region_reads = []
+  _state.written_binders = []
+  _state.region_tasks = []
+  _state.spawning_names = []
+  _state.argument_name = false
+  _state.task_serial = 0
+  _state.current_task = 0
+  _state.lent = []
+  _state.moved_serial = 0
 }
 
 /// Reports a problem at a byte offset of the module's text.
@@ -329,6 +491,7 @@ pub fn make(mut _state: State, position: usize, type_: TypeId, form: ExpressionF
     },
     _ => (),
   }
+  note_references(mut _state, form)
   typed := node_type(mut _state, position, type_)
   _state.next_node += 1
   Expression { type_: typed, form }
@@ -342,6 +505,7 @@ pub fn make_pattern(
   form: PatternForm,
 ) -> (Pattern, usize) {
   node := _state.next_node
+  note_pattern_references(mut _state, form)
   typed := node_type(mut _state, position, type_)
   _state.next_node += 1
   (Pattern { type_: typed, form }, node)
@@ -552,7 +716,19 @@ pub fn bind_local(
   }
   depth := _state.lambda_depth
   mut _state.locals.push(
-    Variable { name, binder, type_, original: type_, mutable, capability, depth, narrowing: false },
+    Variable {
+      name,
+      binder,
+      type_,
+      original: type_,
+      mutable,
+      capability,
+      depth,
+      narrowing: false,
+      task: _state.task_depth,
+      scopes: _state.scopes,
+      arenas_around: _state.arenas.len(),
+    },
   )
 }
 
@@ -713,4 +889,121 @@ pub fn is_key(_state: State, type_: TypeId, key: Id) -> Bool {
 /// The package of the module a key names something of.
 pub fn package_of(_state: State, key: Id) -> String {
   module_of(_state.solver.meanings, key).package
+}
+
+/// The type of no value.
+pub fn never(mut _state: State) -> TypeId {
+  key := _state.core.never
+  plain_type(mut _state, key)
+}
+
+/// Gives a variable the type a condition tells, until its scope is left.
+pub fn narrow(mut _state: State, fact: Fact) {
+  mut index := _state.locals.len()
+  while index > 0 {
+    index -= 1
+    if _state.locals[index].binder == fact.binder {
+      narrowed := Variable { ..._state.locals[index], type_: fact.narrowed, narrowing: true }
+      mut _state.locals.push(narrowed)
+      return
+    }
+  }
+}
+
+/// Gives an assigned variable its own type back.
+pub fn end_narrowing(mut _state: State, binder: usize) {
+  for index in 0.._state.locals.len() {
+    if _state.locals[index].binder == binder {
+      _state.locals[index] = Variable {
+        ..._state.locals[index],
+        type_: _state.locals[index].original,
+      }
+    }
+  }
+}
+
+/// A branch with the type its `if` or `match` has, as when that type is written: its block, and the branches inside it. One that leaves keeps `Never`.
+pub fn widened_branch(
+  mut _state: State,
+  position: usize,
+  branch: Expression,
+  type_: TypeId,
+) -> Expression {
+  whole := node_type(mut _state, position, type_)
+  nothing := never(mut _state)
+  leaving := node_type(mut _state, position, type_: nothing)
+  with_branch_type(branch, whole, leaving)
+}
+
+fn with_branch_type(branch: Expression, whole, leaving: Expression?) -> Expression {
+  if branch.type_ == whole || branch.type_ == leaving {
+    return branch
+  }
+  form := match branch.form {
+    Block { statements, result } => Block {
+      statements,
+      result: with_branch_type(branch: result, whole, leaving),
+    },
+    If { condition, then, otherwise } => If {
+      condition,
+      then: with_branch_type(branch: then, whole, leaving),
+      otherwise: with_branch_type(branch: otherwise, whole, leaving),
+    },
+    Match { subject, name, arms } => Match {
+      subject,
+      name,
+      arms: [Arm {
+        ...arm,
+        body: with_branch_type(branch: arm.body, whole, leaving),
+      } for arm in arms],
+    },
+    _ => return branch,
+  }
+  Expression { type_: whole, form }
+}
+
+/// Notes the other modules an expression's keys are of.
+fn note_references(mut _state: State, form: ExpressionForm) {
+  match form {
+    Global { key } => note_reference(mut _state, key),
+    Call { target, arguments } => {
+      match target {
+        Static { definition, .. } => note_reference(mut _state, key: definition),
+        BoundTarget { method, .. } => note_reference(mut _state, key: method),
+        Dynamic { method } => note_reference(mut _state, key: method),
+        _ => (),
+      }
+      for argument in arguments {
+        note_reference(mut _state, key: argument.parameter)
+      }
+    },
+    Construct { named, .. } => note_reference(mut _state, key: named),
+    FieldAccess { field, .. } => note_reference(mut _state, key: field),
+    RecordLiteral { fields, .. } => {
+      for field in fields {
+        note_reference(mut _state, key: field.field)
+      }
+    },
+    _ => (),
+  }
+}
+
+/// Notes the module of a key, when it is another one.
+fn note_reference(mut _state: State, key: Id) {
+  if key.module_id != _state.module_id && !_state.referenced.contains(key.module_id) {
+    mut _state.referenced.push(key.module_id)
+  }
+}
+
+/// Notes the other modules a pattern's keys are of.
+fn note_pattern_references(mut _state: State, form: PatternForm) {
+  match form {
+    NamedPattern { named, .. } => note_reference(mut _state, key: named),
+    RecordPattern { fields, .. } => {
+      for field in fields {
+        note_reference(mut _state, key: field.field)
+      }
+    },
+    _ => (),
+  }
 }

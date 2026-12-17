@@ -44,9 +44,11 @@ use typecheck.meanings.{
   SumBound,
   name_of,
 }
+use typecheck.memory.owned_contents
 use typecheck.questions.{
   ImplChoice,
   condition_allows,
+  crosses_tasks,
   default_literals,
   impls_taking,
   is_record_kind,
@@ -67,6 +69,7 @@ use typecheck.state.{
   show,
   stored_node_type,
 }
+use typecheck.tasks.{NOT_CROSSING, sent_identity}
 use typecheck.type_forms.is_open
 
 /// A definition with each node left open given its type.
@@ -116,6 +119,31 @@ fn finish_checks(mut state: State) {
   }
   state.literals = []
   state.obligations = []
+  sends := state.sends
+  captures := state.pending_captures
+  owned := state.pending_owned
+  state.sends = []
+  state.pending_captures = []
+  state.pending_owned = []
+  for pending in sends {
+    receiver := settled(mut state.solver, type_: pending.receiver)
+    sent_identity(mut state, position: pending.position, receiver)
+  }
+  for pending in captures {
+    captured := settled(mut state.solver, type_: pending.type_)
+    if !crosses_tasks(mut state, type_: captured) {
+      shown := show(mut state, type_: captured)
+      report(
+        mut state,
+        position: pending.position,
+        message:  f"a task can't capture `{pending.name}`, a `{shown}`: {NOT_CROSSING}",
+      )
+    }
+  }
+  for pending in owned {
+    contents := settled(mut state.solver, type_: pending.contents)
+    owned_contents(mut state, position: pending.position, type_: contents)
+  }
 }
 
 /// Reports a type argument that does not meet its bound.

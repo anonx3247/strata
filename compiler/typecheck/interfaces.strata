@@ -1654,7 +1654,7 @@ fn named_base(mut state: State, value: WrittenExpression, distinct_: Bool) -> (E
 /// A type function's value (SPEC.md 6.7).
 fn type_function(mut state: State, value: WrittenExpression) -> (Expression, Shape) {
   if state.signatures_only {
-    return (unit_node(mut state), FunctionShape)
+    return (unit_node(mut state), FunctionShape {})
   }
   computed := infer(mut state, written: value, expected: None)
   core := state.core
@@ -1671,7 +1671,7 @@ fn type_function(mut state: State, value: WrittenExpression) -> (Expression, Sha
       message:  "a type function's value is a `Type`, a `Record { fields }` or a `Sum { members }` (SPEC.md 6.7)",
     )
   }
-  (computed.expression, FunctionShape)
+  (computed.expression, FunctionShape {})
 }
 
 /// The record type of a nominal record or of a record member: the shared fields first, under the ids they have in every member, then its own.

@@ -39,6 +39,7 @@ use typecheck.meanings.{
   TypeMeant,
   WrapperPayload,
   as_sum,
+  declaring_sum,
   fields_of,
   flattened_members,
   function_meaning,
@@ -617,7 +618,7 @@ pub fn condition_allows(
       _ => (),
     }
   }
-  computed(state, expression: condition, it_value: 0, bindings) != Some(0)
+  computed(state.solver.meanings, expression: condition, it_value: 0, bindings) != Some(0)
 }
 
 /// The value of each value parameter while a `where` is computed: the binder of its declaration and its integer.
@@ -628,7 +629,12 @@ pub fn allows(mut state: State, type_: TypeId, value: Int) -> Bool {
   match form_of(state.solver.types, type_) {
     RefinedForm { base, predicate } => allows(mut state, type_: base, value)
       && match predicate_at(state.solver.types, predicate) {
-        Some(checked) => computed(state, expression: checked, it_value: value, bindings: [])
+        Some(checked) => computed(
+          state.solver.meanings,
+          expression: checked,
+          it_value:   value,
+          bindings:   [],
+        )
           != Some(0),
         None => true,
       },
@@ -644,14 +650,14 @@ pub fn allows(mut state: State, type_: TypeId, value: Int) -> Bool {
 }
 
 /// The integer an expression computes to, a truth value as 1 or 0, given `it` and the value parameters' values (`syntax.computed`). None for an expression it can't compute.
-fn computed(
-  _state: State,
+pub fn computed(
+  _meanings: Meanings,
   expression: Expression,
   it_value: Int,
   bindings: []ValueBinding,
 ) -> Int? {
-  core := _state.core
-  meanings := _state.solver.meanings
+  core := _meanings.core
+  meanings := _meanings
   computed_by(
     expression,
     it_value,
@@ -756,7 +762,7 @@ pub fn impls_taking(
 }
 
 /// Whether an impl's method takes the operands, matched from the first on.
-fn takes_operands(
+pub fn takes_operands(
   mut state: State,
   implementation: ImplMeaning,
   info: FunctionMeaning,
@@ -777,7 +783,7 @@ fn takes_operands(
 }
 
 /// Whether an impl's method takes the operands, matched from the last on: what `1 + x` needs, where the first operand's type follows the second's.
-fn takes_backwards(
+pub fn takes_backwards(
   mut state: State,
   implementation: ImplMeaning,
   info: FunctionMeaning,
@@ -1141,4 +1147,11 @@ pub fn reads_through(mut state: State, type_: TypeId) -> Bool {
     NamedForm { key, .. } => key == core.owned || key == core.frozen_value || key == core.arc_value,
     _ => false,
   }
+}
+
+/// The sum that declares a type as its member.
+pub fn sum_declaring(mut _state: State, type_: TypeId) -> TypeId? {
+  meanings := _state.solver.meanings
+  found := head(mut _state.solver, type_)
+  declaring_sum(mut _state.solver.types, meanings, type_: found)
 }

@@ -12,9 +12,10 @@ use syntax.tree.{
   LawProof,
   Test,
 }
-use syntax.written.{WrittenDefinition, WrittenTest}
+use syntax.written.{WrittenBlock, WrittenDefinition, WrittenExpression, WrittenHole, WrittenTest}
 use typecheck.closing.{closed_definition, closed_expression}
 use typecheck.expressions.{check, infer}
+use typecheck.given_up.{hold_parameters, hold_replies}
 use typecheck.interfaces.{
   BodyJob,
   BodyPlace,
@@ -32,10 +33,12 @@ use typecheck.state.{
   count_node,
   document,
   failed,
+  report,
   require_no_leading_underscore,
   require_snake_case,
   unit,
 }
+use typecheck.type_forms.{RecordForm, form_of}
 
 /// The definition with each of its bodies checked, in the order of the functions that have them.
 pub fn with_bodies(mut state: State, interface: Interface) -> Definition {
@@ -56,6 +59,11 @@ fn checked_body(mut state: State, job: BodyJob) -> Expression {
   state.self_type = job.self_type
   state.in_contract = job.in_contract
   state.locals = job.locals
+  state.linear = []
+  hold_replies(mut state, locals_before: 0)
+  hold_parameters(mut state)
+  state.used_capabilities = []
+  state.used_fields = []
   state.result = Some(job.result)
   state.lambda_depth = 0
   state.loops = 0
@@ -69,7 +77,44 @@ fn checked_body(mut state: State, job: BodyJob) -> Expression {
     OwnProof => infer(mut state, written: job.body, expected: job.result).expression,
     _ => check(mut state, written: job.body, expected: job.result),
   }
+  if !job.fixed_signature && !is_hole(job.body) {
+    capabilities_used(mut state, job)
+  }
   closed_expression(mut state, expression: body)
+}
+
+/// Whether a body is a `?hole` alone.
+fn is_hole(_body: WrittenExpression) -> Bool {
+  match _body.form {
+    WrittenBlock { statements: [], result: Some(value) } => value.form is WrittenHole { .. },
+    _ => false,
+  }
+}
+
+/// Reports each capability a function is passed and does not use (SPEC.md 8.5).
+fn capabilities_used(mut state: State, job: BodyJob) {
+  for binding in job.locals {
+    if binding.capability && !state.used_capabilities.contains(binding.binder) {
+      match form_of(state.solver.types, type_: binding.type_) {
+        RecordForm { fields, .. } => {
+          for field in fields {
+            if !state.used_fields.contains(f"{binding.binder}.{field.name}") {
+              report(
+                mut state,
+                position: job.position,
+                message:  f"the capability `{binding.name}.{field.name}` is passed and never used: take it out of the record",
+              )
+            }
+          }
+        },
+        _ => report(
+          mut state,
+          position: job.position,
+          message:  f"the capability `{binding.name}` is passed and never used: remove the parameter",
+        ),
+      }
+    }
+  }
 }
 
 /// A test, checked whole.

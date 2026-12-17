@@ -1,0 +1,845 @@
+//! Patterns (SPEC.md 2.5): each stored with the type of what it matches, and what it covers.
+
+use elaborate.state.is_written_name
+use elaborate.world.{ConstantEntry, MemberEntry, TypeEntry, module_text, no_key}
+use interning.table.{NodeId as TypeId}
+use syntax.sugar.{integer_spelling, name_or_integer}
+use syntax.tree.{
+  Alternatives,
+  Binding,
+  Call,
+  Expression,
+  FieldPattern,
+  Global,
+  Id,
+  Integer,
+  ListPattern,
+  LiteralPattern,
+  NamedPattern,
+  Pattern,
+  RecordPattern,
+  Text,
+  TuplePattern,
+  TypeTest,
+  Wildcard,
+}
+use syntax.written.{
+  CoreOk,
+  CoreSome,
+  WrittenAlternatives,
+  WrittenBinding,
+  WrittenCore,
+  WrittenExpression,
+  WrittenListPattern,
+  WrittenLiteralPattern,
+  WrittenName,
+  WrittenNamedPattern,
+  WrittenPattern,
+  WrittenRecordPattern,
+  WrittenTuplePattern,
+  WrittenTypeTest,
+  WrittenWildcard,
+}
+use typecheck.branches.bound_member
+use typecheck.coverage.{
+  ListConstructor,
+  LiteralConstructor,
+  MemberConstructor,
+  PatternShape,
+  ShapeAny,
+  ShapeEither,
+  ShapeField,
+  ShapeFields,
+  ShapeNode,
+  TupleConstructor,
+}
+use typecheck.expressions.infer
+use typecheck.meanings.{
+  AtomPayload,
+  RecordPayload,
+  TuplePayload,
+  WrapperPayload,
+  member_meaning,
+  module_of,
+  name_of,
+}
+use typecheck.questions.{
+  fields_in,
+  fits_here,
+  is_never,
+  literal_text,
+  members_of,
+  sum_declaring,
+  tuple_types,
+  with_arguments,
+}
+use typecheck.relations.{fresh_types, head, head_form, tried_unify}
+use typecheck.state.{
+  State,
+  Typed,
+  Variable,
+  bind_local,
+  find_local,
+  kind_type,
+  leave_scope,
+  make,
+  make_pattern,
+  name_node,
+  never,
+  report,
+  require_no_leading_underscore,
+  require_not_built_in,
+  show,
+  unit,
+}
+use typecheck.type_forms.{NamedForm, SumForm, TupleForm, all_instantiated, form_of, type_for}
+use typecheck.values.{global_or_made, member_arguments, type_entry_expected}
+use typecheck.written_types.{generics_of, type_node}
+
+/// A pattern as stored, what it covers, and the type of what it matches.
+pub type PatternResult = { pub pattern: Pattern, pub shape: PatternShape, pub matched: TypeId }
+
+/// A pattern matched against a value of type `expected`. A bare name is a
+/// constant when it refers to an atom or a constant in scope, and a new
+/// variable otherwise; with `binds`, as in a binding statement, it is always
+/// a new variable.
+pub fn pattern_node(
+  mut state: State,
+  written: WrittenPattern,
+  expected: TypeId,
+  binds: Bool,
+) -> PatternResult {
+  position := written.position
+  match written.form {
+    WrittenWildcard => {
+      pattern := make_pattern(mut state, position, type_: expected, form: Wildcard).0
+      PatternResult { pattern, shape: ShapeAny, matched: expected }
+    },
+    WrittenBinding { name, mutable } => {
+      if !binds && !(find_local(state, name) is Some(_)) {
+        match integer_spelling(name) {
+          Some(_) => {
+            typed := type_node(mut state, written: name_or_integer(position, text: name))
+            return tested_pattern(
+              mut state,
+              position,
+              tested: typed.type_,
+              node:   typed.expression,
+              expected,
+            )
+          },
+          None => (),
+        }
+        match global_or_made(mut state, position, name, expected: expected) {
+          Some(entry) => {
+            is_atom := match member_meaning(state.solver.meanings, key: entry.key) {
+              Some(member) => member.payload == AtomPayload,
+              None => false,
+            }
+            if is_atom || entry.kind == ConstantEntry {
+              return constant_pattern(
+                mut state,
+                position,
+                value: WrittenExpression {
+                  position,
+                  annotation: None,
+                  form: WrittenName { name },
+                },
+                expected,
+              )
+            }
+            if entry.kind == MemberEntry || entry.kind == TypeEntry {
+              count := generics_of(state, key: entry.key)
+              arguments := match member_meaning(state.solver.meanings, key: entry.key) {
+                Some(member) => member_arguments(mut state, member, expected: expected),
+                None => fresh_types(mut state.solver, count),
+              }
+              tested := type_for(
+                mut state.solver.types,
+                form: NamedForm { key: entry.key, arguments },
+              )
+              return type_pattern(mut state, position, tested, expected)
+            }
+          },
+          None => (),
+        }
+      }
+      binding_pattern(mut state, position, name, mutable, expected)
+    },
+    WrittenLiteralPattern { value } => constant_pattern(mut state, position, value, expected),
+    WrittenNamedPattern { named: named_written, arguments } => {
+      entry := type_entry_expected(mut state, written: named_written, expected: expected) or {
+        return refuse_pattern(mut state, position, expected, message: "no such member is in scope")
+      }
+      match member_meaning(state.solver.meanings, key: entry.key) {
+        Some(member) => {
+          instantiation := member_arguments(mut state, member, expected: expected)
+          own := type_for(
+            mut state.solver.types,
+            form: NamedForm { key: member.key, arguments: instantiation },
+          )
+          if !fits_here(mut state, actual: own, expected) {
+            found := show(mut state, type_: expected)
+            sugar := match named_written.form {
+              WrittenCore { item } => match head_form(mut state.solver, type_: expected) {
+                NamedForm { key, .. } => if item == CoreSome && key == state.core.result {
+                  f"`?` and `or` are for an `Option`, and this is a `{found}`: `!` passes its error on, `except` handles it"
+                } else if item == CoreOk && key == state.core.option {
+                  f"`!` and `except` are for a `Result`, and this is a `{found}`: `?` passes `None` on, `or` gives a value in its place"
+                } else {
+                  ""
+                },
+                _ => "",
+              },
+              _ => "",
+            }
+            message := if sugar != "" {
+              sugar
+            } else {
+              f"`{member.name}` is not a member of `{found}`"
+            }
+            return refuse_named(mut state, position, expected, inside: arguments, message)
+          }
+          match member.payload {
+            WrapperPayload { inner } => {
+              if arguments.len() != 1 {
+                return refuse_pattern(
+                  mut state,
+                  position,
+                  expected,
+                  message: f"`{member.name}` holds one value",
+                )
+              }
+              mut held: PatternResult? = None
+              for argument in arguments {
+                held = Some(
+                  {
+                    expected_here := with_arguments(
+                      mut state,
+                      type_:     inner,
+                      arguments: instantiation,
+                    )
+                    pattern_node(mut state, written: argument, expected: expected_here, binds)
+                  },
+                )
+              }
+              match held {
+                Some(inner_result) => {
+                  pattern := make_pattern(
+                    mut state,
+                    position,
+                    type_: own,
+                    form:  NamedPattern { named: member.key, inner: inner_result.pattern },
+                  ).0
+                  PatternResult {
+                    pattern,
+                    shape: ShapeNode {
+                      constructor: MemberConstructor { key: member.key },
+                      parts: [inner_result.shape],
+                    },
+                    matched: own,
+                  }
+                },
+                None => refuse_pattern(
+                  mut state,
+                  position,
+                  expected,
+                  message: "a pattern is expected",
+                ),
+              }
+            },
+            TuplePayload { elements } => {
+              if arguments.len() != elements.len() {
+                return refuse_pattern(
+                  mut state,
+                  position,
+                  expected,
+                  message: f"`{member.name}` holds {elements.len()} values",
+                )
+              }
+              type_here := all_instantiated(
+                mut state.solver.types,
+                items:     elements,
+                arguments: instantiation,
+              )
+              whole := tuple_pattern(
+                mut state,
+                position,
+                elements: arguments,
+                type_:    type_here,
+                binds,
+              )
+              pattern := make_pattern(
+                mut state,
+                position,
+                type_: own,
+                form:  NamedPattern { named: member.key, inner: whole.pattern },
+              ).0
+              PatternResult {
+                pattern,
+                shape: ShapeNode {
+                  constructor: MemberConstructor { key: member.key },
+                  parts: [whole.shape],
+                },
+                matched: own,
+              }
+            },
+            AtomPayload => refuse_pattern(
+              mut state,
+              position,
+              expected,
+              message: f"`{member.name}` is an atom: it holds nothing",
+            ),
+            RecordPayload { .. } => refuse_pattern(
+              mut state,
+              position,
+              expected,
+              message: f"`{member.name}` holds a record: write `{member.name} " + "{ … }`",
+            ),
+          }
+        },
+        None => {
+          count := generics_of(state, key: entry.key)
+          type_here_2 := {
+            form_here_3 := NamedForm {
+              key: entry.key,
+              arguments: fresh_types(mut state.solver, count),
+            }
+            type_for(mut state.solver.types, form: form_here_3)
+          }
+          match tuple_types(mut state, type_: type_here_2) {
+            Some(_) => {
+              own := expected
+              elements := tuple_types(mut state, type_: own) or []
+              if arguments.len() != elements.len() {
+                return refuse_pattern(
+                  mut state,
+                  position,
+                  expected,
+                  message: f"this type holds {elements.len()} values",
+                )
+              }
+              whole := tuple_pattern(
+                mut state,
+                position,
+                elements: arguments,
+                type_:    elements,
+                binds,
+              )
+              pattern := make_pattern(
+                mut state,
+                position,
+                type_: own,
+                form:  NamedPattern { named: entry.key, inner: whole.pattern },
+              ).0
+              PatternResult { pattern, shape: whole.shape, matched: own }
+            },
+            None => refuse_pattern(
+              mut state,
+              position,
+              expected,
+              message: "this names no member of a sum and no tuple type",
+            ),
+          }
+        },
+      }
+    },
+    WrittenRecordPattern { named: record_name, fields, rest } => {
+      mut own := expected
+      mut member_key: Id? = None
+      match record_name {
+        Some(written_name) => {
+          entry := type_entry_expected(mut state, written: written_name, expected: expected) or {
+            return refuse_pattern(
+              mut state,
+              position,
+              expected,
+              message: "no such record type or member is in scope",
+            )
+          }
+          match member_meaning(state.solver.meanings, key: entry.key) {
+            Some(member) => {
+              form_here_2 := NamedForm {
+                key: member.key,
+                arguments: member_arguments(mut state, member, expected: expected),
+              }
+              own = type_for(mut state.solver.types, form: form_here_2)
+              member_key = Some(member.key)
+            },
+            None => {
+              count_2 := generics_of(state, key: entry.key)
+              form_here := NamedForm {
+                key: entry.key,
+                arguments: fresh_types(mut state.solver, count: count_2),
+              }
+              own = type_for(mut state.solver.types, form: form_here)
+            },
+          }
+          if !fits_here(mut state, actual: own, expected)
+            && !bound_member(mut state, member: own, parameter: expected) {
+            message_2 := f"`{show(mut state, type_: own)}` is not a `{show(mut state, type_: expected)}`"
+            return refuse_pattern(mut state, position, expected, message: message_2)
+          }
+        },
+        None => (),
+      }
+      type_here := head(mut state.solver, type_: own)
+      declared_fields := fields_in(mut state, type_: type_here) or {
+        message_3 := f"`{show(mut state, type_: own)}` is not a record"
+        return refuse_pattern(mut state, position, expected, message: message_3)
+      }
+      mut stored: []FieldPattern = []
+      mut shapes: []ShapeField = []
+      mut given: []String = []
+      for field_pattern in fields {
+        mut found := false
+        for field in declared_fields {
+          if field.name == field_pattern.name && !found {
+            found = true
+            if !field.public && field.key.module_id != state.module_id {
+              home := module_text(module_of(state.solver.meanings, key: field.key))
+              report(
+                mut state,
+                position: field_pattern.position,
+                message:  f"the field `{field.name}` is private to module `{home}`",
+              )
+            }
+            inner := match field_pattern.pattern {
+              Some(inner_written) => pattern_node(
+                mut state,
+                written:  inner_written,
+                expected: field.type_,
+                binds,
+              ),
+              None => binding_pattern(
+                mut state,
+                position: field_pattern.position,
+                name:     field_pattern.name,
+                mutable:  false,
+                expected: field.type_,
+              ),
+            }
+            mut stored.push(FieldPattern { field: field.key, pattern: inner.pattern })
+            mut shapes.push(ShapeField { name: field.name, shape: inner.shape })
+            mut given.push(field.name)
+          }
+        }
+        if !found {
+          message_4 := f"`{show(mut state, type_: own)}` has no field `{field_pattern.name}`"
+          report(mut state, position: field_pattern.position, message: message_4)
+        }
+      }
+      if !rest && given.len() < declared_fields.len() {
+        report(
+          mut state,
+          position,
+          message: "the pattern leaves fields out: write `..` after the last",
+        )
+      }
+      record_pattern := make_pattern(
+        mut state,
+        position,
+        type_: own,
+        form:  RecordPattern { fields: stored, rest },
+      ).0
+      match member_key {
+        Some(key) => {
+          pattern := make_pattern(
+            mut state,
+            position,
+            type_: own,
+            form:  NamedPattern { named: key, inner: record_pattern },
+          ).0
+          PatternResult {
+            pattern,
+            shape: ShapeNode {
+              constructor: MemberConstructor { key },
+              parts: [ShapeFields { fields: shapes }],
+            },
+            matched: own,
+          }
+        },
+        None => PatternResult {
+          pattern: record_pattern,
+          shape: ShapeFields { fields: shapes },
+          matched: own,
+        },
+      }
+    },
+    WrittenTuplePattern { elements } => match tuple_types(mut state, type_: expected) {
+      Some(type_) => {
+        if type_.len() != elements.len() {
+          message_5 := f"`{show(mut state, type_: expected)}` has {type_.len()} elements, and the pattern {elements.len()}"
+          return refuse_pattern(mut state, position, expected, message: message_5)
+        }
+        tuple_pattern(mut state, position, elements, type_, binds)
+      },
+      None => {
+        if is_never(mut state, type_: expected) {
+          mut unknown: []TypeId = list_with_room(room: elements.len())
+          for _ in elements {
+            mut unknown.push(never(mut state))
+          }
+          return tuple_pattern(mut state, position, elements, type_: unknown, binds)
+        }
+        message_6 := f"a tuple pattern matches a tuple, and this is a `{show(mut state, type_: expected)}`"
+        refuse_pattern(mut state, position, expected, message: message_6)
+      },
+    },
+    WrittenListPattern { elements, rest } => {
+      element := match head_form(mut state.solver, type_: expected) {
+        NamedForm { key, arguments } => if key == state.core.list {
+          arguments.get(0)
+        } else {
+          None
+        },
+        _ => None,
+      }
+      match element {
+        Some(type_) => {
+          mut stored: []Pattern = []
+          mut shapes: []PatternShape = list_with_room(room: elements.len())
+          for item in elements {
+            inner := pattern_node(mut state, written: item, expected: type_, binds)
+            mut stored.push(inner.pattern)
+            mut shapes.push(inner.shape)
+          }
+          stored_rest := match rest {
+            Some(rest_written) => Some(
+              pattern_node(mut state, written: rest_written, expected, binds: true).pattern,
+            ),
+            None => None,
+          }
+          pattern := make_pattern(
+            mut state,
+            position,
+            type_: expected,
+            form:  ListPattern { elements: stored, rest: stored_rest },
+          ).0
+          PatternResult {
+            pattern,
+            shape: ShapeNode {
+              constructor: ListConstructor { length: elements.len(), more: rest is Some(_) },
+              parts: shapes,
+            },
+            matched: expected,
+          }
+        },
+        None => {
+          message_7 := f"a list pattern matches a list, and this is a `{show(mut state, type_: expected)}`"
+          refuse_pattern(mut state, position, expected, message: message_7)
+        },
+      }
+    },
+    WrittenTypeTest { name, tested } => {
+      typed := type_node(mut state, written: tested)
+      if !fits_here(mut state, actual: typed.type_, expected) {
+        message_8 := f"`{show(mut state, type_: typed.type_)}` is not among the types of `{show(mut state, type_: expected)}`"
+        report(mut state, position, message: message_8)
+      }
+      bound := binding_pattern(mut state, position, name, mutable: false, expected: typed.type_)
+      pattern := make_pattern(
+        mut state,
+        position,
+        type_: typed.type_,
+        form:  TypeTest { tested: typed.expression, binding: bound.pattern },
+      ).0
+      PatternResult {
+        pattern,
+        shape: shape_of_type(mut state, type_: typed.type_),
+        matched: typed.type_,
+      }
+    },
+    WrittenAlternatives { patterns: alternatives } => {
+      mut stored: []Pattern = []
+      mut shapes: []PatternShape = []
+      mut matched: []TypeId = []
+      mark := state.locals.len()
+      mut first_bound: []Variable = []
+      mut place := 0
+      for alternative in alternatives {
+        inner := pattern_node(mut state, written: alternative, expected, binds: false)
+        mut stored.push(inner.pattern)
+        mut shapes.push(inner.shape)
+        if !matched.contains(inner.matched) {
+          mut matched.push(inner.matched)
+        }
+        bound: []Variable = state.locals.drop(mark)
+        if place == 0 {
+          first_bound = bound
+        } else {
+          if bound.len() != first_bound.len() {
+            report(
+              mut state,
+              position: alternative.position,
+              message:  "each alternative binds the same variables",
+            )
+          }
+          for binding in bound {
+            mut agreed := false
+            for earlier in first_bound {
+              if earlier.name == binding.name {
+                agreed = true
+                if !tried_unify(mut state.solver, left: earlier.type_, right: binding.type_) {
+                  message_9 := f"`{binding.name}` is a `{show(mut state, type_: earlier.type_)}` in the first alternative and a `{show(mut state, type_: binding.type_)}` here"
+                  report(mut state, position: alternative.position, message: message_9)
+                }
+              }
+            }
+            if !agreed {
+              report(
+                mut state,
+                position: alternative.position,
+                message:  f"`{binding.name}` is bound here and not by the first alternative",
+              )
+            }
+          }
+        }
+        leave_scope(mut state, count: mark)
+        place += 1
+      }
+      for binding in first_bound {
+        mut state.locals.push(binding)
+      }
+      whole := if matched.len() == 1 {
+        matched.get(0) or expected
+      } else if all_in_sums(mut state, items: matched) {
+        type_for(mut state.solver.types, form: SumForm { members: matched })
+      } else {
+        expected
+      }
+      pattern := make_pattern(
+        mut state,
+        position,
+        type_: expected,
+        form:  Alternatives { patterns: stored },
+      ).0
+      PatternResult { pattern, shape: ShapeEither { options: shapes }, matched: whole }
+    },
+  }
+}
+
+/// A pattern that is one value: an atom, a literal, a constant.
+pub fn constant_pattern(
+  mut state: State,
+  position: usize,
+  value: WrittenExpression,
+  expected: TypeId,
+) -> PatternResult {
+  typed := infer(mut state, written: value, expected: expected)
+  mut shape := ShapeNode {
+    constructor: LiteralConstructor { text: f"the value at byte {position}" },
+    parts: [],
+  }
+  mut matched := expected
+  match typed.expression.form {
+    Global { key } => if member_meaning(state.solver.meanings, key) is Some(_) {
+      shape = ShapeNode { constructor: MemberConstructor { key }, parts: [] }
+      matched = typed.type_
+    } else {
+      shape = ShapeNode {
+        constructor: LiteralConstructor { text: name_of(state.solver.meanings, key) or "?" },
+        parts: [],
+      }
+    },
+    Integer { value: number } => {
+      shape = ShapeNode {
+        constructor: LiteralConstructor { text: literal_text(value: number, negative: false) },
+        parts: [],
+      }
+    },
+    Text { value: text } => {
+      shape = ShapeNode { constructor: LiteralConstructor { text: text.debug() }, parts: [] }
+    },
+    Call { arguments, .. } => {
+      for argument in arguments {
+        match argument.value.form {
+          Integer { value: number } => {
+            shape = ShapeNode {
+              constructor: LiteralConstructor { text: literal_text(value: number, negative: true) },
+              parts: [],
+            }
+          },
+          _ => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  stored := coerce_pattern_value(mut state, typed, expected, position)
+  pattern := make_pattern(
+    mut state,
+    position,
+    type_: matched,
+    form:  LiteralPattern { value: stored },
+  ).0
+  PatternResult { pattern, shape, matched }
+}
+
+pub fn coerce_pattern_value(
+  mut state: State,
+  typed: Typed,
+  expected: TypeId,
+  position: usize,
+) -> Expression {
+  if !fits_here(mut state, actual: typed.type_, expected) {
+    message := f"this pattern is a `{show(mut state, type_: typed.type_)}`, and it is matched against a `{show(mut state, type_: expected)}`"
+    report(mut state, position, message)
+  }
+  typed.expression
+}
+
+/// A bare name of a type or of a member that holds something: the test that
+/// the value is of that type, binding nothing.
+pub fn type_pattern(mut state: State, position: usize, tested, expected: TypeId) -> PatternResult {
+  key := match form_of(state.solver.types, type_: tested) {
+    NamedForm { key, .. } => key,
+    _ => no_key(),
+  }
+  declared_value := kind_type(mut state)
+  node := make(mut state, position, type_: declared_value, form: Global { key })
+  tested_pattern(mut state, position, tested, node, expected)
+}
+
+/// The pattern that tests a value is of the type `tested`, written as `node`.
+pub fn tested_pattern(
+  mut state: State,
+  position: usize,
+  tested: TypeId,
+  node: Expression,
+  expected: TypeId,
+) -> PatternResult {
+  if !fits_here(mut state, actual: tested, expected) {
+    message := f"`{show(mut state, type_: tested)}` is not among the types of `{show(mut state, type_: expected)}`"
+    report(mut state, position, message)
+  }
+  pattern := make_pattern(
+    mut state,
+    position,
+    type_: tested,
+    form:  TypeTest { tested: node, binding: None },
+  ).0
+  PatternResult { pattern, shape: shape_of_type(mut state, type_: tested), matched: tested }
+}
+
+/// The shape of every value of a type that is a member of a sum, or a sum of
+/// such.
+pub fn shape_of_type(mut state: State, type_: TypeId) -> PatternShape {
+  type_here := head(mut state.solver, type_)
+  match members_of(mut state, type_: type_here) {
+    Some(members) => {
+      mut options: []PatternShape = list_with_room(room: members.len())
+      for member in members {
+        mut options.push(shape_of_type(mut state, type_: member))
+      }
+      ShapeEither { options }
+    },
+    None => match head_form(mut state.solver, type_) {
+      NamedForm { key, .. } => {
+        arity: usize = match member_meaning(state.solver.meanings, key) {
+          Some(member) => if member.payload == AtomPayload {
+            0
+          } else {
+            1
+          },
+          None => 0,
+        }
+        ShapeNode { constructor: MemberConstructor { key }, parts: any_shapes(arity) }
+      },
+      _ => ShapeAny,
+    },
+  }
+}
+
+pub fn any_shapes(_count: usize) -> []PatternShape {
+  mut shapes: []PatternShape = []
+  mut index: usize = 0
+  while index < _count {
+    mut shapes.push(ShapeAny)
+    index += 1
+  }
+  shapes
+}
+
+pub fn binding_pattern(
+  mut state: State,
+  position: usize,
+  name: String,
+  mutable: Bool,
+  expected: TypeId,
+) -> PatternResult {
+  made := make_pattern(mut state, position, type_: expected, form: Binding { mutable })
+  require_no_leading_underscore(mut state, position, what: "a variable", name)
+  require_not_built_in(mut state, position, what: "a variable", name)
+  bind_local(mut state, position, name, binder: made.1, type_: expected, mutable, capability: false)
+  if is_written_name(name) {
+    name_node(mut state, node: made.1, name)
+  }
+  PatternResult { pattern: made.0, shape: ShapeAny, matched: expected }
+}
+
+pub fn refuse_pattern(
+  mut state: State,
+  position: usize,
+  expected: TypeId,
+  message: String,
+) -> PatternResult {
+  report(mut state, position, message)
+  pattern := make_pattern(mut state, position, type_: expected, form: Wildcard).0
+  PatternResult { pattern, shape: ShapeAny, matched: expected }
+}
+
+/// Reports a named pattern that can't be matched, and still binds the
+/// variables of the patterns inside it, so that each is reported once.
+pub fn refuse_named(
+  mut state: State,
+  position: usize,
+  expected: TypeId,
+  inside: []WrittenPattern,
+  message: String,
+) -> PatternResult {
+  for inner in inside {
+    expected_2 := never(mut state)
+    _ := pattern_node(mut state, written: inner, expected: expected_2, binds: true)
+  }
+  refuse_pattern(mut state, position, expected, message)
+}
+
+pub fn tuple_pattern(
+  mut state: State,
+  position: usize,
+  elements: []WrittenPattern,
+  type_: []TypeId,
+  binds: Bool,
+) -> PatternResult {
+  mut stored: []Pattern = []
+  mut shapes: []PatternShape = list_with_room(room: elements.len())
+  for element in elements {
+    expected_here := type_.get(stored.len()) or unit(mut state)
+    inner := pattern_node(mut state, written: element, expected: expected_here, binds)
+    mut stored.push(inner.pattern)
+    mut shapes.push(inner.shape)
+  }
+  whole := type_for(mut state.solver.types, form: TupleForm { elements: type_ })
+  pattern := make_pattern(
+    mut state,
+    position,
+    type_: whole,
+    form:  TuplePattern { elements: stored },
+  ).0
+  PatternResult {
+    pattern,
+    shape: ShapeNode { constructor: TupleConstructor, parts: shapes },
+    matched: whole,
+  }
+}
+
+/// Whether each type is a member declared in a sum.
+pub fn all_in_sums(mut state: State, items: []TypeId) -> Bool {
+  for item in items {
+    if sum_declaring(mut state, type_: item) is None {
+      return false
+    }
+  }
+  true
+}

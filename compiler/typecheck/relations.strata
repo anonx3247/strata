@@ -1,48 +1,49 @@
 //! Subtyping and unification (SPEC.md 6.2, 6.4) over interned types.
 
-use syntax.tree.{Id, Variance, Covariant, Contravariant, Invariant, Mutable}
-use interning.table.{NodeId as TypeId}
 use elaborate.builtin_keys.CoreKeys
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{Contravariant, Covariant, Id, Invariant, Mutable, Variance}
+use typecheck.making.made_application
+use typecheck.meanings.{
+  Bound,
+  ContractMeant,
+  DeriveBound,
+  FunctionShape,
+  ImplMeaning,
+  Meanings,
+  MemberMeant,
+  PresentBound,
+  RecordBound,
+  RefinementShape,
+  SumBound,
+  TypeMeant,
+  as_sum,
+  declaring_sum,
+  fields_of,
+  flattened_members,
+  meaning_of,
+}
 use typecheck.type_forms.{
-  Types,
-  TypeForm,
-  NamedForm,
-  RecordForm,
-  TupleForm,
-  SumForm,
-  FunctionForm,
-  RefinedForm,
-  GenericForm,
-  ValueForm,
   AnyValueForm,
-  OpenForm,
   FieldForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
   ParameterForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  TypeForm,
+  Types,
+  ValueForm,
   form_of,
+  instantiated,
   is_open,
   named_type,
-  type_for,
   parts_of,
-  instantiated,
-}
-use typecheck.meanings.{
-  Meanings,
-  TypeMeant,
-  MemberMeant,
-  ContractMeant,
-  ImplMeaning,
-  Bound,
-  PresentBound,
-  DeriveBound,
-  RecordBound,
-  SumBound,
-  RefinementShape,
-  FunctionShape,
-  meaning_of,
-  flattened_members,
-  declaring_sum,
-  as_sum,
-  fields_of,
+  type_for,
 }
 
 /// What unification has found: the type of each variable that has one, and which variables stand for a literal's type. Every change is logged while a mark is open, so `undo` can take it back.
@@ -233,6 +234,7 @@ pub fn head(mut _solver: Solver, type_: TypeId) -> TypeId {
           whole := instantiated(mut _solver.types, type_: base, arguments)
           head(mut _solver, type_: whole)
         },
+        FunctionShape { .. } => made_application(mut _solver, type_: resolved),
         _ => resolved,
       },
       ContractMeant(_) => match known_value(_solver, type_: resolved) {
@@ -947,7 +949,7 @@ fn is_apart(_meanings: Meanings, key: Id) -> Bool {
   match meaning_of(_meanings, key) {
     TypeMeant(meant) => meant.flat is None
       && !(meant.shape is RefinementShape { .. })
-      && !(meant.shape is FunctionShape),
+      && !(meant.shape is FunctionShape { .. }),
     MemberMeant(_) => true,
     _ => false,
   }
@@ -972,4 +974,15 @@ fn has_fields(mut _solver: Solver, given: TypeId, fields: []FieldForm) -> Bool {
     }
   }
   true
+}
+
+/// The form of a type with what is known of its variables put in.
+pub fn settled_form(mut _solver: Solver, type_: TypeId) -> TypeForm {
+  found := settled(mut _solver, type_)
+  form_of(_solver.types, type_: found)
+}
+
+/// The form of a type, or of what its variable stands for.
+pub fn resolved_form(_solver: Solver, type_: TypeId) -> TypeForm {
+  form_of(_solver.types, type_: resolve(_solver, type_))
 }

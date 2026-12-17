@@ -1,23 +1,24 @@
 //! What each name a check can see stands for: for each module a table by id, read the same way from a dependency's stored interface and from the package's own.
 
-use syntax.tree.{Id, ModulePath, Modules, Expression, ParameterMode, Variance, path_of}
-use interning.table.{NodeId as TypeId}
-use elaborate.world.{Entry, no_key}
 use elaborate.builtin_keys.CoreKeys
+use elaborate.world.{Entry, no_key}
+use interning.table.{NodeId as TypeId}
+use stored.index.Index
+use syntax.tree.{Expression, Id, ModulePath, Modules, ParameterMode, Variance, path_of}
 use typecheck.type_forms.{
-  Types,
+  FunctionForm,
+  GenericForm,
   NamedForm,
   RecordForm,
-  TupleForm,
-  SumForm,
-  FunctionForm,
   RefinedForm,
-  GenericForm,
-  form_of,
-  type_for,
-  named_type,
-  instantiated,
+  SumForm,
+  TupleForm,
+  Types,
   all_instantiated,
+  form_of,
+  instantiated,
+  named_type,
+  type_for,
 }
 
 /// Every name of the build by module, and the impls and methods found by what they are for.
@@ -39,7 +40,15 @@ pub type Meanings = {
   pub impls_of:         Dict[Id, ImplsOf],
   /// For each named type: the contracts it derives (`derive C for`), each through the contract's `derived impl` (SPEC.md 6.6).
   pub derives: Dict[Id, []Id],
-  pub core:    CoreKeys,
+  /// What a type function makes, by its application (SPEC.md 6.7).
+  pub made: Dict[TypeId, Shape],
+  /// Why a type function makes nothing for an application.
+  pub unmade: Dict[TypeId, String],
+  /// The members type functions make, by their keys.
+  pub made_members: Dict[Id, Meaning],
+  /// What type functions are evaluated with, once their values are checked.
+  pub index: Index?,
+  pub core:  CoreKeys,
 }
 
 /// A contract's impls: those whose target has an apart head (`apart_head`), by that head, and the others.
@@ -99,7 +108,7 @@ pub type Shape =
   | RefinementShape { pub base: TypeId }
   | DistinctShape { pub underlying: TypeId }
   // a type function (SPEC.md 6.7), which computes a type while compiling
-  | FunctionShape
+  | FunctionShape { pub value: Expression? = None }
 
 pub type FieldMeaning = {
   pub key:         Id,
@@ -212,6 +221,9 @@ pub type OwnMethod = { pub implementation: usize, pub method: Id }
 /// A contract's method, by its name.
 pub type ContractMethodName = { pub contract_: Id, pub method: Id }
 
+/// The first id made from a name rather than counted (SPEC.md 3.4).
+let FIRST_DERIVED: u32 = 2147483648
+
 /// No name known.
 pub fn no_meanings(table: Modules, core: CoreKeys) -> Meanings {
   Meanings {
@@ -227,6 +239,10 @@ pub fn no_meanings(table: Modules, core: CoreKeys) -> Meanings {
     contract_methods: Dict {},
     impls_of: Dict {},
     derives: Dict {},
+    made: Dict {},
+    unmade: Dict {},
+    made_members: Dict {},
+    index: None,
     core,
   }
 }
@@ -234,6 +250,9 @@ pub fn no_meanings(table: Modules, core: CoreKeys) -> Meanings {
 /// What an id stands for.
 pub fn meaning_of(_meanings: Meanings, key: Id) -> Meaning {
   module := usize(key.module_id)
+  if key.id >= FIRST_DERIVED {
+    return _meanings.made_members.get(key) or NoMeaning
+  }
   if module >= _meanings.meant.len() || key.id == 0 {
     return NoMeaning
   }
@@ -243,6 +262,10 @@ pub fn meaning_of(_meanings: Meanings, key: Id) -> Meaning {
 /// Keeps what an id stands for.
 pub fn keep_meaning(mut _meanings: Meanings, key: Id, meaning: Meaning) {
   module := usize(key.module_id)
+  if key.id >= FIRST_DERIVED {
+    mut _meanings.made_members.insert(key, value: meaning)
+    return
+  }
   if module >= _meanings.meant.len() || key.id == 0 {
     return
   }
@@ -256,7 +279,7 @@ pub fn keep_meaning(mut _meanings: Meanings, key: Id, meaning: Meaning) {
 /// Keeps an id's name.
 pub fn keep_name(mut _meanings: Meanings, key: Id, name: String) {
   module := usize(key.module_id)
-  if module >= _meanings.meant.len() || key.id == 0 {
+  if module >= _meanings.meant.len() || key.id == 0 || key.id >= FIRST_DERIVED {
     mut _meanings.structural_names.insert(key, value: name)
     return
   }
@@ -270,7 +293,7 @@ pub fn keep_name(mut _meanings: Meanings, key: Id, name: String) {
 /// An id's name, when it has one.
 pub fn name_of(_meanings: Meanings, key: Id) -> String? {
   module := usize(key.module_id)
-  if module >= _meanings.meant.len() || key.id == 0 {
+  if module >= _meanings.meant.len() || key.id == 0 || key.id >= FIRST_DERIVED {
     return _meanings.structural_names.get(key)
   }
   name := _meanings.names_of[module].get(usize(key.id - 1))?
@@ -355,7 +378,10 @@ pub fn flattened_members(mut _types: Types, meanings: Meanings, type_: TypeId) -
     NamedForm { key, arguments } => match meaning_of(meanings, key) {
       TypeMeant(meant) => match meant.flat {
         Some(flat) => all_instantiated(mut _types, items: flat, arguments),
-        None => None,
+        None => match meanings.made.get(plain) {
+          Some(SumShape { members }) => flattened_list(mut _types, meanings, members),
+          _ => None,
+        },
       },
       _ => None,
     },
@@ -456,6 +482,10 @@ pub fn fields_of(mut _types: Types, meanings: Meanings, type_: TypeId) -> ([]Fie
     NamedForm { key, arguments } => match meaning_of(meanings, key) {
       TypeMeant(meant) => match meant.shape {
         RecordShape { fields } => fields_with(mut _types, fields, arguments),
+        FunctionShape { .. } => match meanings.made.get(plain) {
+          Some(RecordShape { fields }) => fields,
+          _ => None,
+        },
         _ => None,
       },
       MemberMeant(member) => match member.payload {
@@ -503,7 +533,7 @@ pub fn named_parts(_meanings: Meanings, key: Id) -> []TypeId {
       RefinementShape { base } => [base],
       DistinctShape { underlying } => [underlying],
       PrimitiveShape => [],
-      FunctionShape => [],
+      FunctionShape { .. } => [],
     },
     MemberMeant(member) => match member.payload {
       RecordPayload { fields } => [field.type_ for field in fields],

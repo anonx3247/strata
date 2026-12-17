@@ -1,0 +1,102 @@
+//! What a body's check follows from statement to statement: values given up once, tasks, arenas and frozen regions, and what is refused once every function of the package is known.
+
+use interning.table.{NodeId as TypeId}
+use syntax.tree.Id
+
+/// An arena open around the code (SPEC.md 10.3): the binders its inputs name, the `scope` blocks open where it starts, and whether it is the block of an allocator with no heap of its own, sealed as an arena is.
+pub type OpenArena = { pub inputs: []usize, pub scopes: Int, pub allocator: Bool = false }
+
+/// A capability lent to a task: its binder, the task, and the scopes open where the task took it.
+pub type Lent = { pub binder: usize, pub task: Int, pub scopes: Int }
+
+/// A body that must not wait on another task: a `Mutex`'s `lock` body (SPEC.md 10.8) or an allocator's block (SPEC.md 10.3); where it is, the functions it calls or names, what it is called in a message and the section that says why.
+pub type LockBody = { pub position: usize, pub calls: []Id, pub form: String, pub section: String }
+
+/// A variable bound to a value of the frozen region bound at `region` (SPEC.md 10.4): used only before the region closes.
+pub type RegionValue = { pub binder: usize, pub region: usize }
+
+/// A frozen region a task was given a part of, and the depth of the `scope` the task runs in: the region can't close before that `scope` ends.
+pub type RegionTask = { pub region: usize, pub scopes: Int }
+
+/// A lambda that captures a value that can't cross tasks, given to a parameter of a function known by its key: refused when that function gives the parameter to a task (SPEC.md 9.6).
+pub type LambdaGiven = {
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
+  pub parameter_name: String,
+}
+
+/// A variable `owned(...)` takes, in the function known by its key: refused when its value has another holder.
+pub type OwnedTake = {
+  pub definition: Id,
+  pub taker:      Id,
+  pub binder:     usize,
+  pub position:   usize,
+  pub name:       String,
+}
+
+/// An `arc { … }` given to a parameter of a function known by its key: refused when that function neither keeps the parameter nor gives it to a task (SPEC.md 10.5).
+pub type ArcGiven = {
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
+  pub parameter_name: String,
+}
+
+/// A variable bound to an `arc { … }` in the function known by its key: refused when its value reaches no task.
+pub type ArcBound = { pub definition: Id, pub binder: usize, pub position: usize, pub name: String }
+
+/// A part of a frozen region's value given to a static callee's parameter, `argument` the variable holding it (SPEC.md 10.4).
+pub type PartGiven = {
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
+  pub parameter_name: String,
+  pub argument:       String,
+  /// Whether `argument` is a variable moved into a scope (`scope move`, SPEC.md 9.6) rather than a frozen region's value.
+  pub moved: Bool = false,
+}
+
+/// A variable `scope move` hands to a scope's tasks, read-only until the scope's end (SPEC.md 9.6).
+pub type ScopeMoved = { pub binder: usize, pub name: String }
+
+/// A use of a local variable: by a spawned call that takes it `mut` whole (`split`), or any other.
+pub type VariableUse = { pub binder: usize, pub name: String, pub position: usize, pub split: Bool }
+
+/// A call given an `Owned` variable, with no `move`, for a parameter of a function known by its key: refused when that function keeps the parameter (SPEC.md 10.7).
+pub type OwnedLend = {
+  pub callee:         Id,
+  pub parameter:      Id,
+  pub position:       usize,
+  pub callee_name:    String,
+  pub parameter_name: String,
+  pub argument:       String,
+}
+
+/// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
+pub type Linear = {
+  pub binder:   usize,
+  pub name:     String,
+  pub duty:     Bool,
+  pub gone:     usize?,
+  pub loops:    usize,
+  pub local:    usize,
+  pub given:    Bool = false, // its last use was a task's capture, outside any loop of this block: the task has it
+  pub answered: Bool = false, // a `Reply`, given up by its `send`
+  pub copy_in:  Int = 0,      // 0: the variable itself; a task's number: that task's copy of a captured variable; -1: a parameter, borrowed. A copy is given up by its `close` alone (SPEC.md 9.3).
+}
+
+/// A `send` whose values are checked once the channel's type is found.
+pub type PendingSend = { pub position: usize, pub receiver: TypeId }
+
+/// What `owned(...)` takes, checked once its type is found.
+pub type PendingOwned = { pub position: usize, pub contents: TypeId }
+
+/// A variable a task captured, checked once its type is found.
+pub type PendingCapture = { pub position: usize, pub name: String, pub type_: TypeId }
+
+/// What a condition tells of a variable: the type it has where the condition is known.
+pub type Fact = { pub binder: usize, pub narrowed: TypeId }
