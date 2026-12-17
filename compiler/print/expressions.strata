@@ -2426,11 +2426,11 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
       for statement in statements {
         mut lines.push(statement_form(site, statement, start: next, place))
         last_is_expression = match statement {
-          Evaluate { value: evaluated } => appended_form(
+          Evaluate { value: evaluated } => !printed_as_assignment(
             site,
             part:   placed(written: evaluated, start: next),
             around: inside(place),
-          ) is None,
+          ),
           _ => false,
         }
         next += statement_size(statement)
@@ -2720,6 +2720,10 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
       }
       if !site.settings.core {
         match appended_form(site, part, around) {
+          Some(written) => return written,
+          None => (),
+        }
+        match taken_match_form(site, part, around) {
           Some(written) => return written,
           None => (),
         }
@@ -3603,6 +3607,57 @@ fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
         },
         _ => None,
       }
+    },
+    _ => None,
+  }
+}
+
+/// Whether an evaluated statement is printed as an assignment, `xs[k] = v`, `xs += ys` or a nested place's.
+fn printed_as_assignment(site: Site, part: Placed, around: Place) -> Bool {
+  !site.settings.core
+    && (read_index_set(site, part) != None
+      || appended_form(site, part, around) != None
+      || taken_match_form(site, part, around) != None
+      || nested_place_form(typed_site: site, part, around) != None)
+}
+
+/// `xs[k] = match xs[k] { … }` read back from the block that takes the item out with `Index.lend` and matches it.
+fn taken_match_form(site: Site, part: Placed, around: Place) -> Document? {
+  match part.written.form {
+    Block { statements, result } => {
+      if statements.len() != 2 || !is_unit(result) {
+        return None
+      }
+      start := part.start
+      if !(statements.item(0) is Bind { pattern: { form: Binding { .. }, .. }, .. }) {
+        return None
+      }
+      second := start + statement_size(statements.item(0))
+      set := match statements.item(1) {
+        Evaluate { value } => read_index_set(site, part: placed(written: value, start: second))?,
+        _ => return None,
+      }
+      taken := match set.value.written.form {
+        Match { subject, .. } => match subject.form {
+          Local { binder } => binder,
+          _ => return None,
+        },
+        _ => return None,
+      }
+      if local_name(site, index: taken) != None {
+        return None
+      }
+      plain := without_types(site)
+      place_text := flat_text(site: plain, part: set.base, place: around)
+        + "["
+        + keys_text(site: plain, keys: set.keys, around)
+        + "]"
+      statement_form(
+        site:      writing_as(site, binder: taken, text: place_text),
+        statement: statements.item(1),
+        start:     second,
+        place:     around,
+      )
     },
     _ => None,
   }

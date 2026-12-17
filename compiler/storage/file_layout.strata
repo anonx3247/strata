@@ -125,7 +125,6 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
         added: NodeName { node: key.node, name },
       ),
     }
-    ()
   }
   for (key, lines) in _module.docs.items() {
     place := places.get(key.definition) or texts.len()
@@ -136,7 +135,6 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
       ...texts[place],
       docs: with_lines(all: texts[place].docs, added: NodeLines { node: key.node, lines }),
     }
-    ()
   }
   for (key, lines) in _module.comments.items() {
     place := places.get(key.definition) or texts.len()
@@ -147,7 +145,6 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
       ...texts[place],
       comments: with_lines(all: texts[place].comments, added: NodeLines { node: key.node, lines }),
     }
-    ()
   }
   texts
 }
