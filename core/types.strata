@@ -39,6 +39,14 @@ impl Field {
   pub fn get[R, F](self, _record: R) -> F {
     ?primitive
   }
+  /// The value of this field in `record`, taken out: the record holds no value there (a zero word) until `set` gives it one. With `set`, a field changed in place, its value held once (`mut rows := f.take(mut r)`, `mut rows.push(row)`, `f.set(mut r, rows)`).
+  pub fn take[R, F](self, mut _record: R) -> F {
+    ?primitive
+  }
+  /// Gives this field of `record` the value `value`, dropping the one it held.
+  pub fn set[R, F](self, mut _record: R, _value: F) {
+    ?primitive
+  }
 }
 
 /// A record type made while compiling by a type function (SPEC.md 6.7): `Record { fields }` is the type with those fields. As a bound, `T: Record` takes any record type.

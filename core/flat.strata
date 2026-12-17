@@ -5,9 +5,27 @@ use simd.{ROA, no_rows}
 /// The types of `root`'s recursive family (SPEC.md 12.13): `root`, and each record or sum its fields, members, list elements and options name that reaches `root` back. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
   reached := reached_from(pending: [root], at: 0, reached: [], kept)
-  reached.filter(
-    t -> holds_type(types: reached_from(pending: [t], at: 0, reached: [], kept), type_: root),
+  back := reaching(candidates: reached, back: [root])
+  reached.filter(t -> holds_type(types: back, type_: t))
+}
+
+/// `back` and each of `candidates` that names one of `back` in a part, until none is added: the types that reach `back`'s first back.
+fn reaching(candidates, back: []Type) -> []Type {
+  added := candidates.filter(
+    t -> !holds_type(types: back, type_: t) && parts_of(type_: t).any(part -> mentions(part, types: back)),
   )
+  if added.len() == 0 {
+    back
+  } else {
+    reaching(candidates, back: joined(first: back, second: added))
+  }
+}
+
+/// Whether `part` is one of `types`, or a list or option of one, at any depth.
+fn mentions(part: Type, types: []Type) -> Bool {
+  holds_type(types, type_: part)
+    || (part.name == "List" || part.name == "Option")
+    && part.parameters.any(element -> mentions(part: element, types))
 }
 
 /// `first` then `second`.
@@ -117,7 +135,11 @@ fn names_type(part, type_: Type) -> Bool {
 
 /// The fields of a node of kind `kind` in `root`'s family: a member of a wrapped sum has its wrapping record's other fields, then its own.
 pub fn node_fields(kind, root, kept: Type) -> []Field {
-  types := family(root, kept)
+  fields_in_family(kind, types: family(root, kept))
+}
+
+/// `node_fields` of `kind`, its family `types` worked out once.
+fn fields_in_family(kind: Type, types: []Type) -> []Field {
   own := fields_of(type_: kind)
   for wrapper in types {
     match wrapped_sum(record: wrapper, family: types) {
@@ -174,12 +196,16 @@ pub fn stored_type(type_: Type, family: []Type) -> Type {
 }
 
 /// A row of the node kind `K`'s table: its fields (`node_fields`), each as `stored_type` stores it.
-pub type Row[T, K, Kept] = Record {
-  fields: [Field {
+pub type Row[T, K, Kept] = Record { fields: stored_fields(kind: K, root: T, kept: Kept) }
+
+/// The fields of a row of the node kind `kind` of `root`'s family, each as `stored_type` stores it, the family worked out once.
+pub fn stored_fields(kind, root, kept: Type) -> []Field {
+  types := family(root, kept)
+  [Field {
     name: f.name,
-    type_: stored_type(type_: f.type_, family: family(root: T, kept: Kept)),
+    type_: stored_type(type_: f.type_, family: types),
     public: true,
-  } for f in node_fields(kind: K, root: T, kept: Kept)],
+  } for f in fields_in_family(kind, types)]
 }
 
 /// A tree of `T` values as columns (SPEC.md 12.13): node `i` is the row `rows[i]` of the table of its kind, `kinds[i]`; `children` holds the ids list fields name.
@@ -243,15 +269,13 @@ impl[T, Kept] Flat[T, Kept] {
       if place == kind {
         for f in Tables[T, Kept].fields {
           if f.name == k.name {
-            mut self.rows.push(u32(f.get(self.tables).len()) except 0)
+            mut rows := f.take(mut self.tables)
+            mut self.rows.push(u32(rows.len()) except 0)
+            mut rows.push(row: k.row_of(node))
+            f.set(mut self.tables, rows)
           }
         }
         mut self.kinds.push(u8(place) except 0)
-        self.tables = Tables[T, Kept] { g: if g.name == k.name {
-          pushed(rows: g.get(self.tables), row: k.row_of(node))
-        } else {
-          g.get(self.tables)
-        } for g in Tables[T, Kept].fields }
       }
       place += 1
     }
@@ -289,9 +313,9 @@ fn replaced[R: Record](rows: ROA[[]R], place: u32, row: R) -> ROA[[]R] {
 /// `tree[i]`, the node `i` read as a `View`, and `tree[i] = view`, node `i` rewritten in place where the columns are held once (SPEC.md 12.13).
 impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
   fn at(self, key: u32) -> View[T, Kept] {
-    kind := self.kinds[key].to_int()
+    kind := usize(self.kinds[key])
     row := self.rows[key]
-    mut place := 0
+    mut place: usize = 0
     for k in view_members(root: T, kept: Kept) {
       if place == kind {
         for f in Tables[T, Kept].fields {
@@ -310,23 +334,19 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
     mut place: usize = 0
     for k in view_members(root: T, kept: Kept) {
       if place == kind {
-        mut place_in_table := self.rows[usize(key)]
-        if !same_kind {
-          for f in Tables[T, Kept].fields {
-            if f.name == k.name {
-              place_in_table = u32(f.get(self.tables).len()) except 0
+        for f in Tables[T, Kept].fields {
+          if f.name == k.name {
+            mut rows := f.take(mut self.tables)
+            if same_kind {
+              rows[usize(self.rows[usize(key)])] = k.row_of(value)
+            } else {
+              self.rows[usize(key)] = u32(rows.len()) except 0
+              mut rows.push(row: k.row_of(value))
             }
+            f.set(mut self.tables, rows)
           }
         }
-        self.rows[usize(key)] = place_in_table
         self.kinds[usize(key)] = u8(place) except 0
-        self.tables = Tables[T, Kept] { g: if g.name != k.name {
-          g.get(self.tables)
-        } else if same_kind {
-          replaced(rows: g.get(self.tables), place: place_in_table, row: k.row_of(value))
-        } else {
-          pushed(rows: g.get(self.tables), row: k.row_of(value))
-        } for g in Tables[T, Kept].fields }
       }
       place += 1
     }
