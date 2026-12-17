@@ -7,6 +7,7 @@ use syntax.tree.{
   NodeIndex,
   Modules,
   NO_MODULE,
+  STRUCTURAL_MODULE,
   Extern,
   Function,
   Module,
@@ -376,6 +377,7 @@ use stored.made.{
   Unmade,
   is_closed,
   source_field_type,
+  applies_type_function,
 }
 use stored.index.{
   key_module,
@@ -1492,6 +1494,7 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// The kind of the values of a type: plain for a machine integer, a sum of atoms and the empty tuple; counted for everything held in a block, with the routine that releases it. A type lowering could not find is plain: its values are only passed on.
 fn kind_of(mut l: Lowering, given: Expression) -> Kind {
+  made_if_missing(mut l, type_: given)
   match kind_key_of(mut l, given) {
     PlainKey => Plain,
     TypeKey { key, type_ } => kind_by_key(mut l, key, type_),
@@ -10286,9 +10289,16 @@ fn build_construct(
       RecordLiteral { base, fields: given } => {
         mut declared: []Id = []
         mut types: []Expression = list_with_room(room: fields.len())
-        for field in fields {
-          mut declared.push(field.id)
-          mut types.push(field.type_)
+        if fields.all(field -> field.id.module_id == STRUCTURAL_MODULE) {
+          for field in record_fields(index: l.index, source: l.source, type_: payload) or [] {
+            mut declared.push(field.id)
+            mut types.push(field.declared)
+          }
+        } else {
+          for field in fields {
+            mut declared.push(field.id)
+            mut types.push(field.type_)
+          }
         }
         mut owner: Home? = None
         match entry_of(index: l.index, key: named) {
@@ -15132,7 +15142,8 @@ fn make_applied_types_in(mut l: Lowering, node: Node) {
 fn made_if_missing(mut l: Lowering, type_: Expression) {
   if !(type_.form is TypeApplication)
     || !is_closed(type_)
-    || l.index.made.contains(identity_of(type_)) {
+    || l.index.made.contains(identity_of(type_))
+    || !applies_type_function(index: l.index, expression: type_) {
     return
   }
   mut unmade: []Unmade = []
@@ -16308,6 +16319,7 @@ fn payload_parts(mut l: Lowering, payload: Expression) -> []Part {
 
 /// The counted words of the blocks of a type's values, by the tag a block holds. Nothing for a type whose blocks the backend does not know the words of.
 fn parts_of(mut l: Lowering, subject: Expression) -> ([]TaggedParts)? {
+  made_if_missing(mut l, type_: subject)
   match subject.form {
     TupleType { .. } => Some(
       [TaggedParts { tag: -1, parts: payload_parts(mut l, payload: subject) }],
