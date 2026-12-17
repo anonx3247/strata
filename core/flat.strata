@@ -13,7 +13,7 @@ use collections.{
   payload_in_kept,
   push_ahead,
 }
-use runtime.{word_of, value_of}
+use runtime.{lent, word_of, value_of}
 
 /// The types of `root`'s family (SPEC.md 12.13): `root`, and each record or sum it reaches through fields, members, list elements and options whose values may nest without bound. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
@@ -396,6 +396,9 @@ let IN_WORDS: s64 = -4611686018427387904
 
 let IN_KEPT: s64 = -2305843009213693952
 
+/// The bit `IN_KEPT` has and `IN_WORDS` has not.
+let KEPT_BIT: s64 = 2305843009213693952
+
 /// Stops the program for a node read past the end of a tree of `nodes`. `at` loads `nodes` beside the count for it, so one instruction loads both.
 fn read_past(nodes: []Node) {
   if nodes.len() == 0 {
@@ -563,16 +566,16 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
     }
     node := nodes.loop_item(usize(key))
     if !(some_in_words(self.kept) || some_kept(self.kept)) {
-      return payload_of_word(node.head, node.payload)
+      return lent(payload_of_word(node.head, node.payload))
     }
     kind := kind_of(head: node.head)
     if node.head >= 0 {
-      payload_of_word(kind, node.payload)
-    } else if !some_kept(self.kept) || node.head < IN_KEPT {
-      payload_in_words(kind, self.words, node.payload)
-    } else {
-      payload_in_kept(kind, self.kept, node.payload)
+      return lent(payload_of_word(kind, node.payload))
     }
+    if !some_kept(self.kept) || node.head & KEPT_BIT == 0 {
+      return lent(payload_in_words(kind, self.words, node.payload))
+    }
+    lent(payload_in_kept(kind, self.kept, node.payload))
   }
   fn set(mut self, key: u32, value: View[T, Kept]) {
     former := self.nodes[usize(key)]

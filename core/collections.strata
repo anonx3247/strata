@@ -130,7 +130,7 @@ pub fn add_payload[S](mut _words: []s64, _value: S, width: s64) -> s64 {
 
 /// The value whose words `add_payload` put at `_start` of `_words`, its member the one at `_place`.
 pub fn payload_in_words[S](_place: s64, _words: []s64, _start: s64) -> S {
-  payload_load(_place, word_of(_words), _start)
+  lent(payload_load(_place, word_of(_words), _start))
 }
 
 /// The item `_index` of `_kept`, its member the one at `_place`.
@@ -778,13 +778,13 @@ impl[T] []T {
     }
     set_count(mut self, count + added)
   }
-  /// Makes the list's block its own, with room for `added` more items: twice its items while it is small, then eight times, as the system gives a page of memory only once it is written: fewer blocks are left behind.
+  /// Makes the list's block its own, with room for `added` more items: four times its items while it is small, then sixty-four times, as the system gives a page of memory only once it is written: fewer blocks are left behind.
   fn make_room_ahead(mut self, added: s64 where 0 <= it <= 16) {
     count := count_of(self)
     ahead := if count < AHEAD_FROM {
-      count + added
+      count * 4 + added
     } else {
-      count * 8
+      count * 64
     }
     mut self.make_room(total: ahead)
   }
