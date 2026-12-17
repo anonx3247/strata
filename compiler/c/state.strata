@@ -164,7 +164,7 @@ pub type CMember = {
   pub type_:     usize,
   pub offset:    usize,
   pub first_bit: usize = 0,
-  pub bit_count:      usize = 0,
+  pub bit_count: usize = 0,
 }
 
 /// The numbers of the types every file has, in the order `first_types` makes them.
@@ -173,6 +173,8 @@ pub let VOID: usize = 0
 pub let BOOLEAN: usize = 1
 
 pub let CHAR: usize = 2
+
+pub let USHORT: usize = 5
 
 pub let INT: usize = 6
 
@@ -235,7 +237,7 @@ pub type Operand = {
   pub known:     Int? = None,
   pub text:      usize? = None,
   pub first_bit: usize = 0,
-  pub bit_count:      usize = 0,
+  pub bit_count: usize = 0,
 }
 
 /// What a name stands for.
@@ -246,13 +248,13 @@ pub type Symbol =
 
 /// A function's code being built: `slots` adds to its first block, where its variables are.
 pub type Target = {
-  pub function:      LlvmValue,
-  pub result:        usize,
-  pub result_place:  LlvmValue,
-  pub labels:        Dict[usize, LlvmBlock],
-  pub breaks:        []LlvmBlock,
-  pub continues:     []LlvmBlock,
-  pub switches:      []OpenSwitch,
+  pub function:     LlvmValue,
+  pub result:       usize,
+  pub result_place: LlvmValue,
+  pub labels:       Dict[usize, LlvmBlock],
+  pub breaks:       []LlvmBlock,
+  pub continues:    []LlvmBlock,
+  pub switches:     []OpenSwitch,
 }
 
 /// A `switch` whose body is being read: its `default` block, and whether that was placed.
@@ -265,21 +267,21 @@ pub type OpenSwitch = {
 
 /// The compiler at a token of a file.
 pub type Compiler = {
-  pub source:    String,
-  pub tokens:    CTokens,
-  pub at:        usize,
-  pub types:     []CType,
-  pub pointers:  Dict[usize, usize],
-  pub symbols:   Dict[usize, Symbol],
-  pub tags:      Dict[usize, usize],
-  pub undo:      [](Bool, usize, Symbol?, usize?),
-  pub scopes:    []usize,
-  pub context:   LlvmContext,
-  pub module:    LlvmModule,
-  pub builder:   LlvmBuilder,
-  pub slots:     LlvmBuilder,
-  pub common:    CommonTypes,
-  pub target:    Target,
+  pub source:      String,
+  pub tokens:      CTokens,
+  pub at:          usize,
+  pub types:       []CType,
+  pub pointers:    Dict[usize, usize],
+  pub symbols:     Dict[usize, Symbol],
+  pub tags:        Dict[usize, usize],
+  pub undo:        [](Bool, usize, Symbol?, usize?),
+  pub scopes:      []usize,
+  pub context:     LlvmContext,
+  pub module:      LlvmModule,
+  pub builder:     LlvmBuilder,
+  pub slots:       LlvmBuilder,
+  pub common:      CommonTypes,
+  pub target:      Target,
   pub in_function: Bool,
   /// The names of the functions defined, and of those called that take or give a struct.
   pub defined:   Set[String],
@@ -288,8 +290,8 @@ pub type Compiler = {
   /// The globals declared with no value so far, and whether each is `static`.
   pub tentative: Dict[usize, Bool],
   /// A block nothing runs, for code outside a function.
-  pub scratch:   LlvmBlock,
-  pub made:      usize,
+  pub scratch: LlvmBlock,
+  pub made:    usize,
 }
 
 /// The current token's kind.
@@ -334,15 +336,15 @@ pub fn expect(mut c: Compiler, wanted: CTokenKind, shown: String) -> () ! String
   if taken(mut c, wanted) {
     ()
   } else {
-    Err(problem(c, message: f"expected `{shown}`"))
+    problem(c, message: f"expected `{shown}`")
   }
 }
 
 pub fn expect_name(mut c: Compiler) -> usize ! String {
   if kind(c) == CNameToken {
-    Ok(advance(mut c))
+    advance(mut c)
   } else {
-    Err(problem(c, message: "expected a name"))
+    problem(c, message: "expected a name")
   }
 }
 
@@ -367,7 +369,10 @@ pub fn pointer_to(mut c: Compiler, type_: usize) -> usize {
   match c.pointers.get(type_) {
     Some(known) => known,
     None => {
-      made := new_type(mut c, type_: CType { kind: PointerType, size: 8, alignment: 8, inner: type_ })
+      made := new_type(
+        mut c,
+        type_: CType { kind: PointerType, size: 8, alignment: 8, inner: type_ },
+      )
       mut c.pointers.insert(key: type_, value: made)
       made
     },

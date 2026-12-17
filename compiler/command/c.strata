@@ -21,7 +21,14 @@ use backend.llvm.link.{inline_limit, always_on_passes, linked_executable}
 fn preprocessed(path: String, cap process: Process) -> String ! String {
   finished := process.run(
     program:   "clang",
-    arguments: ["-E", "-P", "-U__BLOCKS__", "-D_DONT_USE_CTYPE_INLINE_", "-D_FORTIFY_SOURCE=0", path],
+    arguments: [
+      "-E",
+      "-P",
+      "-U__BLOCKS__",
+      "-D_DONT_USE_CTYPE_INLINE_",
+      "-D_FORTIFY_SOURCE=0",
+      path,
+    ],
     input:     "",
   ) except problem { return Err(f"clang can't be run: {problem.message}") }
   if finished.code == 0 {
@@ -40,7 +47,7 @@ pub fn command(
   cap clock: Clock,
 ) -> Int {
   output := options.output or "a.out"
-  mut times: [](String, s64) = [("start", clock.now())]
+  mut times := [("start", clock.now())]
   source := preprocessed(path: options.folder, cap process) except message {
     return failed(messages: [message], cap console)
   }
@@ -57,7 +64,7 @@ pub fn command(
   }
   object := output + ".o"
   unbuilt := object_of_module(
-    context:     context.pointer,
+    context: context.pointer,
     module,
     object_path: object,
     passes:      always_on_passes(),

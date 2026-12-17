@@ -112,6 +112,7 @@ fn keywords() -> Dict[String, CTokenKind] {
   mut found.insert(key: "int", value: CInt)
   mut found.insert(key: "long", value: CLong)
   mut found.insert(key: "float", value: CFloatWord)
+  mut found.insert(key: "_Float16", value: CFloatWord)
   mut found.insert(key: "double", value: CDoubleWord)
   mut found.insert(key: "signed", value: CSigned)
   mut found.insert(key: "__signed__", value: CSigned)
@@ -182,7 +183,11 @@ fn byte_or_zero(text: String, at: usize) -> u8 {
 }
 
 fn is_letter(_byte: u8) -> Bool {
-  _byte >= 97 && _byte <= 122 || _byte >= 65 && _byte <= 90 || _byte == 95 || _byte == 36 || _byte >= 128
+  _byte >= 97 && _byte <= 122
+    || _byte >= 65 && _byte <= 90
+    || _byte == 95
+    || _byte == 36
+    || _byte >= 128
 }
 
 fn is_digit(_byte: u8) -> Bool {
@@ -436,8 +441,9 @@ pub fn c_tokens(_text: String) -> CTokens ! String {
       continue
     }
     if (byte == 76 || byte == 117 || byte == 85)
-      && (byte_or_zero(text: _text, at: at + 1) == 34 || byte_or_zero(text: _text, at: at + 1) == 39) {
-      return Err("wide character literals are not supported")
+      && (byte_or_zero(text: _text, at: at + 1) == 34
+        || byte_or_zero(text: _text, at: at + 1) == 39) {
+      return "wide character literals are not supported"
     }
     mut kind := CEnd
     mut number: usize = 0
@@ -464,16 +470,16 @@ pub fn c_tokens(_text: String) -> CTokens ! String {
         },
       }
     } else if is_digit(byte) || byte == 46 && is_digit(byte_or_zero(text: _text, at: at + 1)) {
-      hexadecimal := byte == 48 && (byte_or_zero(text: _text, at: at + 1) | 32) == 120
+      hexadecimal := byte == 48 && byte_or_zero(text: _text, at: at + 1) | 32 == 120
       mut floating := false
       while at < count {
         next := _text.byte_at(at)
         sign_follows := byte_or_zero(text: _text, at: at + 1) == 43
           || byte_or_zero(text: _text, at: at + 1) == 45
         exponent := if hexadecimal {
-          (next | 32) == 112
+          next | 32 == 112
         } else {
-          (next | 32) == 101
+          next | 32 == 101
         }
         if next == 46 || exponent {
           floating = true
@@ -517,7 +523,7 @@ pub fn c_tokens(_text: String) -> CTokens ! String {
     } else {
       (mark, length) := mark_at(text: _text, at)
       if length == 0 {
-        return Err(f"a byte no C token starts with: {byte}")
+        return f"a byte no C token starts with: {byte}"
       }
       kind = mark
       at += length
@@ -529,14 +535,14 @@ pub fn c_tokens(_text: String) -> CTokens ! String {
   mut tokens.kinds.push(CEnd)
   mut tokens.starts.push(count)
   mut tokens.numbers.push(0)
-  Ok(tokens)
+  tokens
 }
 
 /// The integer literal written from `start` to `end`.
 fn integer_of(text: String, start, end: usize) -> CInteger {
   second := byte_or_zero(text, at: start + 1) | 32
   zero := byte_or_zero(text, at: start) == 48
-  base: Int = if zero && second == 120 {
+  base := if zero && second == 120 {
     16
   } else if zero && second == 98 {
     2
@@ -559,7 +565,7 @@ fn integer_of(text: String, start, end: usize) -> CInteger {
   mut unsigned := false
   mut long := false
   while at < end {
-    if (byte_or_zero(text, at) | 32) == 117 {
+    if byte_or_zero(text, at) | 32 == 117 {
       unsigned = true
     } else {
       long = true

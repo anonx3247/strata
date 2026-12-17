@@ -121,7 +121,7 @@ pub fn in_range(c: Compiler, value: Int, type_: usize) -> Int {
     }
   }
   held := type_at(c, type_)
-  span: Int = match held.size {
+  span := match held.size {
     1 => 256,
     2 => 65536,
     4 => 4294967296,
@@ -138,21 +138,22 @@ pub fn in_range(c: Compiler, value: Int, type_: usize) -> Int {
 /// The integer constant `value` of `type_`.
 pub fn known(c: Compiler, value: Int, type_: usize) -> Operand {
   held := in_range(c, value, type_)
+  bits_held := if held < 0 {
+    held + 2 ** (type_at(c, type_).size * 8).to_int()
+  } else {
+    held
+  }
   Operand {
     type_,
-    value: constant_integer(integer: llvm_type(c, type_), value: held),
-    known: Some(held),
+    value: constant_integer(integer: llvm_type(c, type_), value: bits_held),
+    known: held,
   }
 }
 
 /// A place in the function's first block for a value of `type_`.
 pub fn slot(c: Compiler, type_: usize) -> LlvmValue {
   held := type_at(c, type_)
-  stack_slot(
-    builder:   c.slots,
-    type_:     llvm_type(c, type_),
-    alignment: Int(held.alignment.max(1)),
-  )
+  stack_slot(builder: c.slots, type_: llvm_type(c, type_), alignment: Int(held.alignment.max(1)))
 }
 
 /// The address `offset` bytes after `address`.
@@ -318,12 +319,13 @@ pub fn assigned(mut c: Compiler, place, value: Operand) -> Operand ! String {
   held := type_at(c, type_: place.type_)
   if held.kind == RecordType {
     if kind_of(c, type_: value.type_) != RecordType {
-      return Err(problem(c, message: "a struct assigned something else"))
+      return problem(c, message: "a struct assigned something else")
     }
     copied(c, to: place.value, from: value.value, size: held.size)
-    return Ok(place)
+    return place
   }
-  given := converted(c, operand: read(mut c, operand: value), type_: place.type_)
+  from := read(mut c, operand: value)
+  given := converted(c, operand: from, type_: place.type_)
   stored := if place.bit_count == 0 {
     given.value
   } else {
@@ -339,16 +341,13 @@ pub fn assigned(mut c: Compiler, place, value: Operand) -> Operand ! String {
       builder: c.builder,
       opcode:  number(LLVMAND),
       left:    before,
-      right:   constant_integer(
-        integer: made,
-        value:   in_range(c, value: -1 - (ones << place.first_bit.to_int()), type_: place.type_),
-      ),
+      right:   known(c, value: -1 - (ones << place.first_bit.to_int()), type_: place.type_).value,
     )
     low := binary(
       builder: c.builder,
       opcode:  number(LLVMAND),
       left:    given.value,
-      right:   constant_integer(integer: made, value: in_range(c, value: ones, type_: place.type_)),
+      right:   known(c, value: ones, type_: place.type_).value,
     )
     raised := binary(
       builder: c.builder,
@@ -358,16 +357,11 @@ pub fn assigned(mut c: Compiler, place, value: Operand) -> Operand ! String {
     )
     binary(builder: c.builder, opcode: number(LLVMOR), left: kept, right: raised)
   }
-  store(
-    builder:   c.builder,
-    value:     stored,
-    address:   place.value,
-    alignment: Int(held.alignment),
-  )
+  store(builder: c.builder, value: stored, address: place.value, alignment: Int(held.alignment))
   if place.bit_count > 0 {
-    return Ok(read(mut c, operand: place))
+    return read(mut c, operand: place)
   }
-  Ok(given)
+  given
 }
 
 /// The C library's function `name`, declared of the LLVM type `type_` when it is not yet.
@@ -378,12 +372,7 @@ pub fn declared_function(c: Compiler, name: String, type_: LlvmType) -> LlvmValu
 /// Calls the C library's `name` on `arguments`, two addresses or an address and a byte, and a size.
 fn memory_call(c: Compiler, name: String, parameters: []LlvmType, arguments: []LlvmValue) {
   type_ := signature(result: c.common.pointer, parameters, variadic: false)
-  _ := call(
-    builder: c.builder,
-    type_,
-    function: declared_function(c, name, type_),
-    arguments,
-  )
+  _ := call(builder: c.builder, type_, function: declared_function(c, name, type_), arguments)
 }
 
 /// Copies `size` bytes.
@@ -402,7 +391,11 @@ pub fn cleared(c: Compiler, address: LlvmValue, size: usize) {
     c,
     name:       "memset",
     parameters: [c.common.pointer, c.common.int, c.common.long],
-    arguments:  [address, zeros(c.common.int), constant_integer(integer: c.common.long, value: Int(size))],
+    arguments:  [
+      address,
+      zeros(c.common.int),
+      constant_integer(integer: c.common.long, value: Int(size)),
+    ],
   )
 }
 
@@ -431,56 +424,58 @@ fn one_if(_holds: Bool) -> Int {
 
 /// `value` `operator` `other` on integers in C's meaning, or None where it has none.
 fn folded(operator: CTokenKind, value, other: Int) -> Int? {
-  Some(match operator {
-    CPlus => value + other,
-    CMinus => value - other,
-    CStar => value * other,
-    CSlash | CPercent => {
-      if other == 0 {
-        return None
-      }
-      size: Int = if value < 0 {
-        -value
-      } else {
-        value
-      }
-        / if other < 0 {
-          -other
-        } else {
-          other
+  Some(
+    match operator {
+      CPlus => value + other,
+      CMinus => value - other,
+      CStar => value * other,
+      CSlash | CPercent => {
+        if other == 0 {
+          return None
         }
-      quotient := if (value < 0) != (other < 0) {
-        -size
+        size := if value < 0 {
+          -value
+        } else {
+          value
+        }
+          / if other < 0 {
+            -other
+          } else {
+            other
+          }
+        quotient := if (value < 0) != (other < 0) {
+          -size
+        } else {
+          size
+        }
+        if operator == CSlash {
+          quotient
+        } else {
+          value - quotient * other
+        }
+      },
+      CAmpersand => value & other,
+      CBar => value | other,
+      CCaret => value ^ other,
+      CShiftLeftMark => if other < 0 || other > 63 {
+        return None
       } else {
-        size
-      }
-      if operator == CSlash {
-        quotient
+        value << other
+      },
+      CShiftRightMark => if other < 0 || other > 63 {
+        return None
       } else {
-        value - quotient * other
-      }
+        value >> other
+      },
+      CEqualEqual => one_if(value == other),
+      CBangEqual => one_if(value != other),
+      CBelow => one_if(value < other),
+      CAtMost => one_if(value <= other),
+      CAbove => one_if(value > other),
+      CAtLeast => one_if(value >= other),
+      _ => return None,
     },
-    CAmpersand => value & other,
-    CBar => value | other,
-    CCaret => value ^ other,
-    CShiftLeftMark => if other < 0 || other > 63 {
-      return None
-    } else {
-      value << other
-    },
-    CShiftRightMark => if other < 0 || other > 63 {
-      return None
-    } else {
-      value >> other
-    },
-    CEqualEqual => one_if(value == other),
-    CBangEqual => one_if(value != other),
-    CBelow => one_if(value < other),
-    CAtMost => one_if(value <= other),
-    CAbove => one_if(value > other),
-    CAtLeast => one_if(value >= other),
-    _ => return None,
-  })
+  )
 }
 
 fn compares(operator: CTokenKind) -> Bool {
@@ -534,10 +529,10 @@ pub fn combined(c: Compiler, operator: CTokenKind, left, right: Operand) -> Oper
   left_pointer := kind_of(c, type_: left.type_) == PointerType
   right_pointer := kind_of(c, type_: right.type_) == PointerType
   if left_pointer && !right_pointer && (operator == CPlus || operator == CMinus) {
-    return Ok(moved(c, pointer: left, index: right, back: operator == CMinus))
+    return moved(c, pointer: left, index: right, back: operator == CMinus)
   }
   if right_pointer && !left_pointer && operator == CPlus {
-    return Ok(moved(c, pointer: right, index: left, back: false))
+    return moved(c, pointer: right, index: left, back: false)
   }
   if left_pointer && right_pointer && operator == CMinus {
     size := type_at(c, type_: type_at(c, type_: left.type_).inner).size.max(1)
@@ -547,7 +542,7 @@ pub fn combined(c: Compiler, operator: CTokenKind, left, right: Operand) -> Oper
       left:    converted(c, operand: left, type_: LONG).value,
       right:   converted(c, operand: right, type_: LONG).value,
     )
-    return Ok(Operand {
+    return Operand {
       type_: LONG,
       value: binary(
         builder: c.builder,
@@ -555,7 +550,7 @@ pub fn combined(c: Compiler, operator: CTokenKind, left, right: Operand) -> Oper
         left:    apart,
         right:   constant_integer(integer: c.common.long, value: Int(size)),
       ),
-    })
+    }
   }
   shifts := operator == CShiftLeftMark || operator == CShiftRightMark
   type_ := if left_pointer || right_pointer {
@@ -566,17 +561,21 @@ pub fn combined(c: Compiler, operator: CTokenKind, left, right: Operand) -> Oper
     common_type(left: left.type_, right: right.type_)
   }
   if !is_integer(c, type_) && !is_float(c, type_) {
-    return Err(problem(c, message: "arithmetic on what is no number"))
+    return problem(c, message: "arithmetic on what is no number")
   }
   first := converted(c, operand: left, type_)
   second := converted(c, operand: right, type_)
   match (first.known, second.known) {
     (Some(value), Some(other)) => match folded(operator, value, other) {
-      Some(result) => return Ok(known(c, value: result, type_: if compares(operator) {
-        INT
-      } else {
-        type_
-      })),
+      Some(result) => return known(
+        c,
+        value: result,
+        type_: if compares(operator) {
+          INT
+        } else {
+          type_
+        },
+      ),
       None => {},
     },
     _ => {},
@@ -604,7 +603,7 @@ pub fn combined(c: Compiler, operator: CTokenKind, left, right: Operand) -> Oper
         right:     second.value,
       )
     }
-    return Ok(Operand { type_: INT, value: widened(c, bit, type_: INT) })
+    return Operand { type_: INT, value: widened(c, bit, type_: INT) }
   }
   opcode := match operator {
     CPlus => if floating {
@@ -630,7 +629,7 @@ pub fn combined(c: Compiler, operator: CTokenKind, left, right: Operand) -> Oper
       LLVMUDIV
     },
     _ => if floating {
-      return Err(problem(c, message: "an operation floats do not have"))
+      return problem(c, message: "an operation floats do not have")
     } else {
       match operator {
         CPercent => if signed {
@@ -650,7 +649,7 @@ pub fn combined(c: Compiler, operator: CTokenKind, left, right: Operand) -> Oper
       }
     },
   }
-  Ok(Operand {
+  Operand {
     type_,
     value: binary(
       builder: c.builder,
@@ -658,7 +657,7 @@ pub fn combined(c: Compiler, operator: CTokenKind, left, right: Operand) -> Oper
       left:    first.value,
       right:   second.value,
     ),
-  })
+  }
 }
 
 /// A call of `callee` (a function or a pointer to one, read) on `arguments`.
@@ -666,11 +665,11 @@ pub fn called(mut c: Compiler, callee: Operand, arguments: []Operand) -> Operand
   function := type_at(c, type_: callee.type_).inner
   held := type_at(c, type_: function)
   if held.kind != FunctionType {
-    return Err(problem(c, message: "a call of what is no function"))
+    return problem(c, message: "a call of what is no function")
   }
   if arguments.len() < held.parameters.len()
     || held.complete && !held.variadic && arguments.len() > held.parameters.len() {
-    return Err(problem(c, message: "a call with another number of arguments"))
+    return problem(c, message: "a call with another number of arguments")
   }
   gives_record := kind_of(c, type_: held.inner) == RecordType
   mut values: []LlvmValue = []
@@ -708,7 +707,7 @@ pub fn called(mut c: Compiler, callee: Operand, arguments: []Operand) -> Operand
     llvm_signature(c, type_: function)
   } else {
     signature(
-      result: if gives_record {
+      result:     if gives_record {
         c.common.void
       } else {
         llvm_type(c, type_: held.inner)
@@ -719,8 +718,8 @@ pub fn called(mut c: Compiler, callee: Operand, arguments: []Operand) -> Operand
   }
   made := call(builder: c.builder, type_, function: callee.value, arguments: values)
   if gives_record {
-    Ok(Operand { type_: held.inner, value: place, place: true })
+    Operand { type_: held.inner, value: place, place: true }
   } else {
-    Ok(Operand { type_: held.inner, value: made })
+    Operand { type_: held.inner, value: made }
   }
 }
