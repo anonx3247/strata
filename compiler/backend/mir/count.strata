@@ -2480,7 +2480,10 @@ fn counted_block(
             instruction: Instruction {
               defines: own,
               gives: Nothing,
-              operation: Release { value, release: release_of(facts.values.kind(value)) },
+              operation: match facts.values.kind(value) {
+                CountedBy { .. } => drop_of(value, kind: facts.values.kind(value)),
+                kind => Release { value, release: release_of(kind) },
+              },
             },
           )
         }

@@ -3,6 +3,8 @@
 use syntax.tree.numbered_path
 use syntax.tree.{
   Law,
+  node_index,
+  NodeIndex,
   Modules,
   NO_MODULE,
   Extern,
@@ -697,6 +699,10 @@ type Lowering = {
   class_requests: Dict[String, Instance] = Dict {},
   /// The kinds the instance being lowered asked for that `kinds` did not hold, in order: whether `earlier` held each.
   kind_lookups: []KindLookup = [],
+  /// What sharing settled for each shape asked for (`shape_key`), by the shape.
+  shapes: Dict[String, ShapeVerdict] = Dict {},
+  /// How many instances of each shape were asked for.
+  shape_instances: Dict[String, usize] = Dict {},
   /// The packages' types by id, frozen before the batches start.
   types: Types = Types {
     table: empty_table(),
@@ -3921,6 +3927,9 @@ fn request(mut l: Lowering, instance: Instance) -> String {
 
 /// `request` of what a lowered batch asked for: an instance made once for a class of type arguments (`shared_class`) waits until the queue is empty (`lower_pending`), and is made for the least arguments asked for by then, whichever batch ended first.
 fn request_merged(mut l: Lowering, instance: Instance) {
+  if !l.requested.contains(instance.name) {
+    note_shape(mut l, instance)
+  }
   if !instance.name.contains("<class ") || l.requested.contains(instance.name) {
     _ := request(mut l, instance)
     return
@@ -3931,6 +3940,108 @@ fn request_merged(mut l: Lowering, instance: Instance) {
       mut l.class_requests.insert(key: instance.name, value: instance)
     },
     None => mut l.class_requests.insert(key: instance.name, value: instance),
+  }
+}
+
+/// What sharing settled for a shape (`shape_key`): every instance of it lowered apart. A shape whose instances share one routine is the next step.
+type ShapeVerdict =
+  | ApartShape
+
+/// The binder a placeholder for the `position`th user-defined type of a shape takes: the highest node indices, counted down.
+fn placeholder_binder(position: usize) -> NodeIndex {
+  node_index(4294967295 - Int(position))
+}
+
+/// Notes the shape of an instance asked for, the first time it is asked, with its verdict.
+fn note_shape(mut l: Lowering, instance: Instance) {
+  match shape_key(l, instance) {
+    Some(shape) => {
+      count := l.shape_instances.get(shape) or 0
+      mut l.shape_instances.insert(key: shape, value: count + 1)
+      if l.shapes.get(shape) is None {
+        mut l.shapes.insert(key: shape, value: ApartShape)
+      }
+    },
+    None => {},
+  }
+}
+
+/// The shape of a plain function instance: its routine's generic name, then its type arguments with each user-defined type (one of no core module) replaced by a placeholder, then each placeholder's machine type. None for an instance that can't share: another kind, known values, views, no type arguments, a value argument, or a user type held in several words.
+fn shape_key(l: Lowering, instance: Instance) -> String? {
+  if !(instance.kind is FunctionInstance)
+    || instance.known.len() > 0
+    || instance.views.len() > 0
+    || instance.arguments.len() == 0
+    || instance.name.contains("<class ") {
+    return None
+  }
+  mut users: []Expression = []
+  mut shaped: []Expression = list_with_room(room: instance.arguments.len())
+  for argument in instance.arguments {
+    mut shaped.push(with_placeholders(l, type_: argument, mut users)?)
+  }
+  if users.len() == 0 {
+    return None
+  }
+  mut classes: []String = list_with_room(room: users.len())
+  for user in users {
+    match machine_type(l, type_: user) {
+      Word => {
+        mut classes.push("w")
+      },
+      _ => {
+        return None
+      },
+    }
+  }
+  generic_name(instance: instance.name)
+    + "<shape "
+    + arguments_text(l, arguments: shaped)
+    + "|"
+    + join(parts: classes, separator: ",")
+    + ">"
+}
+
+/// `type_` with each user-defined type in it replaced by a placeholder, the types replaced added to `users` once each in order; None when it holds a value argument.
+fn with_placeholders(l: Lowering, type_: Expression, mut users: []Expression) -> Expression? {
+  match head_key(type_) {
+    Some(key) => if key_module(index: l.index, key).package != "core" {
+      mut at: usize = 0
+      while at < users.len()
+        decreases users.len() - at {
+        if same_type(first: users[at], second: type_) {
+          return Expression {
+            type_: None,
+            form: Local { binder: placeholder_binder(position: at) },
+          }
+        }
+        at += 1
+      }
+      mut users.push(type_)
+      return Expression {
+        type_: None,
+        form: Local { binder: placeholder_binder(position: users.len() - 1) },
+      }
+    },
+    None => {},
+  }
+  match type_.form {
+    Integer { .. } => None,
+    TypeApplication { generic, arguments } => {
+      mut shaped: []Expression = list_with_room(room: arguments.len())
+      for argument in arguments {
+        mut shaped.push(with_placeholders(l, type_: argument, mut users)?)
+      }
+      Expression { type_: None, form: TypeApplication { generic, arguments: shaped } }
+    },
+    TupleType { elements } => {
+      mut shaped: []Expression = list_with_room(room: elements.len())
+      for element in elements {
+        mut shaped.push(with_placeholders(l, type_: element, mut users)?)
+      }
+      Expression { type_: None, form: TupleType { elements: shaped } }
+    },
+    _ => type_,
   }
 }
 

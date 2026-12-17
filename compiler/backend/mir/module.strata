@@ -496,13 +496,14 @@ impl Program {
   }
 }
 
+/// Whether values of a kind are counted: released through a routine named, or through a value holding its address.
 pub fn is_counted(_kind: Kind) -> Bool {
-  _kind is Counted
+  !(_kind is Plain)
 }
 
-/// Whether a kind number of a `Code` (`kind_of_number`) stands for a `Counted` kind.
+/// Whether a kind number of a `Code` (`kind_of_number`) stands for a counted kind: `Counted` or `CountedBy`.
 pub noalloc fn counted_number(_number: usize) -> Bool {
-  _number != 0 && _number < BY_VALUE_KIND
+  _number != 0
 }
 
 /// The kind of a routine's value.
