@@ -29,9 +29,9 @@ fn main(cap console: Console) {
   before := wrapped
   console.print(f"{mut wrapped.pull() or 0}")
   mut twice := Wrapped { source: before }
-  console.print(
-    f"{mut twice.pull() or 0} {mut twice.pull() or 0} {mut wrapped.pull() or 0}",
-  )
+  console.print(f"{mut twice.pull() or 0} {mut twice.pull() or 0} {mut wrapped.pull() or 0}")
   sources: []Source = [Counter { at: 10 }, twice, wrapped]
   console.print(f"{sources.len()}")
+  mut large := Wrapped { source: Counter { at: 100000000000000000000000000000 } }
+  console.print(f"{mut large.pull() or 0}")
 }
