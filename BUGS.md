@@ -14,6 +14,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
   Where: compiler lowering of comprehensions over ranges of narrow unsigned integers. Source: native-hello PR (#1687). Confidence: sure (reproduced with a compiler built from origin/main eefb8511b, 2026-12-16).
 
+- [ ] **a comprehension that spawns inside `scope { }` stops lowering.** `sums: []s64 = scope { tasks: []Task[s64] = [(spawn total(ps: xs.copy())) for _ in 0..4]; [await t for t in tasks] }` gives "internal: `main` was given 103 node indices and has 107 nodes" (and the same for a function returning `[f(i) for i in 0..50]` inside such a program), while the same with `spawn` written out once per task builds.
+  Where: lowering's node numbering of comprehensions inside a `scope` block. Source: list-items-in-place branch. Confidence: sure (reproduced with a compiler of main at 4427ef34f, 2026-12-17).
+
 - [ ] **a shared body's calls have no landing pad.** `backend.mir.shared` makes one body for alike instances whose release routines differ; their cleanups (SPEC.md 9.2) name the first instance's releases, so `shared_body` clears them. A task stopping in a call from a shared body leaks what that frame holds (no crash). Fix: drop through the body's release-address parameters (`DropBy`) in the pad.
   Where: backend.mir.shared, backend.llvm.builder `landing_pad`. Confidence: sure (by construction).
 
