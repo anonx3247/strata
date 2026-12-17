@@ -3337,6 +3337,21 @@ fn chained(
   }
 }
 
+/// The proof `computed` gives first for the closed `goal`, its two sides' reflexivity, when they are equal by evaluation; none otherwise. Needs no foldings.
+fn by_conversion(library: Library, goal: Goal) -> Term? {
+  environment := library.environment
+  reduced := weak_head(environment, term: goal.statement, fuel: DEFAULT_FUEL) except { return None }
+  sides := equality_sides(reduced)?
+  same := convertible(environment, left: sides.1, right: sides.2, fuel: DEFAULT_FUEL) except {
+    return None
+  }
+  if same {
+    apply(function: Reflexive(0), arguments: [sides.0, sides.1])
+  } else {
+    None
+  }
+}
+
 /// The proof of the law keyed `key` kept in the store, else found earlier in this run.
 fn known_proof(library: Library, key: String) -> KeptProof? {
   match stored_proof(library, key) {
@@ -3418,20 +3433,30 @@ pub fn proven(
     },
     None => (),
   }
-  read := with_foldings(library, term: statement_) except error {
-    return refused_goal(library, step: name, goal: whole, error)
+  quick := if binder_names(statement).len() == 0 && steps.len() > 0 && steps[0] is Decide(Compute) {
+    by_conversion(library, goal: whole)
+  } else {
+    None
   }
-  reading := Library { ...read, normal_forms: NormalForms { cell: mutex(Dict {}) } }
-  proof := introduced(
-    library: reading,
-    goal:    whole,
-    binders: binder_names(statement),
-    steps,
-  ) except error {
-    return noted_failure(
-      error: ProofError { ...error, step: f"{name}: {error.step}" },
-      key:   failed_at,
-    )
+  proof := match quick {
+    Some(found) => found,
+    None => {
+      read := with_foldings(library, term: statement_) except error {
+        return refused_goal(library, step: name, goal: whole, error)
+      }
+      reading := Library { ...read, normal_forms: NormalForms { cell: mutex(Dict {}) } }
+      introduced(
+        library: reading,
+        goal:    whole,
+        binders: binder_names(statement),
+        steps,
+      ) except error {
+        return noted_failure(
+          error: ProofError { ...error, step: f"{name}: {error.step}" },
+          key:   failed_at,
+        )
+      }
+    },
   }
   match proven_constant_checked_before(
     environment: library.environment,
