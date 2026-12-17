@@ -2,15 +2,23 @@
 //! module files (and text where there is no module file), and built through
 //! LLVM.
 
-use syntax.program.{Report, without_place}
+use syntax.program.{Report, Unplaced, without_place}
 use std.io.Console
 use std.fs.Files
 use std.process.Process
 use std.time.Clock
-use backend.{build_llvm, run_llvm_jit, precompiled_library}
-use backend.llvm.link.{program_path, toolchain, runtime_object}
+use backend.{
+  build_llvm,
+  run_llvm_jit,
+  precompiled_library,
+  BuildStamp,
+  built_stamp,
+  stamp_holds,
+  written_stamp,
+}
+use backend.llvm.link.{program_path, toolchain, runtime_object, runtime_sources}
 use verification.proven_checks.proven_checks
-use package.tree_store.{Store, keep_new}
+use package.tree_store.{Store, keep_new, decoded_package, all_decoded}
 use command.line.{
   store_of,
   with_store,
@@ -42,7 +50,7 @@ use backend.mir.no_block.{noalloc_routines, shown_name}
 use command.verify.verify_packages
 use verification.proven_checks.standing_verdicts_in
 use verification.obligation.walk.walk_with_hashes
-use verification.proof_cache.{kind_number, decode, prover_version}
+use verification.proof_cache.{kind_number, decode, Deciders, deciders_here, current_part}
 use verification.certificate.{
   Certificate,
   CertifiedProof,
@@ -52,7 +60,9 @@ use verification.certificate.{
   evidence_of,
   obligation_of,
 }
-use bytes.sha256.sha256
+use bytes.sha256.{sha256, hexadecimal}
+use bytes.word_hash.bytes_hash
+use std.process.program_identity
 use core.build.definitions_hash
 use storage.store.PackageFiles
 use syntax.program.Package
@@ -80,6 +90,7 @@ fn build_through_llvm(
     options.folder + "/.strata/program"
   }
   runtime := runtime_path(options, cap process)
+  deciders := deciders_here(cap disk, cap process)
   release := options.flags.contains("--release")
   if release && !options.flags.contains("--no-verify") {
     _ := verify_packages(
@@ -108,7 +119,7 @@ fn build_through_llvm(
     Set {}
   } else {
     if !options.flags.contains("--json") {
-      for line in stale_proofs(files: loaded.files, cap disk) {
+      for line in stale_proofs(files: loaded.files, deciders, cap disk) {
         console.print_error(f"warning: {line}")
       }
     }
@@ -116,6 +127,7 @@ fn build_through_llvm(
       checking: Task[Set[String]] = spawn shared_proven_checks(
         packages:          shared_packages,
         files:             loaded.files.copy(),
+        deciders:          deciders.copy(),
         checks_invariants: options.flags.contains("--check-invariants"),
         cap disk,
       )
@@ -208,6 +220,7 @@ fn build_through_llvm(
         output,
         tools:             toolchain(cap process),
         checks_invariants: options.flags.contains("--check-invariants"),
+        deciders,
         cap disk,
       ) {
         Ok(_) => (),
@@ -241,6 +254,7 @@ fn certify(
   files: []PackageFiles,
   output, tools: String,
   checks_invariants: Bool,
+  deciders: Deciders,
   cap disk: Files,
 ) -> () ! String {
   executable := match disk.read_bytes(output) {
@@ -251,7 +265,7 @@ fn certify(
   mut unproven: []Unproven = []
   (hashed, definitions) := walk_with_hashes(packages)
   mut walk := hashed
-  for entry in standing_verdicts_in(mut walk, packages, files, cap disk) {
+  for entry in standing_verdicts_in(mut walk, packages, files, deciders, cap disk) {
     match evidence_of(entry) {
       Some(evidence) => {
         mut proofs.push(CertifiedProof { obligation: obligation_of(entry), evidence })
@@ -283,7 +297,13 @@ fn certify(
 /// IR as text, after the pass named (after the last one when none is): the
 /// routines whose names hold `WORDS`, to the file `-o` names or printed. With
 /// `--noalloc`, the names of those routines that make no block (SPEC.md 10.10).
-fn dump_mir(options: Options, loaded: LoadedProgram, cap console: Console, cap disk: Files) -> Int {
+fn dump_mir(
+  options: Options,
+  loaded: LoadedProgram,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
   names := pass_names()
   pass := options.values.get("--after") or { names.last() or "translate" }
   if !names.contains(pass) {
@@ -300,6 +320,7 @@ fn dump_mir(options: Options, loaded: LoadedProgram, cap console: Console, cap d
     proven_checks(
       packages:          loaded.packages,
       files:             loaded.files,
+      deciders:          deciders_here(cap disk, cap process),
       checks_invariants: options.flags.contains("--check-invariants"),
       cap disk,
     )
@@ -412,13 +433,127 @@ fn built_with_runtime(
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
-  loaded := load(options, cap disk, cap process) except messages {
+  quick := quick_build(options)
+  read := load(options, lazy: quick, cap disk, cap process) except messages {
     return not_built(options, messages, cap console)
   }
+  early := if quick {
+    early_stamp(options, packages: read.packages, files: read.files, cap disk, cap process)
+  } else {
+    None
+  }
+  match early {
+    Some(stamp) => if stamp_holds(stamp, output: output_of(options), cap disk) {
+      return built_before(options, read, cap console, cap disk)
+    },
+    None => (),
+  }
+  loaded := LoadedProgram {
+    ...read,
+    packages: all_decoded(packages: read.packages) or {
+      return not_built(
+        options,
+        messages: [
+          Unplaced { message: "a store entry does not read back: remove ~/.cache/strata/store" },
+        ],
+        cap console,
+      )
+    },
+  }
+  built_loaded(options, loaded, early, cap console, cap disk, cap process, cap clock)
+}
+
+/// Whether a `build` may find its output already built before it decodes the packages it reads from the store: a plain `build` to an executable.
+fn quick_build(options: Options) -> Bool {
+  options.command == "build"
+    && !options.flags.contains("--release")
+    && !options.flags.contains("--certify")
+    && !options.flags.contains("--emit-llvm")
+    && !options.flags.contains("--check-mir")
+}
+
+/// Where `build` writes its program.
+fn output_of(options: Options) -> String {
+  options.output or { options.folder + "/.strata/program" }
+}
+
+/// The stamp of a build whose packages all come from the store: of their keys, their proofs, the compiler, the runtime's sources, the linker's settings, the package's strata.toml and hot functions file, and the flags; None when one package was elaborated in this run.
+fn early_stamp(
+  options: Options,
+  packages: []Package,
+  files: []PackageFiles,
+  cap disk: Files,
+  cap process: Process,
+) -> BuildStamp? {
+  mut parts := [f"{program_identity()}"]
+  for package in packages {
+    mark := package.stored?
+    if !mark.from_store {
+      return None
+    }
+    mut parts.push(package.name + " " + hexadecimal(mark.key))
+  }
+  for package in files {
+    proofs := disk.read_bytes(package.folder + "/strata.proofs") except []
+    mut parts.push(hexadecimal(bytes_hash(proofs)))
+  }
+  runtime := runtime_sources(runtime_path: runtime_path(options, cap process), cap disk) except {
+    return None
+  }
+  mut parts.push(hexadecimal(bytes_hash(runtime)))
+  settings := disk.read(options.folder + "/strata.toml") except ""
+  mut parts.push(settings)
+  match hot_functions_file(settings) {
+    Some(name) => mut parts.push(disk.read(options.folder + "/" + name) except ""),
+    None => (),
+  }
+  for name in ["STRATA_LD", "STRATA_SYSROOT", "STRATA_CLANG"] {
+    mut parts.push(process.variable(name) or "")
+  }
+  mut parts.append(options.flags.sorted())
+  key := "early\n" + hexadecimal(sha256(join(parts, separator: "\n").bytes()))
+  built_stamp(key, output: output_of(options) + " early", cap process)
+}
+
+/// What a build says when its output was already built: the warnings it would give, then where it is.
+fn built_before(
+  options: Options,
+  read: LoadedProgram,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
+  if !options.flags.contains("--json") {
+    for line in stale_proofs(files: read.files, cap disk) {
+      console.print_error(f"warning: {line}")
+    }
+  }
+  match read.packages.last() {
+    Some(own) => {
+      decoded := decoded_package(package: own) or own
+      for line in unused_members(stored: decoded) {
+        console.print_error(f"warning: {line}")
+      }
+    },
+    None => (),
+  }
+  built(options, output: output_of(options), cap console)
+}
+
+/// `command` with its program loaded and decoded; `early`, when given, is recorded once the program is built.
+fn built_loaded(
+  options: Options,
+  loaded: LoadedProgram,
+  early: BuildStamp?,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) -> Int {
   if options.command == "precompile" {
     left_out := proven_checks(
       packages:          loaded.packages,
       files:             loaded.files,
+      deciders:          deciders_here(cap disk, cap process),
       checks_invariants: false,
       cap disk,
     )
@@ -432,7 +567,7 @@ fn built_with_runtime(
   }
   if options.command == "dump" {
     if options.flags.contains("--mir") {
-      return dump_mir(options, loaded, cap console, cap disk)
+      return dump_mir(options, loaded, cap console, cap disk, cap process)
     }
     return match disk.write(path: options.output or "stored.txt", text: loaded.packages.debug()) {
       Ok(_) => 0,
@@ -488,6 +623,12 @@ fn built_with_runtime(
       )
     }
   }
+  match early {
+    Some(stamp) => if code == 0 {
+      written_stamp(stamp, output: output_of(options), cap disk)
+    },
+    None => (),
+  }
   (ended, _) := exited(code, kept: (loaded, kept_program), cap process)
   ended
 }
@@ -504,10 +645,11 @@ fn exited[T](code: Int, kept: T, cap process: Process) -> (Int, T) {
 fn shared_proven_checks(
   packages: Arc[[]Package],
   files: []PackageFiles,
+  deciders: Deciders,
   checks_invariants: Bool,
   cap disk: Files,
 ) -> Set[String] {
-  proven_checks(packages: packages.held(), files, checks_invariants, cap disk)
+  proven_checks(packages: packages.held(), files, deciders, checks_invariants, cap disk)
 }
 
 /// `keep_new` into `store`, when there is one, once `after` is answered or closed: the build lowers its program first, with every carrier free.
@@ -538,19 +680,23 @@ fn built(options: Options, output: String, cap console: Console) -> Int {
   0
 }
 
-/// One line for each package whose `strata.proofs` another prover wrote: its verdicts are not read, so the build keeps the checks they prove.
-fn stale_proofs(files: []PackageFiles, cap disk: Files) -> []String {
-  prover := prover_version()
+/// One line for each package whose `strata.proofs` is in another format or holds verdicts another version of the part of the prover that gave them found: they are not read, so the build keeps the checks they prove.
+fn stale_proofs(files: []PackageFiles, deciders: Deciders, cap disk: Files) -> []String {
   mut lines: []String = []
   for package in files {
     stored := disk.read_bytes(package.folder + "/strata.proofs") except continue
     match decode([Int(byte) for byte in stored]) {
-      Ok(cache) => if cache.prover != prover {
-        mut lines.push(
-          f"the proofs of `{package.name}` are from another prover ({cache.prover}, not {prover}): the build keeps the checks they prove; `strata verify` refreshes them",
-        )
+      Ok(cache) => {
+        stale := cache.verdicts.len() - current_part(cache, deciders).verdicts.len()
+        if stale > 0 {
+          mut lines.push(
+            f"{stale} of the {cache.verdicts.len()} verdicts of `{package.name}` were found by another version of the prover's part that gave them: the build keeps the checks they prove; `strata verify` refreshes them",
+          )
+        }
       },
-      Err(_) => {},
+      Err(_) => mut lines.push(
+        f"the proofs of `{package.name}` are in a format this compiler does not read: the build keeps the checks they prove; `strata verify` refreshes them",
+      ),
     }
   }
   lines

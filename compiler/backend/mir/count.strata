@@ -1284,92 +1284,38 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], code: Code
     }
   }
   mut slots: KindTable[SlotIndex] = kind_table(count: code.header.slots)
+  edges := kind_edges(code, never)
+  values_end := value_count(code)
   mut changed := true
   while changed {
     changed = false
-    for block_at in 0..block_count(code) {
-      for at in instructions_of(code, block: block_at) {
-        own := defines_at(code, at)
-        match opcode_at(code, at) {
-          ReadSlotOpcode => {
-            slot := SlotIndex(first_of(code, at))
-            if values.contains(own) && !slots.contains(slot) {
-              kind := values.kind(own)
-              mut slots.insert(key: slot, value: kind)
-              changed = true
-            }
-            if slots.contains(slot) && !values.contains(own) {
-              kind := slots.kind(slot)
-              mut values.insert(key: own, value: kind)
-              changed = true
-            }
-          },
-          WriteSlotOpcode => {
-            slot := SlotIndex(first_of(code, at))
-            value := ValueIndex(second_of(code, at))
-            if values.contains(value) && !slots.contains(slot) {
-              kind := values.kind(value)
-              mut slots.insert(key: slot, value: kind)
-              changed = true
-            }
-            if slots.contains(slot) && !values.contains(value) && !flagged(never, value) {
-              kind := slots.kind(slot)
-              mut values.insert(key: value, value: kind)
-              changed = true
-            }
-          },
-          SwapSlotOpcode => {
-            slot := SlotIndex(first_of(code, at))
-            value := ValueIndex(second_of(code, at))
-            if values.contains(value) && !slots.contains(slot) {
-              kind := values.kind(value)
-              mut slots.insert(key: slot, value: kind)
-              changed = true
-            }
-            if values.contains(own) && !slots.contains(slot) {
-              kind := values.kind(own)
-              mut slots.insert(key: slot, value: kind)
-              changed = true
-            }
-            if slots.contains(slot) && !values.contains(value) && !flagged(never, value) {
-              kind := slots.kind(slot)
-              mut values.insert(key: value, value: kind)
-              changed = true
-            }
-            if slots.contains(slot) && !values.contains(own) {
-              kind := slots.kind(slot)
-              mut values.insert(key: own, value: kind)
-              changed = true
-            }
-          },
-          ReplaceOpcode => {
-            value := ValueIndex(third_of(code, at))
-            if values.contains(value) && !values.contains(own) {
-              kind := values.kind(value)
-              mut values.insert(key: own, value: kind)
-              changed = true
-            }
-            if values.contains(own) && !values.contains(value) && !flagged(never, value) {
-              kind := values.kind(own)
-              mut values.insert(key: value, value: kind)
-              changed = true
-            }
-          },
-          UniqueOpcode => {
-            value := ValueIndex(first_of(code, at))
-            if values.contains(value) && !values.contains(own) {
-              kind := values.kind(value)
-              mut values.insert(key: own, value: kind)
-              changed = true
-            }
-            if values.contains(own) && !values.contains(value) && !flagged(never, value) {
-              kind := values.kind(own)
-              mut values.insert(key: value, value: kind)
-              changed = true
-            }
-          },
-          _ => {},
+    mut position: usize = 0
+    while position < edges.len() {
+      from := edges.item(position)
+      to := edges.item(position + 1)
+      position += 2
+      has_from := if from < values_end {
+        values.contains(ValueIndex(from))
+      } else {
+        slots.contains(SlotIndex(from - values_end))
+      }
+      has_to := if to < values_end {
+        values.contains(ValueIndex(to))
+      } else {
+        slots.contains(SlotIndex(to - values_end))
+      }
+      if has_from && !has_to {
+        kind := if from < values_end {
+          values.kind(ValueIndex(from))
+        } else {
+          slots.kind(SlotIndex(from - values_end))
         }
+        if to < values_end {
+          mut values.insert(key: ValueIndex(to), value: kind)
+        } else {
+          mut slots.insert(key: SlotIndex(to - values_end), value: kind)
+        }
+        changed = true
       }
     }
   }
@@ -1396,6 +1342,70 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], code: Code
     }
   }
   Facts { kept, results, values, slots, lent, pinned }
+}
+
+/// The pairs (from, to) along which `complete_kinds` passes a kind, flattened, in the order it tries them: a value is numbered by its index, a slot by the value count plus its index. A slot passes its kind to a value only when the value is not `never`'s, except the value a read defines.
+fn kind_edges(code: Code, never: []Bool) -> []usize {
+  values_end := value_count(code)
+  mut edges: []usize = []
+  for block_at in 0..block_count(code) {
+    for at in instructions_of(code, block: block_at) {
+      own := defines_at(code, at).value
+      match opcode_at(code, at) {
+        ReadSlotOpcode => {
+          slot := values_end + first_of(code, at)
+          mut edges.push(own)
+          mut edges.push(slot)
+          mut edges.push(slot)
+          mut edges.push(own)
+        },
+        WriteSlotOpcode => {
+          slot := values_end + first_of(code, at)
+          value := second_of(code, at)
+          mut edges.push(value)
+          mut edges.push(slot)
+          if !flagged(never, value) {
+            mut edges.push(slot)
+            mut edges.push(value)
+          }
+        },
+        SwapSlotOpcode => {
+          slot := values_end + first_of(code, at)
+          value := second_of(code, at)
+          mut edges.push(value)
+          mut edges.push(slot)
+          mut edges.push(own)
+          mut edges.push(slot)
+          if !flagged(never, value) {
+            mut edges.push(slot)
+            mut edges.push(value)
+          }
+          mut edges.push(slot)
+          mut edges.push(own)
+        },
+        ReplaceOpcode => {
+          value := third_of(code, at)
+          mut edges.push(value)
+          mut edges.push(own)
+          if !flagged(never, value) {
+            mut edges.push(own)
+            mut edges.push(value)
+          }
+        },
+        UniqueOpcode => {
+          value := first_of(code, at)
+          mut edges.push(value)
+          mut edges.push(own)
+          if !flagged(never, value) {
+            mut edges.push(own)
+            mut edges.push(value)
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  edges
 }
 
 /// The counted slots only lent a word the caller holds for the whole routine (`lasting`): no address of theirs is taken, no `SwapSlot` writes them, and every value written to them is lasting. They hold no count. A routine that lets a value go by hand (a `Release`) has none.
@@ -1686,14 +1696,9 @@ fn without_copies(facts: Facts, code: Code) -> Code {
       match opcode_at(code, at: here) {
         CallNamedOpcode => {
           function := name_at(code, number: first_of(code, at: here))
-          arguments := values_at(
-            code,
-            start: second_of(code, at: here),
-            count: third_of(code, at: here),
-          )
           if facts.results.get(function) is Some(Plain) {
             mut lent_results.set(key: defines_at(code, at: here), number: 1)
-          } else if may_give_a_place(facts, arguments, plain_words) {
+          } else if may_give_a_place(facts, code, at: here, plain_words) {
             calls = calls.wrapping_add(1)
           }
         },
@@ -1832,14 +1837,17 @@ fn without_copies_in(
   }
 }
 
-/// Whether a call may be given a place (a `mut` argument, whose word is an address): one of its arguments is neither a counted value nor a word made by `is_plain_word`.
+/// Whether the call at `at` may be given a place (a `mut` argument, whose word is an address): one of its arguments is neither a counted value nor a word made by `is_plain_word`.
 noalloc fn may_give_a_place(
   facts: Facts,
-  arguments: []ValueIndex,
+  code: Code,
+  at: usize,
   plain_words: BlockNumbers[ValueIndex],
 ) -> Bool {
-  for argument in arguments {
-    if !plain_words.contains(argument) && !is_counted(facts.values.kind(argument)) {
+  start := second_of(code, at)
+  for position in start..start + third_of(code, at) {
+    argument := ValueIndex(code.extra.item(position))
+    if !plain_words.contains(argument) && !facts.values.contains(argument) {
       return true
     }
   }
@@ -2480,7 +2488,10 @@ fn counted_block(
             instruction: Instruction {
               defines: own,
               gives: Nothing,
-              operation: Release { value, release: release_of(facts.values.kind(value)) },
+              operation: match facts.values.kind(value) {
+                CountedBy { .. } => drop_of(value, kind: facts.values.kind(value)),
+                kind => Release { value, release: release_of(kind) },
+              },
             },
           )
         }

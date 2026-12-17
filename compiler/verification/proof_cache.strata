@@ -1,6 +1,6 @@
-//! The proof cache, `strata.proofs` (SPEC.md 8.7): a package's verdicts, each found for a definition's code hash and stamp under one prover's version, with the rung, the solver's core and the stamps of the origins the facts came from.
+//! The proof cache, `strata.proofs` (SPEC.md 8.7): a package's verdicts, each found for a definition's code hash and stamp and for the hash of what its obligation states, with the version of the part of the prover that decided it, the rung, the solver's core and the stamps of the origins the facts came from. A change to one part of the prover reopens only the verdicts that part gave, and the unknowns.
 //!
-//! The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `2`; the prover's version as `text`; a `list` of verdicts, each the definition's key as `text`, its code hash and its stamp as `hash`, the node and the part as `uint`, the verdict and the rung as `uint`, the core as a `list` of `text`, and the origins as a `list` of `text` and `hash`.
+//! The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `3`, the kind `2`; the versions the entries name, as a `list` of `text` in the order the entries first name them; a `list` of verdicts, each the definition's key as `text`, its code hash and its stamp as `hash`, the node and the part as `uint`, the verdict and the rung as `uint`, the core as a `list` of `text`, the origins as a `list` of `text` and `hash`, the statement's hash as `uint`, and its decider's and walker's versions as their places in the list of versions; a `list` of definitions, each its key as `text`, its code hash and stamp as `hash`, what its proofs read as a `list` of `text` and `hash`, and its walker's version as its place in the list of versions.
 
 use verification.smt.facts.{OriginStamp, is_hash}
 use std.fs.Files
@@ -8,8 +8,9 @@ use syntax.program.{Package, modules_of}
 use syntax.tree.{Modules, path_of}
 use stored.index.{key_text, module_text}
 use storage.hashes.key_names
-use verification.smt.solver.default_budget
-use verification.prover_hash.prover_hash
+use verification.smt.solver.{default_budget, solver_version, find_solver}
+use verification.prover_hash.{prover_hash, walker_hash, static_hash, smt_hash, kernel_hash}
+use std.process.Process
 
 /// The verdict kinds a cache keeps, in the order of their numbers in the file.
 pub type CachedKind =
@@ -33,6 +34,9 @@ pub type CachedVerdict = {
   pub rung:       Int where 0 <= it <= 4,
   pub core:       []String,
   pub origins:    []OriginStamp,
+  pub statement:  u64,
+  pub decider:    String,
+  pub walker:     String,
 }
 
 /// What a definition's verdicts were found with: its code hash, its stamp, and each thing its proofs read (a callee's contract or body, a type) with the hash that had. Every hash the same again means every verdict stands.
@@ -41,13 +45,19 @@ pub type CachedDefinition = {
   pub code_hash:  String where is_hash(it),
   pub stamp:      String where is_hash(it),
   pub depends:    []OriginStamp,
+  pub walker:     String,
 }
 
 /// A package's proof cache.
-pub type ProofCache = {
-  pub prover:      String,
-  pub verdicts:    []CachedVerdict,
-  pub definitions: []CachedDefinition,
+pub type ProofCache = { pub verdicts: []CachedVerdict, pub definitions: []CachedDefinition }
+
+/// The version of each part of the prover, as a verdict names the part that decided it (SPEC.md 8.7): the static rung's code, the solver's (its encoding's code, z3's version and the budget), the kernel's (the trusted core's code and the translator's), the whole prover's for a verdict no one rung gave, and the walker's, which states the obligations.
+pub type Deciders = {
+  pub static_rung: String,
+  pub solver:      String,
+  pub kernel:      String,
+  pub whole:       String,
+  pub walker:      String,
 }
 
 /// Why bytes are not a proof cache.
@@ -67,14 +77,38 @@ pub type Lookup =
 /// Bytes being read, and the offset reached.
 type Reader = { bytes: []Int, at: usize }
 
-/// The prover's identity: the hash of its own modules and the solver's budget. A cache made by another prover, or under another budget, is not read; a change to the compiler outside the prover keeps every verdict.
-pub fn prover_version() -> String {
-  f"prover {prover_hash()}, budget {default_budget()}"
+/// The versions of the prover's parts now, with the solver at `solver` (`z3 --version`, `no z3` when it gives none).
+pub fn deciders_now(solver: String, cap process: Process) -> Deciders {
+  Deciders {
+    static_rung: f"static {static_hash()}",
+    solver: f"smt {smt_hash()}, {solver_version(solver, cap process) or "no z3"}, budget {default_budget()}",
+    kernel: f"kernel {kernel_hash()}",
+    whole: f"prover {prover_hash()}, budget {default_budget()}",
+    walker: f"walker {walker_hash()}",
+  }
+}
+
+/// The versions of the prover's parts now, with the solver `find_solver` finds without arguments.
+pub fn deciders_here(cap disk: Files, cap process: Process) -> Deciders {
+  deciders_now(solver: find_solver([], cap disk, cap process) except "", cap process)
+}
+
+/// The version of the part that decides a verdict of rung `rung`: 1 the static rung, 2 the solver, 3 the kernel; the whole prover for any other (an unknown, a run on generated values).
+pub fn decider_of(deciders: Deciders, rung: Int) -> String {
+  if rung == 1 {
+    deciders.static_rung
+  } else if rung == 2 {
+    deciders.solver
+  } else if rung == 3 {
+    deciders.kernel
+  } else {
+    deciders.whole
+  }
 }
 
 /// A cache with no verdict.
-pub fn empty_cache(_prover: String) -> ProofCache {
-  ProofCache { prover: _prover, verdicts: [], definitions: [] }
+pub fn empty_cache() -> ProofCache {
+  ProofCache { verdicts: [], definitions: [] }
 }
 
 /// The number a verdict kind has in the file.
@@ -110,7 +144,36 @@ fn kind_of(_number: Int) -> CachedKind? {
 
 /// The bytes every proof cache starts with: `STRATA`, the format's version, the kind.
 fn file_start() -> []Int {
-  [83, 84, 82, 65, 84, 65, 2, 2]
+  [83, 84, 82, 65, 84, 65, 3, 2]
+}
+
+/// The versions a cache's entries name, each once, in the order they first name them: each verdict's decider then walker, then each definition's walker.
+pub fn versions_of(_cache: ProofCache) -> []String {
+  mut versions: []String = []
+  for cached in _cache.verdicts {
+    if !versions.contains(cached.decider) {
+      mut versions.push(cached.decider)
+    }
+    if !versions.contains(cached.walker) {
+      mut versions.push(cached.walker)
+    }
+  }
+  for cached in _cache.definitions {
+    if !versions.contains(cached.walker) {
+      mut versions.push(cached.walker)
+    }
+  }
+  versions
+}
+
+/// The place of `version` in `versions`, 0 when it is not there.
+fn place_of(versions: []String, version: String) -> Int where it >= 0 {
+  for place in 0..versions.len() {
+    if versions[place] == version {
+      return place.to_int()
+    }
+  }
+  0
 }
 
 /// Adds a `uint`: 7 bits a byte, the low bits first, the high bit set on every byte but the last.
@@ -158,7 +221,11 @@ fn write_hash(mut out: []Int, hash: String where is_hash(it)) {
 /// The bytes of a proof cache.
 pub fn encode(_cache: ProofCache) -> []Int {
   mut out := file_start()
-  write_text(mut out, text: _cache.prover)
+  versions := versions_of(_cache)
+  write_unsigned(mut out, value: versions.len().to_int())
+  for version in versions {
+    write_text(mut out, text: version)
+  }
   write_unsigned(mut out, value: _cache.verdicts.len().to_int())
   for cached in _cache.verdicts {
     write_text(mut out, text: cached.definition)
@@ -179,6 +246,9 @@ pub fn encode(_cache: ProofCache) -> []Int {
       write_text(mut out, text: origin.origin)
       write_hash(mut out, hash: origin.stamp)
     }
+    write_unsigned(mut out, value: cached.statement.to_int())
+    write_unsigned(mut out, value: place_of(versions, version: cached.decider))
+    write_unsigned(mut out, value: place_of(versions, version: cached.walker))
   }
   write_unsigned(mut out, value: _cache.definitions.len().to_int())
   for cached in _cache.definitions {
@@ -190,8 +260,17 @@ pub fn encode(_cache: ProofCache) -> []Int {
       write_text(mut out, text: origin.origin)
       write_hash(mut out, hash: origin.stamp)
     }
+    write_unsigned(mut out, value: place_of(versions, version: cached.walker))
   }
   out
+}
+
+/// Reads a place in the list of versions, as the version there.
+fn read_version(mut _reader: Reader, versions: []String) -> String ! CacheError {
+  at := _reader.at
+  place := read_unsigned(mut _reader)!
+  index := usize(place) except { return NotCanonical { at } }
+  versions.get(index) or { return NotCanonical { at } }
 }
 
 /// Reads a `uint`, refusing one that is cut, longer than 64 bits, or not in its shortest form.
@@ -288,7 +367,12 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
     }
   }
   mut reader := Reader { bytes: _bytes, at: start.len() }
-  prover := read_text(mut reader)!
+  version_count := read_unsigned(mut reader)!
+  mut versions: []String = []
+  for each in 0..version_count {
+    version := read_text(mut reader)!
+    mut versions.push(version)
+  }
   count := read_unsigned(mut reader)!
   mut verdicts: []CachedVerdict = []
   for position in 0..count {
@@ -322,6 +406,11 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
       origin_stamp := read_hash(mut reader)!
       mut origins.push(OriginStamp { origin, stamp: origin_stamp })
     }
+    statement_at := reader.at
+    statement_number := read_unsigned(mut reader)!
+    statement := u64(statement_number) except { return NotCanonical { at: statement_at } }
+    decider := read_version(mut reader, versions)!
+    walker := read_version(mut reader, versions)!
     mut verdicts.push(
       CachedVerdict {
         definition,
@@ -335,6 +424,9 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
         rung,
         core,
         origins,
+        statement,
+        decider,
+        walker,
       },
     )
   }
@@ -351,12 +443,17 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
       origin_stamp := read_hash(mut reader)!
       mut depends.push(OriginStamp { origin, stamp: origin_stamp })
     }
-    mut definitions.push(CachedDefinition { definition, code_hash, stamp, depends })
+    walker := read_version(mut reader, versions)!
+    mut definitions.push(CachedDefinition { definition, code_hash, stamp, depends, walker })
   }
   if reader.at != _bytes.len() {
     return BytesLeftOver { at: reader.at }
   }
-  ProofCache { prover, verdicts, definitions }
+  cache := ProofCache { verdicts, definitions }
+  if versions_of(cache) != versions {
+    return NotCanonical { at: start.len() }
+  }
+  cache
 }
 
 /// The entry kept for a definition's node.
@@ -376,21 +473,26 @@ fn law_holds_code() -> Int {
   6
 }
 
-/// What the cache gives for an obligation of a definition with this code hash and stamp, whose facts come from `origins`.
+/// Whether a kept verdict was found for this obligation: for this code hash and stamp, and stated as it is now, by the same walker or with the same statement's hash.
+pub fn found_for(entry: CachedVerdict, walker, code_hash, stamp: String, statement: u64) -> Bool {
+  entry.code_hash == code_hash
+    && entry.stamp == stamp
+    && (entry.walker == walker || entry.statement == statement)
+}
+
+/// What the cache gives for an obligation of a definition with this code hash and stamp, stated as `statement` by the walker `walker`, whose facts come from `origins`. The cache holds only verdicts whose decider is the one now (`read_cache`).
 pub fn look_up(
   cache: ProofCache,
-  prover, definition, code_hash, stamp: String,
+  walker, definition, code_hash, stamp: String,
+  statement: u64,
   node: usize,
   part: Int,
   origins: []OriginStamp,
 ) -> Lookup {
-  if cache.prover != prover {
-    return Fresh { reason: "the prover's version changed" }
-  }
   entry := entry_for(cache, definition, node, part) or {
     return Fresh { reason: "no verdict is kept" }
   }
-  if entry.code_hash == code_hash && entry.stamp == stamp {
+  if found_for(entry, walker, code_hash, stamp, statement) {
     return Reuse { entry }
   }
   if entry.kind == CachedProven && entry.rung == 2 {
@@ -407,7 +509,6 @@ pub fn look_up(
 /// first `:` (`contract:KEY`).
 pub fn rekeyed(_cache: ProofCache, change: Dict[String, String]) -> ProofCache {
   ProofCache {
-    prover: _cache.prover,
     verdicts: [CachedVerdict {
       ...verdict,
       definition: rekeyed_text(verdict.definition, change),
@@ -463,18 +564,17 @@ pub fn record(mut cache: ProofCache, entry: CachedVerdict) {
   cache.verdicts = verdicts
 }
 
-/// A cached verdict is used only for the code it was found for (SPEC.md 8.11, `cache_exact`).
+/// A cached verdict is used only for the code it was found for, stated as it is now (SPEC.md 8.11, `cache_exact`).
 law cache_exact(
   cache: ProofCache,
-  prover, definition, code_hash, stamp: String,
+  walker, definition, code_hash, stamp: String,
+  statement: u64,
   node: usize,
   part: Int,
   origins: []OriginStamp,
 )
-  holds match look_up(cache, prover, definition, code_hash, stamp, node, part, origins) {
-    Reuse { entry } => entry.code_hash == code_hash
-      && entry.stamp == stamp
-      && cache.prover == prover
+  holds match look_up(cache, walker, definition, code_hash, stamp, statement, node, part, origins) {
+    Reuse { entry } => found_for(entry, walker, code_hash, stamp, statement)
       && entry.definition == definition
       && entry.node == node
       && entry.part == part,
@@ -484,12 +584,13 @@ law cache_exact(
 /// Only a verdict the solver proved is asked again by its core.
 law replay_only_solver_proofs(
   cache: ProofCache,
-  prover, definition, code_hash, stamp: String,
+  walker, definition, code_hash, stamp: String,
+  statement: u64,
   node: usize,
   part: Int,
   origins: []OriginStamp,
 )
-  holds match look_up(cache, prover, definition, code_hash, stamp, node, part, origins) {
+  holds match look_up(cache, walker, definition, code_hash, stamp, statement, node, part, origins) {
     Replay { entry, .. } => entry.kind == CachedProven && entry.rung == 2,
     _ => true,
   }
@@ -514,18 +615,39 @@ law recorded_is_found(cache: ProofCache, entry: CachedVerdict)
       == Some(entry)
   }
 
-/// The proof cache of the package folder at `folder`: an empty one when the file is absent, unreadable, or another prover's.
-pub fn read_cache(folder, prover: String, cap disk: Files) -> ProofCache {
-  stored := disk.read_bytes(folder + "/strata.proofs") except { return empty_cache(prover) }
+/// The proof cache of the package folder at `folder`, empty when the file is absent or unreadable, with only the verdicts whose decider has the version it has now, and the definitions whose walker is the one now and none of whose verdicts was left out.
+pub fn read_cache(folder: String, deciders: Deciders, cap disk: Files) -> ProofCache {
+  stored := disk.read_bytes(folder + "/strata.proofs") except { return empty_cache() }
   match decode([Int(byte) for byte in stored]) {
-    Ok(cache) => if cache.prover == prover {
-      cache
-    } else {
-      empty_cache(prover)
-    },
-    Err(_) => empty_cache(prover),
+    Ok(cache) => current_part(cache, deciders),
+    Err(_) => empty_cache(),
   }
 }
+
+/// The verdicts of a cache whose decider has the version it has now, and its definitions whose walker is the one now and none of whose verdicts was left out.
+pub fn current_part(cache: ProofCache, deciders: Deciders) -> ProofCache {
+  mut verdicts: []CachedVerdict = []
+  mut stale: Set[String] = Set {}
+  for cached in cache.verdicts {
+    if cached.decider == decider_of(deciders, rung: cached.rung) {
+      mut verdicts.push(cached)
+    } else {
+      mut stale.insert(cached.definition)
+    }
+  }
+  ProofCache {
+    verdicts,
+    definitions: cache.definitions.filter(
+      cached -> cached.walker == deciders.walker && !stale.contains(cached.definition),
+    ),
+  }
+}
+
+/// Every verdict a cache keeps stands under the versions now when the cache is read.
+law read_verdicts_are_current(cache: ProofCache, deciders: Deciders)
+  holds current_part(cache, deciders).verdicts.all(
+    cached -> cached.decider == decider_of(deciders, rung: cached.rung),
+  )
 
 /// Writes a package's proof cache beside its `strata.toml`: to a file beside it first, then renamed over it, so a run stopped while writing leaves the last whole file.
 pub fn write_cache(folder: String, cache: ProofCache, cap disk: Files) -> () ! String {
@@ -569,8 +691,13 @@ pub fn run_key_texts(packages: []Package) -> Dict[String, String] {
 }
 
 /// A package's proof cache, its keys those of this run of `packages`.
-pub fn read_run_cache(folder, prover: String, packages: []Package, cap disk: Files) -> ProofCache {
-  cache := read_cache(folder, prover, cap disk)
+pub fn read_run_cache(
+  folder: String,
+  deciders: Deciders,
+  packages: []Package,
+  cap disk: Files,
+) -> ProofCache {
+  cache := read_cache(folder, deciders, cap disk)
   if cache.verdicts.len() == 0 && cache.definitions.len() == 0 {
     return cache
   }
