@@ -628,6 +628,10 @@ type Lowering = {
   /// Whether `dbg` statements are kept (SPEC.md 2.8: `build --debug`), and the text of each, by `debug_key`.
   debug:       Bool = false,
   debug_texts: Dict[String, String] = Dict {},
+  /// Whether each block lowering makes, or asks core's allocator for, is noted at its site (`noted_allocation`, STRATA_ALLOCATIONS).
+  notes_allocations: Bool = false,
+  /// The names of the program's members and atoms by their tags, made when `notes_allocations` is.
+  tag_names: Dict[Int, String] = Dict {},
   /// Whether the next lambda lowered is given to a call with a small literal (`small_literal`), so it runs a bounded number of times.
   bounded_lambda: Bool = false,
   /// The type each generated release routine is of, by the routine's name.
@@ -1431,9 +1435,39 @@ fn stop_with(mut l: Lowering, mut f: Frame, message: String) {
 }
 
 /// A new block of `words` words, zeroed.
-fn allocate(mut l: Lowering, mut f: Frame, words: usize) -> ValueIndex {
+fn allocate(mut l: Lowering, mut f: Frame, words: usize, made: String = "") -> ValueIndex {
+  noted_allocation(mut l, mut f, made: made + f" ({words} words)")
   count := constant(b: mut f.builder, value: words)
   foreign_call(mut l, mut f, symbol: "strata_allocate", arguments: [count])
+}
+
+/// Whether a call of `key` asks core's allocator for a block on behalf of the routine being lowered: core's allocation entries, called from outside `core.runtime` and `core.pages`, whose own calls are their callers' blocks.
+fn asks_for_block(l: Lowering, f: Frame, key: Id) -> Bool {
+  if f.builder.name.starts_with("core:runtime.") || f.builder.name.starts_with("core:pages.") {
+    return false
+  }
+  if !in_core_module(index: l.index, key, module: "runtime")
+    && !in_core_module(index: l.index, key, module: "pages") {
+    return false
+  }
+  [
+    "runtime_allocate",
+    "runtime_allocate_grown",
+    "runtime_text_new",
+    "strata_allocate",
+    "strata_allocate_in",
+    "strata_allocate_grown",
+    "strata_allocate_result",
+  ].contains(name_of(index: l.index, key))
+}
+
+/// With `notes_allocations`, notes one block more made at this site: the routine being lowered and `made`, what the block is (core's `strata_site_allocated`).
+fn noted_allocation(mut l: Lowering, mut f: Frame, made: String) {
+  if l.notes_allocations {
+    text := f.builder.name + " " + made
+    site := text_address(mut l, mut f, text)
+    _ := foreign_call(mut l, mut f, symbol: "strata_site_allocated", arguments: [site])
+  }
 }
 
 /// How many words a value takes in a block: two for a wide integer, an aggregate's words, one for any other.
@@ -1459,6 +1493,11 @@ fn filled_block(
     words += words_of(f, value)
   }
   unit := align / 8
+  made := if l.notes_allocations {
+    l.tag_names.get(tag) or f"tag {tag}"
+  } else {
+    ""
+  }
   mut block := allocate(
     mut l,
     mut f,
@@ -1467,6 +1506,7 @@ fn filled_block(
     } else {
       words
     },
+    made,
   )
   if unit > 1 {
     block = foreign_call(mut l, mut f, symbol: "strata_aligned", arguments: [block])
@@ -4514,13 +4554,13 @@ fn lower_hash_instance(mut l: Lowering, instance: Instance, subject: Expression)
       next: inside,
     )
     position := read_slot(mut f, slot: counter)
+    item_type := element.get(0) or unknown_type()
     lent_item := emit_call_named(
       b:         mut f.builder,
-      gives:     Word,
+      gives:     machine_type(l, type_: concrete(l, type_: item_type)),
       function:  item,
       arguments: [0, position],
     )
-    item_type := element.get(0) or unknown_type()
     held := typed(mut l, mut f, value: lent_item, type_: item_type)
     part := hash_value(mut l, mut f, given: item_type, value: held)
     before := read_slot(mut f, slot: total)
@@ -8330,7 +8370,7 @@ fn on_call_cycles(routines: []Code, releases: Set[String]) -> Set[String] {
   cyclic
 }
 
-/// Asks for the routines of core's page allocator that the C runtime calls by their C names (the backend's `exported_symbol`), which no Strata code calls.
+/// Asks for the routines of core's page allocator that the C runtime calls by their C names (the backend's `exported_symbol`), which no Strata code calls; with `notes_allocations`, also core's count of allocation sites, which lowered code calls by its C name.
 fn allocator_requested(mut l: Lowering) {
   for name in [
     "strata_allocate",
@@ -8367,6 +8407,11 @@ fn allocator_requested(mut l: Lowering) {
     "strata_thread_heaps_given_back",
   ] {
     _ := core_routine(mut l, name: "core:pages." + name, arguments: [])
+  }
+  if l.notes_allocations {
+    for name in ["strata_site_allocated", "strata_allocations_report"] {
+      _ := core_routine(mut l, name: "core:memory." + name, arguments: [])
+    }
   }
 }
 
@@ -9389,6 +9434,13 @@ fn lower_call(
   if arguments.any(argument -> argument.value.form is Lambda)
     && arguments.any(argument -> small_literal(l, iterable: argument.value)) {
     l.bounded_lambda = true
+  }
+  match target {
+    Static { definition, .. } => if l.notes_allocations && asks_for_block(l, f, key: definition) {
+      made := name_of(index: l.index, key: definition)
+      noted_allocation(mut l, mut f, made)
+    },
+    _ => {},
   }
   match target {
     Static { definition, .. } => match view_call(
@@ -12266,7 +12318,7 @@ fn lower_pattern(
         at := constant(b: mut f.builder, value: position)
         lent_item := emit_call_named(
           b:         mut f.builder,
-          gives:     Word,
+          gives:     machine_type(l, type_: concrete(l, type_: inner.type_)),
           function:  item,
           arguments: [whole, at],
         )
@@ -13225,7 +13277,7 @@ fn lower_for(
     held := read_slot(mut f, slot: source)
     lent_item := emit_call_named(
       b:         mut f.builder,
-      gives:     Word,
+      gives:     machine_type(l, type_: concrete(l, type_: pattern.type_)),
       function:  item,
       arguments: [held, position],
     )
@@ -15950,6 +16002,9 @@ fn lower_entry(mut l: Lowering, main: String, home: Home, options: String?, star
     None => {},
   }
   given := emit_call_named(b: mut f.builder, gives: Word, function: main, arguments: capabilities)
+  if l.notes_allocations {
+    _ := foreign_call(mut l, mut f, symbol: "strata_allocations_report", arguments: [])
+  }
   result := match interface_at(home) {
     Some(interface) => without_names(index: l.index, type_: interface.result),
     None => unknown_type(),
@@ -16239,6 +16294,7 @@ pub fn lower_program(
   tagged: Set[Id] = Set {},
   library: LibraryFacts? = None,
   made_index: Index? = None,
+  notes_allocations: Bool = false,
 ) -> Program ! []Problem {
   index := made_index or lowering_index(packages)
   packages_hash := if release {
@@ -16256,6 +16312,7 @@ pub fn lower_program(
     left_out,
     checks_invariants,
     debug,
+    notes_allocations,
     boxed:  match library {
       Some(facts) => boxed.union(facts.boxed),
       None => boxed,
@@ -16326,6 +16383,7 @@ fn lower_indexed(
   packages_hash: String,
   left_out: Set[String],
   checks_invariants, debug: Bool,
+  notes_allocations: Bool = false,
   boxed: Set[String],
   tagged: Set[Id],
   library: LibraryFacts?,
@@ -16338,6 +16396,7 @@ fn lower_indexed(
     left_out,
     checks_invariants,
     debug,
+    notes_allocations,
     boxed,
     tagged,
     library,
@@ -16351,6 +16410,7 @@ fn lower_indexed(
       left_out,
       checks_invariants,
       debug,
+      notes_allocations,
       boxed:  more_boxed,
       tagged: more_tagged,
       library,
@@ -16374,6 +16434,7 @@ fn lowering_attempt(
   packages_hash: String,
   left_out: Set[String],
   checks_invariants, debug: Bool,
+  notes_allocations: Bool = false,
   boxed: Set[String],
   tagged: Set[Id],
   library: LibraryFacts?,
@@ -16443,6 +16504,7 @@ fn lowering_attempt(
     left_out,
     checks_invariants,
     debug,
+    notes_allocations,
     boxed,
     tagged,
     module: main_module,
@@ -16748,6 +16810,7 @@ fn started_lowering(
   packages_hash: String,
   left_out: Set[String],
   checks_invariants, debug: Bool,
+  notes_allocations: Bool = false,
   boxed: Set[String],
   tagged: Set[Id],
   module: ModulePath,
@@ -16785,6 +16848,7 @@ fn started_lowering(
     } else {
       Dict {}
     },
+    notes_allocations,
     released: Dict {},
     boxed,
     confused: Set {},
@@ -16793,6 +16857,16 @@ fn started_lowering(
     library,
   }
   fill_tables(mut l)
+  if notes_allocations {
+    for (key, entry) in l.index.entries.items() {
+      match entry {
+        TypeEntry { tag, .. } | MemberEntry { tag, .. } | AtomEntry { tag, .. } => {
+          mut l.tag_names.insert(key: tag, value: name_of(index: l.index, key))
+        },
+        _ => {},
+      }
+    }
+  }
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
     match core_key(index: l.index, name: "core:runtime." + name) {
       Some(found) => {

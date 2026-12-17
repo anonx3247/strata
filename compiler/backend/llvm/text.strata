@@ -77,16 +77,16 @@ pub fn llvm_name(_name: String) -> String {
   exported_symbol(_name) or _name
 }
 
-/// The C name of a routine of core's page allocator that the C runtime calls (`core.pages.strata_allocate` is `strata_allocate`): a routine of `core.pages` named `strata_…`.
+/// The C name of a routine of core's page allocator that the C runtime calls (`core.pages.strata_allocate` is `strata_allocate`): a routine of `core.pages` named `strata_…`; or of core's count of allocation sites, which lowered code calls (`core.memory.strata_site_allocated`, `strata_allocations_report`).
 fn exported_symbol(_name: String) -> String? {
-  prefix := "core:pages.strata_"
-  if !_name.starts_with(prefix) {
-    return None
+  if _name.starts_with("core:pages.strata_") {
+    return _name.slice(from: 11, to: _name.byte_len()).split("#").first()
   }
-  match _name.slice(from: 11, to: _name.byte_len()).split("#").first() {
-    Some(symbol) => symbol,
-    None => None,
+  if _name.starts_with("core:memory.strata_site_allocated#")
+    || _name.starts_with("core:memory.strata_allocations_report#") {
+    return _name.slice(from: 12, to: _name.byte_len()).split("#").first()
   }
+  None
 }
 
 /// The declarations `strata_heap_now` reads the running task's heap through, one set in each module: the runtime's word `strata_heap_key`, the key of the thread's slot that holds it, and the name of the register the thread's slots start at.

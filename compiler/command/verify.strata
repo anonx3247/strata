@@ -62,7 +62,12 @@ use verification.ladder.{
 }
 use verification.kernel.names.Library
 use verification.kernel.stored_library.kept_library
-use verification.kernel.kept_proofs.{read_kept_proofs, keep_new_proofs}
+use verification.kernel.kept_proofs.{
+  read_kept_proofs,
+  keep_new_proofs,
+  read_kept_failures,
+  keep_new_failures,
+}
 use verification.kernel.translate.{
   Translator,
   translator_from,
@@ -1020,7 +1025,16 @@ pub fn verify_packages(
                       mut walk.equations_proven.insert(callee)
                       newly_proven = true
                     }
-                    translator = Some(asked.prover)
+                    keep_new_proofs(found: asked.prover.library.kept_proofs, cap disk, cap process)
+                    keep_new_failures(
+                      found: asked.prover.library.kept_failures,
+                      cap disk,
+                      cap process,
+                    )
+                    mut after := asked.prover
+                    after.library.kept_proofs = Dict {}
+                    after.library.kept_failures = Dict {}
+                    translator = Some(after)
                   },
                   None => {
                     translator = Some(ready)
@@ -1777,8 +1791,10 @@ fn proven_in_time(
   match found {
     Some(done) => {
       keep_new_proofs(found: done.prover.library.kept_proofs, cap disk, cap process)
+      keep_new_failures(found: done.prover.library.kept_failures, cap disk, cap process)
       mut kept := done
       kept.prover.library.kept_proofs = Dict {}
+      kept.prover.library.kept_failures = Dict {}
       kept
     },
     None => None,
@@ -1796,6 +1812,7 @@ fn kept_translator(
     Some(read) => read.copy(),
     None => {
       stored := read_kept_proofs(cap disk, cap process)
+      failed := read_kept_failures(cap disk, cap process)
       made := kept_library(cap disk, cap process)!
       keep_new_proofs(found: made.kept_proofs, cap disk, cap process)
       Library {
@@ -1803,6 +1820,9 @@ fn kept_translator(
         kept_proofs: Dict {},
         stored_proofs: arc {
           stored
+        },
+        stored_failures: arc {
+          failed
         },
       }
     },
@@ -1841,6 +1861,7 @@ fn proven_after_callees(
       Some(done) => if !(done.verdict is Unknown { .. }) {
         mut kept := with_strings_of(t: shared, proved: done.prover)
         kept.library.kept_proofs = done.prover.library.kept_proofs
+        kept.library.kept_failures = done.prover.library.kept_failures
         return (Some(done), kept, callees_ready)
       },
       None => {

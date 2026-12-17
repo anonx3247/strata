@@ -188,25 +188,39 @@ pub fn emitted(
   }
   prologue(mut out, routine)
   mut starts: []usize = []
+  mut next: u32 = 1
   for block in routine.blocks {
     mut starts.push(out.words.len())
     for instruction in block.instructions {
       emitted_instruction(mut out, instruction)
     }
     match block.end {
-      GoTo(target) => branch_to_block(mut out, block: target),
+      GoTo(target) => if target != next {
+        branch_to_block(mut out, block: target)
+      },
       BranchIf { condition, then, otherwise } => {
-        load_register(mut out, register: condition, into: first_scratch())
-        branch_later(
-          mut out,
-          instruction: BranchIfZero { nonzero: true, tested: first_scratch(), distance: 0 },
-          block:       then,
-        )
-        branch_to_block(mut out, block: otherwise)
+        tested := source(mut out, register: condition, scratch: first_scratch())
+        if then == next {
+          branch_later(
+            mut out,
+            instruction: BranchIfZero { nonzero: false, tested, distance: 0 },
+            block:       otherwise,
+          )
+        } else {
+          branch_later(
+            mut out,
+            instruction: BranchIfZero { nonzero: true, tested, distance: 0 },
+            block:       then,
+          )
+          if otherwise != next {
+            branch_to_block(mut out, block: otherwise)
+          }
+        }
       },
       Return { .. } => epilogue(mut out),
       Trap => put(mut out, word: breakpoint_word()),
     }
+    next += 1
   }
   mut words := out.words
   for fixup in out.fixups {
@@ -1062,10 +1076,11 @@ fn emitted_call(mut out: Emission, callee: Callee) {
   }
 }
 
-/// The general registers the allocator may give on arm64: x8 and x13 to x15, which a call may change, and x19 to x28, which a call keeps. x0 to x7 carry arguments and results, x9 to x12 and x16, x17 are the emitter's scratch, x18 is the platform's, x29 and x30 the frame record's.
+/// The general registers the allocator may give on arm64: x8 and x13 to x15, which a call may change, x0 to x7, which carry arguments and results, and x19 to x28, which a call keeps. x9 to x12 and x16, x17 are the emitter's scratch, x18 is the platform's, x29 and x30 the frame record's.
 pub fn arm64_pools() -> RegisterPools {
   RegisterPools {
     changed_by_calls: [8, 13, 14, 15],
+    arguments: [0, 1, 2, 3, 4, 5, 6, 7],
     kept_by_calls: [19, 20, 21, 22, 23, 24, 25, 26, 27, 28],
   }
 }
