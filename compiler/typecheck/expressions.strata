@@ -117,6 +117,7 @@ use typecheck.relations.{fresh, fresh_decimal, fresh_types, head, head_form, int
 use typecheck.lent.lent_call
 use typecheck.rewritten.{
   LentCall,
+  entry_call,
   lending,
   opaque_view,
   predicate_view,
@@ -291,7 +292,10 @@ pub fn infer_form(mut state: State, written: WrittenExpression, expected: TypeId
         lent,
         expected,
       ),
-      None => apply(mut state, position, function, arguments, call_mark: Unmarked, expected),
+      None => match entry_call(LentCall { position, mark: Unmarked, function, arguments }) {
+        Some(entered) => infer(mut state, written: entered, expected),
+        None => apply(mut state, position, function, arguments, call_mark: Unmarked, expected),
+      },
     },
     WrittenBracket { base, items } => {
       if names_type(mut state, written: base) {
@@ -315,6 +319,10 @@ pub fn infer_form(mut state: State, written: WrittenExpression, expected: TypeId
     },
     WrittenMarked { mark, value } => match value.form {
       WrittenApply { function, arguments } => {
+        match entry_call(LentCall { position, mark, function, arguments }) {
+          Some(entered) => return infer(mut state, written: entered, expected),
+          None => (),
+        }
         match receiver_lending(position, mark, function, arguments) {
           Some(lent) => return lent_call(
             mut state,

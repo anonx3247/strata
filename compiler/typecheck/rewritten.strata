@@ -1200,7 +1200,7 @@ pub fn with_bound_keys(
   }
 }
 
-fn bound_key(
+pub fn bound_key(
   position: usize,
   key: WrittenExpression,
   mut statements: []WrittenStatement,
@@ -1364,4 +1364,111 @@ fn with_outermost_item(written, element: WrittenExpression) -> WrittenExpression
     },
     _ => written,
   }
+}
+
+/// The parts of `dict.entry(key, or: value)`.
+type EntryPlace = { dict: WrittenExpression, key: WrittenExpression, value: WrittenExpression }
+
+/// The entry a receiver or an argument is, or is a field of.
+fn entry_place(_written: WrittenExpression) -> EntryPlace? {
+  match _written.form {
+    WrittenMember { base, .. } => entry_place(base),
+    WrittenApply { function, arguments } => match function.form {
+      WrittenMember { base, name } => if name == "entry"
+        && arguments.len() == 2
+        && arguments.item(0).name is None
+        && arguments.item(1).name == Some("or_") {
+        EntryPlace { dict: base, key: arguments.item(0).value, value: arguments.item(1).value }
+      } else {
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// `written`, which `entry_place` finds an entry in, with that entry replaced by `place`.
+fn with_entry(written, place: WrittenExpression) -> WrittenExpression {
+  match written.form {
+    WrittenMember { base, name } => WrittenExpression {
+      ...written,
+      form: WrittenMember { base: with_entry(written: base, place), name },
+    },
+    _ => place,
+  }
+}
+
+/// `mut d.entry(key, or: value).f(…)`, or `f(…, mut d.entry(key, or: value), …)`, as `{ 0key := key; mut d.add_missing(0key, or: value); mut d[0key].f(…) }`: the entry is there when it is lent. None for any other call.
+pub fn entry_call(_call: LentCall) -> WrittenExpression? {
+  mut entered: EntryPlace? = None
+  mut at: usize = 0
+  if _call.mark == MarkedMutable {
+    entered = match _call.function.form {
+      WrittenMember { base, .. } => entry_place(base),
+      _ => None,
+    }
+  } else {
+    for argument in _call.arguments {
+      if argument.mark == MarkedMutable && !argument.spread {
+        entered = entry_place(argument.value)
+        if entered is Some(_) {
+          break
+        }
+      }
+      at += 1
+    }
+  }
+  entry := entered?
+  position := _call.position
+  mut statements: []WrittenStatement = []
+  key := bound_key(position, key: entry.key, mut statements)
+  place := written_form(position, form: WrittenBracket { base: entry.dict, items: [key] })
+  given := (_name: String?, _value: WrittenExpression) -> WrittenArgument {
+    position,
+    name: _name,
+    mark: Unmarked,
+    spread: false,
+    value: _value,
+  }
+  adding := written_form(
+    position,
+    form: WrittenApply {
+      function: written_form(position, form: WrittenMember { base: entry.dict, name: "add_missing" }),
+      arguments: [given(None, key), given(Some("or_"), entry.value)],
+    },
+  )
+  mut statements.push(
+    WrittenStatement {
+      position,
+      comments: [],
+      form: WrittenEvaluate {
+        value: written_form(position, form: WrittenMarked { mark: MarkedMutable, value: adding }),
+      },
+    },
+  )
+  changed := if _call.mark == MarkedMutable {
+    function := match _call.function.form {
+      WrittenMember { base, name } => WrittenExpression {
+        ..._call.function,
+        form: WrittenMember { base: with_entry(written: base, place), name },
+      },
+      _ => _call.function,
+    }
+    applied := written_form(position, form: WrittenApply { function, arguments: _call.arguments })
+    written_form(position, form: WrittenMarked { mark: MarkedMutable, value: applied })
+  } else {
+    mut arguments: []WrittenArgument = []
+    for argument in _call.arguments {
+      if arguments.len() == at {
+        mut arguments.push(
+          WrittenArgument { ...argument, value: with_entry(written: argument.value, place) },
+        )
+      } else {
+        mut arguments.push(argument)
+      }
+    }
+    written_form(position, form: WrittenApply { function: _call.function, arguments })
+  }
+  written_form(position, form: WrittenBlock { statements, result: changed })
 }

@@ -1,5 +1,7 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
 
+use syntax.codec.{TreeEncode, TreeWriter}
+use bytes.sha256.{sha256, hexadecimal}
 use verification.kernel.core.{
   Environment,
   Term,
@@ -100,7 +102,8 @@ use verification.kernel.kept_proofs.{
 }
 
 /// One line of a proof.
-pub type Step =
+pub derive TreeEncode for
+type Step =
   /// Rewrites the goal with `laws`, the hypotheses and the definitions until nothing changes, or once.
   | Simplify { pub laws: []NamedTerm, pub once_only: Bool }
   /// A law or hypothesis at its arguments: on a line, a hypothesis `name` for the lines after; as the last line, the goal's proof.
@@ -134,18 +137,22 @@ pub type Step =
   | MatchEach { pub subject: String, pub steps: []Step }
 
 /// One arm of a `Match`: names for the constructor's fields, then for its induction hypotheses, and the arm's proof.
-pub type ProofArm = { pub names: []String, pub proof: []Step }
+pub derive TreeEncode for
+type ProofArm = { pub names: []String, pub proof: []Step }
 
 /// One link of a `Calc`: the relation to the value before, the next value, and the link's proof (none: `Auto`).
-pub type CalcLink = { pub relation: Relation, pub value: NamedTerm, pub proof: []Step }
+pub derive TreeEncode for
+type CalcLink = { pub relation: Relation, pub value: NamedTerm, pub proof: []Step }
 
 /// The relations a `Calc` chains.
-pub type Relation =
+pub derive TreeEncode for
+type Relation =
   | IsEqual
   | IsLessEqual
 
 /// The decision procedures.
-pub type Procedure =
+pub derive TreeEncode for
+type Procedure =
   | Arithmetic
   | Nonlinear
   | Bits
@@ -3349,6 +3356,19 @@ fn reflexive_candidate(library: Library, goal: Goal) -> Term? {
   apply(function: Reflexive(0), arguments: [sides.0, sides.1])
 }
 
+/// The hash of the written `steps`.
+fn steps_digest(steps: []Step) -> String {
+  mut writer := TreeWriter {
+    out: [],
+    own_module: 0,
+    module_paths: [],
+    key_names: Dict {},
+    types: Dict {},
+  }
+  steps.encode(mut writer)
+  hexadecimal(sha256(writer.out))
+}
+
 /// The library with the law `name` the core accepted as `defined`, its check and proof (keyed `key`) kept for the run and the store.
 fn law_kept(
   library: Library,
@@ -3449,7 +3469,7 @@ pub fn proven(
     },
     None => (),
   }
-  failed_at := failure_key(library, key)
+  failed_at := failure_key(library, key, steps: steps_digest(steps))
   match library.stored_failures.get(failed_at) {
     Some(failure) => return ProofError {
       step: failure.step,

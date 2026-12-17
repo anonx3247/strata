@@ -1,0 +1,31 @@
+//! An impl's methods are read at their own nodes after its proof of a law.
+
+contract Scored {
+  law steady(a: Self)
+    holds a.base() == a.base()
+  fn base(self) -> s64
+  fn scored(self) -> s64
+}
+
+type Point = { x: s64 }
+
+impl Scored for Point {
+  law steady by auto
+  fn base(self) -> s64 {
+    self.x
+  }
+  /// Refuted: `first` is 5 in both branches.
+  fn scored(self) -> s64 {
+    first: s64 = 5
+    second: s64 = 0
+    third: s64 = 0
+    if self.x > 3 {
+      assert first == 0
+    } else {
+      assert first == 0
+    }
+    second + third
+  }
+}
+
+fn main() {}

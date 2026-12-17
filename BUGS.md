@@ -11,9 +11,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **a list literal of wide integers crashes LLVM.** `for shift in [0, 1, 5]` with `shift` used as a `u128`, or `values: []s128 = [0, 1, -1]`, stops `strata build` with "a memory fault" inside LLVM's `computeKnownBits`, with the seed of main too. The native backend builds it, but the loop sees other values than the literal's.
   Where: lowering of a list literal of wide elements. Source: native-self branch. Confidence: sure (seed of main, 2026-12-16).
-- [ ] **lowering gives one of two programs for `examples/run/trait_fields`.** Over 8 runs of one compiler, `strata dump examples/run/trait_fields --mir` gave two texts, 4 times each. They differ in one line: `strata$release<trait_fields:main#1>` releases its value by `strata$release<trait_fields:main#2>` or by `strata_drop`.
-  Where: lowering's release routines; not looked into. Source: lower-walk-nodes branch. Confidence: sure (reproduced with a compiler built from main at 7d4550ec1, 2026-12-17).
-
 - [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
   Where: compiler lowering of comprehensions over ranges of narrow unsigned integers. Source: native-hello PR (#1687). Confidence: sure (reproduced with a compiler built from origin/main eefb8511b, 2026-12-16).
 
@@ -44,8 +41,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a `mut` array parameter pushed into a `mut` list parameter leaks.** `fn stored_away(mut a: [..]usize, mut into: [][..]usize) -> usize requires a.len() == 4 { a[0] = 3; mut into.push(a); a[1] = 4; into[0][1] }`, called as `mut c: [..]usize = filled_list(count: 4, item: (0: usize)).to_array(); mut lists: [][..]usize = []; console.print(f"{stored_away(a: mut c, into: mut lists)}")`, ends with 3 blocks live (`STRATA_MEMORY=1`). The same push and write in `main`, with no call, leaves none.
   Where: compiler backend, counts of a `mut` array argument stored into another `mut` argument. Source: mut-unshared-2 PR. Confidence: sure (reproduced with the shared seed and origin/main 3089ef4f's core, 2026-12-14).
 
-- [ ] **an array of arrays of a fixed length leaks.** `row: [4]s64 = filled_array(element: 1); g: [3][4]s64 = filled_array(element: row); console.print(f"{g[0][1]}")` ends with 2 blocks live (`STRATA_MEMORY=1`), with the shared seed and origin/main's core as with this branch.
-  Where: compiler backend, counts of a `[n]T` whose elements are `[m]U` (an inline array inside a boxed one). Source: next-fixed-array-filled PR. Confidence: sure.
 - [ ] **indexing a `[n]Bool` held in place gives LLVM text that does not compile.** `flags: [2]Bool = filled_array(element: true); console.print(f"{flags[0]}")` lowers `core:collections.at#…<core:numbers#1,core:types#9,2>` as taking an `i64` while passing the `[2 x i64]` aggregate (opt: "'%v' defined with type 'i64' but expected '[2 x i64]'"). `[2]s64`, `[2]f64`, `[3]u8` work (`inline_arrays`, `filled_arrays`).
   Where: compiler backend lowering of `Index` on an inline `[n]T` whose element is `Bool`. Source: next-fixed-array-filled PR. Confidence: sure (reproduced on main's build).
 - [ ] **a list of bare `s128` and a lambda that captures an `s128` lower with `i64`.** `mut xs: []s128 = []; mut xs.push(v)` gives `call i64 @"core:collections.push…<class p>"(…, i64 %v)` with `%v` an `i128` (opt: "defined with type 'i128' but expected 'i64'"); `[Slot { coefficient: slot.coefficient * times } for slot in form.slots]` with `times: s128` loads the capture as `i64` and multiplies it as `i128`. A record holding the `s128` works in a list (rung 1 keeps its bounds as `Limit { most: s128 }` and scales forms with a loop until this is fixed).
@@ -88,10 +83,25 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **`xs.sorted()` is accepted when the element type has no `Ord`.** `distinct type Index = usize` / `fn earlier(items: []Index) -> []Index { items.sorted() }` checks ("ok"), then `build` fails in the backend: "no impl of `Ord` gives `lt` for the type …, in strata$less<…>". `first < second` on two `Index` is refused correctly ("no impl of `Ord` takes `Index` and `Index`"); the gap is `List.sorted`, which has no bound on `T` (its doc: "bounds are not built yet") and which lowering turns into `sorted_by` with `<`. By SPEC §6.6 a distinct type has no `Ord`, so the checker should refuse the call. Needs bounds on a method of a generic type (`fn sorted(self) -> []T where T: Ord`), or the checker requiring `Ord` on `T` at a `sorted` call. Seen in #1488 (`mir` `kept: Set[ValueIndex]` sorted).
   Where: compiler elaborate (method bounds), core/collections.strata `List.sorted`. Confidence: sure (reproduced with the shared seed, 2026-12-14).
 
-- [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
-  Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
 ## Printer
+
+- [ ] **`strata fmt` moves a `//` comment that stands between two definitions.** With a package whose `main.strata` is
+
+  ```strata
+  /// One.
+  pub type One = { pub a: s64, pub b: s64 }
+
+  // A section
+
+  /// Two.
+  pub type Two = { pub a: s64, pub b: s64 }
+
+  fn main() {}
+  ```
+
+  the first `strata fmt FOLDER` puts `// A section` under `/// Two.`, and the second puts it inside the type, after `pub a: s64,`, with the record broken over lines. So `fmt FOLDER --check` refuses what `fmt` just wrote.
+  Where: the parser's attachment of comments, or the printer's place for them (not isolated). Source: type-list-design branch. Confidence: sure (reproduced with a compiler built from origin/main acb039d77, 2026-12-17).
 
 - [ ] **`strata fmt` drops a `ValueIndex(...)` conversion.** `strata fmt compiler` reprints `compiler/backend/mir/count.strata`, in `without_passed_along` (around line 3243), and changes what the code means. Before: `|| source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)`. After: `|| source_slots(code, block, at: index, value: first_of(code, at)).len() > 0)`. The file was in canonical form on main, so `fmt --check` does not report it.
   Where: the printer (`strata fmt`), a conversion call written as an argument inside a condition that spans several lines. Source: z3-keep PR (#1847). Confidence: sure (seen with the compiler built from that branch, 2026-12-17).

@@ -1,0 +1,45 @@
+//! `mut d.entry(key, or: value)` lends the value of a key, added first when the dict lacks it (SPEC.md 12.6): the key is worked out once, and the value changes where it is.
+
+use std.io.Console
+
+type Tally = { count: s64, names: []String }
+
+fn bump(mut _count: s64) {
+  _count += 1
+}
+
+fn first_letter(_word: String, mut _calls: s64) -> String {
+  _calls += 1
+  if _word.starts_with("a") {
+    "a"
+  } else if _word.starts_with("b") {
+    "b"
+  } else {
+    "c"
+  }
+}
+
+fn main(cap console: Console) {
+  words := ["apple", "bean", "avocado", "corn", "beet", "apricot"]
+  mut calls: s64 = 0
+  mut groups: Dict[String, []String] = Dict {}
+  for word in words {
+    mut groups.entry(first_letter(word, mut calls), or: []).push(word)
+  }
+  console.print(f"{groups["a"]} {groups["b"]} {groups["c"]} {groups.len()} {calls}")
+  mut lengths: Dict[usize, s64] = Dict {}
+  for word in words {
+    bump(mut lengths.entry(word.byte_len(), or: 0))
+  }
+  console.print(f"{lengths[4]} {lengths[5]} {lengths[7]}")
+  mut tallies := Dict { "x": Tally { count: 1, names: ["old"] } }
+  for key in ["x", "y", "y"] {
+    mut tallies.entry(key, or: Tally { count: 0, names: [] }).names.push("new")
+  }
+  console.print(f"{tallies["x"].names} {tallies["y"].names}")
+  mut many: Dict[s64, []usize] = Dict {}
+  for index in 0..20000 {
+    mut many.entry(7, or: []).push(index)
+  }
+  console.print(f"{many[7].len()}")
+}
