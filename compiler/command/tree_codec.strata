@@ -6,7 +6,7 @@ use std.process.Process
 use syntax.tree.{Id, Module, Function, Impl, Contract, TypeDefinition, Law, Test}
 use syntax.walk.DefinitionNode
 use syntax.places.placed_flat_module
-use syntax.flat_payload.{PayloadWriter, with_payloads, unflattened}
+use syntax.flat_payload.{PayloadWriter, with_payloads, with_tables, unflattened}
 use syntax.codec.{
   TreeDecodeError,
   EndOfBytes,
@@ -112,7 +112,7 @@ fn flat_difference(context: (), position: usize, placed: PackageModule) -> Strin
   )
   mut writer := PayloadWriter {}
   for (at, flat) in flats.enumerate() {
-    written := with_payloads(flat, mut writer)
+    written := with_tables(flat: with_payloads(flat, mut writer), writer)
     name := match module.definitions.get(at) {
       Some(definition) => (module.names.get(definition.id) or "?")
         + " "

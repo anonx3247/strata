@@ -150,13 +150,18 @@ pub fn open_node(mut writer: PayloadWriter) {
 /// Closes the node: its fields of variable size go after its fixed ones.
 pub fn close_node(mut writer: PayloadWriter) {
   fixed := u64(writer.words.len() - writer.node_start)
-  for at in writer.patches {
-    writer.words[at] += fixed
+  patches := writer.patches
+  writer.patches = []
+  tail := writer.tail
+  writer.tail = []
+  mut words := writer.words
+  writer.words = []
+  for at in patches {
+    words[at] = words[at] + fixed
     ()
   }
-  mut writer.words.append(writer.tail)
-  writer.tail = []
-  writer.patches = []
+  mut words.append(tail)
+  writer.words = words
 }
 
 /// Writes one word as the node's next field, or inside the field of variable size being written.
@@ -1173,7 +1178,7 @@ derived impl[T: Sum] Numbered for T {
   }
 }
 
-/// The flat form with its payload columns filled: each node's own fields written by `writer`, whose words and texts it takes; its slots are the writer's so far, the module's once every definition is written.
+/// The flat form with its payload columns filled: each node's own fields written by `writer`, whose words it takes; the tables they name stay in the writer (`with_tables`).
 pub fn with_payloads(flat: FlatDefinition, mut writer: PayloadWriter) -> FlatDefinition {
   writer.words = list_with_room(room: flat.nodes.len() * 3)
   mut starts: []u32 = list_with_room(room: flat.nodes.len() + 1)
@@ -1182,10 +1187,13 @@ pub fn with_payloads(flat: FlatDefinition, mut writer: PayloadWriter) -> FlatDef
     put_node_payload(mut writer, node)
     mut starts.push(u32(writer.words.len()) except 0)
   }
+  FlatDefinition { ...flat, payload_starts: starts, payloads: writer.words }
+}
+
+/// The flat form with the tables its payloads name: the writer's texts, long words and slots so far, every definition's once all are written.
+pub fn with_tables(flat: FlatDefinition, writer: PayloadWriter) -> FlatDefinition {
   FlatDefinition {
     ...flat,
-    payload_starts: starts,
-    payloads: writer.words,
     texts: writer.texts,
     long_words: writer.long_words,
     slots: writer.slots,
@@ -1276,7 +1284,7 @@ pub fn types_at_places(flat: FlatDefinition, types: []Expression) -> Bool {
 /// `with_payloads` as a value: the writer's state after it is left out.
 pub fn payloads_of(flat: FlatDefinition, writer: PayloadWriter) -> FlatDefinition {
   mut written := writer
-  with_payloads(flat, writer: mut written)
+  with_tables(flat: with_payloads(flat, writer: mut written), writer: written)
 }
 
 /// A definition's flat form read back with its boxes is the definition, up to where its types are kept: `unflattened` undoes `with_payloads`.
