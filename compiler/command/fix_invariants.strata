@@ -309,7 +309,7 @@ fn bound_value(ordered: []Node, binder: usize) -> Expression? {
         Bind { pattern, value } => {
           start := index - size(ordered[index]) + 1
           own := start + size(PatternNode(pattern)) - 1
-          if own == binder && size(ExpressionNode(value)) <= 3 {
+          if own == binder && size(ExpressionNode(value)) <= 6 {
             return value
           }
         },

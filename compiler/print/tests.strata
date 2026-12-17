@@ -511,17 +511,17 @@ fn list_of(_elements: []Expression) -> Expression {
   node(ListLiteral { elements: _elements })
 }
 
-/// `sqrt(1)!` as stored, its nodes from index 2: the binders are 4 and 8.
+/// `sqrt(1)!` as stored, its nodes from index 2: the binders are 6 and 10.
 fn propagated() -> Expression {
   node(
     Match {
       subject: core_call(function: 240, values: [number(1)]),
       name: None,
       arms: [
-        arm(matched: constructor_pattern(12), body: local(4)),
+        arm(matched: constructor_pattern(12), body: local(6)),
         arm(
           matched: constructor_pattern(13),
-          body:    node(Return { value: node(Construct { named: core_key(13), value: local(8) }) }),
+          body:    node(Return { value: node(Construct { named: core_key(13), value: local(10) }) }),
         ),
       ],
     },
@@ -562,7 +562,7 @@ fn or_else(_fallback: Expression) -> Expression {
       subject: core_call(function: 240, values: [number(1)]),
       name: None,
       arms: [
-        arm(matched: constructor_pattern(9), body: local(4)),
+        arm(matched: constructor_pattern(9), body: local(6)),
         arm(matched: pattern(LiteralPattern { value: core_type(10) }), body: _fallback),
       ],
     },
@@ -664,7 +664,7 @@ test handlers_are_read_back_from_their_core_forms {
     local_names: Dict {},
   )
     == in_body("sqrt(1) or { 1 + 2 }")
-  named := Dict { NodeKey { definition: own(100), node: 4 }: "v" }
+  named := Dict { NodeKey { definition: own(100), node: 6 }: "v" }
   assert value_text(result: or_else(value_block(number(0))), local_names: named)
     == "fn f() {\n  match sqrt(1) {\n    Some(v) => v,\n    None => {\n      0\n    },\n  }\n}\n"
 }
@@ -726,13 +726,13 @@ fn range_of(first, second: Expression) -> Expression {
 
 /// method calls, indexing and comprehensions
 test method_calls_indexing_and_comprehensions {
-  named := Dict { NodeKey { definition: own(100), node: 4 }: "x" }
-  // nodes: 2 the list's 1, 3 the list, 4 the lambda's type, 5 its parameter
+  named := Dict { NodeKey { definition: own(100), node: 6 }: "x" }
+  // nodes: 2 the target, 3 the list's 1, 4 the list, 5 its argument, 6 the lambda's type, 7 its parameter
   mapped := operator_call(
     method: 111,
-    values: [list_of([number(1)]), lambda(multiply(left: local(5), right: local(5)))],
+    values: [list_of([number(1)]), lambda(multiply(left: local(7), right: local(7)))],
   )
-  lambda_named := Dict { NodeKey { definition: own(100), node: 5 }: "x" }
+  lambda_named := Dict { NodeKey { definition: own(100), node: 7 }: "x" }
   assert value_text(result: mapped, local_names: lambda_named) == in_body("[x * x for x in [1]]")
   pushed := operator_call(method: 125, values: [list_of([]), number(3)])
   assert value_text(result: pushed, local_names: Dict {}) == in_body("mut [].push(3)")

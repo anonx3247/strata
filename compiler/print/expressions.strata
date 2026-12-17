@@ -101,7 +101,17 @@ use syntax.tree.{
   Auto,
   Debug,
 }
-use syntax.walk.{ParameterNode, FieldNode, SelectArmNode, RaceArmNode, size}
+use syntax.walk.{
+  ParameterNode,
+  FieldNode,
+  SelectArmNode,
+  RaceArmNode,
+  FieldValueNode,
+  ArmGeneratorNode,
+  CalcStepNode,
+  FieldPatternNode,
+  size,
+}
 use print.layout.{
   Column,
   Document,
@@ -165,6 +175,7 @@ use print.settings.{
   declared_without_parameters,
 }
 use print.sugar_readers.{
+  argument_values,
   Placed,
   PlacedArm,
   NamedArgument,
@@ -1922,7 +1933,7 @@ fn record_literal_form(
         ),
       )
     }
-    next += expression_size(field.value)
+    next += size(FieldValueNode(field))
   }
   spaced_listed(opening: "{", items, closing: "}")
 }
@@ -1950,7 +1961,7 @@ fn record_comprehension_form(
     _ => "?",
   }
   iterable_start := part.start + pattern_size(generator.pattern)
-  value_start := iterable_start + expression_size(generator.iterable)
+  value_start := part.start + size(ArmGeneratorNode(generator))
   Sequence(
     [
       head,
@@ -2840,17 +2851,17 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
             limit: 12,
           ),
         ]
-        next += expression_size(step.value)
+        value_end := next + expression_size(step.value)
         match step.proof {
           Some(given) => {
             line += [
               Words(" by "),
-              proof_form(site, part: placed(written: given, start: next), place: around),
+              proof_form(site, part: placed(written: given, start: value_end), place: around),
             ]
-            next += expression_size(given)
           },
           None => (),
         }
+        next += size(CalcStepNode(step))
         mut lines.push(Sequence(line))
       }
       Sequence([Words("calc "), braced_lines(lines)])
@@ -3460,7 +3471,7 @@ fn record_pattern_form(site: Site, fields: []FieldPattern, rest: Bool, start: us
         ),
       )
     }
-    next += pattern_size(field.pattern)
+    next += size(FieldPatternNode(field))
   }
   if rest {
     mut items.push(Words(".."))
@@ -3581,10 +3592,7 @@ fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
           if signature_of(site, key)?.name != "append" || arguments.len() != 2 {
             return None
           }
-          values := placed_in_order(
-            items: [arguments.item(0).value, arguments.item(1).value],
-            start: after,
-          )
+          values := argument_values(target, arguments, start: after)
           match arguments.item(1).value.form {
             Local { binder } => if binder != start {
               return None
@@ -3957,9 +3965,7 @@ pub fn arm_form(site: Site, arm: PlacedArm, place: Place) -> Document {
   mut parts := comment_lines(comments_of(site, index: arm.index))
   generator_start := arm.start
   pattern_start := match arm.arm.generator {
-    Some(generator) => arm.start
-      + pattern_size(generator.pattern)
-      + expression_size(generator.iterable),
+    Some(generator) => arm.start + size(ArmGeneratorNode(generator)),
     None => arm.start,
   }
   mut body_start := pattern_start + pattern_size(arm.arm.pattern)

@@ -91,6 +91,11 @@ use syntax.walk.{
   ClauseNode,
   DefinitionNode,
   ArmNode,
+  TargetNode,
+  ArgumentNode,
+  FieldValueNode,
+  FieldPatternNode,
+  ModelValueNode,
 }
 use stored.index.{
   key_module,
@@ -455,7 +460,7 @@ fn place_functions(
       key:   key_text(top.id, table),
       value: Placed { module, top, function: top, start: 0 },
     ),
-    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => {
       mut next: usize = 0
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
@@ -468,8 +473,9 @@ fn place_functions(
       }
       next += size(ExpressionNode(target))
       for given in models {
-        next += size(ExpressionNode(given.value))
+        next += size(ModelValueNode(given))
       }
+      next += laws.len()
       mut bodies := 0
       for method in methods {
         mut places.insert(
@@ -761,7 +767,7 @@ fn interface_size(_definition: Definition) -> usize {
 /// The number of nodes of a top-level definition's interface, its bodies left out.
 fn top_interface_size(_top: Definition) -> usize {
   match _top.form {
-    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => {
       mut count: usize = 1
       for type_parameter in type_parameters {
         count += size(TypeParameterNode(type_parameter))
@@ -774,8 +780,9 @@ fn top_interface_size(_top: Definition) -> usize {
       }
       count += size(ExpressionNode(target))
       for given in models {
-        count += size(ExpressionNode(given.value))
+        count += size(ModelValueNode(given))
       }
+      count += laws.len()
       for method in methods {
         count += interface_size(method)
       }
@@ -786,7 +793,7 @@ fn top_interface_size(_top: Definition) -> usize {
   }
 }
 
-/// Where a placed function's parts start. A law's statement is its body; an impl's bodies follow its interface in the order of its methods.
+/// Where a placed function's parts start. A law's statement is its body; an impl's bodies follow its interface: its proofs of laws, then its methods' bodies, each in order.
 fn layout_of(_placed: Placed) -> Layout {
   signature := signature_of(_placed.function) or {
     return Layout { parameter_types: [], parameters: [], result: None, contracts: [], body: None }
@@ -826,7 +833,15 @@ fn layout_of(_placed: Placed) -> Layout {
     _ => {
       mut after := top_interface_size(_placed.top)
       match _placed.top.form {
-        Impl { methods, .. } => {
+        Impl { laws, methods, .. } => {
+          for stated in laws {
+            match stated.proof {
+              Some(written) => {
+                after += size(ExpressionNode(written))
+              },
+              None => (),
+            }
+          }
           for method in methods {
             if method.id == _placed.function.id {
               body = Some(after)
@@ -2615,7 +2630,7 @@ fn parts_match(
         )
         matched := matches(mut walk, mut frame, pattern: part.pattern, start: next, value: field)
         condition = both(mut walk, left: condition, right: matched)
-        next = past(next, count: size(PatternNode(part.pattern)))
+        next = past(next, count: size(FieldPatternNode(part)))
       }
     },
     TuplePattern { elements } => {
@@ -3420,18 +3435,17 @@ fn eval_call(
   arguments: []Argument,
 ) -> Int {
   node := node_at(expression, start)
-  mut next := start
   match target {
     Value { function } => {
-      _ := eval(mut walk, mut frame, expression: function, start: next)
-      next = past(next, count: size(ExpressionNode(function)))
+      _ := eval(mut walk, mut frame, expression: function, start)
     },
     _ => (),
   }
+  mut next := past(start, count: size(TargetNode(target)))
   mut values: []Int = []
   for argument in arguments {
     mut values.push(eval(mut walk, mut frame, expression: argument.value, start: next))
-    next = past(next, count: size(ExpressionNode(argument.value)))
+    next = past(next, count: size(ArgumentNode(argument)))
   }
   definition := match target {
     Static { definition: called_key, .. } => called_key,
@@ -5647,7 +5661,7 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
               None => (),
             }
             mut given_by_field.insert(key: f"{field.field}", value: given)
-            next = past(next, count: size(ExpressionNode(field.value)))
+            next = past(next, count: size(FieldValueNode(field)))
           }
           in_declared_order(
             mut walk,
@@ -8092,16 +8106,17 @@ fn footprint_path(walk: Walk, place: Expression, start: usize?) -> (Int, []Writt
       mut longer.push(FieldStep { name: f"{field.id}", width: packed_width(walk, place) })
       (binder, longer)
     },
-    Call { arguments, .. } => {
-      list := arguments.first()?.value
+    Call { target, arguments } => {
+      list := arguments.first()?
       key := arguments.get(1)?.value
-      (binder, path) := footprint_path(walk, place: list, start)?
+      list_start := past(start, count: size(TargetNode(target)))
+      (binder, path) := footprint_path(walk, place: list.value, start: list_start)?
       mut longer := path
       mut longer.push(
         KeyStep {
           key,
-          start: past(start, count: size(ExpressionNode(list))),
-          width: item_width(walk, list),
+          start: past(list_start, count: size(ArgumentNode(list))),
+          width: item_width(walk, list: list.value),
         },
       )
       (binder, longer)
@@ -8393,8 +8408,11 @@ fn loop_value(mut walk: Walk, mut frame: Frame, around: SplitLoop) -> Int {
 
 /// A spawned call as a task of a split, its arguments read in `frame`: the footprint paths of each variable it takes `mut` whole, by binder, each a whole path where the callee has no `modifies` clause; None for a call of no known function.
 fn split_task(mut walk: Walk, mut frame: Frame, spawned: SplitSpawn) -> SplitTask? {
-  (definition, arguments) := match spawned.call.form {
-    Call { target: Static { definition, .. }, arguments } => (definition, arguments),
+  (definition, target, arguments) := match spawned.call.form {
+    Call { target, arguments } => match target {
+      Static { definition, .. } => (definition, target, arguments),
+      _ => return None,
+    },
     _ => return None,
   }
   node := node_at(expression: spawned.call, start: spawned.start)
@@ -8403,10 +8421,10 @@ fn split_task(mut walk: Walk, mut frame: Frame, spawned: SplitSpawn) -> SplitTas
   signature := signature_of(placed.function)?
   layout := placed_layout(mut walk, placed)
   mut values: []Int = []
-  mut next := spawned.start
+  mut next := past(spawned.start, count: size(TargetNode(target)))
   for argument in arguments {
     mut values.push(eval(mut walk, mut frame, expression: argument.value, start: next))
-    next = past(next, count: size(ExpressionNode(argument.value)))
+    next = past(next, count: size(ArgumentNode(argument)))
   }
   stamp := interface_stamp(mut walk, key: name)
   mut callee := frame_for(

@@ -11,7 +11,7 @@ use syntax.tree.{
   If,
   Block,
 }
-use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
+use syntax.walk.{Node, DefinitionNode, ExpressionNode, children, expressions_under}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of, add_made_members, module_at}
 use stored.identity.identity_of
 use stored.evaluate.{made_type, is_type_function_value, Unevaluated}
@@ -185,10 +185,7 @@ pub fn is_closed(type_: Expression) -> Bool {
   match type_.form {
     Local { .. } => false,
     Hole { .. } => false,
-    _ => children(ExpressionNode(type_)).all(child -> match child {
-      ExpressionNode(inner) => is_closed(type_: inner),
-      _ => true,
-    }),
+    _ => expressions_under(type_).all(inner -> is_closed(type_: inner)),
   }
 }
 

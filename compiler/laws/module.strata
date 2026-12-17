@@ -29,6 +29,7 @@ use syntax.walk.{
   TypeParameterNode,
   FieldNode,
   ArmNode,
+  LawProofNode,
   children,
   size,
 }
@@ -1059,6 +1060,11 @@ fn definition_problems(
           mut problems.push("bodies_last: a function's own node is not the last of its interface")
         },
         _ => (),
+      },
+      LawProofNode(_) => if index >= own {
+        mut problems.push(
+          "bodies_last: a law proof's own node is not in its definition's interface",
+        )
       },
       _ => {
         mut place: usize = 0

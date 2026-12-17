@@ -14,16 +14,13 @@ use syntax.tree.{
   Id,
   NodeKey,
   Definition,
-  Contract,
   Impl,
   ModelDeclaration,
   ModelValue,
   LawProof,
   Expression,
   Global,
-  Call,
   Construct,
-  RecordLiteral,
   FieldAccess,
   Named,
   Atom,
@@ -36,10 +33,8 @@ use syntax.tree.{
   FieldValue,
   Pattern,
   NamedPattern,
-  RecordPattern,
   FieldPattern,
   Unfold,
-  Calc,
   CalcStep,
   Parameter,
   Field,
@@ -52,6 +47,14 @@ use syntax.walk.{
   StatementNode,
   ParameterNode,
   FieldNode,
+  TargetNode,
+  ArgumentNode,
+  FieldValueNode,
+  FieldPatternNode,
+  CalcStepNode,
+  ModelDeclarationNode,
+  ModelValueNode,
+  LawProofNode,
   map_children,
   children,
 }
@@ -472,32 +475,13 @@ fn rekeyed(
   match below {
     DefinitionNode(definition) => {
       form := match definition.form {
-        Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
-          mut changed: []ModelDeclaration = list_with_room(room: models.len())
-          for model in models {
-            mut changed.push(
-              ModelDeclaration { id: new_id(id: model.id, map: own), type_: model.type_ },
-            )
-          }
-          Contract { type_parameters, supercontracts, models: changed, contracts, laws, methods }
-        },
         Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
-          mut changed: []ModelValue = list_with_room(room: models.len())
-          for model in models {
-            mut changed.push(
-              ModelValue { model: new_key(key: model.model, maps), value: model.value },
-            )
-          }
-          mut proofs: []LawProof = list_with_room(room: laws.len())
-          for stated in laws {
-            mut proofs.push(LawProof { law_: new_key(key: stated.law_, maps), proof: stated.proof })
-          }
           Impl {
             type_parameters,
             contract_: implemented,
             target,
-            models: changed,
-            laws: proofs,
+            models,
+            laws,
             derived_: match derived_ {
               Some(key) => new_key(key, maps),
               None => None,
@@ -515,25 +499,7 @@ fn rekeyed(
     ExpressionNode(expression) => {
       form := match expression.form {
         Global { key } => Global { key: new_key(key, maps) },
-        Call { target, arguments } => {
-          mut changed: []Argument = list_with_room(room: arguments.len())
-          for argument in arguments {
-            mut changed.push(
-              Argument { parameter: new_key(key: argument.parameter, maps), value: argument.value },
-            )
-          }
-          Call { target: new_target(target, maps), arguments: changed }
-        },
         Construct { named, value } => Construct { named: new_key(key: named, maps), value },
-        RecordLiteral { base, fields } => {
-          mut changed: []FieldValue = list_with_room(room: fields.len())
-          for field in fields {
-            mut changed.push(
-              FieldValue { field: new_key(key: field.field, maps), value: field.value },
-            )
-          }
-          RecordLiteral { base, fields: changed }
-        },
         FieldAccess { record, field } => FieldAccess { record, field: new_key(key: field, maps) },
         Named { id, inner } => Named { id: new_id(id, map: own), inner },
         Atom { id } => Atom { id: new_id(id, map: own) },
@@ -544,34 +510,12 @@ fn rekeyed(
     PatternNode(pattern) => {
       form := match pattern.form {
         NamedPattern { named, inner } => NamedPattern { named: new_key(key: named, maps), inner },
-        RecordPattern { fields, rest } => {
-          mut changed: []FieldPattern = list_with_room(room: fields.len())
-          for field in fields {
-            mut changed.push(
-              FieldPattern { field: new_key(key: field.field, maps), pattern: field.pattern },
-            )
-          }
-          RecordPattern { fields: changed, rest }
-        },
         _ => pattern.form,
       }
       PatternNode(Pattern { type_: rekeyed_type(stored: pattern.type_, types), form })
     },
     StatementNode(statement) => match statement {
       Unfold { functions } => StatementNode(Unfold { functions: new_keys(keys: functions, maps) }),
-      Calc { first, steps } => {
-        mut changed: []CalcStep = list_with_room(room: steps.len())
-        for step in steps {
-          mut changed.push(
-            CalcStep {
-              relation: new_key(key: step.relation, maps),
-              value: step.value,
-              proof: step.proof,
-            },
-          )
-        }
-        StatementNode(Calc { first, steps: changed })
-      },
       _ => below,
     },
     ParameterNode(parameter) => ParameterNode(
@@ -592,6 +536,28 @@ fn rekeyed(
         type_: field.type_,
         default: field.default,
       },
+    ),
+    TargetNode(target) => TargetNode(new_target(target, maps)),
+    ArgumentNode(argument) => ArgumentNode(
+      Argument { ...argument, parameter: new_key(key: argument.parameter, maps) },
+    ),
+    FieldValueNode(field_value) => FieldValueNode(
+      FieldValue { ...field_value, field: new_key(key: field_value.field, maps) },
+    ),
+    FieldPatternNode(field_pattern) => FieldPatternNode(
+      FieldPattern { ...field_pattern, field: new_key(key: field_pattern.field, maps) },
+    ),
+    CalcStepNode(step) => CalcStepNode(
+      CalcStep { ...step, relation: new_key(key: step.relation, maps) },
+    ),
+    ModelDeclarationNode(model) => ModelDeclarationNode(
+      ModelDeclaration { ...model, id: new_id(id: model.id, map: own) },
+    ),
+    ModelValueNode(model) => ModelValueNode(
+      ModelValue { ...model, model: new_key(key: model.model, maps) },
+    ),
+    LawProofNode(stated) => LawProofNode(
+      LawProof { ...stated, law_: new_key(key: stated.law_, maps) },
     ),
     _ => below,
   }
