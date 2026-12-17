@@ -69,6 +69,7 @@ use backend.native.portable.assembly.{
   Indirect,
   GoTo,
   BranchIf,
+  BranchCompared,
   Return,
   Trap,
 }
@@ -119,7 +120,13 @@ use backend.native.arm64.instruction.{
   Halfword,
   Byte,
   BranchBy,
+  BranchIf as BranchOnCondition,
   BranchIfZero,
+  IfPlus,
+  IfOverflowClear,
+  IfHigher,
+  IfGreaterOrEqual,
+  IfGreater,
   AddRegisters,
   SubtractRegisters,
   AddSettingFlags,
@@ -210,6 +217,36 @@ pub fn emitted(
           branch_later(
             mut out,
             instruction: BranchIfZero { nonzero: true, tested, distance: 0 },
+            block:       then,
+          )
+          if otherwise != next {
+            branch_to_block(mut out, block: otherwise)
+          }
+        }
+      },
+      BranchCompared { comparison, left, right, then, otherwise } => {
+        first_held := source(mut out, register: left, scratch: first_scratch())
+        second_held := source(mut out, register: right, scratch: second_scratch())
+        put(
+          mut out,
+          word: registers_word(
+            operation: SubtractSettingFlags,
+            into:      register_thirty_one(),
+            left:      first_held,
+            right:     second_held,
+          ),
+        )
+        condition := condition_of(comparison)
+        if then == next {
+          branch_later(
+            mut out,
+            instruction: BranchOnCondition { condition: inverse_of(condition), distance: 0 },
+            block:       otherwise,
+          )
+        } else {
+          branch_later(
+            mut out,
+            instruction: BranchOnCondition { condition, distance: 0 },
             block:       then,
           )
           if otherwise != next {
@@ -642,6 +679,26 @@ fn condition_of(comparison: Comparison) -> Condition {
     LessOrEqualUnsigned => IfLowerOrSame,
     FloatLess => IfMinus,
     FloatLessOrEqual => IfLowerOrSame,
+  }
+}
+
+/// The condition that holds exactly when `condition` does not.
+fn inverse_of(condition: Condition) -> Condition {
+  match condition {
+    IfEqual => IfNotEqual,
+    IfNotEqual => IfEqual,
+    IfHigherOrSame => IfLower,
+    IfLower => IfHigherOrSame,
+    IfMinus => IfPlus,
+    IfPlus => IfMinus,
+    IfOverflowSet => IfOverflowClear,
+    IfOverflowClear => IfOverflowSet,
+    IfHigher => IfLowerOrSame,
+    IfLowerOrSame => IfHigher,
+    IfGreaterOrEqual => IfLess,
+    IfLess => IfGreaterOrEqual,
+    IfGreater => IfLessOrEqual,
+    IfLessOrEqual => IfGreater,
   }
 }
 
@@ -1188,6 +1245,7 @@ fn branched(instruction: Arm64, distance: s64?) -> Arm64 {
   match distance {
     Some(filled) => match instruction {
       BranchIfZero { nonzero, tested, .. } => BranchIfZero { nonzero, tested, distance: filled },
+      BranchOnCondition { condition, .. } => BranchOnCondition { condition, distance: filled },
       BranchBy { link, .. } => BranchBy { link, distance: filled },
       _ => instruction,
     },
