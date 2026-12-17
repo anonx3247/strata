@@ -123,8 +123,7 @@ pub fn linear_of(terms: Terms, id: TermId) -> Linear
 }
 
 /// The key under which `formula_kept` keeps the negation of term `id`'s formula: below zero, apart from the terms' own keys.
-fn negation_key(id: TermId) -> Int
-  ensures it < 0 {
+fn negation_key(id: TermId) -> Int where it < 0 {
   -1 - id
 }
 

@@ -407,7 +407,10 @@ fn end_facts(
   walked := walked_all(walk, placed: to_walk, workers)
   mut walked_by_key: Dict[String, Walked] = Dict {}
   for at in 0..to_walk_keys.len() {
-    mut walked_by_key.insert(key: to_walk_keys.get(at) or continue, value: walked.get(at) or continue)
+    mut walked_by_key.insert(
+      key:   to_walk_keys.get(at) or continue,
+      value: walked.get(at) or continue,
+    )
   }
   mut asked: []Asked = []
   mut asked_keys: []String = []
@@ -450,7 +453,7 @@ fn end_facts(
 }
 
 /// Whether two sets of proven equations agree on each name of `looked_up`.
-fn agree_on(looked_up: Set[String], before: Set[String], now: Set[String]) -> Bool {
+fn agree_on(looked_up, before, now: Set[String]) -> Bool {
   for name in looked_up {
     if before.contains(name) != now.contains(name) {
       return false
@@ -1138,16 +1141,16 @@ pub fn verify_packages(
   for at in to_walk {
     mut walk_order.push((pending.get(at) or continue).placed)
   }
-  mut earlier: [](Walked?) = []
+  mut earlier: []Walked? = []
   mut walk_now: []Placed = []
   for placed in walk_order {
-    found := match end_walks.walked.get(key_text(placed.function.id, table)) {
+    found: Walked? = match end_walks.walked.get(key_text(placed.function.id, table)) {
       Some(done) => if agree_on(
         looked_up: done.looked_up,
         before:    end_walks.proven,
         now:       walk.equations_proven,
       ) {
-        Some(done)
+        done
       } else {
         None
       },
@@ -1997,14 +2000,14 @@ fn seen_and_asked(
 
 /// What walking one definition leaves: its obligations on their own store of terms, the holes and soft spots found, what it read with the hashes, its code hash and stamp, and the functions whose equations it would read.
 type Walked = {
-  stated:  []Stated,
-  terms:   Terms,
-  gaps:    Dict[Int, String],
-  soft:    Dict[Int, String],
-  depends: Dict[String, String],
-  code:    String,
-  stamp:   String,
-  wanted:  Set[String],
+  stated:    []Stated,
+  terms:     Terms,
+  gaps:      Dict[Int, String],
+  soft:      Dict[Int, String],
+  depends:   Dict[String, String],
+  code:      String,
+  stamp:     String,
+  wanted:    Set[String],
   looked_up: Set[String],
 }
 
