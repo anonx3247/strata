@@ -44,8 +44,7 @@ pub fn proven_checks(
       mut definitions.push(kept)
     }
     for entry in cache.verdicts {
-      mut longer := entries.get(entry.definition) or []
-      mut longer.push(entry)
+      longer := (entries.get(entry.definition) or []) + [entry]
       mut entries.insert(key: entry.definition, value: longer)
     }
   }
@@ -54,14 +53,6 @@ pub fn proven_checks(
   }
   mut walk := start_walk(packages, hashing: true)
   for kept in definitions {
-    checks := checks_left_out(
-      definition: kept.definition,
-      found:      entries.get(kept.definition) or [],
-      checks_invariants,
-    )
-    if checks.len() == 0 {
-      continue
-    }
     placed := walk.places.get(kept.definition) or continue
     if code_hash_of(mut walk, placed) != kept.code_hash {
       continue
@@ -72,10 +63,11 @@ pub fn proven_checks(
         stands = false
       }
     }
+    found := entries.get(kept.definition) or []
     if !stands {
       continue
     }
-    for check in checks {
+    for check in checks_left_out(definition: kept.definition, found, checks_invariants) {
       mut left_out.insert(check)
     }
   }
