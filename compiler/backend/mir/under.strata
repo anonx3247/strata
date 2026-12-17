@@ -43,6 +43,9 @@ use backend.mir.{
   ValueIndex,
   Word,
   CallNamed,
+  ReadSlot,
+  SlotAddress,
+  Whole,
   FunctionAddress,
   Unique,
   IntegerConstant,
@@ -55,7 +58,8 @@ use backend.mir.{
   calls_named,
   instructions_of,
 }
-use backend.mir.destinations.values_reaching
+use backend.mir.destinations.ends_arena
+use backend.mir.slot_flow.{Grouped, grouped}
 
 /// The extern an allocator's block starts with: its argument is the address of the allocator type's allocation routine.
 pub let UNDER_BEGIN: String = "strata_under_begin"
@@ -708,18 +712,167 @@ fn dropped_after(
     }
     index += 1
   }
-  mut temporaries: []ValueIndex = []
+  pairs := reaching_pairs(routine)
+  count := routine.value_kinds.len() + routine.slots + calls_named_count(routine)
+  mut backward: [](usize, usize) = []
+  for (from, to) in pairs {
+    mut backward.push((to, from))
+  }
+  reaching_back := grouped(count, pairs: backward)
+  mut reaching_ends: Dict[usize, []Bool] = Dict {}
+  everywhere := reached_from(edges: reaching_back, count, starts: [end.position() for end in ends])
+  mut temporaries: []usize = []
   for root in roots {
-    reached := values_reaching(routine, roots: [root])
-    weighed := match made_in.get(root) {
-      Some(region) => ends_of.get(region) or [],
-      None => ends,
+    reaches_end := match made_in.get(root) {
+      Some(region) => {
+        if reaching_ends.get(region) is None {
+          mut reaching_ends.insert(
+            key:   region,
+            value: reached_from(
+              edges: reaching_back,
+              count,
+              starts: [end.position() for end in ends_of.get(region) or []],
+            ),
+          )
+        }
+        (reaching_ends.get(region) or []).get(root.position()) or false
+      },
+      None => everywhere.get(root.position()) or false,
     }
-    if !weighed.any(end -> reached.contains(end)) {
-      mut temporaries.push(root)
+    if !reaches_end {
+      mut temporaries.push(root.position())
     }
   }
-  values_reaching(routine, roots: temporaries)
+  reached := reached_from(edges: grouped(count, pairs), count, starts: temporaries)
+  mut found: Set[ValueIndex] = Set {}
+  for value in 0..routine.value_kinds.len() {
+    if reached.item(value) {
+      mut found.insert(ValueIndex(value))
+    }
+  }
+  found
+}
+
+/// The calls of a routine to named functions.
+fn calls_named_count(routine: Routine) -> usize {
+  mut count: usize = 0
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      if instruction.operation is (CallNamed { .. }) {
+        count += 1
+      }
+    }
+  }
+  count
+}
+
+/// `values_reaching`'s rules with no callee's body known, as edges from what reaches to what it then makes reach: the values, then the slots, then one node for each named call's arguments.
+fn reaching_pairs(routine: Routine) -> [](usize, usize) {
+  values := routine.value_kinds.len()
+  mut call := values + routine.slots
+  mut pairs: [](usize, usize) = []
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      defined := instruction.defines.position()
+      known := defined < values
+      match instruction.operation {
+        Same(value) => if known {
+          mut pairs.push((defined, value.position()))
+        },
+        Take(value) => if known {
+          mut pairs.push((defined, value.position()))
+        },
+        Move(value) => if known {
+          mut pairs.push((defined, value.position()))
+        },
+        Unique { value, copy: _ } => if known {
+          mut pairs.push((defined, value.position()))
+        },
+        Assemble(parts) => if known {
+          for part in parts {
+            mut pairs.push((defined, part.position()))
+          }
+        },
+        InsertWord { aggregate, value, word: _ } => if known {
+          mut pairs.push((defined, aggregate.position()))
+          mut pairs.push((defined, value.position()))
+        },
+        ExtractWord { aggregate, word: _ } => if known {
+          mut pairs.push((defined, aggregate.position()))
+        },
+        Load { address, offset: _, width } => if known {
+          mut pairs.push((defined, address.position()))
+          if width == Whole {
+            mut pairs.push((address.position(), defined))
+          }
+        },
+        SlotAddress(slot) => if known {
+          mut pairs.push((defined, values + slot.position()))
+          mut pairs.push((values + slot.position(), defined))
+        },
+        PartAddress { block: part, offset: _ } => if known {
+          mut pairs.push((defined, part.position()))
+          mut pairs.push((part.position(), defined))
+        },
+        ReadSlot(slot) => if known {
+          mut pairs.push((defined, values + slot.position()))
+          mut pairs.push((values + slot.position(), defined))
+        },
+        SwapSlot { slot, value } => {
+          if known {
+            mut pairs.push((defined, values + slot.position()))
+          }
+          mut pairs.push((values + slot.position(), value.position()))
+        },
+        WriteSlot { slot, value } => {
+          mut pairs.push((values + slot.position(), value.position()))
+          mut pairs.push((value.position(), values + slot.position()))
+        },
+        Store { address, offset: _, value, width: _ } => mut pairs.push(
+          (address.position(), value.position()),
+        ),
+        Replace { address, offset: _, value } => mut pairs.push(
+          (address.position(), value.position()),
+        ),
+        CallNamed { function, arguments } => {
+          if !ends_arena(function) && function != UNDER_END {
+            if known {
+              mut pairs.push((defined, call))
+            }
+            for argument in arguments {
+              mut pairs.push((argument.position(), call))
+              mut pairs.push((call, argument.position()))
+            }
+          }
+          call += 1
+        },
+        _ => {},
+      }
+    }
+  }
+  pairs
+}
+
+/// The nodes `starts` reach along `edges`, by a walk from them.
+fn reached_from(edges: Grouped, count: usize, starts: []usize) -> []Bool {
+  mut reached := filled_list(count, item: false)
+  mut pending: []usize = []
+  for start in starts {
+    if start < count && !reached.item(start) {
+      mut reached.put(index: start, item: true)
+      mut pending.push(start)
+    }
+  }
+  while mut pending.pop() is Some(node) {
+    for at in edges.starts.item(node)..edges.starts.item(node + 1) {
+      next := edges.items.item(at)
+      if !reached.item(next) {
+        mut reached.put(index: next, item: true)
+        mut pending.push(next)
+      }
+    }
+  }
+  reached
 }
 
 /// The release of a closure's block.

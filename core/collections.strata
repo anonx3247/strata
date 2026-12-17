@@ -133,15 +133,15 @@ pub fn packed_size[T](_buffer: Buffer[T]) -> s64 where 0 < it <= 16 {
   ?primitive
 }
 
-/// How many bits a list's buffer holds each item in (SPEC.md 10.2): `N` for a machine integer of `N` bits, `N` below 64; 128 for a value the backend holds in place as two words; else 64. The backend gives its code.
-pub fn item_bits[T](_buffer: Buffer[T]) -> s64 where 1 <= it <= 128 {
+/// How many bits a list's buffer holds each item in (SPEC.md 10.2): `N` for a machine integer of `N` bits, `N` below 64; 64 times its words for a value the backend holds in place in several words (at most 8); else 64. The backend gives its code.
+pub fn item_bits[T](_buffer: Buffer[T]) -> s64 where 1 <= it <= 512 {
   ?primitive
 }
 
 /// The words a buffer of `room` items of `width` bits takes, its two header words with them, and a word after the items when they don't lie on bytes: the backend reads such an item with one load of the eight bytes from the byte it starts in. A room of `MEMORY_BOUND` items or more gives `MEMORY_BOUND` words, more than an allocation can give.
 fn buffer_words(
   room: s64 where it >= 0 && it <= 9223372036854775805,
-  width: s64 where 1 <= it <= 128,
+  width: s64 where 1 <= it <= 512,
 ) -> s64 {
   if room >= MEMORY_BOUND {
     return MEMORY_BOUND
@@ -161,7 +161,7 @@ let TAPER_ROOM: s64 = 256
 fn tapered_room(
   count: s64 where it >= TAPER_ROOM,
   total: s64 where it >= 0 && it <= 4611686018427387903,
-  width: s64 where 1 <= it <= 128,
+  width: s64 where 1 <= it <= 512,
 ) -> s64 where it >= total {
   mut room := count
   while room < total
@@ -186,7 +186,7 @@ fn tapered_room(
 }
 
 /// The bytes that hold the first `count` items of `width` bits each: the last one cut through when it ends inside a byte. A count of `MEMORY_BOUND` or more, which no buffer holds, gives `MEMORY_BOUND`.
-fn item_bytes(count: s64 where it >= 0, width: s64 where 1 <= it <= 128) -> s64 where it >= 0 {
+fn item_bytes(count: s64 where it >= 0, width: s64 where 1 <= it <= 512) -> s64 where it >= 0 {
   if count >= MEMORY_BOUND {
     return MEMORY_BOUND
   }
@@ -1032,16 +1032,13 @@ impl[I: Integer, T] Index[Range[I], []T] for []T {
 }
 
 impl[T] Add for []T {
+  /// `self` with `other`'s items after its own: in `self`'s block when one place holds it and it has room (`append`), so `xs + ys` given an `xs` nothing else holds copies only `ys`.
   fn add(self, other: []T) -> []T {
-    if count_of(other) == 0 {
-      return self
-    }
-    if count_of(self) == 0 {
-      return other
-    }
-    mut made := copied(list: self, count: count_of(self), room: count_of(self) + count_of(other))
-    for item in other {
-      mut made.push(item)
+    mut made := self
+    if word_of(other) == word_of(made) {
+      mut made.append(copied(list: other, count: count_of(other), room: count_of(other)))
+    } else {
+      mut made.append(other)
     }
     made
   }

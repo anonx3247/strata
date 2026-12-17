@@ -2,16 +2,7 @@
 
 use std.fs.Files
 use std.process.Process
-use verification.smt.terms.{
-  Terms,
-  TermId,
-  Assertion,
-  TermError,
-  NoSuchTerm,
-  has_term,
-  combine,
-  hash_text,
-}
+use verification.smt.terms.{Terms, Assertion, TermError, NoSuchTerm, has_term, combine, hash_text}
 use verification.smt.facts.{
   Obligation,
   assertions_of,
@@ -267,7 +258,7 @@ pub fn static_verdict(terms: Terms, obligation: Obligation) -> Verdict?
 /// `static_verdict`, each term's formula read through `formulas` (`formula_kept`).
 pub fn static_verdict_kept(
   terms: Terms,
-  mut formulas: Dict[TermId, Formula],
+  mut formulas: Dict[Int, Formula],
   obligation: Obligation,
 ) -> Verdict?
   requires has_term(terms, id: obligation.goal)
@@ -429,7 +420,7 @@ pub fn prepared(
   settings: Settings where it.budget > 0,
   mut terms: Terms,
   mut cache: ProofCache,
-  mut formulas: Dict[TermId, Formula],
+  mut formulas: Dict[Int, Formula],
   obligation: Obligation,
 ) -> Prepared {
   if settings.replaying
