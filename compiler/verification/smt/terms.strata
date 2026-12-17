@@ -893,11 +893,12 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
     }
   }
   datatype_lines := datatypes_text(terms, mut datatypes, mut uninterpreted)
-  mut text := ""
+  mut lines: []String = []
   for name in uninterpreted {
-    text += f"(declare-sort |{name}| 0)\n"
+    mut lines.push(f"(declare-sort |{name}| 0)\n")
   }
-  text = text + datatype_lines + function_lines
+  mut lines.push(datatype_lines)
+  mut lines.push(function_lines)
   mut names: []String = []
   mut shared := 0
   for id in 0..terms.nodes.len().to_int() {
@@ -905,7 +906,9 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
     if marks[id] {
       match terms.nodes[id].form {
         Unknown { standing } => {
-          text += f"(declare-const |{standing_name(standing)}| {sort_text(terms.nodes[id].sort)})\n"
+          mut lines.push(
+            f"(declare-const |{standing_name(standing)}| {sort_text(terms.nodes[id].sort)})\n",
+          )
         },
         Apply { .. } => if counts[id] > 1 {
           name = f"shared_{shared}"
@@ -918,15 +921,19 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
   }
   for id in 0..terms.nodes.len().to_int() {
     if names[id] != "" {
-      text += f"(define-fun {names[id]} () {sort_text(terms.nodes[id].sort)} {term_text(terms, id, names, top: true)})\n"
+      mut lines.push(
+        f"(define-fun {names[id]} () {sort_text(terms.nodes[id].sort)} {term_text(terms, id, names, top: true)})\n",
+      )
     }
   }
   for assertion in assertions {
     if has_term(terms, id: assertion.term) {
-      text += f"(assert (! {term_text(terms, id: assertion.term, names, top: false)} :named |{assertion.name}|))\n"
+      mut lines.push(
+        f"(assert (! {term_text(terms, id: assertion.term, names, top: false)} :named |{assertion.name}|))\n",
+      )
     }
   }
-  text
+  join(parts: lines, separator: "")
 }
 
 /// Equal terms get equal ids: a store holds no form twice.
