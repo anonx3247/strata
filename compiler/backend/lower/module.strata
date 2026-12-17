@@ -11381,6 +11381,13 @@ fn lower_call(
     }
   }
   match target {
+    Static { definition, .. } => match lower_list_test(mut l, mut f, key: definition, arguments) {
+      Some(made) => return made,
+      None => {},
+    },
+    _ => {},
+  }
+  match target {
     Static { definition, .. } => if l.notes_allocations && asks_for_block(l, f, key: definition) {
       made := name_of(index: l.index, key: definition)
       noted_allocation(mut l, mut f, made)
@@ -15384,6 +15391,210 @@ fn lower_for(
   }
   _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
   end_block(b: mut f.builder, end: Jump(head), next: after)
+}
+
+/// A call of core's `any`, `all` or `find` on a list with a lambda of one parameter written at the call (`inlinable_test`), lowered as a loop over the list: the lambda's body is lowered in place, its parameter bound to each item, and the loop stops at the first item that decides the answer. None for any other call, which lowers nothing.
+fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument) -> ValueIndex? {
+  if arguments.len() != 2 || !in_core_module(index: l.index, key, module: "collections") {
+    return None
+  }
+  name := name_of(index: l.index, key)
+  if name != "any" && name != "all" && name != "find" {
+    return None
+  }
+  (parameters, body) := match arguments.item(1).value.form {
+    Lambda { parameters, body } => (parameters, body),
+    _ => return None,
+  }
+  if parameters.len() != 1
+    || parameters.item(0).mode is Mutable
+    || parameters.item(0).mode is Capability
+    || !inlinable_test(node: ExpressionNode(body)) {
+    return None
+  }
+  parameter := parameters.item(0)
+  subject := concrete(mut l, type_: arguments.item(0).value.type_)
+  if !same_key(
+    left:  head_key(subject),
+    right: core_key(index: l.index, name: "core:collections.List"),
+  ) {
+    return None
+  }
+  element := type_arguments(subject)
+  whole := lower_expression(mut l, mut f, expression: arguments.item(0).value)
+  source := kept(mut f, value: whole)
+  skip(mut l, node: ExpressionNode(parameter.type_))
+  match parameter.default {
+    Some(value) => skip(mut l, node: ExpressionNode(value)),
+    None => {},
+  }
+  binder := take(mut l)
+  kind := kind_read(mut l, type_: parameter.type_)
+  note_captured(mut l, f, body)
+  length := core_routine(mut l, name: "core:collections.List.len", arguments: element)
+  item := core_routine(mut l, name: "core:collections.List.loop_item", arguments: element)
+  zero := constant(b: mut f.builder, value: 0)
+  counter := kept(mut f, value: zero)
+  listed := read_slot(mut f, slot: source)
+  count := emit_call_named(b: mut f.builder, gives: Word, function: length, arguments: [listed])
+  limit := kept(mut f, value: count)
+  wanted_all := name == "all"
+  answer := new_slot(mut f.builder)
+  option := core_type(l, name: "core:types.Option", arguments: element)
+  first_looped := f.builder.blocks
+  f.looped += 1
+  head := new_block(mut f.builder)
+  inside := new_block(mut f.builder)
+  decided := new_block(mut f.builder)
+  advance := new_block(mut f.builder)
+  exhausted := new_block(mut f.builder)
+  after := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Jump(head), next: head)
+  poll(mut l, mut f)
+  now := read_slot(mut f, slot: counter)
+  bound := read_slot(mut f, slot: limit)
+  more := emit_compare(
+    b:          mut f.builder,
+    gives:      Bit,
+    comparison: LessUnsigned,
+    left:       now,
+    right:      bound,
+  )
+  end_block(
+    b:    mut f.builder,
+    end:  Branch { condition: more, then: inside, otherwise: exhausted },
+    next: inside,
+  )
+  position := read_slot(mut f, slot: counter)
+  held := read_slot(mut f, slot: source)
+  item_machine := machine_read(mut l, type_: parameter.type_)
+  lent_item := emit_call_named(
+    b:         mut f.builder,
+    gives:     item_machine,
+    function:  item,
+    arguments: [held, position],
+  )
+  current := typed_read(mut l, mut f, value: lent_item, type_: parameter.type_)
+  element_slot := kept(mut f, value: current)
+  mut f.variables.insert(key: binder, value: SlotVariable { slot: element_slot })
+  mut f.kinds.insert(key: binder, value: kind)
+  tested := lower_expression(mut l, mut f, expression: body)
+  passes := if value_type(b: f.builder, value: tested) == Bit {
+    tested
+  } else {
+    truth(b: mut f.builder, word: tested)
+  }
+  end_block(
+    b:    mut f.builder,
+    end:  if wanted_all {
+      Branch { condition: passes, then: advance, otherwise: decided }
+    } else {
+      Branch { condition: passes, then: decided, otherwise: advance }
+    },
+    next: decided,
+  )
+  answered := if name == "find" {
+    found_item(mut l, mut f, binder, item: parameter.type_, option)
+  } else {
+    constant(
+      b:     mut f.builder,
+      value: if wanted_all {
+        0
+      } else {
+        1
+      },
+    )
+  }
+  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: answer, value: answered)
+  end_block(b: mut f.builder, end: Jump(after), next: advance)
+  before := read_slot(mut f, slot: counter)
+  one := constant(b: mut f.builder, value: 1)
+  next := emit_word_arithmetic(
+    b:        mut f.builder,
+    gives:    Word,
+    operator: WrappingAdd,
+    left:     before,
+    right:    one,
+  )
+  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
+  end_block(b: mut f.builder, end: Jump(head), next: exhausted)
+  unanswered := if name == "find" {
+    none := core_tag(mut l, name: "core:types.None")
+    nothing := atom_of(mut l, mut f, tag: none, type_: option)
+    typed(mut l, mut f, value: nothing, type_: option)
+  } else {
+    constant(
+      b:     mut f.builder,
+      value: if wanted_all {
+        1
+      } else {
+        0
+      },
+    )
+  }
+  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: answer, value: unanswered)
+  end_block(b: mut f.builder, end: Jump(after), next: after)
+  f.looped -= 1
+  mut f.looped_blocks.push(LoopedBlocks { first: first_looped, past: f.builder.blocks })
+  _ := take(mut l)
+  read_slot(mut f, slot: answer)
+}
+
+/// `Some` of the item the variable `binder` holds, of the type `option`, as `Some(item)` written there is lowered.
+fn found_item(
+  mut l: Lowering,
+  mut f: Frame,
+  binder: usize,
+  item: Expression?,
+  option: Expression,
+) -> ValueIndex {
+  some := core_key(index: l.index, name: "core:types.Some") or {
+    report(mut l, message: "core has no `Some`")
+    return constant(b: mut f.builder, value: 0)
+  }
+  following := l.next
+  value := Expression { type_: item, form: Local { binder } }
+  built := build_construct(
+    mut l,
+    mut f,
+    expression: Expression { type_: option, form: Construct { named: some, value } },
+    named:      some,
+    value,
+  )
+  l.next = following
+  typed(mut l, mut f, value: built, type_: option)
+}
+
+/// Notes the records `body` reads from variables around it as a closure's captures are noted (`boxes_aggregate`), so a lambda lowered in place settles on the layouts its closure would.
+fn note_captured(mut l: Lowering, f: Frame, body: Expression) {
+  mut used: []usize = []
+  collect_locals(node: ExpressionNode(body), found: mut used)
+  for binder in used {
+    if f.variables.contains(binder) {
+      match f.kinds.get(binder) or Plain {
+        Counted { release } => {
+          _ := boxes_aggregate(mut l, release)
+        },
+        Plain | CountedBy { .. } => {},
+      }
+    }
+  }
+}
+
+/// Whether a lambda's body may be lowered in place of a call of it: it returns from nowhere, breaks or continues no loop, assigns nothing, starts or waits on no task, and holds no lambda or scope of its own.
+fn inlinable_test(node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Return { .. } | Break { .. } | Continue | Spawn { .. } | Await { .. } | Select { .. } | Race { .. } | Scope { .. } | Allocated { .. } | Move { .. } | Lambda { .. } => return false,
+      _ => (),
+    },
+    StatementNode(statement) => match statement {
+      Assign { .. } => return false,
+      _ => (),
+    },
+    _ => (),
+  }
+  children(node).all(child -> inlinable_test(node: child))
 }
 
 /// A loop counter one further: an `Int` through `Int`'s addition (a small word inline, a big `Int` by core's `int_add`), a machine integer or list index by a word's addition.
