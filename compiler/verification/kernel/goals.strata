@@ -60,6 +60,7 @@ use verification.kernel.core.{
   Constant,
 }
 use verification.kernel.names.{
+  empty_library,
   goal_shown,
   NamedTerm,
   Name,
@@ -1015,7 +1016,7 @@ fn kernel_laws(library: Library, mut failures: []String) {
 /// The goals that went wrong, over the whole program.
 pub fn failures_of_all() -> []String {
   mut failures: []String = []
-  match full_library() {
+  match full_library(start: empty_library()) {
     Ok(base) => {
       naturals := natural_laws(library: base, mut failures)
       lists := list_laws(library: naturals, mut failures)
