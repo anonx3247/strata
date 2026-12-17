@@ -4082,7 +4082,7 @@ fn requested_by_shape(mut l: Lowering, instance: Instance) -> Bool {
       name: instance.name,
     ) {
       Some(made) => {
-        dbg "shape-renamed " + instance.name
+        dbg "shape-renamed " + instance.name + " from " + template.name
         mut l.requested.insert(instance.name)
         merge_lowered(mut l, lowered: made)
         true
@@ -4159,14 +4159,25 @@ fn renamed_lowered(
   routine := template.routines.get(0)?
   mut pairs: [](String, String) = []
   mut unmatched: []String = []
+  mut moved: [](String, Home) = []
+  mut releases: [](String, String) = []
   mut at: usize = 0
   while at < from.len()
     decreases from.len() - at {
     earlier := from[at]
     later := to.get(at)?
+    match (kind_of(mut l, given: earlier), kind_of(mut l, given: later)) {
+      (Counted { release: from_release }, Counted { release: to_release }) => {
+        mut releases.push((from_release, to_release))
+      },
+      _ => {
+        return None
+      },
+    }
     mut pairs.push((type_key(earlier, table: l.index.table), type_key(later, table: l.index.table)))
     match (head_key(earlier), head_key(later)) {
       (Some(from_key), Some(to_key)) => {
+        mut pairs.push((routine_name(l, key: from_key, arguments: []), routine_name(l, key: to_key, arguments: [])))
         for (contract_, entries) in l.index.impls.items() {
         for entry in entries {
           if head_key(entry.target) == Some(from_key) {
@@ -4177,8 +4188,14 @@ fn renamed_lowered(
               from_name := routine_name(l, key, arguments: [])
               match counterpart {
                 Some(other) => match other.methods.get(method) {
-                  Some(to_method) => {
-                    mut pairs.push((from_name, routine_name(l, key: to_method, arguments: [])))
+                  Some(to_method) => match entry_of(index: l.index, key: to_method) {
+                    Some(FunctionEntry { home }) => {
+                      mut pairs.push((from_name, routine_name(l, key: to_method, arguments: [])))
+                      mut moved.push((from_name, home))
+                    },
+                    _ => {
+                      mut unmatched.push(from_name)
+                    },
                   },
                   None => {
                     mut unmatched.push(from_name)
@@ -4197,7 +4214,7 @@ fn renamed_lowered(
     }
     at += 1
   }
-  renamed := (text: String) -> pairs_replaced(text, pairs)
+  renamed := (text: String) -> pairs_replaced(text, pairs: releases + pairs)
   if renamed(text: routine.header.name) != name {
     return None
   }
@@ -4209,10 +4226,17 @@ fn renamed_lowered(
     if asked.known.len() > 0 || asked.shape_keys.len() > 0 {
       return None
     }
+    mut home := asked.home
+    for (method, method_home) in moved {
+      if asked.name == method || asked.name.starts_with(method + "<") {
+        home = method_home
+      }
+    }
     mut pending.push(
       Instance {
         ...asked,
         name: renamed(text: asked.name),
+        home,
         arguments: [users_replaced(type_: argument, from, to) for argument in asked.arguments],
         kind: kind_replaced(kind: asked.kind, from, to),
       },
@@ -4329,13 +4353,22 @@ fn kind_replaced(kind: InstanceKind, from, to: []Expression) -> InstanceKind {
   }
 }
 
-/// The shape of a plain function instance and its user types: its routine's generic name, then its type arguments with each user-defined type (one of no core module) replaced by a placeholder, then each placeholder's counting class. None for an instance that can't share: another kind, known values, views, no type arguments, a value argument, or a user type that is not a counted record held in one word (`shares_layout`).
+/// Whether a home is a method of a `derived impl` (SPEC.md 6.6).
+fn derived_method(home: Home) -> Bool {
+  match home.top.form {
+    Impl { for_derives, .. } => for_derives,
+    _ => false,
+  }
+}
+
+/// The shape of a plain function instance and its user types: its routine's generic name, then its type arguments with each user-defined type (one of no core module) replaced by a placeholder, then each placeholder's counting class and the words its `T?` is held in. None for an instance that can't share: another kind, a `derived impl`'s method (it reads its type's fields), known values, views, no type arguments, a value argument, or a user type that is not a counted record held in one word (`shares_layout`).
 fn shape_of(mut l: Lowering, instance: Instance) -> ShapeFound? {
   if !(instance.kind is FunctionInstance)
     || instance.known.len() > 0
     || instance.views.len() > 0
     || instance.arguments.len() == 0
-    || instance.name.contains("<class ") {
+    || instance.name.contains("<class ")
+    || derived_method(home: instance.home) {
     return None
   }
   mut users: []Expression = []
@@ -4351,7 +4384,12 @@ fn shape_of(mut l: Lowering, instance: Instance) -> ShapeFound? {
     if !shares_layout(mut l, user) {
       return None
     }
-    mut classes.push(counting_class(mut l, types: [user], by_release: false))
+    optional := core_type(l, name: "core:types.Option", arguments: [user])
+    mut classes.push(
+      counting_class(mut l, types: [user], by_release: false)
+        + ":"
+        + f"{held_words(l, type_: without_names(index: l.index, type_: optional), depth: 0)}",
+    )
   }
   key := generic_name(instance: instance.name)
     + "<shape "
