@@ -748,7 +748,7 @@ pub fn with_kept_folded(library: Library, names: []String) -> Library {
       _ => (),
     }
   }
-  Library { ...library, environment }
+  Library { ...library, environment, normal_forms: None }
 }
 
 /// The library the translation starts from: the integer lemmas, then the decisions and core's list functions.

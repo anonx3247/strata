@@ -1,11 +1,12 @@
 //! Constants evaluated while checking (SPEC.md 6.7, 7.7): a constant whose value needs the outside world, panics or runs too long is a problem where its value is written, and so is a type's `align` that is no alignment (SPEC.md 10.2).
 
-use syntax.tree.{ModulePath, Constant, TypeDefinition, Definition}
+use syntax.tree.{ModulePath, Constant, TypeDefinition, Definition, RecordType}
 use syntax.program.{Package, PackageModule, WrittenPackage, Problem}
 use syntax.written.WrittenConstant
 use stored.index.{build_index, Home}
 use stored.evaluate.{evaluate_constant, alignment_bytes, is_refused, unevaluated_text}
 use parse.{is_alignment, alignment_message}
+use stored.types.unrefined
 
 /// The problems of a package's constants that can't be evaluated while compiling, each at its value as written; a gap of the evaluator is none.
 pub fn constant_problems(
@@ -45,10 +46,12 @@ pub fn constant_problems(
         name := module.module.names.get(definition.id) or ""
         message := match alignment_bytes(index, top: definition) {
           Ok(bytes) => match usize(bytes) {
-            Ok(fits) => if is_alignment(bytes: fits) {
-              ""
-            } else {
+            Ok(fits) => if !is_alignment(bytes: fits) {
               alignment_message()
+            } else if fits > 8 && !is_record_type(definition) {
+              "`align` above a word (8 bytes) is for a record type, each value a block of its own: wrap the value in a record (SPEC.md 10.2)"
+            } else {
+              ""
             },
             Err(_) => alignment_message(),
           },
@@ -85,6 +88,14 @@ fn definition_position(written: WrittenPackage, path: ModulePath, name: String) 
     }
   }
   0
+}
+
+/// Whether a definition is a record type, refined or not.
+fn is_record_type(definition: Definition) -> Bool {
+  match definition.form {
+    TypeDefinition { value, .. } => unrefined(value).form is RecordType { .. },
+    _ => false,
+  }
 }
 
 /// Whether a definition is a type with an `align`.

@@ -17,6 +17,7 @@ use backend.mir.{
   Compare,
   Overflows,
   FloatRounded,
+  FloatBits,
   FloatFunction,
   BitWord,
   OnVectors,
@@ -343,6 +344,11 @@ fn operation_shifted(operation: Operation, first: usize) -> Operation {
       right: shifted(value: right, first),
     },
     FloatRounded { value, format } => FloatRounded { value: shifted(value, first), format },
+    FloatBits { value, format, into_bits } => FloatBits {
+      value: shifted(value, first),
+      format,
+      into_bits,
+    },
     FloatFunction { value, function } => FloatFunction { value: shifted(value, first), function },
     BitWord(value) => BitWord(shifted(value, first)),
     OnVectors { operator, operands } => OnVectors {

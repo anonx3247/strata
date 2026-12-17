@@ -39,6 +39,7 @@ use backend.mir.{
   Compare,
   Overflows,
   FloatRounded,
+  FloatBits,
   FloatFunction,
   BitWord,
   OnVectors,
@@ -134,6 +135,11 @@ pub fn operation_text(_operation: Operation) -> String {
     Compare { comparison, left, right } => f"Compare {comparison.debug()} v{left.value}, v{right.value}",
     Overflows { operator, signed, left, right } => f"Overflows {operator.debug()} {signed} v{left.value}, v{right.value}",
     FloatRounded { value, format } => f"FloatRounded {format} v{value.value}",
+    FloatBits { value, format, into_bits } => if into_bits {
+      f"FloatBits {format} v{value.value}"
+    } else {
+      f"FloatOfBits {format} v{value.value}"
+    },
     FloatFunction { value, function } => f"FloatFunction {function} v{value.value}",
     BitWord(bit) => f"BitWord v{bit.value}",
     OnVectors { operator, operands } => f"OnVectors {operator.debug()} [{values_text(operands)}]",
