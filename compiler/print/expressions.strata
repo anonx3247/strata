@@ -766,7 +766,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       Sequence([base, Words(f".{index}")])
     },
     Block { .. } => element_argument_form(site, part, place) or {
-      bound_keys_call(site, part, place) or block_form(site, part, place, lined: true)
+      bound_keys_call(site, part, place) or {
+        lent_entry_form(site, part, place) or block_form(site, part, place, lined: true)
+      }
     },
     If { condition, then, otherwise } => if_form(site, part, place, condition, then, otherwise),
     Match { subject, name, arms } => {
@@ -2305,10 +2307,68 @@ fn lent_place_text(site: Site, part: Placed, place: Place) -> String {
   }
 }
 
+/// The text of the place an entry is lent as, `d[key]`, and of the entry as it is written, `d.entry(key, or: value)`.
+type EntryText = { place: String, written: String }
+
+/// `mut d.entry(key, or: value).f(…)`: the call a block that adds a missing key, then lends its value, is the stored form of.
+fn lent_entry_form(site: Site, part: Placed, place: Place) -> Document? {
+  if site.settings.core {
+    return None
+  }
+  match part.written.form {
+    Block { statements, result } => {
+      (through, count, start) := with_leading_values(site, statements, start: part.start) or (
+        site,
+        0,
+        part.start,
+      )
+      if statements.len() != count + 1 {
+        return None
+      }
+      adding := match statements.item(count) {
+        Evaluate { value } => value,
+        _ => return None,
+      }
+      (dict, key, value) := match sugar_readers.read_call(
+        site: through,
+        part: placed(written: adding, start),
+      ) {
+        Some(Called { callee, receiver: Some(from), marked, arguments }) => {
+          if !marked || callee != NamedCallee("add_missing") || arguments.len() != 2 {
+            return None
+          }
+          (from, arguments.item(0).value, arguments.item(1).value)
+        },
+        _ => return None,
+      }
+      around := inside(place)
+      plain := without_types(through)
+      dict_text := flat_text(site: plain, part: dict, place: around)
+      key_text := keys_text(site: plain, keys: [key], around)
+      value_text := keys_text(site: plain, keys: [value], around)
+      element_argument_form(
+        site: through,
+        part: placed(written: result, start: start + statement_size(statements.item(count))),
+        place,
+        entry: EntryText {
+          place: dict_text + "[" + key_text + "]",
+          written: dict_text + ".entry(" + key_text + ", or: " + value_text + ")",
+        },
+      )
+    },
+    _ => None,
+  }
+}
+
 /// `f(mut xs[i])`: the call a block is the stored form of, when the block
 /// copies an element under a binder no program named, calls with the copy
 /// and sets the element back.
-fn element_argument_form(site: Site, part: Placed, place: Place) -> Document? {
+fn element_argument_form(
+  site: Site,
+  part: Placed,
+  place: Place,
+  entry: EntryText? = None,
+) -> Document? {
   if site.settings.core {
     return None
   }
@@ -2357,7 +2417,15 @@ fn element_argument_form(site: Site, part: Placed, place: Place) -> Document? {
         != copied_text {
         return None
       }
-      through := writing_as(site, binder: first_start, text: copied_text)
+      shown := match entry {
+        Some(given) => if given.place == copied_text {
+          given.written
+        } else {
+          return None
+        },
+        None => copied_text,
+      }
+      through := writing_as(site, binder: first_start, text: shown)
       match second {
         Bind { pattern, value: call } => match (pattern.form, result.form) {
           (Binding { .. }, Local { binder }) => if binder == second_start
