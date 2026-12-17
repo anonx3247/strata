@@ -3338,8 +3338,7 @@ fn held_inline(mut l: Lowering, type_: Expression, depth: usize) -> Bool {
 fn held_core_record(l: Lowering, key: Id) -> Bool {
   key_module(index: l.index, key).path == ["collections"]
     && ["Range", "RangeInclusive", "RangeTo", "RangeFrom"].contains(name_of(index: l.index, key))
-    || key_module(index: l.index, key).path == ["flat"]
-      && name_of(index: l.index, key) == "Node"
+    || key_module(index: l.index, key).path == ["flat"] && name_of(index: l.index, key) == "Node"
 }
 
 /// `inline_words` for a type as lowering sees it, looking at most `inline_depth` records deep.
@@ -3857,7 +3856,7 @@ fn sum_definition_words(mut l: Lowering, key: Id) -> usize {
             return 0
           }
           needs_block = needs_block
-            || (payload.form is RecordType { .. })
+            || payload.form is RecordType { .. }
             || word_wrapper_of(mut l, member: id, payload) is InBlock
           if words > widest {
             widest = words
@@ -3936,7 +3935,7 @@ fn made_sum_words(mut l: Lowering) -> Dict[Id, usize] {
                   fits = fits && stored_in_words(mut l, type_: field.type_)
                   mut types.push(field.type_)
                 }
-                widest = widest.max(slot_words(record_slots(mut l, types)))
+                widest = record_slots(mut l, types) |> slot_words |> widest.max
               },
               None => {},
             }
@@ -3948,12 +3947,14 @@ fn made_sum_words(mut l: Lowering) -> Dict[Id, usize] {
             },
             None => true,
           }
-          mut found.insert(key: first.id, value: if fits && !boxed && widest > 0
-            && widest + 1 <= sum_limit() {
-            widest + 1
-          } else {
-            0
-          })
+          mut found.insert(
+            key:   first.id,
+            value: if fits && !boxed && widest > 0 && widest + 1 <= sum_limit() {
+              widest + 1
+            } else {
+              0
+            },
+          )
         },
         None => {},
       },
@@ -8863,13 +8864,7 @@ fn lower_payload(
       address := item_start(mut f, block: second, width: 1, index: third)
       for at in 1..held {
         word := emit_extract_word(b: mut f.builder, gives: Word, aggregate: first, word: at)
-        _ := emit_store(
-          b:       mut f.builder,
-          gives:   Nothing,
-          address,
-          offset:  at - 1,
-          value:   word,
-        )
+        _ := emit_store(b: mut f.builder, gives: Nothing, address, offset: at - 1, value: word)
       }
       constant(b: mut f.builder, value: 0)
     },
@@ -8904,9 +8899,7 @@ fn lower_payload(
       }
       mut parts := [member_tag_at(mut l, mut f, made_sum: plain, place: first)]
       for at in 1..held {
-        mut parts.push(
-          emit_load(b: mut f.builder, gives: Word, address, offset: at - before),
-        )
+        mut parts.push(emit_load(b: mut f.builder, gives: Word, address, offset: at - before))
       }
       emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
     },
@@ -8987,13 +8980,11 @@ fn payload_shapes(mut l: Lowering, made_sum: Expression, held: usize) -> []Int {
       None => slot_words(record_slots(mut l, types)),
     }
     counted := groups.any(group -> group.tag == tag && group.parts.len() > 0)
-    mut shapes.push(
-      if counted {
-        KEPT_SHAPE
-      } else {
-        ONE_SHAPE - 1 + words.max(1).to_int()
-      },
-    )
+    mut shapes.push(if counted {
+      KEPT_SHAPE
+    } else {
+      ONE_SHAPE - 1 + words.max(1).to_int()
+    })
     at += 1
   }
   shapes
@@ -17629,7 +17620,7 @@ type MemberShape = {
 fn member_shapes(mut l: Lowering, type_: Expression, mut found: []MemberShape) {
   made_if_missing(mut l, type_)
   match made_value(index: l.index, type_) {
-    Some(written) => if written.form is SumType { .. } {
+    Some(written) => if written.form is (SumType { .. }) {
       member_shapes(mut l, type_: written, mut found)
       return
     },
@@ -17914,7 +17905,7 @@ fn payload_parts(mut l: Lowering, payload: Expression) -> []Part {
 fn parts_of(mut l: Lowering, subject: Expression) -> ([]TaggedParts)? {
   made_if_missing(mut l, type_: subject)
   match made_value(index: l.index, type_: subject) {
-    Some(written) => if (written.form is SumType { .. }) {
+    Some(written) => if written.form is (SumType { .. }) {
       return parts_of(mut l, subject: written)
     },
     None => {},

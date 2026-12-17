@@ -388,13 +388,13 @@ pub type Flat[T, Kept] = {
   children: []u32,
 }
 
-/// A node (SPEC.md 12.13): `head` has its kind in bits 0 to 15 and the count of its words in `words` in bits 16 to 19, bit 63 set where its fields are not `payload` itself, and bit 62 too where the node is in `kept`. `payload` is its fields, when they take a word at most, else where they start in `words`, or the node's place in `kept`.
+/// A node (SPEC.md 12.13): `head` has its kind in bits 0 to 15 and the count of its words in `words` in bits 16 to 19, bits 62 and 63 set where its fields are not `payload` itself, and bit 61 too where the node is in `kept`. `payload` is its fields, when they take a word at most, else where they start in `words`, or the node's place in `kept`.
 pub type Node = { pub head: s64, pub payload: s64 }
 
 /// The mark of a node whose fields are in `words`, and that of one in `kept`.
-let IN_WORDS: s64 = -9223372036854775807 - 1
+let IN_WORDS: s64 = -4611686018427387904
 
-let IN_KEPT: s64 = -4611686018427387904
+let IN_KEPT: s64 = -2305843009213693952
 
 /// Stops the program for a node read past the end of a tree of `nodes`. `at` loads `nodes` beside the count for it, so one instruction loads both.
 fn read_past(nodes: []Node) {
@@ -449,13 +449,7 @@ fn view_kind(kind: Type, row: []Field) -> MemberKind {
 
 /// A tree with no node: `T` and `Kept` from the type expected, `(flat.empty(): Flat[Expression, Type])`.
 pub fn empty[T, Kept]() -> Flat[T, Kept] {
-  Flat {
-    count: 0,
-    nodes: [],
-    words: [],
-    kept: [],
-    children: [],
-  }
+  Flat { count: 0, nodes: [], words: [], kept: [], children: [] }
 }
 
 impl[T, Kept] Flat[T, Kept] {
@@ -501,7 +495,7 @@ impl[T, Kept] Flat[T, Kept] {
   pub fn references(self, id: u32) -> []u32 {
     kind := kind_of(head: self.nodes[usize(id)].head)
     node := self[id]
-    none := Tables[T, Kept] { r: [] for r in Rows[T, Kept].fields }
+    none: Tables[T, Kept] = Tables[T, Kept] { r: [] for r in Rows[T, Kept].fields }
     mut found: []u32 = []
     mut place: s64 = 0
     for k in node_kinds(root: T, kept: Kept) {
