@@ -1,5 +1,6 @@
 //! Landing pads of a counted routine (SPEC.md 9.2, unwinding): for each call that may unwind, the holders its frame lets go of when the call does.
 
+use backend.mir.parts.of_held_sum
 use backend.mir.slot_flow.{Grouped, grouped, copy_row, empty_rows, row_slots}
 use backend.mir.{
   Program,
@@ -280,13 +281,17 @@ fn spread_to_callers(callers: Grouped, mut marks: []Bool, mut pending: []usize) 
 /// The holders a cleanup drops of one value or slot `held` of kind `kind`: itself, or each counted word of an aggregate of a kind `parts` names.
 fn drops_of(parts: Dict[String, []CountedWord], kind: Kind, held: usize) -> []CleanupDrop {
   match kind {
-    Counted { release } => match parts.get(release) {
-      Some(words) => [CleanupDrop {
-        held,
-        word: word.word,
-        release: word.release,
-      } for word in words],
-      None => [CleanupDrop { held, word: None, release }],
+    Counted { release } => if of_held_sum(release) {
+      [CleanupDrop { held, word: None, release }]
+    } else {
+      match parts.get(release) {
+        Some(words) => [CleanupDrop {
+          held,
+          word: word.word,
+          release: word.release,
+        } for word in words],
+        None => [CleanupDrop { held, word: None, release }],
+      }
     },
     CountedBy { release } => [CleanupDrop { held, word: None, release: "", released_by: release }],
     Plain => [],

@@ -1085,6 +1085,12 @@ impl[K, V] Dict[K, V] {
       self.table = table
     }
   }
+  /// Adds a key with a value when the dict lacks it, and leaves the dict as it is when it has it. `mut d.entry(key, or: value)` adds it so, then lends `d[key]` (SPEC.md 12.6).
+  pub fn add_missing(mut self, _key: K, or_: V) {
+    if !self.contains(_key) {
+      mut self.insert(key: _key, value: or_)
+    }
+  }
   /// A copy with one entry set.
   pub fn inserted(self, key: K, value: V) -> Dict[K, V] {
     mut made := self
