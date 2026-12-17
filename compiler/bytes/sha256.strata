@@ -409,19 +409,20 @@ noalloc fn turned(word, right, left: u32) -> u32 {
 
 /// Bytes as lowercase hexadecimal text.
 pub fn hexadecimal(_bytes: []u8) -> String {
-  mut text := ""
+  mut digits: []u8 = []
   for byte in _bytes {
-    text += hexadecimal_digit(Int(byte / 16)) + hexadecimal_digit(Int(byte % 16))
+    mut digits.push(hexadecimal_digit(byte / 16))
+    mut digits.push(hexadecimal_digit(byte % 16))
   }
-  text
+  text_of_bytes(digits) except ""
 }
 
-/// One hexadecimal digit, lowercase.
-fn hexadecimal_digit(_value: Int where it >= 0 && it < 16) -> String {
+/// The ASCII byte of one hexadecimal digit, lowercase.
+fn hexadecimal_digit(_value: u8 where it < 16) -> u8 {
   if _value < 10 {
-    String.from_code_point(_value + 48) or ""
+    _value + 48
   } else {
-    String.from_code_point(_value + 87) or ""
+    _value + 87
   }
 }
 
