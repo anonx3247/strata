@@ -50,6 +50,25 @@ pub type Sum = { pub members: []Type, pub made: []Member = [] }
 /// A member a type function makes in its sum (SPEC.md 6.7): an atom (`AtomKind`) or a record (`RecordKind { fields }`) named `name`, owned by the made type.
 pub type Member = { pub name: String, pub kind: MemberKind }
 
+impl Member {
+  /// The made member this describes, built from `_row`, a record with the member's fields, read by name (SPEC.md 6.7). `S` is the made sum, from the type expected. Compiled once per member, known while compiling.
+  pub fn make[S, R](self, _row: R) -> S {
+    ?primitive
+  }
+}
+
+impl Member {
+  /// The fields of `_value`'s member, the made member this describes, as the record `R` with those fields (SPEC.md 6.7): what `make` builds from, read back. `_value`'s member is this one.
+  pub fn row_of[S, R](self, _value: S) -> R {
+    ?primitive
+  }
+}
+
+/// The place of a made sum value's member among its sum's members (SPEC.md 6.7).
+pub fn member_of[S](_value: S) -> usize {
+  ?primitive
+}
+
 /// The type with no value.
 pub type Never = ?primitive
 

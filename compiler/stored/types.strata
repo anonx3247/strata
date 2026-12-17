@@ -306,14 +306,16 @@ pub fn fields_of(
   found
 }
 
-/// `fields` in the order of their names.
-fn by_name(_fields: []RecordField) -> []RecordField {
+/// `fields` in the order of their ids: a structural or made field's id is its name's (`structural_id`), so the order needs no name table.
+fn by_id(_fields: []RecordField) -> []RecordField {
   mut sorted: []RecordField = []
   for field in _fields {
     mut placed: []RecordField = []
     mut inserted := false
     for other in sorted {
-      if !inserted && field.name.compare(other.name) < 0 {
+      if !inserted
+        && (field.id.module_id < other.id.module_id
+          || field.id.module_id == other.id.module_id && field.id.id < other.id.id) {
         mut placed.push(field)
         inserted = true
       }
@@ -334,11 +336,18 @@ fn names_of(index: Index, module: ModulePath) -> Dict[Id, String] {
   }
 }
 
-/// The fields of the record a type's values are, in the order their block holds them. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
+/// The fields of the record a type's values are, in the order their block holds them: by id for a structural or a made record (`by_id`), so that a made record read as a structural one is laid out the same wherever its names are unknown. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
 pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]RecordField)? {
   match type_.form {
     Refinement { base, .. } => record_fields(index, source, type_: base),
-    RecordType { fields, .. } => by_name(fields_of(names: source.names, bindings: Dict {}, fields)),
+    RecordType { fields, .. } => by_id([RecordField {
+      ...field,
+      name: if field.name == "" {
+        index.names.get(field.id) or ""
+      } else {
+        field.name
+      },
+    } for field in fields_of(names: source.names, bindings: Dict {}, fields)]),
     _ => match head_key(type_) {
       Some(key) => match entry_of(index, key) {
         Some(entry) => match entry {
@@ -346,11 +355,13 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
             TypeDefinition { value, .. } => {
               match index.made.get(identity_of(type_)) {
                 Some(MadeRecord(made)) => {
-                  return [RecordField {
-                    id: field.id,
-                    name: field.name,
-                    declared: field.type_,
-                  } for field in made]
+                  return by_id(
+                    [RecordField {
+                      id: field.id,
+                      name: field.name,
+                      declared: field.type_,
+                    } for field in made],
+                  )
                 },
                 _ => (),
               }
