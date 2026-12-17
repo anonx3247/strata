@@ -353,6 +353,7 @@ use stored.evaluate.{
   unevaluated_text,
   Value as KnownValue,
   RecordValue,
+  MemberValue,
   TextValue,
   TypeValue,
   TupleValue,
@@ -7651,23 +7652,7 @@ fn lower_member_make(
     _ => return constant(b: mut f.builder, value: 0),
   }
   known := known_value(mut l, expression: member_argument, what: "the member `make` builds")
-  mut name := ""
-  match known {
-    Some(value) => match value.form {
-      RecordValue { fields } => {
-        for read in fields {
-          match read.value.form {
-            TextValue(text_) => {
-              name = text_
-            },
-            _ => (),
-          }
-        }
-      },
-      _ => (),
-    },
-    None => (),
-  }
+  name := member_name(known)
   made_sum := without_names(index: l.index, type_: concrete(l, type_: expression.type_))
   key := made_member_id(table: l.index.table, made: made_sum, name)
   built := match entry_of(index: l.index, key) {
@@ -7725,23 +7710,7 @@ fn lower_member_row(
     _ => return constant(b: mut f.builder, value: 0),
   }
   known := known_value(mut l, expression: member_argument, what: "the member `row_of` reads")
-  mut name := ""
-  match known {
-    Some(value) => match value.form {
-      RecordValue { fields } => {
-        for read in fields {
-          match read.value.form {
-            TextValue(text_) => {
-              name = text_
-            },
-            _ => (),
-          }
-        }
-      },
-      _ => (),
-    },
-    None => (),
-  }
+  name := member_name(known)
   made_sum := without_names(index: l.index, type_: concrete(l, type_: given.type_))
   key := made_member_id(table: l.index.table, made: made_sum, name)
   member_type := Expression { type_: None, form: Global { key } }
@@ -7772,6 +7741,27 @@ fn lower_member_row(
       form: RecordLiteral { base: None, fields: values },
     },
   )
+}
+
+/// The name a `Member` known while compiling holds: "" for none.
+fn member_name(known: KnownValue?) -> String {
+  value := known or { return "" }
+  described := match value.form {
+    MemberValue { payload, .. } => payload,
+    _ => value,
+  }
+  match described.form {
+    RecordValue { fields } => {
+      for read in fields {
+        match read.value.form {
+          TextValue(text_) => return text_,
+          _ => (),
+        }
+      }
+      ""
+    },
+    _ => "",
+  }
 }
 
 /// `member_of(value)` (SPEC.md 6.7): the place of the value's member among its made sum's members, from its tag.
