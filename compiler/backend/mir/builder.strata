@@ -42,6 +42,7 @@ use backend.mir.{
   WordArithmetic,
   Overflows,
   FloatRounded,
+  FloatBits,
   FloatFunction,
   BitWord,
   OnVectors,
@@ -91,6 +92,7 @@ use backend.mir.{
   pushed_compare,
   pushed_overflows,
   pushed_float_rounded,
+  pushed_float_bits,
   pushed_float_function,
   pushed_bit_word,
   pushed_on_vectors,
@@ -280,6 +282,13 @@ pub fn emit(mut b: Builder, gives: ValueType, operation: Operation) -> ValueInde
       right,
     ),
     FloatRounded { value, format } => emit_float_rounded(mut b, gives, value, format),
+    FloatBits { value, format, into_bits } => emit_float_bits(
+      mut b,
+      gives,
+      value,
+      format,
+      into_bits,
+    ),
     FloatFunction { value, function } => emit_float_function(mut b, gives, value, function),
     BitWord(value) => emit_bit_word(mut b, gives, value),
     OnVectors { operator, operands } => emit_on_vectors(mut b, gives, operator, operands),
@@ -481,6 +490,21 @@ pub fn emit_float_rounded(
   type_ := type_number(code: mut b.code, type_: settled)
   made := started(mut b, type_)
   pushed_float_rounded(code: mut b.code, defines: made.value, gives: type_, value, format)
+  made
+}
+
+/// Adds a `FloatBits` giving `gives` to the open block; the value it defines.
+pub fn emit_float_bits(
+  mut b: Builder,
+  gives: ValueType,
+  value: ValueIndex,
+  format: Int,
+  into_bits: Bool,
+) -> ValueIndex {
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_float_bits(code: mut b.code, defines: made.value, gives: type_, value, format, into_bits)
   made
 }
 

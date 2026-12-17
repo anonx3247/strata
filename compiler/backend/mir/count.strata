@@ -85,6 +85,7 @@ use backend.mir.{
   ExtractWordOpcode,
   FloatFunctionOpcode,
   FloatRoundedOpcode,
+  FloatBitsOpcode,
   FunctionAddressOpcode,
   GlobalAddressOpcode,
   InsertWordOpcode,
@@ -888,7 +889,6 @@ fn given_on_every_path(
           mask = mask | (bit_of.get(parameter) or 0)
         }
         gives[at] = mask
-        ()
       },
       None => {},
     }
@@ -902,7 +902,6 @@ fn given_on_every_path(
             mask = mask | (bit_of.get(parameter) or 0)
           }
           gives[call.block] = mask
-          ()
         },
         None => {},
       }
@@ -1248,7 +1247,7 @@ impl[I: Indexed] BlockNumbers[I] {
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 noalloc fn never_counted(_opcode: Opcode) -> Bool {
   match _opcode {
-    IntegerConstantOpcode | ExtendOpcode | TruncateOpcode | AssembleOpcode | ExtractWordOpcode | InsertWordOpcode | TextAddressOpcode | IntegerAddressOpcode | FunctionAddressOpcode | GlobalAddressOpcode | WordArithmeticOpcode | CompareOpcode | OverflowsOpcode | FloatRoundedOpcode | FloatFunctionOpcode | BitWordOpcode | OnVectorsOpcode | SlotAddressOpcode | PartAddressOpcode => true,
+    IntegerConstantOpcode | ExtendOpcode | TruncateOpcode | AssembleOpcode | ExtractWordOpcode | InsertWordOpcode | TextAddressOpcode | IntegerAddressOpcode | FunctionAddressOpcode | GlobalAddressOpcode | WordArithmeticOpcode | CompareOpcode | OverflowsOpcode | FloatRoundedOpcode | FloatBitsOpcode | FloatFunctionOpcode | BitWordOpcode | OnVectorsOpcode | SlotAddressOpcode | PartAddressOpcode => true,
     _ => false,
   }
 }
@@ -1568,7 +1567,6 @@ pub fn reach_of(
   for seed in seeds {
     if seed.value.value < values.len() {
       values[seed.value.value] = values.item(seed.value.value) | seed.mask
-      ()
     }
   }
   mut slots: []u64 = filled_list(count: routine.slots, item: 0)
@@ -3048,12 +3046,10 @@ fn uses_from(keys: []usize, places: []Place) -> Uses {
   for key in keys {
     count := starts.item(key + 1) + 1
     starts[key + 1] = count
-    ()
   }
   for key in 1..starts.len() {
     total := starts.item(key) + starts.item(key - 1)
     starts[key] = total
-    ()
   }
   mut next := starts
   mut placed := filled_list(count: places.len(), item: Place { block: 0, index: 0 })
@@ -3103,7 +3099,6 @@ fn pair_index(code: Code) -> PairIndex {
       next := successor_at(code, block, position)
       count := predecessors.item(next) + 1
       predecessors[next] = count
-      ()
     }
   }
   PairIndex { predecessors, removed: Set {}, reached: Dict {}, avoiding: Dict {}, writes: None }
@@ -3197,7 +3192,6 @@ fn slot_writes(code: Code) -> []usize {
         }
         total := writes.item(slot) + added
         writes[slot] = total
-        ()
       }
     }
   }
@@ -3245,10 +3239,13 @@ fn without_passed_along(code: Code) -> Code {
     for at in instructions_of(code, block) {
       index := at - start
       if opcode_at(code, at) == DupOpcode
+        && (gives_to_slot_next(code, block, at)
+          || source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)
         && !found.removed.contains(place_key(Place { block, index })) {
         value := ValueIndex(first_of(code, at))
         walked := passed_along(code, found, block, at: index, value)
         if walked.pair.len() > 0 {
+          dbg f"PA walk same={walked.stop.block == block} slots={walked.holders.slots.len()} next={opcode_at(code, at: at + 1).debug()} gap={walked.stop.index - index}"
           mut holders.values.insert(value)
           for held in walked.holders.values {
             mut holders.values.insert(held)
@@ -3280,6 +3277,7 @@ fn without_passed_along(code: Code) -> Code {
     for walked in left {
       pair := slot_drops(code, mut found, uses, walked)
       if pair.len() > 0 {
+        dbg f"PA slot drops={pair.len() - 1} sameblock={walked.stop.block == walked.dup.block}"
         for held in walked.holders.values {
           mut holders.values.insert(held)
         }
@@ -3316,6 +3314,13 @@ fn without_passed_along(code: Code) -> Code {
   }
   result.header.cleanups = cleanups_without(cleanups: code.header.cleanups, holders)
   result
+}
+
+/// Whether the `Dup` at `at` of `block` is followed in its block by a `WriteSlot` of the value it copies.
+noalloc fn gives_to_slot_next(code: Code, block, at: usize) -> Bool {
+  at + 1 < code.block_end.item(block)
+    && opcode_at(code, at: at + 1) == WriteSlotOpcode
+    && second_of(code, at: at + 1) == first_of(code, at)
 }
 
 /// The pairs `without_passed_along` leaves none of: a routine whose `Dup`s each give a holder kept past the statement.

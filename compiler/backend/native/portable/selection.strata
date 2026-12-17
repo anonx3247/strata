@@ -52,6 +52,7 @@ use backend.mir.{
   Compare,
   Overflows,
   FloatRounded,
+  FloatBits,
   FloatFunction,
   BitWord,
   Load,
@@ -398,7 +399,6 @@ fn types_of_values(routine: Routine) -> []ValueType {
   for parameter in routine.parameters {
     if at < types.len() {
       types[at] = parameter
-      ()
     }
     at += 1
   }
@@ -407,7 +407,6 @@ fn types_of_values(routine: Routine) -> []ValueType {
       index := instruction.defines.value
       if index < types.len() {
         types[index] = instruction.gives
-        ()
       }
     }
   }
@@ -790,6 +789,9 @@ fn selected_instruction(
       }
       from := value_register(state, value)
       mut state.instructions.push(FloatRound { into, from, format: u64(format) except 32 })
+    },
+    FloatBits { .. } => {
+      return "a float's bits"
     },
     FloatFunction { value, function } => {
       applied := if function == "sqrt" {

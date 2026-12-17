@@ -42,7 +42,6 @@ pub fn lent_copies(program: Program) -> Program {
     if code.header.lent_values.len() > 0 {
       routine := decode(code)
       functions[index] = encode(routine: retargeted(results, routine, mut lending))
-      ()
     }
   }
   mut copies: Dict[String, Code] = Dict {}
