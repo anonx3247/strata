@@ -252,7 +252,6 @@ fn copied_array[T, size: usize?](array: [size]T) -> [size]T
   while at < length
     invariant at >= 0 {
     element := packed_load(buffer: elements_of(array), index: at)
-    retain(element)
     packed_store(buffer: elements_of(made), index: at, value: element)
     at += 1
   }
@@ -1324,7 +1323,6 @@ pub fn chunk_written_in_place[S: MachineScalar](array: [..]S, key: Chunk, value:
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
 fn stored[T, size: usize?](array: [size]T, index: s64, element: T) {
   before := packed_load(buffer: elements_of(array), index)
-  retain(element)
   packed_store(buffer: elements_of(array), index, value: element)
   release(before)
 }
@@ -1430,7 +1428,6 @@ fn filled_block[T, size: usize?](
   mut at: s64 = 0
   while at < count
     invariant at >= 0 {
-    retain(element)
     packed_store(buffer: elements_of(made), index: at, value: element)
     at += 1
   }
@@ -1471,7 +1468,6 @@ impl[T, n: usize] [n]T {
     while at < word_of(n)
       invariant at >= 0 {
       element := fixed_load(array: self, index: at)
-      retain(element)
       packed_store(buffer: elements_of(made), index: at, value: element)
       at += 1
     }
@@ -1514,7 +1510,6 @@ impl[T] []T {
     made: [..]T = blank_array(count: count_of(self))
     mut at: s64 = 0
     for item in self {
-      retain(item)
       packed_store(buffer: elements_of(made), index: at, value: item)
       at += 1
     }
@@ -1631,7 +1626,6 @@ impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {
     while at < count
       invariant at >= 0 {
       element := packed_load(buffer: elements_of(self), index: from + at)
-      retain(element)
       packed_store(buffer: elements_of(made), index: at, value: element)
       at += 1
     }
@@ -1651,7 +1645,6 @@ impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {
     while at < count
       invariant at >= 0 {
       element := packed_load(buffer: elements_of(value), index: at)
-      retain(element)
       before := packed_load(buffer: elements_of(self), index: from + at)
       packed_store(buffer: elements_of(self), index: from + at, value: element)
       release(before)
