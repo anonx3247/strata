@@ -5,7 +5,8 @@ use std.fs.Files
 use std.process.Process
 use strata.syntax.tree.{Id, Definition, Module, NodeKey}
 use strata.syntax.program.PackageModule
-use strata.syntax.dump.definition_lines
+use strata.syntax.dump.{definition_lines, expression_text, type_text}
+use strata.syntax.walk
 use strata.syntax.walk.without_places
 use strata.package.current.{load_read, read_current}
 use strata.package.loading.problem_text
@@ -48,7 +49,47 @@ fn first_difference(earlier, new: PackageModule, left, right: Definition) -> Str
       return f"line {at}: {before.get(at) or ""} / {after.get(at) or "nothing"}"
     }
   }
-  "the same lines"
+  hidden_difference(left: walk.DefinitionNode(left), right: walk.DefinitionNode(right), around: "") or "the same lines"
+}
+
+/// Where two trees with the same lines differ: inside a type, its predicates too.
+fn hidden_difference(left, right: walk.Node, around: String) -> String? {
+  match (left, right) {
+    (walk.ExpressionNode(one), walk.ExpressionNode(other)) => {
+      names: Dict[Id, String] = Dict {}
+      first := expression_text(names, expression: one)
+      second := expression_text(names, expression: other)
+      if first != second {
+        return f"{around} > {first} / {second}"
+      }
+      match (one.type_, other.type_) {
+        (None, None) => (),
+        (Some(typed), Some(retyped)) => {
+          if typed != retyped {
+            return hidden_difference(
+              left:   walk.ExpressionNode(typed),
+              right:  walk.ExpressionNode(retyped),
+              around: f"{around} > type of {first}",
+            ) or f"{around} > type of {first}: {type_text(names, declared: typed)}"
+          }
+        },
+        (Some(typed), None) => return f"{around} > {first}: {type_text(names, declared: typed)} / no type",
+        (None, Some(retyped)) => return f"{around} > {first}: no type / {type_text(names, declared: retyped)}",
+      }
+    },
+    _ => (),
+  }
+  ours := walk.children(left)
+  theirs := walk.children(right)
+  if ours.len() != theirs.len() {
+    return f"{around}: {ours.len()} parts / {theirs.len()}"
+  }
+  for (one, other) in ours.zip(theirs) {
+    if one != other {
+      return hidden_difference(left: one, right: other, around) or f"{around}: a part differs"
+    }
+  }
+  None
 }
 
 /// What one module's comparison found: the definitions, those the same, and a line for each that is not.

@@ -442,7 +442,9 @@ fn read_shape(
       },
       _ => RefinementShape { base: stored_type(mut _types, meanings, within, expression: refined) },
     },
-    Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. } => FunctionShape {},
+    Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. } => FunctionShape {
+      value: Some(value),
+    },
     _ => {
       base := stored_type(mut _types, meanings, within, expression: value)
       if distinct_ {

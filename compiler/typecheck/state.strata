@@ -1,83 +1,18 @@
 //! What a check carries through a module: its names, the tables it fills, and for the definition at hand its variables in scope, its type variables and its nodes. Every node of the stored tree is made here, at its final number.
 
 use elaborate.builtin_keys.{CoreKeys, OperatorMethod}
-use elaborate.state.{
-  ModuleScope,
-  is_built_in_type_name,
-  is_capital_snake_case,
-  is_snake_case,
-  is_upper_camel,
-  is_written_name,
-  to_snake_case,
-  to_upper_camel,
-}
+use elaborate.state.{ModuleScope, is_built_in_type_name, is_capital_snake_case, is_snake_case, is_upper_camel, is_written_name, to_snake_case, to_upper_camel}
 use elaborate.world.{Entry, with_derived_name}
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use stored.types.structural_id
 use syntax.program.Problem
-use syntax.tree.{
-  Arm,
-  Atom,
-  Block,
-  Bound as BoundTarget,
-  Call,
-  Construct,
-  Dynamic,
-  Expression,
-  ExpressionForm,
-  FieldAccess,
-  Global,
-  Hole,
-  Id,
-  If,
-  LiteralNumber,
-  Match,
-  ModulePath,
-  NO_MODULE,
-  NamedPattern,
-  NodeKey,
-  Pattern,
-  PatternForm,
-  RecordLiteral,
-  RecordPattern,
-  Static,
-}
+use syntax.tree.{Arm, Atom, Block, Bound as BoundTarget, Call, Construct, Dynamic, Expression, ExpressionForm, FieldAccess, Global, Hole, Id, If, LiteralNumber, Match, ModulePath, NO_MODULE, NamedPattern, NodeKey, Pattern, PatternForm, RecordLiteral, RecordPattern, Static}
 use typecheck.Unbuilt
-use typecheck.following.{
-  ArcBound,
-  ArcGiven,
-  Fact,
-  LambdaGiven,
-  Lent,
-  Linear,
-  LockBody,
-  OpenArena,
-  OwnedLend,
-  OwnedTake,
-  PartGiven,
-  PendingCapture,
-  PendingOwned,
-  PendingSend,
-  RegionTask,
-  RegionValue,
-  ScopeMoved,
-  VariableUse,
-}
+use typecheck.following.{ArcBound, ArcGiven, Fact, LambdaGiven, Lent, Linear, LockBody, OpenArena, OwnedLend, OwnedTake, PartGiven, PendingCapture, PendingOwned, PendingSend, RegionTask, RegionValue, ScopeMoved, VariableUse}
 use typecheck.meanings.{Bound, ImplMeaning, Meaning, Meanings, module_of}
 use typecheck.relations.{Solver, forget_variables, fresh, settled, solver_over}
 use typecheck.stored_types.{Binders, StoredBinder, stored_type}
-use typecheck.type_forms.{
-  FunctionForm,
-  NamedForm,
-  RecordForm,
-  TupleForm,
-  Types,
-  form_of,
-  holds_of,
-  named_type,
-  parts_of,
-  type_for,
-}
+use typecheck.type_forms.{FunctionForm, NamedForm, RecordForm, RefinedForm, TupleForm, Types, form_of, holds_of, named_type, parts_of, type_for}
 use typecheck.type_texts.type_text
 
 pub type State = {
@@ -169,6 +104,8 @@ pub type State = {
   pub region_reads:      []usize,
   /// The applications of type functions met before type functions could be evaluated, by position.
   pub applications: [](usize, TypeId),
+  /// The predicates checked in this definition with nodes still open in them.
+  pub open_predicates: []usize,
   /// The definitions not checked whole yet.
   pub unbuilt_definitions: []Unbuilt,
   /// The modules of the keys the definitions refer to.
@@ -329,6 +266,7 @@ pub fn state_for(
     closed_regions: [],
     region_reads: [],
     applications: [],
+    open_predicates: [],
     unbuilt_definitions: [],
     referenced: [],
     written_binders: [],
@@ -528,11 +466,30 @@ fn node_type(mut _state: State, position: usize, type_: TypeId) -> Expression? {
   } else {
     type_
   }
-  if held.variable && holds_of(_state.solver.types, type_: known).variable {
+  waiting := held.variable && holds_of(_state.solver.types, type_: known).variable
+    || held.refinement
+      && _state.open_predicates.len() > 0
+      && has_predicate(_state, type_: known, among: _state.open_predicates)
+  if waiting {
     mut _state.open_nodes.push(OpenNode { node: _state.next_node, position, type_: known })
     return open_mark(known)
   }
   stored_node_type(mut _state, position, type_: known)
+}
+
+/// Whether a type has one of these predicates.
+pub fn has_predicate(_state: State, type_: TypeId, among: []usize) -> Bool {
+  form := form_of(_state.solver.types, type_)
+  match form {
+    RefinedForm { predicate, .. } => if among.contains(predicate) {
+      return true
+    },
+    _ => (),
+  }
+  parts_of(form).any(
+    part -> holds_of(_state.solver.types, type_: part).refinement
+      && has_predicate(_state, type_: part, among),
+  )
 }
 
 /// What stands in a node for a type not known yet: an atom of no module, numbered by the type.

@@ -1,76 +1,15 @@
 //! A definition closed: once all of it is checked, what was left for later is decided, and the nodes whose type was not known when they were made get it.
 
-use interning.table.{NodeId as TypeId}
-use syntax.tree.{
-  Argument,
-  Arm,
-  Call,
-  Clause,
-  Definition,
-  Expression,
-  ExpressionForm,
-  Field,
-  Id,
-  NO_MODULE,
-  Parameter,
-  Pattern,
-  RaceArm,
-  SelectArm,
-  Statement,
-  Static,
-  TypeParameter,
-}
-use syntax.walk.{
-  Rewrite,
-  map_arm,
-  map_clause,
-  map_definition,
-  map_expression,
-  map_field,
-  map_parameter,
-  map_pattern,
-  map_race_arm,
-  map_select_arm,
-  map_statement,
-  map_type_parameter,
-}
-use typecheck.meanings.{
-  ConditionBound,
-  ContractBound,
-  DeriveBound,
-  MemberBound,
-  PresentBound,
-  RecordBound,
-  SumBound,
-  name_of,
-}
+use interning.table.NodeId as TypeId
+use syntax.tree.{Argument, Arm, Call, Clause, Definition, Expression, ExpressionForm, Field, Id, NO_MODULE, Parameter, Pattern, RaceArm, SelectArm, Statement, Static, TypeParameter}
+use syntax.walk.{Rewrite, map_arm, map_clause, map_definition, map_expression, map_field, map_parameter, map_pattern, map_race_arm, map_select_arm, map_statement, map_type_parameter}
+use typecheck.meanings.{ConditionBound, ContractBound, DeriveBound, MemberBound, PresentBound, RecordBound, SumBound, name_of}
 use typecheck.memory.owned_contents
-use typecheck.questions.{
-  ImplChoice,
-  condition_allows,
-  crosses_tasks,
-  default_literals,
-  impls_taking,
-  is_record_kind,
-  literal_fits,
-  literal_text,
-  machine_integer,
-  meets,
-  members_shown,
-  parameter_keys,
-}
+use typecheck.questions.{ImplChoice, condition_allows, crosses_tasks, default_literals, impls_taking, is_record_kind, literal_fits, literal_text, machine_integer, meets, members_shown, parameter_keys}
 use typecheck.relations.settled
-use typecheck.state.{
-  DeferredOperator,
-  Obligation,
-  State,
-  marked_type,
-  report,
-  show,
-  stored_node_type,
-}
+use typecheck.state.{DeferredOperator, Obligation, State, has_predicate, marked_type, report, show, stored_node_type}
 use typecheck.tasks.{NOT_CROSSING, sent_identity}
-use typecheck.type_forms.is_open
+use typecheck.type_forms.{is_open, keep_predicate, predicate_at}
 
 /// A definition with each node left open given its type.
 pub fn closed_definition(mut state: State, definition: Definition) -> Definition {
@@ -193,11 +132,53 @@ type Closing = { stored: Dict[u32, Expression], targets: []ImplChoice? }
 
 /// The types and impls found for what was left open.
 fn closing_of(mut state: State) -> Closing {
+  mut targets: []ImplChoice? = list_with_room(room: state.deferred.len())
+  for waiting in state.deferred {
+    mut targets.push(deferred_choice(mut state, waiting))
+  }
+  predicates := state.open_predicates
+  state.open_predicates = []
+  stored := close_predicates(mut state, predicates, targets)
+  closing := Closing { stored: closed_nodes(mut state, known: stored, waiting: []), targets }
+  state.open_nodes = []
+  state.deferred = []
+  closing
+}
+
+/// Puts the types found in each of `predicates`, in the order they were checked, and gives the stored types it took.
+fn close_predicates(
+  mut state: State,
+  predicates: []usize,
+  targets: []ImplChoice?,
+) -> Dict[u32, Expression] {
   mut stored: Dict[u32, Expression] = Dict {}
+  for (at, predicate) in predicates.enumerate() {
+    checked := predicate_at(state.solver.types, predicate) or continue
+    stored = closed_nodes(mut state, known: stored, waiting: predicates.drop(at))
+    closing := Closing { stored, targets }
+    keep_predicate(
+      mut state.solver.types,
+      predicate,
+      checked: closing.expression(checked),
+    )
+  }
+  stored
+}
+
+/// The stored type of each open node, those in `known` already found. A type with one of the predicates `waiting` is left for later.
+fn closed_nodes(
+  mut state: State,
+  known: Dict[u32, Expression],
+  waiting: []usize,
+) -> Dict[u32, Expression] {
+  mut stored := known
   mut unknown := false
   for open in state.open_nodes {
     if !stored.contains(open.type_.value) {
       found := settled(mut state.solver, type_: open.type_)
+      if waiting.len() > 0 && has_predicate(state, type_: found, among: waiting) {
+        continue
+      }
       if is_open(state.solver.types, type_: found) && !unknown {
         unknown = true
         report(
@@ -210,13 +191,7 @@ fn closing_of(mut state: State) -> Closing {
       mut stored.insert(key: open.type_.value, value: expression)
     }
   }
-  mut targets: []ImplChoice? = list_with_room(room: state.deferred.len())
-  for waiting in state.deferred {
-    mut targets.push(deferred_choice(mut state, waiting))
-  }
-  state.open_nodes = []
-  state.deferred = []
-  Closing { stored, targets }
+  stored
 }
 
 /// The impl of an operator whose operands' type was found later.

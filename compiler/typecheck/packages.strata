@@ -4,50 +4,16 @@ use syntax.walk
 use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
 use elaborate.read.entries_of
 use elaborate.world.{ContractInfo, MethodName as WorldMethodName, empty_world}
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use parallel.spread.spread
 use stored.index.build_index
 use syntax.program.{Package, PackageModule, Problem, WrittenPackage, numbers_for}
-use syntax.tree.{
-  Bound as BoundTarget,
-  Call,
-  Contract,
-  Definition,
-  Global,
-  Id,
-  Module,
-  ModulePath,
-  Modules,
-  Static,
-  numbered_path,
-  path_of,
-}
+use syntax.tree.{Bound as BoundTarget, Call, Contract, Definition, Expression, Global, Id, Module, ModulePath, Modules, Static, TypeDefinition, numbered_path, path_of}
 use typecheck.{Attempt, Unbuilt}
 use typecheck.arrangement.{ModuleLinks, arrangement_problems, folder_cycles, import_order}
 use typecheck.bodies.{test_definition, with_bodies}
 use typecheck.interfaces.{Interface, condition_bounds, has_conditions, interfaces, signatures}
-use typecheck.meanings.{
-  Bound,
-  ContractMethod,
-  FreeFunction,
-  FunctionMeaning,
-  FunctionMeant,
-  FunctionShape,
-  ImplMeaning,
-  ImplMethod,
-  Meaning,
-  Meanings,
-  MemberMeant,
-  TypeMeaning,
-  TypeMeant,
-  contract_meaning,
-  index_meanings,
-  keep_meaning,
-  keep_name,
-  meaning_of,
-  name_of,
-  no_meanings,
-}
+use typecheck.meanings.{Bound, ContractMethod, FreeFunction, FunctionMeaning, FunctionMeant, FunctionShape, ImplMeaning, ImplMethod, Meaning, Meanings, MemberMeant, TypeMeaning, TypeMeant, contract_meaning, index_meanings, keep_meaning, keep_name, meaning_of, name_of, no_meanings, type_meaning}
 use typecheck.opening.{Opened, opened_modules}
 use typecheck.reading.{keep_derive, read_module, read_names}
 use typecheck.relations.Solver
@@ -507,9 +473,18 @@ fn type_functions_ready(
     } for module in modules],
   }
   index := build_index(dependencies + [own])
+  values := making_values(modules)
   for at in 0..modules.len() {
     mut working := modules[at]
     working.state.solver.meanings.index = Some(index)
+    for (key, value) in values {
+      info := type_meaning(working.state.solver.meanings, key) or continue
+      keep_meaning(
+        _meanings: mut working.state.solver.meanings,
+        key,
+        meaning:  TypeMeant(TypeMeaning { ...info, shape: FunctionShape { value: Some(value) } }),
+      )
+    }
     applications := working.state.applications
     working.state.applications = []
     for (position, type_) in applications {
@@ -618,4 +593,23 @@ fn stored_module(module: ModuleWork, definitions: []Definition) -> Module {
     docs: module.state.docs,
     comments: module.state.comments,
   }
+}
+
+/// The value of each type function of the package.
+fn making_values(modules: []ModuleWork) -> [](Id, Expression) {
+  mut values: [](Id, Expression) = []
+  for module in modules {
+    for interface in module.interfaces {
+      definition := (interface or continue).definition
+      match definition.form {
+        TypeDefinition { value, .. } => if makes_types(
+          meaning_of(module.state.solver.meanings, key: definition.id),
+        ) {
+          mut values.push((definition.id, value))
+        },
+        _ => (),
+      }
+    }
+  }
+  values
 }

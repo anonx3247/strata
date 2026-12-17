@@ -514,6 +514,7 @@ fn refined_type(mut state: State, position: usize, base, predicate: WrittenExpre
   state.it_type = Some(typed.type_)
   state.scratch = false
   count := state.locals.len()
+  open_before := state.open_nodes.len() + state.deferred.len()
   expected := boolean(mut state)
   condition := check(mut state, written: predicate, expected)
   leave_scope(mut state, count)
@@ -523,6 +524,9 @@ fn refined_type(mut state: State, position: usize, base, predicate: WrittenExpre
     state.next_node = saved_node
   }
   keep_predicate(mut state.solver.types, predicate: place, checked: condition)
+  if state.open_nodes.len() + state.deferred.len() > open_before {
+    mut state.open_predicates.push(place)
+  }
   Typed {
     expression: kind_node(
       mut state,
