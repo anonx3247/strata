@@ -175,7 +175,7 @@ pub fn empty[T, Kept]() -> Flat[T, Kept] {
     kinds: [],
     rows: [],
     children: [],
-    tables: Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields },
+    tables: Tables[T, Kept] { r: no_rows() for r in Rows[T, Kept].fields },
   }
 }
 
@@ -258,28 +258,27 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
   }
   fn set(mut self, key: u32, value: View[T, Kept]) {
     kind := member_of(value)
+    same_kind := self.kinds[usize(key)].to_int() == kind.to_int()
     mut place: usize = 0
     for k in view_members(root: T, kept: Kept) {
       if place == kind {
-        for f in Tables[T, Kept].fields {
-          if f.name == k.name {
-            same_kind := self.kinds[key].to_int() == kind.to_int()
-            place_in_table := if same_kind {
-              self.rows[key]
-            } else {
-              u32(f.get(self.tables).len()) except 0
+        mut place_in_table := self.rows[usize(key)]
+        if !same_kind {
+          for f in Tables[T, Kept].fields {
+            if f.name == k.name {
+              place_in_table = u32(f.get(self.tables).len()) except 0
             }
-            self.rows[key] = place_in_table
-            self.kinds[key] = u8(place) except 0
-            self.tables = Tables[T, Kept] { g: if g.name != k.name {
-              g.get(self.tables)
-            } else if same_kind {
-              replaced(rows: g.get(self.tables), place: place_in_table, row: k.row_of(value))
-            } else {
-              pushed(rows: g.get(self.tables), row: k.row_of(value))
-            } for g in Tables[T, Kept].fields }
           }
         }
+        self.rows[usize(key)] = place_in_table
+        self.kinds[usize(key)] = u8(place) except 0
+        self.tables = Tables[T, Kept] { g: if g.name != k.name {
+          g.get(self.tables)
+        } else if same_kind {
+          replaced(rows: g.get(self.tables), place: place_in_table, row: k.row_of(value))
+        } else {
+          pushed(rows: g.get(self.tables), row: k.row_of(value))
+        } for g in Tables[T, Kept].fields }
       }
       place += 1
     }
