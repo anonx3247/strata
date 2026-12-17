@@ -3562,11 +3562,8 @@ fn read_place(
         )?,
         _ => return None,
       }
-      match set.base.written.form {
-        Local { binder } => if binder != start {
-          return None
-        },
-        _ => return None,
+      if root_binder(set.base.written) != Some(start) {
+        return None
       }
       outer := read_place(site, statements, starts, index: index + 2, around)?
       copied_text := lent_place_text(
@@ -3583,7 +3580,14 @@ fn read_place(
       through_updates(
         site,
         read_: PlaceRead {
-          place: copied_text + "[" + keys_text(site, keys: set.keys, around) + "]",
+          place: flat_text(
+            site:  writing_as(site, binder: start, text: copied_text),
+            part:  set.base,
+            place: around,
+          )
+            + "["
+            + keys_text(site, keys: set.keys, around)
+            + "]",
           value: set.value,
           steps: outer.steps + 1,
         },
@@ -3622,6 +3626,15 @@ fn read_place(
         around,
       )
     },
+    _ => None,
+  }
+}
+
+/// The binder a chain of field reads starts from, `b` of `b.f.g`.
+fn root_binder(_expression: Expression) -> usize? {
+  match _expression.form {
+    Local { binder } => binder,
+    FieldAccess { record, .. } => root_binder(record),
     _ => None,
   }
 }
