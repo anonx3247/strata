@@ -51,6 +51,7 @@ use verification.kernel.core.{
 use verification.kernel.names.{
   NamedTerm,
   NormalForms,
+  KeptProof,
   Name,
   ForAll,
   Library,
@@ -3336,6 +3337,43 @@ fn chained(
   }
 }
 
+/// The proof of the law keyed `key` kept in the store, else found earlier in this run.
+fn known_proof(library: Library, key: String) -> KeptProof? {
+  match stored_proof(library, key) {
+    Some(kept) => kept,
+    None => match library.run {
+      Some(run) => run.proofs.lock(mut proofs -> proofs.get(key)),
+      None => None,
+    },
+  }
+}
+
+/// The keys of the checks the core made before: in the store, and earlier in this run.
+fn checks_known(library: Library) -> Set[String] {
+  stored := library.stored_checks.held()
+  match library.run {
+    Some(run) => {
+      mut made := run.checks.lock(mut checks -> checks)
+      if made.len() == 0 {
+        return stored
+      }
+      for key in stored {
+        mut made.insert(key)
+      }
+      made
+    },
+    None => stored,
+  }
+}
+
+/// Notes in this run's memory that the core made the check keyed `key`.
+fn remember_check(library: Library, key: String) {
+  match library.run {
+    Some(run) => run.checks.lock(mut checks -> mut checks.insert(key)),
+    None => (),
+  }
+}
+
 /// The library with the law `name`: `statement`, proven by `steps` with its leading binders as the variables and hypotheses, checked by `kernel_core.prove`, and added as a constant by `define`. Gives the theorem too.
 pub fn proven(
   library: Library,
@@ -3346,18 +3384,21 @@ pub fn proven(
   statement_ := resolve(library, scope_: [], named: statement)!
   whole := Goal { context: [], names: [], statement: statement_, read: None }
   key := proof_key(library, name, statement: statement_)
-  match stored_proof(library, key) {
+  match known_proof(library, key) {
     Some(kept) => match restored(library, kept) {
       Some(stored) => match proven_constant_checked_before(
         environment: library.environment,
         statement:   statement_,
         proof:       stored,
-        checked:     library.stored_checks,
+        checked:     checks_known(library),
       ) {
         Ok(defined) => {
           mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
           match defined.3 {
-            Some(checked) => mut larger.kept_checks.push(checked),
+            Some(checked) => {
+              remember_check(library, key: checked)
+              mut larger.kept_checks.push(checked)
+            },
             None => (),
           }
           return (larger, defined.2)
@@ -3396,16 +3437,23 @@ pub fn proven(
     environment: library.environment,
     statement:   statement_,
     proof,
-    checked: library.stored_checks,
+    checked: checks_known(library),
   ) {
     Ok(defined) => {
       mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
       match defined.3 {
-        Some(checked) => mut larger.kept_checks.push(checked),
+        Some(checked) => {
+          remember_check(library, key: checked)
+          mut larger.kept_checks.push(checked)
+        },
         None => (),
       }
       match kept_form(library, proof) {
         Some(kept) => {
+          match library.run {
+            Some(run) => run.proofs.lock(mut proofs -> mut proofs.insert(key, value: kept)),
+            None => (),
+          }
           mut larger.kept_proofs.insert(key, value: kept)
         },
         None => (),

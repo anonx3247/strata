@@ -255,7 +255,6 @@ pub fn emitted(
     distance: s64? = s64(Int(start) - Int(fixup.at)) except Some(0)
     if fixup.at < words.len() {
       words[fixup.at] = encoded(instruction: branched(instruction: fixup.instruction, distance))
-      ()
     }
   }
   EmittedRoutine {

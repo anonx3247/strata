@@ -136,6 +136,21 @@ type Library = {
   pub kept_checks: []String = [],
   /// The normal forms found in the law being proven (`steps.normal_form`): set by `steps.proven` for each law's search, none elsewhere.
   pub normal_forms: NormalForms? = None,
+  /// The proofs and checks made in this run, shared by every copy of the base library (`RunMemory`): none outside `strata verify`.
+  pub run: RunMemory? = None,
+}
+
+/// The kernel proofs found in this run, by `kept_proofs.proof_key`, and the checks the core made in it, by `core.check_key`: one cell each, shared by every worker's copy of the library, so a law proven once is restored, not searched, by every law after it, and a check made once is not made again. Not kept between runs: it encodes as nothing.
+pub type RunMemory = { pub proofs: Mutex[Dict[String, KeptProof]], pub checks: Mutex[Set[String]] }
+
+impl TreeEncode for RunMemory {
+  fn encode(self, mut writer: TreeWriter) {}
+}
+
+impl TreeDecode for RunMemory {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    Ok(RunMemory { proofs: mutex(Dict {}), checks: mutex(empty_set()) })
+  }
 }
 
 /// Normal forms (`rewrite.normalize` at fuel 1000 with the library's foldings), by the hash of the term (`steps.term_hash`), each with its term: one cell shared by the copies of a library within one law's search. Not kept between runs: it encodes as nothing.

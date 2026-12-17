@@ -1829,7 +1829,6 @@ fn mark_uses(world: World, uses: Dict[Id, []Int], declared: Type, position: Int,
       } else {
         3
       }
-      ()
     },
     TypeNamed { key, arguments } => {
       sum_key := match world.members.get(key) {

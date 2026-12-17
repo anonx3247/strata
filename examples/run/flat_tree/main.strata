@@ -1,0 +1,30 @@
+//! A tree held flat: nodes pushed as views, read back by id, one rewritten in place.
+
+use std.io.Console
+
+/// A tree of numbers.
+type Tree =
+  | Leaf { value: Int }
+  | Pair { left: Tree, right: Tree }
+  | Many { items: []Tree }
+
+/// The sum of the numbers under the node `id`.
+fn total(tree: Flat[Tree, Never], id: u32) -> Int {
+  match tree[id] {
+    Leaf { value } => value,
+    Pair { left, right } => total(tree, id: left) + total(tree, id: right),
+    Many { items } => tree.children_of(range: items).fold(start: 0, combine: (sum: Int, item: u32) -> sum + total(tree, id: item)),
+  }
+}
+
+fn main(cap console: Console) {
+  mut tree: Flat[Tree, Never] = flat.empty()
+  one := mut tree.push(node: Leaf { value: 1 })
+  two := mut tree.push(node: Leaf { value: 2 })
+  pair := mut tree.push(node: Pair { left: one, right: two })
+  items := mut tree.push_children(ids: [pair, one])
+  root := mut tree.push(node: Many { items })
+  console.print(f"{total(tree, id: root)}")
+  tree[one] = Leaf { value: 10 }
+  console.print(f"{total(tree, id: root)} {tree.len()}")
+}
