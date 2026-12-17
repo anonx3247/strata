@@ -287,39 +287,41 @@ pub fn counts_no_plain_word(_routine: Routine) -> Bool {
   true
 }
 
-/// The values of a routine that are never a block's address, flagged by index: those `never_counted` makes but an aggregate's words, then, in one more walk, the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it.
+/// The values of a routine that are never a block's address, flagged by index (`first_facts`).
 fn plain_words(code: Code) -> []Bool {
+  first_facts(code).never
+}
+
+/// What one walk of a routine finds before its kinds are completed: the values never a block's address, the slots whose address is taken, and each call of a named routine with the value it defines.
+type FirstFacts = { never: []Bool, pinned: IndexSet[SlotIndex], calls: [](ValueIndex, String) }
+
+/// `FirstFacts` of `code`. The values never a block's address: those `never_counted` makes but an aggregate's words; then the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it. A value is defined before it is used, its block's own or a parameter, so the slots written with a value not yet flagged are found in the walk that flags them.
+fn first_facts(code: Code) -> FirstFacts {
   mut never := filled_list(count: value_count(code), item: false)
   mut mixed := filled_list(count: code.header.slots, item: false)
+  mut pinned: IndexSet[SlotIndex] = index_set()
+  mut calls: [](ValueIndex, String) = []
   for block_at in 0..block_count(code) {
     for at in instructions_of(code, block: block_at) {
-      if never_counted(opcode_at(code, at))
-        && !is_aggregate_part(opcode_at(code, at))
+      opcode := opcode_at(code, at)
+      if never_counted(opcode)
+        && !is_aggregate_part(opcode)
         && defines_at(code, at).value < never.len() {
         mut never.put(index: defines_at(code, at).value, item: true)
       }
-    }
-  }
-  for block_at in 0..block_count(code) {
-    for at in instructions_of(code, block: block_at) {
-      match opcode_at(code, at) {
+      match opcode {
         SlotAddressOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          mut mixed.put(index: slot.value, item: true)
+          slot := first_of(code, at)
+          mut mixed.put(index: slot, item: true)
+          mut pinned.insert(SlotIndex(slot))
         },
-        WriteSlotOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          value := ValueIndex(second_of(code, at))
-          if !flagged(never, value) {
-            mut mixed.put(index: slot.value, item: true)
+        WriteSlotOpcode | SwapSlotOpcode => {
+          if !flagged(never, second_of(code, at)) {
+            mut mixed.put(index: first_of(code, at), item: true)
           }
         },
-        SwapSlotOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          value := ValueIndex(second_of(code, at))
-          if !flagged(never, value) {
-            mut mixed.put(index: slot.value, item: true)
-          }
+        CallNamedOpcode => {
+          mut calls.push((defines_at(code, at), name_at(code, number: first_of(code, at))))
         },
         _ => {},
       }
@@ -329,18 +331,8 @@ fn plain_words(code: Code) -> []Bool {
     for at in instructions_of(code, block: block_at) {
       own := defines_at(code, at)
       is_plain := match opcode_at(code, at) {
-        ReadSlotOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          !mixed.item(slot.value)
-        },
-        SwapSlotOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          !mixed.item(slot.value)
-        },
-        SameOpcode => {
-          value := ValueIndex(first_of(code, at))
-          flagged(never, value)
-        },
+        ReadSlotOpcode | SwapSlotOpcode => !mixed.item(first_of(code, at)),
+        SameOpcode => flagged(never, first_of(code, at)),
         _ => false,
       }
       if is_plain && own.value < never.len() {
@@ -348,7 +340,7 @@ fn plain_words(code: Code) -> []Bool {
       }
     }
   }
-  never
+  FirstFacts { never, pinned, calls }
 }
 
 /// Whether a value's flag is set: false past the flags' end.
@@ -1272,7 +1264,8 @@ noalloc fn is_aggregate_part(_opcode: Opcode) -> Bool {
 /// The kinds of a routine's values and slots, completed: lowering gave the kind of each value it knew the type of; a call's result has the kind its callee gives; a slot has the kind of a value written to it or read from it, and so do the other values written to it and read from it.
 fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], code: Code) -> Facts {
   mut values: KindTable[ValueIndex] = kind_table(count: value_count(code))
-  never := plain_words(code)
+  first := first_facts(code)
+  never := first.never
   mut index: usize = 0
   for number in code.value_kinds {
     if number != 0 && !flagged(never, index) {
@@ -1280,22 +1273,14 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], code: Code
     }
     index += 1
   }
-  for block_at in 0..block_count(code) {
-    for at in instructions_of(code, block: block_at) {
-      match opcode_at(code, at) {
-        CallNamedOpcode => {
-          function := name_at(code, number: first_of(code, at))
-          match results.get(function) {
-            Some(kind) => {
-              if kind is Counted && !values.contains(defines_at(code, at)) {
-                mut values.insert(key: defines_at(code, at), value: kind)
-              }
-            },
-            None => {},
-          }
-        },
-        _ => {},
-      }
+  for (defined, function) in first.calls {
+    match results.get(function) {
+      Some(kind) => {
+        if kind is Counted && !values.contains(defined) {
+          mut values.insert(key: defined, value: kind)
+        }
+      },
+      None => {},
     }
   }
   mut slots: KindTable[SlotIndex] = kind_table(count: code.header.slots)
@@ -1389,18 +1374,7 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], code: Code
     }
   }
   mut lent := lent_slots(kept, results, values, slots, never, code)
-  mut pinned: IndexSet[SlotIndex] = index_set()
-  for block_at in 0..block_count(code) {
-    for at in instructions_of(code, block: block_at) {
-      match opcode_at(code, at) {
-        SlotAddressOpcode => {
-          slot := SlotIndex(first_of(code, at))
-          mut pinned.insert(slot)
-        },
-        _ => {},
-      }
-    }
-  }
+  pinned := first.pinned
   if code.header.lends {
     for block_at in 0..block_count(code) {
       match terminator_at(code, block: block_at) {
