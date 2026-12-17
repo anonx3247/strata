@@ -1,0 +1,73 @@
+//! A list taken out of a value by a pattern and changed, with the value written after: the value's block gives its own holder of the list, so the list is changed in place; where the value is shared, or the list or another part of the value is read later, each keeps what it held (SPEC.md 10.1).
+
+use std.io.Console
+
+type Work =
+  | Idle
+  | Busy { names: []String, done: []String }
+
+fn made(_number: s64) -> String {
+  "t" + f"{_number}"
+}
+
+fn longer(names, other: []String) -> []String {
+  names.pushed(f"{other.len()}")
+}
+
+fn main(cap console: Console) {
+  mut held := Some([made(0)])
+  for index in 1..4 {
+    held = match held {
+      Some(names) => Some(names.pushed(made(index))),
+      None => None,
+    }
+  }
+  shared := held
+  held = match held {
+    Some(names) => Some(names.pushed("last")),
+    None => None,
+  }
+  console.print(f"{held} {shared}")
+  held = match held {
+    Some(names) => {
+      more := names.pushed("more")
+      console.print(f"{names.len()} {more.len()}")
+      Some(more)
+    },
+    None => None,
+  }
+  held = match held {
+    Some(names) => Some(longer(names, other: names)),
+    None => None,
+  }
+  console.print(f"{held}")
+  mut work := Busy { names: [made(5), made(6)], done: [] }
+  for index in 0..3 {
+    work = match work {
+      Busy { names, done } => Busy {
+        names: names.pushed(made(index)),
+        done: done.pushed(f"{names.len()}"),
+      },
+      Idle => Idle,
+    }
+  }
+  before := work
+  work = match work {
+    Busy { names, done } => Busy { names: done.pushed("x"), done: names.pushed("y") },
+    Idle => Idle,
+  }
+  match (work, before) {
+    (Busy { names, done }, Busy { names: old_names, done: old_done }) => console.print(
+      f"{names} {done} {old_names} {old_done}",
+    ),
+    _ => console.print("idle"),
+  }
+  mut nested := Some(Some([made(7)]))
+  for index in 0..3 {
+    nested = match nested {
+      Some(Some(names)) => Some(Some(names.pushed(made(index)))),
+      _ => None,
+    }
+  }
+  console.print(f"{nested}")
+}
