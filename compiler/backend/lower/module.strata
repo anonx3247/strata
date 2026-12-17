@@ -4297,7 +4297,12 @@ fn call_extern(
           },
           None => if optional_handle(l, declared: type_) {
             block := leaves_block(mut l, mut f, count: 1)
-            held := emit_load(b: mut f.builder, gives: Word, address: given, offset: 0)
+            held := emit_load(
+              b:       mut f.builder,
+              gives:   machine_type(l, type_),
+              address: given,
+              offset:  0,
+            )
             routine := core_routine(mut l, name: "core:foreign.pointer_or_null", arguments: [])
             address := emit_call_named(
               b:         mut f.builder,
@@ -4464,7 +4469,7 @@ fn call_extern(
     )
     former := emit_replace(
       b:       mut f.builder,
-      gives:   Word,
+      gives:   machine_type(l, type_: back.type_),
       address: back.slot,
       offset:  0,
       value:   option,
