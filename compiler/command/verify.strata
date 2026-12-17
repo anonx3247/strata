@@ -344,6 +344,9 @@ fn ends_within(
 /// What `ends_wholly` reads of a function: whether its own termination lines are proven (one is stated, and never proven, where a callee cannot be known), whether it has any (`measured`), and the functions it calls. A trait method's own lines are proven when each impl's method of its name can be known, and its calls are those methods and its default body's.
 type EndFacts = { own: Bool, measured: Bool, callees: []String }
 
+/// What `end_facts` found: the facts by key, each function it walked by key, and the `equations_proven` it walked them under.
+type EndWalks = { facts: Dict[String, EndFacts], walked: Dict[String, Walked], proven: Set[String] }
+
 /// The facts of every function reached by calls from `roots`: each placed one walked, one after another, and the termination lines of all of them decided by `workers` tasks at once.
 fn end_facts(
   mut walk: Walk,
@@ -353,7 +356,7 @@ fn end_facts(
   cap disk: Files,
   cap process: Process,
   cap system: SolverSystem,
-) -> Dict[String, EndFacts] {
+) -> EndWalks {
   mut facts: Dict[String, EndFacts] = Dict {}
   mut seen: Set[String] = Set {}
   mut waiting := roots
@@ -402,6 +405,13 @@ fn end_facts(
     }
   }
   walked := walked_all(walk, placed: to_walk, workers)
+  mut walked_by_key: Dict[String, Walked] = Dict {}
+  for at in 0..to_walk_keys.len() {
+    mut walked_by_key.insert(
+      key:   to_walk_keys.get(at) or continue,
+      value: walked.get(at) or continue,
+    )
+  }
   mut asked: []Asked = []
   mut asked_keys: []String = []
   mut asked_callees: [][]String = []
@@ -439,7 +449,17 @@ fn end_facts(
       },
     )
   }
-  facts
+  EndWalks { facts, walked: walked_by_key, proven: walk.equations_proven }
+}
+
+/// Whether two sets of proven equations agree on each name of `looked_up`.
+fn agree_on(looked_up, before, now: Set[String]) -> Bool {
+  for name in looked_up {
+    if before.contains(name) != now.contains(name) {
+      return false
+    }
+  }
+  true
 }
 
 /// The lines of a definition's kept verdicts, when all of them stand (SPEC.md 8.7): the definition's code hash and the hash of everything its proofs read are the ones they were found with. None when one is refuted or a failed proof: those are found again, for what they show.
@@ -1010,7 +1030,8 @@ pub fn verify_packages(
       }
     }
   }
-  facts := end_facts(mut walk, settings, roots, workers, cap disk, cap process, cap system)
+  end_walks := end_facts(mut walk, settings, roots, workers, cap disk, cap process, cap system)
+  facts := end_walks.facts
   mut pending: []Pending = []
   mut to_walk: []usize = []
   for placed in placed_ones {
@@ -1120,7 +1141,38 @@ pub fn verify_packages(
   for at in to_walk {
     mut walk_order.push((pending.get(at) or continue).placed)
   }
-  mut walked_ones := walked_all(walk, placed: walk_order, workers)
+  mut earlier: []Walked? = []
+  mut walk_now: []Placed = []
+  for placed in walk_order {
+    found: Walked? = match end_walks.walked.get(key_text(placed.function.id, table)) {
+      Some(done) => if agree_on(
+        looked_up: done.looked_up,
+        before:    end_walks.proven,
+        now:       walk.equations_proven,
+      ) {
+        done
+      } else {
+        None
+      },
+      None => None,
+    }
+    if found is None {
+      mut walk_now.push(placed)
+    }
+    mut earlier.push(found)
+  }
+  walked_now := walked_all(walk, placed: walk_now, workers)
+  mut walked_ones: []Walked = []
+  mut next_now: usize = 0
+  for found in earlier {
+    match found {
+      Some(done) => mut walked_ones.push(done),
+      None => {
+        mut walked_ones.push(walked_now.get(next_now) or continue)
+        next_now += 1
+      },
+    }
+  }
   mut equation_jobs: []KernelJob = []
   for position in 0..to_walk.len() {
     item := pending.get(to_walk.get(position) or continue) or continue
@@ -1948,14 +2000,15 @@ fn seen_and_asked(
 
 /// What walking one definition leaves: its obligations on their own store of terms, the holes and soft spots found, what it read with the hashes, its code hash and stamp, and the functions whose equations it would read.
 type Walked = {
-  stated:  []Stated,
-  terms:   Terms,
-  gaps:    Dict[Int, String],
-  soft:    Dict[Int, String],
-  depends: Dict[String, String],
-  code:    String,
-  stamp:   String,
-  wanted:  Set[String],
+  stated:    []Stated,
+  terms:     Terms,
+  gaps:      Dict[Int, String],
+  soft:      Dict[Int, String],
+  depends:   Dict[String, String],
+  code:      String,
+  stamp:     String,
+  wanted:    Set[String],
+  looked_up: Set[String],
 }
 
 /// `walk_function` of `placed` on `walk`, and what it leaves.
@@ -1970,6 +2023,7 @@ fn walked_one(mut walk: Walk, placed: Placed) -> Walked {
     code: walk.code,
     stamp: walk.stamp,
     wanted: walk.equations_wanted,
+    looked_up: walk.equations_looked_up,
   }
 }
 
