@@ -149,6 +149,7 @@ use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
 use storage.files.{task_stack, linked_libraries}
+use verification.smt.solver_process.{SolverProcess, Stopped, stop}
 use parallel.spread.{run_queue, runs_done, RunDone, results_in_order}
 
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
@@ -530,7 +531,7 @@ fn workers_of(_arguments: []String) -> usize ! String {
 /// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it.
 type Asked = { stated: []Stated, terms: Terms, cache: ProofCache, callees_end: Bool }
 
-/// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next part from a queue as they come free (each solver query is its own process). A definition's obligations are cut into parts of at most `PART_LENGTH`, each decided on its own copy of the definition's store of terms, the longest definitions' parts first: one slow definition holds up no other, and its parts go at once. Its lines are joined and given its end (`with_the_end`) once all are in.
+/// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next part from a queue as they come free (each with a solver process kept for all it decides). A definition's obligations are cut into parts of at most `PART_LENGTH`, each decided on its own copy of the definition's store of terms, the longest definitions' parts first: one slow definition holds up no other, and its parts go at once. Its lines are joined and given its end (`with_the_end`) once all are in.
 fn decide_queued(
   settings: Settings where it.budget > 0,
   asked: []Asked,
@@ -564,9 +565,11 @@ fn decide_queued(
   tasks := min(workers, count)
   mut decided_parts: [][]Line = []
   if tasks < 2 {
+    mut kept: SolverProcess = Stopped
     for item in parts {
-      mut decided_parts.push(decided_part(settings, item, cap disk, cap process))
+      mut decided_parts.push(decided_part(settings, item, mut kept, cap disk, cap process))
     }
+    stop(mut kept)
   } else {
     shared_parts: Arc[[]Asked] = arc {
       parts
@@ -629,12 +632,13 @@ fn decided_from_queue(
   cap disk: Files,
   cap process: Process,
 ) {
+  mut kept: SolverProcess = Stopped
   mut going := true
   while going {
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          lines := [decided_part(settings, item, cap disk, cap process)]
+          lines := [decided_part(settings, item, mut kept, cap disk, cap process)]
           _ := finished.send(arc {
             RunDone { run: at, results: lines }
           })
@@ -648,19 +652,21 @@ fn decided_from_queue(
       },
     }
   }
+  stop(mut kept)
   finished.close()
 }
 
-/// The lines a part of one definition's obligations reach up the ladder, before its end is known.
+/// The lines a part of one definition's obligations reach up the ladder, before its end is known, the solver's queries asked of the worker's kept process `kept`.
 fn decided_part(
   settings: Settings where it.budget > 0,
   item: Asked,
+  mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
 ) -> []Line {
   mut terms := item.terms
   mut cache := item.cache
-  decided_lines(settings, mut terms, mut cache, stated: item.stated, cap disk, cap process)
+  decided_lines(settings, mut terms, mut cache, stated: item.stated, mut kept, cap disk, cap process)
 }
 
 /// The definitions in an order where each law comes before every definition that calls it; otherwise in their own order.
