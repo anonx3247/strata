@@ -969,18 +969,31 @@ fn lowered_again(l: Lowering, instance: Instance) -> Bool {
   }
   match instance.kind {
     DynamicInstance { .. } => true,
-    EqualInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    HashInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    OrderInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    LessInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    ShowInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    ReleaseInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    UniqueInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    UniqueCopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    CopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    TextInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
-    WalkInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
+    EqualInstance { subject } => subject_reached(l, subject),
+    HashInstance { subject } => subject_reached(l, subject),
+    OrderInstance { subject } => subject_reached(l, subject),
+    LessInstance { subject } => subject_reached(l, subject),
+    ShowInstance { subject } => subject_reached(l, subject),
+    ReleaseInstance { subject } => subject_reached(l, subject),
+    UniqueInstance { subject } => subject_reached(l, subject),
+    UniqueCopyInstance { subject } => subject_reached(l, subject),
+    CopyInstance { subject } => subject_reached(l, subject),
+    TextInstance { subject, .. } => subject_reached(l, subject),
+    WalkInstance { subject, .. } => subject_reached(l, subject),
     _ => false,
+  }
+}
+
+/// Whether the layout of a generated routine's subject may have changed: it names one of `replay_types`, or is a contract a type that names one implements, whose value the routine takes as the type its tag says.
+fn subject_reached(l: Lowering, subject: Expression) -> Bool {
+  if type_mentions(type_: subject, keys: l.replay_types) {
+    return true
+  }
+  match head_key(subject) {
+    Some(key) => (l.index.impls.get(key) or []).any(
+      candidate -> type_mentions(type_: candidate.target, keys: l.replay_types),
+    ),
+    None => false,
   }
 }
 
