@@ -14,6 +14,7 @@ use verification.kernel.oracle.with_answer
 use verification.smt.terms.{Terms, script, empty_terms}
 use verification.smt.facts.assertions_of
 use verification.smt.verdict.{
+  SolverFailed,
   is_timeout,
   Static,
   Fuzz,
@@ -51,6 +52,7 @@ use verification.proof_cache.{
   run_key_texts,
 }
 use verification.ladder.{
+  decide,
   Settings,
   Outcome,
   NotAsked,
@@ -111,7 +113,6 @@ use verification.obligation.{
 use verification.run.{
   Line,
   read_options,
-  verify_stated,
   counts_of,
   accepted,
   report,
@@ -531,50 +532,134 @@ fn workers_of(_arguments: []String) -> usize ! String {
 /// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it.
 type Asked = { stated: []Stated, terms: Terms, cache: ProofCache, callees_end: Bool }
 
-/// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next one from a queue as they come free (each solver query is its own process): one slow definition holds up no other. As `queued_fold_is_sequential` states for `spread_fold`, the lines are those decided one after another.
+/// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next part from a queue as they come free (each solver query is its own process). A definition's obligations are cut into parts of at most `PART_LENGTH`, each decided on its own copy of the definition's store of terms, the longest definitions' parts first: one slow definition holds up no other, and its parts go at once. Its lines are joined and given its end (`with_the_end`) once all are in.
 fn decide_queued(
   settings: Settings where it.budget > 0,
   asked: []Asked,
   workers: usize,
   cap process: Process,
 ) -> [][]Line {
-  count := asked.len()
+  mut parts: []Asked = []
+  mut owner: []usize = []
+  for at in 0..asked.len() {
+    item := asked.get(at) or continue
+    mut from: usize = 0
+    while from < item.stated.len() {
+      to := min(from + PART_LENGTH, item.stated.len())
+      mut parts.push(Asked { ...item, stated: item.stated.slice(from, to) })
+      mut owner.push(at)
+      from = to
+    }
+  }
+  mut sizes: []usize = []
+  for whose in owner {
+    mut sizes.push(match asked.get(whose) {
+      Some(item) => item.stated.len(),
+      None => 0,
+    })
+  }
+  order := [at for at in 0..parts.len()].sorted_by(
+    (left, right) -> (sizes.get(left) or 0) > (sizes.get(right) or 0),
+  )
+  count := parts.len()
   tasks := min(workers, count)
+  mut decided_parts: [][]Line = []
   if tasks < 2 {
-    mut decided: [][]Line = []
-    for item in asked {
-      mut decided.push(decided_one(settings, item, cap process))
+    for item in parts {
+      mut decided_parts.push(decided_part(settings, item, cap process))
     }
-    return decided
+  } else {
+    shared_parts: Arc[[]Asked] = arc {
+      parts
+    }
+    scope {
+      (queue, taken) := run_queue(capacity: Int(count + tasks))
+      (finished, done) := runs_done(capacity: Int(count))
+      for at in order {
+        _ := queue.send(at)
+      }
+      for _ in 0..tasks {
+        _ := queue.send(count)
+      }
+      queue.close()
+      for _ in 0..tasks {
+        spawn decided_from_queue(
+          settings: settings.copy(),
+          asked:    shared_parts,
+          taken,
+          finished,
+          cap process,
+        )
+      }
+      finished.close()
+      decided_parts = results_in_order(done, runs: count)
+    }
   }
-  shared_asked: Arc[[]Asked] = arc {
-    asked
+  mut joined: [][]Line = [[] for _ in asked]
+  for at in 0..count {
+    lines := decided_parts.get(at) or continue
+    whose := owner.get(at) or continue
+    if whose < joined.len() {
+      longer := (joined.get(whose) or []) + lines
+      mut joined.put(index: whose, item: longer)
+    }
   }
-  scope {
-    (queue, taken) := run_queue(capacity: Int(count + tasks))
-    (finished, done) := runs_done(capacity: Int(count))
-    for at in 0..count {
-      _ := queue.send(at)
-    }
-    for _ in 0..tasks {
-      _ := queue.send(count)
-    }
-    queue.close()
-    for _ in 0..tasks {
-      spawn decided_from_queue(
-        settings: settings.copy(),
-        asked:    shared_asked,
-        taken,
-        finished,
-        cap process,
-      )
-    }
-    finished.close()
-    results_in_order(done, runs: count)
+  mut ended: [][]Line = []
+  for at in 0..asked.len() {
+    mut ended.push(
+      with_the_end(
+        lines:       joined.get(at) or [],
+        callees_end: match asked.get(at) {
+          Some(item) => item.callees_end,
+          None => true,
+        },
+      ),
+    )
   }
+  ended
 }
 
-/// A worker of `decide_queued`: takes positions from `taken` until one past the last, and sends the lines of each to `finished`.
+/// The most obligations of one definition a worker of `decide_queued` takes at once.
+let PART_LENGTH: usize = 4
+
+/// The line each of `stated` reaches up the ladder, in their order, before its end is known (`with_the_end`): `verify_stated` without the end.
+fn decided_lines(
+  settings: Settings where it.budget > 0,
+  mut terms: Terms,
+  mut cache: ProofCache,
+  stated: []Stated,
+  cap process: Process,
+) -> []Line {
+  mut decided: []Line = []
+  for stated_ in stated {
+    outcome := match stated_.blocked {
+      Some(reason) => Ok(
+        Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked },
+      ),
+      None => decide(settings, mut terms, mut cache, obligation: stated_.obligation, cap process),
+    }
+    settled := match outcome {
+      Ok(reached) => reached,
+      Err(_) => Outcome {
+        verdict: Unknown {
+          reason: SolverFailed { message: "the obligation names a term its store lacks" },
+        },
+        how: NotAsked,
+      },
+    }
+    line := Line {
+      definition: stated_.obligation.definition,
+      node: stated_.obligation.node,
+      kind: stated_.kind,
+      outcome: settled,
+      finding: vacuity_finding(kind: stated_.kind, verdict: settled.verdict),
+    }
+    mut decided.push(line)
+  }
+  decided
+}
+
+/// A worker of `decide_queued`: takes positions from `taken` until one past the last, and sends the lines of each part to `finished`.
 fn decided_from_queue(
   settings: Settings where it.budget > 0,
   asked: Arc[[]Asked],
@@ -587,7 +672,7 @@ fn decided_from_queue(
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          lines := [decided_one(settings, item, cap process)]
+          lines := [decided_part(settings, item, cap process)]
           _ := finished.send(arc {
             RunDone { run: at, results: lines }
           })
@@ -604,22 +689,15 @@ fn decided_from_queue(
   finished.close()
 }
 
-/// The lines one definition's obligations reach up the ladder.
-fn decided_one(
+/// The lines a part of one definition's obligations reach up the ladder, before its end is known.
+fn decided_part(
   settings: Settings where it.budget > 0,
   item: Asked,
   cap process: Process,
 ) -> []Line {
   mut terms := item.terms
   mut cache := item.cache
-  verify_stated(
-    settings,
-    mut terms,
-    mut cache,
-    stated:      item.stated,
-    callees_end: item.callees_end,
-    cap process,
-  )
+  decided_lines(settings, mut terms, mut cache, stated: item.stated, cap process)
 }
 
 /// The definitions in an order where each law comes before every definition that calls it; otherwise in their own order.
