@@ -1,5 +1,6 @@
 //! Lowering: a program of stored packages to the mid-level IR. Each function is compiled for the types it is used with; every value is a word; a record, a tuple and a member with contents are blocks whose first word is a tag; an atom is its tag.
 
+use backend.llvm.spent.spent
 use syntax.tree.numbered_path
 use syntax.tree.{
   Law,
@@ -17603,6 +17604,7 @@ pub fn lower_program(
   notes_allocations: Bool = false,
 ) -> Program ! []Problem {
   index := made_index or lowering_index(packages)
+  spent("index")
   packages_hash := if release {
     hexadecimal(definitions_hash(packages))
   } else {
@@ -17852,7 +17854,9 @@ fn lowering_attempt(
   options := options_routine(mut l, home)
   allocator_requested(mut l)
   starts := global_starts(mut l)
+  spent("start lowering")
   lower_pending(mut l)
+  spent("lower instances")
   lower_entry(mut l, main: entry, home, options, starts)
   if library is Some(_) {
     misfit := library_misfit(l, boxed, tagged, packages)
@@ -17861,6 +17865,7 @@ fn lowering_attempt(
     }
   }
   if l.confused.difference(boxed).len() > 0 || l.needs_tag.difference(tagged).len() > 0 {
+    spent("lowering thrown away")
     return Again {
       boxed: boxed.union(l.confused),
       tagged: tagged.union(l.needs_tag),

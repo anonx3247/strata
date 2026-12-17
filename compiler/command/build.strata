@@ -2,6 +2,7 @@
 //! module files (and text where there is no module file), and built through
 //! LLVM.
 
+use backend.llvm.spent.spent
 use syntax.program.{Report, Unplaced, without_place}
 use std.io.Console
 use std.fs.Files
@@ -602,6 +603,7 @@ fn built_loaded(
       None => (),
     }
   }
+  spent("load, the rest")
   store := store_of(options, cap disk, cap process)
   mut kept_program: Program? = None
   shared_packages: Arc[[]Package] = arc {
@@ -630,6 +632,7 @@ fn built_loaded(
       )
     }
   }
+  spent("link and stamp")
   match early {
     Some(stamp) => if code == 0 {
       written_stamp(stamp, output: output_of(options), cap disk)

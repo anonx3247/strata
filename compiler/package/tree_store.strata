@@ -1,5 +1,6 @@
 //! The store (on by default; `--no-store` or `STRATA_STORE=off` turns it off): one folder per machine, `~/.cache/strata/store`, holding each package's elaborated modules in the tree codec (`syntax.codec`). An entry is named by the hash of the package's file bytes, and holds the keys of the packages it was elaborated against; it is used only when those are the dependencies' keys now and the compiler is the same file.
 
+use backend.llvm.spent.spent
 use std.fs.Files
 use std.process.Process
 use syntax.tree.{Expression, Module, ModulePath, Modules, numbered_path}
@@ -325,6 +326,7 @@ fn decoded_part(
 
 /// Writes the entry of each package the run elaborated and did not read from the store, under a name of its own then renamed into place.
 pub fn keep_new(store: Store, packages: []Package, cap disk: Files) {
+  spent("before storing")
   _ := disk.make_folder(store.folder)
   for index in 0..packages.len() {
     package := packages[index]
@@ -343,4 +345,5 @@ pub fn keep_new(store: Store, packages: []Package, cap disk: Files) {
       None => (),
     }
   }
+  spent("store entries")
 }
