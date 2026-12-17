@@ -2,7 +2,7 @@
 
 use syntax.tree.{Expression, Global, TypeApplication, Local}
 use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
-use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of}
+use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of, add_made_members}
 use stored.identity.identity_of
 use stored.evaluate.{made_type, is_type_function_value}
 use syntax.tree.TypeDefinition
@@ -51,10 +51,16 @@ pub fn made_from(index: Index, applications: []Expression) -> Index {
               applications_in(index: made, node: ExpressionNode(field.type_), found: mut pending)
             }
           },
-          MadeSum(members) => {
+          MadeSum { members, made: made_members } => {
             for member in members {
               applications_in(index: made, node: ExpressionNode(member), found: mut pending)
             }
+            for member in made_members {
+              for field in member.fields or [] {
+                applications_in(index: made, node: ExpressionNode(field.type_), found: mut pending)
+              }
+            }
+            add_made_members(index: mut made, function, made: made_members)
           },
         }
         mut made.made.insert(key: known, value: type_)
