@@ -1425,27 +1425,28 @@ fn type_entry(mut state: State, written: WrittenExpression) -> Entry? {
   }
 }
 
-/// `type_entry`, or for a plain name a member the expected type's type function makes (SPEC.md 6.7), found by its name through that type.
+/// For a plain name, a member the expected type's type function makes (SPEC.md 6.7), found by its name through that type; else `type_entry`. A made member comes before a global of the same name.
 fn type_entry_expected(mut state: State, written: WrittenExpression, expected: Type?) -> Entry? {
-  match type_entry(mut state, written) {
-    Some(entry) => entry,
-    None => match written.form {
-      WrittenName { name } => made_member_entry(
-        mut state,
-        position: written.position,
-        name,
-        expected,
-      ),
-      _ => None,
+  match written.form {
+    WrittenName { name } => match made_member_entry(
+      mut state,
+      position: written.position,
+      name,
+      expected,
+    ) {
+      Some(entry) => return entry,
+      None => (),
     },
+    _ => (),
   }
+  type_entry(mut state, written)
 }
 
-/// `find_global`, or a member named `name` the expected type's type function makes.
+/// A member named `name` the expected type's type function makes, else `find_global`.
 fn global_or_made(mut state: State, position: usize, name: String, expected: Type?) -> Entry? {
-  match find_global(mut state, name) {
+  match made_member_entry(mut state, position, name, expected) {
     Some(entry) => entry,
-    None => made_member_entry(mut state, position, name, expected),
+    None => find_global(mut state, name),
   }
 }
 
@@ -2121,6 +2122,17 @@ fn names_type(mut state: State, written: WrittenExpression) -> Bool {
   }
 }
 
+/// Whether a written type argument starts from a variable, or applies a type to one that does: `k` and `[..]Row[T, k]` for a `Type` value `k` (SPEC.md 6.7).
+fn mentions_variable(state: State, written: WrittenExpression) -> Bool {
+  if place_root(state, written) is Some(_) {
+    return true
+  }
+  match written.form {
+    WrittenBracket { items, .. } => items.any(item -> mentions_variable(state, written: item)),
+    _ => false,
+  }
+}
+
 /// A generic type applied to arguments as a value of type `Type` (SPEC.md 6.7): `List[Int]`, or `Change[f.type_]`, whose argument is a value known while compiling. An argument that starts from a variable is a `Type` value; any other is a type.
 fn applied_type_value(
   mut state: State,
@@ -2129,7 +2141,7 @@ fn applied_type_value(
   items: []WrittenExpression,
 ) -> Typed {
   kind := type_of_types(state)
-  if items.all(item -> place_root(state, written: item) is None) {
+  if items.all(item -> !mentions_variable(state, written: item)) {
     typed := type_node(mut state, written: written(position, form: WrittenBracket { base, items }))
     return Typed { expression: typed.expression, type_: kind }
   }
@@ -2160,6 +2172,18 @@ fn applied_type_value(
   for item in items {
     if place_root(state, written: item) is Some(_) {
       mut arguments.push(check(mut state, written: item, expected: kind))
+    } else if mentions_variable(state, written: item) {
+      match item.form {
+        WrittenBracket { base: inner, items: inner_items } => mut arguments.push(
+          applied_type_value(
+            mut state,
+            position: item.position,
+            base:     inner,
+            items:    inner_items,
+          ).expression,
+        ),
+        _ => mut arguments.push(check(mut state, written: item, expected: kind)),
+      }
     } else {
       mut arguments.push(type_node(mut state, written: item).expression)
     }

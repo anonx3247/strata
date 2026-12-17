@@ -1741,6 +1741,14 @@ fn machine_fact(index: Index, key: Id) -> Int? {
 
 /// One of core's integer primitives on integer values: `Add.s64.add`, `Ord.Int.lt`, `.u8.wrapping_add`.
 fn primitive(e: Evaluation, name: String, values: []Value, result_type: Expression) -> Flow {
+  if name.starts_with("Eq.") && (name.ends_with(".eq") || name.ends_with(".ne")) {
+    match (values.get(0), values.get(1)) {
+      (Some(left), Some(right)) => if !(left.form is IntegerValue) || name.starts_with("Eq..") {
+        return truth_value(e, true_: same(left, right) == name.ends_with(".eq"), type_: None)
+      },
+      _ => (),
+    }
+  }
   parts := name.split(".")
   if parts.len() != 3 {
     return Stopped(NotYet { what: f"the primitive `{name}`" })
