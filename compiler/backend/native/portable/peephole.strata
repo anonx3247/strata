@@ -1,18 +1,10 @@
-//! Selected assembly made smaller: bit tests that only restate a bit become copies, a branch on a comparison made in its block compares and branches at once, and writes no instruction reads are left out.
+//! Selected assembly made smaller: a branch on a comparison made in its block compares and branches at once, and writes no instruction reads are left out.
 
-use backend.mir.{
-  Comparison,
-  Equal,
-  NotEqual,
-  FloatLess,
-  FloatLessOrEqual,
-  AndBits,
-  DivideSigned,
-  DivideUnsigned,
-}
+use backend.mir.{Comparison, NotEqual, FloatLess, FloatLessOrEqual, AndBits, DivideSigned, DivideUnsigned}
 use backend.native.portable.assembly.{
   AssemblyRoutine,
   Block,
+  End,
   Instruction,
   Register,
   Virtual,
@@ -24,203 +16,124 @@ use backend.native.portable.assembly.{
   SymbolAddress,
   CellAddress,
   ThreadRegister,
+  Call,
   BranchIf,
   BranchCompared,
   register_read,
   register_written,
 }
 
-/// What a block knows of a virtual register at a point of it: each fact holds while its stamp is the block's number (one more than its index) and the register is not written again.
-type Facts = {
-  constant_stamp: []u32,
-  constant:       []Int,
-  bit_stamp:      []u32,
-  compare_stamp:  []u32,
-  comparison:     []Comparison,
-  left:           []Register,
-  right:          []Register,
-  compare_at:     []usize,
-  written_stamp:  []u32,
-  written_at:     []usize,
-}
-
-/// `routine` with its blocks rewritten (`rewritten`), then each pure write of a register no instruction reads left out (`without_dead_writes`).
+/// `routine` with each branch on a comparison its block makes branching on the comparison itself (`fused`), then each pure write of a register no instruction reads left out (`without_dead_writes`).
 pub fn simplified(routine: AssemblyRoutine) -> AssemblyRoutine {
-  size := usize(routine.registers)
-  mut facts := Facts {
-    constant_stamp: [0 for _ in 0..size],
-    constant: [0 for _ in 0..size],
-    bit_stamp: [0 for _ in 0..size],
-    compare_stamp: [0 for _ in 0..size],
-    comparison: [Equal for _ in 0..size],
-    left: [Virtual(0) for _ in 0..size],
-    right: [Virtual(0) for _ in 0..size],
-    compare_at: [0 for _ in 0..size],
-    written_stamp: [0 for _ in 0..size],
-    written_at: [0 for _ in 0..size],
-  }
-  mut blocks: []Block = []
-  mut stamp: u32 = 1
-  for block in routine.blocks {
-    mut blocks.push(rewritten(block, stamp, mut facts))
-    stamp += 1
-  }
-  without_dead_writes(routine: AssemblyRoutine { ...routine, blocks })
+  without_dead_writes(
+    routine: AssemblyRoutine {
+      ...routine,
+      blocks: [Block { instructions: block.instructions, end: fused(block) } for block in routine.blocks],
+    },
+  )
 }
 
-/// `block` with each bit test that restates a bit made a copy, and its branch on a comparison of the block made a compare-and-branch, the facts stamped `stamp`.
-fn rewritten(block: Block, stamp: u32, mut facts: Facts) -> Block {
-  mut instructions: []Instruction = []
-  for instruction in block.instructions {
-    simpler := simpler_instruction(instruction, stamp, facts)
-    learned(mut facts, instruction: simpler, stamp, at: instructions.len())
-    mut instructions.push(simpler)
-  }
-  end := match block.end {
-    BranchIf { condition, then, otherwise } => match comparison_held(
-      facts,
-      register: condition,
-      stamp,
-    ) {
-      Some((comparison, left, right)) => BranchCompared { comparison, left, right, then, otherwise },
-      None => block.end,
+/// The end of `block`: a branch on a register that holds the bit of an integer comparison of the block (through copies, `bit != 0` and `1 & bit`) becomes a branch on that comparison, when no instruction after it writes its operands or calls.
+fn fused(block: Block) -> End {
+  match block.end {
+    BranchIf { condition, then, otherwise } => {
+      count := block.instructions.len()
+      match compared_bit(instructions: block.instructions, register: condition, before: count, depth: 8) {
+        Some((comparison, left, right, at)) => if untouched_after(
+          instructions: block.instructions,
+          registers: [left, right],
+          after: at,
+        ) {
+          BranchCompared { comparison, left, right, then, otherwise }
+        } else {
+          block.end
+        },
+        None => block.end,
+      }
     },
     other => other,
   }
-  Block { instructions, end }
 }
 
-/// The instruction a copy can replace: `1 & bit` and `bit != 0` restate `bit`.
-fn simpler_instruction(instruction: Instruction, stamp: u32, facts: Facts) -> Instruction {
-  match instruction {
-    Arithmetic { into, operator: AndBits, left, right } => {
-      if constant_of(facts, register: left, stamp) == Some(1) && is_bit(facts, register: right, stamp) {
-        return Copy { into, from: right }
-      }
-      if constant_of(facts, register: right, stamp) == Some(1) && is_bit(facts, register: left, stamp) {
-        return Copy { into, from: left }
-      }
-      instruction
-    },
-    CompareInto { into, comparison: NotEqual, left, right } => {
-      if constant_of(facts, register: right, stamp) == Some(0) && is_bit(facts, register: left, stamp) {
-        return Copy { into, from: left }
-      }
-      if constant_of(facts, register: left, stamp) == Some(0) && is_bit(facts, register: right, stamp) {
-        return Copy { into, from: right }
-      }
-      instruction
-    },
-    _ => instruction,
+/// The integer comparison whose bit `register` holds just before place `before`, with the place of the comparison, following at most `depth` copies and bit tests.
+fn compared_bit(instructions: []Instruction, register: Register, before: usize, depth: usize) -> (Comparison, Register, Register, usize)? {
+  if depth == 0 {
+    return None
   }
-}
-
-/// Records what `instruction`, at place `at` of its block, makes known of the register it writes.
-fn learned(mut facts: Facts, instruction: Instruction, stamp: u32, at: usize) {
-  match register_written(instruction) {
-    Some(Virtual(number)) => {
-      index := usize(number)
-      if index >= facts.written_stamp.len() {
-        return
+  at := last_write(instructions, register, before)?
+  match instructions.get(at)? {
+    CompareInto { comparison: NotEqual, left, right, .. } => {
+      if constant_before(instructions, register: right, before: at) == Some(0) {
+        return compared_bit(instructions, register: left, before: at, depth: depth - 1)
       }
-      (constant, bit, compared) := match instruction {
-        Constant { value, .. } => (Some(value), value == 0 || value == 1, None),
-        Copy { from, .. } => (
-          constant_of(facts, register: from, stamp),
-          is_bit(facts, register: from, stamp),
-          comparison_held(facts, register: from, stamp),
-        ),
-        CompareInto { comparison, left, right, .. } => (
-          None,
-          true,
-          if comparison == FloatLess || comparison == FloatLessOrEqual {
-            None
-          } else {
-            Some((comparison, left, right))
-          },
-        ),
-        OverflowInto { .. } => (None, true, None),
-        _ => (None, false, None),
+      if constant_before(instructions, register: left, before: at) == Some(0) {
+        return compared_bit(instructions, register: right, before: at, depth: depth - 1)
       }
-      compare_place := match instruction {
-        Copy { from: Virtual(source), .. } => facts.compare_at.get(usize(source)) or at,
-        _ => at,
-      }
-      facts.written_stamp[index] = stamp
-      facts.written_at[index] = at
-      facts.constant_stamp[index] = match constant {
-        Some(value) => {
-          facts.constant[index] = value
-          stamp
-        },
-        None => 0,
-      }
-      facts.bit_stamp[index] = if bit {
-        stamp
-      } else {
-        0
-      }
-      facts.compare_stamp[index] = match compared {
-        Some((comparison, left, right)) => {
-          facts.comparison[index] = comparison
-          facts.left[index] = left
-          facts.right[index] = right
-          facts.compare_at[index] = compare_place
-          stamp
-        },
-        None => 0,
-      }
-      ()
+      Some((NotEqual, left, right, at))
     },
-    _ => {},
-  }
-}
-
-/// The word `register` holds, when the block knows it.
-fn constant_of(facts: Facts, register: Register, stamp: u32) -> Int? {
-  match register {
-    Virtual(number) => if (facts.constant_stamp.get(usize(number)) or 0) == stamp {
-      facts.constant.get(usize(number))
+    CompareInto { comparison, left, right, .. } => if comparison == FloatLess || comparison == FloatLessOrEqual {
+      None
     } else {
+      Some((comparison, left, right, at))
+    },
+    Copy { from, .. } => compared_bit(instructions, register: from, before: at, depth: depth - 1),
+    Arithmetic { operator: AndBits, left, right, .. } => {
+      if constant_before(instructions, register: left, before: at) == Some(1) {
+        return compared_bit(instructions, register: right, before: at, depth: depth - 1)
+      }
+      if constant_before(instructions, register: right, before: at) == Some(1) {
+        return compared_bit(instructions, register: left, before: at, depth: depth - 1)
+      }
       None
     },
     _ => None,
   }
 }
 
-/// Whether the block knows `register` holds 0 or 1.
-fn is_bit(facts: Facts, register: Register, stamp: u32) -> Bool {
-  match register {
-    Virtual(number) => (facts.bit_stamp.get(usize(number)) or 0) == stamp,
-    _ => false,
+/// The word a virtual `register` holds just before place `before`, when the block builds it there (through copies).
+fn constant_before(instructions: []Instruction, register: Register, before: usize) -> Int? {
+  at := last_write(instructions, register, before)?
+  match instructions.get(at)? {
+    Constant { value, .. } => Some(value),
+    Copy { from, .. } => constant_before(instructions, register: from, before: at),
+    _ => None,
   }
 }
 
-/// The comparison whose bit `register` holds, when its operands still hold what it compared.
-fn comparison_held(facts: Facts, register: Register, stamp: u32) -> (Comparison, Register, Register)? {
-  number := match register {
-    Virtual(number) => usize(number),
+/// The place of the last instruction before `before` that writes the virtual `register`.
+fn last_write(instructions: []Instruction, register: Register, before: usize) -> usize? {
+  match register {
+    Virtual(_) => {},
     _ => return None,
   }
-  if (facts.compare_stamp.get(number) or 0) != stamp {
-    return None
+  mut at := before
+  while at > 0 {
+    at -= 1
+    match instructions.get(at) {
+      Some(instruction) => if register_written(instruction) == Some(register) {
+        return Some(at)
+      },
+      None => return None,
+    }
   }
-  left := facts.left.get(number) or register
-  right := facts.right.get(number) or register
-  at := facts.compare_at.get(number) or 0
-  if written_since(facts, register: left, stamp, at) || written_since(facts, register: right, stamp, at) {
-    return None
-  }
-  Some((facts.comparison.get(number) or Equal, left, right))
+  None
 }
 
-/// Whether `register` was written in the block after place `at`: an argument or result register counts as written.
-fn written_since(facts: Facts, register: Register, stamp: u32, at: usize) -> Bool {
-  match register {
-    Virtual(number) => (facts.written_stamp.get(usize(number)) or 0) == stamp
-      && (facts.written_at.get(usize(number)) or 0) > at,
-    _ => true,
+/// Whether no instruction after place `after` writes one of `registers` or calls.
+fn untouched_after(instructions: []Instruction, registers: []Register, after: usize) -> Bool {
+  for at in after + 1..instructions.len() {
+    match instructions.get(at) {
+      Some(Call { .. }) => return false,
+      Some(instruction) => match register_written(instruction) {
+        Some(written) => if registers.contains(written) {
+          return false
+        },
+        None => {},
+      },
+      None => {},
+    }
   }
+  true
 }
 
 /// `routine` without the pure instructions whose register no instruction or block end reads, each block walked backward so a chain of them goes at once.
