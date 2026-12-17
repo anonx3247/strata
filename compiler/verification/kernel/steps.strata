@@ -1,6 +1,7 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
 
 use verification.kernel.core.{
+  KernelError,
   Term,
   Variable,
   Pi,
@@ -50,6 +51,7 @@ use verification.kernel.core.{
 }
 use verification.kernel.names.{
   NamedTerm,
+  NormalForms,
   Name,
   ForAll,
   Library,
@@ -337,12 +339,7 @@ fn by_distinct_booleans(library: Library, goal: Goal, statement: Term) -> Term? 
       return Ok(None)
     },
   }
-  premise := normalize(
-    environment: library.environment,
-    term:        domain,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return Ok(None) }
+  premise := normal_form(library, term: domain) except error { return Ok(None) }
   (carrier, left, right) := equality_sides(premise) or { return Ok(None) }
   bool := library_term(library, name: "Bool", goal)!
   truth := library_term(library, name: "true", goal)!
@@ -469,12 +466,7 @@ fn hypothesis_parts(library: Library, goal: Goal, statements: []Term?) -> [](Ter
       }
     } else {
       for leaf in leaves {
-        match normalize(
-          environment: library.environment,
-          term:        leaf.0,
-          fuel:        1000,
-          known:       library.foldings,
-        ) {
+        match normal_form(library, term: leaf.0) {
           Ok(normal) => {
             mut parts.push((normal, leaf.1))
           },
@@ -512,12 +504,7 @@ fn written_parts(library: Library, goal: Goal) -> [](Term, Term) {
 
 /// The goal `left == right` closed by a hypothesis part `T.same(left, right) == true`, as written, and `T.same_gives`.
 fn by_same_value(library: Library, goal: Goal) -> Term? {
-  wanted := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return None }
+  wanted := normal_form(library, term: goal.statement) except error { return None }
   (_, left, right) := equality_sides(wanted)?
   bool := library.table.get("Bool")?
   truth := library.table.get("true")?
@@ -531,18 +518,8 @@ fn by_same_value(library: Library, goal: Goal) -> Term? {
       continue
     }
     gives := same_gives(library, same: head) or continue
-    first := normalize(
-      environment: library.environment,
-      term:        arguments[0],
-      fuel:        1000,
-      known:       library.foldings,
-    ) except error { continue }
-    second := normalize(
-      environment: library.environment,
-      term:        arguments[1],
-      fuel:        1000,
-      known:       library.foldings,
-    ) except error { continue }
+    first := normal_form(library, term: arguments[0]) except error { continue }
+    second := normal_form(library, term: arguments[1]) except error { continue }
     if first == left && second == right {
       return apply(function: gives, arguments: [arguments[0], arguments[1], part.1])
     }
@@ -630,12 +607,7 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
     },
     None => {},
   }
-  match normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) {
+  match normal_form(library, term: goal.statement) {
     Ok(wanted) => {
       for leaf in known {
         if leaf.0 == wanted {
@@ -643,12 +615,7 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
         }
       }
       for part in written_parts(library, goal) {
-        normal := normalize(
-          environment: library.environment,
-          term:        part.0,
-          fuel:        1000,
-          known:       library.foldings,
-        ) except error { continue }
+        normal := normal_form(library, term: part.0) except error { continue }
         if normal == wanted {
           return part.1
         }
@@ -1503,12 +1470,7 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
   if written.0 != bool {
     return []
   }
-  normal := match normalize(
-    environment: library.environment,
-    term:        statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) {
+  normal := match normal_form(library, term: statement) {
     Ok(term) => term,
     Err(_) => {
       return []
@@ -1765,21 +1727,11 @@ fn hypothesis_as_written(goal: Goal, statement: Term) -> Term? {
 
 /// The variable of a hypothesis of `goal` whose normal form is `statement`'s.
 fn hypothesis_proof(library: Library, goal: Goal, statement: Term) -> Term? {
-  wanted := normalize(
-    environment: library.environment,
-    term:        statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return None }
+  wanted := normal_form(library, term: statement) except error { return None }
   size := goal.context.len()
   for position in 0..size {
     stated := lift(term: goal.context[position], amount: size - position, cutoff: 0)
-    normal := normalize(
-      environment: library.environment,
-      term:        stated,
-      fuel:        1000,
-      known:       library.foldings,
-    ) except error { continue }
+    normal := normal_form(library, term: stated) except error { continue }
     if normal == wanted {
       return Variable(size - 1 - position)
     }
@@ -1798,12 +1750,7 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
   if !reaches(environment: library.environment, term: goal.statement, part: find) {
     return []
   }
-  read := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return [] }
+  read := normal_form(library, term: goal.statement) except error { return [] }
   lookups := lookups_of(term: read, find)
   if lookups.len() == 0 {
     return []
@@ -1920,12 +1867,7 @@ fn filter_facts(library: Library, goal: Goal) -> [](Term, Term) {
   if !reaches(environment: library.environment, term: goal.statement, part: filter) {
     return []
   }
-  read := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return [] }
+  read := normal_form(library, term: goal.statement) except error { return [] }
   filters := applications_of(term: read, function: filter, count: 3)
   if filters.len() == 0 {
     return []
@@ -2698,12 +2640,7 @@ fn value_split(library: Library, goal: Goal, step: Step) -> Term? {
   mut decided_values: []Term = []
   for position in 0..size {
     statement := lift(term: goal.context[position], amount: size - position, cutoff: 0)
-    normal := normalize(
-      environment: library.environment,
-      term:        statement,
-      fuel:        1000,
-      known:       library.foldings,
-    ) except error { statement }
+    normal := normal_form(library, term: statement) except error { statement }
     mut normal_context.push(normal)
     known: Term? = match equality_sides(normal) {
       Some((_, left, right)) => match (spine(left).0, spine(right).0) {
@@ -2741,12 +2678,7 @@ fn value_split(library: Library, goal: Goal, step: Step) -> Term? {
       }
     }
   }
-  normal_goal := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { goal.statement }
+  normal_goal := normal_form(library, term: goal.statement) except error { goal.statement }
   mut in_goal: []Term = []
   deciding_values(term: normal_goal, bool_id, operations, found: mut in_goal)
   in_goal = undecided(values: in_goal, decided: decided_values)
@@ -3278,12 +3210,9 @@ fn state_generalized_split(
   position := found or { return split(library, goal, subject, arms) }
   index := size - 1 - position
   fold := library_term(library, name: "fold_until", goal)!
-  normal := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return refused_goal(library, step: "match", goal, error) }
+  normal := normal_form(library, term: goal.statement) except error {
+    return refused_goal(library, step: "match", goal, error)
+  }
   match fold_start(term: normal, fold, subject: index, depth: 0) {
     None => split(library, goal, subject, arms),
     Some((carrier, start)) => {
@@ -3407,6 +3336,58 @@ fn chained(
   }
 }
 
+/// `term` in normal form (`normalize` at fuel 1000 with the library's foldings), taken from the law's `normal_forms` when found there before.
+fn normal_form(library: Library, term: Term) -> Term ! KernelError {
+  forms := match library.normal_forms {
+    Some(found) => found,
+    None => {
+      return normalize(environment: library.environment, term, fuel: 1000, known: library.foldings)
+    },
+  }
+  hash := term_hash(term)
+  stored := forms.cell.lock(mut entries -> entries.get(hash))
+  match stored {
+    Some(pairs) => {
+      for pair in pairs {
+        if pair.0 == term {
+          return pair.1
+        }
+      }
+    },
+    None => (),
+  }
+  normal := normalize(environment: library.environment, term, fuel: 1000, known: library.foldings)!
+  forms.cell.lock(mut entries -> {
+    pairs := entries.get(hash) or []
+    mut entries.insert(key: hash, value: pairs + [(term, normal)])
+  })
+  normal
+}
+
+/// A hash of `term`'s shape: equal terms hash alike.
+fn term_hash(term: Term) -> u64 {
+  match term {
+    Variable(index) => u64(index).wrapping_mul(31).wrapping_add(1),
+    Constant(id) => u64(id).wrapping_mul(37).wrapping_add(2),
+    Sort(level) => u64(level).wrapping_add(3),
+    Pi { domain, body } => term_hash(term: domain).wrapping_mul(1000003).wrapping_add(
+      term_hash(term: body),
+    ).wrapping_add(5),
+    Lambda { domain, body } => term_hash(term: domain).wrapping_mul(1000033).wrapping_add(
+      term_hash(term: body),
+    ).wrapping_add(7),
+    Apply { function, argument } => term_hash(term: function).wrapping_mul(1000037).wrapping_add(
+      term_hash(term: argument),
+    ).wrapping_add(11),
+    Inductive(id) => u64(id).wrapping_mul(41).wrapping_add(13),
+    Constructor { inductive, index } => u64(inductive).wrapping_mul(43).wrapping_add(
+      u64(index),
+    ).wrapping_add(17),
+    Recursor { inductive, .. } => u64(inductive).wrapping_mul(47).wrapping_add(19),
+    _ => 23,
+  }
+}
+
 /// The library with the law `name`: `statement`, proven by `steps` with its leading binders as the variables and hypotheses, checked by `kernel_core.prove`, and added as a constant by `define`. Gives the theorem too.
 pub fn proven(
   library: Library,
@@ -3448,9 +3429,10 @@ pub fn proven(
     },
     None => (),
   }
-  reading := with_foldings(library, term: statement_) except error {
+  read := with_foldings(library, term: statement_) except error {
     return refused_goal(library, step: name, goal: whole, error)
   }
+  reading := Library { ...read, normal_forms: NormalForms { cell: mutex(Dict {}) } }
   proof := introduced(
     library: reading,
     goal:    whole,
