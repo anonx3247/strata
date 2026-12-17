@@ -184,6 +184,22 @@ use verification.kernel.names.{
   Additions,
   AddedConstant,
 }
+use verification.kernel.kept_members.{
+  MembersRead,
+  KeptMembers,
+  every_member,
+  only_named,
+  is_restricted,
+  kept_of,
+  skips_while_lemmas,
+  read_so_far,
+  begin_reads,
+  end_reads,
+  note_reads,
+  joined_reads,
+  sums_read,
+  keeps_same,
+}
 use verification.kernel.kept_additions.{
   CommonBase,
   KeptAddition,
@@ -286,8 +302,6 @@ pub type Translator = {
   integer_recursive: []String,
   /// The lemmas of the range loops read so far in the function being made now.
   loop_lemmas: []String,
-  /// Whether `while` loops get no lemma: the law being proven is proven by `compute` alone, which never reads one.
-  while_lemmas_skipped: Bool,
   /// The variables each loop lemma is for, by the lemma's name.
   loop_lemma_variables: Dict[String, []String],
   /// Why the kernel refused each range loop lemma or invariant it refused, in the function being made now.
@@ -302,8 +316,8 @@ pub type Translator = {
   integer_recursion: IntegerRecursion?,
   /// The parts of the function just read with fuel whose rounds are its integer measure plus one.
   fuel_recursion: FuelRecursion?,
-  /// While a law is proven over the members it names: the key texts of every definition and member its definitions name, through any number of definitions. A sum then keeps only the members named, and one more member holding a value of an opaque type for the others (SPEC.md 8.5).
-  named: Dict[String, Bool]?,
+  /// What of each sum's members is translated. While a law is proven over the members it names, a sum keeps only those named by the definitions its definitions name, through any number of definitions, and one more member holding a value of an opaque type for the others (SPEC.md 8.5).
+  kept: KeptMembers,
   /// How each function uses memory, by its key text: 0 not at all, 1 it reads it, 2 it writes it (`memory_use`).
   memory_uses: Dict[String, Int],
   /// The functions known by their contract, by key text: a function with a loop or one that calls itself, whose `ensures` and termination the ladder proved. The kernel takes one with a loop as a function of which it knows only its `ensures`, and one that calls itself as its definition and its `ensures` (`ensures_known`), on the word of the oracle `the ladder's proof of F's ensures`.
@@ -322,16 +336,12 @@ pub type Translator = {
   requested: Set[Request],
   /// Whether a shared translation is being taken in: what it changes is not logged again.
   taking_in: Bool,
-  /// What the innermost open request read of the members a law keeps.
-  restriction: Restriction,
   /// The requests made in this copy.
   answered: Dict[Request, Answered],
   /// The types the kernel's integers stand for, asked about so far.
   standing: Dict[Id, NamedTerm],
   /// The request that added each constant and inductive type, by library name.
   made_by: Dict[String, Request],
-  /// Which members of each sum asked about this copy keeps (`kept_text`).
-  kept_texts: Dict[Id, String],
   /// The library name of the function being made, "" outside one, and how many loop lemmas were named after it.
   lemma_owner:  String,
   lemmas_named: Int,
@@ -351,14 +361,11 @@ type Request =
 /// A request being made: how many definitions and types were being made before it, and whether other copies may take its translation.
 type Open = { request: Request, busy: usize, making: usize, shareable: Bool }
 
-/// What a translation read of the members a law keeps: the sums it took the members of, and whether it asked if `while` loops get lemmas.
-type Restriction = { sums: Set[Id], while_lemmas: Bool }
-
 /// Why a request can't be met, as every copy is told it.
 type Failure = { step: String, goal: String, reason: String }
 
 /// A request made in this copy: its term or why there is none, what it read of the members kept, and the requests it made in turn.
-type Answered = { outcome: NamedTerm ! Failure, restriction: Restriction, through: []Request }
+type Answered = { outcome: NamedTerm ! Failure, read: MembersRead, through: []Request }
 
 /// One change of the translator, as it happens.
 type Change =
@@ -377,13 +384,11 @@ type KeptChange =
 
 /// What a request changed in one copy, for the copies that keep the same members of the sums it read.
 type Translation = {
-  outcome:      NamedTerm ! Failure,
-  kept_members: [](Id, String),
-  /// Whether `while` lemmas were skipped, when the translation asked.
-  while_lemmas_skipped: Bool?,
-  reads:                []Id,
-  through:              []Request,
-  changes:              []KeptChange,
+  outcome: NamedTerm ! Failure,
+  read:    MembersRead,
+  reads:   []Id,
+  through: []Request,
+  changes: []KeptChange,
 }
 
 /// The translations made in a run, by request and, for a conversion, the uses made before it; and what the copies' libraries have in common.
@@ -611,7 +616,6 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
     read_when_refused: Dict {},
     integer_recursive: [],
     loop_lemmas: [],
-    while_lemmas_skipped: false,
     loop_lemma_variables: Dict {},
     loop_refusals: [],
     loop_refusals_of: Dict {},
@@ -619,7 +623,7 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
     invariant_loops_of: Dict {},
     integer_recursion: None,
     fuel_recursion: None,
-    named: None,
+    kept: every_member(),
     memory_uses: Dict {},
     contracts_proven: Set {},
     laws_proven: Set {},
@@ -629,11 +633,9 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
     logged: 0,
     requested: Set {},
     taking_in: false,
-    restriction: no_restriction(),
     answered: Dict {},
     standing: Dict {},
     made_by: Dict {},
-    kept_texts: Dict {},
     lemma_owner: "",
     lemmas_named: 0,
   }
@@ -658,20 +660,6 @@ pub fn with_ladder_proven(t: Translator, contracts_proven, laws_proven: Set[Stri
 /// `t` with the library `library`, which holds an oracle's answer the other copies lack, so it shares no translation.
 pub fn with_answered_library(t: Translator, library: Library) -> Translator {
   Translator { ...t, library, translations: None }
-}
-
-/// Nothing read of the members a law keeps.
-fn no_restriction() -> Restriction {
-  Restriction { sums: empty_set(), while_lemmas: false }
-}
-
-/// What `first` or `second` read.
-fn joined(first, second: Restriction) -> Restriction {
-  mut sums := first.sums
-  for sum in second.sums {
-    mut sums.insert(sum)
-  }
-  Restriction { sums, while_lemmas: first.while_lemmas || second.while_lemmas }
 }
 
 /// Whether what `t` changes now belongs to a request that may be shared.
@@ -752,9 +740,9 @@ fn log_present(mut t: Translator, name: String) {
 }
 
 /// Notes for the request being made that it made `request`, which read `read`.
-fn log_request(mut t: Translator, request: Request, read: Restriction) {
+fn log_request(mut t: Translator, request: Request, read: MembersRead) {
   if logs(t) {
-    t.restriction = joined(first: t.restriction, second: read)
+    note_reads(kept: mut t.kept, read)
     if !t.requested.contains(request) {
       log_additions(mut t)
       mut t.requested.insert(request)
@@ -800,39 +788,15 @@ fn unshared(mut t: Translator) {
   t.opened = [Open { ...one, shareable: false } for one in t.opened]
 }
 
-/// Which members the copy keeps of the sum `key`: `1` or `0` for each, in order.
-fn kept_text(mut t: Translator, key: Id) -> String {
-  match t.kept_texts.get(key) {
-    Some(text) => text,
-    None => {
-      text := join(
-        parts:     [if keeps_member(t, member) {
-          "1"
-        } else {
-          "0"
-        } for member in all_members(t, key)],
-        separator: "",
-      )
-      mut t.kept_texts.insert(key, value: text)
-      text
-    },
-  }
-}
-
 /// Whether `translation`, made in another copy, is what this copy would make: it keeps the same members of each sum the translation read.
-fn translation_fits(mut t: Translator, translation: Translation) -> Bool {
-  match translation.while_lemmas_skipped {
-    Some(skipped) => if skipped != t.while_lemmas_skipped {
-      return false
-    },
-    None => {},
-  }
-  for (sum, kept) in translation.kept_members {
-    if kept_text(mut t, key: sum) != kept {
-      return false
-    }
-  }
-  true
+fn translation_fits(t: Translator, translation: Translation) -> Bool {
+  keeps_same(
+    kept:    t.kept,
+    read:    translation.read,
+    members: [member_names(t, members: all_members(t, key)) for key in sums_read(
+      read: translation.read,
+    )],
+  )
 }
 
 /// The uses made before `request` when it is a conversion, which what it adds depends on.
@@ -855,7 +819,7 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
   }
   match t.answered.get(request) {
     Some(known) => {
-      log_request(mut t, request, read: known.restriction)
+      log_request(mut t, request, read: known.read)
       return told(outcome: known.outcome)
     },
     None => {},
@@ -880,17 +844,16 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
   log_additions(mut t)
   start := t.log.len()
   outer_requested := t.requested
-  outer_restriction := t.restriction
+  outer_read := begin_reads(kept: mut t.kept)
   outer_taking_in := t.taking_in
   outer_reading := t.reading
   t.requested = Set {}
-  t.restriction = no_restriction()
   t.reading = []
   shared_key := (request, uses_before(t, request))
   candidates := translations.cell.lock(mut made -> made.get(shared_key) or [])
   mut fitting: Arc[Translation]? = None
   for candidate in candidates {
-    if fitting is None && translation_fits(mut t, translation: candidate.held()) {
+    if fitting is None && translation_fits(t, translation: candidate.held()) {
       fitting = Some(candidate)
     }
   }
@@ -933,14 +896,14 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
   }
   t.reading = joined_ids(first: outer_reading, second: t.reading)
   if t.answered.get(request) is Some(known) {
-    read := known.restriction
+    read := known.read
     t.log = t.log.take(start)
     t.requested = outer_requested
-    t.restriction = outer_restriction
+    end_reads(kept: mut t.kept, before: outer_read)
     t.logged = t.library.additions.made.len()
     log_request(mut t, request, read)
   } else {
-    t.restriction = joined(first: outer_restriction, second: t.restriction)
+    note_reads(kept: mut t.kept, read: outer_read)
     mut requested := outer_requested
     for one in t.requested {
       mut requested.insert(one)
@@ -1009,34 +972,25 @@ fn made_request(
       _ => (),
     }
   }
-  restriction := t.restriction
-  answer(mut t, request, outcome, restriction, through, changes: facts_of(changes))
+  own_read := read_so_far(kept: t.kept)
+  answer(mut t, request, outcome, read: own_read, through, changes: facts_of(changes))
   if !shareable || request is TruncatedOf(_) {
     return
   }
   kept := kept_changes(t, changes, base: translations.base) or return
   rests_on := requests_rested_on(t, changes: kept, own, through) or return
-  mut read := restriction
+  mut read := own_read
   for other in rests_on {
     match t.answered.get(other) {
       Some(known) => {
-        read = joined(first: read, second: known.restriction)
+        read = joined_reads(first: read, second: known.read)
       },
       None => (),
     }
   }
-  mut kept_members_: [](Id, String) = []
-  for sum in read.sums {
-    mut kept_members_.push((sum, kept_text(mut t, key: sum)))
-  }
   made_ := Translation {
     outcome,
-    kept_members: kept_members_,
-    while_lemmas_skipped: if read.while_lemmas {
-      t.while_lemmas_skipped
-    } else {
-      None
-    },
+    read,
     reads: t.reading,
     through: rests_on + through,
     changes: [KeptAsk(other) for other in rests_on] + kept,
@@ -1067,18 +1021,18 @@ fn answer(
   mut t: Translator,
   request: Request,
   outcome: NamedTerm ! Failure,
-  restriction: Restriction,
+  read: MembersRead,
   through: []Request,
   changes: []Learning,
 ) {
-  mut t.answered.insert(key: request, value: Answered { outcome, restriction, through })
+  mut t.answered.insert(key: request, value: Answered { outcome, read, through })
   for fact in changes {
     match fact {
       TypeKnown { key, id: made, info } => match made {
         Some(id) => if !t.answered.contains(TypeOf(id)) && t.types.contains(key) {
           mut t.answered.insert(
             key:   TypeOf(id),
-            value: Answered { outcome: Name(info.name), restriction, through: [request] },
+            value: Answered { outcome: Name(info.name), read, through: [request] },
           )
         },
         None => (),
@@ -1184,17 +1138,13 @@ fn taken_in(
     }
   }
   t.reading = translation.reads.copy()
-  mut sums: Set[Id] = empty_set()
-  for (sum, _) in translation.kept_members {
-    mut sums.insert(sum)
-  }
   answer(
     mut t,
     request,
-    outcome:     translation.outcome.copy(),
-    restriction: Restriction { sums, while_lemmas: translation.while_lemmas_skipped is Some(_) },
-    through:     translation.through.copy(),
-    changes:     facts,
+    outcome: translation.outcome.copy(),
+    read:    translation.read.copy(),
+    through: translation.through.copy(),
+    changes: facts,
   )
   told(outcome: translation.outcome)
 }
@@ -1565,7 +1515,7 @@ fn owner_asked(mut t: Translator, member: Id) {
     unshared_since_made(mut t, text: owner_text)
     match owning_sum(t, member) {
       Some(owner) => match t.answered.get(TypeOf(owner)) {
-        Some(known) => log_request(mut t, request: TypeOf(owner), read: known.restriction),
+        Some(known) => log_request(mut t, request: TypeOf(owner), read: known.read),
         None => (),
       },
       None => (),
@@ -1654,8 +1604,7 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
     Some(found) => match found.1.form {
       TypeDefinition { type_parameters, value, .. } => match value.form {
         SumType { members } => {
-          plan := group_for(t, key)
-          log_sums(mut t, sums: plan.2)
+          plan := group_for(mut t, key)
           if plan.0.len() > 1 || plan.1.len() > 0 {
             added_group(mut t, members: plan.0, uses: plan.1)!
           } else {
@@ -1676,8 +1625,7 @@ fn named_type_made(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
           Name(name)
         },
         RecordType { .. } => {
-          plan := group_for(t, key)
-          log_sums(mut t, sums: plan.2)
+          plan := group_for(mut t, key)
           if plan.0.len() > 1 || plan.1.len() > 0 {
             added_group(mut t, members: plan.0, uses: plan.1)!
           } else {
@@ -1950,27 +1898,24 @@ fn all_members(t: Translator, key: Id) -> []Expression {
 
 /// The members of the sum `sum` that the law being proven names, all of them when no law restricts.
 fn kept_members(mut t: Translator, sum: Id, members: []Expression) -> []Expression {
-  log_sums(mut t, sums: [sum])
-  members.filter(member -> keeps_member(t, member))
-}
-
-/// Notes for the request being made that it read which members of `sums` the copy keeps.
-fn log_sums(mut t: Translator, sums: []Id) {
-  if logs(t) {
-    for sum in sums {
-      mut t.restriction.sums.insert(sum)
+  names := member_names(t, members)
+  told := kept_of(kept: mut t.kept, sum, members: names)
+  mut kept: []Expression = []
+  for position in 0..members.len() {
+    if told.get(position) or true {
+      mut kept.push(members[position])
     }
   }
+  kept
 }
 
-/// Whether the copy keeps the member `member` of a sum.
-fn keeps_member(t: Translator, member: Expression) -> Bool {
-  named := t.named or { return true }
-  match member.form {
-    Named { id, .. } => named.contains(key_text(id, table: t.index.table)),
-    Atom { id } => named.contains(key_text(id, table: t.index.table)),
-    _ => true,
-  }
+/// The key text of each of `members` that is a definition or an atom.
+fn member_names(t: Translator, members: []Expression) -> []String? {
+  [match member.form {
+    Named { id, .. } => Some(key_text(id, table: t.index.table)),
+    Atom { id } => Some(key_text(id, table: t.index.table)),
+    _ => None,
+  } for member in members]
 }
 
 /// The key texts of the definitions and members that `key`'s definition names, and theirs, through any number of definitions.
@@ -2085,8 +2030,20 @@ fn declared_fields(t: Translator, member: Id) -> (Module, Id, []Field)? {
   None
 }
 
+/// Whether `key` is a sum or record type definition with no type parameters.
+fn is_plain(t: Translator, key: Id) -> Bool {
+  match top_definition(t, key) {
+    Some(found) => match found.1.form {
+      TypeDefinition { type_parameters, value, .. } => type_parameters.len() == 0
+        && (value.form is SumType { .. } || value.form is RecordType { .. }),
+      _ => false,
+    },
+    None => false,
+  }
+}
+
 /// The members of a sum or record type definition with no type parameters.
-fn plain_members(t: Translator, key: Id) -> (Module, Definition, []Expression)? {
+fn plain_members(mut t: Translator, key: Id) -> (Module, Definition, []Expression)? {
   found := top_definition(t, key)?
   match found.1.form {
     TypeDefinition { type_parameters, value, .. } => {
@@ -2094,11 +2051,7 @@ fn plain_members(t: Translator, key: Id) -> (Module, Definition, []Expression)? 
         return None
       }
       match value.form {
-        SumType { members } => (
-          found.0,
-          found.1,
-          members.filter(member -> keeps_member(t, member)),
-        ),
+        SumType { members } => (found.0, found.1, kept_members(mut t, sum: key, members)),
         RecordType { .. } => (found.0, found.1, [value]),
         _ => None,
       }
@@ -2138,7 +2091,7 @@ fn references(t: Translator, type_: Expression, mut types: []Id, mut uses: [](St
   given := stripped(type_)
   match container_of(t, type_: given) {
     Some(usage) => {
-      if plain_members(t, key: usage.1) is Some(_) {
+      if is_plain(t, key: usage.1) {
         mut uses.push(usage)
         mut types.push(usage.1)
       }
@@ -2148,7 +2101,7 @@ fn references(t: Translator, type_: Expression, mut types: []Id, mut uses: [](St
   }
   match given.form {
     Global { key } => {
-      if plain_members(t, key) is Some(_) {
+      if is_plain(t, key) {
         mut types.push(key)
       }
     },
@@ -2163,7 +2116,7 @@ fn references(t: Translator, type_: Expression, mut types: []Id, mut uses: [](St
 }
 
 /// Every type the fields of `key`'s type reach, through any number of types, and the types each one's fields name directly.
-fn reached(t: Translator, key: Id) -> ([]Id, Dict[Id, []Id]) {
+fn reached(mut t: Translator, key: Id) -> ([]Id, Dict[Id, []Id]) {
   mut found: []Id = []
   mut seen: Set[Id] = Set {}
   mut named: Dict[Id, []Id] = Dict {}
@@ -2177,7 +2130,7 @@ fn reached(t: Translator, key: Id) -> ([]Id, Dict[Id, []Id]) {
         mut found.push(next)
       }
       first = false
-      match plain_members(t, key: next) {
+      match plain_members(mut t, key: next) {
         Some(definition) => {
           mut uses: [](String, Id) = []
           mut direct: []Id = []
@@ -2213,9 +2166,9 @@ fn reaching(named: Dict[Id, []Id], key: Id) -> Set[Id] {
   back
 }
 
-/// The types that must be made together with `key`'s: those it reaches that reach it back, itself first, and the containers that hold one of them inside another. A type that only holds itself directly is alone, with no containers. Last, every type whose members were read to tell.
-fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id), []Id) {
-  (found, edges) := reached(t, key)
+/// The types that must be made together with `key`'s: those it reaches that reach it back, itself first, and the containers that hold one of them inside another. A type that only holds itself directly is alone, with no containers.
+fn group_for(mut t: Translator, key: Id) -> ([]Id, [](String, Id)) {
+  (found, edges) := reached(mut t, key)
   back := reaching(named: edges, key)
   mut members := [key]
   for candidate in found {
@@ -2226,7 +2179,7 @@ fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id), []Id) {
   mut uses: [](String, Id) = []
   mut seen: []String = []
   for member in members {
-    match plain_members(t, key: member) {
+    match plain_members(mut t, key: member) {
       Some(definition) => {
         mut named: []Id = []
         mut held: [](String, Id) = []
@@ -2244,7 +2197,7 @@ fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id), []Id) {
       None => {},
     }
   }
-  (members, uses, [key] + found)
+  (members, uses)
 }
 
 /// Adds the types of a group as inductive types made together, each container at one of them as a member of its own. A group that can't be made leaves no trace.
@@ -2300,7 +2253,7 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
   mut declared: [](String, [](String, [](String, NamedTerm))) = []
   mut infos: []Learning = []
   for member in members {
-    definition := plain_members(t, key: member) or {
+    definition := plain_members(mut t, key: member) or {
       return unsupported(
         f"`{qualified(t, key: member)}`, a generic type that refers to itself through another type,",
       )
@@ -8266,10 +8219,9 @@ fn repeat_of(
       whole:   step_type,
     ),
   )
-  if logs(t) {
-    t.restriction.while_lemmas = true
-  }
-  with_lemma := invariants_read && invariant_terms.len() > 0 && !t.while_lemmas_skipped
+  with_lemma := !skips_while_lemmas(kept: mut t.kept)
+    && invariants_read
+    && invariant_terms.len() > 0
   if with_lemma {
     projected := rebound(mut t, changed, term: Name("repeat.state"))!
     read_while_lemma(
@@ -10806,18 +10758,19 @@ fn with_loop_refusals(t: Translator, reason: String) -> String {
 
 /// `t` with only the members of sums that the law `key` and the laws its proof calls name: the laws proven with it share its types, so its proof reuses their theorems.
 pub fn restricted_to(t: Translator, key: Id) -> Translator {
-  if t.named is Some {
+  if is_restricted(kept: t.kept) {
     return t
   }
-  Translator { ...t, while_lemmas_skipped: computed_only(t, key), named: names_reached(t, key) }
+  Translator {
+    ...t,
+    kept: only_named(named: names_reached(t, key), while_lemmas_skipped: computed_only(t, key)),
+  }
 }
 
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
 pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
-  if t.named is None {
-    mut restricted := t
-    restricted.named = Some(names_reached(t, key))
-    restricted.while_lemmas_skipped = computed_only(t, key)
+  if !is_restricted(kept: t.kept) {
+    mut restricted := restricted_to(t, key)
     match law_proven(t: mut restricted, key) {
       Ok(theorem) => {
         t.read_for = restricted.read_for
