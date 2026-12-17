@@ -83,3 +83,62 @@ So Option 1 (sums laid out with one release routine per word, unused words zero)
 2. **Sums held in place (Option 1)**: `sum_layout(S)`: tag word, then per member its plain fields and counted fields at positions shared by release routine; `machine_type(S) = Aggregate { n }`; build = `Assemble`, match = `ExtractWord`, atoms and other members write zeros in the counted words they don't use; `aggregate_parts` gets the sum's fixed `[]CountedWord`, so the count pass needs nothing. Limits: `n <= inline_limit()`, counted words `<= counted_limit()` (raise for sums only if measured worth it).
 3. **Recursive fields boxed at the place**: a field of type `S` inside `S` (or reaching `S`) holds a pointer to a block holding `S`'s words (one allocation where the member is built, as today's block). `reaching_itself` (branch unboxed-values) finds them.
 4. Equality, hash, text, debug, copy/unique/release/walk instances over the sum layout; contract values, closures, tasks box at the place (`boxes_aggregate`).
+
+## Status 2026-12-17 (afternoon): item 1 done, items 2-4 handed off
+
+### Item 1: PR #1855 (branch `list-items-in-place`)
+- A record held in place is a list item in its own words (`list_item`: `64 n` bits, core `item_bits` bound 512). The release, copy and walk routines visit each item's counted words (`item_words`, `item_word_offset`). In a walk, the position is re-read from a slot in each block, because MIR values do not cross blocks.
+- core's `retain`/`release` of an aggregate count each counted word: `ExtractWord`, then `set_kind` with the word's release, because the count pass reads the kind.
+- `counting_class` shares list bodies per release routine for aggregate items.
+- The routines below give or take the machine type rather than a word: hash/order `item` calls, value calls (closures), `strata$show`, `strata$less`, and a member used as a function. `note_parts` no longer boxes for lists, buffers or function types.
+- Measured on a cold self-build: blocks 208.9M -> 193.0M (Instruction, RecordField, Token and the parse `Ok` are gone). Instructions about even.
+- Not refreshed: core/collections proofs (bounds 128 -> 512).
+- Method: compilers built with `STRATA_NOTE_ALLOCATIONS=1`, cold run with `STRATA_ALLOCATIONS=1` and a fresh HOME. The base is a stage 2 of the merge-base source (`git archive` into scratch). A bootstrap after main moves needs a current seed (`STRATA_SEED=` a recent main build).
+- What still boxes `Expression` (traced with a temporary `dbg` in `note_tagged` callers): `Dict` items, and task copies/captures (`boxes_aggregate`).
+
+### Why Option 1 frees none of the big sum sites
+- Node: every member wraps one counted word in word 1, each with a different release routine. The positions conflict, so Node is not in place under Option 1. ExpressionNode is the largest site left, about 9.3M blocks.
+- Type / TypeIdentity: about 5-6 distinct releases (`[]Type`, `[]RecordField`, `[]FunctionParameter`, boxed `Type`, `Expression`'s words), so more than `counted_limit` 4. They are also recursive (item 3).
+- Option 1 covers only sums whose members line up (Result/Option of records in place, `Result[String, Error]`).
+
+### Decided (user via coordinator): the tag-switch counting
+- A sum held in place: `machine_type = Aggregate { n }`. Word 0 is the tag; each member's payload or fields are packed from word 1 (as the member's block lays them out, without the tag). n is the widest member.
+- Kind: `Counted { release: "strata$sum:<S>" }`. Lowering generates by-hand `strata$sum_dup:<S>` and `strata$sum_drop:<S>`. Each takes the n words, switches on word 0, and dups or drops that member's counted words (an atom has none).
+- In `backend.mir.parts` `spread_instruction`, a Dup/Drop of a value whose release has the `strata$sum:` prefix becomes a Call of that routine instead of per-word parts. When all members line up, keep Option 1: fixed `aggregate_parts`, inline. parts.strata is free (the count agent is done). Tell acc66891fd0792793 which functions change.
+- Existing pieces to extend: `tag_of` already reads word 0 of an aggregate. `InPair` (`wrap`/`unwrap`, `as_declared` pairing an atom with a zero word) is the 2-word precedent. Add a `Wrapper` for "in the sum's words" and make `as_declared` assemble atoms to n words.
+- Record members (TypeNamed { .. }) are tagged records today (`needs_tag`, block = tag + fields from word 1). Held in place, their aggregate is that block's words. Field reads become `ExtractWord(slot.word)`: block slots, no `-1`. Patterns, construction and field update need the same switch.
+- Per-instance routines to audit for the in-place layout: equality, hash, text/debug, order, copy, unique, release, walk (`member_shapes`, `parts_of`, `count_parts`). Contract values, closures captures and tasks box at the place (`boxes_aggregate`).
+- Item 3: a field reaching its own sum holds a pointer to a block of the sum's words, allocated where the member is built.
+
+### Leftovers
+- BUGS.md (in #1855): a comprehension that spawns inside `scope { }` stops lowering.
+- The scratchpad is shared between agents: keep files in a subfolder of your own (`scratchpad/ub` was this one's).
+
+## Status 2026-12-17 (evening): tag-switch sums, first cut (branch `sums-tag-switch`, worktree /Users/neosapien/dev/strata-sumswitch)
+
+Agreed with the lowering agent a06964246eda712aa: records keep one definition-only layout; the holder carries the tag. I own `wrapper_of`, `note_tagged`, `held_words`, `in_several_words`, `sum_kind` on this branch. Its follow-up `lower-once` (attempt loop removal) stacks on this branch once `needs_tag`/`confused` stay empty; ping it when the PR is up. Whole records listed in a sum are its part. It asked: box at the place, never feed `needs_tag` for sums (this first cut still feeds it, see below).
+
+### What the branch does (commit 2457dcd2a, builds a working stage 3; check-mir clean)
+- `fill_sum_words` (end of `fill_tables`): `sum_words: Dict[Id, usize]` for non-generic sums outside core/std, not distinct/align/atoms-only, every member an atom or a declared member whose payload is held `InBlock` (`word_wrapper_of`) or a record member; width = 1 + widest member's block words (`member_words`, `stored_words`), at most `sum_limit()` (4). A member field/payload that is itself a sum held in place is refused (`stored_in_words`). A record with a field of a sum held in place is a block (`held_words` returns 0). Rounds until stable (records and sums affect each other); then clears batch caches. `tag_words: Dict[Int, usize]` maps each member tag to its sum's words. `l.tagged` containing a sum key means boxed (restart).
+- `sum_in_place(l, type_)`: via `sum_of` (owner of a member/atom, or a written `sum(...)` of members of one sum — needed: a match result's type is such a sum).
+- `own_machine_type`, `own_size_kind`, `list_item`, `item_words` (field `sum`), `payload_in_word` (false for these) know the width.
+- Build: `filled_block`/`make_record_block`/`atom_of` assemble `[tag, words..., zeros]` when the tag is in `tag_words` (`assembled_member`).
+- Read: `emit_load` in mir/builder.strata reads words out of an aggregate address (ExtractWord), so every member/field read path works unchanged (block offset k = aggregate word k).
+- Count: kind `Counted { "strata$sum:KEY" }` (`in_place_sum_kind`, Plain when nothing counted); `aggregate_parts` gets `[]` for it; `sum_count_routines` (in `lowered_program`, NOT at kind time: replayed instances lose routines pushed there) makes by-hand `strata$sum_dup:KEY`/`strata$sum_drop:KEY` switching on word 0 with `parts_of`; `Part.words` > 1 for a nested sum part → call. parts.strata `sum_count_call`: Dup/Retain/TakeOut -> dup call, Drop/Release -> drop call (TakeOut as dup is always correct: the block keeps its holder). core `retain`/`release` of a sum (list `copied`) call the routines (`lower_count_operation`). List release loops call drop on each item's words.
+- Boxing: `note_tagged`, `boxes_aggregate` (copy for task, walk, captures), list copy/walk routines put the sum key in `needs_tag` (restart, attempt loop). `with_members` adds member/atom keys to the replay `reaching` set (without it a replayed list routine kept the in-place kind of a now-boxed sum).
+- Not done: unwinding `drops_of` leaks a sum's words on a panic unwind (parts entry is `[]`).
+- Main had 12 `mut` argument errors in lowering at 8137baf (fixed on this branch: `mut l` / `machine_type(mut l, type_: x)`).
+
+### Measured (cold self-build, STRATA_NOTE_ALLOCATIONS compilers, base = same source with `fill_sum_words` off)
+- base 196.8M blocks, 393.1G instructions; branch 216.6M blocks, 424.9G. A regression: not mergeable yet.
+- Causes seen: (1) `Option[S]` of a sum now in place is `Some` in a block (was AsPointer, no block): e.g. `get<mir#16> Some (5 words)` 1.76M; (2) records with a sum field became blocks (`held_words` rule); (3) more lowering work (extra/longer attempts from sum notes: 27 sums noted, mostly by Dict/Set items `core:collections#44/#46`, `mir#12` Kind in 18 functions).
+- Node (`syntax.walk#1`) is NOT in place: members are 1..5 words (ExpressionNode 1, Parameter/Field records 4-5), so it needs 6 words; at `sum_limit` 6 it still was not in place in the measurement (check whether it is noted then).
+
+### Next, in order
+1. `Option[S]`/`Result` of an in-place sum: niche (None = a spare tag in word 0, Some(S) = S's words: AsPayload over aggregates; `payload_tag`, `atom_of`/`as_declared` for None, `sum_tag`) — or generic sums held in place (below) with `Option[S]` = n+1 words.
+2. Generic sums (coordinator priority: Flat's `View[T, Kept]`, a made sum in core, all plain words): `sum_in_place` per concrete type (cache by identity; member types carry the sum's arguments: `payload_type(index, type_, key)`), and construction must know the sum's words from the type, not `tag_words` (tag -> words is per definition). Pass the width through `wrap` (Wrapper `InSumWords { words }`) and `make_record_block` callers.
+3. Records keep sum fields in place (nested aggregate; `aggregate_words` would need tag-dependent parts -> give records a `strata$sum:` style routine too, or keep record words fixed by boxing only the field).
+4. Wide members boxed inside an in-place sum (Node: ExpressionNode 1 word, Parameter 5): a member wider than the limit holds a pointer to its usual block in word 1; reads of that member load through it.
+5. Box at the place instead of `needs_tag` (agreement); Dict/Set items of several words.
+6. Item 3 (recursive fields) and Type/TypeIdentity.
+Tools: scratch scripts in scratchpad/sw (`loop.sh`, `bis.sh` bisects in-place sums by position, `meas.sh BIN OUT`); `STRATA_POISON=1` finds count bugs (it found the `copied` retain one).
