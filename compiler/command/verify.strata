@@ -404,12 +404,7 @@ fn end_facts(
       mut facts.insert(key, value: EndFacts { own: true, measured: false, callees: called })
     } else {
       mut asked.push(
-        Asked {
-          stated: measured,
-          terms: done.terms,
-          cache: empty_cache(),
-          callees_end: true,
-        },
+        Asked { stated: measured, terms: done.terms, cache: empty_cache(), callees_end: true },
       )
       mut asked_keys.push(key)
       mut asked_callees.push(called)
@@ -1195,10 +1190,7 @@ pub fn verify_packages(
         ...item,
         stated: done.stated,
         terms: done.terms,
-        cache: ProofCache {
-          verdicts: kept_entries.get(item.own_key) or [],
-          definitions: [],
-        },
+        cache: ProofCache { verdicts: kept_entries.get(item.own_key) or [], definitions: [] },
         gaps: done.gaps,
         soft: done.soft,
         depends: done.depends,
@@ -1286,7 +1278,7 @@ pub fn verify_packages(
           Some(asked) => kernel_kept(
             mut walk,
             line,
-            entry: entry_for(
+            entry:  entry_for(
               cache:      item.cache,
               definition: item.own_key,
               node:       asked.obligation.node,
