@@ -13141,6 +13141,8 @@ fn lower_function_call(
     Some(item) => {
       list := values.get(0) or ValueIndex(0)
       index := values.get(1) or ValueIndex(0)
+      list_slot := kept(mut f, value: list)
+      index_slot := kept(mut f, value: index)
       if entered == routine {
         count_routine := core_routine(mut l, name: "core:collections.block_count", arguments: [])
         count := emit_call_named(
@@ -13156,9 +13158,12 @@ fn lower_function_call(
           left:       index,
           right:      count,
         )
-        check(mut l, mut f, value: within, message: "a list read past its end")
+        in_range := emit_bit_word(b: mut f.builder, gives: Word, value: within)
+        check(mut l, mut f, value: in_range, message: "a list read past its end")
       }
-      lower_item(mut l, mut f, name: "item_load", item, values: [list, index])
+      list_now := read_slot(mut f, slot: list_slot)
+      index_now := read_slot(mut f, slot: index_slot)
+      lower_item(mut l, mut f, name: "item_load", item, values: [list_now, index_now])
     },
     None => emit_call_named(b: mut f.builder, gives: Word, function: entered, arguments: values),
   }
