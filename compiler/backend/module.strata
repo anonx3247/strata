@@ -193,10 +193,10 @@ fn build_key(
 }
 
 /// The record of the build last written to an output: the file `path` in `folder`, holding `key` then the hash of the output's bytes.
-type BuildStamp = { folder: String, path: String, key: String }
+pub type BuildStamp = { folder: String, path: String, key: String }
 
 /// The stamp of the build `key` written to `output`: in `~/.cache/strata/built/`, named by the hash of the output's path from the current folder. None without `HOME` or `key`.
-fn built_stamp(key, output: String, cap process: Process) -> BuildStamp? {
+pub fn built_stamp(key, output: String, cap process: Process) -> BuildStamp? {
   home := process.variable("HOME") or ""
   if home == "" || key == "" {
     return None
@@ -216,14 +216,14 @@ fn stamp_text(stamp: BuildStamp, written: []u8) -> String {
 }
 
 /// Whether `output` holds the build `stamp` names: its file records the stamp's key and the hash of `output`'s bytes.
-fn stamp_holds(stamp: BuildStamp, output: String, cap disk: Files) -> Bool {
+pub fn stamp_holds(stamp: BuildStamp, output: String, cap disk: Files) -> Bool {
   recorded := disk.read(stamp.path) except { return false }
   written := disk.read_bytes(output) except { return false }
   recorded == stamp_text(stamp, written)
 }
 
 /// Records that `output` holds the build `stamp` names (`stamp_holds`); a failure to record fails no build.
-fn written_stamp(stamp: BuildStamp, output: String, cap disk: Files) {
+pub fn written_stamp(stamp: BuildStamp, output: String, cap disk: Files) {
   written := disk.read_bytes(output) except return
   _ := disk.make_folder(stamp.folder)
   _ := disk.write(path: stamp.path, text: stamp_text(stamp, written))

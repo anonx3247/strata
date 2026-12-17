@@ -2,15 +2,23 @@
 //! module files (and text where there is no module file), and built through
 //! LLVM.
 
-use syntax.program.{Report, without_place}
+use syntax.program.{Report, Unplaced, without_place}
 use std.io.Console
 use std.fs.Files
 use std.process.Process
 use std.time.Clock
-use backend.{build_llvm, run_llvm_jit, precompiled_library}
-use backend.llvm.link.{program_path, toolchain, runtime_object}
+use backend.{
+  build_llvm,
+  run_llvm_jit,
+  precompiled_library,
+  BuildStamp,
+  built_stamp,
+  stamp_holds,
+  written_stamp,
+}
+use backend.llvm.link.{program_path, toolchain, runtime_object, runtime_sources}
 use verification.proven_checks.proven_checks
-use package.tree_store.{Store, keep_new}
+use package.tree_store.{Store, keep_new, decoded_package, all_decoded}
 use command.line.{
   store_of,
   with_store,
@@ -52,7 +60,9 @@ use verification.certificate.{
   evidence_of,
   obligation_of,
 }
-use bytes.sha256.sha256
+use bytes.sha256.{sha256, hexadecimal}
+use bytes.word_hash.bytes_hash
+use std.process.program_identity
 use core.build.definitions_hash
 use storage.store.PackageFiles
 use syntax.program.Package
@@ -412,9 +422,122 @@ fn built_with_runtime(
   cap process: Process,
   cap clock: Clock,
 ) -> Int {
-  loaded := load(options, cap disk, cap process) except messages {
+  quick := quick_build(options)
+  read := load(options, lazy: quick, cap disk, cap process) except messages {
     return not_built(options, messages, cap console)
   }
+  early := if quick {
+    early_stamp(options, packages: read.packages, files: read.files, cap disk, cap process)
+  } else {
+    None
+  }
+  match early {
+    Some(stamp) => if stamp_holds(stamp, output: output_of(options), cap disk) {
+      return built_before(options, read, cap console, cap disk)
+    },
+    None => (),
+  }
+  loaded := LoadedProgram {
+    ...read,
+    packages: all_decoded(packages: read.packages) or {
+      return not_built(
+        options,
+        messages: [
+          Unplaced { message: "a store entry does not read back: remove ~/.cache/strata/store" },
+        ],
+        cap console,
+      )
+    },
+  }
+  built_loaded(options, loaded, early, cap console, cap disk, cap process, cap clock)
+}
+
+/// Whether a `build` may find its output already built before it decodes the packages it reads from the store: a plain `build` to an executable.
+fn quick_build(options: Options) -> Bool {
+  options.command == "build"
+    && !options.flags.contains("--release")
+    && !options.flags.contains("--certify")
+    && !options.flags.contains("--emit-llvm")
+    && !options.flags.contains("--check-mir")
+}
+
+/// Where `build` writes its program.
+fn output_of(options: Options) -> String {
+  options.output or { options.folder + "/.strata/program" }
+}
+
+/// The stamp of a build whose packages all come from the store: of their keys, their proofs, the compiler, the runtime's sources, the linker's settings, the package's strata.toml and hot functions file, and the flags; None when one package was elaborated in this run.
+fn early_stamp(
+  options: Options,
+  packages: []Package,
+  files: []PackageFiles,
+  cap disk: Files,
+  cap process: Process,
+) -> BuildStamp? {
+  mut parts := [f"{program_identity()}"]
+  for package in packages {
+    mark := package.stored?
+    if !mark.from_store {
+      return None
+    }
+    mut parts.push(package.name + " " + hexadecimal(mark.key))
+  }
+  for package in files {
+    proofs := disk.read_bytes(package.folder + "/strata.proofs") except []
+    mut parts.push(hexadecimal(bytes_hash(proofs)))
+  }
+  runtime := runtime_sources(runtime_path: runtime_path(options, cap process), cap disk) except {
+    return None
+  }
+  mut parts.push(hexadecimal(bytes_hash(runtime)))
+  settings := disk.read(options.folder + "/strata.toml") except ""
+  mut parts.push(settings)
+  match hot_functions_file(settings) {
+    Some(name) => mut parts.push(disk.read(options.folder + "/" + name) except ""),
+    None => (),
+  }
+  for name in ["STRATA_LD", "STRATA_SYSROOT", "STRATA_CLANG"] {
+    mut parts.push(process.variable(name) or "")
+  }
+  mut parts.append(options.flags.sorted())
+  key := "early\n" + hexadecimal(sha256(join(parts, separator: "\n").bytes()))
+  built_stamp(key, output: output_of(options) + " early", cap process)
+}
+
+/// What a build says when its output was already built: the warnings it would give, then where it is.
+fn built_before(
+  options: Options,
+  read: LoadedProgram,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
+  if !options.flags.contains("--json") {
+    for line in stale_proofs(files: read.files, cap disk) {
+      console.print_error(f"warning: {line}")
+    }
+  }
+  match read.packages.last() {
+    Some(own) => {
+      decoded := decoded_package(package: own) or own
+      for line in unused_members(stored: decoded) {
+        console.print_error(f"warning: {line}")
+      }
+    },
+    None => (),
+  }
+  built(options, output: output_of(options), cap console)
+}
+
+/// `command` with its program loaded and decoded; `early`, when given, is recorded once the program is built.
+fn built_loaded(
+  options: Options,
+  loaded: LoadedProgram,
+  early: BuildStamp?,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) -> Int {
   if options.command == "precompile" {
     left_out := proven_checks(
       packages:          loaded.packages,
@@ -487,6 +610,12 @@ fn built_with_runtime(
         cap clock,
       )
     }
+  }
+  match early {
+    Some(stamp) => if code == 0 {
+      written_stamp(stamp, output: output_of(options), cap disk)
+    },
+    None => (),
   }
   (ended, _) := exited(code, kept: (loaded, kept_program), cap process)
   ended
