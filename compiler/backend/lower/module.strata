@@ -2915,7 +2915,7 @@ fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <=
       last := alignments.len() - 1
       mut alignments.put(
         index: last,
-        item: field_alignment_bits(l, type_: field.declared, kind: field_kind),
+        item:  field_alignment_bits(l, type_: field.declared, kind: field_kind),
       )
     }
   }
@@ -3346,6 +3346,7 @@ fn declared_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
   if kind.width == 64 {
     return None
   }
+  kind
 }
 
 /// How many records deep `held_inline` looks into fields that are records.

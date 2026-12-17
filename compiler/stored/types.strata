@@ -699,7 +699,7 @@ pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
   pack_aligned_slots(_kinds, alignments: [1 for _ in _kinds])
 }
 
-/// `pack_slots` where a narrow field starts on a multiple of its alignment in bits (`alignments`, by position; 1 for none, else a power of two up to 64): the field of a type with `align` (SPEC.md 10.2) lies on its own bytes.
+/// `pack_slots` where a narrow field starts on a multiple of its alignment in bits (`alignments`, by position: a power of two up to 64; any other, 1 for none): the field of a type with `align` (SPEC.md 10.2) lies on its own bytes.
 pub fn pack_aligned_slots(_kinds: []IntegerKind?, alignments: []usize) -> []FieldSlot
   ensures it.len() == _kinds.len() {
   mut slots: []FieldSlot = []
@@ -709,7 +709,7 @@ pub fn pack_aligned_slots(_kinds: []IntegerKind?, alignments: []usize) -> []Fiel
   mut position: usize = 0
   for kind in _kinds {
     given := alignments.get(position) or 1
-    alignment := if given == 0 {
+    alignment := if given == 0 || given > 64 {
       1
     } else {
       given
@@ -787,7 +787,8 @@ law narrow_fields_share_one_word(kinds: []IntegerKind)
 
 /// SPEC.md 10.2: a field of a type with `align` lies on a multiple of its alignment.
 law aligned_slot_starts_on_alignment(kinds: []IntegerKind?, alignments: []usize, position: usize)
-  requires position < kinds.len() && position < alignments.len()
+  requires position < kinds.len()
+    && position < alignments.len()
     && alignments.all(given -> given == 1 || given == 8 || given == 16 || given == 32)
   holds pack_aligned_slots(kinds, alignments)[position].width >= 64
     || pack_aligned_slots(kinds, alignments)[position].bit % alignments[position] == 0
