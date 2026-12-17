@@ -2,7 +2,8 @@
 
 use std.fs.Files
 use std.process.Process
-use verification.smt.terms.{Terms, Assertion}
+use verification.smt.terms.{Terms, TermId, Assertion}
+use verification.static.rung.Formula
 use verification.smt.verdict.{
   Proven,
   ProvenIfItEnds,
@@ -145,12 +146,19 @@ pub fn decided_lines(
 ) -> []Line {
   mut ready: []Prepared = []
   mut queries: [][]Assertion = []
+  mut formulas: Dict[TermId, Formula] = Dict {}
   for stated_ in stated {
     standing := match stated_.blocked {
       Some(reason) => Settled {
         outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked },
       },
-      None => prepared(settings, mut terms, mut cache, obligation: stated_.obligation),
+      None => prepared(
+        settings,
+        mut terms,
+        mut cache,
+        mut formulas,
+        obligation: stated_.obligation,
+      ),
     }
     match standing {
       Asking { assertions } => mut queries.push(assertions),

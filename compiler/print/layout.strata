@@ -221,7 +221,6 @@ fn column_widths(lines: []String, from, to, depth: usize) -> []Int
           }
           if column < widths.len() && text_width(cells[column]) > widths[column] {
             widths[column] = text_width(cells[column])
-            ()
           }
         }
       }

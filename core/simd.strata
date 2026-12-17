@@ -775,7 +775,6 @@ impl[T: Record[MachineScalar]] Iterator[Lanes[T]] for RowLanes[T] {
 pub fn update[T: Record[MachineScalar]](mut rows: ROA[[..]T], change: (Lanes[T]) -> Lanes[T]) {
   for c in rows.chunks() {
     rows[c] = change(rows[c])
-    ()
   }
 }
 
@@ -789,7 +788,6 @@ pub fn map[T: Record[MachineScalar], S: MachineScalar](
   mut column: [..]S = filled_list(count, item: vector_lane(zeros, 0)).to_array()
   for c in rows.chunks() {
     column[c] = each(rows[c])
-    ()
   }
   column
 }

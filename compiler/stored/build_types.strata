@@ -89,7 +89,6 @@ pub fn types_of_packages(packages: []Package) -> Types {
         mut ids.push(intern_type(mut table, type_: Expression { ...type_, place: 0 }))
       }
       module_ids[module] = ids
-      ()
     }
   }
   Types { table, bindings: empty_table(), substituted: Dict {}, module_ids }

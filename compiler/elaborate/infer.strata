@@ -4666,7 +4666,6 @@ fn plan_arguments(
             )
           } else {
             sources[place] = Some(written_index)
-            ()
           }
         },
         None => (),
@@ -8735,6 +8734,21 @@ fn assignment(
     },
     _ => (),
   }
+  match (root, item_matched(place, value)) {
+    (Some(binding), Some(taken_match)) => {
+      before := state
+      block := taken_match_block(position, place, taken_match)
+      inferred := infer(mut state, written: block, expected: None).expression
+      match first_match(expression: inferred) {
+        Some(found) => if !reads_or_leaves(expression: found, binder: binding.binder) {
+          return Evaluate { value: inferred }
+        },
+        None => (),
+      }
+      state = before
+    },
+    _ => (),
+  }
   if nested {
     statements := place_statements(position, place, value, depth: 1)
     return Evaluate {
@@ -8989,6 +9003,105 @@ fn item_appended_to(state: State, place, value: WrittenExpression) -> WrittenExp
       None
     },
     _ => None,
+  }
+}
+
+/// The `match` of `xs[k] = match xs[k] { … }`, `xs` a variable and `k` a key read without effects, matching a name in place of `xs[k]`.
+fn item_matched(place, value: WrittenExpression) -> WrittenExpression? {
+  match place.form {
+    WrittenBracket { base, items } => if !(base.form is WrittenName { .. })
+      || items.len() != 1
+      || !plain_key(items.item(0)) {
+      return None
+    },
+    _ => return None,
+  }
+  match value.form {
+    WrittenMatch { subject, name, arms } => if same_written(left: subject, right: place) {
+      WrittenExpression {
+        ...value,
+        form: WrittenMatch {
+          subject: WrittenExpression {
+            position: subject.position,
+            annotation: None,
+            form: WrittenName { name: f"0taken{place.position}" },
+          },
+          name,
+          arms,
+        },
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// `{ mut taken := mut xs[k]; xs[k] = match taken { … } }`: the item taken out with `Index.lend`, so the match holds it once.
+fn taken_match_block(position: usize, place, taken_match: WrittenExpression) -> WrittenExpression {
+  take := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name: f"0taken{place.position}", mutable: true },
+      },
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenMarked { mark: MarkedMutable, value: place },
+      },
+    },
+  }
+  set := written_assign(position, marked: true, place, value: taken_match)
+  WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock {
+      statements: [take, set],
+      result: WrittenExpression { position, annotation: None, form: WrittenTuple { elements: [] } },
+    },
+  }
+}
+
+/// The first `match` in an expression, outermost first.
+fn first_match(expression: Expression) -> Expression? {
+  if expression.form is (Match { .. }) {
+    return expression
+  }
+  node_first_match(node: walk.ExpressionNode(expression))
+}
+
+fn node_first_match(node: walk.Node) -> Expression? {
+  for child in walk.children(node) {
+    found := match child {
+      walk.ExpressionNode(expression) => first_match(expression),
+      _ => node_first_match(node: child),
+    }
+    if found is Some(_) {
+      return found
+    }
+  }
+  None
+}
+
+/// Whether an expression reads the variable bound at `binder`, or returns, breaks or continues out of it.
+fn reads_or_leaves(expression: Expression, binder: usize) -> Bool {
+  match expression.form {
+    Local { binder: used } => used == binder,
+    Return { .. } | Break { .. } | Continue => true,
+    _ => walk.children(walk.ExpressionNode(expression)).any(
+      child -> node_reads_or_leaves(node: child, binder),
+    ),
+  }
+}
+
+fn node_reads_or_leaves(node: walk.Node, binder: usize) -> Bool {
+  match node {
+    walk.ExpressionNode(expression) => reads_or_leaves(expression, binder),
+    _ => walk.children(node).any(child -> node_reads_or_leaves(node: child, binder)),
   }
 }
 
@@ -12818,7 +12931,6 @@ fn widen(mut state: State, branch: Expression, declared: Type) {
           return
         }
         state.slots[place] = declared
-        ()
       },
       _ => (),
     },

@@ -2,7 +2,6 @@
 //! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee, but for the parameters it keeps (`kept_parameters`): the callee holds those from its first block on, and a caller hands over its own holder where the call is the value's one use in its block and nothing lent from the value, or from a value it is a view of, is read after the call (`hands_over`). A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
-use backend.mir.fields.fields_taken
 use parallel.spread.spread
 use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
@@ -546,9 +545,7 @@ pub fn finished_routine(parts: Dict[String, []CountedWord], routine: Routine) ->
 
 /// `finished_routine` on the flat form.
 pub fn finished_code(parts: Dict[String, []CountedWord], code: Code) -> Code {
-  simplified_code(
-    code: fields_taken(code: spread_code(parts, code: without_passed_along(code), spreads: true)),
-  )
+  simplified_code(code: spread_code(parts, code: without_passed_along(code), spreads: true))
 }
 
 /// Counting and finishing in one pass gives each routine as counting it, then finishing it, would.
@@ -892,7 +889,6 @@ fn given_on_every_path(
           mask = mask | (bit_of.get(parameter) or 0)
         }
         gives[at] = mask
-        ()
       },
       None => {},
     }
@@ -906,7 +902,6 @@ fn given_on_every_path(
             mask = mask | (bit_of.get(parameter) or 0)
           }
           gives[call.block] = mask
-          ()
         },
         None => {},
       }
@@ -1572,7 +1567,6 @@ pub fn reach_of(
   for seed in seeds {
     if seed.value.value < values.len() {
       values[seed.value.value] = values.item(seed.value.value) | seed.mask
-      ()
     }
   }
   mut slots: []u64 = filled_list(count: routine.slots, item: 0)
@@ -3052,12 +3046,10 @@ fn uses_from(keys: []usize, places: []Place) -> Uses {
   for key in keys {
     count := starts.item(key + 1) + 1
     starts[key + 1] = count
-    ()
   }
   for key in 1..starts.len() {
     total := starts.item(key) + starts.item(key - 1)
     starts[key] = total
-    ()
   }
   mut next := starts
   mut placed := filled_list(count: places.len(), item: Place { block: 0, index: 0 })
@@ -3107,7 +3099,6 @@ fn pair_index(code: Code) -> PairIndex {
       next := successor_at(code, block, position)
       count := predecessors.item(next) + 1
       predecessors[next] = count
-      ()
     }
   }
   PairIndex { predecessors, removed: Set {}, reached: Dict {}, avoiding: Dict {}, writes: None }
@@ -3201,7 +3192,6 @@ fn slot_writes(code: Code) -> []usize {
         }
         total := writes.item(slot) + added
         writes[slot] = total
-        ()
       }
     }
   }

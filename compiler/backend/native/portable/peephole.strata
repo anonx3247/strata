@@ -264,7 +264,6 @@ fn counted(mut reads: []u32, register: Register, change: u32) {
         } else {
           0
         }
-        ()
       }
     },
     _ => {},

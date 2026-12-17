@@ -820,7 +820,6 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
               ...parameter,
               bounds: parameter.bounds + [condition],
             }
-            ()
           },
           None => (),
         },

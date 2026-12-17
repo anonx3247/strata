@@ -486,7 +486,6 @@ fn read_definition(
               mut with_derive := of_parameter
               mut with_derive.push(DeriveBound { contract_: contract_key })
               bounds[index] = with_derive
-              ()
             },
             None => (),
           }

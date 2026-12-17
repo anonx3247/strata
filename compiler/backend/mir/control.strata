@@ -242,7 +242,6 @@ fn code_joined_in_place(mut code: Code, reached: []Bool) {
   mut arriving: []usize = filled_list(count, item: 0)
   if count > 0 {
     arriving[0] = 1
-    ()
   }
   for block in 0..count {
     if reached.item(block) {
@@ -250,7 +249,6 @@ fn code_joined_in_place(mut code: Code, reached: []Bool) {
         target := successor_at(code, block, position)
         if target < count {
           arriving[target] = arriving.item(target) + 1
-          ()
         }
       }
     }
