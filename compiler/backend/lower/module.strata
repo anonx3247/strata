@@ -6611,16 +6611,7 @@ fn keeps_plain_layout(l: Lowering, type_: Expression) -> Bool {
 /// Whether a type's values are a tag and one word: a `distinct` type.
 fn is_wrapper(l: Lowering, type_: Expression) -> Bool {
   match head_key(type_) {
-    Some(key) => match entry_of(index: l.index, key) {
-      Some(entry) => match entry {
-        TypeEntry { definition, .. } => match definition.form {
-          TypeDefinition { distinct_: is_distinct, .. } => is_distinct,
-          _ => false,
-        },
-        _ => false,
-      },
-      None => false,
-    },
+    Some(key) => l.index.distinct_names.contains(key),
     None => false,
   }
 }
