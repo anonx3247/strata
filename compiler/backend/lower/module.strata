@@ -3490,7 +3490,7 @@ fn counted_held(mut l: Lowering, type_: Expression, depth: usize) -> usize {
 
 /// The most words a sum held in place takes, its tag word included; a wider sum's members are blocks.
 fn sum_limit() -> usize {
-  4
+  6
 }
 
 /// The sum a member or an atom is of, or a sum written in place listing only members of one sum, or the type itself.
