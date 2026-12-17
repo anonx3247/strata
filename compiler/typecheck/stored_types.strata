@@ -1,0 +1,233 @@
+//! The stored expression of a type.
+
+use syntax.tree.{
+  Expression,
+  ExpressionForm,
+  Global,
+  KnownType,
+  Local,
+  SelfType,
+  RecordType,
+  TupleType,
+  SumType,
+  FunctionType,
+  TypeApplication,
+  Hole,
+  AnyValue,
+  Field,
+  Parameter,
+  Integer,
+  Small,
+  Refinement,
+}
+use interning.table.{NodeId as TypeId}
+use elaborate.builtin_keys.CoreKeys
+use typecheck.type_forms.{
+  Types,
+  NamedForm,
+  RecordForm,
+  TupleForm,
+  SumForm,
+  FunctionForm,
+  RefinedForm,
+  GenericForm,
+  ValueForm,
+  AnyValueForm,
+  OpenForm,
+  form_of,
+  predicate_at,
+}
+use typecheck.meanings.{Meanings, TypeMeant, meaning_of}
+use typecheck.relations.{arithmetic_value, is_arithmetic, is_left_out}
+
+/// A type parameter of the definition a type is stored for: its node, and whether it stands for a type known while compiling (`KnownType`).
+pub type StoredBinder = { pub binder: usize, pub known: Bool }
+
+/// What storing a type needs of its definition: its type parameters, and whether the first is a contract's `Self`.
+pub type Binders = { pub all: []StoredBinder, pub self_generic: Bool }
+
+/// The expression naming core's `Type`: the one expression with no type.
+pub fn type_of_types(_core: CoreKeys) -> Expression {
+  Expression { type_: None, form: Global { key: _core.type_of_types } }
+}
+
+/// A type's node.
+pub fn type_node_of(_core: CoreKeys, form: ExpressionForm) -> Expression {
+  match form {
+    Global { key } => if key == _core.type_of_types {
+      return type_of_types(_core)
+    },
+    _ => (),
+  }
+  Expression { type_: type_of_types(_core), form }
+}
+
+/// A value argument's node, an `Int`.
+fn value_node_of(core: CoreKeys, form: ExpressionForm) -> Expression {
+  Expression { type_: type_node_of(core, form: Global { key: core.int }), form }
+}
+
+/// The stored expression of a settled type, its value arguments left out dropped (SPEC.md 6.7). A variable left in it gives a hole.
+pub fn stored_type(
+  types: Types,
+  meanings: Meanings,
+  binders: Binders,
+  type_: TypeId,
+) -> Expression {
+  core := meanings.core
+  match form_of(types, type_) {
+    NamedForm { key, arguments } => {
+      named := type_node_of(core, form: Global { key })
+      kept := without_left_out(types, meanings, type_)
+      if arguments.len() == 0 || kept == 0 {
+        return named
+      }
+      mut stored: []Expression = list_with_room(room: kept)
+      for argument in arguments.take(kept) {
+        mut stored.push(stored_type(types, meanings, binders, type_: argument))
+      }
+      if computes_value(types, core, type_) {
+        match (form_of(types, type_: arguments[0]), form_of(types, type_: arguments[1])) {
+          (ValueForm { value: left }, ValueForm { value: right }) => match arithmetic_value(
+            core,
+            key,
+            left,
+            right,
+          ) {
+            Some(value) => return value_node_of(core, form: Integer { value: Small(value) }),
+            None => (),
+          },
+          _ => (),
+        }
+        value_node_of(core, form: TypeApplication { generic: named, arguments: stored })
+      } else {
+        type_node_of(core, form: TypeApplication { generic: named, arguments: stored })
+      }
+    },
+    RecordForm { fields, open } => type_node_of(
+      core,
+      form: RecordType {
+        fields: [Field {
+          id: field.id,
+          public: true,
+          type_: stored_type(types, meanings, binders, type_: field.type_),
+          default: None,
+        } for field in fields],
+        open,
+      },
+    ),
+    TupleForm { elements } => type_node_of(
+      core,
+      form: TupleType {
+        elements: [stored_type(types, meanings, binders, type_: element) for element in elements],
+      },
+    ),
+    SumForm { members } => type_node_of(
+      core,
+      form: SumType {
+        members: [stored_type(types, meanings, binders, type_: member) for member in members],
+      },
+    ),
+    FunctionForm { parameters, result } => type_node_of(
+      core,
+      form: FunctionType {
+        parameters: [Parameter {
+          id: parameter.id,
+          type_: stored_type(types, meanings, binders, type_: parameter.type_),
+          mode: parameter.mode,
+          default: None,
+        } for parameter in parameters],
+        result: stored_type(types, meanings, binders, type_: result),
+      },
+    ),
+    RefinedForm { base, predicate } => {
+      stored_base := stored_type(types, meanings, binders, type_: base)
+      match predicate_at(types, predicate) {
+        Some(checked) => type_node_of(
+          core,
+          form: Refinement { base: stored_base, predicate: checked },
+        ),
+        None => stored_base,
+      }
+    },
+    ValueForm { value } => value_node_of(core, form: Integer { value: Small(value) }),
+    AnyValueForm => value_node_of(core, form: AnyValue),
+    GenericForm { index } => if binders.self_generic && index == 0 {
+      type_node_of(core, form: SelfType)
+    } else {
+      match binders.all.get(index) {
+        Some(found) => type_node_of(core, form: if found.binder >= 4294967296 {
+          Hole { choices: [] }
+        } else if found.known {
+          KnownType { binder: found.binder }
+        } else {
+          Local { binder: found.binder }
+        }),
+        None => type_node_of(core, form: Hole { choices: [] }),
+      }
+    },
+    OpenForm { .. } => type_node_of(core, form: Hole { choices: [] }),
+  }
+}
+
+/// Whether a type is a value argument computed from others, `m * n` (SPEC.md 6.7): stored as an `Int`, where the same contract applied to types is a type.
+fn computes_value(types: Types, core: CoreKeys, type_: TypeId) -> Bool {
+  match form_of(types, type_) {
+    NamedForm { key, arguments } => arguments.len() == 2
+      && is_arithmetic(core, key)
+      && arguments.all(argument -> match form_of(types, type_: argument) {
+        ValueForm { .. } => true,
+        GenericForm { .. } => true,
+        _ => computes_value(types, core, type_: argument),
+      }),
+    _ => false,
+  }
+}
+
+/// The type of the value written for an optional value parameter (`size: usize?`, SPEC.md 6.7); None for any other parameter.
+pub fn optional_value_type(types: Types, core: CoreKeys, type_: TypeId) -> TypeId? {
+  match form_of(types, type_) {
+    NamedForm { key, arguments } => if key == core.option {
+      arguments.get(0)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// How many type arguments a definition with these parameter types takes at least: all but its trailing optional value parameters (SPEC.md 6.7).
+pub fn required_arguments(types: Types, core: CoreKeys, parameter_types: []TypeId) -> usize {
+  mut required := parameter_types.len()
+  while required > 0
+    && optional_value_type(types, core, type_: parameter_types[required - 1]) is Some(_) {
+    required -= 1
+  }
+  required
+}
+
+/// How many of a named type's arguments are stored: all but its trailing ones left out of optional value parameters (SPEC.md 6.7).
+fn without_left_out(types: Types, meanings: Meanings, type_: TypeId) -> usize {
+  match form_of(types, type_) {
+    NamedForm { key, arguments } => {
+      mut kept := arguments.len()
+      if kept == 0 || !is_left_out(types, core: meanings.core, type_: arguments[kept - 1]) {
+        return kept
+      }
+      required := match meaning_of(meanings, key) {
+        TypeMeant(meant) => required_arguments(
+          types,
+          core:            meanings.core,
+          parameter_types: meant.parameter_types,
+        ),
+        _ => 0,
+      }
+      while kept > required
+        && is_left_out(types, core: meanings.core, type_: arguments[kept - 1]) {
+        kept -= 1
+      }
+      kept
+    },
+    _ => 0,
+  }
+}

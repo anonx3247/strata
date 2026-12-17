@@ -1,0 +1,684 @@
+//! What a check carries through a module: its names, the tables it fills, and for the definition at hand its variables in scope, its type variables and its nodes. Every node of the stored tree is made here, at its final number.
+
+use syntax.tree.{
+  Id,
+  NodeKey,
+  NO_MODULE,
+  Expression,
+  ExpressionForm,
+  Hole,
+  Atom,
+  Pattern,
+  PatternForm,
+  LiteralNumber,
+  ModulePath,
+}
+use syntax.program.Problem
+use interning.table.{NodeId as TypeId}
+use stored.types.structural_id
+use elaborate.world.{Entry, with_derived_name}
+use elaborate.builtin_keys.{CoreKeys, OperatorMethod}
+use elaborate.state.{
+  ModuleScope,
+  is_snake_case,
+  to_snake_case,
+  is_upper_camel,
+  to_upper_camel,
+  is_capital_snake_case,
+  is_built_in_type_name,
+  is_written_name,
+}
+use typecheck.type_forms.{Types, NamedForm, TupleForm, form_of, holds_of, named_type, type_for}
+use typecheck.type_forms.{RecordForm, FunctionForm, parts_of}
+use typecheck.meanings.{Meanings, Meaning, ImplMeaning, Bound, module_of}
+use typecheck.relations.{Solver, solver_over, forget_variables, fresh, settled}
+use typecheck.stored_types.{Binders, StoredBinder, stored_type}
+use typecheck.type_texts.type_text
+
+pub type State = {
+  pub solver:       Solver,
+  pub core:         CoreKeys,
+  pub module_scope: ModuleScope,
+  pub module_id:    u32,
+  pub problems:     []Problem,
+  /// What this checker does not check yet, in the definition at hand.
+  pub unbuilt: []String,
+  /// While signatures are collected: types are read for what they stand for, and no expression is checked.
+  pub signatures_only: Bool,
+  /// While a type is read only for what it stands for: no node, name or comment is kept.
+  pub scratch:      Bool,
+  pub next_id:      u32,
+  pub names:        Dict[Id, String],
+  pub local_names:  Dict[NodeKey, String],
+  pub docs:         Dict[NodeKey, []String],
+  pub comments:     Dict[NodeKey, []String],
+  pub member_owner: Dict[Id, Id],
+  /// What the definition at hand stands for, found while its interface is read.
+  pub found:         [](Id, Meaning),
+  pub found_impls:   []ImplMeaning,
+  pub definition:    Id,
+  pub next_node:     usize,
+  pub open_nodes:    []OpenNode,
+  pub stored_closed: []Expression?, // each closed type's stored expression, by its number
+  pub stored_here:   Dict[TypeId, Expression], // the others', for the definition at hand
+  pub generics:      []Generic,
+  pub self_generic:  Bool,
+  pub self_type:     TypeId?,
+  pub in_contract:   Id?,
+  pub locals:        []Variable,
+  pub lambda_depth:  Int,
+  pub loops:         usize,
+  pub result:        TypeId?,
+  pub it_type:       TypeId?,
+  pub result_names:  []String,
+  pub in_clause:     Bool,
+  pub in_test:       Bool,
+  /// True in an impl of a capability contract for a concrete type, the one place `assumed` is written.
+  pub capability_code: Bool,
+  /// True where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node.
+  pub self_as_it: Bool,
+  /// True while a `cap` parameter's type is read: a contract may be named there.
+  pub capability_type: Bool,
+  pub literals:        []PendingLiteral,
+  pub obligations:     []Obligation,
+  pub deferred:        []DeferredOperator,
+}
+
+/// A node whose type was not known when it was made.
+pub type OpenNode = { pub node: usize, pub position: usize, pub type_: TypeId }
+
+/// A type parameter in scope, at its index among the definition's.
+pub type Generic = {
+  pub name:   String,
+  pub binder: usize,
+  pub bounds: []Bound,
+  /// A value parameter's type: the parameter is then a value in expressions (SPEC.md 6.7).
+  pub value_type: TypeId?,
+  /// The sum a member known while compiling belongs to (SPEC.md 6.6).
+  pub member_of: TypeId? = None,
+  /// Stands for the type a variable known while compiling names: stored as `KnownType`.
+  pub known: Bool = false,
+}
+
+/// A local variable in scope. `type_` is its type here, narrowed or not; `original` the type it was bound with. A `narrowing` entry repeats an earlier binder with a narrower type.
+pub type Variable = {
+  pub name:       String,
+  pub binder:     usize,
+  pub type_:      TypeId,
+  pub original:   TypeId,
+  pub mutable:    Bool,
+  pub capability: Bool,
+  pub depth:      Int,
+  pub narrowing:  Bool,
+}
+
+/// An integer literal whose type was not known where it stood: checked once it is.
+pub type PendingLiteral = {
+  pub position: usize,
+  pub type_:    TypeId,
+  pub value:    LiteralNumber,
+  pub negative: Bool,
+}
+
+/// A type argument of a call and a bound of its type parameter.
+pub type Obligation = {
+  pub position:      usize,
+  pub type_:         TypeId,
+  pub bound:         Bound,
+  pub callee:        String,
+  pub instantiation: []TypeId,
+}
+
+/// An operator whose operands were all integer literals of a type not known yet: its impl is found once it is.
+pub type DeferredOperator = {
+  pub node:     usize,
+  pub position: usize,
+  pub method:   OperatorMethod,
+  pub operand:  TypeId,
+  pub operands: usize,
+}
+
+/// A written expression or type checked: its node and its type.
+pub type Typed = { pub expression: Expression, pub type_: TypeId }
+
+/// The state a module's check starts from.
+pub fn state_for(
+  types: Types,
+  meanings: Meanings,
+  module_scope: ModuleScope,
+  module_id: u32,
+) -> State {
+  State {
+    solver: solver_over(types, meanings),
+    core: meanings.core,
+    module_scope,
+    module_id,
+    problems: [],
+    unbuilt: [],
+    signatures_only: false,
+    scratch: false,
+    next_id: 1,
+    names: Dict {},
+    local_names: Dict {},
+    docs: Dict {},
+    comments: Dict {},
+    member_owner: Dict {},
+    found: [],
+    found_impls: [],
+    definition: Id { module_id, id: 1 },
+    next_node: 0,
+    open_nodes: [],
+    stored_closed: [],
+    stored_here: Dict {},
+    generics: [],
+    self_generic: false,
+    self_type: None,
+    in_contract: None,
+    locals: [],
+    lambda_depth: 0,
+    loops: 0,
+    result: None,
+    it_type: None,
+    result_names: [],
+    in_clause: false,
+    in_test: false,
+    capability_code: false,
+    self_as_it: false,
+    capability_type: false,
+    literals: [],
+    obligations: [],
+    deferred: [],
+  }
+}
+
+/// Starts a definition: no node, no local, no type variable yet.
+pub fn begin_definition(mut _state: State, id: Id) {
+  forget_variables(mut _state.solver)
+  _state.unbuilt = []
+  _state.definition = id
+  _state.next_node = 0
+  _state.open_nodes = []
+  _state.stored_here = Dict {}
+  _state.generics = []
+  _state.self_generic = false
+  _state.self_type = None
+  _state.in_contract = None
+  _state.locals = []
+  _state.lambda_depth = 0
+  _state.loops = 0
+  _state.result = None
+  _state.it_type = None
+  _state.result_names = []
+  _state.in_clause = false
+  _state.in_test = false
+  _state.capability_code = false
+  _state.self_as_it = false
+  _state.capability_type = false
+  _state.literals = []
+  _state.obligations = []
+  _state.deferred = []
+}
+
+/// Reports a problem at a byte offset of the module's text.
+pub fn report(mut _state: State, position: usize, message: String) {
+  if _state.signatures_only {
+    return
+  }
+  path := _state.module_scope.path
+  mut _state.problems.push(Problem { module: path, position, message })
+}
+
+/// Reports something the language has and the compiler does not build yet.
+pub fn not_built(mut _state: State, position: usize, what: String) {
+  report(mut _state, position, message: f"{what}: not built yet")
+}
+
+/// Notes something this checker does not check yet, and gives what stands for it.
+pub fn unbuilt(mut _state: State, position: usize, what: String) -> Typed {
+  if !_state.signatures_only {
+    mut _state.unbuilt.push(what)
+  }
+  failed(mut _state, position)
+}
+
+/// What stands for a refused expression: a hole of type `Never`.
+pub fn failed(mut _state: State, position: usize) -> Typed {
+  type_ := core_type(mut _state, chosen: core -> core.never)
+  Typed { expression: make(mut _state, position, type_, form: Hole { choices: [] }), type_ }
+}
+
+/// Reports a problem and gives what stands for the refused expression.
+pub fn refuse(mut _state: State, position: usize, message: String) -> Typed {
+  report(mut _state, position, message)
+  failed(mut _state, position)
+}
+
+/// A named type with no argument.
+pub fn plain_type(mut _state: State, key: Id) -> TypeId {
+  named_type(mut _state.solver.types, key, arguments: [])
+}
+
+/// The type with no argument whose key `chosen` gives.
+pub fn core_type(mut _state: State, chosen: (core: CoreKeys) -> Id) -> TypeId {
+  key := chosen(core: _state.core)
+  plain_type(mut _state, key)
+}
+
+/// The type of types.
+pub fn kind_type(mut _state: State) -> TypeId {
+  core_type(mut _state, chosen: core -> core.type_of_types)
+}
+
+/// `Bool`.
+pub fn boolean(mut _state: State) -> TypeId {
+  core_type(mut _state, chosen: core -> core.bool)
+}
+
+/// `()`.
+pub fn unit(mut _state: State) -> TypeId {
+  type_for(mut _state.solver.types, form: TupleForm { elements: [] })
+}
+
+/// A new type variable.
+pub fn variable(mut _state: State) -> TypeId {
+  fresh(mut _state.solver)
+}
+
+/// Makes an expression node of a type.
+pub fn make(
+  mut _state: State,
+  position: usize,
+  type_: TypeId,
+  form: ExpressionForm,
+) -> Expression {
+  if _state.scratch {
+    return Expression { type_: None, form: Hole { choices: [] } }
+  }
+  typed := node_type(mut _state, position, type_)
+  _state.next_node += 1
+  Expression { type_: typed, form }
+}
+
+/// Makes a pattern node of a type, and gives its number with it.
+pub fn make_pattern(
+  mut _state: State,
+  position: usize,
+  type_: TypeId,
+  form: PatternForm,
+) -> (Pattern, usize) {
+  node := _state.next_node
+  typed := node_type(mut _state, position, type_)
+  _state.next_node += 1
+  (Pattern { type_: typed, form }, node)
+}
+
+/// The number of a node that holds no type, as it is made.
+pub fn count_node(mut _state: State) -> usize {
+  node := _state.next_node
+  if !_state.scratch {
+    _state.next_node += 1
+  }
+  node
+}
+
+/// The stored type of the node being made: its own when it is known, else a mark `close_open_nodes` replaces.
+fn node_type(mut _state: State, position: usize, type_: TypeId) -> Expression? {
+  held := holds_of(_state.solver.types, type_)
+  known := if held.variable {
+    settled(mut _state.solver, type_)
+  } else {
+    type_
+  }
+  if held.variable && holds_of(_state.solver.types, type_: known).variable {
+    mut _state.open_nodes.push(OpenNode { node: _state.next_node, position, type_: known })
+    return open_mark(known)
+  }
+  stored_node_type(mut _state, position, type_: known)
+}
+
+/// What stands in a node for a type not known yet: an atom of no module, numbered by the type.
+fn open_mark(_type: TypeId) -> Expression {
+  Expression {
+    type_: None,
+    form: Atom { id: Id { module_id: NO_MODULE, id: wrap_u32(Int(_type.value) + 1) } },
+  }
+}
+
+/// The type an open node's mark stands for.
+pub fn marked_type(_typed: Expression) -> TypeId? {
+  match _typed.form {
+    Atom { id } => if id.module_id == NO_MODULE && id.id > 0 && _typed.type_ is None {
+      TypeId(id.id - 1)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// The stored expression of a type with no variable, kept for the next node of that type.
+pub fn stored_node_type(mut _state: State, position: usize, type_: TypeId) -> Expression {
+  held := holds_of(_state.solver.types, type_)
+  closed := !held.generic && !held.refinement
+  at := usize(type_.value)
+  if closed {
+    match _state.stored_closed.get(at) {
+      Some(Some(stored)) => return stored,
+      _ => (),
+    }
+  } else {
+    match _state.stored_here.get(type_) {
+      Some(stored) => return stored,
+      None => (),
+    }
+  }
+  if held.structural {
+    remember_names(mut _state, position, type_)
+  }
+  stored := stored_type(
+    types:    _state.solver.types,
+    meanings: _state.solver.meanings,
+    binders:  binders_of(_state),
+    type_,
+  )
+  if closed {
+    while _state.stored_closed.len() <= at {
+      mut _state.stored_closed.push(None)
+    }
+    _state.stored_closed[at] = Some(stored)
+  } else {
+    mut _state.stored_here.insert(key: type_, value: stored)
+  }
+  stored
+}
+
+/// The type parameters in scope as stored types name them.
+pub fn binders_of(_state: State) -> Binders {
+  Binders {
+    all: [StoredBinder { binder: generic.binder, known: generic.known } for generic in _state.generics],
+    self_generic: _state.self_generic,
+  }
+}
+
+/// Puts in the module's names the name of each structural field and function type's parameter of a type (SPEC.md 3.4).
+fn remember_names(mut _state: State, position: usize, type_: TypeId) {
+  if !holds_of(_state.solver.types, type_).structural {
+    return
+  }
+  form := form_of(_state.solver.types, type_)
+  match form {
+    RecordForm { fields, .. } => {
+      for field in fields {
+        remember_derived(mut _state, position, id: field.id, name: field.name)
+      }
+    },
+    FunctionForm { parameters, .. } => {
+      for parameter in parameters {
+        remember_derived(mut _state, position, id: parameter.id, name: parameter.name)
+      }
+    },
+    _ => (),
+  }
+  for part in parts_of(form) {
+    remember_names(mut _state, position, type_: part)
+  }
+}
+
+/// Puts a structural field's or a function type's parameter's name in the module's names under its derived id, and gives that id (SPEC.md 3.4).
+pub fn remember_structural(mut _state: State, position: usize, name: String) -> Id {
+  id := structural_id(name)
+  remember_derived(mut _state, position, id, name)
+  id
+}
+
+/// Puts a name in the module's names under the id derived from it. A second name of the same id is a problem naming both (SPEC.md 3.4).
+pub fn remember_derived(mut _state: State, position: usize, id: Id, name: String) {
+  if _state.names.get(id) == Some(name) {
+    return
+  }
+  match with_derived_name(_state.names, id, name) {
+    Ok(table) => {
+      _state.names = table
+    },
+    Err(other) => report(
+      mut _state,
+      position,
+      message: f"`{name}` and `{other}` get the same structural id: rename one",
+    ),
+  }
+}
+
+/// Draws the next id of the module and gives it its name.
+pub fn draw_id(mut _state: State, name: String) -> Id {
+  id := Id { module_id: _state.module_id, id: _state.next_id }
+  _state.next_id += 1
+  if name != "" {
+    mut _state.names.insert(key: id, value: name)
+  }
+  id
+}
+
+/// Records the name of a node: a binder with no id, or a hole.
+pub fn name_node(mut _state: State, node: usize, name: String) {
+  if !_state.scratch && node < 4294967296 {
+    key := NodeKey { definition: _state.definition, node }
+    mut _state.local_names.insert(key, value: name)
+  }
+}
+
+/// Records the `///` lines and the `//` lines of a node.
+pub fn document(mut _state: State, node: usize, doc, comments: []String) {
+  if _state.scratch || node >= 4294967296 {
+    return
+  }
+  key := NodeKey { definition: _state.definition, node }
+  if doc.len() > 0 {
+    mut _state.docs.insert(key, value: doc)
+  }
+  if comments.len() > 0 {
+    mut _state.comments.insert(key, value: comments)
+  }
+}
+
+/// Brings a local variable into scope. Refused when the name is already a local or an import (SPEC.md 5.3, no shadowing), or isn't in `snake_case`.
+pub fn bind_local(
+  mut _state: State,
+  position: usize,
+  name: String,
+  binder: usize,
+  type_: TypeId,
+  mutable, capability: Bool,
+  freezing: Bool = false,
+) {
+  if is_written_name(name) {
+    if !freezing && find_local(_state, name) is Some(_) {
+      report(
+        mut _state,
+        position,
+        message: f"`{name}` is already a variable here; a new variable can't take its name",
+      )
+    } else if _state.module_scope.imported.contains(name) || is_import_alias(_state, name) {
+      report(
+        mut _state,
+        position,
+        message: f"`{name}` is already an import of this module; a variable can't take its name",
+      )
+    }
+    if !is_snake_case(name) && !name.contains("$") {
+      report(
+        mut _state,
+        position,
+        message: f"a variable is named in snake_case: `{to_snake_case(name)}`",
+      )
+    }
+  }
+  depth := _state.lambda_depth
+  mut _state.locals.push(
+    Variable {
+      name,
+      binder,
+      type_,
+      original: type_,
+      mutable,
+      capability,
+      depth,
+      narrowing: false,
+    },
+  )
+}
+
+/// The local variable a name refers to: the innermost binding of that name.
+pub fn find_local(_state: State, name: String) -> Variable? {
+  mut index := _state.locals.len()
+  while index > 0 {
+    index -= 1
+    if _state.locals[index].name == name {
+      return _state.locals[index]
+    }
+  }
+  None
+}
+
+fn is_import_alias(_state: State, name: String) -> Bool {
+  match _state.module_scope.aliases.get(name) {
+    Some(alias) => alias.source != None,
+    None => false,
+  }
+}
+
+/// Cuts the variables in scope back to the first `count`.
+pub fn leave_scope(mut _state: State, count: usize) {
+  while _state.locals.len() > count {
+    _ := mut _state.locals.pop()
+  }
+}
+
+/// What a bare name refers to among the module's definitions, its imports and core's names, in that order; the import that brought it is counted as used.
+pub fn find_global(mut _state: State, name: String) -> Entry? {
+  match _state.module_scope.own.get(name) {
+    Some(entry) => return entry,
+    None => (),
+  }
+  match _state.module_scope.imported.get(name) {
+    Some(imported) => {
+      if !_state.module_scope.used_names.contains(name) {
+        mut _state.module_scope.used_names.push(name)
+        mut _state.module_scope.law_.push(imported.source)
+      }
+      return imported.entry
+    },
+    None => (),
+  }
+  _state.module_scope.prelude.get(name)
+}
+
+/// The module a name before a `.` refers to; its import is counted as used.
+pub fn find_module(mut _state: State, name: String) -> ModulePath? {
+  alias := _state.module_scope.aliases.get(name)?
+  match alias.source {
+    Some(source) => if !_state.module_scope.used_names.contains(name) {
+      mut _state.module_scope.used_names.push(name)
+      mut _state.module_scope.law_.push(source)
+    },
+    None => if alias.module == _state.module_scope.path {
+      return None
+    },
+  }
+  alias.module
+}
+
+/// The `pub` definition `name` of another module, or any definition of this one.
+pub fn find_in_module(
+  mut _state: State,
+  position: usize,
+  module: ModulePath,
+  name: String,
+) -> Entry? {
+  if module == _state.module_scope.path {
+    return _state.module_scope.own.get(name)
+  }
+  entry := _state.solver.meanings.module_names.get(module)?.get(name)?
+  if entry.public {
+    entry
+  } else {
+    path := join(parts: [module.package] + module.path, separator: ".")
+    report(mut _state, position, message: f"`{name}` is private to module `{path}`")
+    None
+  }
+}
+
+/// A type as a message writes it.
+pub fn show(mut _state: State, type_: TypeId) -> String {
+  known := settled(mut _state.solver, type_)
+  type_text(
+    types:    _state.solver.types,
+    meanings: _state.solver.meanings,
+    generics: [generic.name for generic in _state.generics],
+    type_:    known,
+  )
+}
+
+/// Reports a binder or definition outside core that takes the name of a built-in type or of one of core's collections (SPEC.md 1.3).
+pub fn require_not_built_in(mut _state: State, position: usize, what, name: String) {
+  if _state.module_scope.path.package != "core" && is_built_in_type_name(name) {
+    report(
+      mut _state,
+      position,
+      message: f"{what} can't be named `{name}`: it is the name of a built-in type, which no binder or definition takes",
+    )
+  }
+}
+
+/// Reports a type, contract, member or type parameter whose name isn't in `UpperCamel`. Core alone may declare a lowercase type: its machine types.
+pub fn require_upper_camel(mut _state: State, position: usize, what, name: String) {
+  require_not_built_in(mut _state, position, what, name)
+  if !is_upper_camel(name)
+    && !(_state.module_scope.path.package == "core" && is_snake_case(name)) {
+    report(mut _state, position, message: f"{what} is named in UpperCamel: `{to_upper_camel(name)}`")
+  }
+}
+
+/// Reports a function, method, parameter, field or test whose name isn't in `snake_case`.
+pub fn require_snake_case(mut _state: State, position: usize, what, name: String) {
+  require_not_built_in(mut _state, position, what, name)
+  if !is_snake_case(name) {
+    report(mut _state, position, message: f"{what} is named in snake_case: `{to_snake_case(name)}`")
+  }
+}
+
+/// Reports a constant whose name isn't in `CAPITAL_SNAKE_CASE` (SPEC.md 5.6).
+pub fn require_constant_case(mut _state: State, position: usize, name: String) {
+  require_not_built_in(mut _state, position, what: "a constant", name)
+  if !is_capital_snake_case(name) {
+    report(
+      mut _state,
+      position,
+      message: f"a constant is named in CAPITAL_SNAKE_CASE: `{to_snake_case(name).uppercase()}`",
+    )
+  }
+}
+
+/// Reports a name written with a leading `_`, which marks a positional parameter and nothing else.
+pub fn require_no_leading_underscore(mut _state: State, position: usize, what, name: String) {
+  if name.byte_len() > 1 && Int(name.byte_at(0)) == 95 {
+    plain := name.slice(from: 1, to: name.byte_len())
+    report(
+      mut _state,
+      position,
+      message: f"{what} is named with a leading `_`, which marks a positional parameter and nothing else: `{plain}`, or `{plain}_` when that is a keyword",
+    )
+  }
+}
+
+/// Whether a type is of the named type `key`, as written.
+pub fn is_key(_state: State, type_: TypeId, key: Id) -> Bool {
+  match form_of(_state.solver.types, type_) {
+    NamedForm { key: found, .. } => found == key,
+    _ => false,
+  }
+}
+
+/// The package of the module a key names something of.
+pub fn package_of(_state: State, key: Id) -> String {
+  module_of(_state.solver.meanings, key).package
+}

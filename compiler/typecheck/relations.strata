@@ -188,9 +188,9 @@ pub fn settled(mut _solver: Solver, type_: TypeId) -> TypeId {
     return type_
   }
   whole := resolve(_solver, type_)
-  form: TypeForm = match form_of(_solver.types, type_: whole) {
-    OpenForm { .. } => return whole,
-    found => found,
+  form := form_of(_solver.types, type_: whole)
+  if is_variable(form) {
+    return whole
   }
   mut given: Dict[TypeId, TypeId] = Dict {}
   mut same := true
@@ -206,6 +206,11 @@ pub fn settled(mut _solver: Solver, type_: TypeId) -> TypeId {
   } else {
     type_for(mut _solver.types, form: form.with_parts(change: part -> given.get(part) or part))
   }
+}
+
+/// Whether a form is a variable's.
+fn is_variable(_form: TypeForm) -> Bool {
+  _form is OpenForm { .. }
 }
 
 /// A type as subtyping and unification compare it: its head variable resolved and its refinements left out.
