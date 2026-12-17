@@ -3,67 +3,17 @@
 use syntax.walk
 use elaborate.builtin_keys.type_arithmetic_contracts
 use elaborate.state.is_written_name
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use stored.types.structural_id
-use syntax.tree.{
-  AnyValue,
-  Capability,
-  Expression,
-  ExpressionForm,
-  Field,
-  FunctionType,
-  Global,
-  Hole,
-  Integer,
-  Lambda,
-  Local,
-  Mutable,
-  Parameter,
-  Plain,
-  RecordType,
-  SelfType,
-  Small,
-  SumType,
-  TupleType,
-  TypeApplication,
-}
+use syntax.tree.{AnyValue, Capability, Expression, ExpressionForm, Field, FunctionType, Global, Hole, Integer, Lambda, Local, Mutable, Parameter, Plain, RecordType, SelfType, Small, SumType, TupleType, TypeApplication}
 use syntax.written.{WrittenExpression, WrittenParameter}
 use typecheck.calls.coerce
 use typecheck.expressions.{check, infer}
 use typecheck.given_up.hold_replies
 use typecheck.questions.{fits_here, is_open_literal}
 use typecheck.relations.{head_form, resolved_form, settled_form, tried_unify}
-use typecheck.state.{
-  State,
-  Typed,
-  bind_local,
-  count_node,
-  document,
-  failed,
-  kind_type,
-  leave_scope,
-  make,
-  name_node,
-  refuse,
-  report,
-  unbuilt,
-  variable,
-}
-use typecheck.type_forms.{
-  AnyValueForm,
-  FunctionForm,
-  GenericForm,
-  NamedForm,
-  OpenForm,
-  ParameterForm,
-  RecordForm,
-  RefinedForm,
-  SumForm,
-  TupleForm,
-  ValueForm,
-  predicate_at,
-  type_for,
-}
+use typecheck.state.{State, Typed, bind_local, count_node, document, failed, kind_type, later_type, leave_scope, make, name_node, refuse, report, variable}
+use typecheck.type_forms.{AnyValueForm, FunctionForm, GenericForm, NamedForm, OpenForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, ValueForm, predicate_at, type_for}
 use typecheck.written_types.type_node
 
 pub fn lambda(
@@ -239,7 +189,7 @@ pub fn lambda(
 pub fn synthesized(mut state: State, position: usize, type_: TypeId) -> Expression {
   kind := kind_type(mut state)
   if is_open_literal(state, type_) {
-    return unbuilt(mut state, position, what: "a lambda parameter typed by later code").expression
+    return later_type(mut state, position, type_)
   }
   match settled_form(mut state.solver, type_) {
     NamedForm { key, arguments } => {

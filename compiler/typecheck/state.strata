@@ -70,6 +70,8 @@ pub type State = {
   pub literals:          []PendingLiteral,
   pub obligations:       []Obligation,
   pub deferred:          []DeferredOperator,
+  /// The places of written types only later code decides.
+  pub later_types: []OpenNode,
   pub sends:             []PendingSend,
   pub exit_facts:        []Fact,
   pub used_capabilities: []usize,
@@ -233,6 +235,7 @@ pub fn state_for(
     literals: [],
     obligations: [],
     deferred: [],
+    later_types: [],
     sends: [],
     exit_facts: [],
     used_capabilities: [],
@@ -490,6 +493,16 @@ pub fn has_predicate(_state: State, type_: TypeId, among: []usize) -> Bool {
     part -> holds_of(_state.solver.types, type_: part).refinement
       && has_predicate(_state, type_: part, among),
   )
+}
+
+/// What stands for the written form of a type only later code decides: an untyped lambda parameter's, over a literal.
+pub fn later_type(mut _state: State, position: usize, type_: TypeId) -> Expression {
+  if _state.scratch || _state.signatures_only {
+    return Expression { type_: None, form: Hole { choices: [] } }
+  }
+  mut _state.later_types.push(OpenNode { node: _state.next_node, position, type_ })
+  _state.next_node += 1
+  open_mark(type_)
 }
 
 /// What stands in a node for a type not known yet: an atom of no module, numbered by the type.

@@ -1,8 +1,9 @@
 //! A definition closed: once all of it is checked, what was left for later is decided, and the nodes whose type was not known when they were made get it.
 
 use interning.table.NodeId as TypeId
-use syntax.tree.{Argument, Arm, Call, Clause, Definition, Expression, ExpressionForm, Field, Id, NO_MODULE, Parameter, Pattern, RaceArm, SelectArm, Statement, Static, TypeParameter}
+use syntax.tree.{Argument, Arm, Bound as BoundTarget, Call, Clause, Definition, Expression, ExpressionForm, Field, Id, KnownType, Local, NO_MODULE, NodeIndex, NodeKey, Parameter, Pattern, RaceArm, SelectArm, Statement, Static, TypeParameter, node_index}
 use syntax.walk.{Rewrite, map_arm, map_clause, map_definition, map_expression, map_field, map_parameter, map_pattern, map_race_arm, map_select_arm, map_statement, map_type_parameter}
+use typecheck.lambdas.synthesized
 use typecheck.meanings.{Bound, ConditionBound, ContractBound, DeriveBound, MemberBound, PresentBound, RecordBound, SumBound, name_of}
 use typecheck.memory.owned_contents
 use typecheck.questions.{ImplChoice, condition_allows, crosses_tasks, default_literals, impls_taking, is_record_kind, literal_fits, literal_text, machine_integer, meets, members_shown, parameter_keys}
@@ -17,21 +18,29 @@ pub fn closed_definition(mut state: State, definition: Definition) -> Definition
     return definition
   }
   finish_checks(mut state)
-  if state.open_nodes.len() == 0 && state.deferred.len() == 0 {
+  if nothing_open(state) {
     return definition
   }
   closing := closing_of(mut state)
-  closing.definition(definition)
+  written := later_writing(mut state)
+  if written.types.len() == 0 {
+    return closing.definition(definition)
+  }
+  written.definition(closing.definition(definition))
 }
 
 /// A body with each node left open given its type.
 pub fn closed_expression(mut state: State, expression: Expression) -> Expression {
   finish_checks(mut state)
-  if state.open_nodes.len() == 0 && state.deferred.len() == 0 {
+  if nothing_open(state) {
     return expression
   }
   closing := closing_of(mut state)
-  closing.expression(expression)
+  written := later_writing(mut state)
+  if written.types.len() == 0 {
+    return closing.expression(expression)
+  }
+  written.expression(closing.expression(expression))
 }
 
 /// Decides what waited for the definition's types: literals' types, bounds, and operators over literals.
@@ -50,7 +59,7 @@ fn finish_checks(mut state: State) {
       None => (),
     }
   }
-  for open in state.open_nodes {
+  for open in state.open_nodes + state.later_types {
     default_literals(mut state, type_: open.type_)
   }
   for obligation in state.obligations {
@@ -308,18 +317,139 @@ fn closed_target(closing: Closing, form: ExpressionForm) -> ExpressionForm {
   }
 }
 
+/// Whether every node made has its type.
+fn nothing_open(state: State) -> Bool {
+  state.open_nodes.len() == 0 && state.deferred.len() == 0 && state.later_types.len() == 0
+}
+
+/// The written form of each type later code decided, by the mark in its place; and how many nodes each adds after its own number.
+type LaterWriting = { types: Dict[u32, Expression], added: [](usize, usize) }
+
+/// Writes the types later code decided, and moves the names and docs of the nodes after each.
+fn later_writing(mut state: State) -> LaterWriting {
+  mut writing := LaterWriting { types: Dict {}, added: [] }
+  later := state.later_types
+  state.later_types = []
+  after := state.next_node
+  mut longer: usize = 0
+  for open in later {
+    type_ := settled(mut state.solver, type_: open.type_)
+    before := state.next_node
+    expression := synthesized(mut state, position: open.position, type_)
+    extra := state.next_node - before - 1
+    mut writing.types.insert(key: open.type_.value, value: expression)
+    if extra > 0 {
+      longer += extra
+      mut writing.added.push((open.node, extra))
+    }
+  }
+  state.next_node = after + longer
+  if longer > 0 {
+    state.local_names = writing.moved(state, entries: state.local_names)
+    state.docs = writing.moved(state, entries: state.docs)
+    state.comments = writing.moved(state, entries: state.comments)
+  }
+  writing
+}
+
+impl LaterWriting {
+  /// The number of a node once the types before it are written.
+  fn place(self, _node: NodeIndex) -> NodeIndex {
+    mut node: usize = _node
+    for (at, extra) in self.added {
+      if at < _node {
+        node += extra
+      }
+    }
+    node_index(node.to_int())
+  }
+  /// What a module keeps by node, the definition's nodes at their new numbers.
+  fn moved[T](self, state: State, entries: Dict[NodeKey, T]) -> Dict[NodeKey, T] {
+    mut kept: Dict[NodeKey, T] = Dict {}
+    for (key, value) in entries.items() {
+      if key.definition == state.definition {
+        mut kept.insert(key: NodeKey { ...key, node: self.place(key.node) }, value)
+      } else {
+        mut kept.insert(key, value)
+      }
+    }
+    kept
+  }
+  /// A type of a node, the nodes it names at their new numbers.
+  fn typed(self, _type: Expression?) -> Expression? {
+    written := _type?
+    self.expression(written)
+  }
+}
+
+impl Rewrite for LaterWriting {
+  fn expression(self, _expression: Expression) -> Expression {
+    match marked_type(_expression) {
+      Some(type_) => return self.types.get(type_.value) or _expression,
+      None => (),
+    }
+    below := map_expression(expression: _expression, change: self)
+    form: ExpressionForm = match below.form {
+      Local { binder } => Local { binder: self.place(binder) },
+      KnownType { binder } => KnownType { binder: self.place(binder) },
+      Call { target: BoundTarget { type_parameter, method }, arguments } => Call {
+        target: BoundTarget { type_parameter: self.place(type_parameter), method },
+        arguments,
+      },
+      _ => below.form,
+    }
+    Expression { type_: self.typed(below.type_), form }
+  }
+  fn pattern(self, _pattern: Pattern) -> Pattern {
+    below := map_pattern(pattern: _pattern, change: self)
+    Pattern { type_: self.typed(below.type_), form: below.form }
+  }
+  fn definition(self, _definition: Definition) -> Definition {
+    map_definition(definition: _definition, change: self)
+  }
+  fn statement(self, _statement: Statement) -> Statement {
+    map_statement(statement: _statement, change: self)
+  }
+  fn parameter(self, _parameter: Parameter) -> Parameter {
+    map_parameter(parameter: _parameter, change: self)
+  }
+  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
+    map_type_parameter(type_parameter: _type_parameter, change: self)
+  }
+  fn field(self, _field: Field) -> Field {
+    map_field(field: _field, change: self)
+  }
+  fn arm(self, _arm: Arm) -> Arm {
+    map_arm(arm: _arm, change: self)
+  }
+  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
+    map_select_arm(select_arm: _select_arm, change: self)
+  }
+  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
+    map_race_arm(race_arm: _race_arm, change: self)
+  }
+  fn clause(self, _clause: Clause) -> Clause {
+    map_clause(clause: _clause, change: self)
+  }
+}
+
 /// Bounds with each node left open in their conditions given its type.
 pub fn closed_conditions(mut state: State, bounds: [][]Bound) -> [][]Bound {
   finish_checks(mut state)
-  if state.open_nodes.len() == 0 && state.deferred.len() == 0 {
+  if nothing_open(state) {
     return bounds
   }
   closing := closing_of(mut state)
-  [[match bound {
+  [[closed_bound(closing, bound) for bound in of_parameter] for of_parameter in bounds]
+}
+
+/// A bound with its condition's open nodes given their types.
+fn closed_bound(closing: Closing, bound: Bound) -> Bound {
+  match bound {
     ConditionBound { condition, binders } => ConditionBound {
       condition: closing.expression(condition),
       binders,
     },
     _ => bound,
-  } for bound in of_parameter] for of_parameter in bounds]
+  }
 }

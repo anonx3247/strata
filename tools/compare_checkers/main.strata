@@ -4,7 +4,9 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use strata.syntax.tree.{Id, Definition, Module, NodeKey}
-use strata.syntax.program.PackageModule
+use strata.syntax.program.{Package, PackageModule}
+use strata.elaborate.elaborate_package
+use strata.laws.elaborate.{Source, sources_in, sources_under, problem_lines, written_package}
 use strata.syntax.dump.{definition_lines, expression_text, type_text}
 use strata.syntax.walk
 use strata.syntax.walk.without_places
@@ -96,7 +98,7 @@ fn hidden_difference(left, right: walk.Node, around: String) -> String? {
   }
   for (one, other) in ours.zip(theirs) {
     if one != other {
-      return hidden_difference(left: one, right: other, around) or f"{around}: {shown(one)} / {shown(other)}"
+      return hidden_difference(left: one, right: other, around) or f"{around}: {shown(node: one)} / {shown(node: other)}"
     }
   }
   None
@@ -163,6 +165,61 @@ fn compared(earlier: PackageModule, attempt: Attempt) -> Compared {
   Compared { all: earlier.module.definitions.len(), same, lines }
 }
 
+/// The packages a folder of samples holds, by name: each file alone, and each folder's files together.
+fn samples_of(folder: String, cap disk: Files) -> [](String, []Source) {
+  mut samples: [](String, []Source) = []
+  for source in sources_in(folder, cap disk) {
+    mut samples.push((join(parts: source.path, separator: "."), [source]))
+  }
+  for name in disk.list(folder) except [] {
+    if disk.is_folder(folder + "/" + name) {
+      mut samples.push((name, sources_under(folder: folder + "/" + name, inside: [], cap disk)))
+    }
+  }
+  samples
+}
+
+/// Compares each sample of a folder, checked against the dependencies by both checkers.
+fn compare_samples(folder: String, dependencies: []Package, cap console: Console, cap disk: Files) {
+  mut all: usize = 0
+  mut same: usize = 0
+  for (name, sources) in samples_of(folder, cap disk) {
+    all += 1
+    written := written_package(name: "sample", sources) except {
+      same += 1
+      continue
+    }
+    attempt := attempted(written, dependencies)
+    found := problem_lines(name: "sample", sources, problems: attempt.problems)
+    mut lines: []String = []
+    match elaborate_package(written, dependencies) {
+      Ok(earlier) => {
+        for module in earlier.modules {
+          lines += compared(earlier: module, attempt).lines
+        }
+        lines += ["extra " + line for line in found]
+      },
+      Err(problems) => {
+        expected := problem_lines(name: "sample", sources, problems)
+        if expected != found {
+          lines += ["lost " + line for line in expected where !found.contains(line)]
+          lines += ["extra " + line for line in found where !expected.contains(line)]
+          if lines.len() == 0 {
+            mut lines.push("order " + join(parts: found, separator: " ;; "))
+          }
+        }
+      },
+    }
+    if lines.len() == 0 {
+      same += 1
+    }
+    for line in lines {
+      console.print(f"{name}: {line}")
+    }
+  }
+  console.print(f"same {same} of {all}")
+}
+
 fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   options := parse_options(process.arguments()) except {
     console.print("usage: compare check FOLDER [--core FOLDER] [--std FOLDER]")
@@ -173,6 +230,10 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
       console.print(message.text())
     }
     return 2
+  }
+  if options.folder.contains("samples") {
+    compare_samples(folder: options.folder, dependencies: around.packages, cap console, cap disk)
+    return 0
   }
   parsed := read_current(folder: options.folder, name: around.name, cap disk) except messages {
     for message in messages {

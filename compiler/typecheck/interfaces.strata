@@ -11,7 +11,7 @@ use typecheck.expressions.{check, footprint_place, infer}
 use typecheck.meanings.{AtomPayload, Bound, ConditionBound, ConstantMeaning, ConstantMeant, ConstantStorage, ContractBound, ContractMeaning, ContractMeant, ContractMethod, DeriveBound, DistinctShape, FieldMeaning, FreeFunction, FunctionHome, FunctionMeaning, FunctionMeant, FunctionShape, GlobalStorage, ImplMeaning, ImplMethod, MemberBound, MemberMeaning, MemberMeant, MethodName, ModelMeaning, MutableGlobalStorage, ParameterMeaning, Payload, PresentBound, PrimitiveShape, RecordBound, RecordPayload, RecordShape, RefinementShape, Shape, Storage, SumBound, SumShape, Supercontract, TuplePayload, TupleShape, TypeMeaning, TypeMeant, WrapperPayload, contract_meaning, function_meaning, generic_arguments, meaning_of, module_of, name_of, under_capability}
 use typecheck.opening.Opened
 use typecheck.questions.{close_unknowns, compile_time_only, fields_in, is_capability, machine_integer, members_of, method_named, named_head, top}
-use typecheck.relations.{derives, implements, mark, undo, would_unify}
+use typecheck.relations.{derives, head, implements, mark, undo, would_unify}
 use typecheck.state.{Generic, State, Typed, Variable, begin_definition, bind_local, boolean, core_type, count_node, document, draw_id, find_global, find_in_module, find_local, find_module, is_key, kind_type, leave_scope, make, name_node, not_built, package_of, report, require_constant_case, require_no_leading_underscore, require_snake_case, require_upper_camel, show, unbuilt, unit, variable}
 use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, form_of, instantiated, named_type, type_for}
 use typecheck.written_types.type_node
@@ -274,7 +274,8 @@ fn keep_constant(
 /// Whether a type has an impl of a contract that takes no arguments, nothing found kept.
 pub fn has_impl(mut state: State, type_: TypeId, contract_: Id) -> Bool {
   at := mark(mut state.solver)
-  found := implements(mut state.solver, given: type_, wanted: contract_, wanted_arguments: [])
+  given := head(mut state.solver, type_)
+  found := implements(mut state.solver, given, wanted: contract_, wanted_arguments: [])
   undo(mut state.solver, to: at)
   found
 }
