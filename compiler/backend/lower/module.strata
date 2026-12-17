@@ -4458,13 +4458,13 @@ fn lower_hash_instance(mut l: Lowering, instance: Instance, subject: Expression)
       next: inside,
     )
     position := read_slot(mut f, slot: counter)
+    item_type := element.get(0) or unknown_type()
     lent_item := emit_call_named(
       b:         mut f.builder,
-      gives:     Word,
+      gives:     machine_type(l, type_: concrete(l, type_: item_type)),
       function:  item,
       arguments: [0, position],
     )
-    item_type := element.get(0) or unknown_type()
     held := typed(mut l, mut f, value: lent_item, type_: item_type)
     part := hash_value(mut l, mut f, given: item_type, value: held)
     before := read_slot(mut f, slot: total)
@@ -12210,7 +12210,7 @@ fn lower_pattern(
         at := constant(b: mut f.builder, value: position)
         lent_item := emit_call_named(
           b:         mut f.builder,
-          gives:     Word,
+          gives:     machine_type(l, type_: concrete(l, type_: inner.type_)),
           function:  item,
           arguments: [whole, at],
         )
@@ -13169,7 +13169,7 @@ fn lower_for(
     held := read_slot(mut f, slot: source)
     lent_item := emit_call_named(
       b:         mut f.builder,
-      gives:     Word,
+      gives:     machine_type(l, type_: concrete(l, type_: pattern.type_)),
       function:  item,
       arguments: [held, position],
     )

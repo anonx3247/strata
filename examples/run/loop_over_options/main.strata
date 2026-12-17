@@ -1,0 +1,14 @@
+//! A loop over a list of options held in place reads each item whole.
+
+use std.io.Console
+
+fn main(cap console: Console) {
+  xs: []s64? = [None, Some(4)]
+  mut total: s64 = 0
+  for x in xs {
+    if x is Some(_) {
+      total += x or 0
+    }
+  }
+  console.print(f"{total}")
+}
