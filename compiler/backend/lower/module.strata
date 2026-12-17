@@ -16418,7 +16418,10 @@ fn lowered_batch(
 ) -> BatchLowered {
   mut results: []InstanceLowered = list_with_room(room: batch.len())
   mut position: usize = 0
-  mut carried := BatchTypes { overlay: types_overlay(types: context.held().types), machine: Dict {} }
+  mut carried := BatchTypes {
+    overlay: types_overlay(types: context.held().types),
+    machine: Dict {},
+  }
   for instance in batch.held() {
     mut results.push(lower_apart(context: context.held(), position, instance, mut carried))
     position += 1
@@ -16803,7 +16806,7 @@ fn lowering_attempt(
       Some(facts) => set(facts.routines.keys()),
       None => Set {},
     },
-    store: match previous {
+    store:      match previous {
       Some(replay) => replay.store,
       None => None,
     },
