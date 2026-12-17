@@ -32,6 +32,7 @@ use backend.mir.{
   encode,
   CountedBy,
   Code,
+  CallNamed,
   MoveOpcode,
   SameOpcode,
   ReadSlotOpcode,
@@ -301,6 +302,41 @@ fn added(
   defines
 }
 
+/// The prefix of the kind's release of a sum held in place (SPEC.md 10.2): its counted words depend on its tag, word 0, and two routines switch on it, `sum_dup_name` and `sum_drop_name`.
+pub fn sum_prefix() -> String {
+  "strata$sum:"
+}
+
+/// The routine that adds a holder to each counted word of a sum held in place, of the release `release`.
+pub fn sum_dup_name(release: String) -> String {
+  "strata$sum_dup:" + release.slice(from: sum_prefix().byte_len(), to: release.byte_len())
+}
+
+/// The routine that lets go of each counted word of a sum held in place, of the release `release`.
+pub fn sum_drop_name(release: String) -> String {
+  "strata$sum_drop:" + release.slice(from: sum_prefix().byte_len(), to: release.byte_len())
+}
+
+/// The call a count operation on a sum held in place becomes: its words go to the routine that switches on its tag. A `TakeOut` adds a holder, the block keeping its own.
+fn sum_count_call(kinds: []Kind, operation: Operation) -> Operation? {
+  match operation {
+    Dup(value) | Retain(value) | TakeOut { value, .. } => match kinds.get(value.value) or Plain {
+      Counted { release } => if release.starts_with(sum_prefix()) {
+        CallNamed { function: sum_dup_name(release), arguments: [value] }
+      } else {
+        None
+      },
+      _ => None,
+    },
+    Drop { value, release } | Release { value, release } => if release.starts_with(sum_prefix()) {
+      CallNamed { function: sum_drop_name(release), arguments: [value] }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
 /// Adds `instruction` to `instructions`, or what stands for it once spread: for each counted word of an aggregate, the word read out and the count operation on it.
 fn spread_instruction(
   parts: Dict[String, []CountedWord],
@@ -316,6 +352,21 @@ fn spread_instruction(
   if !expands(slot_types, instruction, spreads, types) {
     mut instructions.push(retyped(slot_types, instruction, spreads, mut types))
     return
+  }
+  match sum_count_call(kinds, operation: instruction.operation) {
+    Some(call) => {
+      _ := added(
+        parts,
+        kinds,
+        first_added,
+        mut added_kinds,
+        mut instructions,
+        gives:     Word,
+        operation: call,
+      )
+      return
+    },
+    None => {},
   }
   match instruction.operation {
     Dup(value) => {
