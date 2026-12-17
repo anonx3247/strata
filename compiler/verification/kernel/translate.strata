@@ -762,6 +762,15 @@ fn unshared_since(mut t: Translator, position: usize, is_type: Bool) {
   } for one in t.opened]
 }
 
+/// `unshared_since` the type `text`, if it is being made.
+fn unshared_since_made(mut t: Translator, text: String) {
+  for position in 0..t.making.len() {
+    if t.making[position] == text {
+      unshared_since(mut t, position, is_type: true)
+    }
+  }
+}
+
 /// `unshared_since` the definition `text`, which is being made.
 fn unshared_since_busy(mut t: Translator, text: String) {
   for position in 0..t.busy.len() {
@@ -844,11 +853,7 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
     TypeOf(key) => {
       text := key_text(key, table: t.index.table)
       if t.types.contains(text) {
-        for position in 0..t.making.len() {
-          if t.making[position] == text {
-            unshared_since(mut t, position, is_type: true)
-          }
-        }
+        unshared_since_made(mut t, text)
         return made_here(mut t, request)
       }
       if is_integer_type(name: qualified(t, key)) {
@@ -1505,6 +1510,11 @@ fn is_integer_type(name: String) -> Bool {
 /// Notes for the request being made that it read the type of `member`, a member of a sum made already.
 fn owner_asked(mut t: Translator, member: Id) {
   if logs(t) {
+    owner_text := match t.members.get(key_text(member, table: t.index.table)) {
+      Some(info) => info.owner,
+      None => "",
+    }
+    unshared_since_made(mut t, text: owner_text)
     match owning_sum(t, member) {
       Some(owner) => match t.answered.get(TypeOf(owner)) {
         Some(known) => log_request(mut t, request: TypeOf(owner), read: known.restriction),
@@ -2240,7 +2250,7 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
     mut names.push(f"{usage.0}<{qualified(t, key: usage.1)}>")
   }
   mut declared: [](String, [](String, [](String, NamedTerm))) = []
-  mut infos: [](String, Id?, TypeInfo) = []
+  mut infos: []Learning = []
   for member in members {
     definition := plain_members(t, key: member) or {
       return unsupported(
@@ -2259,11 +2269,11 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
     name := qualified(t, key: member)
     mut declared.push((name, made.0))
     mut infos.push(
-      (
-        key_text(member, table: t.index.table),
-        Some(member),
-        TypeInfo { name, constructors: made.1 },
-      ),
+      TypeKnown {
+        key: key_text(member, table: t.index.table),
+        id: member,
+        info: TypeInfo { name, constructors: made.1 },
+      },
     )
   }
   for usage in uses {
@@ -2274,10 +2284,10 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
         (name, [(f"{name}.empty", []), (f"{name}.prepend", [("head", held), ("tail", Name(name))])]),
       )
       mut infos.push(
-        (
-          special_key(container: usage.0, key: usage.1, table: t.index.table),
-          None,
-          TypeInfo {
+        TypeKnown {
+          key: special_key(container: usage.0, key: usage.1, table: t.index.table),
+          id: None,
+          info: TypeInfo {
             name,
             constructors: [
               ConstructorInfo { name: f"{name}.empty", fields: [], recursive: [], raw: [] },
@@ -2289,15 +2299,15 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
               },
             ],
           },
-        ),
+        },
       )
     } else {
       mut declared.push((name, [(f"{name}.Some", [("value", held)]), (f"{name}.None", [])]))
       mut infos.push(
-        (
-          special_key(container: usage.0, key: usage.1, table: t.index.table),
-          None,
-          TypeInfo {
+        TypeKnown {
+          key: special_key(container: usage.0, key: usage.1, table: t.index.table),
+          id: None,
+          info: TypeInfo {
             name,
             constructors: [
               ConstructorInfo {
@@ -2309,7 +2319,7 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
               ConstructorInfo { name: f"{name}.None", fields: [], recursive: [], raw: [] },
             ],
           },
-        ),
+        },
       )
     }
   }
@@ -2324,8 +2334,8 @@ fn added_group_inside(mut t: Translator, members: []Id, uses: [](String, Id)) ->
   note_equality(mut t, names, keys: members, fields: group_fields)
   library := with_inductive_group(library: t.library, members: declared)!
   t.library = library
-  for info in infos {
-    learn(mut t, fact: TypeKnown { key: info.0, id: info.1, info: info.2 })
+  for fact in infos {
+    learn(mut t, fact)
   }
   for usage in uses {
     fact := ConversionWaiting { name: f"{usage.0}<{qualified(t, key: usage.1)}>", usage }
