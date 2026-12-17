@@ -28,6 +28,32 @@ use backend.mir.{
   SlotIndex,
   is_aggregate,
   words_held,
+  routines_of,
+  encode,
+  CountedBy,
+  Code,
+  MoveOpcode,
+  SameOpcode,
+  ReadSlotOpcode,
+  SwapSlotOpcode,
+  DupOpcode,
+  RetainOpcode,
+  DropOpcode,
+  ReleaseOpcode,
+  TakeOutOpcode,
+  block_count,
+  instructions_of,
+  opcode_at,
+  defines_at,
+  gives_at,
+  instruction_at,
+  kind_of_number,
+  kind_number,
+  type_number,
+  set_gives,
+  pushed_instruction,
+  repeated_instruction,
+  moved_block,
 }
 
 /// A program whose count operations on aggregates are spread over their counted words: no count operation is left on an aggregate.
@@ -36,11 +62,9 @@ pub fn spread_aggregate_counts(program: Program) -> Program {
     return program
   }
   mut spread := program
-  spread.functions = [spread_routine(
-    parts: program.aggregate_parts,
-    routine,
-    spreads: true,
-  ) for routine in program.functions]
+  spread.functions = [encode(
+    routine: spread_routine(parts: program.aggregate_parts, routine, spreads: true),
+  ) for routine in routines_of(program)]
   spread
 }
 
@@ -69,11 +93,9 @@ pub fn typed_after_counting(program: Program) -> Program {
     return program
   }
   mut typed := program
-  typed.functions = [spread_routine(
-    parts: program.aggregate_parts,
-    routine,
-    spreads: false,
-  ) for routine in program.functions]
+  typed.functions = [encode(
+    routine: spread_routine(parts: program.aggregate_parts, routine, spreads: false),
+  ) for routine in routines_of(program)]
   typed
 }
 
@@ -81,7 +103,7 @@ pub fn typed_after_counting(program: Program) -> Program {
 fn words_of_kind(_kind: Kind, parts: Dict[String, []CountedWord]) -> []CountedWord {
   match _kind {
     Counted { release } => parts.get(release) or [],
-    Plain => [],
+    Plain | CountedBy { .. } => [],
   }
 }
 
@@ -429,5 +451,118 @@ fn spread_instruction(
     _ => {
       mut instructions.push(instruction)
     },
+  }
+}
+
+/// `spread_routine` on the flat form: a block none of whose instructions spreading turns into others (`expands_at`) is retyped in place; any other is written again at the end of the code, its instructions repeated up to the first that expands, and from there each one spread (`spread_instruction`).
+pub fn spread_code(parts: Dict[String, []CountedWord], code: Code, spreads: Bool) -> Code {
+  if parts.len() == 0 {
+    return code
+  }
+  mut spread := code
+  values := code.value_kinds.len()
+  kinds: []Kind = [kind_of_number(
+    code,
+    number: code.value_kinds.item(value),
+  ) for value in 0..values]
+  mut types: IndexDict[ValueIndex, ValueType] = index_dict()
+  mut position: usize = 0
+  for parameter in code.header.parameters {
+    mut types.insert(key: ValueIndex(position), value: parameter)
+    position += 1
+  }
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      mut types.insert(key: defines_at(code, at), value: gives_at(code, at))
+    }
+  }
+  slot_types := code.header.slot_types
+  mut added_kinds: []Kind = []
+  for block in 0..block_count(code) {
+    range := instructions_of(code: spread, block)
+    mut first_expanding: usize? = None
+    for at in range {
+      if first_expanding is None && expands_at(code: spread, slot_types, spreads, types, at) {
+        first_expanding = Some(at)
+      }
+      if first_expanding is None {
+        retyped_at(code: mut spread, slot_types, spreads, mut types, at)
+      }
+    }
+    match first_expanding {
+      Some(from) => {
+        start := spread.opcodes.len()
+        for at in range.start..from {
+          repeated_instruction(code: mut spread, at)
+        }
+        mut instructions: []Instruction = []
+        for at in from..range.end {
+          spread_instruction(
+            parts,
+            kinds,
+            slot_types,
+            instruction: instruction_at(code: spread, at),
+            spreads,
+            mut types,
+            first_added: values,
+            mut added_kinds,
+            mut instructions,
+          )
+        }
+        for instruction in instructions {
+          pushed_instruction(code: mut spread, instruction)
+        }
+        moved_block(code: mut spread, block, start)
+      },
+      None => {},
+    }
+  }
+  for kind in added_kinds {
+    number := kind_number(code: mut spread, kind)
+    mut spread.value_kinds.push(number)
+  }
+  spread
+}
+
+/// Whether instruction `at` is a count operation or a slot's swap that `expands` turns into others; only those are made into an `Instruction` to ask.
+fn expands_at(
+  code: Code,
+  slot_types: Dict[SlotIndex, ValueType],
+  spreads: Bool,
+  types: IndexDict[ValueIndex, ValueType],
+  at: usize,
+) -> Bool {
+  opcode := opcode_at(code, at)
+  if opcode == DupOpcode
+    || opcode == RetainOpcode
+    || opcode == DropOpcode
+    || opcode == ReleaseOpcode
+    || opcode == TakeOutOpcode
+    || opcode == SwapSlotOpcode {
+    expands(slot_types, instruction: instruction_at(code, at), spreads, types)
+  } else {
+    false
+  }
+}
+
+/// `retyped` of instruction `at`, its type set in place: only a `Move`, a `Same`, and a slot's read or swap may change type.
+fn retyped_at(
+  mut code: Code,
+  slot_types: Dict[SlotIndex, ValueType],
+  spreads: Bool,
+  mut types: IndexDict[ValueIndex, ValueType],
+  at: usize,
+) {
+  opcode := opcode_at(code, at)
+  if opcode == MoveOpcode
+    || opcode == SameOpcode
+    || opcode == ReadSlotOpcode
+    || opcode == SwapSlotOpcode {
+    instruction := instruction_at(code, at)
+    typed := retyped(slot_types, instruction, spreads, mut types)
+    if typed.gives != instruction.gives {
+      number := type_number(mut code, type_: typed.gives)
+      set_gives(mut code, at, gives: number)
+    }
   }
 }

@@ -1,9 +1,8 @@
 //! Landing pads of a counted routine (SPEC.md 9.2, unwinding): for each call that may unwind, the holders its frame lets go of when the call does.
 
-use backend.mir.slot_flow.{grouped, row_of, row_slots}
+use backend.mir.slot_flow.{grouped, copy_row, empty_rows, row_slots}
 use backend.mir.{
   Program,
-  Routine,
   Operation,
   ValueIndex,
   SlotIndex,
@@ -14,13 +13,28 @@ use backend.mir.{
   Counted,
   CallNamed,
   CallAddress,
-  FunctionAddress,
   is_counted,
-  value_kind,
-  slot_kind,
+  value_kind_of,
+  slot_kind_of,
+  no_credits,
+  cleared_credits,
+  credit,
+  defines_at,
   held_step,
   held_at_starts,
   credits_step,
+  Code,
+  block_count,
+  instructions_of,
+  name_at,
+  opcode_at,
+  routines_of,
+  CallAddressOpcode,
+  CallNamedOpcode,
+  FunctionAddressOpcode,
+  first_of,
+  CountedBy,
+  Plain,
 }
 
 /// The C functions of the runtime that may stop the running task (a panic, a cancellation, a wait a cancellation ends), by symbol: a call of any other C function never unwinds.
@@ -95,7 +109,7 @@ pub fn program_unwinds(program: Program) -> Unwinds {
 
 /// The routines a supervised task may run: from the bodies of supervised tasks (every routine, with `every_task_supervised`), each routine one of them calls or takes the address of (a task it starts counts as supervised, SPEC.md 9.2), and, once one of them calls through an address, every routine whose address the program takes.
 pub fn supervised_reach(program: Program) -> Set[String] {
-  all := set([routine.name for routine in program.functions])
+  all := set([routine.header.name for routine in program.functions])
   if program.every_task_supervised {
     return all
   }
@@ -104,17 +118,23 @@ pub fn supervised_reach(program: Program) -> Set[String] {
   mut addressed: Set[String] = Set {}
   mut calling_addresses: Set[String] = Set {}
   for routine in program.functions {
-    for block in routine.blocks {
-      for instruction in block.instructions {
-        match instruction.operation {
-          CallNamed { function, .. } => if all.contains(function) {
-            mut edges.push((routine.name, function))
+    for block_at in 0..block_count(code: routine) {
+      for at in instructions_of(code: routine, block: block_at) {
+        match opcode_at(code: routine, at) {
+          CallNamedOpcode => {
+            function := name_at(code: routine, number: first_of(code: routine, at))
+            if all.contains(function) {
+              mut edges.push((routine.header.name, function))
+            }
           },
-          FunctionAddress(function) => if all.contains(function) {
-            mut edges.push((routine.name, function))
-            mut addressed.insert(function)
+          FunctionAddressOpcode => {
+            function := name_at(code: routine, number: first_of(code: routine, at))
+            if all.contains(function) {
+              mut edges.push((routine.header.name, function))
+              mut addressed.insert(function)
+            }
           },
-          CallAddress { .. } => mut calling_addresses.insert(routine.name),
+          CallAddressOpcode => mut calling_addresses.insert(routine.header.name),
           _ => {},
         }
       }
@@ -142,9 +162,9 @@ pub fn supervised_reach(program: Program) -> Set[String] {
 
 /// A supervised task's reach holds what its routines call: a routine of `program` that a routine in `supervised_reach` calls is in it too.
 law supervised_reach_holds_callees(program: Program, caller, callee: String)
-  requires program.functions.any(found -> found.name == callee)
+  requires routines_of(program).any(found -> found.name == callee)
     && supervised_reach(program).contains(caller)
-    && program.functions.any(found -> found.name == caller
+    && routines_of(program).any(found -> found.name == caller
       && found.blocks.any(block -> block.instructions.any(instruction -> match instruction.operation {
         CallNamed { function, .. } => function == callee,
         _ => false,
@@ -165,36 +185,50 @@ pub fn may_unwind(operation: Operation, foreign, stopping, calm: Set[String]) ->
   }
 }
 
+/// `may_unwind` of instruction `at`.
+pub fn may_unwind_at(code: Code, at: usize, foreign, stopping, calm: Set[String]) -> Bool {
+  match opcode_at(code, at) {
+    CallAddressOpcode => true,
+    CallNamedOpcode => {
+      function := name_at(code, number: first_of(code, at))
+      if foreign.contains(function) {
+        stopping.contains(function)
+      } else {
+        !calm.contains(function)
+      }
+    },
+    _ => false,
+  }
+}
+
 /// The routines of `program` that never stop the running task: the largest set of them none of whose calls may unwind (`may_unwind`) when the set is `calm`. A routine not in the program (a library's) or reached through an address may stop.
 pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[String] {
   count := program.functions.len()
   mut position_of: Dict[String, usize] = Dict {}
   mut index: usize = 0
   for routine in program.functions {
-    mut position_of.insert(key: routine.name, value: index)
+    mut position_of.insert(key: routine.header.name, value: index)
     index += 1
   }
-  all := set([routine.name for routine in program.functions])
+  all := set([routine.header.name for routine in program.functions])
   mut stops := filled_list(count, item: false)
   mut edges: [](usize, usize) = []
   mut pending: []usize = []
   index = 0
   for routine in program.functions {
-    for block in routine.blocks {
-      for instruction in block.instructions {
-        if !stops.item(index)
-          && may_unwind(operation: instruction.operation, foreign, stopping, calm: all) {
+    for block_at in 0..block_count(code: routine) {
+      for at in instructions_of(code: routine, block: block_at) {
+        if !stops.item(index) && may_unwind_at(code: routine, at, foreign, stopping, calm: all) {
           stops[index] = true
           mut pending.push(index)
         }
-        match instruction.operation {
-          CallNamed { function, .. } => match position_of.get(function) {
+        if opcode_at(code: routine, at) == CallNamedOpcode {
+          match position_of.get(name_at(code: routine, number: first_of(code: routine, at))) {
             Some(callee) => {
               mut edges.push((callee, index))
             },
             None => {},
-          },
-          _ => {},
+          }
         }
       }
     }
@@ -215,7 +249,7 @@ pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[St
   index = 0
   for routine in program.functions {
     if !stops.item(index) {
-      mut calm.insert(routine.name)
+      mut calm.insert(routine.header.name)
     }
     index += 1
   }
@@ -233,7 +267,8 @@ fn drops_of(parts: Dict[String, []CountedWord], kind: Kind, held: usize) -> []Cl
       } for word in words],
       None => [CleanupDrop { held, word: None, release }],
     },
-    _ => [],
+    CountedBy { release } => [CleanupDrop { held, word: None, release: "", released_by: release }],
+    Plain => [],
   }
 }
 
@@ -243,9 +278,9 @@ pub fn routine_cleanups(
   keeping: Dict[String, Set[ValueIndex]],
   parts: Dict[String, []CountedWord],
   unwinds: Unwinds,
-  routine: Routine,
+  code: Code,
 ) -> Dict[ValueIndex, Cleanup] {
-  in_supervised_task := unwinds.reached_by_supervised.contains(routine.name)
+  in_supervised_task := unwinds.reached_by_supervised.contains(code.header.name)
   stopping := if in_supervised_task {
     unwinds.stopping
   } else {
@@ -257,49 +292,52 @@ pub fn routine_cleanups(
     unwinds.uncancelled
   }
   mut cleanups: Dict[ValueIndex, Cleanup] = Dict {}
-  if routine.by_hand {
+  if code.header.by_hand {
     return cleanups
   }
-  starts := held_at_starts(routine)
-  mut index: usize = 0
-  for block in routine.blocks {
-    if !routine.uncounted.contains(index) {
-      mut held := row_of(starts, row: index)
-      mut credits: Dict[ValueIndex, Int] = Dict {}
+  starts := held_at_starts(code)
+  mut credits := no_credits(values: code.value_kinds.len())
+  mut held := empty_rows(count: 1, slots: code.header.slots)
+  for index in 0..block_count(code) {
+    if !code.header.uncounted.contains(index) {
+      copy_row(into: mut held, from: starts, row: index)
+      cleared_credits(mut credits)
       if index == 0 {
-        for parameter in routine.kept.to_list() {
-          if is_counted(value_kind(routine, value: parameter)) {
-            mut credits.insert(key: parameter, value: 1)
+        for parameter in code.header.kept.to_list() {
+          if is_counted(value_kind_of(code, value: parameter)) {
+            credit(code, mut credits, value: parameter, change: 1)
           }
         }
       }
-      for instruction in block.instructions {
-        credits_step(owning, keeping, routine, mut credits, instruction)
-        if may_unwind(operation: instruction.operation, foreign: unwinds.foreign, stopping, calm) {
+      for at in instructions_of(code, block: index) {
+        credits_step(owning, keeping, code, mut credits, at)
+        if may_unwind_at(code, at, foreign: unwinds.foreign, stopping, calm) {
+          defined := defines_at(code, at)
           mut dups: []CleanupDrop = []
           mut drops: []CleanupDrop = []
-          for (value, owed) in credits.items() {
-            if value != instruction.defines {
+          for value in credits.order {
+            owed := credits.owed.item(value.value)
+            if value != defined {
+              kind := value_kind_of(code, value)
               for _ in 0..owed {
-                drops += drops_of(parts, kind: value_kind(routine, value), held: value.value)
+                drops += drops_of(parts, kind, held: value.value)
               }
               for _ in owed..0 {
-                dups += drops_of(parts, kind: value_kind(routine, value), held: value.value)
+                dups += drops_of(parts, kind, held: value.value)
               }
             }
           }
           mut slots: []CleanupDrop = []
           for slot in row_slots(held, row: 0) {
-            slots += drops_of(parts, kind: slot_kind(routine, slot: SlotIndex(slot)), held: slot)
+            slots += drops_of(parts, kind: slot_kind_of(code, slot: SlotIndex(slot)), held: slot)
           }
           if drops.len() > 0 || slots.len() > 0 {
-            mut cleanups.insert(key: instruction.defines, value: Cleanup { dups, drops, slots })
+            mut cleanups.insert(key: defined, value: Cleanup { dups, drops, slots })
           }
         }
-        held_step(routine, mut held, operation: instruction.operation)
+        held_step(code, mut held, row: 0, at)
       }
     }
-    index += 1
   }
   cleanups
 }

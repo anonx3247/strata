@@ -589,6 +589,9 @@ pub fn type_parts(declared: Type) -> []Type {
 /// left out on both sides: only the base types are compared. Type arguments
 /// must be equal (variance is not built).
 pub fn fits(mut solver: Solver, world: World, core: CoreKeys, actual, expected: Type) -> Bool {
+  if actual == expected {
+    return true
+  }
   given := head(solver, world, declared: actual)
   wanted := head(solver, world, declared: expected)
   match given {

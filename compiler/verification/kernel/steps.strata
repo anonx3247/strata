@@ -22,6 +22,7 @@ use verification.kernel.core.{
   ChooseAtMost,
   ChooseAbove,
   add,
+  multiply,
   Theorem,
   weak_head,
   infer,
@@ -36,7 +37,7 @@ use verification.kernel.core.{
   equal,
   less_equal,
   prove,
-  proven_constant,
+  proven_constant_checked_before,
   constructor_count,
   field_count,
   constant_value,
@@ -49,6 +50,7 @@ use verification.kernel.core.{
 }
 use verification.kernel.names.{
   NamedTerm,
+  NormalForms,
   Name,
   ForAll,
   Library,
@@ -78,12 +80,22 @@ use verification.kernel.rewrite.{
   wanted_heads,
   Wanted,
   with_foldings,
+  reaches,
+  normal_form,
   equality_sides,
   abstracted,
   lowered,
 }
 use verification.kernel.linear_arithmetic.{linear, linear_over}
 use verification.kernel.oracle.{nonlinear_question, answer_name}
+use verification.kernel.kept_proofs.{
+  stored_proof,
+  proof_key,
+  kept_form,
+  restored,
+  failure_key,
+  noted_failure,
+}
 
 /// One line of a proof.
 pub type Step =
@@ -327,12 +339,7 @@ fn by_distinct_booleans(library: Library, goal: Goal, statement: Term) -> Term? 
       return Ok(None)
     },
   }
-  premise := normalize(
-    environment: library.environment,
-    term:        domain,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return Ok(None) }
+  premise := normal_form(library, term: domain) except error { return Ok(None) }
   (carrier, left, right) := equality_sides(premise) or { return Ok(None) }
   bool := library_term(library, name: "Bool", goal)!
   truth := library_term(library, name: "true", goal)!
@@ -459,12 +466,7 @@ fn hypothesis_parts(library: Library, goal: Goal, statements: []Term?) -> [](Ter
       }
     } else {
       for leaf in leaves {
-        match normalize(
-          environment: library.environment,
-          term:        leaf.0,
-          fuel:        1000,
-          known:       library.foldings,
-        ) {
+        match normal_form(library, term: leaf.0) {
           Ok(normal) => {
             mut parts.push((normal, leaf.1))
           },
@@ -502,12 +504,7 @@ fn written_parts(library: Library, goal: Goal) -> [](Term, Term) {
 
 /// The goal `left == right` closed by a hypothesis part `T.same(left, right) == true`, as written, and `T.same_gives`.
 fn by_same_value(library: Library, goal: Goal) -> Term? {
-  wanted := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return None }
+  wanted := normal_form(library, term: goal.statement) except error { return None }
   (_, left, right) := equality_sides(wanted)?
   bool := library.table.get("Bool")?
   truth := library.table.get("true")?
@@ -521,18 +518,8 @@ fn by_same_value(library: Library, goal: Goal) -> Term? {
       continue
     }
     gives := same_gives(library, same: head) or continue
-    first := normalize(
-      environment: library.environment,
-      term:        arguments[0],
-      fuel:        1000,
-      known:       library.foldings,
-    ) except error { continue }
-    second := normalize(
-      environment: library.environment,
-      term:        arguments[1],
-      fuel:        1000,
-      known:       library.foldings,
-    ) except error { continue }
+    first := normal_form(library, term: arguments[0]) except error { continue }
+    second := normal_form(library, term: arguments[1]) except error { continue }
     if first == left && second == right {
       return apply(function: gives, arguments: [arguments[0], arguments[1], part.1])
     }
@@ -620,12 +607,7 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
     },
     None => {},
   }
-  match normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) {
+  match normal_form(library, term: goal.statement) {
     Ok(wanted) => {
       for leaf in known {
         if leaf.0 == wanted {
@@ -633,12 +615,7 @@ fn by_hypothesis(library: Library, goal: Goal) -> Term? {
         }
       }
       for part in written_parts(library, goal) {
-        normal := normalize(
-          environment: library.environment,
-          term:        part.0,
-          fuel:        1000,
-          known:       library.foldings,
-        ) except error { continue }
+        normal := normal_form(library, term: part.0) except error { continue }
         if normal == wanted {
           return part.1
         }
@@ -716,7 +693,10 @@ pub fn run(library: Library, goal: Goal, steps: []Step) -> Term ! ProofError {
         inner := run(library, goal: widened, steps)!
         return using_facts(facts: ensured, inner)
       }
-      bounded := fresh_facts(goal, found: remainder_facts(library, goal))
+      bounded := fresh_facts(
+        goal,
+        found: remainder_facts(library, goal) + equation_facts(library, goal),
+      )
       if bounded.len() > 0 {
         inner := run(library, goal: with_facts(goal, facts: bounded), steps)!
         return using_facts(facts: bounded, inner)
@@ -1291,7 +1271,7 @@ fn bool_facts(library: Library, goal: Goal) -> [](Term, Term) {
   fresh_facts(goal, found)
 }
 
-/// `0 <= a % b` and `a % b < b` for each remainder `a % b` (core's or a machine integer's) in `goal` whose `a >= 0` and `b >= 1` arithmetic proves, by `Integer.remainder_nonnegative` and `Integer.remainder_below`.
+/// `0 <= a % b` and `a % b < b` for each remainder `a % b` (core's or a machine integer's), and `b * (a / b) + a % b == a` for each quotient `a / b` of core's, in `goal` whose `a >= 0` and `b >= 1` arithmetic proves, by `Integer.remainder_nonnegative` and `Integer.remainder_below`.
 fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
   table := library.table
   mut kinds: [](Term, Term, Term) = []
@@ -1321,6 +1301,41 @@ fn remainder_facts(library: Library, goal: Goal) -> [](Term, Term) {
     remainders_in(term, heads, depth: 0, found: mut pairs)
   }
   mut facts: [](Term, Term) = []
+  match (
+    table.get("Integer.divide"),
+    table.get("Integer.remainder"),
+    table.get("Integer.division_identity"),
+    table.get("equal_symmetric"),
+  ) {
+    (Some(divide), Some(remainder), Some(identity), Some(symmetric)) => if heads.contains(
+      remainder,
+    ) {
+      mut divisions: [](Term, Term, Term) = []
+      for term in terms {
+        remainders_in(term, heads: [divide], depth: 0, found: mut divisions)
+      }
+      for (_, a, b) in divisions {
+        pair := (remainder, a, b)
+        if !pairs.contains(pair) {
+          mut pairs.push(pair)
+        }
+        recomposed := add(
+          left:  multiply(left: b, right: apply(function: divide, arguments: [a, b])),
+          right: apply(function: remainder, arguments: [a, b]),
+        )
+        mut facts.push(
+          (
+            equal(level: 0, carrier: Integer, left: recomposed, right: a),
+            apply(
+              function:  symmetric,
+              arguments: [Integer, a, recomposed, apply(function: identity, arguments: [a, b])],
+            ),
+          ),
+        )
+      }
+    },
+    _ => (),
+  }
   for (head, a, b) in pairs {
     kind := kinds.filter(one -> one.0 == head)[0]
     dividend := linear(
@@ -1455,12 +1470,7 @@ fn facts_of(library: Library, goal: Goal, statement, proof: Term, depth: Int) ->
   if written.0 != bool {
     return []
   }
-  normal := match normalize(
-    environment: library.environment,
-    term:        statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) {
+  normal := match normal_form(library, term: statement) {
     Ok(term) => term,
     Err(_) => {
       return []
@@ -1717,21 +1727,11 @@ fn hypothesis_as_written(goal: Goal, statement: Term) -> Term? {
 
 /// The variable of a hypothesis of `goal` whose normal form is `statement`'s.
 fn hypothesis_proof(library: Library, goal: Goal, statement: Term) -> Term? {
-  wanted := normalize(
-    environment: library.environment,
-    term:        statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return None }
+  wanted := normal_form(library, term: statement) except error { return None }
   size := goal.context.len()
   for position in 0..size {
     stated := lift(term: goal.context[position], amount: size - position, cutoff: 0)
-    normal := normalize(
-      environment: library.environment,
-      term:        stated,
-      fuel:        1000,
-      known:       library.foldings,
-    ) except error { continue }
+    normal := normal_form(library, term: stated) except error { continue }
     if normal == wanted {
       return Variable(size - 1 - position)
     }
@@ -1747,12 +1747,10 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
   every_found := table.get("Dict.find_or_all") or { return [] }
   bool := table.get("Bool") or { return [] }
   truth := table.get("true") or { return [] }
-  read := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return [] }
+  if !reaches(environment: library.environment, term: goal.statement, part: find) {
+    return []
+  }
+  read := normal_form(library, term: goal.statement) except error { return [] }
   lookups := lookups_of(term: read, find)
   if lookups.len() == 0 {
     return []
@@ -1866,12 +1864,10 @@ fn filter_facts(library: Library, goal: Goal) -> [](Term, Term) {
   all_filter := table.get("List.all_filter") or { return [] }
   bool := table.get("Bool") or { return [] }
   truth := table.get("true") or { return [] }
-  read := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return [] }
+  if !reaches(environment: library.environment, term: goal.statement, part: filter) {
+    return []
+  }
+  read := normal_form(library, term: goal.statement) except error { return [] }
   filters := applications_of(term: read, function: filter, count: 3)
   if filters.len() == 0 {
     return []
@@ -2644,12 +2640,7 @@ fn value_split(library: Library, goal: Goal, step: Step) -> Term? {
   mut decided_values: []Term = []
   for position in 0..size {
     statement := lift(term: goal.context[position], amount: size - position, cutoff: 0)
-    normal := normalize(
-      environment: library.environment,
-      term:        statement,
-      fuel:        1000,
-      known:       library.foldings,
-    ) except error { statement }
+    normal := normal_form(library, term: statement) except error { statement }
     mut normal_context.push(normal)
     known: Term? = match equality_sides(normal) {
       Some((_, left, right)) => match (spine(left).0, spine(right).0) {
@@ -2687,12 +2678,7 @@ fn value_split(library: Library, goal: Goal, step: Step) -> Term? {
       }
     }
   }
-  normal_goal := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { goal.statement }
+  normal_goal := normal_form(library, term: goal.statement) except error { goal.statement }
   mut in_goal: []Term = []
   deciding_values(term: normal_goal, bool_id, operations, found: mut in_goal)
   in_goal = undecided(values: in_goal, decided: decided_values)
@@ -3224,12 +3210,9 @@ fn state_generalized_split(
   position := found or { return split(library, goal, subject, arms) }
   index := size - 1 - position
   fold := library_term(library, name: "fold_until", goal)!
-  normal := normalize(
-    environment: library.environment,
-    term:        goal.statement,
-    fuel:        1000,
-    known:       library.foldings,
-  ) except error { return refused_goal(library, step: "match", goal, error) }
+  normal := normal_form(library, term: goal.statement) except error {
+    return refused_goal(library, step: "match", goal, error)
+  }
   match fold_start(term: normal, fold, subject: index, depth: 0) {
     None => split(library, goal, subject, arms),
     Some((carrier, start)) => {
@@ -3362,17 +3345,73 @@ pub fn proven(
 ) -> (Library, Theorem) ! ProofError {
   statement_ := resolve(library, scope_: [], named: statement)!
   whole := Goal { context: [], names: [], statement: statement_, read: None }
-  reading := with_foldings(library, term: statement_) except error {
+  key := proof_key(library, name, statement: statement_)
+  match stored_proof(library, key) {
+    Some(kept) => match restored(library, kept) {
+      Some(stored) => match proven_constant_checked_before(
+        environment: library.environment,
+        statement:   statement_,
+        proof:       stored,
+        checked:     library.stored_checks,
+      ) {
+        Ok(defined) => {
+          mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
+          match defined.3 {
+            Some(checked) => mut larger.kept_checks.push(checked),
+            None => (),
+          }
+          return (larger, defined.2)
+        },
+        Err(_) => (),
+      },
+      None => (),
+    },
+    None => (),
+  }
+  failed_at := failure_key(library, key)
+  match library.stored_failures.get(failed_at) {
+    Some(failure) => return ProofError {
+      step: failure.step,
+      goal: failure.goal,
+      reason: failure.reason,
+    },
+    None => (),
+  }
+  read := with_foldings(library, term: statement_) except error {
     return refused_goal(library, step: name, goal: whole, error)
   }
+  reading := Library { ...read, normal_forms: NormalForms { cell: mutex(Dict {}) } }
   proof := introduced(
     library: reading,
     goal:    whole,
     binders: binder_names(statement),
     steps,
-  ) except error { return ProofError { ...error, step: f"{name}: {error.step}" } }
-  match proven_constant(environment: library.environment, statement: statement_, proof) {
-    Ok(defined) => (with_defined(library, name, environment: defined.0, id: defined.1), defined.2),
+  ) except error {
+    return noted_failure(
+      error: ProofError { ...error, step: f"{name}: {error.step}" },
+      key:   failed_at,
+    )
+  }
+  match proven_constant_checked_before(
+    environment: library.environment,
+    statement:   statement_,
+    proof,
+    checked: library.stored_checks,
+  ) {
+    Ok(defined) => {
+      mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
+      match defined.3 {
+        Some(checked) => mut larger.kept_checks.push(checked),
+        None => (),
+      }
+      match kept_form(library, proof) {
+        Some(kept) => {
+          mut larger.kept_proofs.insert(key, value: kept)
+        },
+        None => (),
+      }
+      (larger, defined.2)
+    },
     Err(error) => refused_goal(library, step: f"the kernel's check of {name}", goal: whole, error),
   }
 }
@@ -3587,6 +3626,9 @@ fn put_facts(library: Library, goal: Goal) -> [](Term, Term) {
   same_law := table.get("List.at_or_with_at_same") or { return [] }
   below_law := table.get("List.at_or_with_at_below") or { return [] }
   above_law := table.get("List.at_or_with_at_above") or { return [] }
+  if !reaches(environment: library.environment, term: goal.statement, part: with_at) {
+    return []
+  }
   read := normalize(
     environment: library.environment,
     term:        goal.statement,
@@ -3657,4 +3699,101 @@ fn put_facts(library: Library, goal: Goal) -> [](Term, Term) {
     mut found.push((conclusion, whole))
   }
   found
+}
+
+/// For each call in `goal`, outside its binders, of a function with the equations `name.zero` and `name.step` (`decisions.integer_recursion_lemmas`): the equation whose condition arithmetic proves, at the call's arguments, where the function gives an integer. Hypotheses are read this way too, which rewriting the goal alone does not.
+fn equation_facts(library: Library, goal: Goal) -> [](Term, Term) {
+  environment := library.environment
+  size := goal.context.len()
+  mut terms := [goal.statement]
+  for position in 0..size {
+    mut terms.push(lift(term: goal.context[position], amount: size - position, cutoff: 0))
+  }
+  mut facts: [](Term, Term) = []
+  for (function, lemmas) in library.loop_lemmas.items() {
+    head := library.table.get(function) or continue
+    if !(head is Constant(_)) || !terms.any(term -> uses_constant(term, id: constant_id(head))) {
+      continue
+    }
+    for equation in [f"{function}.zero", f"{function}.step"] {
+      if !lemmas.contains(equation) {
+        continue
+      }
+      law_ := library.table.get(equation) or continue
+      statement := infer(
+        environment,
+        context: goal.context,
+        term:    law_,
+        fuel:    DEFAULT_FUEL,
+      ) except continue
+      count := binder_count(statement) - 1
+      mut calls: [][]Term = []
+      for term in terms {
+        calls_of(term, head, count, depth: 0, found: mut calls)
+      }
+      for arguments in calls {
+        applied := apply(function: law_, arguments)
+        condition_type := infer(
+          environment,
+          context: goal.context,
+          term:    applied,
+          fuel:    DEFAULT_FUEL,
+        ) except continue
+        match condition_type {
+          Pi { domain, body } => if !(equality_sides(body) is Some((Integer, _, _))) {} else {
+            match linear(library, goal: Goal { ...goal, statement: domain }) {
+              Ok(condition_proof) => mut facts.push(
+                (
+                  instantiate(body, value: condition_proof, depth: 0),
+                  apply(function: applied, arguments: [condition_proof]),
+                ),
+              ),
+              Err(_) => (),
+            }
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  facts
+}
+
+/// The number of `Pi` binders at the top of `statement`.
+fn binder_count(statement: Term) -> usize {
+  match statement {
+    Pi { body, .. } => 1 + binder_count(statement: body),
+    _ => 0,
+  }
+}
+
+/// The number of the constant `head`.
+fn constant_id(head: Term) -> usize {
+  match head {
+    Constant(id) => id,
+    _ => 0,
+  }
+}
+
+/// Adds to `found` the arguments of each application of `head` to `count` arguments in `term`, outside its binders (`depth` binders in), each once.
+fn calls_of(term, head: Term, count, depth: usize, mut found: [][]Term) {
+  (called, arguments) := spine(term)
+  if depth == 0 && called == head && arguments.len() == count && !found.contains(arguments) {
+    mut found.push(arguments)
+  }
+  match term {
+    Pi { domain, body } => {
+      calls_of(term: domain, head, count, depth, mut found)
+      calls_of(term: body, head, count, depth: depth + 1, mut found)
+    },
+    Lambda { domain, body } => {
+      calls_of(term: domain, head, count, depth, mut found)
+      calls_of(term: body, head, count, depth: depth + 1, mut found)
+    },
+    Apply { function, argument } => {
+      calls_of(term: function, head, count, depth, mut found)
+      calls_of(term: argument, head, count, depth, mut found)
+    },
+    _ => (),
+  }
 }

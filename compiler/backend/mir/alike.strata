@@ -15,7 +15,25 @@ use backend.mir.{
   CallNamed,
   Drop,
   Release,
-  Word,
+  Code,
+  CountedBy,
+  CallNamedOpcode,
+  DropOpcode,
+  FunctionAddressOpcode,
+  ReleaseOpcode,
+  UniqueOpcode,
+  block_count,
+  decode,
+  defines_at,
+  ending_at,
+  gives_at,
+  instruction_count_of,
+  instructions_of,
+  name_at,
+  opcode_at,
+  value_count,
+  first_of,
+  second_of,
 }
 use parallel.spread.spread
 use backend.mir.model.{World, Ignored, run, agree}
@@ -26,18 +44,18 @@ pub fn alike_merged(program: Program) -> Program {
   mut first: Dict[usize, String] = Dict {}
   mut keeps: []Bool = list_with_room(room: program.functions.len())
   for routine in program.functions {
-    class := classes.get(routine.name) or 0
+    class := classes.get(routine.header.name) or 0
     keep := !first.contains(class)
     if keep {
-      mut first.insert(key: class, value: routine.name)
+      mut first.insert(key: class, value: routine.header.name)
     }
     mut keeps.push(keep)
   }
   mut merged: Dict[String, String] = Dict {}
   for routine in program.functions {
-    representative := first.get(classes.get(routine.name) or 0) or routine.name
-    if representative != routine.name {
-      mut merged.insert(key: routine.name, value: representative)
+    representative := first.get(classes.get(routine.header.name) or 0) or routine.header.name
+    if representative != routine.header.name {
+      mut merged.insert(key: routine.header.name, value: representative)
     }
   }
   if merged.len() == 0 {
@@ -63,26 +81,14 @@ pub fn alike_merged(program: Program) -> Program {
   mut result := program
   mut functions := result.functions
   result.functions = []
-  empty := Routine {
-    name: "",
-    parameters: [],
-    result: Word,
-    slots: 0,
-    blocks: [],
-    value_kinds: [],
-    slot_kinds: [],
-    result_kind: Plain,
-    by_hand: false,
-  }
-  mut kept: []Routine = list_with_room(room: first.len())
+  mut kept: []Code = list_with_room(room: first.len())
   mut index: usize = 0
   count := functions.len()
   while index < count {
     if keeps.item(index) {
-      mut routine := functions.item(index)
-      mut functions.put(index, item: empty)
-      rename_in_place(mut routine, merged)
-      mut kept.push(routine)
+      mut code := functions.item(index)
+      code_renamed(mut code, merged)
+      mut kept.push(code)
     }
     index += 1
   }
@@ -91,6 +97,23 @@ pub fn alike_merged(program: Program) -> Program {
   result.aggregate_parts = parts
   result.owned_releases = owned
   result
+}
+
+/// `rename_in_place` on the flat form: its own name, the names its instructions and kinds hold (the code's names) and its result's kind.
+fn code_renamed(mut code: Code, merged: Dict[String, String]) {
+  rename := (name: String) -> merged.get(name) or name
+  if merged.contains(code.header.name) {
+    code.header.name = rename(name: code.header.name)
+  }
+  for number in 0..code.names.len() {
+    name := code.names.item(number)
+    if merged.contains(name) {
+      mut code.names.put(index: number, item: rename(name))
+    }
+  }
+  if kind_names_merged(kind: code.header.result_kind, merged) {
+    code.header.result_kind = renamed_kind(kind: code.header.result_kind, rename)
+  }
 }
 
 /// A routine renamed by `rename_in_place`.
@@ -164,11 +187,11 @@ fn kinds_renamed(mut kinds: []Kind, merged: Dict[String, String]) {
 fn kind_names_merged(kind: Kind, merged: Dict[String, String]) -> Bool {
   match kind {
     Counted { release } => merged.contains(release),
-    Plain => false,
+    Plain | CountedBy { .. } => false,
   }
 }
 
-/// Whether an operation names a routine of `merged` (as `names_in` reads it).
+/// Whether an operation names a routine of `merged` (as `held_name` reads it).
 fn operation_names_merged(operation: Operation, merged: Dict[String, String]) -> Bool {
   match operation {
     FunctionAddress(function) => merged.contains(function),
@@ -194,28 +217,43 @@ fn names_merged(block: BasicBlock, merged: Dict[String, String]) -> Bool {
 pub fn alike_classes(program: Program) -> Dict[String, usize] {
   mut routines: Set[String] = Set {}
   for routine in program.functions {
-    mut routines.insert(routine.name)
+    mut routines.insert(routine.header.name)
   }
-  mut shapes: Dict[Shape, usize] = Dict {}
-  mut shape_of_routine: []usize = []
-  mut references_of: [][]String = []
-  pieces: []RoutineShape = spread(context: routines, items: program.functions, work: routine_shape)
-  for piece in pieces {
-    shape := piece.shape
-    number := match shapes.get(shape) {
-      Some(found) => found,
-      None => {
-        made := shapes.len()
-        mut shapes.insert(key: shape, value: made)
-        made
-      },
+  pieces: []CodeShape = spread(context: routines, items: program.functions, work: code_shape)
+  mut buckets: Dict[u64, []usize] = Dict {}
+  for (at, piece) in pieces.enumerate() {
+    mut members := mut buckets.swap(key: piece.hash, value: []) or []
+    mut members.push(at)
+    mut buckets.insert(key: piece.hash, value: members)
+  }
+  mut shape_of_routine: []usize = filled_list(count: pieces.len(), item: 0)
+  mut numbers: usize = 0
+  for members in buckets.values() {
+    if members.len() == 1 {
+      shape_of_routine[members.item(0)] = numbers
+      numbers += 1
+      continue
     }
-    mut shape_of_routine.push(number)
-    mut references_of.push(piece.references)
+    mut shapes: Dict[Shape, usize] = Dict {}
+    for member in members {
+      shape := shape_of(routine: decode(code: program.functions.item(member)), routines)
+      number := match shapes.get(shape) {
+        Some(found) => found,
+        None => {
+          made := numbers
+          numbers += 1
+          mut shapes.insert(key: shape, value: made)
+          made
+        },
+      }
+      shape_of_routine[member] = number
+      ()
+    }
   }
+  references_of := [piece.references for piece in pieces]
   mut classes: Dict[String, usize] = Dict {}
   for routine in program.functions {
-    mut classes.insert(key: routine.name, value: 0)
+    mut classes.insert(key: routine.header.name, value: 0)
   }
   self_class := program.functions.len()
   mut count: usize = 1
@@ -229,7 +267,7 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
       mut key: []usize = list_with_room(room: references.len() + 1)
       mut key.push(shape_of_routine.item(position))
       for name in references {
-        mut key.push(if name == routine.name {
+        mut key.push(if name == routine.header.name {
           self_class
         } else {
           classes.get(name) or 0
@@ -243,7 +281,7 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
           made
         },
       }
-      mut next.insert(key: routine.name, value: number)
+      mut next.insert(key: routine.header.name, value: number)
       position += 1
     }
     classes = next
@@ -253,16 +291,82 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
   classes
 }
 
+/// A routine's shape hash (`code_shape_hash`) and the routines it names (`references`), from its flat code.
+type CodeShape = { hash: u64, references: []String }
+
+/// The shape hash and references of `code`, the `position`th of the program's routines, `routines` their names.
+fn code_shape(routines: Set[String], position: usize, code: Code) -> CodeShape {
+  CodeShape { hash: code_shape_hash(code, routines), references: references(code, routines) }
+}
+
+/// A hash two routines of one shape (`shape_of`) share: walked over the blocks in order, each instruction's opcode, value and type, and the names it holds as `shape_of` writes them; each block's end; the routine's counts.
+fn code_shape_hash(code: Code, routines: Set[String]) -> u64 {
+  mut hash: u64 = 14695981039346656037
+  hash = mixed(hash, item: u64(block_count(code)))
+  hash = mixed(hash, item: u64(value_count(code)))
+  hash = mixed(hash, item: u64(code.header.slots))
+  hash = mixed(hash, item: u64(code.header.parameters.len()))
+  for block in 0..block_count(code) {
+    hash = mixed(hash, item: u64(instruction_count_of(code, block)))
+    for at in instructions_of(code, block) {
+      opcode := opcode_at(code, at)
+      hash = mixed(hash, item: opcode.hash())
+      hash = mixed(hash, item: u64(defines_at(code, at).value))
+      hash = mixed(hash, item: gives_at(code, at).hash())
+      match held_name(code, at) {
+        Some(name) => {
+          shown := if routines.contains(name) {
+            "@"
+          } else {
+            name
+          }
+          hash = mixed(hash, item: shown.hash())
+        },
+        None => {},
+      }
+    }
+    hash = mixed(hash, item: ending_at(code, block).hash())
+    hash = mixed(hash, item: u64(code.end_first.item(block)))
+    hash = mixed(hash, item: u64(code.end_second.item(block)))
+    hash = mixed(hash, item: u64(code.end_third.item(block)))
+  }
+  hash
+}
+
+/// `hash` with `item` folded in (FNV-1a over words).
+noalloc fn mixed(hash, item: u64) -> u64 {
+  (hash ^ item).wrapping_mul(1099511628211)
+}
+
+/// The name of a routine or C function instruction `at` holds, if any.
+fn held_name(code: Code, at: usize) -> String? {
+  match opcode_at(code, at) {
+    FunctionAddressOpcode | CallNamedOpcode => name_at(code, number: first_of(code, at)),
+    UniqueOpcode | DropOpcode | ReleaseOpcode => name_at(code, number: second_of(code, at)),
+    _ => None,
+  }
+}
+
+/// The routines of the program a routine names, each time it names one, in the order of its instructions.
+fn references(code: Code, routines: Set[String]) -> []String {
+  mut found: []String = []
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      match held_name(code, at) {
+        Some(name) => if routines.contains(name) {
+          mut found.push(name)
+        },
+        None => {},
+      }
+    }
+  }
+  found
+}
+
 /// A routine's code with each routine of the program it names written `@` and no name of its own, with its blocks left uncounted and the parameters it keeps, each sorted.
 type Shape = { hidden: Routine, uncounted: []usize, kept: []usize }
 
-/// A routine's shape (`shape_of`) and the routines it names (`references`).
 type RoutineShape = { shape: Shape, references: []String }
-
-/// The shape and references of `routine`, the `position`th, among the program's `routines`.
-fn routine_shape(routines: Set[String], position: usize, routine: Routine) -> RoutineShape {
-  RoutineShape { shape: shape_of(routine, routines), references: references(routine, routines) }
-}
 
 /// A routine's shape: two routines of one shape name routines at the same places of their code (`references`), and are alike when those are alike.
 fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
@@ -289,46 +393,7 @@ fn shape_of(routine: Routine, routines: Set[String]) -> Shape {
   }
 }
 
-/// The routines of the program a routine names, each time it names one, in the order `renamed` meets them.
-fn references(routine: Routine, routines: Set[String]) -> []String {
-  mut found: []String = []
-  for name in names_in(routine) {
-    if routines.contains(name) {
-      mut found.push(name)
-    }
-  }
-  found
-}
-
-/// Each routine or C function a routine's instructions name, in order.
-fn names_in(routine: Routine) -> []String {
-  mut found: []String = []
-  for block in routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        FunctionAddress(function) => {
-          mut found.push(function)
-        },
-        Unique { copy, .. } => {
-          mut found.push(copy)
-        },
-        CallNamed { function, .. } => {
-          mut found.push(function)
-        },
-        Drop { release, .. } => {
-          mut found.push(release)
-        },
-        Release { release, .. } => {
-          mut found.push(release)
-        },
-        _ => {},
-      }
-    }
-  }
-  found
-}
-
-/// A routine with each name it holds of a routine or a C function (`names_in`) changed by `rename`.
+/// A routine with each name it holds of a routine or a C function (`held_name`) changed by `rename`.
 pub fn renamed(routine: Routine, rename: (String) -> String) -> Routine {
   mut blocks: []BasicBlock = list_with_room(room: routine.blocks.len())
   for block in routine.blocks {
@@ -358,6 +423,7 @@ fn unnamed_kind(kind: Kind) -> Kind {
   match kind {
     Counted { .. } => Counted { release: "" },
     Plain => Plain,
+    CountedBy { release } => CountedBy { release },
   }
 }
 
@@ -365,6 +431,7 @@ fn renamed_kind(kind: Kind, rename: (String) -> String) -> Kind {
   match kind {
     Counted { release } => Counted { release: rename(release) },
     Plain => Plain,
+    CountedBy { release } => CountedBy { release },
   }
 }
 

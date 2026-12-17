@@ -184,6 +184,7 @@ use print.sugar_readers.{
   PrefixSign,
   Compared,
   Indexed,
+  LentIndexed,
   RangeTo,
   RangeFrom,
   WherePredicate,
@@ -379,6 +380,17 @@ fn written_form(site: Site, part: Placed, place: Place, reading: Reading) -> Doc
       }
       Sequence(parts)
     },
+    LentIndexed { base, keys } => Sequence(
+      [
+        Words("mut "),
+        postfix_base(site, part: base, place),
+        listed(
+          opening: "[",
+          items:   [expression(site, part: key, place: inside(place)) for key in keys],
+          closing: "]",
+        ),
+      ],
+    ),
     Indexed { base, keys } => Sequence(
       [
         postfix_base(site, part: base, place),
@@ -2285,6 +2297,17 @@ fn field_name(site: Site, field: Id) -> String {
   }
 }
 
+/// The text of the place a nameless binder was given: `xs[i]` for the lend `mut xs[i]`, else the value's own text.
+fn lent_place_text(site: Site, part: Placed, place: Place) -> String {
+  match sugar_readers.read_operator(site, part) {
+    Some(LentIndexed { base, keys }) => flat_text(site, part: base, place)
+      + "["
+      + keys_text(site, keys, around: place)
+      + "]",
+    _ => flat_text(site, part, place),
+  }
+}
+
 /// `f(mut xs[i])`: the call a block is the stored form of, when the block
 /// copies an element under a binder no program named, calls with the copy
 /// and sets the element back.
@@ -2310,7 +2333,7 @@ fn element_argument_form(site: Site, part: Placed, place: Place) -> Document? {
         _ => return None,
       }
       plain := without_types(site)
-      copied_text := flat_text(
+      copied_text := lent_place_text(
         site:  plain,
         part:  placed(written: copied, start: first_start + 1),
         place: inside(place),
@@ -2403,7 +2426,11 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
       for statement in statements {
         mut lines.push(statement_form(site, statement, start: next, place))
         last_is_expression = match statement {
-          Evaluate { .. } => true,
+          Evaluate { value: evaluated } => appended_form(
+            site,
+            part:   placed(written: evaluated, start: next),
+            around: inside(place),
+          ) is None,
           _ => false,
         }
         next += statement_size(statement)
@@ -2647,22 +2674,55 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
       part := placed(written: value, start)
       if !site.settings.core {
         match read_index_set(site, part) {
-          Some(set) => return Sequence(
-            [
-              operand(site, part: set.base, place: Place { ...around, chained: false }, limit: 2),
-              listed(
-                opening: "[",
-                items:   [expression(site, part: key, place: around) for key in set.keys],
-                closing: "]",
-              ),
-              Words(" = "),
-              expression(site, part: set.value, place: around),
-            ],
-          ),
+          Some(set) => {
+            plain := without_types(site)
+            place_text := flat_text(site: plain, part: set.base, place: around)
+              + "["
+              + keys_text(site: plain, keys: set.keys, around)
+              + "]"
+            match read(site: plain, part: set.value, chained: false) {
+              Infix { symbol, left, right, .. } => if flat_text(
+                site:  plain,
+                part:  left,
+                place: around,
+              )
+                == place_text
+                && !site.settings.types
+                && (symbol == "+"
+                  || symbol == "-"
+                  || symbol == "*"
+                  || symbol == "/"
+                  || symbol == "%") {
+                return Sequence(
+                  [
+                    Words(place_text + " " + symbol + "= "),
+                    expression(site, part: right, place: around),
+                  ],
+                )
+              },
+              _ => (),
+            }
+            return Sequence(
+              [
+                operand(site, part: set.base, place: Place { ...around, chained: false }, limit: 2),
+                listed(
+                  opening: "[",
+                  items:   [expression(site, part: key, place: around) for key in set.keys],
+                  closing: "]",
+                ),
+                Words(" = "),
+                expression(site, part: set.value, place: around),
+              ],
+            )
+          },
           None => (),
         }
       }
       if !site.settings.core {
+        match appended_form(site, part, around) {
+          Some(written) => return written,
+          None => (),
+        }
         match nested_place_form(typed_site: site, part, around) {
           Some(written) => return written,
           None => (),
@@ -3478,6 +3538,57 @@ fn is_proof_step(_statement: Statement) -> Bool {
 
 /// `mut a.b[i].c = v`: the assignment a block of statements is the stored
 /// form of, when the block assigns a nested place.
+/// `xs += ys`: the stored form `{ more := ys; mut xs.append(more) }`, with `more` a binder no program named.
+fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
+  match part.written.form {
+    Block { statements, result } => {
+      if statements.len() != 1 {
+        return None
+      }
+      start := part.start
+      (more, after) := match statements.get(0) {
+        Some(Bind { pattern, value }) => if pattern.form is (Binding { .. })
+          && local_name(site, index: start) == None {
+          (value, start + statement_size(Bind { pattern, value }))
+        } else {
+          return None
+        },
+        _ => return None,
+      }
+      match result.form {
+        Call { target, arguments } => {
+          key := named_key(target)?
+          if signature_of(site, key)?.name != "append" || arguments.len() != 2 {
+            return None
+          }
+          values := placed_in_order(
+            items: [arguments.item(0).value, arguments.item(1).value],
+            start: after,
+          )
+          match arguments.item(1).value.form {
+            Local { binder } => if binder != start {
+              return None
+            },
+            _ => return None,
+          }
+          if !(arguments.item(0).value.form is Local { .. }) {
+            return None
+          }
+          receiver := flat_text(site, part: values.item(0), place: around)
+          Sequence(
+            [
+              Words(receiver + " += "),
+              expression(site, part: placed(written: more, start: start + 1), place: around),
+            ],
+          )
+        },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
 fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document? {
   site := without_types(typed_site)
   match part.written.form {
@@ -3549,14 +3660,15 @@ fn read_place(
         )?,
         _ => return None,
       }
-      match set.base.written.form {
-        Local { binder } => if binder != start {
-          return None
-        },
-        _ => return None,
+      if root_binder(set.base.written) != Some(start) {
+        return None
       }
       outer := read_place(site, statements, starts, index: index + 2, around)?
-      copied_text := flat_text(site, part: placed(written: copied, start: start + 1), place: around)
+      copied_text := lent_place_text(
+        site,
+        part:  placed(written: copied, start: start + 1),
+        place: around,
+      )
       match outer.value.written.form {
         Local { binder } => if binder != start || outer.place != copied_text {
           return None
@@ -3566,7 +3678,14 @@ fn read_place(
       through_updates(
         site,
         read_: PlaceRead {
-          place: copied_text + "[" + keys_text(site, keys: set.keys, around) + "]",
+          place: flat_text(
+            site:  writing_as(site, binder: start, text: copied_text),
+            part:  set.base,
+            place: around,
+          )
+            + "["
+            + keys_text(site, keys: set.keys, around)
+            + "]",
           value: set.value,
           steps: outer.steps + 1,
         },
@@ -3605,6 +3724,15 @@ fn read_place(
         around,
       )
     },
+    _ => None,
+  }
+}
+
+/// The binder a chain of field reads starts from, `b` of `b.f.g`.
+fn root_binder(_expression: Expression) -> usize? {
+  match _expression.form {
+    Local { binder } => binder,
+    FieldAccess { record, .. } => root_binder(record),
     _ => None,
   }
 }

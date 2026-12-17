@@ -1,7 +1,7 @@
 //! A model of running abstract assembly, one instruction at a time, over the mid-level IR's model of memory and of the world (`backend.mir.model`): the laws of selection and allocation are stated over it.
 
-use backend.mir.{Routine, Program}
-use backend.mir.{Narrow, Float32, FloatLess, FloatLessOrEqual, Word, Whole}
+use backend.mir.{Routine, Program, routines_of}
+use backend.mir.{Narrow, NarrowFloat, FloatLess, FloatLessOrEqual, Word, Whole}
 use backend.mir.model.{
   World,
   Ignored,
@@ -64,6 +64,8 @@ use backend.native.portable.assembly.{
   Indirect,
   GoTo,
   BranchIf,
+  BranchCompared,
+  BranchOverflows,
   Return,
   Trap,
 }
@@ -103,7 +105,7 @@ law selection_keeps_meaning(
   arguments: []Int,
   steps: Int where it >= 0,
 )
-  requires program.functions.contains(routine)
+  requires routines_of(program).contains(routine)
   holds agree(
     first:  run_call(
       program,
@@ -273,6 +275,32 @@ fn called(
           usize(otherwise)
         }
       },
+      BranchCompared { comparison, left, right, then, otherwise } => {
+        first := read(frame, register: left) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        second := read(frame, register: right) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        block_at = if compared(comparison, left: first, right: second, width: 64) {
+          usize(then)
+        } else {
+          usize(otherwise)
+        }
+      },
+      BranchOverflows { operator, signed, left, right, then, otherwise } => {
+        first := read(frame, register: left) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        second := read(frame, register: right) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        block_at = if overflows(operator, signed, left: first, right: second, width: 64) {
+          usize(then)
+        } else {
+          usize(otherwise)
+        }
+      },
       Return { results } => {
         going.results = [read(
           frame,
@@ -384,7 +412,11 @@ fn stepped(
       block := machine.memory.blocks.get(at) or { return bad_memory }
       count := match width {
         Narrow { size, .. } => Int(size) / 8,
-        Float32 => 4,
+        NarrowFloat { format } => if format == 32 {
+          4
+        } else {
+          2
+        },
         _ => 8,
       }
       raw := bytes_read(block, at: byte, count) or { return bad_memory }
@@ -397,8 +429,13 @@ fn stepped(
           }
           (machine, written(frame, register: into, value))
         },
-        Float32 => {
-          (answered, value) := asked_world(world, machine, name: "float.from32", arguments: [raw])
+        NarrowFloat { format } => {
+          (answered, value) := asked_world(
+            world,
+            machine,
+            name:      f"float.from{format}",
+            arguments: [raw],
+          )
           (answered, written(frame, register: into, value))
         },
         _ => (machine, written(frame, register: into, value: raw)),
@@ -409,17 +446,25 @@ fn stepped(
       value := read(frame, register: from) or { return unset }
       (at, byte) := place_of(address, offset, width, held: Word)
       block := machine.memory.blocks.get(at) or { return bad_memory }
-      (asked_machine, stored) := if width == Float32 {
-        asked_world(world, machine, name: "float.to32", arguments: [value])
-      } else {
-        (machine, value)
+      (asked_machine, stored) := match width {
+        NarrowFloat { format } => asked_world(
+          world,
+          machine,
+          name:      f"float.to{format}",
+          arguments: [value],
+        ),
+        _ => (machine, value),
       }
       if asked_machine.ended is Some(_) {
         return (asked_machine, frame)
       }
       count := match width {
         Narrow { size, .. } => Int(size) / 8,
-        Float32 => 4,
+        NarrowFloat { format } => if format == 32 {
+          4
+        } else {
+          2
+        },
         _ => 8,
       }
       changed := bytes_written(block, at: byte, count, value: stored) or { return bad_memory }

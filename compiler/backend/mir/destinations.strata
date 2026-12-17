@@ -1,6 +1,7 @@
 //! Results built where they go (SPEC.md 10.3, destinations): an allocation whose block reaches an arena's value is made in the arena's outer heap and put on the arena's placed list, so the arena's end walks it in place instead of copying it. A call whose result reaches the value goes to the callee's placed copy, whose allocations reaching its result are placed the same way; every other call goes to the routine as it is, which allocates plainly. Routines no arena reaches are left as they are.
 
 use backend.mir.{
+  first_of,
   Program,
   Routine,
   BasicBlock,
@@ -30,6 +31,19 @@ use backend.mir.{
   FunctionAddress,
   ReturnValue,
   IntegerConstant,
+  encode,
+  CallNamedOpcode,
+  Code,
+  IntegerConstantOpcode,
+  decode,
+  block_count,
+  constant_at,
+  defines_at,
+  instructions_of,
+  name_at,
+  opcode_at,
+  second_of,
+  third_of,
 }
 
 /// The allocation that `destinations_placed` places in the arena's outer heap.
@@ -44,7 +58,7 @@ pub fn ends_arena(function: String) -> Bool {
 let ALLOCATOR_END: String = "strata_under_end"
 
 /// What the analysis knows of the program's routines: by name, which of each one's parameters may reach its result (`result_flows`), and those whose answer is being worked out.
-type Flows = { by_name: Dict[String, Routine], memo: Dict[String, []Bool], visiting: Set[String] }
+type Flows = { by_name: Dict[String, Code], memo: Dict[String, []Bool], visiting: Set[String] }
 
 /// Which parameters of the routine `name` may reach its result: those the values its returns reach include, by `reaching_closed` with no parameter assumed to reach. A routine of no known body, or one whose answer is being worked out (a recursion), may pass any.
 fn result_flows(name: String, mut flows: Flows) -> []Bool {
@@ -52,7 +66,7 @@ fn result_flows(name: String, mut flows: Flows) -> []Bool {
     Some(known) => return known,
     None => {},
   }
-  routine := flows.by_name.get(name) or { return [] }
+  routine := decode(code: flows.by_name.get(name) or { return [] })
   if flows.visiting.contains(name) {
     return [true for _ in routine.parameters]
   }
@@ -82,33 +96,35 @@ pub fn destinations_placed(program: Program) -> Program {
   if !program.externs.any(external -> external.name == ALLOCATOR_END) {
     return program
   }
-  mut by_name: Dict[String, Routine] = Dict {}
-  for routine in program.functions {
-    mut by_name.insert(key: routine.name, value: routine)
+  mut by_name: Dict[String, Code] = Dict {}
+  mut arenas: []usize = []
+  mut position: usize = 0
+  for code in program.functions {
+    mut by_name.insert(key: code.header.name, value: code)
+    if placeable(routine: code.header) && has_arena_code(code) {
+      mut arenas.push(position)
+    }
+    position += 1
   }
   mut flows := Flows { by_name, memo: Dict {}, visiting: Set {} }
-  found := kept_callees(program, by_name, mut flows)
+  found := kept_callees(program, arenas, by_name, mut flows)
   builders := found.builders
-  mut functions: []Routine = []
+  mut functions := program.functions
   mut wanted: []String = []
-  for routine in program.functions {
-    if placeable(routine) && has_arena(routine) {
-      mut functions.push(
-        routine_placed(
-          routine,
-          builders,
-          reaching: reaching_of(routine, with_result: false, mut flows),
-          mut wanted,
-        ),
-      )
-    } else {
-      mut functions.push(routine)
-    }
+  for at in arenas {
+    routine := decode(code: program.functions.item(at))
+    placed_routine := routine_placed(
+      routine,
+      builders,
+      reaching: reaching_of(routine, with_result: false, mut flows),
+      mut wanted,
+    )
+    mut functions.put(index: at, item: encode(routine: placed_routine))
   }
   mut copier := ""
-  for routine in program.functions {
-    if routine.name.starts_with("core:pages.strata_copy_block_placed#") {
-      copier = routine.name
+  for code in program.functions {
+    if code.header.name.starts_with("core:pages.strata_copy_block_placed#") {
+      copier = code.header.name
     }
   }
   mut cloned: Set[String] = Set {}
@@ -118,15 +134,18 @@ pub fn destinations_placed(program: Program) -> Program {
       continue
     }
     mut cloned.insert(name)
-    if name.starts_with(UNIQUE_PREFIX) {
+    if name.starts_with(UNIQUE_PREFIX) || name.starts_with(UNIQUE_COPY_PREFIX) {
       match by_name.get(name) {
-        Some(routine) => mut functions.push(unique_placed(routine, copier)),
+        Some(code) => mut functions.push(
+          encode(routine: unique_placed(routine: decode(code), copier, mut wanted)),
+        ),
         None => {},
       }
       continue
     }
     match by_name.get(name) {
-      Some(routine) => {
+      Some(code) => {
+        routine := decode(code)
         mut clone := routine_placed(
           routine,
           builders,
@@ -134,7 +153,7 @@ pub fn destinations_placed(program: Program) -> Program {
           mut wanted,
         )
         clone.name = placed_name(name)
-        mut functions.push(clone)
+        mut functions.push(encode(routine: clone))
       },
       None => {},
     }
@@ -157,8 +176,11 @@ pub fn destinations_placed(program: Program) -> Program {
 /// The prefix of the routines that make a block held once, copying it when another place holds it (`Unique`).
 let UNIQUE_PREFIX: String = "strata$unique<"
 
-/// A `Unique` routine's placed copy: the block it copies is made by `copier` (core.pages' `strata_copy_block_placed`), in the arena's destination.
-fn unique_placed(routine: Routine, copier: String) -> Routine {
+/// The prefix of the routines a `Unique` routine calls to copy a block not counted once.
+let UNIQUE_COPY_PREFIX: String = "strata$unique_copy<"
+
+/// A `Unique` routine's placed copy, or that of the copy routine it calls: the block it copies is made by `copier` (core.pages' `strata_copy_block_placed`), in the arena's destination; a call of a copy routine goes to its placed copy, added to `wanted`.
+fn unique_placed(routine: Routine, copier: String, mut wanted: []String) -> Routine {
   mut blocks: []BasicBlock = []
   for block in routine.blocks {
     mut instructions: []Instruction = []
@@ -168,6 +190,14 @@ fn unique_placed(routine: Routine, copier: String) -> Routine {
         && function == "strata_copy_block" {
         mut placed := instruction
         placed.operation = CallNamed { function: copier, arguments }
+        mut instructions.push(placed)
+        continue
+      }
+      if instruction.operation is (CallNamed { function, arguments })
+        && function.starts_with(UNIQUE_COPY_PREFIX) {
+        mut wanted.push(function)
+        mut placed := instruction
+        placed.operation = CallNamed { function: placed_name(name: function), arguments }
         mut instructions.push(placed)
         continue
       }
@@ -215,6 +245,38 @@ fn allocator_value(routine: Routine, arguments: []ValueIndex) -> ValueIndex? {
   value
 }
 
+/// `has_arena` of the flat form.
+fn has_arena_code(code: Code) -> Bool {
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      if opcode_at(code, at) == CallNamedOpcode {
+        function := name_at(code, number: first_of(code, at))
+        if ends_arena(function)
+          || function == ALLOCATOR_END
+            && third_of(code, at) > 0
+            && !is_zero_constant(code, value: code.extra.item(second_of(code, at))) {
+          return true
+        }
+      }
+    }
+  }
+  false
+}
+
+/// Whether the value `value` is the constant 0.
+fn is_zero_constant(code: Code, value: usize) -> Bool {
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      if defines_at(code, at).value == value
+        && opcode_at(code, at) == IntegerConstantOpcode
+        && constant_at(code, number: first_of(code, at)) == 0 {
+        return true
+      }
+    }
+  }
+  false
+}
+
 /// Whether a routine ends an arena, or an allocator's block, with its value.
 fn has_arena(routine: Routine) -> Bool {
   for block in routine.blocks {
@@ -231,17 +293,21 @@ fn has_arena(routine: Routine) -> Bool {
 type Found = { reaching: Dict[String, Reaching], builders: Set[String] }
 
 /// The routines whose result an arena's value reaches, through calls kept from the arena routines on: each one's reaching, computed once; and the builders among them, the least fixed point of making, or having such a callee make, a block their result reaches.
-fn kept_callees(program: Program, by_name: Dict[String, Routine], mut flows: Flows) -> Found {
+fn kept_callees(
+  program: Program,
+  arenas: []usize,
+  by_name: Dict[String, Code],
+  mut flows: Flows,
+) -> Found {
   mut reaching: Dict[String, Reaching] = Dict {}
   mut pending: []String = []
-  for routine in program.functions {
-    if placeable(routine) && has_arena(routine) {
-      kept_calls_pushed(
-        routine,
-        reaching: reaching_of(routine, with_result: false, mut flows),
-        mut pending,
-      )
-    }
+  for at in arenas {
+    routine := decode(code: program.functions.item(at))
+    kept_calls_pushed(
+      routine,
+      reaching: reaching_of(routine, with_result: false, mut flows),
+      mut pending,
+    )
   }
   while pending.len() > 0 {
     name := mut pending.pop() or ""
@@ -249,7 +315,8 @@ fn kept_callees(program: Program, by_name: Dict[String, Routine], mut flows: Flo
       continue
     }
     match by_name.get(name) {
-      Some(routine) => if placeable(routine) {
+      Some(code) => if placeable(routine: code.header) {
+        routine := decode(code)
         own := reaching_of(routine, with_result: true, mut flows)
         kept_calls_pushed(routine, reaching: own, mut pending)
         mut reaching.insert(key: name, value: own)
@@ -264,7 +331,7 @@ fn kept_callees(program: Program, by_name: Dict[String, Routine], mut flows: Flo
     for (name, own) in reaching.items() {
       if !builders.contains(name) {
         match by_name.get(name) {
-          Some(routine) => if builds_result(routine, reaching: own, builders) {
+          Some(code) => if builds_result(routine: decode(code), reaching: own, builders) {
             mut builders.insert(name)
             changed = true
           },

@@ -1,7 +1,8 @@
 //! The `verify` command's own part (SPEC.md 8.2): its options, each obligation up the ladder, a line for each verdict with its rung, the count for each verdict, and what `--require proven` accepts.
 
+use std.fs.Files
 use std.process.Process
-use verification.smt.terms.Terms
+use verification.smt.terms.{Terms, Assertion}
 use verification.smt.verdict.{
   Proven,
   ProvenIfItEnds,
@@ -22,7 +23,20 @@ use verification.smt.verdict.{
   refuted_by_run,
 }
 use verification.proof_cache.ProofCache
-use verification.ladder.{Settings, Outcome, NotAsked, decide, how_text}
+use verification.ladder.{
+  Settings,
+  Outcome,
+  NotAsked,
+  Prepared,
+  Settled,
+  Alone,
+  Asking,
+  decide,
+  prepared,
+  answered,
+  how_text,
+}
+use verification.smt.solver.ask_together
 use verification.obligation.{
   Stated,
   ObligationKind,
@@ -104,22 +118,74 @@ pub fn read_options(_arguments: []String) -> Options ! String {
   options
 }
 
-/// Each obligation up the ladder, in order. An `ensures` proven in a definition whose termination obligation is not proven is proven if it ends. An obligation whose terms the store lacks is unknown, with that reason.
+/// Each obligation up the ladder, in order. The full queries of those the rungs below the solver leave are asked together, in one solver process. An `ensures` proven in a definition whose termination obligation is not proven is proven if it ends. An obligation whose terms the store lacks is unknown, with that reason.
 pub fn verify_stated(
   settings: Settings where it.budget > 0,
   mut terms: Terms,
   mut cache: ProofCache,
   stated: []Stated,
   callees_end: Bool,
+  cap disk: Files,
   cap process: Process,
 ) -> []Line {
-  mut decided: []Line = []
+  with_the_end(
+    lines: decided_lines(settings, mut terms, mut cache, stated, cap disk, cap process),
+    callees_end,
+  )
+}
+
+/// The line each of `stated` reaches up the ladder, in their order, before its end is known (`with_the_end`).
+pub fn decided_lines(
+  settings: Settings where it.budget > 0,
+  mut terms: Terms,
+  mut cache: ProofCache,
+  stated: []Stated,
+  cap disk: Files,
+  cap process: Process,
+) -> []Line {
+  mut ready: []Prepared = []
+  mut queries: [][]Assertion = []
   for stated_ in stated {
-    outcome := match stated_.blocked {
-      Some(reason) => Ok(
-        Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked },
+    standing := match stated_.blocked {
+      Some(reason) => Settled {
+        outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked },
+      },
+      None => prepared(settings, mut terms, mut cache, obligation: stated_.obligation),
+    }
+    match standing {
+      Asking { assertions } => mut queries.push(assertions),
+      _ => (),
+    }
+    mut ready.push(standing)
+  }
+  answers := ask_together(
+    solver: settings.solver,
+    terms,
+    queries,
+    budget:  settings.budget,
+    answers: settings.answers,
+    cap disk,
+    cap process,
+  )
+  mut asked := 0
+  mut decided: []Line = []
+  for at in 0..stated.len() {
+    stated_ := stated[at]
+    outcome := match ready[at] {
+      Settled { outcome } => Ok(outcome),
+      Asking { .. } => {
+        answer := answers[asked]
+        asked += 1
+        Ok(answered(settings, terms, mut cache, obligation: stated_.obligation, answer))
+      },
+      Alone => decide(
+        settings,
+        mut terms,
+        mut cache,
+        obligation: stated_.obligation,
+        cap disk,
+        cap process,
       ),
-      None => decide(settings, mut terms, mut cache, obligation: stated_.obligation, cap process),
     }
     settled := match outcome {
       Ok(reached) => reached,
@@ -139,7 +205,7 @@ pub fn verify_stated(
     }
     mut decided.push(line)
   }
-  with_the_end(lines: decided, callees_end)
+  decided
 }
 
 /// Whether each termination line among a definition's lines is proven.

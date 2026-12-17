@@ -104,6 +104,7 @@ static void program_image_noted(word *region);
 // core.pages' flag of the region: a freed block is poisoned and kept
 #define POISON_FREED 1
 #define TALLIED 2
+#define NOTED_SITES 4
 
 // A task's memory (SPEC.md 9.12, 10.1): a heap of core.pages (`pages`). An
 // arena (10.3) is a heap inside its task's, `outer`.
@@ -150,8 +151,6 @@ static int several_threads;
 
 static inline Now *now(void) { return several_threads ? &now_mine : &now_one; }
 
-static int count_sites;
-static void list_sites(void);
 static void report_memory(void);
 static void report_counts(void);
 static void tasks_start(void);
@@ -209,16 +208,13 @@ void strata_start(int argc, char **argv) {
     _exit(3);
   }
   strata_heap_key = (word)heap_key;
-  main_heap.pages = strata_pages_start((poisoning ? POISON_FREED : 0) | (tallied ? TALLIED : 0));
+  main_heap.pages = strata_pages_start((poisoning ? POISON_FREED : 0) | (tallied ? TALLIED : 0) |
+                                       (getenv("STRATA_ALLOCATIONS") ? NOTED_SITES : 0));
   strata_heap_set(main_heap.pages);
   ((word *)*(word *)main_heap.pages)[REGION_HEAP_KEY] = strata_heap_key;
   program_image_noted((word *)*(word *)main_heap.pages);
   if (getenv("STRATA_MEMORY") || listing_leaks) atexit(report_memory);
   if (getenv("STRATA_COUNTS")) atexit(report_counts);
-  if (getenv("STRATA_ALLOCATIONS")) {
-    count_sites = 1;
-    atexit(list_sites);
-  }
   stack_top = (char *)&argc;
   struct sigaction action = {0};
   action.sa_sigaction = on_fault;
@@ -378,50 +374,6 @@ static void fail(const char *message) { task_panic(message, strlen(message)); }
 // of the routine it entered fails.
 static word noted_site;
 word strata_site_show(word site);
-
-// With STRATA_ALLOCATIONS set, the bytes allocated by each calling routine are
-// counted and the largest are listed on standard error when the program ends.
-#define SITES 65536
-static void *site_address[SITES];
-static uint64_t site_bytes[SITES], site_count[SITES];
-
-static void note_site(void *address, size_t bytes) {
-  void *key = address;
-  size_t at = ((uintptr_t)key >> 2) % SITES;
-  while (site_address[at] && site_address[at] != key) at = (at + 1) % SITES;
-  site_address[at] = key;
-  site_bytes[at] += bytes;
-  site_count[at]++;
-}
-
-static void list_sites(void) {
-  uint64_t total = 0;
-  for (size_t at = 0; at < SITES; at++) total += site_bytes[at];
-  // the call sites of one routine are added up at its first site
-  for (size_t at = 0; at < SITES; at++) {
-    Dl_info info;
-    if (!site_bytes[at] || !routine_at(site_address[at], &info) || !info.dli_saddr) continue;
-    for (size_t other = 0; other < at; other++) {
-      Dl_info first;
-      if (site_bytes[other] && routine_at(site_address[other], &first) && first.dli_saddr == info.dli_saddr) {
-        site_bytes[other] += site_bytes[at];
-        site_count[other] += site_count[at];
-        site_bytes[at] = 0;
-        break;
-      }
-    }
-  }
-  fprintf(stderr, "allocated %llu MB in all; the routines that allocated most:\n", (unsigned long long)(total >> 20));
-  for (int rank = 0; rank < 30; rank++) {
-    size_t best = 0;
-    for (size_t at = 0; at < SITES; at++) if (site_bytes[at] > site_bytes[best]) best = at;
-    if (!site_bytes[best]) break;
-    Dl_info info;
-    const char *name = routine_at(site_address[best], &info) && info.dli_sname ? info.dli_sname : "?";
-    fprintf(stderr, "%8llu MB %10llu blocks  %s\n", (unsigned long long)(site_bytes[best] >> 20), (unsigned long long)site_count[best], name);
-    site_bytes[best] = 0;
-  }
-}
 
 // Memory (SPEC.md 10.1): every block is counted. A block is one header word, then its words; a value is the address
 // of the first of those. The header's low half holds the size in words (bits 0 to 15; SIZE_ESCAPE says the size is

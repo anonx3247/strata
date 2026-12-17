@@ -713,11 +713,25 @@ pub type FieldSlot = {
 /// The slots of fields laid out from the block's word 1, in order, given each field's machine integer kind (None: a whole word). A narrow kind shares words: it goes into the first word of narrow fields before it that has room for it (first fit), else starts a word of its own; it never straddles two words. A kind of more than 64 bits takes as many whole words as it needs, from `word` on. The slots of a prefix of the fields don't depend on the fields after it, so a sum's shared fields sit alike in every member.
 pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
   ensures it.len() == _kinds.len() {
+  pack_aligned_slots(_kinds, alignments: [1 for _ in _kinds])
+}
+
+/// `pack_slots` where a narrow field starts on a multiple of its alignment in bits (`alignments`, by position: a power of two up to 64; any other, 1 for none): the field of a type with `align` (SPEC.md 10.2) lies on its own bytes.
+pub fn pack_aligned_slots(_kinds: []IntegerKind?, alignments: []usize) -> []FieldSlot
+  ensures it.len() == _kinds.len() {
   mut slots: []FieldSlot = []
   mut next_word: usize = 1
   mut open_words: []usize = []
   mut used_bits: []usize = []
+  mut position: usize = 0
   for kind in _kinds {
+    given := alignments.get(position) or 1
+    alignment := if given == 0 || given > 64 {
+      1
+    } else {
+      given
+    }
+    position += 1
     match kind {
       Some(narrow) => if narrow.width >= 64 {
         words := (narrow.width + 63) / 64
@@ -727,10 +741,13 @@ pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
         next_word += words
       } else {
         mut chosen := open_words.len()
+        mut start: usize = 0
         mut at: usize = 0
         while at < open_words.len() && chosen == open_words.len() {
-          if used_bits[at] + narrow.width <= 64 {
+          rounded := (used_bits[at] + alignment - 1) / alignment * alignment
+          if rounded + narrow.width <= 64 {
             chosen = at
+            start = rounded
           }
           at += 1
         }
@@ -738,17 +755,17 @@ pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
           mut open_words.push(next_word)
           mut used_bits.push(0)
           next_word += 1
+          start = 0
         }
         mut slots.push(
           FieldSlot {
             word: open_words[chosen],
-            bit: used_bits[chosen],
+            bit: start,
             width: narrow.width,
             signed: narrow.signed == 1,
           },
         )
-        filled := used_bits[chosen] + narrow.width
-        mut used_bits.put(index: chosen, item: filled)
+        mut used_bits.put(index: chosen, item: start + narrow.width)
       },
       None => {
         mut slots.push(FieldSlot { word: next_word, bit: 0, width: 64, signed: false })
@@ -784,6 +801,14 @@ law narrow_fields_share_one_word(kinds: []IntegerKind)
     && kinds.all(kind -> kind.width < 64)
     && kinds.fold(start: 0, combine: (total: usize, kind: IntegerKind) -> total + kind.width) <= 64
   holds slot_words(pack_slots([Some(kind) for kind in kinds])) == 1
+
+/// SPEC.md 10.2: a field of a type with `align` lies on a multiple of its alignment.
+law aligned_slot_starts_on_alignment(kinds: []IntegerKind?, alignments: []usize, position: usize)
+  requires position < kinds.len()
+    && position < alignments.len()
+    && alignments.all(given -> given == 1 || given == 8 || given == 16 || given == 32)
+  holds pack_aligned_slots(kinds, alignments)[position].width >= 64
+    || pack_aligned_slots(kinds, alignments)[position].bit % alignments[position] == 0
 
 law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
   requires position < kinds.len()
@@ -886,7 +911,7 @@ noalloc fn folds_to_number(_type: Expression) -> Bool {
 }
 
 /// The value of `left op right`, `key` the core contract `op` calls (`core:ops.Mul` for `*`); None for another key, or a quotient or remainder by zero.
-fn arithmetic_value(index: Index, key: Id, left, right: Int) -> Int? {
+pub fn arithmetic_value(index: Index, key: Id, left, right: Int) -> Int? {
   if Some(key) == core_key(index, name: "core:ops.Add") {
     return left + right
   }

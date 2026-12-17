@@ -1,6 +1,8 @@
 //! The trusted part of the kernel (SPEC.md section 8.5): the terms of a dependent type theory, type inference, reduction and conversion, inductive types with their recursors, the built-in equality, integers and axioms, and the three ways to add a constant. Constants are numbered; it holds no names.
 
-use syntax.codec.{TreeEncode, TreeDecode}
+use syntax.codec.{TreeEncode, TreeDecode, TreeWriter, put_text, put_number}
+use bytes.sha256.{sha256, hexadecimal}
+use verification.kernel.core_hash.core_hash
 
 /// A term. Variables are de Bruijn indices: `Variable(0)` is the nearest binder.
 pub derive TreeEncode, TreeDecode for
@@ -86,7 +88,14 @@ pub type InductiveGroup = {
 
 /// A constant: its type, its value when defined, the oracle that claimed it when admitted, and the oracle constants its value rests on.
 derive TreeEncode, TreeDecode for
-type ConstantEntry = { statement: Term, value: Term?, oracle: String?, basis: []usize }
+type ConstantEntry = {
+  statement: Term,
+  body:      Term?,
+  oracle:    String?,
+  basis:     []usize,
+  /// What names the entry and every entry it names (`constant_digest`).
+  digest: String = "",
+}
 
 derive TreeEncode, TreeDecode for
 type ConstructorEntry = { statement: Term, fields: []Term, recursive: []usize? }
@@ -98,11 +107,18 @@ type InductiveEntry = {
   first:        usize,
   group_size:   usize,
   constructors: []ConstructorEntry,
+  /// What names the entry's group and every entry it names (`group_digest`).
+  digest: String = "",
 }
 
 /// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one; the store gives back one they made, unchecked (`stored_library`).
 pub derive TreeEncode, TreeDecode for
-type Environment = { constants: []ConstantEntry, inductives: []InductiveEntry }
+type Environment = {
+  constants:  []Arc[ConstantEntry],
+  inductives: []InductiveEntry,
+  /// The defined constants delta unfolds only where each argument reduces to an integer literal: elsewhere they are read by their lemmas.
+  opaque: []usize = [],
+}
 
 /// A statement with a proof the kernel checked, and the names of the oracles the proof rests on. Only `prove` makes one.
 pub type Theorem = { statement: Term, proof: Term, basis: []String }
@@ -138,7 +154,7 @@ pub fn constant_value(environment: Environment, id: usize) -> Term? ! KernelErro
   if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
-  environment.constants[id].value
+  environment.constants[id].body
 }
 
 /// The oracle that claimed the constant `id`, when it was admitted.
@@ -756,12 +772,13 @@ fn case_count(environment: Environment, first, size: usize) -> usize ! KernelErr
   case_position(environment, first, member: size, index: 0)
 }
 
-/// One step of reduction at the head of `head` applied to `arguments`, or `None` when there is none: a function applied (beta), a defined constant unfolded (delta), a recursor at a constructor, the equality recursor at `Reflexive`, an integer operation on literals.
+/// One step of reduction at the head of `head` applied to `arguments`, or `None` when there is none: a function applied (beta), a defined constant unfolded (delta, unless `unfolds` is false), a recursor at a constructor, the equality recursor at `Reflexive`, an integer operation on literals.
 fn head_step(
   environment: Environment,
   head: Term,
   arguments: []Term,
   fuel: Int,
+  unfolds: Bool = true,
 ) -> Term? ! KernelError {
   count := arguments.len()
   match head {
@@ -779,11 +796,10 @@ fn head_step(
       )
     },
     Constant(id) => {
-      value := constant_value(environment, id)!
-      match value {
-        Some(unfolded) => Ok(Some(apply(function: unfolded, arguments))),
-        None => Ok(None),
+      if !unfolds {
+        return Ok(None)
       }
+      delta_step(environment, id, arguments, fuel)
     },
     Recursor { inductive, level } => {
       entry := inductive_entry(environment, id: inductive)!
@@ -940,23 +956,83 @@ pub fn weak_head(environment: Environment, term: Term, fuel: Int) -> Term ! Kern
   OutOfFuel
 }
 
-/// Whether `left` and `right` apply the same constant to arguments convertible in pairs, so equal by congruence before either is unfolded (lazy unfolding): `false` says only that this shortcut does not apply.
-fn same_arguments_first(environment: Environment, left, right: Term, fuel: Int) -> Bool {
-  (left_head, left_arguments) := spine(left)
-  (right_head, right_arguments) := spine(right)
-  if !(left_head is Constant(_))
-    || left_head != right_head
-    || left_arguments.len() != right_arguments.len()
-    || left_arguments.len() == 0 {
+/// `term` reduced at its head without unfolding a definition at the head, in at most `fuel` steps.
+fn weak_head_unfolding_none(environment: Environment, term: Term, fuel: Int) -> Term ! KernelError {
+  mut current := term
+  mut steps := 0
+  while steps < fuel {
+    steps += 1
+    (head, arguments) := spine(current)
+    next := head_step(environment, head, arguments, fuel: fuel - steps, unfolds: false)!
+    match next {
+      Some(reduced) => {
+        current = reduced
+      },
+      None => {
+        return current
+      },
+    }
+  }
+  OutOfFuel
+}
+
+/// The number of the defined constant at the head of `term`, where one step of delta unfolds it.
+fn unfoldable_head(environment: Environment, term: Term, fuel: Int) -> usize? ! KernelError {
+  (head, arguments) := spine(term)
+  match head {
+    Constant(id) => if delta_step(environment, id, arguments, fuel)! is Some(_) {
+      Ok(Some(id))
+    } else {
+      Ok(None)
+    },
+    _ => Ok(None),
+  }
+}
+
+/// `term` with the defined constant at its head replaced by its value, where delta unfolds it.
+fn unfolded_once(environment: Environment, term: Term, fuel: Int) -> Term ! KernelError {
+  (head, arguments) := spine(term)
+  match head {
+    Constant(id) => delta_step(environment, id, arguments, fuel)! or Ok(term),
+    _ => term,
+  }
+}
+
+/// The constant `id` applied to `arguments` with its value in its place: `None` when it has none, or when it is opaque and an argument does not reduce to an integer literal.
+fn delta_step(
+  environment: Environment,
+  id: usize,
+  arguments: []Term,
+  fuel: Int,
+) -> Term? ! KernelError {
+  value := constant_value(environment, id)! or { return Ok(None) }
+  if environment.opaque.contains(id) {
+    for argument in arguments {
+      if !(weak_head(environment, term: argument, fuel)! is IntegerLiteral(_)) {
+        return Ok(None)
+      }
+    }
+  }
+  Ok(Some(apply(function: value, arguments)))
+}
+
+/// `environment` with the defined constant `id` opaque (`Environment.opaque`). Delta then unfolds fewer terms: what it accepts stays accepted by the environment without it.
+pub fn with_opaque(environment: Environment, id: usize) -> Environment {
+  if environment.opaque.contains(id) {
+    return environment
+  }
+  Environment { ...environment, opaque: environment.opaque + [id] }
+}
+
+/// Whether `left` and `right` hold arguments convertible in pairs; `false` on any error, so a failed attempt only falls back to unfolding.
+fn arguments_convertible(environment: Environment, left, right: []Term, fuel: Int) -> Bool {
+  if left.len() != right.len() {
     return false
   }
-  for position in 0..left_arguments.len() {
-    same := convertible(
-      environment,
-      left:  left_arguments[position],
-      right: right_arguments[position],
-      fuel,
-    ) except { return false }
+  for position in 0..left.len() {
+    same := convertible(environment, left: left[position], right: right[position], fuel) except {
+      return false
+    }
     if !same {
       return false
     }
@@ -964,7 +1040,7 @@ fn same_arguments_first(environment: Environment, left, right: Term, fuel: Int) 
   true
 }
 
-/// Whether `left` and `right` are equal by definition: equal after reduction, with a function equal to its eta expansion.
+/// Whether `left` and `right` are equal by definition: equal after reduction, with a function equal to its eta expansion. Definitions are unfolded lazily: both sides are reduced without unfolding a head constant, then compared, and only then is the side whose head was defined last unfolded by one step (both when it is one constant whose arguments differ).
 pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bool ! KernelError {
   if left == right {
     return true
@@ -973,13 +1049,47 @@ pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bo
     return OutOfFuel
   }
   fuel_ := fuel - 1
-  if same_arguments_first(environment, left, right, fuel: fuel_) {
-    return true
-  }
-  left_ := weak_head(environment, term: left, fuel: fuel_)!
-  right_ := weak_head(environment, term: right, fuel: fuel_)!
+  left_ := weak_head_unfolding_none(environment, term: left, fuel: fuel_)!
+  right_ := weak_head_unfolding_none(environment, term: right, fuel: fuel_)!
   if left_ == right_ {
     return true
+  }
+  left_id := unfoldable_head(environment, term: left_, fuel: fuel_)!
+  right_id := unfoldable_head(environment, term: right_, fuel: fuel_)!
+  if left_id is Some(_) || right_id is Some(_) {
+    (left_head, left_arguments) := spine(left_)
+    (right_head, right_arguments) := spine(right_)
+    if left_head == right_head
+      && left_arguments.len() > 0
+      && arguments_convertible(
+        environment,
+        left:  left_arguments,
+        right: right_arguments,
+        fuel:  fuel_,
+      ) {
+      return true
+    }
+    unfold_left := match (left_id, right_id) {
+      (Some(a), Some(b)) => a >= b,
+      (Some(_), None) => true,
+      _ => false,
+    }
+    unfold_right := match (left_id, right_id) {
+      (Some(a), Some(b)) => b >= a,
+      (None, Some(_)) => true,
+      _ => false,
+    }
+    next_left := if unfold_left {
+      unfolded_once(environment, term: left_, fuel: fuel_)!
+    } else {
+      left_
+    }
+    next_right := if unfold_right {
+      unfolded_once(environment, term: right_, fuel: fuel_)!
+    } else {
+      right_
+    }
+    return convertible(environment, left: next_left, right: next_right, fuel: fuel_)
   }
   match left_ {
     Pi { domain, body } => match right_ {
@@ -1269,8 +1379,18 @@ pub fn check(
 pub fn prove(environment: Environment, statement, proof: Term) -> Theorem ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   check(environment, context: [], term: proof, expected: statement, fuel: DEFAULT_FUEL)!
+  Theorem { statement, proof, basis: oracle_basis(environment, term: proof) }
+}
+
+/// The names of the oracles the constants `term` mentions rest on.
+fn oracle_basis(environment: Environment, term: Term) -> []String {
+  oracle_names(environment, ids: term_basis(environment, term))
+}
+
+/// The names of the oracles of the constants `ids`, each once.
+fn oracle_names(environment: Environment, ids: []usize) -> []String {
   mut basis: []String = []
-  for id in term_basis(environment, term: proof) {
+  for id in ids {
     match environment.constants[id].oracle {
       Some(name) => {
         if !basis.contains(name) {
@@ -1280,7 +1400,7 @@ pub fn prove(environment: Environment, statement, proof: Term) -> Theorem ! Kern
       None => {},
     }
   }
-  Theorem { statement, proof, basis }
+  basis
 }
 
 /// Adds a constant with the type `statement` and the value `value`, both closed, `value` of type `statement`. Gives the environment and the constant's id.
@@ -1290,22 +1410,30 @@ pub fn define(
 ) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   check(environment, context: [], term: value, expected: statement, fuel: DEFAULT_FUEL)!
-  with_checked_constant(environment, statement, value)
+  with_checked_constant(
+    environment,
+    statement,
+    value,
+    terms: terms_digest(environment, terms: [statement, value]),
+    basis: term_basis(environment, term: value),
+  )
 }
 
-/// The environment with a constant of the type `statement` and the value `value`, which `check` has accepted in that environment; and the constant's id.
-fn with_checked_constant(environment: Environment, statement, value: Term) -> (Environment, usize) {
+/// The environment with a constant of the type `statement` and the value `value`, which `check` has accepted in that environment; and the constant's id. `terms` is `terms_digest` of the two, `basis` is `term_basis` of `value`.
+fn with_checked_constant(
+  environment: Environment,
+  statement, value: Term,
+  terms: String,
+  basis: []usize,
+) -> (Environment, usize) {
   id := environment.constants.len()
   (
     Environment {
       ...environment,
       constants: environment.constants
         + [
-          ConstantEntry {
-            statement,
-            value: value,
-            oracle: None,
-            basis: term_basis(environment, term: value),
+          arc {
+            sealed(entry: ConstantEntry { statement, body: value, oracle: None, basis }, terms)
           },
         ],
     },
@@ -1319,7 +1447,13 @@ pub fn proven_constant(
   statement, proof: Term,
 ) -> (Environment, usize, Theorem) ! KernelError {
   theorem := prove(environment, statement, proof)!
-  defined := with_checked_constant(environment, statement, value: proof)
+  defined := with_checked_constant(
+    environment,
+    statement,
+    value: proof,
+    terms: terms_digest(environment, terms: [statement, proof]),
+    basis: term_basis(environment, term: proof),
+  )
   (defined.0, defined.1, theorem)
 }
 
@@ -1333,6 +1467,155 @@ law proven_constant_is_prove_and_define(
   requires proven_constant(environment, statement, proof) == Ok((larger, id, theorem))
   holds prove(environment, statement, proof) == Ok(theorem)
     && define(environment, statement, value: proof) == Ok((larger, id))
+
+/// What names one check of `proof` against `statement` in `environment`: the hash of this core's code (`core_hash`), the two terms, the opaque constants, and the number and digest of each constant and inductive type the terms name. A digest covers what its entry names in turn (`constant_digest`, `group_digest`), so checks with one key check the same terms against the same definitions with the same code.
+pub fn check_key(environment: Environment, statement, proof: Term) -> String {
+  key_from(environment, terms: terms_digest(environment, terms: [statement, proof]))
+}
+
+/// `check_key` from `terms_digest` of the statement and the proof.
+fn key_from(environment: Environment, terms: String) -> String {
+  mut writer := digest_writer()
+  put_text(mut writer, text: core_hash())
+  environment.opaque.encode(mut writer)
+  put_text(mut writer, text: terms)
+  hexadecimal(sha256(writer.out))
+}
+
+/// The hash of `terms` and of the number and digest of each constant and inductive type they name.
+fn terms_digest(environment: Environment, terms: []Term) -> String {
+  mut writer := digest_writer()
+  put_number(mut writer, value: u64(terms.len()))
+  for term in terms {
+    term.encode(mut writer)
+  }
+  put_references(environment, terms, below: environment.inductives.len(), mut writer)
+  hexadecimal(sha256(writer.out))
+}
+
+fn digest_writer() -> TreeWriter {
+  TreeWriter { out: [], own_module: 0, module_paths: [], key_names: Dict {}, types: Dict {} }
+}
+
+/// Writes the number and digest of each constant, and of each inductive type numbered below `below`, that `terms` name, once each.
+fn put_references(environment: Environment, terms: []Term, below: usize, mut writer: TreeWriter) {
+  mut constants: Set[usize] = empty_set()
+  mut inductives: Set[usize] = empty_set()
+  mut waiting := terms
+  while waiting.len() > 0 {
+    inductive: usize? = match mut waiting.pop() {
+      Some(Constant(id)) => {
+        if !constants.contains(id) && id < environment.constants.len() {
+          mut constants.insert(id)
+          put_number(mut writer, value: 0)
+          put_number(mut writer, value: u64(id))
+          put_text(mut writer, text: environment.constants[id].digest)
+        }
+        None
+      },
+      Some(Inductive(id)) => id,
+      Some(Constructor { inductive, .. }) => inductive,
+      Some(Recursor { inductive, .. }) => inductive,
+      Some(Pi { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+        None
+      },
+      Some(Lambda { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+        None
+      },
+      Some(Apply { function, argument }) => {
+        mut waiting.push(function)
+        mut waiting.push(argument)
+        None
+      },
+      _ => None,
+    }
+    match inductive {
+      Some(id) => if !inductives.contains(id) && id < below && id < environment.inductives.len() {
+        mut inductives.insert(id)
+        put_number(mut writer, value: 1)
+        put_number(mut writer, value: u64(id))
+        put_text(mut writer, text: environment.inductives[id].digest)
+      },
+      None => {},
+    }
+  }
+}
+
+/// `entry` with its digest: `sealed` with `terms_digest` of its statement and value.
+fn constant_digest(environment: Environment, entry: ConstantEntry) -> ConstantEntry {
+  mut terms := [entry.statement]
+  match entry.body {
+    Some(body) => mut terms.push(body),
+    None => {},
+  }
+  sealed(entry, terms: terms_digest(environment, terms))
+}
+
+/// `entry` with its digest: the hash of its oracle, its basis and `terms`, the `terms_digest` of its statement and value.
+fn sealed(entry: ConstantEntry, terms: String) -> ConstantEntry {
+  mut writer := digest_writer()
+  entry.oracle.encode(mut writer)
+  entry.basis.encode(mut writer)
+  put_text(mut writer, text: terms)
+  ConstantEntry { ...entry, digest: hexadecimal(sha256(writer.out)) }
+}
+
+/// The digest of a group of inductive types `entries`, numbered from `first`: the hash of the entries and of the numbers and digests of what they name outside the group.
+fn group_digest(environment: Environment, entries: []InductiveEntry, first: usize) -> String {
+  mut writer := digest_writer()
+  mut terms: []Term = []
+  for entry in entries {
+    entry.encode(mut writer)
+    mut terms.push(entry.statement)
+    for parameter in entry.parameters {
+      mut terms.push(parameter)
+    }
+    for constructor in entry.constructors {
+      mut terms.push(constructor.statement)
+      for field in constructor.fields {
+        mut terms.push(field)
+      }
+    }
+  }
+  put_references(environment, terms, below: first, mut writer)
+  hexadecimal(sha256(writer.out))
+}
+
+/// `proven_constant`, without checking again when `checked` holds the check's `check_key`; and the key when it checked. Trusted: a key is in `checked` only when this core's `proven_constant` accepted the terms it names (the store's `checked-` folder, written by `strata verify`), so the result is what checking would give.
+pub fn proven_constant_checked_before(
+  environment: Environment,
+  statement, proof: Term,
+  checked: Set[String],
+) -> (Environment, usize, Theorem, String?) ! KernelError {
+  terms := terms_digest(environment, terms: [statement, proof])
+  key := key_from(environment, terms)
+  if checked.contains(key) {
+    basis := term_basis(environment, term: proof)
+    defined := with_checked_constant(environment, statement, value: proof, terms, basis)
+    theorem := Theorem { statement, proof, basis: oracle_names(environment, ids: basis) }
+    return Ok((defined.0, defined.1, theorem, None))
+  }
+  done := proven_constant(environment, statement, proof)!
+  (done.0, done.1, done.2, Some(key))
+}
+
+/// `proven_constant_checked_before` gives what `proven_constant` gives, whenever that accepts the proof.
+law checked_before_is_proven_constant(
+  environment, larger: Environment,
+  statement, proof: Term,
+  checked: Set[String],
+  id: usize,
+  theorem: Theorem,
+)
+  requires proven_constant(environment, statement, proof) == Ok((larger, id, theorem))
+  holds match proven_constant_checked_before(environment, statement, proof, checked) {
+    Ok(done) => done.0 == larger && done.1 == id && done.2 == theorem,
+    Err(_) => false,
+  }
 
 /// Whether `term` is a sort under any number of `Pi`s, without reducing it.
 fn ends_in_sort(_term: Term) -> Bool {
@@ -1354,7 +1637,14 @@ pub fn declare(environment: Environment, statement: Term) -> (Environment, usize
     Environment {
       ...environment,
       constants: environment.constants
-        + [ConstantEntry { statement, value: None, oracle: None, basis: [] }],
+        + [
+          arc {
+            constant_digest(
+              environment,
+              entry: ConstantEntry { statement, body: None, oracle: None, basis: [] },
+            )
+          },
+        ],
     },
     id,
   )
@@ -1372,7 +1662,14 @@ pub fn admit(
     Environment {
       ...environment,
       constants: environment.constants
-        + [ConstantEntry { statement, value: None, oracle: oracle, basis: [id] }],
+        + [
+          arc {
+            constant_digest(
+              environment,
+              entry: ConstantEntry { statement, body: None, oracle: oracle, basis: [id] },
+            )
+          },
+        ],
     },
     id,
   )
@@ -1527,7 +1824,12 @@ pub fn add_inductives(
       },
     )
   }
-  (Environment { ...environment, inductives: environment.inductives + entries }, first)
+  digest := group_digest(environment, entries, first)
+  mut sealed: []InductiveEntry = []
+  for entry in entries {
+    mut sealed.push(InductiveEntry { ...entry, digest })
+  }
+  (Environment { ...environment, inductives: environment.inductives + sealed }, first)
 }
 
 /// A theorem's statement is a type in the environment that proved it, and its proof has that type.
