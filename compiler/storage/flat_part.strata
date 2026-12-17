@@ -1,7 +1,7 @@
 //! A module's part of a store entry ("strata store 7"): its types, slots and tables in the tree codec, then its definitions' flat arrays (`syntax.flat`) in columns laid out as the program's own constant lists are, so a load reads them where they lie, with no decode.
 //! The part: its codec bytes' length as a word, the codec bytes, the column table, then the columns, each a block on an 8-byte boundary: a never-counted header word, its count, its room, then its items.
 
-use std.mapped.{MappedFile, value_in, items_of_bytes, word_at}
+use std.mapped.{MappedFile, value_in, items_of_bytes, word_at, append_items}
 use syntax.tree.{Expression, Module, Definition, put_type, take_type, type_key_of_place}
 use syntax.walk.DefinitionNode
 use syntax.program.PackageModule
@@ -35,9 +35,8 @@ let TABLE_NUMBERS: usize = 5
 
 /// Appends a word, its bytes from the lowest.
 fn put_word_bytes(mut out: []u8, word: u64) {
-  for shift in 0..8 {
-    mut out.push(u8(word >> shift * 8 & 255) except 0)
-  }
+  words := [word]
+  append_items(mut out, items: words, item_bytes: 8)
 }
 
 /// Appends zero bytes up to the next multiple of 8.
@@ -57,12 +56,7 @@ fn put_u32_block(mut out: []u8, items: []u32) -> u64 {
   at := u64(out.len())
   put_word_bytes(mut out, word: u64(items.len()))
   put_word_bytes(mut out, word: u64(items.len()))
-  for item in items {
-    mut out.push(u8(item & 255) except 0)
-    mut out.push(u8(item >> 8 & 255) except 0)
-    mut out.push(u8(item >> 16 & 255) except 0)
-    mut out.push(u8(item >> 24) except 0)
-  }
+  append_items(mut out, items, item_bytes: 4)
   pad_to_word(mut out)
   at
 }
@@ -77,10 +71,8 @@ fn put_u16_block(mut out: []u8, items: []u32) -> u64 {
   at := u64(out.len())
   put_word_bytes(mut out, word: u64(items.len()))
   put_word_bytes(mut out, word: u64(items.len()))
-  for item in items {
-    mut out.push(u8(item & 255) except 0)
-    mut out.push(u8(item >> 8 & 255) except 0)
-  }
+  narrow := [u16(item) except 0 for item in items]
+  append_items(mut out, items: narrow, item_bytes: 2)
   pad_to_word(mut out)
   at
 }
@@ -122,9 +114,7 @@ fn put_u64_block(mut out: []u8, items: []u64) -> u64 {
   at := u64(out.len())
   put_word_bytes(mut out, word: u64(items.len()))
   put_word_bytes(mut out, word: u64(items.len()))
-  for item in items {
-    put_word_bytes(mut out, word: item)
-  }
+  append_items(mut out, items, item_bytes: 8)
   at
 }
 
@@ -314,7 +304,30 @@ pub fn column_at(column: Column, index: usize) -> u32 {
 
 /// The column's numbers from `from` up to `to`.
 fn column_slice(column: Column, from, to: usize) -> []u32 {
-  [column_at(column, index) for index in from..to]
+  if column.wide.len() > 0 {
+    return column.wide.slice(from, to)
+  }
+  [word_of_narrow(number: column.narrow.get(index)) for index in from..to]
+}
+
+/// A narrow column's number widened, 0 for none.
+fn word_of_narrow(number: u16?) -> u32 {
+  match number {
+    Some(held) => u32(held),
+    None => 0,
+  }
+}
+
+/// Every node kind, by number.
+pub fn kinds_by_number() -> []NodeKind {
+  mut kinds: []NodeKind = []
+  for number in 0..256 {
+    match kind_of_number(number) {
+      Ok(kind) => mut kinds.push(kind),
+      Err(_) => return kinds,
+    }
+  }
+  kinds
 }
 
 /// A payload column read where it lies: its words 2, 4 or 8 bytes each, as narrow as every one fits.
@@ -383,7 +396,11 @@ fn table_number(arrays: FlatModule, index, k, end: usize) -> usize {
 }
 
 /// Definition `index`'s flat form, its arrays copied out of the module's columns, with no boxes yet.
-pub fn definition_flat(arrays: FlatModule, index: usize) -> FlatDefinition ! TreeDecodeError {
+pub fn definition_flat(
+  arrays: FlatModule,
+  index: usize,
+  kinds_known: []NodeKind,
+) -> FlatDefinition ! TreeDecodeError {
   first_node := table_number(arrays, index, k: 0, end: arrays.kinds.len())
   end_node := table_number(arrays, index: index + 1, k: 0, end: arrays.kinds.len())
   count := if end_node > first_node {
@@ -416,7 +433,7 @@ pub fn definition_flat(arrays: FlatModule, index: usize) -> FlatDefinition ! Tre
   }
   mut kinds: []NodeKind = list_with_room(room: count)
   for at in first_node..end_node {
-    mut kinds.push(kind_of_number(number: u64(arrays.kinds[at]))!)
+    mut kinds.push(kinds_known.get(usize(arrays.kinds[at])) or { return EndOfBytes })
   }
   mut flat := FlatDefinition {
     nodes: [],
@@ -524,11 +541,12 @@ pub fn read_flat_part(
   reading: PartReading,
 ) -> ([]FlatDefinition, Module, []Expression) ! TreeDecodeError {
   (arrays, header, section) := flat_arrays(reading)!
+  kinds_known := kinds_by_number()
   count := definition_count(arrays)
   mut flats: []FlatDefinition = list_with_room(room: count)
   mut definitions: []Definition = list_with_room(room: count)
   for index in 0..count {
-    built := unflattened(flat: definition_flat(arrays, index)!, types: section)!
+    built := unflattened(flat: definition_flat(arrays, index, kinds_known)!, types: section)!
     match built.nodes.get(usize(built.own_node)) {
       Some(DefinitionNode(definition)) => mut definitions.push(definition),
       _ => return EndOfBytes,

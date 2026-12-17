@@ -1,6 +1,7 @@
 //! A file mapped into memory and read where it lies (`mmap`): its bytes are never copied. A mapping stays for the rest of the program.
 
 use core.runtime.{value_of, word_of, runtime_load}
+use core.collections.append_bytes_at
 use fs.Files
 
 /// The C library's `open`, with no mode: a mapping only reads.
@@ -76,4 +77,13 @@ pub fn items_of_bytes(bytes: []u8) -> MappedFile {
 /// The bytes of a file that begins with a list's block (a never-counted header word, its count and its room, then its bytes), read where they lie.
 pub fn bytes_list(file: MappedFile) -> []u8 {
   value_in(file, offset: 8)
+}
+
+/// Appends the items of a list to `out` as they lie in memory, `item_bytes` bytes each, in one copy.
+pub fn append_items[T](mut out: []u8, items: []T, item_bytes: s64 where 0 < it <= 8) {
+  if items.len() == 0 {
+    return
+  }
+  count := s64(items.len()) except 0
+  append_bytes_at(bytes: mut out, address: word_of(items) + 16, count: count * item_bytes)
 }
