@@ -1118,9 +1118,16 @@ fn proves(known: Known, formula: Formula) -> Bool {
 
 /// `known`, with each open choice that has one part left taken in, and a choice with none left a contradiction. Each choice is looked at once. With it, whether a choice was taken or became a contradiction.
 fn forcing_choices(_known: Known) -> (Known, Bool) {
+  (known, changed, _) := forcing_round(_known, choices: _known.choices)
+  (known, changed)
+}
+
+/// `forcing_choices`, each choice read as the parts of it in `choices` (one list for each of `_known.choices`). With the parts of each choice left.
+fn forcing_round(_known: Known, choices: [][]Branch) -> (Known, Bool, [][]Branch) {
   mut known := _known
   mut changed := false
-  for branches in _known.choices {
+  mut lefts: [][]Branch = []
+  for branches in choices {
     left := branches.filter(branch -> !proves_placed(known, formula: branch.negation))
     if left.len() == 0 {
       known = Known { ...known, contradiction: true }
@@ -1129,8 +1136,9 @@ fn forcing_choices(_known: Known) -> (Known, Bool) {
       known = sharpened(with_placed(known, fact: left[0].part, keep_closed: true))
       changed = true
     }
+    mut lefts.push(left)
   }
-  (known, changed)
+  (known, changed, lefts)
 }
 
 /// `known`, with each open choice that has one part left taken in, and a choice with none left a contradiction. Each choice is looked at once.
@@ -1138,13 +1146,23 @@ fn with_forced_choices(_known: Known) -> Known {
   forcing_choices(_known).0
 }
 
-/// What closed bounds give once range ends are moved in and forced choices taken, twice. When the first round takes nothing, the second would take nothing either: it is left out.
+/// What closed bounds give once range ends are moved in and forced choices taken, twice. When the first round takes nothing, the second would take nothing either: it is left out. The second round reads only the parts the first left: what a known proves, a known with more facts proves (`proves_placed` reads more facts as more), except that past `pairing_limit` forms it pairs none, so the second round is read again whole when the forms pass it between the start of the first and the end of the second. The choices the first round adds are read whole.
 fn finished(_known: Known) -> Known {
-  (first_round, changed) := forcing_choices(sharpened(_known))
-  if changed {
-    with_forced_choices(first_round)
+  start := sharpened(_known)
+  (first_round, changed, lefts) := forcing_round(start, choices: start.choices)
+  if !changed {
+    return first_round
+  }
+  mut parts := lefts
+  for at in start.choices.len()..first_round.choices.len() {
+    mut parts.push(first_round.choices[at])
+  }
+  (second_round, _, _) := forcing_round(first_round, choices: parts)
+  if start.forms.len().to_int() > pairing_limit()
+    || second_round.forms.len().to_int() <= pairing_limit() {
+    second_round
   } else {
-    first_round
+    with_forced_choices(first_round)
   }
 }
 
