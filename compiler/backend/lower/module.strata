@@ -6074,6 +6074,9 @@ fn is_type_of_types(l: Lowering, type_: Expression) -> Bool {
 
 /// The type whose layout a `distinct` type's values take (SPEC.md 10.2): its underlying type, with its type arguments, when that is not a record or a sum the definition itself writes (whose layout is the definition's own); None for any other type.
 fn underlying_layout(l: Lowering, type_: Expression) -> Expression? {
+  if keeps_plain_layout(l, type_) {
+    return None
+  }
   plain := without_names(index: l.index, type_: concrete(l, type_: type_))
   key := head_key(plain)?
   if !is_wrapper(l, type_: plain) {
@@ -6083,6 +6086,19 @@ fn underlying_layout(l: Lowering, type_: Expression) -> Expression? {
   match unrefined(under).form {
     RecordType { .. } | SumType { .. } => None,
     _ => without_names(index: l.index, type_: concrete(l, type_: under)),
+  }
+}
+
+/// Whether `underlying_layout` gives None for `type_` whatever the bindings: `concrete` keeps its form and its head, which names no `distinct` type and no refinement.
+fn keeps_plain_layout(l: Lowering, type_: Expression) -> Bool {
+  match type_.form {
+    Global { key } => !l.index.refinement_names.contains(key) && !is_wrapper(l, type_),
+    TypeApplication { generic, .. } => match generic.form {
+      Global { key } => !l.index.refinement_names.contains(key) && !is_wrapper(l, type_),
+      _ => false,
+    },
+    TupleType { .. } | RecordType { .. } | FunctionType { .. } | SumType { .. } => true,
+    _ => false,
   }
 }
 
