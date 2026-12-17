@@ -118,6 +118,8 @@ use stored.build_types.{
   types_of_packages,
   types_overlay,
   type_facts,
+  merge_types,
+  renumbered_type,
   bindings_of,
   concrete_of,
   id_over,
@@ -699,6 +701,8 @@ type Lowering = {
   },
   /// `type_facts` of `types`.
   facts: TypeFacts = TypeFacts { bases: Dict {}, changes: no_facts(), compile_time: no_facts() },
+  /// `machine_type` of each concrete type by its id in `types`, from the batches merged so far in this attempt.
+  machine: Dict[NodeId, ValueType] = Dict {},
   /// What the batch being lowered adds to `types`, kept from one of its instances to the next.
   batch: BatchTypes = BatchTypes {
     overlay: types_overlay(
@@ -749,6 +753,12 @@ fn concrete_id(mut l: Lowering, type_: Expression?, bindings: NodeId) -> NodeId 
 
 /// `machine_type` of a concrete type by its id, worked out once a batch.
 fn machine_type_of(mut l: Lowering, type_: NodeId) -> ValueType {
+  match l.machine.get(type_) {
+    Some(known) => {
+      return known
+    },
+    None => {},
+  }
   match l.batch.machine.get(type_) {
     Some(known) => known,
     None => {
@@ -16286,7 +16296,7 @@ fn lower_pending(mut _l: Lowering) {
   mut merged_since: usize = 0
   scope {
     (finished, done) := batches_ended(capacity: Int(workers))
-    mut running: Dict[usize, Task[[]InstanceLowered]] = Dict {}
+    mut running: Dict[usize, Task[BatchLowered]] = Dict {}
     mut started: usize = 0
     while position < _l.pending.len() || running.len() > 0 || _l.class_requests.len() > 0 {
       while running.len() < workers && position < _l.pending.len() {
@@ -16322,10 +16332,12 @@ fn lower_pending(mut _l: Lowering) {
         Some(ended) => match running.get(ended) {
           Some(handle) => {
             mut running.remove(ended)
-            for lowered in taken_value(handle) {
+            ended_batch := taken_value(handle)
+            for lowered in ended_batch.instances {
               merge_lowered(l: mut _l, lowered)
               merged_since += 1
             }
+            merge_batch_types(l: mut _l, batch: ended_batch.types)
             if merged_since * 4 > _l.lowered_apart.len() + workers * 64 {
               context = lowering_context(mut _l)
               merged_since = 0
@@ -16387,16 +16399,27 @@ fn lowered_batch(
   batch: Arc[[]Instance],
   finished: Sender[usize],
   number: usize,
-) -> []InstanceLowered {
+) -> BatchLowered {
   mut results: []InstanceLowered = list_with_room(room: batch.len())
   mut position: usize = 0
-  mut carried := context.held().batch
+  mut carried := BatchTypes { overlay: types_overlay(types: context.held().types), machine: Dict {} }
   for instance in batch.held() {
     mut results.push(lower_apart(context: context.held(), position, instance, mut carried))
     position += 1
   }
   _ := finished.send(number)
-  results
+  BatchLowered { instances: results, types: carried }
+}
+
+/// What a batch's task gives: each instance lowered, and what it worked out by type id.
+type BatchLowered = { instances: []InstanceLowered, types: BatchTypes }
+
+/// Adds what a batch worked out by type id to `l`'s: its overlay merged into `l.types`, its machine types renumbered.
+fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
+  renumbering := merge_types(types: mut l.types, overlay: batch.overlay)
+  for (type_, machine) in batch.machine.items() {
+    mut l.machine.insert(key: renumbered_type(renumbering, id: type_), value: machine)
+  }
 }
 
 /// Moves the kinds and release routines `_l` found into `earlier`.
@@ -16639,7 +16662,7 @@ fn lower_indexed(
     previous,
   )! {
     Lowered { program } => program,
-    Again { boxed: more_boxed, tagged: more_tagged, lowered } => lower_indexed(
+    Again { boxed: more_boxed, tagged: more_tagged, lowered, store } => lower_indexed(
       index,
       packages,
       packages_hash,
@@ -16650,18 +16673,32 @@ fn lower_indexed(
       boxed:  more_boxed,
       tagged: more_tagged,
       library,
-      previous: Replay { boxed, tagged, lowered },
+      previous: Replay { boxed, tagged, lowered, store },
     ),
   }
 }
 
 /// What an attempt that gave `Again` lowered, with the layouts it lowered with: the next attempt reuses each instance no newly tagged record reaches (`backend.lower.replay`).
-type Replay = { boxed: Set[String], tagged: Set[Id], lowered: Dict[String, InstanceLowered] }
+type Replay = {
+  boxed:   Set[String],
+  tagged:  Set[Id],
+  lowered: Dict[String, InstanceLowered],
+  /// The types by id every attempt so far added: kept, since a type's id does not hang on layouts.
+  store: TypeStore,
+}
+
+/// The program's types by id and their facts: made once a program, grown by each batch's overlay.
+type TypeStore = { types: Types, facts: TypeFacts }
 
 /// What one attempt at lowering gives: the program, or the layouts to lower again with, the attempt's state let go of.
 type LoweringAttempt =
   | Lowered { program: Program }
-  | Again { boxed: Set[String], tagged: Set[Id], lowered: Dict[String, InstanceLowered] }
+  | Again {
+    boxed:   Set[String],
+    tagged:  Set[Id],
+    lowered: Dict[String, InstanceLowered],
+    store:   TypeStore,
+  }
 
 /// One attempt of `lower_indexed` with the layouts `boxed` and `tagged`; its state is kept until the process exits when it gives the program (`kept_until_exit`), since freeing it would only cost time.
 fn lowering_attempt(
@@ -16750,6 +16787,10 @@ fn lowering_attempt(
       Some(facts) => set(facts.routines.keys()),
       None => Set {},
     },
+    store: match previous {
+      Some(replay) => replay.store,
+      None => None,
+    },
   )
   match previous {
     Some(replay) => if replay.boxed == boxed {
@@ -16777,6 +16818,7 @@ fn lowering_attempt(
       boxed: boxed.union(l.confused),
       tagged: tagged.union(l.needs_tag),
       lowered: l.lowered_apart,
+      store: TypeStore { types: l.types, facts: l.facts },
     }
   }
   if l.problems.len() > 0 {
@@ -17124,6 +17166,7 @@ fn started_lowering(
   source: Module,
   definition: Id,
   library: Set[String],
+  store: TypeStore? = None,
 ) -> Lowering {
   mut l := Lowering {
     index,
@@ -17183,10 +17226,17 @@ fn started_lowering(
     }
   }
   l.stored_types = stored_types_of(packages)
-  mut types := types_of_packages(packages: [])
-  l.facts = type_facts(mut types, index: l.index)
-  l.types = types
-  l.batch = BatchTypes { overlay: types_overlay(types), machine: Dict {} }
+  made := match store {
+    Some(kept) => kept,
+    None => {
+      mut types := types_of_packages(packages: [])
+      facts := type_facts(mut types, index: l.index)
+      TypeStore { types, facts }
+    },
+  }
+  l.types = made.types
+  l.facts = made.facts
+  l.batch = BatchTypes { overlay: types_overlay(types: made.types), machine: Dict {} }
   l
 }
 
