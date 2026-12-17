@@ -1,0 +1,84 @@
+//! Names and types, from the written tree to the stored tree (SPEC.md sections 5 and 6): names collected, interfaces written once in the order they need each other, then each body checked once.
+
+use syntax.tree.{Id, Definition, Modules}
+use syntax.written.{WrittenDefinition, WrittenExpression}
+use syntax.program.{WrittenPackage, Package, Problem}
+use interning.table.{Table, Overlay}
+use typecheck.type_forms.TypeForm
+use typecheck.tree_writer.TreeWriter
+use elaborate.elaborate_package
+
+/// A definition's place in the package: its module's place and its own in it.
+pub type DefinitionPlace = { pub module: usize, pub definition: usize }
+
+/// A definition with the id it drew when names were collected.
+pub type Collected = { pub place: DefinitionPlace, pub id: Id, pub written: WrittenDefinition }
+
+/// Definitions whose interfaces are written together: each needs only those of earlier groups and of its own.
+pub type InterfaceGroup = { pub definitions: []usize }
+
+/// A definition's interface as stored, and where its bodies' nodes start.
+pub type Interface = {
+  pub definition: Definition,
+  pub bodies:     []WrittenExpression,
+  pub writer:     TreeWriter,
+}
+
+/// What checking one definition's bodies gives: the definition whole, the types it added to the shared table, and its problems.
+pub type Checked = {
+  pub definition: Definition,
+  pub added:      Overlay[TypeForm],
+  pub problems:   []Problem,
+}
+
+/// Each definition of the package with its id, in the order ids are drawn.
+pub fn collected(_package: WrittenPackage, numbering: Modules) -> []Collected {
+  ?collected
+}
+
+/// The order interfaces are written in: type functions and what their values call come before the interfaces that apply them.
+pub fn interface_order(_definitions: []Collected) -> []InterfaceGroup {
+  ?interface_order
+}
+
+/// A definition's interface, written once.
+pub fn interface_of(
+  mut types: Table[TypeForm],
+  collected_: Collected,
+  known: []Interface,
+) -> Interface ! []Problem {
+  ?interface_of
+}
+
+/// A definition's bodies checked once, against interfaces alone.
+pub fn body_of(types: Table[TypeForm], known: []Interface, at: usize) -> Checked {
+  ?body_of
+}
+
+/// A package's stored form, or every problem found in it.
+pub fn check_package(
+  written: WrittenPackage,
+  dependencies: []Package,
+  refuse_builders: Bool = true,
+  numbering: Modules? = None,
+) -> Package ! []Problem {
+  ?check_package
+}
+
+/// Every definition is in one group of the order, once.
+law interfaces_ordered_once(definitions: []Collected, at: usize)
+  requires at < definitions.len()
+  holds [group for group in interface_order(definitions) where group.definitions.contains(at)].len()
+    == 1
+  by ?hole
+
+/// The checker being replaced and this one agree; the law goes with the old one at the switch.
+law agrees_with_elaborate(
+  written: WrittenPackage,
+  dependencies: []Package,
+  refuse_builders: Bool,
+  numbering: Modules?,
+)
+  holds check_package(written, dependencies, refuse_builders, numbering)
+    == elaborate_package(written, dependencies, refuse_builders, numbering)
+  by ?hole

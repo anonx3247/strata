@@ -1,0 +1,84 @@
+//! The types a checker computes with, each held once: a type is its number in a table, so equal types are equal numbers.
+
+use syntax.tree.{Id, ParameterMode}
+use interning.table.{NodeId, Parts, Table, holds_node, intern}
+
+/// A type over the numbers of its parts.
+pub type TypeForm =
+  | NamedForm { pub key: Id, pub arguments: []NodeId }
+  | RecordForm { pub fields: []FieldForm, pub open: Bool }
+  | TupleForm { pub elements: []NodeId }
+  | SumForm { pub members: []NodeId }
+  | FunctionForm { pub parameters: []ParameterForm, pub result: NodeId }
+  /// `base where predicate`: `predicate` is the predicate's place among those the checker wrote.
+  | RefinedForm { pub base: NodeId, pub predicate: usize }
+  | GenericForm { pub index: usize }
+  | ValueForm { pub value: Int }
+  | AnyValueForm
+  /// A type found later in the body at hand, by its variable.
+  | OpenForm { pub variable: usize }
+
+/// A structural record type's field.
+pub type FieldForm = { pub id: Id, pub name: String, pub type_: NodeId }
+
+/// A function type's parameter.
+pub type ParameterForm = {
+  pub id:    Id,
+  pub name:  String,
+  pub type_: NodeId,
+  pub mode:  ParameterMode,
+}
+
+impl Parts for TypeForm {
+  fn with_parts(self, change: (NodeId) -> NodeId) -> Self {
+    match self {
+      NamedForm { key, arguments } => NamedForm { key, arguments: changed(arguments, change) },
+      RecordForm { fields, open } => RecordForm {
+        fields: [FieldForm { ...field, type_: change(field.type_) } for field in fields],
+        open,
+      },
+      TupleForm { elements } => TupleForm { elements: changed(elements, change) },
+      SumForm { members } => SumForm { members: changed(members, change) },
+      FunctionForm { parameters, result } => FunctionForm {
+        parameters: [ParameterForm {
+          ...parameter,
+          type_: change(parameter.type_),
+        } for parameter in parameters],
+        result: change(result),
+      },
+      RefinedForm { base, predicate } => RefinedForm { base: change(base), predicate },
+      GenericForm { .. } => self,
+      ValueForm { .. } => self,
+      AnyValueForm => self,
+      OpenForm { .. } => self,
+    }
+  }
+}
+
+/// Each of `parts` given by `change`.
+fn changed(_parts: []NodeId, _change: (NodeId) -> NodeId) -> []NodeId {
+  [_change(part) for part in _parts]
+}
+
+/// Whether a type holds a variable: what settling has to look into.
+pub fn is_open(table: Table[TypeForm], type_: NodeId) -> Bool
+  requires holds_node(table, id: type_) {
+  ?open
+}
+
+/// `type_` with each type parameter replaced by the argument at its index.
+pub fn instantiated(mut table: Table[TypeForm], type_: NodeId, arguments: []NodeId) -> NodeId
+  requires holds_node(table, id: type_) {
+  ?instantiated
+}
+
+/// A type with no type parameter is the same number after `instantiated`.
+law closed_instance_same(table: Table[TypeForm], key: Id, arguments: []NodeId)
+  holds {
+    mut changed_table := table
+    mut before := table
+    at := intern(table: mut before, node: NamedForm { key, arguments: [] })
+    changed_table = before
+    instantiated(table: mut changed_table, type_: at, arguments) == at
+  }
+  by ?hole

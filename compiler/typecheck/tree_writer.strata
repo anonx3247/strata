@@ -1,0 +1,59 @@
+//! The stored tree as a checker writes it: each node once, at its final number. Nothing else in `typecheck` names the form the tree is kept in.
+
+use syntax.tree.{Id, Expression, ExpressionForm, Pattern, PatternForm}
+use syntax.flat.FlatDefinition
+use interning.table.NodeId
+
+/// A definition being written: its next node's number, each node's type by node, and the nodes whose type is still open.
+pub type TreeWriter = {
+  pub definition: Id,
+  pub next_node:  usize,
+  pub node_types: []NodeId?,
+  pub open_nodes: []usize,
+}
+
+/// What was written before a trial, to go back to.
+pub type WriterMark = { pub next_node: usize, pub open_nodes: usize }
+
+/// A writer at the first node of a definition.
+pub fn writer_for(_definition: Id) -> TreeWriter where it.next_node == 0
+  && it.open_nodes.len() == 0 {
+  TreeWriter { definition: _definition, next_node: 0, node_types: [], open_nodes: [] }
+}
+
+/// Writes an expression over children written already.
+pub fn write_expression(
+  mut writer: TreeWriter,
+  form: ExpressionForm,
+  type_: NodeId,
+  open: Bool,
+) -> Expression
+  ensures writer.next_node == old writer.next_node + 1 {
+  ?write_expression
+}
+
+/// Writes a pattern over children written already.
+pub fn write_pattern(
+  mut writer: TreeWriter,
+  form: PatternForm,
+  type_: NodeId,
+  open: Bool,
+) -> Pattern
+  ensures writer.next_node == old writer.next_node + 1 {
+  ?write_pattern
+}
+
+/// Gives each node of `open_nodes` the type found for it, and no other node.
+pub fn close_open_nodes(
+  mut writer: TreeWriter,
+  root: Expression,
+  found: (NodeId) -> NodeId,
+) -> Expression
+  ensures writer.next_node == old writer.next_node && writer.open_nodes.len() == 0 {
+  ?close_open_nodes
+}
+
+/// The arrays of the definition written.
+pub fn flat_form(_writer: TreeWriter) -> FlatDefinition {
+  ?flat_form
+}
