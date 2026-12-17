@@ -2364,7 +2364,11 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
       for statement in statements {
         mut lines.push(statement_form(site, statement, start: next, place))
         last_is_expression = match statement {
-          Evaluate { .. } => true,
+          Evaluate { value: evaluated } => appended_form(
+            site,
+            part:   placed(written: evaluated, start: next),
+            around: inside(place),
+          ) is None,
           _ => false,
         }
         next += statement_size(statement)
@@ -3481,7 +3485,8 @@ fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
       }
       start := part.start
       (more, after) := match statements.get(0) {
-        Some(Bind { pattern, value }) => if pattern.form is (Binding { .. }) && local_name(site, index: start) == None {
+        Some(Bind { pattern, value }) => if pattern.form is (Binding { .. })
+          && local_name(site, index: start) == None {
           (value, start + statement_size(Bind { pattern, value }))
         } else {
           return None
@@ -3490,22 +3495,30 @@ fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
       }
       match result.form {
         Call { target, arguments } => {
-          key := sugar_readers.named_key(target)?
+          key := named_key(target)?
           if signature_of(site, key)?.name != "append" || arguments.len() != 2 {
             return None
           }
-          values := sugar_readers.placed_in_order(items: [arguments.item(0).value, arguments.item(1).value], start: after)
+          values := placed_in_order(
+            items: [arguments.item(0).value, arguments.item(1).value],
+            start: after,
+          )
           match arguments.item(1).value.form {
             Local { binder } => if binder != start {
               return None
             },
             _ => return None,
           }
-          if !(arguments.item(0).value.form is (Local { .. })) {
+          if !(arguments.item(0).value.form is Local { .. }) {
             return None
           }
           receiver := flat_text(site, part: values.item(0), place: around)
-          Some(Sequence([Words(receiver + " += "), expression(site, part: placed(written: more, start: start + 1), place: around)]))
+          Sequence(
+            [
+              Words(receiver + " += "),
+              expression(site, part: placed(written: more, start: start + 1), place: around),
+            ],
+          )
         },
         _ => None,
       }
