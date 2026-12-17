@@ -247,9 +247,10 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
         },
       }
       shape_of_routine[member] = number
+      ()
     }
   }
-  references_of: [][]String = [piece.references for piece in pieces]
+  references_of := [piece.references for piece in pieces]
   mut classes: Dict[String, usize] = Dict {}
   for routine in program.functions {
     mut classes.insert(key: routine.header.name, value: 0)
@@ -309,9 +310,9 @@ fn code_shape_hash(code: Code, routines: Set[String]) -> u64 {
     hash = mixed(hash, item: u64(instruction_count_of(code, block)))
     for at in instructions_of(code, block) {
       opcode := opcode_at(code, at)
-      hash = mixed(hash, item: u64(opcode.hash()))
+      hash = mixed(hash, item: opcode.hash())
       hash = mixed(hash, item: u64(defines_at(code, at).value))
-      hash = mixed(hash, item: u64(gives_at(code, at).hash()))
+      hash = mixed(hash, item: gives_at(code, at).hash())
       match held_name(code, at) {
         Some(name) => {
           shown := if routines.contains(name) {
@@ -319,12 +320,12 @@ fn code_shape_hash(code: Code, routines: Set[String]) -> u64 {
           } else {
             name
           }
-          hash = mixed(hash, item: u64(shown.hash()))
+          hash = mixed(hash, item: shown.hash())
         },
         None => {},
       }
     }
-    hash = mixed(hash, item: u64(ending_at(code, block).hash()))
+    hash = mixed(hash, item: ending_at(code, block).hash())
     hash = mixed(hash, item: u64(code.end_first.item(block)))
     hash = mixed(hash, item: u64(code.end_second.item(block)))
     hash = mixed(hash, item: u64(code.end_third.item(block)))
@@ -333,7 +334,7 @@ fn code_shape_hash(code: Code, routines: Set[String]) -> u64 {
 }
 
 /// `hash` with `item` folded in (FNV-1a over words).
-noalloc fn mixed(hash: u64, item: u64) -> u64 {
+noalloc fn mixed(hash, item: u64) -> u64 {
   (hash ^ item) * 1099511628211
 }
 
