@@ -500,6 +500,11 @@ pub fn is_counted(_kind: Kind) -> Bool {
   _kind is Counted
 }
 
+/// Whether a kind number of a `Code` (`kind_of_number`) stands for a `Counted` kind.
+pub noalloc fn counted_number(_number: usize) -> Bool {
+  _number != 0 && _number < BY_VALUE_KIND
+}
+
 /// The kind of a routine's value.
 pub fn value_kind(routine: Routine, value: ValueIndex) -> Kind {
   routine.value_kinds.get(value.value) or Plain
@@ -1025,10 +1030,10 @@ fn held_effect(code: Code, at: usize) -> HeldEffect {
     return LeavesHeld
   }
   slot := first_of(code, at)
-  if !is_counted(slot_kind_of(code, slot: SlotIndex(slot))) {
+  if slot >= code.slot_kinds.len() || !counted_number(code.slot_kinds.item(slot)) {
     LeavesHeld
   } else if opcode == SlotAddressOpcode
-    || is_counted(value_kind_of(code, value: ValueIndex(second_of(code, at)))) {
+    || counted_number(code.value_kinds.item(second_of(code, at))) {
     PutsHeld(slot)
   } else if opcode == SwapSlotOpcode {
     TakesHeld(slot)
@@ -1074,9 +1079,18 @@ pub fn no_credits(values: usize) -> Credits {
   }
 }
 
+/// `credits` owing nothing again, clearing only the values it listed.
+pub fn cleared_credits(mut credits: Credits) {
+  for value in credits.order {
+    mut credits.owed.put(index: value.value, item: 0)
+    mut credits.listed.put(index: value.value, item: false)
+  }
+  credits.order = []
+}
+
 /// Adds `change` to the holders a block owes of `value`, when it is counted.
 pub fn credit(code: Code, mut credits: Credits, value: ValueIndex, change: Int) {
-  if value.value < credits.owed.len() && is_counted(value_kind_of(code, value)) {
+  if value.value < credits.owed.len() && counted_number(code.value_kinds.item(value.value)) {
     before := credits.owed.item(value.value)
     if !credits.listed.item(value.value) {
       mut credits.listed.put(index: value.value, item: true)

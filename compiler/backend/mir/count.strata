@@ -7,7 +7,7 @@ use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
 use backend.mir.library.LibraryRoutine
 use backend.mir.slot_flow.{
-  row_of,
+  copy_row,
   SlotRows,
   empty_rows,
   add_slot,
@@ -2241,14 +2241,15 @@ fn let_go(facts: Facts, mut r: Rewrite, slot: SlotIndex) {
   mut r.drops.push(drop_of(value: former, kind))
 }
 
-/// One block with its count operations. `start` holds the followed slots that may hold a value where it starts, `after` those live where it ends; the next free value index goes in and out through `values`. `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first: it holds the parameters the routine keeps.
+/// One block with its count operations. `held` holds, in its one row, the followed slots that may hold a value where it starts, and row `block` of `after` those live where it ends; the next free value index goes in and out through `values`. `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first: it holds the parameters the routine keeps.
 fn counted_block(
   facts: Facts,
   keeping: Dict[String, Set[ValueIndex]],
   code: Code,
   block: usize,
   first: Bool,
-  start, after: SlotRows,
+  mut held: SlotRows,
+  after: SlotRows,
   mut r: Rewrite,
   mut last, reads: BlockNumbers[SlotIndex],
   mut uses: BlockNumbers[ValueIndex],
@@ -2305,7 +2306,6 @@ fn counted_block(
   } else {
     BlockReads { reads: index_dict(), aliases: index_dict() }
   }
-  mut held := start
   mut r.next_block()
   if first {
     for parameter in facts.kept.to_list() {
@@ -2322,7 +2322,7 @@ fn counted_block(
           && has_slot(held, row: 0, slot: slot.value)
           && reads.number(slot, otherwise: 0) == 1
           && (overwritten.contains(position)
-            || !has_slot(after, row: 0, slot: slot.value)
+            || !has_slot(after, row: block, slot: slot.value)
               && last.number(slot, otherwise: -1) == position) {
           zero := add(mut r, gives: Word, operation: IntegerConstant(0))
           pushed_instruction(
@@ -2531,7 +2531,7 @@ fn counted_block(
         _ => {},
       }
       for slot in row_slots(held, row: 0) {
-        if !has_slot(after, row: 0, slot) {
+        if !has_slot(after, row: block, slot) {
           let_go(facts, mut r, slot: slot)
         }
       }
@@ -2727,16 +2727,18 @@ fn counted_code(facts: Facts, code: Code, keeping: Dict[String, Set[ValueIndex]]
   mut last: BlockNumbers[SlotIndex] = block_numbers(count: slots)
   mut reads: BlockNumbers[SlotIndex] = block_numbers(count: slots)
   mut uses: BlockNumbers[ValueIndex] = block_numbers(count: value_count(code))
+  mut held := empty_rows(count: 1, slots)
   for block in 0..count {
     start := r.code.opcodes.len()
+    copy_row(into: mut held, from: starts, row: block)
     counted_block(
       facts,
       keeping,
       code,
       block,
       first: block == 0,
-      start: row_of(starts, row: block),
-      after: row_of(afters, row: block),
+      mut held,
+      after: afters,
       mut r,
       mut last,
       mut reads,

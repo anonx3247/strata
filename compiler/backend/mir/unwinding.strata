@@ -1,6 +1,6 @@
 //! Landing pads of a counted routine (SPEC.md 9.2, unwinding): for each call that may unwind, the holders its frame lets go of when the call does.
 
-use backend.mir.slot_flow.{grouped, row_of, row_slots}
+use backend.mir.slot_flow.{grouped, copy_row, empty_rows, row_slots}
 use backend.mir.{
   Program,
   Operation,
@@ -17,6 +17,7 @@ use backend.mir.{
   value_kind_of,
   slot_kind_of,
   no_credits,
+  cleared_credits,
   credit,
   defines_at,
   held_step,
@@ -295,11 +296,12 @@ pub fn routine_cleanups(
     return cleanups
   }
   starts := held_at_starts(code)
-  values := code.value_kinds.len()
+  mut credits := no_credits(values: code.value_kinds.len())
+  mut held := empty_rows(count: 1, slots: code.header.slots)
   for index in 0..block_count(code) {
     if !code.header.uncounted.contains(index) {
-      mut held := row_of(starts, row: index)
-      mut credits := no_credits(values)
+      copy_row(into: mut held, from: starts, row: index)
+      cleared_credits(mut credits)
       if index == 0 {
         for parameter in code.header.kept.to_list() {
           if is_counted(value_kind_of(code, value: parameter)) {
