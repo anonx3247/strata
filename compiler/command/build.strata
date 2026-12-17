@@ -3,6 +3,7 @@
 //! LLVM.
 
 use syntax.program.{Report, Unplaced, without_place}
+use solver_system.SolverSystem
 use std.io.Console
 use std.fs.Files
 use std.process.Process
@@ -77,6 +78,7 @@ fn build_through_llvm(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   if options.command != "build" && options.command != "run" {
@@ -104,6 +106,7 @@ fn build_through_llvm(
       cap console,
       cap disk,
       cap process,
+      cap system,
       cap clock,
     )
   }
@@ -384,6 +387,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   scope {
@@ -393,6 +397,7 @@ pub fn command(
       cap console,
       cap disk,
       cap process,
+      cap system,
       cap clock,
     )
   }
@@ -431,6 +436,7 @@ fn built_with_runtime(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   quick := quick_build(options)
@@ -466,7 +472,7 @@ fn built_with_runtime(
       )
     },
   }
-  built_loaded(options, loaded, early, cap console, cap disk, cap process, cap clock)
+  built_loaded(options, loaded, early, cap console, cap disk, cap process, cap system, cap clock)
 }
 
 /// Whether a `build` may find its output already built before it decodes the packages it reads from the store: a plain `build` to an executable.
@@ -554,6 +560,7 @@ fn built_loaded(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   if options.command == "precompile" {
@@ -626,6 +633,7 @@ fn built_loaded(
         cap console,
         cap disk,
         cap process,
+        cap system,
         cap clock,
       )
     }

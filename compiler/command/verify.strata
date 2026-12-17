@@ -151,7 +151,8 @@ use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
 use storage.files.{task_stack, linked_libraries}
-use verification.smt.solver_process.{SolverProcess, SolverProcesses, Stopped, stop}
+use verification.smt.solver_process.{SolverProcess, Stopped, stop}
+use solver_system.SolverSystem
 use parallel.spread.{run_queue, runs_done, RunDone, results_in_order}
 
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
@@ -350,6 +351,7 @@ fn end_facts(
   workers: usize,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> Dict[String, EndFacts] {
   mut facts: Dict[String, EndFacts] = Dict {}
   mut seen: Set[String] = Set {}
@@ -423,6 +425,7 @@ fn end_facts(
     workers,
     cap disk,
     cap process,
+    cap system,
   )
   for at in 0..asked_keys.len() {
     key := asked_keys.get(at) or continue
@@ -544,7 +547,7 @@ fn decide_queued(
   workers: usize,
   cap disk: Files,
   cap process: Process,
-  cap solvers: SolverProcesses,
+  cap system: SolverSystem,
 ) -> [][]Line {
   mut parts: []Asked = []
   mut owner: []usize = []
@@ -572,11 +575,13 @@ fn decide_queued(
   tasks := min(workers, count)
   mut decided_parts: [][]Line = []
   if tasks < 2 {
-    mut kept: SolverProcess = Stopped
+    mut kept := Stopped
     for item in parts {
-      mut decided_parts.push(decided_part(settings, item, mut kept, cap disk, cap process, cap solvers))
+      mut decided_parts.push(
+        decided_part(settings, item, mut kept, cap disk, cap process, cap system),
+      )
     }
-    stop(mut kept, cap solvers)
+    stop(mut kept, cap system)
   } else {
     shared_parts: Arc[[]Asked] = arc {
       parts
@@ -599,7 +604,7 @@ fn decide_queued(
           finished,
           cap disk,
           cap process,
-          cap solvers,
+          cap system,
         )
       }
       finished.close()
@@ -639,15 +644,15 @@ fn decided_from_queue(
   finished: Sender[Arc[RunDone[[]Line]]],
   cap disk: Files,
   cap process: Process,
-  cap solvers: SolverProcesses,
+  cap system: SolverSystem,
 ) {
-  mut kept: SolverProcess = Stopped
+  mut kept := Stopped
   mut going := true
   while going {
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          lines := [decided_part(settings, item, mut kept, cap disk, cap process, cap solvers)]
+          lines := [decided_part(settings, item, mut kept, cap disk, cap process, cap system)]
           _ := finished.send(arc {
             RunDone { run: at, results: lines }
           })
@@ -661,7 +666,7 @@ fn decided_from_queue(
       },
     }
   }
-  stop(mut kept, cap solvers)
+  stop(mut kept, cap system)
   finished.close()
 }
 
@@ -672,7 +677,7 @@ fn decided_part(
   mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
-  cap solvers: SolverProcesses,
+  cap system: SolverSystem,
 ) -> []Line {
   mut terms := item.terms
   mut cache := item.cache
@@ -684,7 +689,7 @@ fn decided_part(
     mut kept,
     cap disk,
     cap process,
-    cap solvers,
+    cap system,
   )
 }
 
@@ -877,6 +882,7 @@ pub fn verify_packages(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   given := with_rung_names(arguments)
@@ -1003,7 +1009,7 @@ pub fn verify_packages(
       }
     }
   }
-  facts := end_facts(mut walk, settings, roots, workers, cap disk, cap process)
+  facts := end_facts(mut walk, settings, roots, workers, cap disk, cap process, cap system)
   mut pending: []Pending = []
   mut to_walk: []usize = []
   for placed in placed_ones {
@@ -1240,6 +1246,7 @@ pub fn verify_packages(
     workers,
     cap disk,
     cap process,
+    cap system,
   )
   mut contracts_proven: Set[String] = Set {}
   mut laws_proven: Set[String] = Set {}
@@ -2606,6 +2613,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   loaded := command_line.load(options, cap disk, cap process) except messages {
@@ -2650,6 +2658,7 @@ pub fn command(
     cap console,
     cap disk,
     cap process,
+    cap system,
     cap clock,
   )
 }

@@ -2,6 +2,7 @@
 //! The candidates are built on the loop's tree: its condition's comparisons made non-strict, and each variable its body assigns compared with 0, with what it was bound to before the loop, and with the other variables assigned of its type. All are put into a copy of the definition. Those not proven on entry and after a pass are left out, again until each one left is proven with the others as facts. Then each one left is dropped while the function proves as much without it. The printer writes the clauses kept.
 
 use std.io.Console
+use solver_system.SolverSystem
 use std.fs.Files
 use std.process.Process
 use syntax.tree.{
@@ -619,6 +620,7 @@ fn decided(
   placed: Placed,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> []Line {
   walk_function(mut walk, placed)
   mut cache := empty_cache()
@@ -631,6 +633,7 @@ fn decided(
     callees_end: true,
     cap disk,
     cap process,
+    cap system,
   )
 }
 
@@ -643,12 +646,13 @@ fn tried(
   candidates: []Int,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> (Int, []Int) {
   walk.skipped = skipped
   mut proven := 0
   mut failing: []Int = []
   for placed in functions {
-    for line in decided(settings, mut walk, placed, cap disk, cap process) {
+    for line in decided(settings, mut walk, placed, cap disk, cap process, cap system) {
       if is_invariant(line) {
         if !is_proven(line)
           && candidates.contains(line.node.to_int())
@@ -694,6 +698,7 @@ fn search(
   loops: []Loop,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> Search {
   chosen := [found.candidates for found in loops]
   nothing := Search { kept: [], proven_before: 0, proven_after: 0, note: None }
@@ -772,6 +777,7 @@ fn search(
     candidates,
     cap disk,
     cap process,
+    cap system,
   )
   mut skipped: Set[Int] = Set {}
   mut settled := false
@@ -785,6 +791,7 @@ fn search(
       candidates,
       cap disk,
       cap process,
+      cap system,
     )
     after = proven
     settled = failing.len() == 0
@@ -807,6 +814,7 @@ fn search(
         candidates,
         cap disk,
         cap process,
+        cap system,
       )
       if proven >= after && failing.len() == 0 {
         skipped = without
@@ -843,6 +851,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> Int {
   around := load_around(options, cap disk, cap process) except messages {
     return report_problems(problems: messages, cap console)
@@ -889,7 +898,7 @@ pub fn command(
       }
       mut open := false
       for placed in looping(functions) {
-        for line in decided(settings, mut walk, placed, cap disk, cap process) {
+        for line in decided(settings, mut walk, placed, cap disk, cap process, cap system) {
           if !is_proven(line) && !is_vacuity_check(line.kind) {
             open = true
           }
@@ -917,6 +926,7 @@ pub fn command(
         loops,
         cap disk,
         cap process,
+        cap system,
       )
       if trace {
         for each in loops {

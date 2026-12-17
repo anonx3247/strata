@@ -38,7 +38,8 @@ use verification.ladder.{
   how_text,
 }
 use verification.smt.solver.ask_together
-use verification.smt.solver_process.{SolverProcess, SolverProcesses, Stopped, stop}
+use verification.smt.solver_process.{SolverProcess, Stopped, stop}
+use solver_system.SolverSystem
 use verification.obligation.{
   Stated,
   ObligationKind,
@@ -129,9 +130,9 @@ pub fn verify_stated(
   callees_end: Bool,
   cap disk: Files,
   cap process: Process,
-  cap solvers: SolverProcesses,
+  cap system: SolverSystem,
 ) -> []Line {
-  mut kept: SolverProcess = Stopped
+  mut kept := Stopped
   lines := decided_lines(
     settings,
     mut terms,
@@ -140,9 +141,9 @@ pub fn verify_stated(
     mut kept,
     cap disk,
     cap process,
-    cap solvers,
+    cap system,
   )
-  stop(mut kept, cap solvers)
+  stop(mut kept, cap system)
   with_the_end(lines, callees_end)
 }
 
@@ -155,7 +156,7 @@ pub fn decided_lines(
   mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
-  cap solvers: SolverProcesses,
+  cap system: SolverSystem,
 ) -> []Line {
   mut ready: []Prepared = []
   mut queries: [][]Assertion = []
@@ -188,7 +189,7 @@ pub fn decided_lines(
     mut kept,
     cap disk,
     cap process,
-    cap solvers,
+    cap system,
   )
   mut asked := 0
   mut decided: []Line = []

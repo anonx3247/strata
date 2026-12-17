@@ -1,66 +1,7 @@
-//! A z3 process kept running across queries: each query is sent with `(reset)` after it, which brings the solver back to its starting state, and its output read up to an end line. A query that fails, stops or outlasts the guard ends the process; the next one starts another.
+//! A z3 process kept running across queries: each query is sent with `(reset)` after it, which brings the solver back to its starting state, and its output read up to an end line. A query that fails, stops or outlasts the guard ends the process; the next one starts another. The C library is reached only through the `SolverSystem` capability.
 
 use core.foreign.text_at
-
-extern c fn posix_spawnp(
-  mut process: s32,
-  file: CString,
-  mut actions, attributes: Ptr,
-  arguments, environment: [..]Ptr,
-) -> s32
-
-extern c fn posix_spawn_file_actions_init(mut _actions: Ptr) -> s32
-
-extern c fn posix_spawn_file_actions_destroy(mut _actions: Ptr) -> s32
-
-extern c fn posix_spawn_file_actions_adddup2(mut actions: Ptr, descriptor, target: s32) -> s32
-
-extern c fn posix_spawn_file_actions_addopen(
-  mut actions: Ptr,
-  descriptor: s32,
-  path: CString,
-  flags: s32,
-  mode: u16,
-) -> s32
-
-extern c fn posix_spawnattr_init(mut _attributes: Ptr) -> s32
-
-extern c fn posix_spawnattr_destroy(mut _attributes: Ptr) -> s32
-
-extern c fn posix_spawnattr_setflags(mut attributes: Ptr, flags: s16) -> s32
-
-extern c "socketpair" fn socket_pair(domain, kind, protocol: s32, mut pair: DescriptorPair) -> s32
-
-extern c "setsockopt" fn set_socket_option(
-  socket, level, option: s32,
-  mut value: s32,
-  length: u32,
-) -> s32
-
-extern c "send" fn send_text(socket: s32, text: String, length: usize, flags: s32) -> s64
-  requires length == text.byte_len()
-
-extern c "recv" fn receive(socket: s32, buffer: Ptr, room: u64, flags: s32) -> s64
-
-extern c "close" fn close_descriptor(_descriptor: s32) -> s32
-
-extern c "poll" blocking fn poll_one(mut request: PollRequest, count: u32, milliseconds: s32) -> s32
-
-extern c "strdup" fn copied_c_text(_text: CString) -> Ptr
-
-extern c "malloc" fn allocated(_bytes: u64) -> Ptr
-
-extern c "free" fn freed(_block: Ptr)
-
-extern c fn kill(process, signal: s32) -> s32
-
-extern c blocking fn waitpid(process: s32, mut status: s32, options: s32) -> s32
-
-/// C's `int[2]`, the two ends `socketpair` gives.
-type DescriptorPair = { first: s32, second: s32 }
-
-/// C's `struct pollfd` for one descriptor.
-type PollRequest = { descriptor: s32, events: s16, returned: s16 }
+use solver_system.{SolverSystem, DescriptorPair, PollRequest}
 
 /// A z3 process kept for a worker: its id and the socket that is its input and output, started with `solver` and `arguments`. `Stopped` when none runs.
 pub type SolverProcess =
@@ -101,115 +42,108 @@ let READ_ROOM: u64 = 65536
 /// The milliseconds a blocked write waits for room before it reads again.
 let DRAIN_WAIT: s32 = 50
 
-/// The kept solver processes: starting z3 on a socket pair, waiting on, writing and reading its socket, and ending it.
-pub contract SolverProcesses: Capability {
-  /// A started z3 at `solver` with `arguments`, reading and writing one end of a socket pair, its error output thrown away, or `Stopped` when it can't start.
-  fn start(self, solver: String, arguments: []String) -> SolverProcess
-  /// Whether the socket is ready to be read (`READABLE`) or written (`WRITABLE`) within `milliseconds`.
-  fn ready(self, socket: s32, events: s16, milliseconds: s32) -> Bool
-  /// The bytes of `text` one write without waiting takes, at most all; 0 or less when it takes none.
-  fn write(self, socket: s32, text: String) -> s64
-  /// The text one read without waiting gives; None when the process has ended, the socket failed or the bytes cut a UTF-8 character.
-  fn read(self, socket: s32) -> String?
-  /// Ends a process: its socket closed, it killed and waited for.
-  fn end(self, id, socket: s32)
+/// A started z3 at `solver` with `arguments`, reading and writing one end of a socket pair, its error output thrown away, or `Stopped` when it can't start.
+fn started(solver: String, arguments: []String, cap system: SolverSystem) -> SolverProcess {
+  mut pair := DescriptorPair { first: -1, second: -1 }
+  if system.socketpair(domain: 1, kind: 1, protocol: 0, mut pair) != 0 {
+    return Stopped
+  }
+  mine := pair.first
+  theirs := pair.second
+  set_option(socket: mine, option: NO_SIGPIPE, value: 1, cap system)
+  set_option(socket: mine, option: SEND_BUFFER, value: 1048576, cap system)
+  set_option(socket: mine, option: RECEIVE_BUFFER, value: 1048576, cap system)
+  mut texts: []Ptr = []
+  for word in [solver] + arguments {
+    match system.strdup(word) {
+      Some(copy) => mut texts.push(copy),
+      None => {
+        for text in texts {
+          system.free(text)
+        }
+        _ := system.close(mine)
+        _ := system.close(theirs)
+        return Stopped
+      },
+    }
+  }
+  mut actions := null_pointer()
+  mut attributes := null_pointer()
+  _ := system.posix_spawn_file_actions_init(mut actions)
+  _ := system.posix_spawn_file_actions_adddup2(mut actions, descriptor: theirs, target: 0)
+  _ := system.posix_spawn_file_actions_adddup2(mut actions, descriptor: theirs, target: 1)
+  _ := system.posix_spawn_file_actions_addopen(
+    mut actions,
+    descriptor: 2,
+    path:       "/dev/null",
+    flags:      WRITE_ONLY,
+    mode:       0,
+  )
+  _ := system.posix_spawnattr_init(mut attributes)
+  _ := system.posix_spawnattr_setflags(mut attributes, flags: CLOSE_OTHER_DESCRIPTORS)
+  mut id: s32 = 0
+  code := system.posix_spawnp(
+    process: mut id,
+    file:    solver,
+    mut actions,
+    mut attributes,
+    arguments:   (texts + [null_pointer()]).to_array(),
+    environment: [null_pointer()].to_array(),
+  )
+  _ := system.posix_spawn_file_actions_destroy(mut actions)
+  _ := system.posix_spawnattr_destroy(mut attributes)
+  for text in texts {
+    system.free(text)
+  }
+  _ := system.close(theirs)
+  if code != 0 {
+    _ := system.close(mine)
+    return Stopped
+  }
+  Running { id, socket: mine, solver, arguments }
 }
 
-/// The solver processes the C library starts.
-pub type LinkedSolverProcesses =
-  | TheLinkedSolverProcesses
+/// Whether the socket is ready to be read (`READABLE`) or written (`WRITABLE`) within `milliseconds`.
+fn ready(socket: s32, events: s16, milliseconds: s32, cap system: SolverSystem) -> Bool {
+  mut request := PollRequest { descriptor: socket, events, returned: 0 }
+  system.poll(mut request, count: 1, milliseconds) > 0
+}
 
-impl SolverProcesses for LinkedSolverProcesses {
-  /// A started z3 at `solver` with `arguments`, reading and writing one end of a socket pair, its error output thrown away, or `Stopped` when it can't start.
-  fn start(self, solver: String, arguments: []String) -> SolverProcess {
-    mut pair := DescriptorPair { first: -1, second: -1 }
-    if socket_pair(domain: 1, kind: 1, protocol: 0, mut pair) != 0 {
-      return Stopped
-    }
-    mine := pair.first
-    theirs := pair.second
-    set_option(socket: mine, option: NO_SIGPIPE, value: 1)
-    set_option(socket: mine, option: SEND_BUFFER, value: 1048576)
-    set_option(socket: mine, option: RECEIVE_BUFFER, value: 1048576)
-    texts := [copied_c_text(word) for word in [solver] + arguments]
-    mut actions := null_pointer()
-    mut attributes := null_pointer()
-    _ := posix_spawn_file_actions_init(mut actions)
-    _ := posix_spawn_file_actions_adddup2(mut actions, descriptor: theirs, target: 0)
-    _ := posix_spawn_file_actions_adddup2(mut actions, descriptor: theirs, target: 1)
-    _ := posix_spawn_file_actions_addopen(
-      mut actions,
-      descriptor: 2,
-      path:       "/dev/null",
-      flags:      WRITE_ONLY,
-      mode:       0,
-    )
-    _ := posix_spawnattr_init(mut attributes)
-    _ := posix_spawnattr_setflags(mut attributes, flags: CLOSE_OTHER_DESCRIPTORS)
-    mut id: s32 = 0
-    code := posix_spawnp(
-      process: mut id,
-      file:        solver,
-      mut actions,
-      mut attributes,
-      arguments:   (texts + [null_pointer()]).to_array(),
-      environment: [null_pointer()].to_array(),
-    )
-    _ := posix_spawn_file_actions_destroy(mut actions)
-    _ := posix_spawnattr_destroy(mut attributes)
-    for text in texts {
-      freed(text)
-    }
-    _ := close_descriptor(theirs)
-    if code != 0 {
-      _ := close_descriptor(mine)
-      return Stopped
-    }
-    Running { id, socket: mine, solver, arguments }
+/// The text one read without waiting gives; None when the process has ended, the socket failed or the bytes cut a UTF-8 character.
+fn read(socket: s32, cap system: SolverSystem) -> String? {
+  buffer := system.malloc(READ_ROOM) or { return None }
+  count := system.recv(socket, buffer, room: READ_ROOM, flags: DO_NOT_WAIT)
+  mut piece: String? = None
+  if count > 0 {
+    piece = text_at(address: buffer, length: usize(count) except 0) except None
   }
-  fn ready(self, socket: s32, events: s16, milliseconds: s32) -> Bool {
-    mut request := PollRequest { descriptor: socket, events, returned: 0 }
-    poll_one(mut request, count: 1, milliseconds) > 0
-  }
-  fn write(self, socket: s32, text: String) -> s64 {
-    send_text(socket, text, length: text.byte_len(), flags: DO_NOT_WAIT)
-  }
-  fn read(self, socket: s32) -> String? {
-    buffer := allocated(READ_ROOM)
-    count := receive(socket, buffer, room: READ_ROOM, flags: DO_NOT_WAIT)
-    mut piece: String? = None
-    if count > 0 {
-      piece = text_at(address: buffer, length: usize(count) except 0) except None
-    }
-    freed(buffer)
-    piece
-  }
-  fn end(self, id, socket: s32) {
-    _ := close_descriptor(socket)
-    _ := kill(process: id, signal: 9)
-    mut status: s32 = 0
-    _ := waitpid(process: id, mut status, options: 0)
-  }
+  system.free(buffer)
+  piece
 }
 
 /// Sets a socket-level option of the socket to `value`.
-fn set_option(socket, option, value: s32) {
+fn set_option(socket, option, value: s32, cap system: SolverSystem) {
   mut given := value
-  _ := set_socket_option(socket, level: SOCKET_LEVEL, option, value: mut given, length: 4)
+  _ := system.setsockopt(socket, level: SOCKET_LEVEL, option, value: mut given, length: 4)
 }
 
-/// Ends the kept process, if one runs.
-pub fn stop(mut kept: SolverProcess, cap solvers: SolverProcesses) {
+/// Ends the kept process, if one runs: its socket closed, it killed and waited for.
+pub fn stop(mut kept: SolverProcess, cap system: SolverSystem) {
   match kept {
-    Running { id, socket, .. } => solvers.end(id, socket),
+    Running { id, socket, .. } => {
+      _ := system.close(socket)
+      _ := system.kill(process: id, signal: 9)
+      mut status: s32 = 0
+      _ := system.waitpid(process: id, mut status, options: 0)
+    },
     Stopped => (),
   }
   kept = Stopped
 }
 
 /// One read of the socket, which is ready, added to `output`; false when nothing could be read.
-fn read_once(socket: s32, mut output: String, cap solvers: SolverProcesses) -> Bool {
-  match solvers.read(socket) {
+fn read_once(socket: s32, mut output: String, cap system: SolverSystem) -> Bool {
+  match read(socket, cap system) {
     Some(piece) => {
       output += piece
       true
@@ -219,18 +153,18 @@ fn read_once(socket: s32, mut output: String, cap solvers: SolverProcesses) -> B
 }
 
 /// Sends `text` to the socket, reading what the solver prints meanwhile into `output`; false when it can't.
-fn sent(socket: s32, text: String, mut output: String, cap solvers: SolverProcesses) -> Bool {
+fn sent(socket: s32, text: String, mut output: String, cap system: SolverSystem) -> Bool {
   mut rest := text
   while rest.byte_len() > 0 {
-    count := solvers.write(socket, text: rest)
+    count := system.send(socket, bytes: rest, length: u64(rest.byte_len()), flags: DO_NOT_WAIT)
     if count > 0 {
       rest = rest.slice(from: usize(count) except 0, to: rest.byte_len())
     } else {
-      if solvers.ready(socket, events: READABLE, milliseconds: 0)
-        && !read_once(socket, mut output, cap solvers) {
+      if ready(socket, events: READABLE, milliseconds: 0, cap system)
+        && !read_once(socket, mut output, cap system) {
         return false
       }
-      _ := solvers.ready(socket, events: WRITABLE, milliseconds: DRAIN_WAIT)
+      _ := ready(socket, events: WRITABLE, milliseconds: DRAIN_WAIT, cap system)
     }
   }
   true
@@ -243,16 +177,17 @@ pub fn asked_kept(
   arguments: []String,
   query: String,
   seconds: Int,
-  cap solvers: SolverProcesses,
+  cap system: SolverSystem,
 ) -> String? {
   match kept {
-    Running { solver: running, arguments: given, .. } => if running != solver || given != arguments {
-      stop(mut kept, cap solvers)
+    Running { solver: running, arguments: given, .. } => if running != solver
+      || given != arguments {
+      stop(mut kept, cap system)
     },
     Stopped => (),
   }
   if kept is Stopped {
-    kept = solvers.start(solver, arguments)
+    kept = started(solver, arguments, cap system)
   }
   socket := match kept {
     Running { socket, .. } => socket,
@@ -261,14 +196,14 @@ pub fn asked_kept(
   waited := s32(seconds * 1000) except 2147483647
   mut output := ""
   end := query_end() + "\n"
-  if !sent(socket, text: kept_query_text(query), mut output, cap solvers) {
-    stop(mut kept, cap solvers)
+  if !sent(socket, text: kept_query_text(query), mut output, cap system) {
+    stop(mut kept, cap system)
     return None
   }
   while !output.ends_with(end) {
-    if !solvers.ready(socket, events: READABLE, milliseconds: waited)
-      || !read_once(socket, mut output, cap solvers) {
-      stop(mut kept, cap solvers)
+    if !ready(socket, events: READABLE, milliseconds: waited, cap system)
+      || !read_once(socket, mut output, cap system) {
+      stop(mut kept, cap system)
       return None
     }
   }
