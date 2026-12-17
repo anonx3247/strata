@@ -11,6 +11,9 @@ The refinement syntax could filter a list. It reads like a refinement type, whic
 ### A `Where`'s expression read while compiling (grada, 2026-12-16)
 `Where[T].view` (SPEC.md 6.7) is a run-time `Predicate[T]`: comparisons of `it` with constants, `&&`, `||`, `!`, and `Opaque` for the rest (the user's option 3, #1685). Strata evaluates while compiling (type expressions, derives), so the tree could instead be a compile-time value: a function whose `Where` argument is known while compiling (section 7.7) reads its tree then, captures as `Captured(index)` nodes beside a run-time tuple of their values, and a library makes one kernel per `where` written, its shape fixed by the source. Needs functions specialised per argument's tree, which only type functions are today. A general tree of core's `Expression` (calls, fields, arithmetic on `it`) could follow either way; it needs a dynamic value type for constants of any type. (user, 2026-12-16)
 
+### A field's type known while compiling bound as a record (2026-12-17)
+Inside `for f in T.fields`, the checker takes the field's type for a `Record` wherever one is asked (`generic_is_record`), and lowering checks each instance. A proper bound would come from the type function that makes the fields (`Rows[T, Kept]` makes each of a `Row`), so generic code is checked once, as with `T: Record`.
+
 ### More patterns in lambdas
 A lambda's parameter is a name: a tuple pattern `((i, x)) -> …` and a nested one `(acc, (k, v)) -> …` are parse errors ("expected a parameter's name"), and typed parameters where a pair is expected are not accepted. Each is a syntax change to ask about. (agent report, 2026-11-25)
 

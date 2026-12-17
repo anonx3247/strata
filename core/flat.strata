@@ -254,7 +254,7 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
       }
       place += 1
     }
-    ?no_kind
+    panic("a node whose kind is no member of the view")
   }
   fn set(mut self, key: u32, value: View[T, Kept]) {
     kind := member_of(value)
