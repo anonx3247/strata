@@ -131,6 +131,7 @@ use backend.native.portable.assembly.{
   fits,
   symbol_number,
 }
+use backend.mir.parts.{of_held_sum, sum_dup_name, sum_drop_name}
 use backend.llvm.text.{llvm_name, in_signed_range}
 
 /// The symbols of a part's constants: of each text and each integer, by the program's index; and the word each routine of the part that only returns a constant word returns, by its name.
@@ -628,6 +629,19 @@ fn call_named(
       None => [],
     },
     gives,
+  )
+}
+
+/// A call of `routine`, which counts the words of a sum held in place, with its words.
+fn count_held_sum(mut state: SelectionState, routine: String, words: Words) {
+  symbol := symbol_number(table: mut state.symbols, name: symbol_name(routine))
+  call(
+    mut state,
+    callee:    Direct(symbol),
+    arguments: [registers_of(words)],
+    shapes:    [ArgumentShape { words: words.count, wide: false }],
+    into:      [],
+    gives:     Word,
   )
 }
 
@@ -1206,6 +1220,11 @@ fn selected_landing_pad(
   for holder in cleanup.dups {
     if marked(marks: here, at: holder.held) || holder.held < parameters {
       words := value_words(state, value: holder.held)
+      if of_held_sum(release: holder.release) {
+        span := value_span(state, value: holder.held)
+        count_held_sum(mut state, routine: sum_dup_name(release: holder.release), words: span)
+        continue
+      }
       held := words.get(holder.word or 0) or Virtual(0)
       counted_call(mut state, name: "strata.dup", arguments: [held], change: CountUp)
     }
@@ -1213,6 +1232,11 @@ fn selected_landing_pad(
   for holder in cleanup.drops {
     if marked(marks: here, at: holder.held) || holder.held < parameters {
       words := value_words(state, value: holder.held)
+      if of_held_sum(release: holder.release) {
+        span := value_span(state, value: holder.held)
+        count_held_sum(mut state, routine: sum_drop_name(release: holder.release), words: span)
+        continue
+      }
       held := words.get(holder.word or 0) or Virtual(0)
       match holder.released_by {
         Some(release_value) => if marked(marks: here, at: release_value.value)
@@ -1236,6 +1260,10 @@ fn selected_landing_pad(
       words := Words { first: state.next, count: width }
       state.next += width
       read_slot(mut state, into: words, slot: holder.held)
+      if of_held_sum(release: holder.release) {
+        count_held_sum(mut state, routine: sum_drop_name(release: holder.release), words)
+        continue
+      }
       held := word_at(words, at: holder.word or 0, otherwise: Virtual(0))
       match holder.released_by {
         Some(release_value) => if marked(marks: here, at: release_value.value)
