@@ -311,11 +311,7 @@ type RoutinePiece = { uses: FunctionUses, hash: u64, digest: String }
 fn routine_piece(nothing: (), position: usize, code: Code) -> RoutinePiece {
   function := code
   hash := code.hash()
-  RoutinePiece {
-    uses: function_uses(code),
-    hash,
-    digest: f"{hash}",
-  }
+  RoutinePiece { uses: function_uses(code), hash, digest: f"{hash}" }
 }
 
 /// A program's identity so far, followed by the hash of one more of its pieces.
