@@ -151,11 +151,11 @@ use syntax.written.{
   WrittenConflict,
   WrittenArgument,
   ArgumentMark,
+  Operator,
   Unmarked,
   MarkedMutable,
   MarkedCapability,
   MarkedMove,
-  Operator,
   OperatorNegate,
   OperatorEqual,
   OperatorLess,
@@ -8353,6 +8353,31 @@ fn assignment(
           } else {
             Hole { choices: [] }
           }
+          match appended_to(state, binding, value) {
+            Some(more) => {
+              call := WrittenExpression {
+                position,
+                annotation: None,
+                form: WrittenMarked {
+                  mark: MarkedMutable,
+                  value: WrittenExpression {
+                    position,
+                    annotation: None,
+                    form: WrittenApply {
+                      function: WrittenExpression {
+                        position,
+                        annotation: None,
+                        form: WrittenMember { base: place, name: "append" },
+                      },
+                      arguments: [WrittenArgument { position, name: None, mark: Unmarked, spread: false, value: more }],
+                    },
+                  },
+                },
+              }
+              return Evaluate { value: infer(mut state, written: call, expected: None).expression }
+            },
+            None => (),
+          }
           target := make(mut state, position: place.position, declared: binding.original, form)
           stored := check(mut state, written: value, expected: binding.original)
           end_narrowing(mut state, binder: binding.binder)
@@ -8479,6 +8504,31 @@ fn global_assignment(
     form:     Global { key: info.key },
   )
   Assign { place: target, value: check(mut state, written: value, expected: info.type_) }
+}
+
+/// The list `ys` of `xs = xs + ys` for a list variable `xs`: appended where `xs` is, with no copy of it when it is held once.
+fn appended_to(state: State, binding: LocalBinding, value: WrittenExpression) -> WrittenExpression? {
+  match binding.original {
+    TypeNamed { key, .. } => if key != state.core.list {
+      return None
+    },
+    _ => return None,
+  }
+  match value.form {
+    WrittenOperator { operator, operands } => if operator_method(core: state.core, operator) == Some(state.core.add) && operands.len() == 2 {
+      match (operands.item(0).form, operands.item(1).form) {
+        (WrittenName { name }, _) => if name == binding.name && !carries(written: operands.item(1), name) {
+          Some(operands.item(1))
+        } else {
+          None
+        },
+        _ => None,
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
 }
 
 fn has_bracket(_written: WrittenExpression) -> Bool {
