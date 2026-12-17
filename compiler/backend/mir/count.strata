@@ -122,7 +122,6 @@ use backend.mir.{
   name_at,
   opcode_at,
   pushed_instruction,
-  reads_value_at,
   second_of,
   terminator_at,
   third_of,
@@ -739,9 +738,10 @@ fn hand_offs(facts: Facts, code: Code) -> HandOffs {
     mut given: IndexSet[ValueIndex] = index_set()
     for here in instructions_of(code, block: block_at) {
       if at > 0 {
-        for parameter in 0..count {
-          if reads_value_at(code, at: here, value: parameter) {
-            mut refused.insert(ValueIndex(parameter))
+        for position in 0..read_count(code, at: here) {
+          read := read_at(code, at: here, position)
+          if read.value < count {
+            mut refused.insert(read)
           }
         }
       }
@@ -1465,17 +1465,18 @@ fn lent_slots(
       }
     }
   }
+  mut borrowed := filled_list(count: value_count(code), item: false)
+  for value in 0..code.header.parameters.len() {
+    if value < borrowed.len()
+      && !kept.contains(ValueIndex(value))
+      && values.contains(ValueIndex(value)) {
+      mut borrowed.put(index: value, item: true)
+    }
+  }
   mut changed := true
   while changed {
     changed = false
-    mut lasting: []Bool = list_with_room(room: value_count(code))
-    for value in 0..value_count(code) {
-      mut lasting.push(
-        value < code.header.parameters.len()
-          && !kept.contains(ValueIndex(value))
-          && values.contains(ValueIndex(value)),
-      )
-    }
+    mut lasting := borrowed
     for block_at in 0..block_count(code) {
       for at in instructions_of(code, block: block_at) {
         own := defines_at(code, at)
