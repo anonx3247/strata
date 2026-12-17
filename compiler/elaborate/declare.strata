@@ -87,6 +87,7 @@ use syntax.written.{
 }
 use elaborate.world.{
   module_of,
+  World,
   FieldInfo,
   ModelInfo,
   DeriveBound,
@@ -1664,6 +1665,19 @@ fn member_checks(mut state: State, position: usize, declared: Type, shared: Bool
     )
   }
   match declared {
+    TypeNamed { key, .. } => match state.world.types.get(key) {
+      Some(info) => if info.distinct_ && !is_machine_word(world: state.world, key) {
+        report(
+          mut state,
+          position,
+          message: f"`{info.name}` is a distinct type: a sum can't list it as a member, as its values carry no tag of their own: write a member that holds it, `Of{info.name}({info.name})`",
+        )
+      },
+      None => (),
+    },
+    _ => (),
+  }
+  match declared {
     TypeGeneric { .. } => {
       report(
         mut state,
@@ -1691,6 +1705,15 @@ fn member_checks(mut state: State, position: usize, declared: Type, shared: Bool
   } else {
     0
   }
+}
+
+/// Whether `key` is core's `usize`, a machine integer the number sums list (SPEC.md 12).
+fn is_machine_word(world: World, key: Id) -> Bool {
+  module_of(world, key).package == "core"
+    && match world.types.get(key) {
+      Some(info) => info.name == "usize",
+      None => false,
+    }
 }
 
 fn is_own_type(state: State, declared: Type) -> Bool {
