@@ -11,8 +11,10 @@ use backend.native.portable.assembly.{
   Call,
   GoTo,
   BranchIf,
+  BranchCompared,
+  BranchOverflows,
   fits,
-  registers_read,
+  register_read,
   register_written,
 }
 
@@ -49,11 +51,11 @@ pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
     }
   }
   mut used: []Bool = [false for _ in 0..32]
-  mut argument_of: []usize? = [None for _ in 0..32]
+  mut argument_of: []u8 = [255 for _ in 0..32]
   mut position: usize = 0
   for register in pools.arguments {
     if usize(register) < 32 {
-      argument_of[usize(register)] = Some(position)
+      argument_of[usize(register)] = u8(position % 256) except 255
       ()
     }
     position += 1
@@ -71,13 +73,13 @@ pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
     mut chosen: u8? = None
     match uses.copied_from.get(at) or 0 {
       0 => {},
-      source => if (uses.copied_at.get(at) or 0) == interval.first {
+      source => {
         match source_register(source, places) {
           Some(register) => {
             index := usize(register)
             if (!interval.crosses_call || (kept.get(index) or false))
               && (!held.get(index) or false || (busy_until.get(index) or 0) <= interval.first)
-              && fixed_free(uses, argument: argument_of.get(index) or None, interval) {
+              && fixed_free(uses, argument: argument_of.get(index) or 255, interval) {
               chosen = Some(register)
             }
           },
@@ -87,13 +89,13 @@ pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
     }
     if chosen == None {
       match copy_destination(uses, number: interval.register) {
-        Some(number) => if (uses.copied_last.get(at) or 0) == interval.last {
+        Some(number) => {
           match pools.arguments.get(usize(number)) {
             Some(register) => {
               index := usize(register)
               if (!interval.crosses_call || (kept.get(index) or false))
                 && (!held.get(index) or false || (busy_until.get(index) or 0) < interval.first)
-                && fixed_free(uses, argument: argument_of.get(index) or None, interval) {
+                && fixed_free(uses, argument: argument_of.get(index) or 255, interval) {
                 chosen = Some(register)
               }
             },
@@ -107,7 +109,7 @@ pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
       for register in candidates {
         index := usize(register)
         if (!held.get(index) or false || (busy_until.get(index) or 0) < interval.first)
-          && fixed_free(uses, argument: argument_of.get(index) or None, interval) {
+          && fixed_free(uses, argument: argument_of.get(index) or 255, interval) {
           chosen = Some(register)
           break
         }
@@ -145,15 +147,13 @@ pub fn allocated(routine: AssemblyRoutine, pools: RegisterPools) -> Allocation
   Allocation { places, saved, spill_cells: spills }
 }
 
-/// Where a routine uses the argument registers below 8: the positions naming one in order, with a bit for each register read there and for each written (a call writing all); for each virtual register the register its first write copies and that write's position, and the register a copy at its last read writes, with that read's position.
+/// Where a routine uses the argument registers below 8: the positions naming one in order, with a bit for each register read there and for each written (a call writing all); for each virtual register, as a copy partner (`partner`, 0 for none), the register its first appearance copies and the register a copy at its last appearance writes, unless its interval was widened.
 type FixedUses = {
   positions:   []usize,
   reads:       []u8,
   writes:      []u8,
   copied_from: []u32,
-  copied_at:   []usize,
   copied_to:   []u32,
-  copied_last: []usize,
 }
 
 /// The argument register a chain of copies from virtual register `number` ends in, each copy the last read of its source and the first write of its destination, up to eight copies.
@@ -168,7 +168,7 @@ fn copy_destination(uses: FixedUses, number: u32) -> u32? {
       return target - 1
     }
     next := target - 9
-    if (uses.copied_at.get(usize(next)) or 0) != (uses.copied_last.get(usize(current)) or 1) {
+    if (uses.copied_from.get(usize(next)) or 0) != current + 9 {
       return None
     }
     current = next
@@ -218,12 +218,12 @@ fn fixed_use(
   ()
 }
 
-/// Whether the general register carrying the argument at position `argument` (none for another register) is free of the routine's fixed uses over `interval`: always for another register; else no use of that position inside the interval but reads at its first position (read before the interval's register is written) and writes at its last (after the interval's register is read).
-fn fixed_free(uses: FixedUses, argument: usize?, interval: Interval) -> Bool {
-  index := match argument {
-    Some(at) => at,
-    None => return true,
+/// Whether the general register carrying the argument at position `argument` (8 or more for another register) is free of the routine's fixed uses over `interval`: always for another register; else no use of that position inside the interval but reads at its first position (read before the interval's register is written) and writes at its last (after the interval's register is read).
+fn fixed_free(uses: FixedUses, argument: u8, interval: Interval) -> Bool {
+  if argument >= 8 {
+    return true
   }
+  index := usize(argument)
   bit := u8(1 << index % 8) except 0
   mut low: usize = 0
   mut high := uses.positions.len()
@@ -331,9 +331,7 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
   mut reads: []u8 = []
   mut writes: []u8 = []
   mut copied_from: []u32 = [0 for _ in 0..size]
-  mut copied_at: []usize = [0 for _ in 0..size]
   mut copied_to: []u32 = [0 for _ in 0..size]
-  mut copied_last: []usize = [0 for _ in 0..size]
   mut starts: []usize = []
   mut position: usize = 0
   for block in routine.blocks {
@@ -369,7 +367,13 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
         Copy { into, .. } => partner(register: into),
         _ => 0,
       }
-      for register in registers_read(instruction) {
+      mut place: usize = 0
+      while place < 3 {
+        register := match register_read(instruction, at: place) {
+          Some(read) => read,
+          None => break,
+        }
+        place += 1
         match register {
           Virtual(number) => {
             index := usize(number)
@@ -379,7 +383,6 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
                 ()
               }
               copied_to[index] = target
-              copied_last[index] = position
               ()
             }
             widen(mut firsts, mut lasts, mut seen, mut sighted, number, at: position)
@@ -401,11 +404,11 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
         Some(Virtual(number)) => {
           index := usize(number)
           if index < written_in.len() {
+            copied_to[index] = 0
             if !seen.get(index) or true {
               match instruction {
                 Copy { from, .. } => {
                   copied_from[index] = partner(register: from)
-                  copied_at[index] = position
                   ()
                 },
                 _ => {},
@@ -440,9 +443,72 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
               across[index] = true
               ()
             }
+            copied_to[index] = 0
             widen(mut firsts, mut lasts, mut seen, mut sighted, number, at: end)
           },
           None => {},
+        }
+        backward_edge(mut backward, starts, from: block_index, to: usize(then), end)
+        backward_edge(mut backward, starts, from: block_index, to: usize(otherwise), end)
+      },
+      BranchCompared { left, right, then, otherwise, .. } => {
+        for register in [left, right] {
+          match register {
+            Virtual(number) => {
+              index := usize(number)
+              if index < across.len() {
+                if (written_in.get(index) or 0) != block_number {
+                  across[index] = true
+                  ()
+                }
+                copied_to[index] = 0
+                ()
+              }
+              widen(mut firsts, mut lasts, mut seen, mut sighted, number, at: end)
+            },
+            _ => match fixed_number(register) {
+              Some(number) => fixed_use(
+                mut positions,
+                mut reads,
+                mut writes,
+                mask:     u8(1 << number % 8) except 0,
+                position: end,
+                write:    false,
+              ),
+              None => {},
+            },
+          }
+        }
+        backward_edge(mut backward, starts, from: block_index, to: usize(then), end)
+        backward_edge(mut backward, starts, from: block_index, to: usize(otherwise), end)
+      },
+      BranchOverflows { left, right, then, otherwise, .. } => {
+        for register in [left, right] {
+          match register {
+            Virtual(number) => {
+              index := usize(number)
+              if index < across.len() {
+                if (written_in.get(index) or 0) != block_number {
+                  across[index] = true
+                  ()
+                }
+                copied_to[index] = 0
+                ()
+              }
+              widen(mut firsts, mut lasts, mut seen, mut sighted, number, at: end)
+            },
+            _ => match fixed_number(register) {
+              Some(number) => fixed_use(
+                mut positions,
+                mut reads,
+                mut writes,
+                mask:     u8(1 << number % 8) except 0,
+                position: end,
+                write:    false,
+              ),
+              None => {},
+            },
+          }
         }
         backward_edge(mut backward, starts, from: block_index, to: usize(then), end)
         backward_edge(mut backward, starts, from: block_index, to: usize(otherwise), end)
@@ -454,17 +520,15 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
         to:   usize(target),
         end,
       ),
-      Return { results } => {
-        for number in 0..results.min(8) {
-          fixed_use(
-            mut positions,
-            mut reads,
-            mut writes,
-            mask:     u8(1 << number % 8) except 0,
-            position: end,
-            write:    false,
-          )
-        }
+      Return { results } => if results > 0 {
+        fixed_use(
+          mut positions,
+          mut reads,
+          mut writes,
+          mask:     u8((1 << results.min(8)) - 1) except 255,
+          position: end,
+          write:    false,
+        )
       },
       _ => {},
     }
@@ -493,6 +557,11 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
         if first < (firsts.get(index) or 0) {
           mut moved.push(number)
           moved_flags[index] = true
+          copied_from[index] = 0
+          ()
+        }
+        if last > (lasts.get(index) or 0) {
+          copied_to[index] = 0
           ()
         }
         firsts[index] = first
@@ -526,10 +595,7 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
     )
     next_moved += 1
   }
-  Liveness {
-    intervals,
-    uses: FixedUses { positions, reads, writes, copied_from, copied_at, copied_to, copied_last },
-  }
+  Liveness { intervals, uses: FixedUses { positions, reads, writes, copied_from, copied_to } }
 }
 
 /// The live interval of each virtual register the routine names (`liveness`).

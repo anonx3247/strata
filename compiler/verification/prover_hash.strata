@@ -1,6 +1,26 @@
-//! The prover's hash, which keys every package's `strata.proofs` (SPEC.md 8.7): `tools/prover-hash.sh --write` writes it, and `tools/check.sh check` refuses it when it is not that of the other modules of `compiler/verification`.
+//! The hashes of the prover and of its parts, which key the verdicts of every package's `strata.proofs` (SPEC.md 8.7): `tools/prover-hash.sh --write` writes them, and `tools/check.sh check` refuses them when they are not those of the modules they cover.
 
-/// The hash of the code hashes of the definitions of the other modules of `compiler/verification`, as `tools/prover-hash.sh` computes it.
+/// The hash of the code hashes of the definitions of the other modules of `compiler/verification`.
 pub fn prover_hash() -> String {
-  "d3470c44dafc4a83"
+  "2008da2e6f7df11d"
+}
+
+/// The hash of the code hashes of the definitions of the modules of `compiler/verification` that state obligations: all but this one, `static`, `kernel` and `fuzz`.
+pub fn walker_hash() -> String {
+  "110659f7e959be37"
+}
+
+/// The hash of the code hashes of the definitions of `verification.static`, the static rung.
+pub fn static_hash() -> String {
+  "f397345049bf0281"
+}
+
+/// The hash of the code hashes of the definitions of `verification.smt`, the solver's encoding.
+pub fn smt_hash() -> String {
+  "3e8242615c9bd9e1"
+}
+
+/// The hash of the code hashes of the definitions of `verification.kernel` but `core_hash`: the trusted core and the translator.
+pub fn kernel_hash() -> String {
+  "99907d0e6dba7f9c"
 }

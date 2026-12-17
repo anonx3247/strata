@@ -64,6 +64,8 @@ use backend.native.portable.assembly.{
   Indirect,
   GoTo,
   BranchIf,
+  BranchCompared,
+  BranchOverflows,
   Return,
   Trap,
 }
@@ -268,6 +270,32 @@ fn called(
           return ended_with(machine: going, outcome: Stuck { why: "unset" })
         }
         block_at = if value != 0 {
+          usize(then)
+        } else {
+          usize(otherwise)
+        }
+      },
+      BranchCompared { comparison, left, right, then, otherwise } => {
+        first := read(frame, register: left) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        second := read(frame, register: right) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        block_at = if compared(comparison, left: first, right: second, width: 64) {
+          usize(then)
+        } else {
+          usize(otherwise)
+        }
+      },
+      BranchOverflows { operator, signed, left, right, then, otherwise } => {
+        first := read(frame, register: left) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        second := read(frame, register: right) or {
+          return ended_with(machine: going, outcome: Stuck { why: "unset" })
+        }
+        block_at = if overflows(operator, signed, left: first, right: second, width: 64) {
           usize(then)
         } else {
           usize(otherwise)

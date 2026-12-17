@@ -1,7 +1,8 @@
-//! The ladder for one obligation (SPEC.md 8.2, 8.7): the kept verdict when its code hash and stamp stand, else rung 1, else rung 2, by the kept core first when one stamp changed.
+//! The ladder for one obligation (SPEC.md 8.2, 8.7): the kept verdict when its code hash, stamp and statement stand, else rung 1, else rung 2, by the kept core first when one stamp changed.
 
+use std.fs.Files
 use std.process.Process
-use verification.smt.terms.{Terms, TermError, NoSuchTerm, has_term}
+use verification.smt.terms.{Terms, Assertion, TermError, NoSuchTerm, has_term, combine, hash_text}
 use verification.smt.facts.{
   Obligation,
   assertions_of,
@@ -10,7 +11,7 @@ use verification.smt.facts.{
   origin_stamps,
   stamped_origin,
 }
-use verification.smt.solver.{ModelValue, ask}
+use verification.smt.solver.{ModelValue, SolverAnswer, ask}
 use verification.smt.verdict.{
   Verdict,
   Proven,
@@ -42,18 +43,21 @@ use verification.proof_cache.{
   Lookup,
   Reuse,
   Replay,
+  Deciders,
   look_up,
   record,
   entry_for,
+  decider_of,
 }
 use verification.static.rung.{World, StaticProven, StaticRefuted, PassedUp, static_answer}
 use verification.static.terms.formula_of
 
-/// How `verify` is asked to prove: the solver's path, a query's budget, the prover's version, the one rung allowed to decide when `--rung` names one, and whether the cache's proofs are replayed, each by its own rung alone (`check-certificate`, SPEC.md 8.8).
+/// How `verify` is asked to prove: the solver's path, a query's budget, the versions of the prover's parts, the folder that keeps the solver's answers (none: ask each query), the one rung allowed to decide when `--rung` names one, and whether the cache's proofs are replayed, each by its own rung alone (`check-certificate`, SPEC.md 8.8).
 pub type Settings = {
   pub solver:    String,
   pub budget:    u64,
-  pub prover:    String,
+  pub deciders:  Deciders,
+  pub answers:   String?,
   pub only:      Rung?,
   pub replaying: Bool,
 }
@@ -179,8 +183,29 @@ pub fn kept_form(_verdict: Verdict) -> (CachedKind, Int, []String) {
   }
 }
 
-/// Keeps an obligation's verdict in the cache.
-fn keep(mut cache: ProofCache, obligation: Obligation, verdict: Verdict) {
+/// The hash of what an obligation states: each fact's term then its goal's, by their structural hashes, which the order terms were made in never enters.
+pub fn statement_hash(terms: Terms, obligation: Obligation) -> u64 {
+  mut hash := hash_text("statement")
+  for fact in obligation.facts {
+    if has_term(terms, id: fact.term) {
+      hash = combine(left: hash, right: terms.nodes[fact.term].hash)
+    }
+  }
+  hash = combine(left: hash, right: hash_text("goal"))
+  if has_term(terms, id: obligation.goal) {
+    hash = combine(left: hash, right: terms.nodes[obligation.goal].hash)
+  }
+  hash
+}
+
+/// Keeps an obligation's verdict in the cache, with the version of the part that decided it.
+fn keep(
+  mut cache: ProofCache,
+  settings: Settings,
+  terms: Terms,
+  obligation: Obligation,
+  verdict: Verdict,
+) {
   (kind, rung, core) := kept_form(verdict)
   record(
     mut cache,
@@ -196,6 +221,9 @@ fn keep(mut cache: ProofCache, obligation: Obligation, verdict: Verdict) {
       rung,
       core,
       origins: origin_stamps(obligation.facts),
+      statement: statement_hash(terms, obligation),
+      decider: decider_of(deciders: settings.deciders, rung),
+      walker: settings.deciders.walker,
     },
   )
 }
@@ -235,18 +263,20 @@ fn may_decide(settings: Settings, rung: Rung) -> Bool {
   }
 }
 
-/// The verdict kept for an obligation, when it stands: found for this code hash and stamp, by a rung that may decide. With it, what the cache gave.
+/// The verdict kept for an obligation, when it stands: found for this code hash, stamp and statement, by a rung that may decide. With it, what the cache gave.
 pub fn kept_for(
   settings: Settings,
+  terms: Terms,
   cache: ProofCache,
   obligation: Obligation,
 ) -> (Verdict?, Lookup) {
   found := look_up(
     cache,
-    prover:     settings.prover,
+    walker:     settings.deciders.walker,
     definition: obligation.definition,
     code_hash:  obligation.code_hash,
     stamp:      obligation.stamp,
+    statement:  statement_hash(terms, obligation),
     node:       obligation.node,
     part:       obligation.part,
     origins:    origin_stamps(obligation.facts),
@@ -275,6 +305,7 @@ pub fn decide(
   mut terms: Terms,
   mut cache: ProofCache,
   obligation: Obligation,
+  cap disk: Files,
   cap process: Process,
 ) -> Outcome ! TermError {
   if !has_term(terms, id: obligation.goal) {
@@ -286,9 +317,9 @@ pub fn decide(
     }
   }
   if settings.replaying {
-    return replayed(settings, mut terms, cache, obligation, cap process)
+    return replayed(settings, mut terms, cache, obligation, cap disk, cap process)
   }
-  (kept, found) := kept_for(settings, cache, obligation)
+  (kept, found) := kept_for(settings, terms, cache, obligation)
   match kept {
     Some(standing) => return Outcome { verdict: standing, how: FromCache },
     None => (),
@@ -296,7 +327,7 @@ pub fn decide(
   if may_decide(settings, rung: Static) {
     match static_verdict(terms, obligation) {
       Some(decided) => {
-        keep(mut cache, obligation, verdict: decided)
+        keep(mut cache, settings, terms, obligation, verdict: decided)
         return Outcome { verdict: decided, how: ByStaticPass }
       },
       None => (),
@@ -323,13 +354,15 @@ pub fn decide(
           terms,
           assertions: part,
           budget:     settings.budget,
+          answers:    settings.answers,
+          cap disk,
           cap process,
         ),
         goal:   goal_name(),
         budget: settings.budget,
       )
       if replayed is (Proven { .. }) {
-        keep(mut cache, obligation, verdict: replayed)
+        keep(mut cache, settings, terms, obligation, verdict: replayed)
         return Outcome {
           verdict: replayed,
           how: ByCore { sent: part.len() - 1, of: assertions.len() - 1 },
@@ -340,12 +373,78 @@ pub fn decide(
     _ => (),
   }
   decided := verdict_of(
-    answer: ask(solver: settings.solver, terms, assertions, budget: settings.budget, cap process),
+    answer: ask(
+      solver: settings.solver,
+      terms,
+      assertions,
+      budget:  settings.budget,
+      answers: settings.answers,
+      cap disk,
+      cap process,
+    ),
     goal:   goal_name(),
     budget: settings.budget,
   )
-  keep(mut cache, obligation, verdict: decided)
+  keep(mut cache, settings, terms, obligation, verdict: decided)
   Outcome { verdict: decided, how: ByFullQuery { fell_back } }
+}
+
+/// Where an obligation stands before the solver: decided below it, left to `decide` alone, or waiting on the answer to the full query of `assertions`.
+pub type Prepared =
+  | Settled { pub outcome: Outcome }
+  | Alone
+  | Asking { pub assertions: []Assertion }
+
+/// The steps of `decide` before the solver, for obligations whose queries are asked together: `Asking` only where `decide` would ask the full query and nothing else.
+pub fn prepared(
+  settings: Settings where it.budget > 0,
+  mut terms: Terms,
+  mut cache: ProofCache,
+  obligation: Obligation,
+) -> Prepared {
+  if settings.replaying
+    || !has_term(terms, id: obligation.goal)
+    || !obligation.facts.all(fact -> has_term(terms, id: fact.term)) {
+    return Alone
+  }
+  (kept, found) := kept_for(settings, terms, cache, obligation)
+  match kept {
+    Some(standing) => return Settled { outcome: Outcome { verdict: standing, how: FromCache } },
+    None => (),
+  }
+  if may_decide(settings, rung: Static) {
+    match static_verdict(terms, obligation) {
+      Some(decided) => {
+        keep(mut cache, settings, terms, obligation, verdict: decided)
+        return Settled { outcome: Outcome { verdict: decided, how: ByStaticPass } }
+      },
+      None => (),
+    }
+  }
+  if !may_decide(settings, rung: Solver) {
+    return Settled { outcome: Outcome { verdict: Unknown { reason: NoRungAsked }, how: NotAsked } }
+  }
+  match found {
+    Replay { .. } => return Alone,
+    _ => (),
+  }
+  match assertions_of(mut terms, facts: obligation.facts, goal: obligation.goal) {
+    Ok(assertions) => Asking { assertions },
+    Err(_) => Alone,
+  }
+}
+
+/// The outcome of an obligation `prepared` left `Asking`, from the solver's answer to its query, kept in the cache as `decide` keeps it.
+pub fn answered(
+  settings: Settings where it.budget > 0,
+  terms: Terms,
+  mut cache: ProofCache,
+  obligation: Obligation,
+  answer: SolverAnswer,
+) -> Outcome {
+  decided := verdict_of(answer, goal: goal_name(), budget: settings.budget)
+  keep(mut cache, settings, terms, obligation, verdict: decided)
+  Outcome { verdict: decided, how: ByFullQuery { fell_back: None } }
 }
 
 /// A kept proof of an obligation replayed by its rung alone (SPEC.md 8.8): rung 1 by the static step, rung 2 by the solver on the goal and the facts its core names, nothing else. Not asked when no proof is kept for the obligation's code hash, or when its rung is the kernel's, which rechecks the written proof from source.
@@ -354,6 +453,7 @@ fn replayed(
   mut terms: Terms,
   cache: ProofCache,
   obligation: Obligation,
+  cap disk: Files,
   cap process: Process,
 ) -> Outcome ! TermError
   requires has_term(terms, id: obligation.goal)
@@ -387,6 +487,8 @@ fn replayed(
       terms,
       assertions: part,
       budget:     settings.budget,
+      answers:    settings.answers,
+      cap disk,
       cap process,
     ),
     goal:   goal_name(),
@@ -410,18 +512,28 @@ pub fn how_text(_how: How) -> String {
 }
 
 /// A rung that `--rung` leaves out never decides: with rung 1 alone allowed, a kept verdict that stands is rung 1's.
-law only_the_named_rung_stands(settings: Settings, cache: ProofCache, obligation: Obligation)
+law only_the_named_rung_stands(
+  settings: Settings,
+  terms: Terms,
+  cache: ProofCache,
+  obligation: Obligation,
+)
   requires settings.only == Some(Static)
-  holds match kept_for(settings, cache, obligation).0 {
+  holds match kept_for(settings, terms, cache, obligation).0 {
     Some(Proven { rung, .. }) => rung == Static,
     Some(ProvenIfItEnds { rung, .. }) => rung == Static,
     Some(_) => false,
     None => true,
   }
 
-/// A verdict from the cache is the one kept for this code hash and stamp (SPEC.md 8.11, `cache_exact`).
-law kept_verdicts_are_for_this_code(settings: Settings, cache: ProofCache, obligation: Obligation)
-  holds match kept_for(settings, cache, obligation).0 {
+/// A verdict from the cache is the one kept for this code hash, stamp and statement (SPEC.md 8.11, `cache_exact`).
+law kept_verdicts_are_for_this_code(
+  settings: Settings,
+  terms: Terms,
+  cache: ProofCache,
+  obligation: Obligation,
+)
+  holds match kept_for(settings, terms, cache, obligation).0 {
     Some(_) => match entry_for(
       cache,
       definition: obligation.definition,
@@ -430,7 +542,8 @@ law kept_verdicts_are_for_this_code(settings: Settings, cache: ProofCache, oblig
     ) {
       Some(entry) => entry.code_hash == obligation.code_hash
         && entry.stamp == obligation.stamp
-        && cache.prover == settings.prover,
+        && (entry.walker == settings.deciders.walker
+          || entry.statement == statement_hash(terms, obligation)),
       None => false,
     },
     None => true,

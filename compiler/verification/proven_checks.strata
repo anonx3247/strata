@@ -7,7 +7,7 @@ use verification.proof_cache.{
   CachedVerdict,
   CachedDefinition,
   CachedProven,
-  prover_version,
+  Deciders,
   read_run_cache,
 }
 use verification.obligation.walk.{Walk, start_walk, code_hash_of, current_hash}
@@ -32,6 +32,7 @@ pub fn ensures_check(_function: String) -> String {
 pub fn proven_checks(
   packages: []Package,
   files: []PackageFiles,
+  deciders: Deciders,
   checks_invariants: Bool = false,
   cap disk: Files,
 ) -> Set[String] {
@@ -39,7 +40,7 @@ pub fn proven_checks(
   mut definitions: []CachedDefinition = []
   mut entries: Dict[String, []CachedVerdict] = Dict {}
   for package in files {
-    cache := read_run_cache(folder: package.folder, prover: prover_version(), packages, cap disk)
+    cache := read_run_cache(folder: package.folder, deciders, packages, cap disk)
     for kept in cache.definitions {
       mut definitions.push(kept)
     }
@@ -93,6 +94,7 @@ pub fn checks_left_out(
   mut ranged: Dict[usize, Bool] = Dict {}
   mut divided: Dict[usize, Bool] = Dict {}
   mut laned: Dict[usize, Bool] = Dict {}
+  mut split: Dict[usize, Bool] = Dict {}
   for entry in found {
     proven := entry.kind == CachedProven
     if entry.what == 1 {
@@ -116,6 +118,9 @@ pub fn checks_left_out(
     } else if entry.what == 18 {
       before := laned.get(entry.node) or true
       mut laned.insert(key: entry.node, value: before && proven)
+    } else if entry.what == 19 || entry.what == 20 {
+      before := split.get(entry.node) or true
+      mut split.insert(key: entry.node, value: before && proven)
     }
   }
   if ensured > 0 && all_ensured {
@@ -151,7 +156,17 @@ pub fn checks_left_out(
       mut left_out.push(lanes_check(function: definition, node: item.0))
     }
   }
+  for item in split.items() {
+    if item.1 {
+      mut left_out.push(split_check(function: definition, node: item.0))
+    }
+  }
   left_out
+}
+
+/// The key of a split's proofs at a spawned call (SPEC.md 9.6, "Split among a scope's tasks"): its task stays within its footprint, and is apart from the scope's other tasks. A build refuses the split unless they are proven.
+pub fn split_check(function: String, node: usize) -> String {
+  f"{function} split {node}"
 }
 
 /// The key of a call's checks, all of them: the callee's `requires` and the refinements of its parameters' types, which a call that proved them does not run.
@@ -191,6 +206,8 @@ pub fn check_of(_entry: CachedVerdict) -> String? {
     divisor_check(function: _entry.definition, node: _entry.node)
   } else if _entry.what == 18 {
     lanes_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 19 || _entry.what == 20 {
+    split_check(function: _entry.definition, node: _entry.node)
   } else {
     None
   }
@@ -200,16 +217,12 @@ pub fn check_of(_entry: CachedVerdict) -> String? {
 pub fn kept_verdicts(
   packages: []Package,
   files: []PackageFiles,
+  deciders: Deciders,
   cap disk: Files,
 ) -> []CachedVerdict {
   mut kept: []CachedVerdict = []
   for package in files {
-    for entry in read_run_cache(
-      folder: package.folder,
-      prover: prover_version(),
-      packages,
-      cap disk,
-    ).verdicts {
+    for entry in read_run_cache(folder: package.folder, deciders, packages, cap disk).verdicts {
       mut kept.push(entry)
     }
   }
@@ -220,10 +233,11 @@ pub fn kept_verdicts(
 pub fn standing_verdicts(
   packages: []Package,
   files: []PackageFiles,
+  deciders: Deciders,
   cap disk: Files,
 ) -> []CachedVerdict {
   mut walk := start_walk(packages, hashing: true)
-  standing_verdicts_in(mut walk, packages, files, cap disk)
+  standing_verdicts_in(mut walk, packages, files, deciders, cap disk)
 }
 
 /// `standing_verdicts` with a walk of the packages made already, whose hash tables it fills.
@@ -231,11 +245,12 @@ pub fn standing_verdicts_in(
   mut walk: Walk,
   packages: []Package,
   files: []PackageFiles,
+  deciders: Deciders,
   cap disk: Files,
 ) -> []CachedVerdict {
   mut standing: []CachedVerdict = []
   for package in files {
-    cache := read_run_cache(folder: package.folder, prover: prover_version(), packages, cap disk)
+    cache := read_run_cache(folder: package.folder, deciders, packages, cap disk)
     for kept in cache.definitions {
       placed := walk.places.get(kept.definition) or continue
       if code_hash_of(mut walk, placed) != kept.code_hash {
@@ -267,10 +282,11 @@ law checks_removed_only_when_proven(
   files: []PackageFiles,
   check: String,
   entry: CachedVerdict,
+  deciders: Deciders,
   cap disk: Files,
 )
-  requires proven_checks(packages, files, cap disk).contains(check)
-    && kept_verdicts(packages, files, cap disk).contains(entry)
+  requires proven_checks(packages, files, deciders, cap disk).contains(check)
+    && kept_verdicts(packages, files, deciders, cap disk).contains(entry)
     && check_of(entry) == Some(check)
   holds entry.kind == CachedProven
 
@@ -281,9 +297,10 @@ law proven_removed(
   files: []PackageFiles,
   check: String,
   entry: CachedVerdict,
+  deciders: Deciders,
   cap disk: Files,
 )
-  requires kept_verdicts(packages, files, cap disk).contains(entry)
+  requires kept_verdicts(packages, files, deciders, cap disk).contains(entry)
     && entry.kind == CachedProven
     && check_of(entry) == Some(check)
-  holds proven_checks(packages, files, cap disk).contains(check)
+  holds proven_checks(packages, files, deciders, cap disk).contains(check)

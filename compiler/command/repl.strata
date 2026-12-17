@@ -50,6 +50,7 @@ use package.current.{read_current, load_read}
 use syntax.program.{Report, Located, Unplaced}
 use syntax.tree.{numbered_modules, numbered_path}
 use verification.proven_checks.proven_checks
+use verification.proof_cache.deciders_here
 use backend.{LiveProgram, live_program, live_run}
 use command.find.found_lines
 use syntax.lex.is_word_byte
@@ -153,7 +154,12 @@ fn started_live(
     cap disk,
     cap process,
   ) except { return None }
-  left_out := proven_checks(packages: dependencies.packages, files: dependencies.files, cap disk)
+  left_out := proven_checks(
+    packages: dependencies.packages,
+    files:    dependencies.files,
+    deciders: deciders_here(cap disk, cap process),
+    cap disk,
+  )
   program := live_program(
     packages:     dependencies.packages,
     runtime_path: runtime,

@@ -1384,8 +1384,13 @@ pub fn prove(environment: Environment, statement, proof: Term) -> Theorem ! Kern
 
 /// The names of the oracles the constants `term` mentions rest on.
 fn oracle_basis(environment: Environment, term: Term) -> []String {
+  oracle_names(environment, ids: term_basis(environment, term))
+}
+
+/// The names of the oracles of the constants `ids`, each once.
+fn oracle_names(environment: Environment, ids: []usize) -> []String {
   mut basis: []String = []
-  for id in term_basis(environment, term) {
+  for id in ids {
     match environment.constants[id].oracle {
       Some(name) => {
         if !basis.contains(name) {
@@ -1405,11 +1410,22 @@ pub fn define(
 ) -> (Environment, usize) ! KernelError {
   _ := sort_of(environment, context: [], term: statement, fuel: DEFAULT_FUEL)!
   check(environment, context: [], term: value, expected: statement, fuel: DEFAULT_FUEL)!
-  with_checked_constant(environment, statement, value)
+  with_checked_constant(
+    environment,
+    statement,
+    value,
+    terms: terms_digest(environment, terms: [statement, value]),
+    basis: term_basis(environment, term: value),
+  )
 }
 
-/// The environment with a constant of the type `statement` and the value `value`, which `check` has accepted in that environment; and the constant's id.
-fn with_checked_constant(environment: Environment, statement, value: Term) -> (Environment, usize) {
+/// The environment with a constant of the type `statement` and the value `value`, which `check` has accepted in that environment; and the constant's id. `terms` is `terms_digest` of the two, `basis` is `term_basis` of `value`.
+fn with_checked_constant(
+  environment: Environment,
+  statement, value: Term,
+  terms: String,
+  basis: []usize,
+) -> (Environment, usize) {
   id := environment.constants.len()
   (
     Environment {
@@ -1417,15 +1433,7 @@ fn with_checked_constant(environment: Environment, statement, value: Term) -> (E
       constants: environment.constants
         + [
           arc {
-            constant_digest(
-              environment,
-              entry: ConstantEntry {
-                statement,
-                body: value,
-                oracle: None,
-                basis: term_basis(environment, term: value),
-              },
-            )
+            sealed(entry: ConstantEntry { statement, body: value, oracle: None, basis }, terms)
           },
         ],
     },
@@ -1439,7 +1447,13 @@ pub fn proven_constant(
   statement, proof: Term,
 ) -> (Environment, usize, Theorem) ! KernelError {
   theorem := prove(environment, statement, proof)!
-  defined := with_checked_constant(environment, statement, value: proof)
+  defined := with_checked_constant(
+    environment,
+    statement,
+    value: proof,
+    terms: terms_digest(environment, terms: [statement, proof]),
+    basis: term_basis(environment, term: proof),
+  )
   (defined.0, defined.1, theorem)
 }
 
@@ -1456,17 +1470,26 @@ law proven_constant_is_prove_and_define(
 
 /// What names one check of `proof` against `statement` in `environment`: the hash of this core's code (`core_hash`), the two terms, the opaque constants, and the number and digest of each constant and inductive type the terms name. A digest covers what its entry names in turn (`constant_digest`, `group_digest`), so checks with one key check the same terms against the same definitions with the same code.
 pub fn check_key(environment: Environment, statement, proof: Term) -> String {
+  key_from(environment, terms: terms_digest(environment, terms: [statement, proof]))
+}
+
+/// `check_key` from `terms_digest` of the statement and the proof.
+fn key_from(environment: Environment, terms: String) -> String {
   mut writer := digest_writer()
   put_text(mut writer, text: core_hash())
-  statement.encode(mut writer)
-  proof.encode(mut writer)
   environment.opaque.encode(mut writer)
-  put_references(
-    environment,
-    terms: [statement, proof],
-    below: environment.inductives.len(),
-    mut writer,
-  )
+  put_text(mut writer, text: terms)
+  hexadecimal(sha256(writer.out))
+}
+
+/// The hash of `terms` and of the number and digest of each constant and inductive type they name.
+fn terms_digest(environment: Environment, terms: []Term) -> String {
+  mut writer := digest_writer()
+  put_number(mut writer, value: u64(terms.len()))
+  for term in terms {
+    term.encode(mut writer)
+  }
+  put_references(environment, terms, below: environment.inductives.len(), mut writer)
   hexadecimal(sha256(writer.out))
 }
 
@@ -1522,16 +1545,22 @@ fn put_references(environment: Environment, terms: []Term, below: usize, mut wri
   }
 }
 
-/// `entry` with its digest: the hash of its statement, value, oracle and basis, and of the numbers and digests of what they name.
+/// `entry` with its digest: `sealed` with `terms_digest` of its statement and value.
 fn constant_digest(environment: Environment, entry: ConstantEntry) -> ConstantEntry {
-  mut writer := digest_writer()
-  entry.encode(mut writer)
   mut terms := [entry.statement]
   match entry.body {
     Some(body) => mut terms.push(body),
     None => {},
   }
-  put_references(environment, terms, below: environment.inductives.len(), mut writer)
+  sealed(entry, terms: terms_digest(environment, terms))
+}
+
+/// `entry` with its digest: the hash of its oracle, its basis and `terms`, the `terms_digest` of its statement and value.
+fn sealed(entry: ConstantEntry, terms: String) -> ConstantEntry {
+  mut writer := digest_writer()
+  entry.oracle.encode(mut writer)
+  entry.basis.encode(mut writer)
+  put_text(mut writer, text: terms)
   ConstantEntry { ...entry, digest: hexadecimal(sha256(writer.out)) }
 }
 
@@ -1562,10 +1591,12 @@ pub fn proven_constant_checked_before(
   statement, proof: Term,
   checked: Set[String],
 ) -> (Environment, usize, Theorem, String?) ! KernelError {
-  key := check_key(environment, statement, proof)
+  terms := terms_digest(environment, terms: [statement, proof])
+  key := key_from(environment, terms)
   if checked.contains(key) {
-    defined := with_checked_constant(environment, statement, value: proof)
-    theorem := Theorem { statement, proof, basis: oracle_basis(environment, term: proof) }
+    basis := term_basis(environment, term: proof)
+    defined := with_checked_constant(environment, statement, value: proof, terms, basis)
+    theorem := Theorem { statement, proof, basis: oracle_names(environment, ids: basis) }
     return Ok((defined.0, defined.1, theorem, None))
   }
   done := proven_constant(environment, statement, proof)!

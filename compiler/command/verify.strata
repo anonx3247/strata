@@ -9,7 +9,7 @@ use syntax.program.{Package, modules_of}
 use command.line as command_line
 use command.edit.json_text
 use stored.index.{Index, name_of, key_text}
-use verification.smt.solver.{find_solver, default_budget}
+use verification.smt.solver.{find_solver, default_budget, solver_version, answers_folder}
 use verification.kernel.oracle.with_answer
 use verification.smt.terms.{Terms, script, empty_terms}
 use verification.smt.facts.assertions_of
@@ -43,7 +43,8 @@ use verification.proof_cache.{
   CachedUnknown,
   empty_cache,
   entry_for,
-  prover_version,
+  deciders_now,
+  decider_of,
   read_cache,
   write_cache,
   rekeyed,
@@ -59,6 +60,7 @@ use verification.ladder.{
   kept_form,
   kernel_seconds,
   rung_number,
+  statement_hash,
 }
 use verification.kernel.names.Library
 use verification.kernel.stored_library.kept_library
@@ -109,9 +111,9 @@ use verification.obligation.{
   InvariantAfterPass,
 }
 use verification.run.{
+  decided_lines,
   Line,
   read_options,
-  verify_stated,
   counts_of,
   accepted,
   report,
@@ -343,14 +345,15 @@ fn end_facts(
   settings: Settings where it.budget > 0,
   roots: []String,
   workers: usize,
+  cap disk: Files,
   cap process: Process,
 ) -> Dict[String, EndFacts] {
   mut facts: Dict[String, EndFacts] = Dict {}
   mut seen: Set[String] = Set {}
   mut waiting := roots
-  mut asked: []Asked = []
-  mut asked_keys: []String = []
-  mut asked_callees: [][]String = []
+  mut to_walk: []Placed = []
+  mut to_walk_keys: []String = []
+  mut to_walk_callees: [][]String = []
   mut next: usize = 0
   while next < waiting.len() {
     key := waiting.get(next) or break
@@ -361,23 +364,10 @@ fn end_facts(
     mut seen.insert(key)
     callees := match walk.places.get(key) {
       Some(placed) => {
-        walk_function(mut walk, placed)
-        measured := walk.stated.filter(stated -> stated.kind == Terminates)
         called := calls_of(mut walk, placed).named
-        if measured.len() == 0 {
-          mut facts.insert(key, value: EndFacts { own: true, measured: false, callees: called })
-        } else {
-          mut asked.push(
-            Asked {
-              stated: measured,
-              terms: walk.logic.terms,
-              cache: empty_cache(prover_version()),
-              callees_end: true,
-            },
-          )
-          mut asked_keys.push(key)
-          mut asked_callees.push(called)
-        }
+        mut to_walk.push(placed)
+        mut to_walk_keys.push(key)
+        mut to_walk_callees.push(called)
         called
       },
       None => match trait_method_calls(mut walk, key) {
@@ -401,10 +391,30 @@ fn end_facts(
       }
     }
   }
+  walked := walked_all(walk, placed: to_walk, workers)
+  mut asked: []Asked = []
+  mut asked_keys: []String = []
+  mut asked_callees: [][]String = []
+  for at in 0..to_walk_keys.len() {
+    key := to_walk_keys.get(at) or continue
+    called := to_walk_callees.get(at) or []
+    done := walked.get(at) or continue
+    measured := done.stated.filter(stated -> stated.kind == Terminates)
+    if measured.len() == 0 {
+      mut facts.insert(key, value: EndFacts { own: true, measured: false, callees: called })
+    } else {
+      mut asked.push(
+        Asked { stated: measured, terms: done.terms, cache: empty_cache(), callees_end: true },
+      )
+      mut asked_keys.push(key)
+      mut asked_callees.push(called)
+    }
+  }
   decided := decide_queued(
     settings: Settings { ...settings, replaying: false },
     asked,
     workers,
+    cap disk,
     cap process,
   )
   for at in 0..asked_keys.len() {
@@ -520,55 +530,103 @@ fn workers_of(_arguments: []String) -> usize ! String {
 /// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it.
 type Asked = { stated: []Stated, terms: Terms, cache: ProofCache, callees_end: Bool }
 
-/// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next one from a queue as they come free (each solver query is its own process): one slow definition holds up no other. As `queued_fold_is_sequential` states for `spread_fold`, the lines are those decided one after another.
+/// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next part from a queue as they come free (each solver query is its own process). A definition's obligations are cut into parts of at most `PART_LENGTH`, each decided on its own copy of the definition's store of terms, the longest definitions' parts first: one slow definition holds up no other, and its parts go at once. Its lines are joined and given its end (`with_the_end`) once all are in.
 fn decide_queued(
   settings: Settings where it.budget > 0,
   asked: []Asked,
   workers: usize,
+  cap disk: Files,
   cap process: Process,
 ) -> [][]Line {
-  count := asked.len()
+  mut parts: []Asked = []
+  mut owner: []usize = []
+  for at in 0..asked.len() {
+    item := asked.get(at) or continue
+    mut from: usize = 0
+    while from < item.stated.len() {
+      to := min(from + PART_LENGTH, item.stated.len())
+      mut parts.push(Asked { ...item, stated: item.stated.slice(from, to) })
+      mut owner.push(at)
+      from = to
+    }
+  }
+  mut sizes: []usize = []
+  for whose in owner {
+    mut sizes.push(match asked.get(whose) {
+      Some(item) => item.stated.len(),
+      None => 0,
+    })
+  }
+  order: []usize = [at for at in 0..parts.len()].sorted_by(
+    (left, right) -> (sizes.get(left) or 0) > (sizes.get(right) or 0),
+  )
+  count := parts.len()
   tasks := min(workers, count)
+  mut decided_parts: [][]Line = []
   if tasks < 2 {
-    mut decided: [][]Line = []
-    for item in asked {
-      mut decided.push(decided_one(settings, item, cap process))
+    for item in parts {
+      mut decided_parts.push(decided_part(settings, item, cap disk, cap process))
     }
-    return decided
+  } else {
+    shared_parts: Arc[[]Asked] = arc {
+      parts
+    }
+    scope {
+      (queue, taken) := run_queue(capacity: Int(count + tasks))
+      (finished, done) := runs_done(capacity: Int(count))
+      for at in order {
+        _ := queue.send(at)
+      }
+      for _ in 0..tasks {
+        _ := queue.send(count)
+      }
+      queue.close()
+      for _ in 0..tasks {
+        spawn decided_from_queue(
+          settings: settings.copy(),
+          asked:    shared_parts,
+          taken,
+          finished,
+          cap disk,
+          cap process,
+        )
+      }
+      finished.close()
+      decided_parts = results_in_order(done, runs: count)
+    }
   }
-  shared_asked: Arc[[]Asked] = arc {
-    asked
+  mut joined: [][]Line = [[] for _ in asked]
+  for at in 0..count {
+    lines := decided_parts.get(at) or continue
+    whose := owner.get(at) or continue
+    if whose < joined.len() {
+      longer := (joined.get(whose) or []) + lines
+      mut joined.put(index: whose, item: longer)
+    }
   }
-  scope {
-    (queue, taken) := run_queue(capacity: Int(count + tasks))
-    (finished, done) := runs_done(capacity: Int(count))
-    for at in 0..count {
-      _ := queue.send(at)
-    }
-    for _ in 0..tasks {
-      _ := queue.send(count)
-    }
-    queue.close()
-    for _ in 0..tasks {
-      spawn decided_from_queue(
-        settings: settings.copy(),
-        asked:    shared_asked,
-        taken,
-        finished,
-        cap process,
-      )
-    }
-    finished.close()
-    results_in_order(done, runs: count)
+  mut ended: [][]Line = []
+  for at in 0..asked.len() {
+    mut ended.push(with_the_end(
+      lines:       joined.get(at) or [],
+      callees_end: match asked.get(at) {
+        Some(item) => item.callees_end,
+        None => true,
+      },
+    ))
   }
+  ended
 }
 
-/// A worker of `decide_queued`: takes positions from `taken` until one past the last, and sends the lines of each to `finished`.
+/// The most obligations of one definition a worker of `decide_queued` takes at once.
+let PART_LENGTH: usize = 4
+
+/// A worker of `decide_queued`: takes positions from `taken` until one past the last, and sends the lines of each part to `finished`.
 fn decided_from_queue(
   settings: Settings where it.budget > 0,
   asked: Arc[[]Asked],
   taken: Receiver[usize],
   finished: Sender[Arc[RunDone[[]Line]]],
+  cap disk: Files,
   cap process: Process,
 ) {
   mut going := true
@@ -576,7 +634,7 @@ fn decided_from_queue(
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          lines := [decided_one(settings, item, cap process)]
+          lines := [decided_part(settings, item, cap disk, cap process)]
           _ := finished.send(arc {
             RunDone { run: at, results: lines }
           })
@@ -593,22 +651,16 @@ fn decided_from_queue(
   finished.close()
 }
 
-/// The lines one definition's obligations reach up the ladder.
-fn decided_one(
+/// The lines a part of one definition's obligations reach up the ladder, before its end is known.
+fn decided_part(
   settings: Settings where it.budget > 0,
   item: Asked,
+  cap disk: Files,
   cap process: Process,
 ) -> []Line {
   mut terms := item.terms
   mut cache := item.cache
-  verify_stated(
-    settings,
-    mut terms,
-    mut cache,
-    stated:      item.stated,
-    callees_end: item.callees_end,
-    cap process,
-  )
+  decided_lines(settings, mut terms, mut cache, stated: item.stated, cap disk, cap process)
 }
 
 /// The definitions in an order where each law comes before every definition that calls it; otherwise in their own order.
@@ -823,10 +875,16 @@ pub fn verify_packages(
       return 1
     }
   }
+  deciders := deciders_now(solver: solver_path, cap process)
   settings := Settings {
     solver: solver_path,
     budget: default_budget(),
-    prover: prover_version(),
+    deciders,
+    answers: answers_folder(
+      version: solver_version(solver: solver_path, cap process),
+      cap disk,
+      cap process,
+    ),
     only: options.rung,
     replaying,
   }
@@ -837,14 +895,9 @@ pub fn verify_packages(
     || !given.contains("--no-cache") && options.rung is None && !given.contains("--scripts")
   loaded := if replaying {
     ProofCache {
-      prover: prover_version(),
       verdicts: match certificate {
         Some(given_certificate) => rekeyed(
-          ProofCache {
-            prover: prover_version(),
-            verdicts: cached_verdicts(given_certificate),
-            definitions: [],
-          },
+          ProofCache { verdicts: cached_verdicts(given_certificate), definitions: [] },
           change: from_stable,
         ).verdicts,
         None => [],
@@ -852,9 +905,9 @@ pub fn verify_packages(
       definitions: [],
     }
   } else if keeps {
-    rekeyed(read_cache(folder, prover: prover_version(), cap disk), change: from_stable)
+    rekeyed(read_cache(folder, deciders, cap disk), change: from_stable)
   } else {
-    empty_cache(prover_version())
+    empty_cache()
   }
   mut kept_entries: Dict[String, []CachedVerdict] = Dict {}
   for entry in loaded.verdicts {
@@ -923,8 +976,9 @@ pub fn verify_packages(
       }
     }
   }
-  facts := end_facts(mut walk, settings, roots, workers, cap process)
+  facts := end_facts(mut walk, settings, roots, workers, cap disk, cap process)
   mut pending: []Pending = []
+  mut to_walk: []usize = []
   for placed in placed_ones {
     name := shown_name(walk, placed)
     own_key := key_text(placed.function.id, table)
@@ -982,7 +1036,7 @@ pub fn verify_packages(
             kept: as_kept,
             stated: [],
             terms: empty_terms(),
-            cache: empty_cache(prover_version()),
+            cache: empty_cache(),
             callees_end,
             gaps: Dict {},
             soft: Dict {},
@@ -1001,105 +1055,150 @@ pub fn verify_packages(
     if !wanted {
       continue
     }
-    started := if timed {
-      milliseconds(cap process)
-    } else {
-      0
-    }
-    walk_function(mut walk, placed)
-    mut newly_proven := false
-    for callee in calls_of(mut walk, placed).named {
-      if callee != own_key
-        && walk.equations_wanted.contains(callee)
-        && !equations_asked.contains(callee) {
-        mut equations_asked.insert(callee)
-        match walk.places.get(callee) {
-          Some(called) => {
-            found := match translator {
-              Some(kept) => Ok(kept),
-              None => kept_translator(packages, base: mut base_library, cap disk, cap process),
-            }
-            match found {
-              Ok(ready) => {
-                match equations_in_time(prover: ready.copy(), key: called.function.id, cap clock) {
-                  Some(asked) => {
-                    if asked.proven {
-                      mut walk.equations_proven.insert(callee)
-                      newly_proven = true
-                    }
-                    keep_new_proofs(found: asked.prover.library.kept_proofs, cap disk, cap process)
-                    keep_new_failures(
-                      found: asked.prover.library.kept_failures,
-                      cap disk,
-                      cap process,
-                    )
-                    keep_new_checks(found: asked.prover.library.kept_checks, cap disk, cap process)
-                    mut after := asked.prover
-                    after.library.kept_proofs = Dict {}
-                    after.library.kept_failures = Dict {}
-                    after.library.kept_checks = []
-                    translator = Some(after)
-                  },
-                  None => {
-                    translator = Some(ready)
-                  },
-                }
-              },
-              Err(_) => (),
-            }
-          },
-          None => (),
-        }
-      }
-    }
-    if newly_proven {
-      walk_function(mut walk, placed)
-    }
-    mut cache := ProofCache {
-      prover: prover_version(),
-      verdicts: kept_entries.get(own_key) or [],
-      definitions: [],
-    }
-    stated := walk.stated
-    mut scripts: []String = []
-    if given.contains("--scripts") {
-      for asked in stated {
-        mut store := walk.logic.terms
-        match assertions_of(
-          terms: mut store,
-          facts: asked.obligation.facts,
-          goal:  asked.obligation.goal,
-        ) {
-          Ok(assertions) => mut scripts.push(
-            f"; {name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
-          ),
-          Err(_) => mut scripts.push(f"; {name} node {asked.obligation.node}: no script"),
-        }
-      }
-    }
-    walked := if timed {
-      milliseconds(cap process)
-    } else {
-      0
-    }
+    mut to_walk.push(pending.len())
     mut pending.push(
       Pending {
         placed,
         name,
         own_key,
         kept: None,
-        stated,
-        terms: walk.logic.terms,
-        cache,
+        stated: [],
+        terms: empty_terms(),
+        cache: empty_cache(),
         callees_end,
-        gaps: walk.gaps,
-        soft: walk.soft,
-        depends: walk.depends,
-        code: walk.code,
-        stamp: walk.stamp,
+        gaps: Dict {},
+        soft: Dict {},
+        depends: Dict {},
+        code: "",
+        stamp: "",
+        scripts: [],
+        started: 0,
+        walked: 0,
+      },
+    )
+  }
+  walk_started := if timed {
+    milliseconds(cap process)
+  } else {
+    0
+  }
+  mut walk_order: []Placed = []
+  for at in to_walk {
+    mut walk_order.push((pending.get(at) or continue).placed)
+  }
+  mut walked_ones := walked_all(walk, placed: walk_order, workers)
+  mut equation_jobs: []KernelJob = []
+  for position in 0..to_walk.len() {
+    item := pending.get(to_walk.get(position) or continue) or continue
+    wants := (walked_ones.get(position) or continue).wanted
+    for callee in calls_of(mut walk, placed: item.placed).named {
+      if callee != item.own_key && wants.contains(callee) && !equations_asked.contains(callee) {
+        mut equations_asked.insert(callee)
+        match walk.places.get(callee) {
+          Some(called) => mut equation_jobs.push(
+            KernelJob { at: 0, asked_at: 0, key: called.function.id, ask: Equations },
+          ),
+          None => (),
+        }
+      }
+    }
+  }
+  if equation_jobs.len() > 0 {
+    found := match translator {
+      Some(kept) => Ok(kept),
+      None => kept_translator(packages, base: mut base_library, cap disk, cap process),
+    }
+    match found {
+      Ok(ready) => {
+        answers := kernel_answers(
+          prover: ready.copy(),
+          jobs:   equation_jobs,
+          workers,
+          solver: settings.solver,
+          timed,
+          cap disk,
+          cap process,
+          cap clock,
+        )
+        mut newly: Set[String] = Set {}
+        for position in 0..equation_jobs.len() {
+          job := equation_jobs.get(position) or continue
+          if (answers.get(position) or continue).equations_proven {
+            key := key_text(job.key, table)
+            mut walk.equations_proven.insert(key)
+            mut newly.insert(key)
+          }
+        }
+        translator = Some(ready)
+        mut again: []usize = []
+        for position in 0..to_walk.len() {
+          for callee in newly {
+            if (walked_ones.get(position) or continue).wanted.contains(callee) {
+              mut again.push(position)
+              break
+            }
+          }
+        }
+        if again.len() > 0 {
+          mut walk_again: []Placed = []
+          for position in again {
+            mut walk_again.push(walk_order.get(position) or continue)
+          }
+          rewalked := walked_all(walk, placed: walk_again, workers)
+          for at in 0..again.len() {
+            position := again.get(at) or continue
+            if position < walked_ones.len() {
+              mut walked_ones.put(index: position, item: rewalked.get(at) or continue)
+            }
+          }
+        }
+      },
+      Err(_) => (),
+    }
+  }
+  walk_ended := if timed {
+    milliseconds(cap process)
+  } else {
+    0
+  }
+  for position in 0..to_walk.len() {
+    at := to_walk.get(position) or continue
+    item := pending.get(at) or continue
+    done := walked_ones.get(position) or continue
+    mut scripts: []String = []
+    if given.contains("--scripts") {
+      for asked in done.stated {
+        mut store := done.terms
+        match assertions_of(
+          terms: mut store,
+          facts: asked.obligation.facts,
+          goal:  asked.obligation.goal,
+        ) {
+          Ok(assertions) => mut scripts.push(
+            f"; {item.name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
+          ),
+          Err(_) => mut scripts.push(f"; {item.name} node {asked.obligation.node}: no script"),
+        }
+      }
+    }
+    if at >= pending.len() {
+      continue
+    }
+    mut pending.put(
+      index: at,
+      item:  Pending {
+        ...item,
+        stated: done.stated,
+        terms: done.terms,
+        cache: ProofCache { verdicts: kept_entries.get(item.own_key) or [], definitions: [] },
+        gaps: done.gaps,
+        soft: done.soft,
+        depends: done.depends,
+        code: done.code,
+        stamp: done.stamp,
         scripts,
-        started,
-        walked,
+        started: walk_started,
+        walked: walk_ended,
       },
     )
   }
@@ -1112,6 +1211,7 @@ pub fn verify_packages(
       callees_end: item.callees_end,
     } for item in pending],
     workers,
+    cap disk,
     cap process,
   )
   mut contracts_proven: Set[String] = Set {}
@@ -1143,6 +1243,98 @@ pub fn verify_packages(
     }
     if ladder_proven_law(placed: item.placed, lines: verdicts) && !relies_on_law {
       mut laws_proven.insert(item.own_key)
+    }
+  }
+  saved_terms := walk.logic.terms
+  saved_gaps := walk.gaps
+  saved_soft := walk.soft
+  saved_depends := walk.depends
+  saved_code := walk.code
+  saved_stamp := walk.stamp
+  mut kernel_jobs: []KernelJob = []
+  for at in 0..pending.len() {
+    item := pending.get(at) or continue
+    if item.kept is Some {
+      continue
+    }
+    walk.logic.terms = item.terms
+    walk.gaps = item.gaps
+    walk.soft = item.soft
+    walk.depends = item.depends
+    walk.code = item.code
+    walk.stamp = item.stamp
+    mut asked_at: usize = 0
+    for line in decided_all.get(at) or [] {
+      (_, ask, _) := seen_and_asked(
+        walk,
+        settings,
+        placed: item.placed,
+        stated: item.stated,
+        asked_at,
+        line,
+      )
+      if !(ask is NothingAsked) {
+        standing := match item.stated.get(asked_at) {
+          Some(asked) => kernel_kept(
+            mut walk,
+            line,
+            entry:  entry_for(
+              cache:      item.cache,
+              definition: item.own_key,
+              node:       asked.obligation.node,
+              part:       asked.obligation.part,
+            ),
+            walker: deciders.walker,
+          ),
+          None => None,
+        }
+        if standing is None {
+          mut kernel_jobs.push(KernelJob { at, asked_at, key: item.placed.function.id, ask })
+        }
+      }
+      asked_at += 1
+    }
+  }
+  walk.logic.terms = saved_terms
+  walk.gaps = saved_gaps
+  walk.soft = saved_soft
+  walk.depends = saved_depends
+  walk.code = saved_code
+  walk.stamp = saved_stamp
+  mut kernel_done: Dict[String, KernelDone] = Dict {}
+  if kernel_jobs.len() > 0 {
+    found: Translator ! ProofError = match translator {
+      Some(kept) => if kept.contracts_proven == contracts_proven
+        && kept.laws_proven == laws_proven {
+        kept
+      } else {
+        kept_translator(packages, base: mut base_library, cap disk, cap process)
+      },
+      None => kept_translator(packages, base: mut base_library, cap disk, cap process),
+    }
+    answers := match found {
+      Ok(ready) => kernel_answers(
+        prover: Translator { ...ready, contracts_proven, laws_proven },
+        jobs:   kernel_jobs,
+        workers,
+        solver: settings.solver,
+        timed,
+        cap disk,
+        cap process,
+        cap clock,
+      ),
+      Err(error) => [KernelDone {
+        proof: None,
+        refused: f"{error.step}: {error.reason}",
+        library_ms: 0,
+        callees_ms: 0,
+        own_ms: 0,
+      } for _ in kernel_jobs],
+    }
+    for position in 0..kernel_jobs.len() {
+      job := kernel_jobs.get(position) or continue
+      answer := answers.get(position) or continue
+      mut kernel_done.insert(key: f"{job.at}:{job.asked_at}", value: answer)
     }
   }
   for at in 0..pending.len() {
@@ -1212,130 +1404,64 @@ pub fn verify_packages(
     mut used_kernel := false
     mut kernel_reads: Dict[Int, []OriginStamp] = Dict {}
     for line in reached {
-      doubt := match line.outcome.verdict {
-        Refuted { .. } => match walk.soft.get(asked_at.to_int()) {
-          Some(reason) => Some(reason),
-          None => match stated.get(asked_at) {
-            Some(asked) => match doubt_of(walk, obligation: asked.obligation) {
-              Some(role) => Some(f"no counterexample: it rests on {role}"),
-              None => None,
-            },
-            None => None,
-          },
-        },
-        _ => None,
-      }
-      seen := match doubt {
-        Some(reason) => Line {
-          ...line,
-          outcome: Outcome {
-            verdict: Unknown { reason: NotEncoded { reason } },
-            how: line.outcome.how,
-          },
-          finding: None,
-        },
-        None => line,
-      }
-      own := placed.function.id
-      auto_first := match placed.function.form {
-        Law { proof, .. } => proof_is_auto(proof),
-        _ => false,
-      }
-      by_kernel := match stated.get(asked_at) {
-        Some(asked) => asked.kind == LawHolds
-          && (asked.blocked == Some(kernel_reason()) || auto_first),
-        None => false,
-      }
-      kernel_decides := settings.only is None || settings.only == Some(Kernel)
-      ask: KernelAsk = match stated.get(asked_at) {
-        Some(asked) => if by_kernel {
-          WholeLaw
-        } else if asked.kind == Asserted && asked.blocked == Some(kernel_reason()) {
-          AssertionAt(asked.obligation.node)
-        } else if kernel_decides
-          && is_function(placed.function)
-          && (asked.kind == InvariantOnEntry || asked.kind == InvariantAfterPass)
-          && (kernel_may_read(seen.outcome.verdict)
-            || seen.outcome.verdict is Proven { rung: Kernel, .. }) {
-          InvariantAt { node: asked.obligation.node, on_entry: asked.kind == InvariantOnEntry }
-        } else {
-          NothingAsked
-        },
-        None => NothingAsked,
-      }
+      (seen, ask, auto_first) := seen_and_asked(walk, settings, placed, stated, asked_at, line)
       if !(ask is NothingAsked) {
-        standing := match stated.get(asked_at) {
-          Some(asked) => kernel_kept(
-            mut walk,
-            line,
-            entry: entry_for(
-              cache:      item.cache,
-              definition: own_key,
-              node:       asked.obligation.node,
-              part:       asked.obligation.part,
-            ),
+        kept_entry := match stated.get(asked_at) {
+          Some(asked) => entry_for(
+            cache:      item.cache,
+            definition: own_key,
+            node:       asked.obligation.node,
+            part:       asked.obligation.part,
           ),
           None => None,
         }
+        standing := kernel_kept(mut walk, line, entry: kept_entry, walker: deciders.walker)
         match standing {
           Some(reads) => {
             for read in reads {
               mut walk.depends.insert(key: read.origin, value: read.stamp)
             }
             mut kernel_reads.insert(key: asked_at.to_int(), value: reads)
-            mut decided.push(line)
+            mut decided.push(Line {
+              ...line,
+              outcome: Outcome {
+                verdict: match kept_entry {
+                  Some(entry) => kept_verdict(entry) or line.outcome.verdict,
+                  None => line.outcome.verdict,
+                },
+                how: FromCache,
+              },
+              finding: None,
+            })
             asked_at += 1
             continue
           },
           None => (),
         }
         used_kernel = true
-        library_started := if timed {
-          milliseconds(cap process)
-        } else {
-          0
+        done := kernel_done.get(f"{at}:{asked_at}") or KernelDone {
+          proof: None,
+          refused: None,
+          library_ms: 0,
+          callees_ms: 0,
+          own_ms: 0,
         }
-        found: Translator ! ProofError = match translator {
-          Some(kept) => if kept.contracts_proven == contracts_proven
-            && kept.laws_proven == laws_proven {
-            kept
-          } else {
-            kept_translator(packages, base: mut base_library, cap disk, cap process)
-          },
-          None => kept_translator(packages, base: mut base_library, cap disk, cap process),
-        }
-        match found {
-          Ok(found_ready) => {
-            library_ready := if timed {
-              milliseconds(cap process)
-            } else {
-              0
-            }
-            (in_time, ready, callees_ready) := proven_after_callees(
-              prover: Translator { ...found_ready, contracts_proven, laws_proven },
-              key:    own,
-              ask,
-              solver: settings.solver,
-              timed,
-              cap disk,
-              cap process,
-              cap clock,
-            )
+        match done.refused {
+          None => {
             if timed {
-              own_done := milliseconds(cap process)
               mut kernel_times.push(
-                f"  {name} node {line.node}: {library_ready - library_started} ms library, {callees_ready - library_ready} ms callees, {own_done - callees_ready} ms own",
+                f"  {name} node {line.node}: {done.library_ms} ms library, {done.callees_ms} ms callees, {done.own_ms} ms own",
               )
             }
+            in_time := done.proof
             proven := match in_time {
-              Some(done) => done.verdict,
+              Some(found) => found.verdict,
               None => Unknown { reason: KernelTimedOut { seconds: Int(kernel_seconds()) } },
             }
             reads := match in_time {
-              Some(done) => done.reads,
+              Some(found) => found.reads,
               None => [],
             }
-            after := Some(ready)
             mut read_stamps: []OriginStamp = []
             for read in reads {
               origin := "definition:" + key_text(read, table)
@@ -1344,7 +1470,6 @@ pub fn verify_packages(
               mut read_stamps.push(OriginStamp { origin, stamp: stamp_now })
             }
             mut kernel_reads.insert(key: asked_at.to_int(), value: read_stamps)
-            translator = after
             kept_found := auto_first
               || ask is InvariantAt { .. } && !(line.outcome.verdict is Proven { .. })
             if kept_found && !(proven is Proven { .. }) {
@@ -1359,14 +1484,12 @@ pub fn verify_packages(
               )
             }
           },
-          Err(error) => mut decided.push(
+          Some(error) => mut decided.push(
             Line {
               ...line,
               outcome: Outcome {
                 verdict: Unknown {
-                  reason: NotEncoded {
-                    reason: f"the kernel library is refused: {error.step}: {error.reason}",
-                  },
+                  reason: NotEncoded { reason: f"the kernel library is refused: {error}" },
                 },
                 how: line.outcome.how,
               },
@@ -1418,6 +1541,9 @@ pub fn verify_packages(
                 core,
                 origins: origin_stamps(asked.obligation.facts)
                   + (kernel_reads.get(place.to_int()) or []),
+                statement: statement_hash(terms: walk.logic.terms, obligation: asked.obligation),
+                decider: decider_of(deciders, rung),
+                walker: deciders.walker,
               },
             )
           },
@@ -1442,6 +1568,7 @@ pub fn verify_packages(
             code_hash: walk.code,
             stamp: walk.stamp,
             depends,
+            walker: deciders.walker,
           },
         )
       }
@@ -1703,6 +1830,327 @@ pub fn verify_packages(
   }
 }
 
+/// A line as the ladder left it, with its doubt read in, and what the kernel is asked of it: the line `line`, the `asked_at`-th of `placed`, and whether the kernel is asked first.
+fn seen_and_asked(
+  walk: Walk,
+  settings: Settings,
+  placed: Placed,
+  stated: []Stated,
+  asked_at: usize,
+  line: Line,
+) -> (Line, KernelAsk, Bool) {
+  doubt := match line.outcome.verdict {
+    Refuted { .. } => match walk.soft.get(asked_at.to_int()) {
+      Some(reason) => Some(reason),
+      None => match stated.get(asked_at) {
+        Some(asked) => match doubt_of(walk, obligation: asked.obligation) {
+          Some(role) => Some(f"no counterexample: it rests on {role}"),
+          None => None,
+        },
+        None => None,
+      },
+    },
+    _ => None,
+  }
+  seen := match doubt {
+    Some(reason) => Line {
+      ...line,
+      outcome: Outcome {
+        verdict: Unknown { reason: NotEncoded { reason } },
+        how: line.outcome.how,
+      },
+      finding: None,
+    },
+    None => line,
+  }
+  auto_first := match placed.function.form {
+    Law { proof, .. } => proof_is_auto(proof),
+    _ => false,
+  }
+  by_kernel := match stated.get(asked_at) {
+    Some(asked) => asked.kind == LawHolds && (asked.blocked == Some(kernel_reason()) || auto_first),
+    None => false,
+  }
+  kernel_decides := settings.only is None || settings.only == Some(Kernel)
+  ask: KernelAsk = match stated.get(asked_at) {
+    Some(asked) => if by_kernel {
+      WholeLaw
+    } else if asked.kind == Asserted && asked.blocked == Some(kernel_reason()) {
+      AssertionAt(asked.obligation.node)
+    } else if kernel_decides
+      && is_function(placed.function)
+      && (asked.kind == InvariantOnEntry || asked.kind == InvariantAfterPass)
+      && (kernel_may_read(seen.outcome.verdict)
+        || seen.outcome.verdict is Proven { rung: Kernel, .. }) {
+      InvariantAt { node: asked.obligation.node, on_entry: asked.kind == InvariantOnEntry }
+    } else {
+      NothingAsked
+    },
+    None => NothingAsked,
+  }
+  (seen, ask, auto_first)
+}
+
+/// What walking one definition leaves: its obligations on their own store of terms, the holes and soft spots found, what it read with the hashes, its code hash and stamp, and the functions whose equations it would read.
+type Walked = {
+  stated:  []Stated,
+  terms:   Terms,
+  gaps:    Dict[Int, String],
+  soft:    Dict[Int, String],
+  depends: Dict[String, String],
+  code:    String,
+  stamp:   String,
+  wanted:  Set[String],
+}
+
+/// `walk_function` of `placed` on `walk`, and what it leaves.
+fn walked_one(mut walk: Walk, placed: Placed) -> Walked {
+  walk_function(mut walk, placed)
+  Walked {
+    stated: walk.stated,
+    terms: walk.logic.terms,
+    gaps: walk.gaps,
+    soft: walk.soft,
+    depends: walk.depends,
+    code: walk.code,
+    stamp: walk.stamp,
+    wanted: walk.equations_wanted,
+  }
+}
+
+/// Each of `placed` walked, in their order, by `workers` tasks that each take the next from a queue, each on its own copy of `walk`: a walk reads only what `walk` held before it and what it finds itself.
+fn walked_all(walk: Walk, placed: []Placed, workers: usize) -> []Walked {
+  count := placed.len()
+  tasks := min(workers, count)
+  if tasks < 2 {
+    mut working := walk
+    mut done: []Walked = []
+    for each in placed {
+      mut done.push(walked_one(walk: mut working, placed: each))
+    }
+    return done
+  }
+  shared_walk: Arc[Walk] = arc {
+    walk
+  }
+  shared_placed: Arc[[]Placed] = arc {
+    placed
+  }
+  scope {
+    (queue, taken) := run_queue(capacity: Int(count + tasks))
+    (finished, done) := runs_done(capacity: Int(count))
+    for at in 0..count {
+      _ := queue.send(at)
+    }
+    for _ in 0..tasks {
+      _ := queue.send(count)
+    }
+    queue.close()
+    for _ in 0..tasks {
+      spawn walked_from_queue(walk: shared_walk, placed: shared_placed, taken, finished)
+    }
+    finished.close()
+    results_in_order(done, runs: count)
+  }
+}
+
+/// A worker of `walked_all`: takes positions from `taken` until one past the last, and sends what walking each leaves to `finished`.
+fn walked_from_queue(
+  walk: Arc[Walk],
+  placed: Arc[[]Placed],
+  taken: Receiver[usize],
+  finished: Sender[Arc[RunDone[Walked]]],
+) {
+  mut working := walk.held()
+  mut going := true
+  while going {
+    match taken.recv() {
+      Some(at) => match placed.get(at) {
+        Some(each) => {
+          results := [walked_one(walk: mut working, placed: each)]
+          _ := finished.send(arc {
+            RunDone { run: at, results }
+          })
+        },
+        None => {
+          going = false
+        },
+      },
+      None => {
+        going = false
+      },
+    }
+  }
+  finished.close()
+}
+
+/// A kernel question of one obligation: the `asked_at`-th line of the `at`-th definition, `key`, and what is asked of it.
+type KernelJob = { at: usize, asked_at: usize, key: Id, ask: KernelAsk }
+
+/// The kernel's answer to a `KernelJob`: its proof when it ended in time, the reason when the library is refused, and when timed the milliseconds spent on the library, the callees and its own proof.
+type KernelDone = {
+  proof:            KernelProof?,
+  refused:          String?,
+  library_ms:       Int,
+  callees_ms:       Int,
+  own_ms:           Int,
+  equations_proven: Bool = false,
+}
+
+/// The answers to `jobs`, in their order, by `workers` tasks that each take the next job from a queue as they come free, each on its own copy of `prover`, kept from one of its jobs to its next (the laws it proved stay proven). One long proof holds up no other.
+fn kernel_answers(
+  prover: Translator,
+  jobs: []KernelJob,
+  workers: usize,
+  solver: String,
+  timed: Bool,
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) -> []KernelDone {
+  count := jobs.len()
+  tasks := min(workers, count)
+  if tasks < 2 {
+    mut working := prover
+    mut answers: []KernelDone = []
+    for job in jobs {
+      mut answers.push(
+        kernel_answer(mut working, job, solver, timed, cap disk, cap process, cap clock),
+      )
+    }
+    return answers
+  }
+  shared_prover: Arc[Translator] = arc {
+    prover
+  }
+  shared_jobs: Arc[[]KernelJob] = arc {
+    jobs
+  }
+  scope {
+    (queue, taken) := run_queue(capacity: Int(count + tasks))
+    (finished, done) := runs_done(capacity: Int(count))
+    for at in 0..count {
+      _ := queue.send(at)
+    }
+    for _ in 0..tasks {
+      _ := queue.send(count)
+    }
+    queue.close()
+    for _ in 0..tasks {
+      spawn kernel_from_queue(
+        prover: shared_prover,
+        jobs:   shared_jobs,
+        solver: solver.copy(),
+        timed,
+        taken,
+        finished,
+        cap disk,
+        cap process,
+        cap clock,
+      )
+    }
+    finished.close()
+    results_in_order(done, runs: count)
+  }
+}
+
+/// A worker of `kernel_answers`: takes positions from `taken` until one past the last, and sends the answer to each to `finished`.
+fn kernel_from_queue(
+  prover: Arc[Translator],
+  jobs: Arc[[]KernelJob],
+  solver: String,
+  timed: Bool,
+  taken: Receiver[usize],
+  finished: Sender[Arc[RunDone[KernelDone]]],
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) {
+  mut working := prover.held()
+  mut going := true
+  while going {
+    match taken.recv() {
+      Some(at) => match jobs.get(at) {
+        Some(job) => {
+          answers := [
+            kernel_answer(mut working, job, solver, timed, cap disk, cap process, cap clock),
+          ]
+          _ := finished.send(arc {
+            RunDone { run: at, results: answers }
+          })
+        },
+        None => {
+          going = false
+        },
+      },
+      None => {
+        going = false
+      },
+    }
+  }
+  finished.close()
+}
+
+/// The kernel's answer to `job` on `working`, which is left as the proof leaves it.
+fn kernel_answer(
+  mut working: Translator,
+  job: KernelJob,
+  solver: String,
+  timed: Bool,
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) -> KernelDone {
+  if job.ask is Equations {
+    match equations_in_time(prover: working.copy(), key: job.key, cap clock) {
+      Some(asked) => {
+        keep_new_proofs(found: asked.prover.library.kept_proofs, cap disk, cap process)
+        keep_new_failures(found: asked.prover.library.kept_failures, cap disk, cap process)
+        keep_new_checks(found: asked.prover.library.kept_checks, cap disk, cap process)
+        return KernelDone {
+          proof: None,
+          refused: None,
+          library_ms: 0,
+          callees_ms: 0,
+          own_ms: 0,
+          equations_proven: asked.proven,
+        }
+      },
+      None => {
+        return KernelDone { proof: None, refused: None, library_ms: 0, callees_ms: 0, own_ms: 0 }
+      },
+    }
+  }
+  started := if timed {
+    milliseconds(cap process)
+  } else {
+    0
+  }
+  (in_time, ready, callees_ready) := proven_after_callees(
+    prover: working,
+    key:    job.key,
+    ask:    job.ask,
+    solver,
+    timed,
+    cap disk,
+    cap process,
+    cap clock,
+  )
+  working = ready
+  own_done := if timed {
+    milliseconds(cap process)
+  } else {
+    0
+  }
+  KernelDone {
+    proof: in_time,
+    refused: None,
+    library_ms: 0,
+    callees_ms: callees_ready - started,
+    own_ms: own_done - callees_ready,
+  }
+}
+
 /// A kernel proof that ended in time: its verdict, the definitions it read, and the translator it left.
 type KernelProof = { verdict: Verdict, reads: []Id, prover: Translator }
 
@@ -1771,6 +2219,7 @@ type KernelAsk =
   | WholeLaw
   | AssertionAt(usize)
   | InvariantAt { node: usize, on_entry: Bool }
+  | Equations
 
 /// The kernel's answer to `ask` of `key`, run against `kernel_seconds()`: none when the time ran out.
 fn proven_in_time(
@@ -2038,10 +2487,7 @@ fn saved_cache(
   }
   write_cache(
     folder,
-    cache: rekeyed(
-      ProofCache { prover: prover_version(), verdicts, definitions: kept },
-      change: to_stable,
-    ),
+    cache: rekeyed(ProofCache { verdicts, definitions: kept }, change: to_stable),
     cap disk,
   )
 }
@@ -2056,16 +2502,23 @@ fn saved_every() -> usize {
   1
 }
 
-/// The definitions a kernel proof read, with their hashes now, when the line is that proof's verdict kept for this code (`FromCache`, by the kernel) and none of those definitions changed: then the kernel is not run again.
-fn kernel_kept(mut walk: Walk, line: Line, entry: CachedVerdict?) -> ([]OriginStamp)? {
-  if !(line.outcome.how is FromCache) {
+/// The definitions a kernel proof read, with their hashes now, when the line's obligation has the kernel's proof kept for this code (`FromCache`, or an entry the kernel proved for this code hash and stamp, stated by this walker) and none of those definitions changed: then the kernel is not run again.
+fn kernel_kept(
+  mut walk: Walk,
+  line: Line,
+  entry: CachedVerdict?,
+  walker: String,
+) -> ([]OriginStamp)? {
+  found := entry?
+  from_line := line.outcome.how is FromCache && line.outcome.verdict is Proven { rung: Kernel, .. }
+  from_entry := found.kind == CachedProven
+    && found.rung == 3
+    && found.code_hash == walk.code
+    && found.stamp == walk.stamp
+    && found.walker == walker
+  if !from_line && !from_entry {
     return None
   }
-  match line.outcome.verdict {
-    Proven { rung: Kernel, .. } => (),
-    _ => return None,
-  }
-  found := entry?
   reads := [origin for origin in found.origins where origin.origin.starts_with("definition:")]
   for read in reads {
     if current_hash(mut walk, origin: read.origin) != read.stamp {
@@ -2073,6 +2526,33 @@ fn kernel_kept(mut walk: Walk, line: Line, entry: CachedVerdict?) -> ([]OriginSt
     }
   }
   reads
+}
+
+/// The modules of the compiler a part of the prover is (SPEC.md 8.7): those under the first path, but those under one of the others.
+fn hashed_part(_part: String) -> ([]String, [][]String)? {
+  if _part == "prover" {
+    (["verification"], [["verification", "prover_hash"]])
+  } else if _part == "walker" {
+    (
+      ["verification"],
+      [
+        ["verification", "prover_hash"],
+        ["verification", "static"],
+        ["verification", "kernel"],
+        ["verification", "fuzz"],
+      ],
+    )
+  } else if _part == "static" {
+    Some((["verification", "static"], []))
+  } else if _part == "smt" {
+    Some((["verification", "smt"], []))
+  } else if _part == "kernel" {
+    (["verification", "kernel"], [["verification", "kernel", "core_hash"]])
+  } else if _part == "core" {
+    (["verification", "kernel", "core"], [["verification", "kernel", "core_hash"]])
+  } else {
+    None
+  }
 }
 
 /// `strata verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.
@@ -2086,12 +2566,17 @@ pub fn command(
   loaded := command_line.load(options, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
   }
-  hashed: ([]String, []String)? = if options.flags.contains("--prover-hash") {
-    (["verification"], ["verification", "prover_hash"])
-  } else if options.flags.contains("--core-hash") {
-    Some((["verification", "kernel", "core"], []))
-  } else {
-    None
+  hashed := match options.values.get("--hash") {
+    Some(part) => match hashed_part(part) {
+      Some(found) => Some(found),
+      None => {
+        console.print_error(
+          f"strata verify: `--hash` takes prover, walker, static, smt, kernel or core, not `{part}`",
+        )
+        return 1
+      },
+    },
+    None => None,
   }
   match hashed {
     Some((within, leaving)) => {
