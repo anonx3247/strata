@@ -1174,6 +1174,83 @@ fn level_checked(level: usize, statement: Term) -> Term ! KernelError {
   statement
 }
 
+/// The type of the application `term` (a head and its arguments): `infer`'s rule for `Apply` once per argument, the innermost first, with the fuel each nested `Apply` would have, and with the arguments put into the head's type all at once (`instantiate_all`) where a domain or the result is read.
+fn applied_type(
+  environment: Environment,
+  context: []Term,
+  term: Term,
+  fuel: Int,
+) -> Term ! KernelError {
+  (head, arguments) := spine(term)
+  count := Int(arguments.len())
+  if fuel <= count - 1 {
+    return OutOfFuel
+  }
+  mut remaining := infer(environment, context, term: head, fuel: fuel - count)!
+  mut pending: []Term = []
+  for position in 0..count {
+    level_fuel := fuel - count + position
+    match remaining {
+      Pi { .. } => {},
+      _ => {
+        remaining = weak_head(
+          environment,
+          term: instantiate_all(body: remaining, values: pending, depth: 0),
+          fuel: level_fuel,
+        )!
+        pending = []
+      },
+    }
+    match remaining {
+      Pi { domain, body } => {
+        check(
+          environment,
+          context,
+          term:     arguments[position],
+          expected: instantiate_all(body: domain, values: pending, depth: 0),
+          fuel:     level_fuel,
+        )!
+        mut pending.push(arguments[position])
+        remaining = body
+      },
+      _ => {
+        return NotAFunction { found: remaining }
+      },
+    }
+  }
+  instantiate_all(body: remaining, values: pending, depth: 0)
+}
+
+/// `body`, under `depth` binders inside binders whose values are `values` (the outermost first), with each of those values put in: `instantiate` once per value, the innermost binder's last, in one walk.
+pub fn instantiate_all(body: Term, values: []Term, depth: usize) -> Term {
+  count := values.len()
+  if count == 0 {
+    return body
+  }
+  match body {
+    Variable(index) => if index < depth {
+      body
+    } else if index < depth + count {
+      lift(term: values[count - 1 - (index - depth)], amount: depth, cutoff: 0)
+    } else {
+      Variable(index - count)
+    },
+    Pi { domain, body: inner } => Pi {
+      domain: instantiate_all(body: domain, values, depth),
+      body: instantiate_all(body: inner, values, depth: depth + 1),
+    },
+    Lambda { domain, body: inner } => Lambda {
+      domain: instantiate_all(body: domain, values, depth),
+      body: instantiate_all(body: inner, values, depth: depth + 1),
+    },
+    Apply { function, argument } => Apply {
+      function: instantiate_all(body: function, values, depth),
+      argument: instantiate_all(body: argument, values, depth),
+    },
+    _ => body,
+  }
+}
+
 /// The type of `term`, or why it has none.
 pub fn infer(
   environment: Environment,
@@ -1207,17 +1284,7 @@ pub fn infer(
       body_type := infer(environment, context: context + [domain], term: body, fuel: fuel_)!
       Pi { domain, body: body_type }
     },
-    Apply { function, argument } => {
-      function_type := infer(environment, context, term: function, fuel: fuel_)!
-      reduced := weak_head(environment, term: function_type, fuel: fuel_)!
-      match reduced {
-        Pi { domain, body } => {
-          check(environment, context, term: argument, expected: domain, fuel: fuel_)!
-          instantiate(body, value: argument, depth: 0)
-        },
-        _ => NotAFunction { found: reduced },
-      }
-    },
+    Apply { .. } => applied_type(environment, context, term, fuel),
     Constant(id) => constant_statement(environment, id),
     Inductive(id) => {
       entry := inductive_entry(environment, id)!
