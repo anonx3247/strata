@@ -8,6 +8,7 @@ use elaborate.types
 use stored.types.structural_id
 use elaborate.world
 use syntax.walk
+use syntax.tree.path_of
 use syntax.tree.{
   Id,
   ModulePath,
@@ -1425,33 +1426,37 @@ fn type_entry(mut state: State, written: WrittenExpression) -> Entry? {
   }
 }
 
-/// `type_entry`, or for a plain name a member the expected type's type function makes (SPEC.md 6.7), found by its name through that type.
+/// For a plain name, a member the expected type's type function makes (SPEC.md 6.7), found by its name through that type; else `type_entry`. A made member comes before a global of the same name.
 fn type_entry_expected(mut state: State, written: WrittenExpression, expected: Type?) -> Entry? {
-  match type_entry(mut state, written) {
-    Some(entry) => entry,
-    None => match written.form {
-      WrittenName { name } => made_member_entry(
-        mut state,
-        position: written.position,
-        name,
-        expected,
-      ),
-      _ => None,
+  match written.form {
+    WrittenName { name } => match made_member_entry(
+      mut state,
+      position: written.position,
+      name,
+      expected,
+    ) {
+      Some(entry) => return entry,
+      None => (),
     },
+    _ => (),
   }
+  type_entry(mut state, written)
 }
 
-/// `find_global`, or a member named `name` the expected type's type function makes.
+/// A member named `name` the expected type's type function makes, else `find_global`.
 fn global_or_made(mut state: State, position: usize, name: String, expected: Type?) -> Entry? {
-  match find_global(mut state, name) {
+  match made_member_entry(mut state, position, name, expected) {
     Some(entry) => entry,
-    None => made_member_entry(mut state, position, name, expected),
+    None => find_global(mut state, name),
   }
 }
 
 /// The member named `name` that the type function applied in `expected` makes in its sum (SPEC.md 6.7): None when `expected` is no made sum or makes no such member.
 fn made_member_entry(mut state: State, position: usize, name: String, expected: Type?) -> Entry? {
-  (key, arguments) := match top(state, declared: expected?) {
+  (key, arguments) := match settled(
+    solver:   state.solver,
+    declared: top(state, declared: expected?),
+  ) {
     TypeNamed { key, arguments } => (key, arguments),
     _ => return None,
   }
@@ -2073,13 +2078,14 @@ fn apply_type_function(mut state: State, position: usize, function: Id, argument
 }
 
 /// Whether a record bound is the kind `Record` (SPEC.md 6.7), held as the open record with no field.
-/// Whether a type parameter is bound by the kind `Record` (SPEC.md 6.7), so it meets that bound wherever it is passed, as `Patch[T]` in generic code.
+/// Whether a type parameter is bound by the kind `Record` (SPEC.md 6.7), so it meets that bound wherever it is passed, as `Patch[T]` in generic code. A field's type known while compiling is taken for a record: each unrolled pass is lowered with the field's own type, which lowering checks.
 fn generic_is_record(state: State, index: usize) -> Bool {
   match state.generics.get(index) {
-    Some(generic) => generic.bounds.any(bound -> match bound {
-      world.RecordBound { type_: declared, .. } => is_record_kind(declared),
-      _ => false,
-    }),
+    Some(generic) => generic.known && generic.name == "the field's type"
+      || generic.bounds.any(bound -> match bound {
+        world.RecordBound { type_: declared, .. } => is_record_kind(declared),
+        _ => false,
+      }),
     None => false,
   }
 }
@@ -2121,6 +2127,17 @@ fn names_type(mut state: State, written: WrittenExpression) -> Bool {
   }
 }
 
+/// Whether a written type argument starts from a variable, or applies a type to one that does: `k` and `[..]Row[T, k]` for a `Type` value `k` (SPEC.md 6.7).
+fn mentions_variable(state: State, written: WrittenExpression) -> Bool {
+  if place_root(state, written) is Some(_) {
+    return true
+  }
+  match written.form {
+    WrittenBracket { items, .. } => items.any(item -> mentions_variable(state, written: item)),
+    _ => false,
+  }
+}
+
 /// A generic type applied to arguments as a value of type `Type` (SPEC.md 6.7): `List[Int]`, or `Change[f.type_]`, whose argument is a value known while compiling. An argument that starts from a variable is a `Type` value; any other is a type.
 fn applied_type_value(
   mut state: State,
@@ -2129,7 +2146,7 @@ fn applied_type_value(
   items: []WrittenExpression,
 ) -> Typed {
   kind := type_of_types(state)
-  if items.all(item -> place_root(state, written: item) is None) {
+  if items.all(item -> !mentions_variable(state, written: item)) {
     typed := type_node(mut state, written: written(position, form: WrittenBracket { base, items }))
     return Typed { expression: typed.expression, type_: kind }
   }
@@ -2160,6 +2177,18 @@ fn applied_type_value(
   for item in items {
     if place_root(state, written: item) is Some(_) {
       mut arguments.push(check(mut state, written: item, expected: kind))
+    } else if mentions_variable(state, written: item) {
+      match item.form {
+        WrittenBracket { base: inner, items: inner_items } => mut arguments.push(
+          applied_type_value(
+            mut state,
+            position: item.position,
+            base:     inner,
+            items:    inner_items,
+          ).expression,
+        ),
+        _ => mut arguments.push(check(mut state, written: item, expected: kind)),
+      }
     } else {
       mut arguments.push(type_node(mut state, written: item).expression)
     }
@@ -4928,17 +4957,29 @@ fn record(
     declared: own,
     form:     RecordLiteral { base, fields: values },
   )
+  stored_as := match named_key {
+    Some(key) => constructed_type(state, member: key, own),
+    None => own,
+  }
   match named_key {
     Some(key) => Typed {
       expression: make(
         mut state,
         position,
-        declared: own,
+        declared: stored_as,
         form:     Construct { named: key, value: literal_node },
       ),
       type_: own,
     },
     None => Typed { expression: literal_node, type_: own },
+  }
+}
+
+/// The type a construction of `member` is stored with: the sum a type function made it in, applied to its arguments, so lowering makes that sum where the member is built (SPEC.md 6.7); else `own`.
+fn constructed_type(state: State, member: Id, own: Type) -> Type {
+  match state.world.members.get(member) {
+    Some(info) => info.made_in or own,
+    None => own,
   }
 }
 
@@ -5876,6 +5917,11 @@ fn field_get(
         _ := unify(mut state, left: called.type_, right: made)
       },
       None => {
+        if makes_record_field(state, record) {
+          bound_by_record(mut state, binder: field_binder)
+          _ := unify(mut state, left: called.type_, right: field_type)
+          return called
+        }
         if derived_contract(state) is None
           && !(top(state, declared: record) is TypeGeneric { .. }) {
           return refuse(
@@ -5892,24 +5938,127 @@ fn field_get(
   refuse(mut state, position, message: "core's `Field.get` is not known")
 }
 
-/// The type of the field a type function makes from a field of its argument whose own type is `field_type` (SPEC.md 6.6): the made field written `type_: G[f.type_]` has `G[field_type]`; written `type_: f.type_`, `field_type`. None when `record` is not a type function's application, or its field's type is written another way.
-fn made_field_type(state: State, record, field_type: Type) -> Type? {
+/// Whether the fields a type function applied in `record` makes are each of a record a type function makes, `type_: Row[T, k]` (SPEC.md 6.7): the field's type is then a record.
+fn makes_record_field(state: State, record: Type) -> Bool {
   key := match top(state, declared: record) {
     TypeNamed { key, .. } => key,
+    _ => return false,
+  }
+  value := match state.world.types.get(key) {
+    Some(info) => match info.shape {
+      world.FunctionShape { value } => value,
+      _ => return false,
+    },
+    None => return false,
+  }
+  written := written_field_type(state, node: walk.ExpressionNode(value)) or { return false }
+  match written.form {
+    TypeApplication { generic, .. } => match generic.form {
+      Global { key: made } => match state.world.types.get(made) {
+        Some(info) => match info.shape {
+          world.FunctionShape { value: made_value } => builds_record(state, value: made_value),
+          _ => false,
+        },
+        None => false,
+      },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether a type function's value is of core's `Record`: it makes a record type.
+fn builds_record(state: State, value: Expression) -> Bool {
+  match value.type_ {
+    Some(made) => match made.form {
+      Global { key } => key_is_core_record(state, key),
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// Whether a key is core's `Record`.
+fn key_is_core_record(state: State, key: Id) -> Bool {
+  state.world.names.get(key) == Some("Record")
+    && path_of(modules: state.world.table, module_id: key.module_id).package == "core"
+}
+
+/// Bounds the type parameter whose binder is `binder` by the kind `Record`, as `T: Record` does.
+fn bound_by_record(mut state: State, binder: usize) {
+  mut changed: []GenericBinder = []
+  for generic in state.generics {
+    if generic.binder == binder {
+      mut changed.push(
+        GenericBinder {
+          ...generic,
+          bounds: generic.bounds
+            + [world.RecordBound { type_: TypeRecord { fields: [], open: true } }],
+        },
+      )
+    } else {
+      mut changed.push(generic)
+    }
+  }
+  state.generics = changed
+}
+
+/// The type of the field a type function makes from a field of its argument whose own type is `field_type` (SPEC.md 6.6): the made field written `type_: G[f.type_]` has `G[field_type]`; written `type_: f.type_`, `field_type`. None when `record` is not a type function's application, or its field's type is written another way.
+fn made_field_type(state: State, record, field_type: Type) -> Type? {
+  (key, arguments) := match top(state, declared: record) {
+    TypeNamed { key, arguments } => (key, arguments),
     _ => return None,
   }
   value := match state.world.types.get(key)?.shape {
     world.FunctionShape { value } => value,
     _ => return None,
   }
-  written := written_field_type(state, node: walk.ExpressionNode(value))?
+  found := written_field_type(state, node: walk.ExpressionNode(value))?
+  written := match found.form {
+    If { then, otherwise, .. } => if over_list(state, arguments) {
+      branch_result(branch: then)
+    } else {
+      branch_result(branch: otherwise)
+    },
+    _ => found,
+  }
+  field_type_in(written, field_type)
+}
+
+/// A made field's written type with the field read (`f.type_`) taken as `field_type`: `ROA[[]f.type_]` is `ROA[List[field_type]]`. None for a type written another way.
+fn field_type_in(written: Expression, field_type: Type) -> Type? {
   match written.form {
-    TypeApplication { generic, .. } => match generic.form {
-      Global { key: generic_key } => TypeNamed { key: generic_key, arguments: [field_type] },
+    TypeApplication { generic, arguments } => match generic.form {
+      Global { key: generic_key } => {
+        mut read: []Type = []
+        for argument in arguments {
+          mut read.push(field_type_in(written: argument, field_type)?)
+        }
+        TypeNamed { key: generic_key, arguments: read }
+      },
       _ => None,
     },
     FieldAccess { .. } => field_type,
     _ => None,
+  }
+}
+
+/// Whether a type function's first argument is a list: the branch `if A.name == "List"` of its field types takes (`ROA[[]T]`, SPEC.md 12.13).
+fn over_list(state: State, arguments: []Type) -> Bool {
+  match arguments.get(0) {
+    Some(first) => match top(state, declared: first) {
+      TypeNamed { key, .. } => key == state.core.list,
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// The value a branch gives: a block's result, or the branch itself.
+fn branch_result(branch: Expression) -> Expression {
+  match branch.form {
+    Block { result, .. } => result,
+    _ => branch,
   }
 }
 

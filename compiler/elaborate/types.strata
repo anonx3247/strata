@@ -613,7 +613,7 @@ pub fn fits(mut solver: Solver, world: World, core: CoreKeys, actual, expected: 
     ),
     _ => (),
   }
-  match flattened_members(world, declared: wanted) {
+  match flattened_members(world, declared: settled(solver, declared: wanted)) {
     Some(wanted_members) => {
       match given {
         TypeNamed { key, arguments } => match wanted {
