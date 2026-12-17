@@ -3943,7 +3943,6 @@ fn made_sum_words(mut l: Lowering) -> Dict[Id, usize] {
                   fits = fits && stored_in_words(mut l, type_: field.type_)
                   mut types.push(field.type_)
                 }
-                fits = fits && counted_among(mut l, types) <= counted_limit()
                 widest = widest.max(slot_words(record_slots(mut l, types)))
               },
               None => {},
