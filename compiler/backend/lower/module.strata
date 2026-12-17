@@ -403,6 +403,8 @@ use stored.index.{
   head_key,
   core_key,
   entry_of,
+  with_types_made,
+  FIRST_MADE_TAG,
   name_of,
   integer_name,
   primitive_for_subject,
@@ -1485,6 +1487,19 @@ fn tag_in(mut l: Lowering, mut f: Frame, value: ValueIndex, type_: Expression) -
     None => {
       mut found: []MemberShape = []
       member_shapes(mut l, type_, mut found)
+      mut tags: Set[Int] = Set {}
+      for shape in found {
+        if shape.tag >= FIRST_MADE_TAG {
+          mut tags.insert(shape.tag)
+        }
+      }
+      if tags.len() != found.filter(shape -> shape.tag >= FIRST_MADE_TAG).len() {
+        named := type_key(type_, table: l.index.table)
+        report(
+          mut l,
+          message: f"two members of {named} take the same tag: rename one of its made members",
+        )
+      }
       mut l.batch.member_shapes.insert(key, value: found)
       found
     },
@@ -8177,6 +8192,22 @@ fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
     SumType { members } => members,
     _ => [],
   }
+  mut tags: []Int = []
+  for member in members {
+    mut tags.append(tags_of(index: l.index, type_: member))
+  }
+  first_tag := tags.get(0) or 0
+  if tags.len() == members.len()
+    && (0..tags.len()).all(position -> tags[position] == first_tag + position.to_int()) {
+    first := constant(b: mut f.builder, value: first_tag)
+    return emit_word_arithmetic(
+      b:        mut f.builder,
+      gives:    Word,
+      operator: WrappingSubtract,
+      left:     tag,
+      right:    first,
+    )
+  }
   mut place := constant(b: mut f.builder, value: 0)
   mut at := 0
   for member in members {
@@ -13110,6 +13141,8 @@ fn lower_function_call(
     Some(item) => {
       list := values.get(0) or ValueIndex(0)
       index := values.get(1) or ValueIndex(0)
+      list_slot := kept(mut f, value: list)
+      index_slot := kept(mut f, value: index)
       if entered == routine {
         count_routine := core_routine(mut l, name: "core:collections.block_count", arguments: [])
         count := emit_call_named(
@@ -13125,9 +13158,12 @@ fn lower_function_call(
           left:       index,
           right:      count,
         )
-        check(mut l, mut f, value: within, message: "a list read past its end")
+        in_range := emit_bit_word(b: mut f.builder, gives: Word, value: within)
+        check(mut l, mut f, value: in_range, message: "a list read past its end")
       }
-      lower_item(mut l, mut f, name: "item_load", item, values: [list, index])
+      list_now := read_slot(mut f, slot: list_slot)
+      index_now := read_slot(mut f, slot: index_slot)
+      lower_item(mut l, mut f, name: "item_load", item, values: [list_now, index_now])
     },
     None => emit_call_named(b: mut f.builder, gives: Word, function: entered, arguments: values),
   }
@@ -17917,7 +17953,10 @@ fn lower_pending(mut _l: Lowering) {
               merged_since += 1
             }
             merge_batch_types(l: mut _l, batch: ended_batch.types)
-            if merged_since * 4 > _l.lowered_apart.len() + workers * 64 {
+            types_made := _l.index.made.len() + _l.index.made_on_the_way.len()
+            _l.index = with_types_made(index: _l.index, other: ended_batch.index)
+            made_more := _l.index.made.len() + _l.index.made_on_the_way.len() > types_made
+            if made_more || merged_since * 4 > _l.lowered_apart.len() + workers * 64 {
               context = lowering_context(mut _l)
               merged_since = 0
             }
@@ -17985,16 +18024,19 @@ fn lowered_batch(
     overlay: types_overlay(types: context.held().types),
     machine: Dict {},
   }
+  mut index := context.held().index
   for instance in batch.held() {
-    mut results.push(lower_apart(context: context.held(), position, instance, mut carried))
+    (lowered, grown) := lower_apart(context: context.held(), position, instance, mut carried, index)
+    mut results.push(lowered)
+    index = grown
     position += 1
   }
   _ := finished.send(number)
-  BatchLowered { instances: results, types: carried }
+  BatchLowered { instances: results, types: carried, index }
 }
 
 /// What a batch's task gives: each instance lowered, and what it worked out by type id.
-type BatchLowered = { instances: []InstanceLowered, types: BatchTypes }
+type BatchLowered = { instances: []InstanceLowered, types: BatchTypes, index: Index }
 
 /// Adds what a batch worked out by type id to `l`'s: its overlay merged into `l.types`, its machine types renumbered.
 fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
@@ -18028,26 +18070,27 @@ fn fold_found(mut _l: Lowering) {
   _l.released = Dict {}
 }
 
-/// One instance lowered on its own from `context`: what it adds to the program.
+/// One instance lowered on its own from `context` and `index`, the types made before it in its batch: what it adds to the program, and the index with the types it made.
 fn lower_apart(
   context: Lowering,
   position: usize,
   instance: Instance,
   mut carried: BatchTypes,
-) -> InstanceLowered {
+  index: Index,
+) -> (InstanceLowered, Index) {
   match context.replayed.get(instance.name) {
     Some(done) => if !lowered_again(l: context, instance)
       && done.kind_lookups.all(
         lookup -> (context.earlier.kinds.get(lookup.key) is Some(_)) == lookup.earlier,
       ) {
-      return done
+      return (done, index)
     },
     None => {},
   }
-  mut l := Lowering { ...context, batch: carried }
+  mut l := Lowering { ...context, index, batch: carried }
   lower_instance(mut l, instance)
   carried = l.batch
-  InstanceLowered {
+  lowered := InstanceLowered {
     name: instance.name,
     routines: l.routines,
     texts: l.texts,
@@ -18063,6 +18106,7 @@ fn lower_apart(
     view_found: l.view_found,
     kind_lookups: l.kind_lookups,
   }
+  (lowered, l.index)
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.

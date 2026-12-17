@@ -5,7 +5,7 @@ use syntax.tree
 use syntax.tree.{Id, ModulePath, Expression, ParameterMode}
 use stored.types.{structural_id, type_identity}
 use stored.index.{Index, MadeRecord, MadeSum, MadeField}
-use stored.evaluate.{made_type, unevaluated_text}
+use stored.evaluate.{Evaluated, made_type_once, unevaluated_text}
 
 pub type World = {
   pub modules: []ModulePath,
@@ -36,6 +36,8 @@ pub type World = {
   pub capability_types: Dict[Id, Bool],
   /// The program's index for applying type functions (SPEC.md 6.7): the dependencies' definitions, and the package's once its type functions and what they call are elaborated. None while they are not.
   pub index: Index? = None,
+  /// What applying type functions over `index` found so far.
+  pub evaluated: Evaluated = Evaluated {},
   /// The shape each type function applied so far makes, by `made_key`: its key and its arguments' keys.
   pub made: Dict[String, TypeShape] = Dict {},
   /// For each named type: the contracts it derives (`derive C for`), each through the contract's `derived impl` (SPEC.md 6.6).
@@ -1070,7 +1072,8 @@ pub fn made_shape(world: World, function: Id, arguments: []Type) -> TypeShape ! 
     Some(shape) => return shape,
     None => (),
   }
-  made := made_shape_and_members(world, function, arguments)!
+  mut own := world
+  made := made_shape_and_members(world: mut own, function, arguments)!
   made.shape
 }
 
@@ -1078,7 +1081,11 @@ pub fn made_shape(world: World, function: Id, arguments: []Type) -> TypeShape ! 
 pub type MadeShape = { pub shape: TypeShape, pub members: []MemberInfo }
 
 /// The shape the type function `function` makes for `arguments` and the members it makes, computed by the evaluator over `index`. An error says why it can't be.
-pub fn made_shape_and_members(world: World, function: Id, arguments: []Type) -> MadeShape ! String {
+pub fn made_shape_and_members(
+  mut world: World,
+  function: Id,
+  arguments: []Type,
+) -> MadeShape ! String {
   index := world.index or {
     return "a type function is applied only in function bodies and in the signatures of a package that doesn't define it yet"
   }
@@ -1088,9 +1095,11 @@ pub fn made_shape_and_members(world: World, function: Id, arguments: []Type) -> 
       stored_of(declared: argument) or { return "a type function's arguments must be known types" },
     )
   }
-  made := made_type(index, function, arguments: stored_arguments) except reason {
-    return unevaluated_text(reason)
-  }
+  mut evaluated := world.evaluated
+  world.evaluated = Evaluated {}
+  found := made_type_once(index, function, arguments: stored_arguments, mut evaluated)
+  world.evaluated = evaluated
+  made := found except reason { return unevaluated_text(reason) }
   match made {
     MadeRecord(fields) => MadeShape {
       shape: RecordShape { fields: field_infos(fields)! },

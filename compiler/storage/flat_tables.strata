@@ -5,7 +5,7 @@
 use std.mapped.{MappedFile, items_of_bytes, word_at, numbers_at}
 use syntax.tree.{Id, Module, LiteralNumber, Variance, ParameterMode, ForeignLanguage, Procedure}
 use storage.flat_part.{PartReading, pad_to_word}
-use core.flat.{Flat, Tables, Children, node_kinds}
+use core.flat.{Flat, Tables, Children}
 use syntax.codec.{
   TreeEncode,
   TreeDecode,
@@ -275,22 +275,40 @@ impl StoredColumn for []Procedure {
   }
 }
 
-/// Adds a definition's tree: its node and child counts to the tree codec, then its kinds, children and each node kind's table.
-pub fn put_flat[T](tree: Flat[T, Never], mut writer: ColumnWriter) {
+/// A tree and the node it is the tree of, which need not be its last.
+pub type RootedTree[T] = { pub root: u32, pub tree: Flat[T, Never] }
+
+/// The places in their table of the rows of each node kind, by kind, in the order of the nodes.
+fn rows_by_kind(kinds: []u8, rows: []u32) -> [][]usize {
+  mut places: [][]usize = [[] for _ in 0..256]
+  for (id, kind) in kinds.enumerate() {
+    place: u32 = rows.get(id) or 0
+    mut places[usize(kind)].push(usize(place))
+  }
+  places
+}
+
+/// Adds a definition's tree: its root and its node and child counts to the tree codec, then its kinds, children and each node kind's rows, in the order of their nodes.
+pub fn put_flat[T](rooted: RootedTree[T], mut writer: ColumnWriter) {
+  tree := rooted.tree
   writer.at = 0
+  put_number(writer: mut writer.coded, value: u64(rooted.root))
   put_number(writer: mut writer.coded, value: u64(tree.kinds.len()))
   put_number(writer: mut writer.coded, value: u64(tree.children.len()))
   tree.kinds.put_column(mut writer)
   tree.children.put_column(mut writer)
+  places := rows_by_kind(kinds: tree.kinds, rows: tree.rows)
+  mut kind: usize = 0
   for table in Tables[T, Never].fields {
-    put_table(rows: table.get(tree.tables), mut writer)
+    put_table(rows: table.get(tree.tables), places: places.get(kind) or [], mut writer)
+    kind += 1
   }
 }
 
-/// Adds a node kind's table, column by column.
-fn put_table[R: Record](rows: []R, mut writer: ColumnWriter) {
+/// Adds the rows of a node kind's table at `places`, column by column.
+fn put_table[R: Record](rows: []R, places: []usize, mut writer: ColumnWriter) {
   for column in R.fields {
-    [column.get(row) for row in rows].put_column(mut writer)
+    [column.get(rows[place]) for place in places].put_column(mut writer)
   }
 }
 
@@ -306,9 +324,10 @@ fn take_table[R: Record](empty: []R, mut reader: ColumnReader, count: usize) -> 
   [columns[index] for index in 0..count]
 }
 
-/// The next definition's tree; each node's row is its place among the nodes of its kind before it.
-pub fn take_flat[T](mut reader: ColumnReader) -> Flat[T, Never] ! TreeDecodeError {
+/// The next definition's tree; each node's row is its place among the nodes of its kind before it, 0 for a kind with no field.
+pub fn take_flat[T](mut reader: ColumnReader) -> RootedTree[T] ! TreeDecodeError {
   reader.at = 0
+  root := take_number(reader: mut reader.coded)!
   node_number := take_number(reader: mut reader.coded)!
   child_number := take_number(reader: mut reader.coded)!
   node_count := usize(node_number)
@@ -317,20 +336,24 @@ pub fn take_flat[T](mut reader: ColumnReader) -> Flat[T, Never] ! TreeDecodeErro
   no_children: []u32 = []
   kinds := no_kinds.take_column(mut reader, count: node_count)
   children := no_children.take_column(mut reader, count: child_count)
+  mut names: []String = []
+  for table in Tables[T, Never].fields {
+    mut names.push(table.name)
+  }
   mut rows: []u32 = list_with_room(room: kinds.len())
-  mut seen: []usize = []
+  mut row_counts: Dict[String, usize] = Dict {}
+  mut seen: []usize = [0 for _ in 0..256]
   for kind in kinds {
     place := usize(kind)
-    while seen.len() <= place {
-      mut seen.push(0)
+    if place < names.len() {
+      mut rows.push(u32(seen[place]) except 0)
+      seen[place] += 1
+    } else {
+      mut rows.push(0)
     }
-    mut rows.push(u32(seen[place]) except 0)
-    seen[place] += 1
   }
-  names := [kind.name for kind in node_kinds(root: T, kept: Never)]
-  mut row_counts: Dict[String, usize] = Dict {}
-  for (place, count) in seen.enumerate() {
-    mut row_counts.set(key: names.get(place) or "", value: count)
+  for (place, name) in names.enumerate() {
+    mut row_counts.set(key: name, value: seen.get(place) or 0)
   }
   empty: Flat[T, Never] = empty()
   tables: Tables[T, Never] = Tables[T, Never] { table: take_table(
@@ -340,7 +363,7 @@ pub fn take_flat[T](mut reader: ColumnReader) -> Flat[T, Never] ! TreeDecodeErro
   ) for table in Tables[T, Never].fields }
   match reader.failed {
     Some(error) => Err(error),
-    None => Ok(Flat { kinds, rows, children, tables }),
+    None => Ok(RootedTree { root: u32(root) except 0, tree: Flat { kinds, rows, children, tables } }),
   }
 }
 
@@ -350,7 +373,7 @@ pub fn tables_part[T](
   key_names: Dict[u64, String],
   module_id: u32,
   module: Module,
-  trees: []Flat[T, Never],
+  trees: []RootedTree[T],
 ) -> []u8 {
   mut writer := ColumnWriter {
     coded: TreeWriter {
@@ -365,7 +388,7 @@ pub fn tables_part[T](
   Module { ...module, definitions: [] }.encode(writer: mut writer.coded)
   put_number(writer: mut writer.coded, value: u64(trees.len()))
   for tree in trees {
-    put_flat(tree, mut writer)
+    put_flat(rooted: tree, mut writer)
   }
   mut whole := TreeWriter { ...writer.coded, out: [], by_place: false }
   put_key_table(writer: mut whole, keys: writer.coded.keys_written)
@@ -394,7 +417,7 @@ pub fn tables_part[T](
 }
 
 /// A module's part read back: its tree without its definitions, and its definitions' trees.
-pub fn read_tables_part[T](reading: PartReading) -> (Module, []Flat[T, Never]) ! TreeDecodeError {
+pub fn read_tables_part[T](reading: PartReading) -> (Module, []RootedTree[T]) ! TreeDecodeError {
   lying := items_of_bytes(bytes: reading.bytes)
   if reading.from + 8 > reading.bytes.len() {
     return Err(EndOfBytes)
@@ -439,7 +462,7 @@ pub fn read_tables_part[T](reading: PartReading) -> (Module, []Flat[T, Never]) !
     read: [0 for _ in 0..block_count],
     coded,
   }
-  mut trees: []Flat[T, Never] = list_with_room(room: definition_count)
+  mut trees: []RootedTree[T] = list_with_room(room: definition_count)
   for _ in 0..definition_count {
     mut trees.push(take_flat(mut reader)!)
   }
@@ -474,6 +497,7 @@ type Sample =
   | Word { text: String, key: Id }
   | Pair { left: Sample, right: Sample? }
   | Many { items: []Sample, count: u32 }
+  | Nothing
 
 /// A module with a doc and nothing else.
 fn documented_module(doc: []String) -> Module {
@@ -488,16 +512,18 @@ fn documented_module(doc: []String) -> Module {
   }
 }
 
-/// Whether two trees hold the same nodes, node for node.
-fn same_nodes(written, read_back: Flat[Sample, Never]) -> Bool {
-  written.kinds == read_back.kinds
-    && written.rows == read_back.rows
-    && written.children == read_back.children
-    && (0..written.len()).all(id -> written[u32(id) except 0] == read_back[u32(id) except 0])
+/// Whether two trees have the same root and hold the same nodes, node for node.
+fn same_nodes(written, read_back: RootedTree[Sample]) -> Bool {
+  written.root == read_back.root
+    && written.tree.kinds == read_back.tree.kinds
+    && written.tree.children == read_back.tree.children
+    && (0..written.tree.len()).all(
+      id -> written.tree[u32(id) except 0] == read_back.tree[u32(id) except 0],
+    )
 }
 
 /// Whether a part written of `trees` reads back as them and their module.
-fn part_reads_back(trees: []Flat[Sample, Never]) -> Bool {
+fn part_reads_back(trees: []RootedTree[Sample]) -> Bool {
   module := documented_module(doc: ["a sample"])
   part: []u8 = tables_part(
     module_paths: ["sample"],
@@ -506,7 +532,7 @@ fn part_reads_back(trees: []Flat[Sample, Never]) -> Bool {
     module,
     trees,
   )
-  read: (Module, []Flat[Sample, Never]) ! TreeDecodeError = read_tables_part(
+  read: (Module, []RootedTree[Sample]) ! TreeDecodeError = read_tables_part(
     reading: PartReading {
       module_numbers: Dict { "sample": 0 },
       named_keys: Dict {},
@@ -527,13 +553,27 @@ test a_part_reads_back_as_written {
   mut tree: Flat[Sample, Never] = empty()
   one: u32 = mut tree.push(node: Leaf { value: -12345678901234567890 })
   word: u32 = mut tree.push(node: Word { text: "two", key: Id { module_id: 0, id: 7 } })
+  none: u32 = mut tree.push(node: Nothing)
   pair: u32 = mut tree.push(node: Pair { left: one, right: word + 1 })
-  items := mut tree.push_children(ids: [pair, one, word])
-  _ := mut tree.push(node: Many { items, count: 3 })
+  items := mut tree.push_children(ids: [pair, one, none])
+  root: u32 = mut tree.push(node: Many { items, count: 3 })
   mut second: Flat[Sample, Never] = empty()
   _ := mut second.push(node: Leaf { value: 0 })
-  assert part_reads_back(trees: [tree, second])
+  assert part_reads_back(
+    trees: [RootedTree { root, tree }, RootedTree { root: 0, tree: second }],
+  )
   assert part_reads_back(trees: [])
+}
+
+test a_changed_tree_reads_back {
+  mut tree: Flat[Sample, Never] = empty()
+  root: u32 = mut tree.push(node: Pair { left: 0, right: 0 })
+  first: u32 = mut tree.push(node: Leaf { value: 1 })
+  second: u32 = mut tree.push(node: Leaf { value: 2 })
+  tree[first] = Nothing
+  tree[first] = Leaf { value: 3 }
+  tree[root] = Pair { left: first, right: second + 1 }
+  assert part_reads_back(trees: [RootedTree { root, tree }])
 }
 
 test numbers_are_read_where_they_lie {

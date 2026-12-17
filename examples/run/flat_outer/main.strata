@@ -17,11 +17,18 @@ type Mode =
 type Expression =
   | Number { value: Int }
   | Add { left: Expression, right: Expression }
+  | Nested(Wrapped)
+
+/// An expression known only through members that wrap one payload.
+type Wrapped =
+  | Unwrapped
+  | Again(Wrapped)
 
 /// The sum of the numbers in the subtree of the node `id`.
 fn numbers_under(tree: Flat[Function, Never], id: u32) -> Int {
   own := match tree[id] {
     Number { value } => value,
+    Unwrapped => 10,
     _ => 0,
   }
   tree.references(id).fold(start: own, combine: (sum: Int, child: u32) -> sum + numbers_under(tree, id: child))
@@ -37,6 +44,10 @@ fn main(cap console: Console) {
   listed := mut tree.push_children(ids: [parameter])
   whole := mut tree.push(node: Function { name: "f", parameters: listed, body: body + 1 })
   console.print(f"{tree.len()} {numbers_under(tree, id: whole)} {numbers_under(tree, id: body)}")
+  innermost := mut tree.push(node: Unwrapped)
+  again := mut tree.push(node: Again(innermost))
+  nested := mut tree.push(node: Nested(again))
+  console.print(f"{numbers_under(tree, id: nested)}")
   match tree[whole] {
     Function { name, parameters, .. } => console.print(f"{name} {parameters.count}"),
     _ => console.print("no function"),

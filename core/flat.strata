@@ -3,25 +3,43 @@
 /// The types of `root`'s family (SPEC.md 12.13): `root`, and each record or sum it reaches through fields, members, list elements and options whose values may nest without bound. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
   reached := reached_from(pending: [root], at: 0, reached: [], kept)
-  nesting := nesting_types(types: reached)
-  reached.filter(t -> t.name == root.name || holds_type(types: nesting, type_: t))
+  resting := resting_types(types: reached, kept, found: [])
+  reached.filter(t -> t.name == root.name || !holds_type(types: resting, type_: t))
 }
 
-/// The types of `types` that name one of them in a part, and so on without end: those that reach a recursive type, or are one.
-fn nesting_types(types: []Type) -> []Type {
-  left := types.filter(t -> parts_of(type_: t).any(part -> mentions(part, types)))
-  if left.len() == types.len() {
-    types
+/// `found` and the types of `types` whose values nest to a bounded depth: those whose every part is one (`rests`).
+fn resting_types(types: []Type, kept: Type, found: []Type) -> []Type {
+  more := resting_from(types, at: 0, kept, found)
+  if more.len() == found.len() {
+    found
   } else {
-    nesting_types(types: left)
+    resting_types(types, kept, found: more)
   }
 }
 
-/// Whether `part` is one of `types`, or a list or option of one, at any depth.
-fn mentions(part: Type, types: []Type) -> Bool {
-  holds_type(types, type_: part)
-    || (part.name == "List" || part.name == "Option")
-      && part.parameters.any(element -> mentions(part: element, types))
+/// `found` and the types of `types` from its place `at` on whose every part rests, the last read first: a type's parts are reached after it.
+fn resting_from(types: []Type, at: usize, kept: Type, found: []Type) -> []Type {
+  match types.get(at) {
+    Some(t) => {
+      later := resting_from(types, at: at + 1, kept, found)
+      if !holds_type(types: later, type_: t)
+        && parts_of(type_: t).all(part -> rests(part, resting: later, kept)) {
+        joined(first: later, second: [t])
+      } else {
+        later
+      }
+    },
+    None => found,
+  }
+}
+
+/// Whether values of `part` hold only values of `resting` and kept or built-in ones.
+fn rests(part: Type, resting: []Type, kept: Type) -> Bool {
+  match part.kind {
+    SumKind { .. } => is_kept(type_: part, kept) || holds_type(types: resting, type_: part),
+    RecordKind { .. } => is_kept(type_: part, kept) || holds_type(types: resting, type_: part),
+    _ => parts_of(type_: part).all(inner -> rests(part: inner, resting, kept)),
+  }
 }
 
 /// `first` then `second`.
@@ -112,17 +130,20 @@ fn wrapper_fields(types: []Type) -> []Field {
 pub type Kinds[T, Kept] = Record {
   fields: kind_fields(
     types:    [f.type_ for f in Family[T, Kept].fields],
-    wrappers: [f.type_ for f in Wrappers[T, Kept].fields],
+    wrappers: Wrappers[T, Kept].fields,
   ),
 }
 
-/// `Kinds`' fields: each record member of a sum of `types`, and each record of them that is none of `wrappers`.
-fn kind_fields(types, wrappers: []Type) -> []Field {
-  unwrapped := types.filter(t -> !holds_type(types: wrappers, type_: t))
-  [Field { name: k.name, type_: k, public: true } for k in kinds_of(
-    types: unwrapped,
-    at:    0,
-    found: [],
+/// `Kinds`' fields: each member of a sum of `types`, and each record of them that is none of `wrappers`' types; those with fields first, then those with none.
+fn kind_fields(types: []Type, wrappers: []Field) -> []Field {
+  wrapping := [f.type_ for f in wrappers]
+  unwrapped := types.filter(t -> !holds_type(types: wrapping, type_: t))
+  kinds := kinds_of(types: unwrapped, at: 0, found: [])
+  with_fields := kinds.filter(k -> fields_in_family(kind: k, wrappers).len() != 0)
+  atoms := kinds.filter(k -> fields_in_family(kind: k, wrappers).len() == 0)
+  [Field { name: k.name, type_: k, public: true } for k in joined(
+    first:  with_fields,
+    second: atoms,
   )]
 }
 
@@ -405,24 +426,19 @@ impl[T, Kept] Flat[T, Kept] {
     ensures it.to_int() == old self.len().to_int() && self.len() == old self.len() + 1 {
     id := u32(self.kinds.len()) except 0
     kind := member_of(node)
+    mut self.kinds.push(u8(kind) except 0)
     mut place: usize = 0
-    for k in view_members(root: T, kept: Kept) {
+    for table in Tables[T, Kept].fields {
       if place == kind {
-        if k.kind is AtomKind {
-          mut self.rows.push(0)
-        }
-        for f in Tables[T, Kept].fields {
-          if f.name == k.name {
-            mut rows := f.take(mut self.tables)
-            mut self.rows.push(u32(rows.len()) except 0)
-            mut rows.push(k.row_of(node))
-            f.set(mut self.tables, rows)
-          }
-        }
-        mut self.kinds.push(u8(place) except 0)
+        mut rows := table.take(mut self.tables)
+        mut self.rows.push(u32(rows.len()) except 0)
+        mut rows.push(Member { name: table.name, kind: AtomKind }.row_of(node))
+        table.set(mut self.tables, rows)
+        return id
       }
       place += 1
     }
+    mut self.rows.push(0)
     id
   }
   /// Appends `ids` to `children` and gives their range, for a list field of a node to push.
@@ -515,17 +531,16 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
     kind := usize(self.kinds[usize(key)])
     row := self.rows[usize(key)]
     mut place: usize = 0
-    for k in view_members(root: T, kept: Kept) {
+    for table in Tables[T, Kept].fields {
       if place == kind {
-        for f in Tables[T, Kept].fields {
-          if f.name == k.name {
-            read := f.get(self.tables)[usize(row)]
-            return k.make(read)
-          }
-        }
-        if k.kind is AtomKind {
-          return k.make(())
-        }
+        read := table.get(self.tables)[usize(row)]
+        return Member { name: table.name, kind: AtomKind }.make(read)
+      }
+      place += 1
+    }
+    for k in atom_members(root: T, kept: Kept) {
+      if place == kind {
+        return k.make(())
       }
       place += 1
     }
@@ -534,30 +549,30 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
   fn set(mut self, key: u32, value: View[T, Kept]) {
     kind := member_of(value)
     same_kind := self.kinds[usize(key)].to_int() == kind.to_int()
+    self.kinds[usize(key)] = u8(kind) except 0
     mut place: usize = 0
-    for k in view_members(root: T, kept: Kept) {
+    for table in Tables[T, Kept].fields {
       if place == kind {
-        if k.kind is AtomKind {
-          self.rows[usize(key)] = 0
+        rows := table.take(mut self.tables)
+        row := Member { name: table.name, kind: AtomKind }.row_of(value)
+        if same_kind {
+          changed := replaced(rows, place: self.rows[usize(key)], row)
+          table.set(mut self.tables, changed)
+        } else {
+          self.rows[usize(key)] = u32(rows.len()) except 0
+          table.set(mut self.tables, pushed(rows, row))
         }
-        for f in Tables[T, Kept].fields {
-          if f.name == k.name {
-            rows := f.take(mut self.tables)
-            if same_kind {
-              changed := replaced(rows, place: self.rows[usize(key)], row: k.row_of(value))
-              f.set(mut self.tables, changed)
-            } else {
-              self.rows[usize(key)] = u32(rows.len()) except 0
-              grown := pushed(rows, row: k.row_of(value))
-              f.set(mut self.tables, grown)
-            }
-          }
-        }
-        self.kinds[usize(key)] = u8(place) except 0
+        return
       }
       place += 1
     }
+    self.rows[usize(key)] = 0
   }
+}
+
+/// The members of `View[T, Kept]` with no field, which come last.
+fn atom_members(root, kept: Type) -> []Member {
+  view_members(root, kept).filter(k -> k.kind is AtomKind)
 }
 
 /// A node pushed reads back as it was pushed.

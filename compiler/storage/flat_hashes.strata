@@ -209,10 +209,11 @@ impl HashedReference for Children {
   }
 }
 
-/// The hashes of a definition's tree, its root the last node: the interface's, of the root's digest, each body it holds counted but not read; the code's, of the interface hash and the digest of each body, in the order of the nodes that hold them.
+/// The hashes of the tree of the node `root`, whose bodies may come after it: the interface's, of the root's digest, each body it holds counted but not read; the code's, of the interface hash and the digest of each body, in the order of the nodes that hold them.
 pub fn flat_hashes[T](
   own: Own,
-  tree: Flat[T, Never] where it.len() > 0,
+  tree: Flat[T, Never],
+  root: u32 where it.to_int() < tree.len().to_int(),
   shape: HashedShape,
 ) -> EntryHashes {
   mut digests := Digests {}
@@ -226,7 +227,7 @@ pub fn flat_hashes[T](
     mut digests.second.push(digest.second)
   }
   mut hash := word_hash()
-  take_digest(mut hash, digests, id: u32(tree.len() - 1) except 0)
+  take_digest(mut hash, digests, id: root)
   interface_hash := finished(hash)
   hash = word_hash()
   take_hash(mut hash, taken: interface_hash)
@@ -306,6 +307,7 @@ fn sample_hashes(tree: Flat[Sample, Never]) -> EntryHashes {
       table: Modules { paths: [], numbers: Dict {} },
     },
     tree,
+    root: u32(tree.len() - 1) except 0,
     shape: HashedShape {
       bodies: [BodyField { kind: "Routine", field: "body" }],
       left_out: ["place"],
