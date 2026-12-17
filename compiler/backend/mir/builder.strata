@@ -12,6 +12,7 @@ use backend.mir.{
   Kind,
   Plain,
   Counted,
+  CountedBy,
   Word,
   Wide,
   is_held_type,
@@ -190,13 +191,38 @@ pub fn new_builder(name: String, parameters: usize) -> Builder {
 
 /// Says a value is counted, with its type's release routine. A value already given a kind keeps it.
 pub fn set_kind(mut b: Builder, value: ValueIndex, kind: Kind) {
-  if kind is Counted && value.value < b.values && (b.value_kinds.get(value.value) or 0) == 0 {
-    number := kind_number(code: mut b.code, kind)
+  counted := by_value_release(kind)
+  if !(counted is Plain) && value.value < b.values && (b.value_kinds.get(value.value) or 0) == 0 {
+    number := kind_number(code: mut b.code, kind: counted)
     while b.value_kinds.len() <= value.value {
       mut b.value_kinds.push(0)
     }
     mut b.value_kinds.put(index: value.value, item: number)
     ()
+  }
+}
+
+/// The first part of the release name a value counted by a release held in a parameter is given while lowering: the parameter's number follows.
+pub fn by_value_release_prefix() -> String {
+  "strata$shape_release#"
+}
+
+/// `kind`, with a release named by `by_value_release_prefix` made `CountedBy` the parameter it names.
+pub fn by_value_release(kind: Kind) -> Kind {
+  match kind {
+    Counted { release } => if release.starts_with(by_value_release_prefix()) {
+      written := release.slice(from: by_value_release_prefix().byte_len(), to: release.byte_len())
+      match written.parse_int() {
+        Some(parameter) => match usize(parameter) {
+          Ok(at) => CountedBy { release: ValueIndex(at) },
+          Err(_) => kind,
+        },
+        None => kind,
+      }
+    } else {
+      kind
+    },
+    _ => kind,
   }
 }
 
@@ -1001,7 +1027,7 @@ pub fn finish_code(_builder: Builder) -> Code {
     value_kinds: [],
     slot_kinds: [],
     slot_types: b.slot_types,
-    result_kind: b.result_kind,
+    result_kind: by_value_release(kind: b.result_kind),
     by_hand: b.by_hand,
     lends: b.lends,
     uncounted: b.uncounted,

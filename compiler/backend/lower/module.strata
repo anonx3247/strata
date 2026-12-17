@@ -279,6 +279,7 @@ use backend.mir.{
   set_first,
 }
 use backend.mir.builder.{
+  by_value_release_prefix,
   is_word_constant,
   Builder,
   new_builder,
@@ -587,7 +588,17 @@ type Instance = {
   known: Dict[usize, KnownValue] = Dict {},
   /// The positions of its `[..]T` parameters taken as views (SPEC.md 12.6, `takes_view`): each is two words, the word its element 0 is read from as an array's, and its length.
   views: Set[usize] = Set {},
+  /// For the routine of a shape (`shape_key`), lowered for its first instance's type arguments: what it takes beyond them.
+  shape: ShapePlan? = None,
+  /// For an instance of a shared shape: the routine it calls, and what it gives it beyond its own arguments.
+  thunk_of: ThunkPlan? = None,
 }
+
+/// What a shape's routine takes beyond its instance's parameters: the address of each release routine its type arguments' counted user types are released by, in order, as one more parameter each; and the texts naming those types, which must not be left in it.
+type ShapePlan = { releases: []String, mentions: []String, keys: Set[Id] }
+
+/// How an instance of a shared shape calls its routine: the routine, the release routines of its own counted user types (in the order of the shape's `releases`), and whether the routine lends its result.
+type ThunkPlan = { shared: String, releases: []String, lends: Bool }
 
 /// The key that, in a build's checks left out, leaves out every run-time check, proven or not (`checks = "none"` in strata.toml, or `build --unchecked`; SPEC.md 8.1).
 pub fn every_check() -> String {
@@ -703,6 +714,18 @@ type Lowering = {
   shapes: Dict[String, ShapeVerdict] = Dict {},
   /// How many instances of each shape were asked for.
   shape_instances: Dict[String, usize] = Dict {},
+  /// The texts naming the user types a shape's routine was lowered for, by the shape.
+  shape_mentions: Dict[String, []String] = Dict {},
+  /// The instances waiting for each shape's verdict, in the order asked for.
+  shape_waiting: Dict[String, []Instance] = Dict {},
+  /// For the routine of a shape being lowered: its first instance's release routines, each released through the parameter past the instance's own at its position.
+  shape_releases: []String = [],
+  /// The number of the first of those parameters.
+  shape_first: usize = 0,
+  /// For the routine of a shape being lowered: the keys of its first instance's user types.
+  shape_keys: Set[Id] = Set {},
+  /// Whether the routine of a shape being lowered asked a primitive about one of `shape_keys`, which may answer per type.
+  shape_dependent: Bool = false,
   /// The packages' types by id, frozen before the batches start.
   types: Types = Types {
     table: empty_table(),
@@ -843,6 +866,8 @@ type InstanceLowered = {
   /// What `takes_view` found while lowering it.
   view_found:   []ViewFound,
   kind_lookups: []KindLookup,
+  /// For the routine of a shape: `Lowering.shape_dependent`.
+  shape_dependent: Bool = false,
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -1442,10 +1467,35 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// The kind of the values of a type: plain for a machine integer, a sum of atoms and the empty tuple; counted for everything held in a block, with the routine that releases it. A type lowering could not find is plain: its values are only passed on.
 fn kind_of(mut l: Lowering, given: Expression) -> Kind {
-  match kind_key_of(mut l, given) {
+  kind := match kind_key_of(mut l, given) {
     PlainKey => Plain,
     TypeKey { key, type_ } => kind_by_key(mut l, key, type_),
   }
+  match kind {
+    Counted { release } => match position_in(items: l.shape_releases, item: release) {
+      Some(at) => Counted { release: shape_release_name(parameter: l.shape_first + at) },
+      None => kind,
+    },
+    _ => kind,
+  }
+}
+
+/// The release a counted value of a shape's user type is given while its routine is lowered: the builder makes it `CountedBy` the parameter `parameter` (`by_value_release`); any other use of the name is found in the routine (`settle_shape`), which is then not shared.
+fn shape_release_name(parameter: usize) -> String {
+  by_value_release_prefix() + f"{parameter}"
+}
+
+/// The position of `item` in `items`, if it is there.
+fn position_in(items: []String, item: String) -> usize? {
+  mut at: usize = 0
+  while at < items.len()
+    decreases items.len() - at {
+    if items[at] == item {
+      return at
+    }
+    at += 1
+  }
+  None
 }
 
 /// What `kind_of` looks `given`'s kind up by: through its underlying layout and the names of refinements at its top; kept by place for a type read from the store, whose place names one type.
@@ -3927,8 +3977,8 @@ fn request(mut l: Lowering, instance: Instance) -> String {
 
 /// `request` of what a lowered batch asked for: an instance made once for a class of type arguments (`shared_class`) waits until the queue is empty (`lower_pending`), and is made for the least arguments asked for by then, whichever batch ended first.
 fn request_merged(mut l: Lowering, instance: Instance) {
-  if !l.requested.contains(instance.name) {
-    note_shape(mut l, instance)
+  if !l.requested.contains(instance.name) && requested_by_shape(mut l, instance) {
+    return
   }
   if !instance.name.contains("<class ") || l.requested.contains(instance.name) {
     _ := request(mut l, instance)
@@ -3946,28 +3996,137 @@ fn request_merged(mut l: Lowering, instance: Instance) {
 /// What sharing settled for a shape (`shape_key`): every instance of it lowered apart. A shape whose instances share one routine is the next step.
 type ShapeVerdict =
   | ApartShape
+  /// Its instances call one routine, `routine`.
+  | SharedShape { routine: String, lends: Bool }
+
+/// A shape and the user-defined types of an instance's type arguments, in the order the shape's placeholders take them.
+type ShapeFound = { key: String, users: []Expression }
 
 /// The binder a placeholder for the `position`th user-defined type of a shape takes: the highest node indices, counted down.
 fn placeholder_binder(position: usize) -> NodeIndex {
   node_index(4294967295 - Int(position))
 }
 
-/// Notes the shape of an instance asked for, the first time it is asked, with its verdict.
-fn note_shape(mut l: Lowering, instance: Instance) {
-  match shape_key(l, instance) {
-    Some(shape) => {
-      count := l.shape_instances.get(shape) or 0
-      mut l.shape_instances.insert(key: shape, value: count + 1)
-      if l.shapes.get(shape) is None {
-        mut l.shapes.insert(key: shape, value: ApartShape)
-      }
+/// `request` of an instance a batch asked for, through its shape: with the shape shared, as a call of the shape's routine; with no verdict yet, kept waiting until the shape's routine is merged (`settle_shape`), the first instance of a shape asking for that routine. True when it handled the instance.
+fn requested_by_shape(mut l: Lowering, instance: Instance) -> Bool {
+  found := shape_of(mut l, instance) or { return false }
+  count := l.shape_instances.get(found.key) or 0
+  mut l.shape_instances.insert(key: found.key, value: count + 1)
+  match l.shapes.get(found.key) {
+    Some(ApartShape) => false,
+    Some(SharedShape { routine, lends }) => {
+      releases := releases_of(mut l, users: found.users)
+      _ := request(
+        mut l,
+        instance: Instance { ...instance, thunk_of: ThunkPlan { shared: routine, releases, lends } },
+      )
+      true
     },
-    None => {},
+    None => {
+      match l.shape_waiting.get(found.key) {
+        Some(waiting) => {
+          mut longer := waiting
+          mut longer.push(instance)
+          mut l.shape_waiting.insert(key: found.key, value: longer)
+        },
+        None => {
+          mut l.shape_waiting.insert(key: found.key, value: [instance])
+          mut mentions: []String = [by_value_release_prefix()]
+          for user in found.users {
+            mut mentions.push(type_key(user, table: l.index.table))
+            match head_key(user) {
+              Some(key) => {
+                mut mentions.push(name_of(index: l.index, key))
+                mut mentions.append(method_names(l, key))
+              },
+              None => {},
+            }
+          }
+          mut l.shape_mentions.insert(key: found.key, value: mentions)
+          mut keys: Set[Id] = Set {}
+          for user in found.users {
+            match head_key(user) {
+              Some(key) => {
+                mut keys.insert(key)
+              },
+              None => {},
+            }
+          }
+          plan := ShapePlan { releases: releases_of(mut l, users: found.users), mentions, keys }
+          _ := request(mut l, instance: Instance { ...instance, name: found.key, shape: plan })
+        },
+      }
+      true
+    },
   }
 }
 
+/// The names of the routines of the methods of every impl for the type named `key`: a call of one of them in a shape's routine is a call for its first instance's type.
+fn method_names(l: Lowering, key: Id) -> []String {
+  mut names: []String = []
+  for entries in l.index.impls.values() {
+    for entry in entries {
+      if head_key(entry.target) == Some(key) {
+        for method in entry.methods.values() {
+          mut names.push(routine_name(l, key: method, arguments: []))
+        }
+      }
+    }
+  }
+  names
+}
+
+/// The release routine of each counted type of `users`, in order.
+fn releases_of(mut l: Lowering, users: []Expression) -> []String {
+  mut releases: []String = []
+  for user in users {
+    match kind_of(mut l, given: user) {
+      Counted { release } => {
+        mut releases.push(release)
+      },
+      _ => {},
+    }
+  }
+  releases
+}
+
+/// Settles the shape whose routine an instance lowered apart gave, before it is merged: shared when it made that one routine alone, with no problem, taking and giving words, with none of its first instance's user types named in it; else apart, the routine left out. Its waiting instances are asked for then, in the order they were asked for. True when `lowered` is a shape's routine left out.
+fn settle_shape(mut l: Lowering, lowered: InstanceLowered) -> Bool {
+  waiting := l.shape_waiting.get(lowered.name) or { return false }
+  mut l.shape_waiting.remove(lowered.name)
+  verdict := match lowered.routines.get(0) {
+    Some(routine) => if lowered.routines.len() == 1
+      && lowered.problems.len() == 0
+      && !lowered.shape_dependent
+      && routine.header.parameters.all(parameter -> parameter is Word)
+      && (routine.header.result is Word || routine.header.result is Nothing)
+      && !names_any(lowered, routine, mentions: l.shape_mentions.get(lowered.name) or []) {
+      SharedShape { routine: lowered.name, lends: routine.header.lends }
+    } else {
+      ApartShape
+    },
+    None => ApartShape,
+  }
+  mut l.shapes.insert(key: lowered.name, value: verdict)
+  for instance in waiting {
+    if !requested_by_shape(mut l, instance) {
+      _ := request(mut l, instance)
+    }
+  }
+  verdict is ApartShape
+}
+
+/// Whether any name, text or C function of what an instance gave holds one of `mentions`.
+fn names_any(lowered: InstanceLowered, routine: Code, mentions: []String) -> Bool {
+  named := (text: String) -> mentions.any(mention -> text.contains(mention))
+  routine.names.any(named)
+    || lowered.texts.any(named)
+    || lowered.foreign.any(function -> named(text: function.name))
+    || lowered.pending.any(asked -> named(text: asked.name))
+}
+
 /// The shape of a plain function instance: its routine's generic name, then its type arguments with each user-defined type (one of no core module) replaced by a placeholder, then each placeholder's machine type. None for an instance that can't share: another kind, known values, views, no type arguments, a value argument, or a user type held in several words.
-fn shape_key(l: Lowering, instance: Instance) -> String? {
+fn shape_of(mut l: Lowering, instance: Instance) -> ShapeFound? {
   if !(instance.kind is FunctionInstance)
     || instance.known.len() > 0
     || instance.views.len() > 0
@@ -3985,21 +4144,37 @@ fn shape_key(l: Lowering, instance: Instance) -> String? {
   }
   mut classes: []String = list_with_room(room: users.len())
   for user in users {
-    match machine_type(l, type_: user) {
-      Word => {
-        mut classes.push("w")
-      },
-      _ => {
-        return None
-      },
+    if !shares_layout(mut l, user) {
+      return None
     }
+    mut classes.push(counting_class(mut l, types: [user], by_release: false))
   }
-  generic_name(instance: instance.name)
+  key := generic_name(instance: instance.name)
     + "<shape "
     + arguments_text(l, arguments: shaped)
     + "|"
     + join(parts: classes, separator: ",")
     + ">"
+  ShapeFound { key, users }
+}
+
+/// Whether a user type's values may stand in a shape: a record type, not `distinct`, not tagged, its `Some` not boxed, held in one word as a counted block.
+fn shares_layout(mut l: Lowering, user: Expression) -> Bool {
+  key := head_key(user) or { return false }
+  is_record := match entry_of(index: l.index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { distinct_, value, .. } => !distinct_ && value.form is RecordType,
+      _ => false,
+    },
+    _ => false,
+  }
+  is_record
+    && kind_of(mut l, given: user) is Counted { release } && release.starts_with("strata$release<")
+    && !l.tagged.contains(key)
+    && !l.boxed.contains(type_key(user, table: l.index.table))
+    && !l.index.refinement_names.contains(key)
+    && machine_type(l, type_: user) is Word
+    && counting_class(mut l, types: [user], by_release: false) == "c"
 }
 
 /// `type_` with each user-defined type in it replaced by a placeholder, the types replaced added to `users` once each in order; None when it holds a value argument.
@@ -10000,6 +10175,9 @@ fn lower_call(
               subject: without_names(index: l.index, type_: subject),
             )
           }
+          if type_mentions(type_: subject, keys: l.shape_keys) {
+            l.shape_dependent = true
+          }
           values := lower_arguments(mut l, mut f, arguments)
           if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
             noted := divisor_site(function: l.function, node: l.next)
@@ -15031,10 +15209,21 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     _ => {},
   }
   machine := machine_positions(parameters: interface.parameters.len(), views: instance.views)
-  mut f := new_frame(
-    name:       instance.name,
-    parameters: machine_count(parameters: interface.parameters.len(), views: instance.views),
-  )
+  own_count := machine_count(parameters: interface.parameters.len(), views: instance.views)
+  releases_taken: []String = match instance.shape {
+    Some(plan) => plan.releases,
+    None => [],
+  }
+  l.shape_releases = releases_taken
+  l.shape_first = own_count
+  l.shape_keys = match instance.shape {
+    Some(plan) => plan.keys,
+    None => Set {},
+  }
+  mut f := new_frame(name: instance.name, parameters: own_count + releases_taken.len())
+  for extra in 0..releases_taken.len() {
+    set_parameter_type(b: mut f.builder, position: own_count + extra, type_: Word)
+  }
   f.builder.result_kind = kind_read(mut l, type_: interface.result)
   bindings := bindings_id(mut l)
   position = 0
@@ -15077,6 +15266,12 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       mut f.variables.insert(key: node, value: SlotVariable { slot })
     }
     position += 1
+  }
+  match instance.thunk_of {
+    Some(plan) => {
+      return lower_thunk(mut l, mut f, plan, own_count, result: interface.result)
+    },
+    None => {},
   }
   checked := !(instance.kind is UncheckedInstance)
   site: SlotIndex? = if l.located && checked {
@@ -15239,6 +15434,24 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       None => {},
     }
   }
+  return_frame(mut l, mut f)
+}
+
+/// The body of an instance of a shared shape: a call of the shape's routine with its own `own_count` parameters, then the address of each of its release routines.
+fn lower_thunk(mut l: Lowering, mut f: Frame, plan: ThunkPlan, own_count: usize, result: Expression?) {
+  mut arguments: []ValueIndex = list_with_room(room: own_count + plan.releases.len())
+  for at in 0..own_count {
+    mut arguments.push(ValueIndex(at))
+  }
+  for release in plan.releases {
+    mut arguments.push(emit_function_address(b: mut f.builder, gives: Word, function: release))
+  }
+  f.builder.lends = plan.lends
+  gives := machine_type(l, type_: result)
+  called := emit_call_named(b: mut f.builder, gives, function: plan.shared, arguments)
+  result_kind := f.builder.result_kind
+  set_kind(b: mut f.builder, value: called, kind: result_kind)
+  finish_frame(mut l, mut f, value: called)
   return_frame(mut l, mut f)
 }
 
@@ -16830,11 +17043,15 @@ fn lower_apart(
     needs_tag: l.needs_tag,
     view_found: l.view_found,
     kind_lookups: l.kind_lookups,
+    shape_dependent: l.shape_dependent,
   }
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.
 fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
+  if settle_shape(mut l, lowered) {
+    return
+  }
   mut l.lowered_apart.insert(key: lowered.name, value: lowered)
   mut texts: []usize = list_with_room(room: lowered.texts.len())
   for text in lowered.texts {
