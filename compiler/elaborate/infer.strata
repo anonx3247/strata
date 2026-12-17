@@ -1114,12 +1114,11 @@ fn impls_taking(
   receiver := head(solver: state.solver, world: state.world, declared: target)
   known := state.world
   core_keys := state.core
-  for place in state.world.impls_of.get(method.contract_) or [] {
+  for place in impls_reaching(state, method, receiver, operands: operands.len()) {
     match state.world.impls.get(place) {
       Some(implementation) => match method_named(methods: implementation.methods, name) {
         Some(own_method) => match state.world.functions.get(own_method) {
-          Some(info) => if !(info.has_self
-            && named_apart(known: state.world, receiver, target: implementation.target)) {
+          Some(info) => {
             mut at := types.mark(solver: mut state.solver)
             instantiation := fresh_in(solver: mut state.solver, count: info.generics)
             mut taken := targets(
@@ -1215,22 +1214,76 @@ fn impls_taking(
   found
 }
 
-/// Whether a receiver of the named type `receiver` (its head) can never be taken by an impl for `target`: both are named, apart, and the target's type is a record, a tuple, a primitive or a distinct type, none of which another named type fits or widens to (no sum, refinement, type function or contract).
+/// The places of the impls of a method's contract that a receiver with head `receiver` may be taken by, in order: when the receiver is matched against each impl's target (the method takes `self`, or there are fewer than two operands so no operand is matched backwards) and is named, an impl whose target has another apart head (`world.apart_head`) is left out.
+fn impls_reaching(
+  state: State,
+  method: OperatorMethod,
+  receiver: Type,
+  operands: usize,
+) -> []usize {
+  all := state.world.impls_of.get(method.contract_) or []
+  matched := operands < 2
+    || match state.world.functions.get(method.method) {
+      Some(info) => info.has_self,
+      None => false,
+    }
+  if !matched {
+    return all
+  }
+  match receiver {
+    TypeNamed { key, .. } => {
+      same := match state.world.impls_apart.get(method.contract_) {
+        Some(by_head) => by_head.get(key) or [],
+        None => [],
+      }
+      open := state.world.impls_open.get(method.contract_) or []
+      merged(first: same, second: open)
+    },
+    _ => all,
+  }
+}
+
+/// Whether a receiver of the named type `receiver` (its head) can never be taken by an impl for `target`: both are named, and the target has another apart head (`world.apart_head`).
 fn named_apart(known: world.World, receiver, target: Type) -> Bool {
   match receiver {
-    TypeNamed { key, .. } => match target {
-      TypeNamed { key: target_key, .. } => key != target_key
-        && match known.types.get(target_key) {
-          Some(info) => match info.shape {
-            world.RecordShape { .. } | TupleShape { .. } | world.PrimitiveShape | DistinctShape { .. } => true,
-            _ => false,
-          },
-          None => false,
-        },
-      _ => false,
+    TypeNamed { key, .. } => match world.apart_head(world: known, target) {
+      Some(target_key) => key != target_key,
+      None => false,
     },
     _ => false,
   }
+}
+
+/// Two increasing lists of places as one increasing list.
+fn merged(first, second: []usize) -> []usize {
+  mut out: []usize = []
+  mut at_first: usize = 0
+  mut at_second: usize = 0
+  while at_first < first.len() || at_second < second.len() {
+    match first.get(at_first) {
+      Some(from_first) => match second.get(at_second) {
+        Some(from_second) => if from_second < from_first {
+          mut out.push(from_second)
+          at_second += 1
+        } else {
+          mut out.push(from_first)
+          at_first += 1
+        },
+        None => {
+          mut out.push(from_first)
+          at_first += 1
+        },
+      },
+      None => {
+        match second.get(at_second) {
+          Some(from_second) => mut out.push(from_second),
+          None => (),
+        }
+        at_second += 1
+      },
+    }
+  }
+  out
 }
 
 fn method_named(methods: []world.MethodName, name: String) -> Id? {
