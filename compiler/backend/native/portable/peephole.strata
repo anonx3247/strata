@@ -1,6 +1,6 @@
 //! Selected assembly made smaller: a branch on a comparison made in its block compares and branches at once, and writes no instruction reads are left out.
 
-use backend.mir.{Comparison, NotEqual, FloatLess, FloatLessOrEqual, AndBits, DivideSigned, DivideUnsigned}
+use backend.mir.{NotEqual, FloatLess, FloatLessOrEqual, AndBits, DivideSigned, DivideUnsigned}
 use backend.native.portable.assembly.{
   AssemblyRoutine,
   Block,
@@ -19,6 +19,7 @@ use backend.native.portable.assembly.{
   Call,
   BranchIf,
   BranchCompared,
+  BranchOverflows,
   register_read,
   register_written,
 }
@@ -28,23 +29,33 @@ pub fn simplified(routine: AssemblyRoutine) -> AssemblyRoutine {
   without_dead_writes(
     routine: AssemblyRoutine {
       ...routine,
-      blocks: [Block { instructions: block.instructions, end: fused(block) } for block in routine.blocks],
+      blocks: [Block {
+        instructions: block.instructions,
+        end: fused(block),
+      } for block in routine.blocks],
     },
   )
 }
 
-/// The end of `block`: a branch on a register that holds the bit of an integer comparison of the block (through copies, `bit != 0` and `1 & bit`) becomes a branch on that comparison, when no instruction after it writes its operands or calls.
+/// The end of `block`: a branch on a register that holds the bit of an integer comparison or overflow test of the block (through copies, `bit != 0` and `1 & bit`) becomes a branch on that comparison, when no instruction after it writes its operands or calls.
 fn fused(block: Block) -> End {
   match block.end {
     BranchIf { condition, then, otherwise } => {
       count := block.instructions.len()
-      match compared_bit(instructions: block.instructions, register: condition, before: count, depth: 8) {
-        Some((comparison, left, right, at)) => if untouched_after(
+      match tested_bit(
+        instructions: block.instructions,
+        register:     condition,
+        before:       count,
+        depth:        8,
+        then,
+        otherwise,
+      ) {
+        Some((end, left, right, at)) => if untouched_after(
           instructions: block.instructions,
-          registers: [left, right],
-          after: at,
+          registers:    [left, right],
+          after:        at,
         ) {
-          BranchCompared { comparison, left, right, then, otherwise }
+          end
         } else {
           block.end
         },
@@ -55,8 +66,13 @@ fn fused(block: Block) -> End {
   }
 }
 
-/// The integer comparison whose bit `register` holds just before place `before`, with the place of the comparison, following at most `depth` copies and bit tests.
-fn compared_bit(instructions: []Instruction, register: Register, before: usize, depth: usize) -> (Comparison, Register, Register, usize)? {
+/// The branch to `then` or `otherwise` on the integer comparison or overflow test whose bit `register` holds just before place `before`, with the test's operands and place, following at most `depth` copies and bit tests.
+fn tested_bit(
+  instructions: []Instruction,
+  register: Register,
+  before, depth: usize,
+  then, otherwise: u32,
+) -> (End, Register, Register, usize)? {
   if depth == 0 {
     return None
   }
@@ -64,25 +80,67 @@ fn compared_bit(instructions: []Instruction, register: Register, before: usize, 
   match instructions.get(at)? {
     CompareInto { comparison: NotEqual, left, right, .. } => {
       if constant_before(instructions, register: right, before: at) == Some(0) {
-        return compared_bit(instructions, register: left, before: at, depth: depth - 1)
+        return tested_bit(
+          instructions,
+          register: left,
+          before:   at,
+          depth:    depth - 1,
+          then,
+          otherwise,
+        )
       }
       if constant_before(instructions, register: left, before: at) == Some(0) {
-        return compared_bit(instructions, register: right, before: at, depth: depth - 1)
+        return tested_bit(
+          instructions,
+          register: right,
+          before:   at,
+          depth:    depth - 1,
+          then,
+          otherwise,
+        )
       }
-      Some((NotEqual, left, right, at))
+      Some((BranchCompared { comparison: NotEqual, left, right, then, otherwise }, left, right, at))
     },
-    CompareInto { comparison, left, right, .. } => if comparison == FloatLess || comparison == FloatLessOrEqual {
+    CompareInto { comparison, left, right, .. } => if comparison == FloatLess
+      || comparison == FloatLessOrEqual {
       None
     } else {
-      Some((comparison, left, right, at))
+      Some((BranchCompared { comparison, left, right, then, otherwise }, left, right, at))
     },
-    Copy { from, .. } => compared_bit(instructions, register: from, before: at, depth: depth - 1),
+    OverflowInto { operator, signed, left, right, .. } => Some((
+      BranchOverflows { operator, signed, left, right, then, otherwise },
+      left,
+      right,
+      at,
+    )),
+    Copy { from, .. } => tested_bit(
+      instructions,
+      register: from,
+      before:   at,
+      depth:    depth - 1,
+      then,
+      otherwise,
+    ),
     Arithmetic { operator: AndBits, left, right, .. } => {
       if constant_before(instructions, register: left, before: at) == Some(1) {
-        return compared_bit(instructions, register: right, before: at, depth: depth - 1)
+        return tested_bit(
+          instructions,
+          register: right,
+          before:   at,
+          depth:    depth - 1,
+          then,
+          otherwise,
+        )
       }
       if constant_before(instructions, register: right, before: at) == Some(1) {
-        return compared_bit(instructions, register: left, before: at, depth: depth - 1)
+        return tested_bit(
+          instructions,
+          register: left,
+          before:   at,
+          depth:    depth - 1,
+          then,
+          otherwise,
+        )
       }
       None
     },
@@ -94,7 +152,7 @@ fn compared_bit(instructions: []Instruction, register: Register, before: usize, 
 fn constant_before(instructions: []Instruction, register: Register, before: usize) -> Int? {
   at := last_write(instructions, register, before)?
   match instructions.get(at)? {
-    Constant { value, .. } => Some(value),
+    Constant { value, .. } => value,
     Copy { from, .. } => constant_before(instructions, register: from, before: at),
     _ => None,
   }
@@ -111,7 +169,7 @@ fn last_write(instructions: []Instruction, register: Register, before: usize) ->
     at -= 1
     match instructions.get(at) {
       Some(instruction) => if register_written(instruction) == Some(register) {
-        return Some(at)
+        return at
       },
       None => return None,
     }
@@ -154,10 +212,11 @@ fn without_dead_writes(routine: AssemblyRoutine) -> AssemblyRoutine {
     while at > 0 {
       at -= 1
       instruction := block.instructions.get(at) or Copy { into: Virtual(0), from: Virtual(0) }
-      dead := without_effect(instruction) && match register_written(instruction) {
-        Some(Virtual(number)) => (reads.get(usize(number)) or 1) == 0,
-        _ => false,
-      }
+      dead := without_effect(instruction)
+        && match register_written(instruction) {
+          Some(Virtual(number)) => (reads.get(usize(number)) or 1) == 0,
+          _ => false,
+        }
       if dead {
         counted_reads(mut reads, instruction, change: 0)
       } else {
@@ -174,6 +233,7 @@ fn end_reads(block: Block) -> []Register {
   match block.end {
     BranchIf { condition, .. } => [condition],
     BranchCompared { left, right, .. } => [left, right],
+    BranchOverflows { left, right, .. } => [left, right],
     _ => [],
   }
 }

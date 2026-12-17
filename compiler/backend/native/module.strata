@@ -34,7 +34,7 @@ use backend.native.portable.assembly.{
   symbol_number,
 }
 use backend.native.portable.selection.{selected, symbol_name, PartConstants}
-use backend.native.portable.peephole.{simplified}
+use backend.native.portable.peephole.simplified
 use backend.native.portable.allocate.allocated
 use backend.native.arm64.emit.{emitted, CodeRelocation, arm64_pools}
 use backend.native.macho.object.{
@@ -203,7 +203,11 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   for routine in routines {
     start := u32(code.len()) except 0
     simple := simplified(routine)
-    made := emitted(routine: simple, allocation: allocated(routine: simple, pools: arm64_pools()), symbols)
+    made := emitted(
+      routine:    simple,
+      allocation: allocated(routine: simple, pools: arm64_pools()),
+      symbols,
+    )
     for relocation in made.relocations {
       mut relocations.push(
         CodeRelocation {

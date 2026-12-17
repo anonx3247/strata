@@ -12,6 +12,7 @@ use backend.native.portable.assembly.{
   GoTo,
   BranchIf,
   BranchCompared,
+  BranchOverflows,
   fits,
   register_read,
   register_written,
@@ -458,6 +459,38 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
               if index < across.len() {
                 if (written_in.get(index) or 0) != block_number {
                   across[index] = true
+                  ()
+                }
+                copied_to[index] = 0
+                ()
+              }
+              widen(mut firsts, mut lasts, mut seen, mut sighted, number, at: end)
+            },
+            _ => match fixed_number(register) {
+              Some(number) => fixed_use(
+                mut positions,
+                mut reads,
+                mut writes,
+                mask:     u8(1 << number % 8) except 0,
+                position: end,
+                write:    false,
+              ),
+              None => {},
+            },
+          }
+        }
+        backward_edge(mut backward, starts, from: block_index, to: usize(then), end)
+        backward_edge(mut backward, starts, from: block_index, to: usize(otherwise), end)
+      },
+      BranchOverflows { left, right, then, otherwise, .. } => {
+        for register in [left, right] {
+          match register {
+            Virtual(number) => {
+              index := usize(number)
+              if index < across.len() {
+                if (written_in.get(index) or 0) != block_number {
+                  across[index] = true
+                  ()
                 }
                 copied_to[index] = 0
                 ()
