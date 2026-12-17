@@ -1,7 +1,8 @@
 //! The `verify` command's own part (SPEC.md 8.2): its options, each obligation up the ladder, a line for each verdict with its rung, the count for each verdict, and what `--require proven` accepts.
 
 use std.process.Process
-use verification.smt.terms.Terms
+use verification.smt.terms.{Terms, TermId}
+use verification.static.rung.Formula
 use verification.smt.verdict.{
   Proven,
   ProvenIfItEnds,
@@ -22,7 +23,7 @@ use verification.smt.verdict.{
   refuted_by_run,
 }
 use verification.proof_cache.ProofCache
-use verification.ladder.{Settings, Outcome, NotAsked, decide, how_text}
+use verification.ladder.{Settings, Outcome, NotAsked, decide_kept, how_text}
 use verification.obligation.{
   Stated,
   ObligationKind,
@@ -114,12 +115,20 @@ pub fn verify_stated(
   cap process: Process,
 ) -> []Line {
   mut decided: []Line = []
+  mut formulas: Dict[TermId, Formula] = Dict {}
   for stated_ in stated {
     outcome := match stated_.blocked {
       Some(reason) => Ok(
         Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked },
       ),
-      None => decide(settings, mut terms, mut cache, obligation: stated_.obligation, cap process),
+      None => decide_kept(
+        settings,
+        mut terms,
+        mut cache,
+        mut formulas,
+        obligation: stated_.obligation,
+        cap process,
+      ),
     }
     settled := match outcome {
       Ok(reached) => reached,

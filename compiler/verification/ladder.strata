@@ -1,7 +1,7 @@
 //! The ladder for one obligation (SPEC.md 8.2, 8.7): the kept verdict when its code hash and stamp stand, else rung 1, else rung 2, by the kept core first when one stamp changed.
 
 use std.process.Process
-use verification.smt.terms.{Terms, TermError, NoSuchTerm, has_term}
+use verification.smt.terms.{Terms, TermId, TermError, NoSuchTerm, has_term}
 use verification.smt.facts.{
   Obligation,
   assertions_of,
@@ -46,8 +46,8 @@ use verification.proof_cache.{
   record,
   entry_for,
 }
-use verification.static.rung.{World, StaticProven, StaticRefuted, PassedUp, static_answer}
-use verification.static.terms.formula_of
+use verification.static.rung.{World, Formula, StaticProven, StaticRefuted, PassedUp, static_answer}
+use verification.static.terms.{formula_of, formula_kept}
 
 /// How `verify` is asked to prove: the solver's path, a query's budget, the prover's version, the one rung allowed to decide when `--rung` names one, and whether the cache's proofs are replayed, each by its own rung alone (`check-certificate`, SPEC.md 8.8).
 pub type Settings = {
@@ -227,6 +227,26 @@ pub fn static_verdict(terms: Terms, obligation: Obligation) -> Verdict?
   }
 }
 
+/// `static_verdict`, each term's formula read through `formulas` (`formula_kept`).
+pub fn static_verdict_kept(
+  terms: Terms,
+  mut formulas: Dict[TermId, Formula],
+  obligation: Obligation,
+) -> Verdict?
+  requires has_term(terms, id: obligation.goal)
+    && obligation.facts.all(fact -> has_term(terms, id: fact.term)) {
+  mut facts: []Formula = []
+  for fact in obligation.facts {
+    mut facts.push(formula_kept(kept: mut formulas, terms, id: fact.term))
+  }
+  goal := formula_kept(kept: mut formulas, terms, id: obligation.goal)
+  match static_answer(facts, goal) {
+    StaticProven { facts_contradict } => Proven { rung: Static, core: [], facts_contradict },
+    StaticRefuted { world } => Refuted { rung: Static, model: world_values(world) },
+    PassedUp => None,
+  }
+}
+
 /// Whether a rung may decide under the settings.
 fn may_decide(settings: Settings, rung: Rung) -> Bool {
   match settings.only {
@@ -277,6 +297,19 @@ pub fn decide(
   obligation: Obligation,
   cap process: Process,
 ) -> Outcome ! TermError {
+  mut formulas: Dict[TermId, Formula] = Dict {}
+  decide_kept(settings, mut terms, mut cache, mut formulas, obligation, cap process)
+}
+
+/// `decide`, rung 1 reading each term's formula through `formulas`: obligations over one store share it.
+pub fn decide_kept(
+  settings: Settings where it.budget > 0,
+  mut terms: Terms,
+  mut cache: ProofCache,
+  mut formulas: Dict[TermId, Formula],
+  obligation: Obligation,
+  cap process: Process,
+) -> Outcome ! TermError {
   if !has_term(terms, id: obligation.goal) {
     return NoSuchTerm { id: obligation.goal }
   }
@@ -294,7 +327,7 @@ pub fn decide(
     None => (),
   }
   if may_decide(settings, rung: Static) {
-    match static_verdict(terms, obligation) {
+    match static_verdict_kept(terms, mut formulas, obligation) {
       Some(decided) => {
         keep(mut cache, obligation, verdict: decided)
         return Outcome { verdict: decided, how: ByStaticPass }

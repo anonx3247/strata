@@ -122,6 +122,18 @@ pub fn linear_of(terms: Terms, id: TermId) -> Linear
   }
 }
 
+/// `formula_of`, kept in `kept` by term: a store only gains terms, so a term's formula stays.
+pub fn formula_kept(mut kept: Dict[TermId, Formula], terms: Terms, id: TermId) -> Formula
+  requires has_term(terms, id) {
+  match kept.get(id) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := formula_of(terms, id)
+  mut kept.insert(key: id, value: found)
+  found
+}
+
 /// `left <= right + slack` over two integer terms.
 fn at_most(terms: Terms, left, right: TermId, slack: Int) -> Formula
   requires has_term(terms, id: left) && has_term(terms, id: right) {
