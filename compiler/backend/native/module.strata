@@ -1,7 +1,19 @@
 //! The native backend: each part of a program as a Mach-O object built in memory, without LLVM; the routines it does not select yet are named for LLVM to build.
 
 use backend.llvm.builder.ModulePlan
-use backend.mir.{Whole, AndBits, decode}
+use backend.mir.{
+  Whole,
+  AndBits,
+  decode,
+  block_count,
+  instruction_count_of,
+  Routine,
+  IntegerConstant,
+  ReadSlot,
+  WriteSlot,
+  ReturnValue,
+  Word,
+}
 use backend.native.portable.assembly.{
   AssemblyRoutine,
   SymbolTable,
@@ -22,6 +34,7 @@ use backend.native.portable.assembly.{
   symbol_number,
 }
 use backend.native.portable.selection.{selected, symbol_name, PartConstants}
+use backend.native.portable.peephole.simplified
 use backend.native.portable.allocate.allocated
 use backend.native.arm64.emit.{emitted, CodeRelocation, arm64_pools}
 use backend.native.macho.object.{
@@ -115,7 +128,17 @@ pub fn native_part(part: ModulePlan) -> NativePart {
     mut integer_symbols.insert(key: part.integer_sources.get(at) or number, value: symbol)
     at += 1
   }
-  part_constants := PartConstants { texts: text_symbols, integers: integer_symbols }
+  mut results: Dict[String, Int] = Dict {}
+  for function in part.functions {
+    if block_count(code: function) == 1 && instruction_count_of(code: function, block: 0) <= 4 {
+      routine := decode(code: function)
+      match constant_result(routine) {
+        Some(value) => mut results.insert(key: routine.name, value),
+        None => {},
+      }
+    }
+  }
+  part_constants := PartConstants { texts: text_symbols, integers: integer_symbols, results }
   mut routines: []AssemblyRoutine = []
   mut left_for_llvm: []String = []
   mut reasons: []String = []
@@ -179,7 +202,12 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   mut exception_tables: []u8 = []
   for routine in routines {
     start := u32(code.len()) except 0
-    made := emitted(routine, allocation: allocated(routine, pools: arm64_pools()), symbols)
+    simple := simplified(routine)
+    made := emitted(
+      routine:    simple,
+      allocation: allocated(routine: simple, pools: arm64_pools()),
+      symbols,
+    )
     for relocation in made.relocations {
       mut relocations.push(
         CodeRelocation {
@@ -278,8 +306,8 @@ fn main_routine(mut symbols: SymbolTable, entered: u32) -> AssemblyRoutine {
           StoreTo { from: Virtual(3), base: Virtual(2), offset: 0, width: Whole },
           Copy { into: Argument(0), from: Virtual(0) },
           Copy { into: Argument(1), from: Virtual(1) },
-          Call { callee: Direct(start), arguments: 2, results: 0, pad: None },
-          Call { callee: Direct(entered), arguments: 0, results: 1, pad: None },
+          Call { callee: Direct(start), arguments: 2, results: 0, pad: None, fast: None },
+          Call { callee: Direct(entered), arguments: 0, results: 1, pad: None, fast: None },
         ],
         end: Return { results: 1 },
       },
@@ -309,7 +337,7 @@ fn unwind_stop_routine(mut symbols: SymbolTable) -> AssemblyRoutine {
         instructions: [
           SymbolAddress { into: Virtual(3), symbol: unwound, addend: 0 },
           Copy { into: Argument(0), from: Virtual(3) },
-          Call { callee: Direct(panic), arguments: 1, results: 1, pad: None },
+          Call { callee: Direct(panic), arguments: 1, results: 1, pad: None, fast: None },
         ],
         end: Trap,
       },
@@ -323,5 +351,33 @@ fn unwind_stop_routine(mut symbols: SymbolTable) -> AssemblyRoutine {
     ],
     registers: 5,
     cells: [],
+  }
+}
+
+/// The word `routine` returns when it takes nothing and its one block only builds constant words, moves them through slots and returns one.
+fn constant_result(routine: Routine) -> Int? {
+  if routine.parameters.len() > 0 || routine.result != Word || routine.blocks.len() != 1 {
+    return None
+  }
+  block := routine.blocks.get(0) or { return None }
+  mut values: Dict[usize, Int] = Dict {}
+  mut slots: Dict[usize, Int] = Dict {}
+  for instruction in block.instructions {
+    match instruction.operation {
+      IntegerConstant(value) => mut values.insert(key: instruction.defines.value, value),
+      WriteSlot { slot, value } => match values.get(value.value) {
+        Some(word) => mut slots.insert(key: slot.value, value: word),
+        None => return None,
+      },
+      ReadSlot(slot) => match slots.get(slot.value) {
+        Some(word) => mut values.insert(key: instruction.defines.value, value: word),
+        None => return None,
+      },
+      _ => return None,
+    }
+  }
+  match block.end {
+    ReturnValue(value) => values.get(value.value),
+    _ => None,
   }
 }

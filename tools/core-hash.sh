@@ -1,5 +1,5 @@
 #!/bin/bash
-# The trusted core's hash: what `strata verify compiler --core-hash` prints, the
+# The trusted core's hash: what `strata verify compiler --hash core` prints, the
 # hash of the code hashes of verification.kernel.core's definitions (SPEC.md
 # 4.1). It keys the checks the core remembers (`core.check_key`). With --write
 # it rewrites compiler/verification/kernel/core_hash.strata; otherwise it prints
@@ -7,7 +7,7 @@
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-hash=$("${STRATA:-$root/target/strata}" verify compiler --core-hash --core core --std std)
+hash=$("${STRATA:-$root/target/strata}" verify compiler --hash core --core core --std std)
 [ ${#hash} -eq 16 ] || { echo "no core hash: $hash" >&2; exit 1; }
 if [ "$1" = "--write" ]; then
   cat > compiler/verification/kernel/core_hash.strata <<STRATA

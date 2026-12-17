@@ -122,6 +122,18 @@ pub fn linear_of(terms: Terms, id: TermId) -> Linear
   }
 }
 
+/// `formula_of`, kept in `kept` by term: a store only gains terms, so a term's formula stays.
+pub fn formula_kept(mut kept: Dict[TermId, Formula], terms: Terms, id: TermId) -> Formula
+  requires has_term(terms, id) {
+  match kept.get(id) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := formula_of(terms, id)
+  mut kept.insert(key: id, value: found)
+  found
+}
+
 /// `left <= right + slack` over two integer terms.
 fn at_most(terms: Terms, left, right: TermId, slack: Int) -> Formula
   requires has_term(terms, id: left) && has_term(terms, id: right) {
@@ -133,6 +145,12 @@ fn at_most(terms: Terms, left, right: TermId, slack: Int) -> Formula
   }
 }
 
+/// The flag of a Boolean term the pass does not read.
+fn opaque(terms: Terms, id: TermId) -> Formula
+  requires has_term(terms, id) {
+  Flag { variable: variable_name(terms, id), value: true }
+}
+
 /// A Boolean term as a formula. A term the pass does not read is a flag of its own, which says only that the same term is the same Boolean.
 pub fn formula_of(terms: Terms, id: TermId) -> Formula
   requires has_term(terms, id)
@@ -140,7 +158,6 @@ pub fn formula_of(terms: Terms, id: TermId) -> Formula
   if terms.nodes[id].sort != BooleanSort {
     return Unread
   }
-  opaque := Flag { variable: variable_name(terms, id), value: true }
   match terms.nodes[id].form {
     BooleanLiteral { value } => Truth { value },
     Apply { operator, arguments } => {
@@ -151,7 +168,7 @@ pub fn formula_of(terms: Terms, id: TermId) -> Formula
         Not => if arguments.len() == 1 {
           negated(formula_of(terms, id: arguments[0]))
         } else {
-          opaque
+          opaque(terms, id)
         },
         And => Both { parts: [formula_of(terms, id: argument) for argument in arguments] },
         Or => Either { parts: [formula_of(terms, id: argument) for argument in arguments] },
@@ -163,27 +180,27 @@ pub fn formula_of(terms: Terms, id: TermId) -> Formula
             ],
           }
         } else {
-          opaque
+          opaque(terms, id)
         },
         LessEqual => if arguments.len() == 2 {
           at_most(terms, left: arguments[0], right: arguments[1], slack: 0)
         } else {
-          opaque
+          opaque(terms, id)
         },
         Less => if arguments.len() == 2 {
           at_most(terms, left: arguments[0], right: arguments[1], slack: -1)
         } else {
-          opaque
+          opaque(terms, id)
         },
         GreaterEqual => if arguments.len() == 2 {
           at_most(terms, left: arguments[1], right: arguments[0], slack: 0)
         } else {
-          opaque
+          opaque(terms, id)
         },
         Greater => if arguments.len() == 2 {
           at_most(terms, left: arguments[1], right: arguments[0], slack: -1)
         } else {
-          opaque
+          opaque(terms, id)
         },
         Equal => if arguments.len() == 2 && terms.nodes[arguments[0]].sort == IntegerSort {
           IsZero {
@@ -193,7 +210,7 @@ pub fn formula_of(terms: Terms, id: TermId) -> Formula
             ),
           }
         } else {
-          opaque
+          opaque(terms, id)
         },
         Distinct => if arguments.len() == 2 && terms.nodes[arguments[0]].sort == IntegerSort {
           NotZero {
@@ -203,7 +220,7 @@ pub fn formula_of(terms: Terms, id: TermId) -> Formula
             ),
           }
         } else {
-          opaque
+          opaque(terms, id)
         },
         IsConstructor { datatype, constructor } => match datatype_named(terms, name: datatype) {
           Some(declaration) => if arguments.len() == 1 {
@@ -213,13 +230,13 @@ pub fn formula_of(terms: Terms, id: TermId) -> Formula
               among: [declared.name for declared in declaration.constructors],
             }
           } else {
-            opaque
+            opaque(terms, id)
           },
-          None => opaque,
+          None => opaque(terms, id),
         },
-        _ => opaque,
+        _ => opaque(terms, id),
       }
     },
-    _ => opaque,
+    _ => opaque(terms, id),
   }
 }

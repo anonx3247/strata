@@ -1829,7 +1829,6 @@ fn mark_uses(world: World, uses: Dict[Id, []Int], declared: Type, position: Int,
       } else {
         3
       }
-      ()
     },
     TypeNamed { key, arguments } => {
       sum_key := match world.members.get(key) {
@@ -2745,18 +2744,31 @@ fn named_in(declared: Type, mut found: []Id) {
 /// …`. A warning for `check` and a build, an error for a release build: the
 /// caller decides which.
 pub fn unused_members(stored: Package) -> []String {
-  mut used: Set[Id] = Set {}
+  mut unused: Set[Id] = Set {}
+  for module in stored.modules {
+    for definition in module.module.definitions {
+      for id in private_members(definition) {
+        mut unused.insert(id)
+      }
+    }
+  }
+  if unused.len() == 0 {
+    return []
+  }
   for module in stored.modules {
     for (place, definition) in module.module.definitions.enumerate() {
+      if unused.len() == 0 {
+        return []
+      }
       for node in nodes_at(flats: module.flats, place, definition) {
         match node {
           ExpressionNode(expression) => match expression.form {
-            Global { key } => mut used.insert(key),
-            Construct { named, .. } => mut used.insert(named),
+            Global { key } => mut unused.remove(key),
+            Construct { named, .. } => mut unused.remove(named),
             _ => (),
           },
           PatternNode(pattern) => match pattern.form {
-            NamedPattern { named, .. } => mut used.insert(named),
+            NamedPattern { named, .. } => mut unused.remove(named),
             _ => (),
           },
           _ => (),
@@ -2768,36 +2780,42 @@ pub fn unused_members(stored: Package) -> []String {
   for module in stored.modules {
     place := join(parts: module.path.path, separator: ".")
     for definition in module.module.definitions {
-      if !definition.public {
-        match definition.form {
-          TypeDefinition { value, .. } => match value.form {
-            tree.SumType { members } => {
-              sum := module.module.names.get(definition.id) or "?"
-              for member in members {
-                declared := match member.form {
-                  tree.Named { id, .. } => Some(id),
-                  tree.Atom { id } => Some(id),
-                  _ => None,
-                }
-                match declared {
-                  Some(id) => if !used.contains(id) {
-                    name := module.module.names.get(id) or "?"
-                    mut lines.push(
-                      f"{place}: `{name}`, a member of `{sum}`, is used nowhere (R4, SPEC.md 6.1)",
-                    )
-                  },
-                  None => (),
-                }
-              }
-            },
-            _ => (),
-          },
-          _ => (),
+      sum := module.module.names.get(definition.id) or "?"
+      for id in private_members(definition) {
+        if unused.contains(id) {
+          name := module.module.names.get(id) or "?"
+          mut lines.push(
+            f"{place}: `{name}`, a member of `{sum}`, is used nowhere (R4, SPEC.md 6.1)",
+          )
         }
       }
     }
   }
   lines
+}
+
+/// The types and atoms a private sum declares: none for any other definition.
+fn private_members(definition: Definition) -> []Id {
+  if definition.public {
+    return []
+  }
+  match definition.form {
+    TypeDefinition { value, .. } => match value.form {
+      tree.SumType { members } => {
+        mut ids: []Id = []
+        for member in members {
+          match member.form {
+            tree.Named { id, .. } => mut ids.push(id),
+            tree.Atom { id } => mut ids.push(id),
+            _ => (),
+          }
+        }
+        ids
+      },
+      _ => [],
+    },
+    _ => [],
+  }
 }
 
 /// How the modules are spread over the carriers changes nothing: each module's bodies are those `finished_apart` gives it alone.

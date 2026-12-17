@@ -306,14 +306,16 @@ pub fn fields_of(
   found
 }
 
-/// `fields` in the order of their names.
-fn by_name(_fields: []RecordField) -> []RecordField {
+/// `fields` in the order of their ids: a structural or made field's id is its name's (`structural_id`), so the order needs no name table.
+fn by_id(_fields: []RecordField) -> []RecordField {
   mut sorted: []RecordField = []
   for field in _fields {
     mut placed: []RecordField = []
     mut inserted := false
     for other in sorted {
-      if !inserted && field.name.compare(other.name) < 0 {
+      if !inserted
+        && (field.id.module_id < other.id.module_id
+          || field.id.module_id == other.id.module_id && field.id.id < other.id.id) {
         mut placed.push(field)
         inserted = true
       }
@@ -334,11 +336,18 @@ fn names_of(index: Index, module: ModulePath) -> Dict[Id, String] {
   }
 }
 
-/// The fields of the record a type's values are, in the order their block holds them. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
+/// The fields of the record a type's values are, in the order their block holds them: by id for a structural or a made record (`by_id`), so that a made record read as a structural one is laid out the same wherever its names are unknown. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
 pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]RecordField)? {
   match type_.form {
     Refinement { base, .. } => record_fields(index, source, type_: base),
-    RecordType { fields, .. } => by_name(fields_of(names: source.names, bindings: Dict {}, fields)),
+    RecordType { fields, .. } => by_id([RecordField {
+      ...field,
+      name: if field.name == "" {
+        index.names.get(field.id) or ""
+      } else {
+        field.name
+      },
+    } for field in fields_of(names: source.names, bindings: Dict {}, fields)]),
     _ => match head_key(type_) {
       Some(key) => match entry_of(index, key) {
         Some(entry) => match entry {
@@ -346,11 +355,13 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
             TypeDefinition { value, .. } => {
               match index.made.get(identity_of(type_)) {
                 Some(MadeRecord(made)) => {
-                  return [RecordField {
-                    id: field.id,
-                    name: field.name,
-                    declared: field.type_,
-                  } for field in made]
+                  return by_id(
+                    [RecordField {
+                      id: field.id,
+                      name: field.name,
+                      declared: field.type_,
+                    } for field in made],
+                  )
                 },
                 _ => (),
               }
@@ -689,7 +700,7 @@ pub fn refined_bounds(index: Index, type_: Expression) -> Bounds {
   }
 }
 
-/// Where a field's value sits in its record's block (SPEC.md 10.2): the whole word `word` when `width` is 64, else `width` bits of it from bit `bit`, read back sign-extended when `signed`. With `inline`, the record has no block: its value is its words from word 1 on (one word, or an aggregate of several), and the field is read from that value. With `aggregate`, the field is a record held inline in `width / 64` whole words.
+/// Where a field's value sits in its record's block (SPEC.md 10.2): the whole word `word` when `width` is 64, else `width` bits of it from bit `bit`, read back sign-extended when `signed`. With `inline`, the record has no block: its value is its words from word 1 on (one word, or an aggregate of several), and the field is read from that value. With `aggregate`, the field is a record held inline in `width / 64` whole words. A `float` other than 0 is the format (16, 17 for bf16, 32) of a float held in the `width` bits.
 pub type FieldSlot = {
   pub word:      usize,
   pub bit:       usize,
@@ -697,16 +708,31 @@ pub type FieldSlot = {
   pub signed:    Bool,
   pub inline:    Bool = false,
   pub aggregate: Bool = false,
+  pub float:     usize = 0,
 }
 
 /// The slots of fields laid out from the block's word 1, in order, given each field's machine integer kind (None: a whole word). A narrow kind shares words: it goes into the first word of narrow fields before it that has room for it (first fit), else starts a word of its own; it never straddles two words. A kind of more than 64 bits takes as many whole words as it needs, from `word` on. The slots of a prefix of the fields don't depend on the fields after it, so a sum's shared fields sit alike in every member.
 pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
   ensures it.len() == _kinds.len() {
+  pack_aligned_slots(_kinds, alignments: [1 for _ in _kinds])
+}
+
+/// `pack_slots` where a narrow field starts on a multiple of its alignment in bits (`alignments`, by position: a power of two up to 64; any other, 1 for none): the field of a type with `align` (SPEC.md 10.2) lies on its own bytes.
+pub fn pack_aligned_slots(_kinds: []IntegerKind?, alignments: []usize) -> []FieldSlot
+  ensures it.len() == _kinds.len() {
   mut slots: []FieldSlot = []
   mut next_word: usize = 1
   mut open_words: []usize = []
   mut used_bits: []usize = []
+  mut position: usize = 0
   for kind in _kinds {
+    given := alignments.get(position) or 1
+    alignment := if given == 0 || given > 64 {
+      1
+    } else {
+      given
+    }
+    position += 1
     match kind {
       Some(narrow) => if narrow.width >= 64 {
         words := (narrow.width + 63) / 64
@@ -716,10 +742,13 @@ pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
         next_word += words
       } else {
         mut chosen := open_words.len()
+        mut start: usize = 0
         mut at: usize = 0
         while at < open_words.len() && chosen == open_words.len() {
-          if used_bits[at] + narrow.width <= 64 {
+          rounded := (used_bits[at] + alignment - 1) / alignment * alignment
+          if rounded + narrow.width <= 64 {
             chosen = at
+            start = rounded
           }
           at += 1
         }
@@ -727,17 +756,17 @@ pub fn pack_slots(_kinds: []IntegerKind?) -> []FieldSlot
           mut open_words.push(next_word)
           mut used_bits.push(0)
           next_word += 1
+          start = 0
         }
         mut slots.push(
           FieldSlot {
             word: open_words[chosen],
-            bit: used_bits[chosen],
+            bit: start,
             width: narrow.width,
             signed: narrow.signed == 1,
           },
         )
-        filled := used_bits[chosen] + narrow.width
-        mut used_bits.put(index: chosen, item: filled)
+        mut used_bits.put(index: chosen, item: start + narrow.width)
       },
       None => {
         mut slots.push(FieldSlot { word: next_word, bit: 0, width: 64, signed: false })
@@ -773,6 +802,14 @@ law narrow_fields_share_one_word(kinds: []IntegerKind)
     && kinds.all(kind -> kind.width < 64)
     && kinds.fold(start: 0, combine: (total: usize, kind: IntegerKind) -> total + kind.width) <= 64
   holds slot_words(pack_slots([Some(kind) for kind in kinds])) == 1
+
+/// SPEC.md 10.2: a field of a type with `align` lies on a multiple of its alignment.
+law aligned_slot_starts_on_alignment(kinds: []IntegerKind?, alignments: []usize, position: usize)
+  requires position < kinds.len()
+    && position < alignments.len()
+    && alignments.all(given -> given == 1 || given == 8 || given == 16 || given == 32)
+  holds pack_aligned_slots(kinds, alignments)[position].width >= 64
+    || pack_aligned_slots(kinds, alignments)[position].bit % alignments[position] == 0
 
 law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
   requires position < kinds.len()

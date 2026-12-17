@@ -174,11 +174,14 @@ verdicts() {
   diff -u "$1/expected.txt" "$out/$name.txt" || return 1
 }
 
-# prover_hash: compiler/verification/prover_hash.strata holds the hash tools/prover-hash.sh
-# computes, so a change to the prover invalidates every kept verdict.
+# prover_hash: compiler/verification/prover_hash.strata holds the hashes tools/prover-hash.sh
+# computes, so a change to a part of the prover reopens the verdicts that part gave.
 prover_hash() {
-  grep -q "\"$(STRATA="$next" "$root/tools/prover-hash.sh")\"" "$root/compiler/verification/prover_hash.strata" ||
-    { echo "stale: run tools/prover-hash.sh --write, then refresh each strata.proofs"; return 1; }
+  local part hash
+  STRATA="$next" "$root/tools/prover-hash.sh" | while read -r part hash; do
+    grep -q "\"$hash\"" "$root/compiler/verification/prover_hash.strata" ||
+      { echo "stale $part hash: run tools/prover-hash.sh --write"; exit 1; }
+  done
 }
 
 # core_hash: compiler/verification/kernel/core_hash.strata holds the hash

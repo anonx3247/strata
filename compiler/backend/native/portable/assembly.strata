@@ -76,14 +76,48 @@ pub type Instruction =
     pub operand:   Register,
     pub expected:  Register,
   }
-  /// A call: the callee reads `%arg0` … `%arg(arguments - 1)` and writes `%ret0` … `%ret(results - 1)`. It keeps every virtual register; it changes every `%argN` and `%retN`. When the callee unwinds, the block `pad` (a landing pad, if any) runs with the exception in `%ret0`.
-  | Call { pub callee: Callee, pub arguments: u32, pub results: u32, pub pad: u32? }
+  /// A call: the callee reads `%arg0` … `%arg(arguments - 1)` and writes `%ret0` … `%ret(results - 1)`. It keeps every virtual register; it changes every `%argN` and `%retN`. When the callee unwinds, the block `pad` (a landing pad, if any) runs with the exception in `%ret0`. With `fast`, the call does the callee's work in line where it can (`FastPath`), calling only for the rest.
+  | Call {
+    pub callee:    Callee,
+    pub arguments: u32,
+    pub results:   u32,
+    pub pad:       u32?,
+    pub fast:      FastPath?,
+  }
+
+/// The work a call does in line, calling only for the rest, where the callee does the same.
+pub type FastPath =
+  /// One more holder of `%arg0` when it is a block's address (even, from 1 MiB up) whose 32-bit count, the word before the block, is above 0; nothing for a word that is no block's address.
+  | CountUp
+  /// One fewer holder of `%arg0` when it is a block's address whose count is above 1; nothing for a word that is no block's address.
+  | CountDown
+  /// `%ret0` gets the word `%arg1` words after `%arg0` when `%arg1` is not negative.
+  | LoadWord
+  /// The word `%arg1` words after `%arg0` becomes `%arg2` and `%ret0` gets 0, when `%arg1` is not negative.
+  | StoreWord
 
 /// How a block ends.
 pub type End =
   | GoTo(u32)
   /// To `then` when `condition` is not 0, else to `otherwise`.
   | BranchIf { pub condition: Register, pub then: u32, pub otherwise: u32 }
+  /// To `then` when `left` `comparison` `right` holds (an integer comparison), else to `otherwise`.
+  | BranchCompared {
+    pub comparison: Comparison,
+    pub left:       Register,
+    pub right:      Register,
+    pub then:       u32,
+    pub otherwise:  u32,
+  }
+  /// To `then` when `left` `operator` `right` leaves the words of its sign (`signed`), else to `otherwise`.
+  | BranchOverflows {
+    pub operator:  OverflowOperator,
+    pub signed:    Bool,
+    pub left:      Register,
+    pub right:     Register,
+    pub then:      u32,
+    pub otherwise: u32,
+  }
   /// Returns `%ret0` … `%ret(results - 1)`.
   | Return { pub results: u32 }
   /// Stops the program: a block no path should reach.
@@ -260,6 +294,18 @@ pub fn fits(routine: AssemblyRoutine) -> Bool {
       BranchIf { condition, then, otherwise } => if usize(then) >= count
         || usize(otherwise) >= count
         || !register_in(routine, register: condition) {
+        return false
+      },
+      BranchOverflows { left, right, then, otherwise, .. } => if usize(then) >= count
+        || usize(otherwise) >= count
+        || !register_in(routine, register: left)
+        || !register_in(routine, register: right) {
+        return false
+      },
+      BranchCompared { left, right, then, otherwise, .. } => if usize(then) >= count
+        || usize(otherwise) >= count
+        || !register_in(routine, register: left)
+        || !register_in(routine, register: right) {
         return false
       },
       _ => {},

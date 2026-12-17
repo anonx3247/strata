@@ -625,6 +625,11 @@ fn is_law(t: Translator, key: Id) -> Bool {
   }
 }
 
+/// The text of the key of the definition `key`, as `law_known` reads it.
+pub fn law_text(t: Translator, key: Id) -> String {
+  key_text(key, table: t.index.table)
+}
+
 /// Whether the law `key` was proven earlier in this run, so a proof that names it uses its theorem as made then.
 pub fn law_known(t: Translator, key: Id) -> Bool {
   t.laws.contains(key_text(key, table: t.index.table))
@@ -1867,6 +1872,15 @@ fn string_ready(mut t: Translator) -> NamedTerm ! ProofError {
   }
   t.library = with_string_operations(library: t.library)!
   string
+}
+
+/// `t` with core's `String` and its operations (`string_ready`), made once before the translator is copied for each law; `t` when they cannot be made.
+pub fn with_strings(t: Translator) -> Translator {
+  mut ready := t
+  match string_ready(t: mut ready) {
+    Ok(_) => ready,
+    Err(_) => t,
+  }
 }
 
 /// `t` with core's `String` and its operations (`string_ready`) when `proved` has them: a law proven over only the members it names (`restricted_to`) leaves its own translator, and this keeps its strings for the laws after it.
@@ -5046,7 +5060,6 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
                 for position in 0..constructor.fields.len() {
                   if constructor.fields[position] == wanted {
                     parts[position] = inward(constructor, position: position.to_int(), term: one)
-                    ()
                   }
                 }
               }
@@ -7959,7 +7972,6 @@ fn bound_field(
         Some(place) => if place < shape.names.len() {
           shape.names[place] = name
           shape.nodes[place] = f.next
-          ()
         },
         None => (),
       }
@@ -8163,7 +8175,6 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
             match place {
               Some(at) => {
                 parts[at] = one
-                ()
               },
               None => (),
             }
@@ -8174,7 +8185,6 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
             one := read_pattern(mut t, mut f, pattern: elements[index])!
             if index < parts.len() {
               parts[index] = one
-              ()
             }
           }
         },
@@ -8182,7 +8192,6 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
           one := read_pattern(mut t, mut f, pattern: inner)!
           if parts.len() > 0 {
             parts[0] = one
-            ()
           }
         },
       }
@@ -8198,7 +8207,6 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
         match place {
           Some(at) => {
             parts[at] = one
-            ()
           },
           None => (),
         }

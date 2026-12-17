@@ -4,6 +4,7 @@ use print.sugar_readers
 use syntax.tree.{
   Small,
   Function,
+  TypeDefinition,
   Target,
   Static,
   Id,
@@ -120,7 +121,7 @@ use print.layout.{
   code_point_text,
   Line,
 }
-use stored.layout.function_type_parameters
+use stored.layout.{function_type_parameters, type_definition_parameters}
 use stored.types.bind_type_parameters
 use print.tokens.{render_number, render_decimal, render_string}
 use syntax.sugar.{
@@ -1115,6 +1116,16 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       ],
     ),
     Hole { choices } => hole_form(site, part, place, choices),
+    TypeApplication { .. } => type_form(
+      site,
+      part,
+      place: if place.in_type {
+        of_type(place)
+      } else {
+        Place { ...of_type(place), in_type: false }
+      },
+      value: false,
+    ),
     _ => type_form(site, part, place: of_type(place), value: false),
   }
 }
@@ -1444,9 +1455,11 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
       ],
     ),
     TypeApplication { generic, arguments } => {
-      match integer_spelled_type(site, generic, arguments) {
-        Some(text) => return Words(text),
-        None => (),
+      if place.in_type {
+        match integer_spelled_type(site, generic, arguments) {
+          Some(text) => return Words(text),
+          None => (),
+        }
       }
       match (
         arithmetic_symbol(site, written: part.written),
@@ -1466,7 +1479,7 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
         start: part.start + expression_size(generic),
       )
       notation := if place.in_type
-        && !arguments.any(argument -> argument.form is FieldAccess { .. }) {
+        && !arguments.any(argument -> names_variable(site, written: argument)) {
         short_notation(site, generic, arguments)
       } else {
         None
@@ -2176,6 +2189,32 @@ fn with_type_arguments(site: Site, part: Placed, place: Place) -> Document? {
   }
 }
 
+/// Whether a type argument reads a variable at any depth (`f.type_`, `k` of a loop, `Row[T, k]`): a type sugar there would be read back as a list or an option, so the type is written by name (SPEC.md 6.7).
+fn names_variable(site: Site, written: Expression) -> Bool {
+  match written.form {
+    FieldAccess { .. } => true,
+    Local { binder } => !is_type_parameter_binder(site, binder),
+    TypeApplication { arguments, .. } => arguments.any(
+      argument -> names_variable(site, written: argument),
+    ),
+    _ => false,
+  }
+}
+
+/// Whether a binder is a type parameter of the definition printed, a function or a type; in any other definition (an impl, whose methods' own are not told apart), every binder of a type argument is taken for one.
+fn is_type_parameter_binder(site: Site, binder: usize) -> Bool {
+  for definition in site.module.module.definitions {
+    if definition.id == site.definition {
+      return match definition.form {
+        Function { .. } => function_type_parameters(definition).contains(binder),
+        TypeDefinition { .. } => type_definition_parameters(definition).contains(binder),
+        _ => true,
+      }
+    }
+  }
+  true
+}
+
 /// Whether a node is a type by its form alone.
 fn is_type_form(_written: Expression) -> Bool {
   match _written.form {
@@ -2387,11 +2426,11 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
       for statement in statements {
         mut lines.push(statement_form(site, statement, start: next, place))
         last_is_expression = match statement {
-          Evaluate { value: evaluated } => appended_form(
+          Evaluate { value: evaluated } => !printed_as_assignment(
             site,
             part:   placed(written: evaluated, start: next),
             around: inside(place),
-          ) is None,
+          ),
           _ => false,
         }
         next += statement_size(statement)
@@ -2681,6 +2720,10 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
       }
       if !site.settings.core {
         match appended_form(site, part, around) {
+          Some(written) => return written,
+          None => (),
+        }
+        match taken_match_form(site, part, around) {
           Some(written) => return written,
           None => (),
         }
@@ -3543,8 +3586,78 @@ fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
             ],
           )
         },
+        Block { .. } => {
+          lent := flat_text(site, part: placed(written: result, start: after), place: around)
+          halves := lent.split(".append(")
+          if halves.len() != 2
+            || !halves.item(1).ends_with(")")
+            || halves.item(1).split(" ").len() != 1 {
+            return None
+          }
+          heads := halves.item(0).split("mut ")
+          if heads.len() != 2 || heads.item(0) != "" {
+            return None
+          }
+          Sequence(
+            [
+              Words(heads.item(1) + " += "),
+              expression(site, part: placed(written: more, start: start + 1), place: around),
+            ],
+          )
+        },
         _ => None,
       }
+    },
+    _ => None,
+  }
+}
+
+/// Whether an evaluated statement is printed as an assignment, `xs[k] = v`, `xs += ys` or a nested place's.
+fn printed_as_assignment(site: Site, part: Placed, around: Place) -> Bool {
+  !site.settings.core
+    && (read_index_set(site, part) != None
+      || appended_form(site, part, around) != None
+      || taken_match_form(site, part, around) != None
+      || nested_place_form(typed_site: site, part, around) != None)
+}
+
+/// `xs[k] = match xs[k] { … }` read back from the block that takes the item out with `Index.lend` and matches it.
+fn taken_match_form(site: Site, part: Placed, around: Place) -> Document? {
+  match part.written.form {
+    Block { statements, result } => {
+      if statements.len() != 2 || !is_unit(result) {
+        return None
+      }
+      start := part.start
+      if !(statements.item(0) is Bind { pattern: { form: Binding { .. }, .. }, .. }) {
+        return None
+      }
+      second := start + statement_size(statements.item(0))
+      set := match statements.item(1) {
+        Evaluate { value } => read_index_set(site, part: placed(written: value, start: second))?,
+        _ => return None,
+      }
+      taken := match set.value.written.form {
+        Match { subject, .. } => match subject.form {
+          Local { binder } => binder,
+          _ => return None,
+        },
+        _ => return None,
+      }
+      if local_name(site, index: taken) != None {
+        return None
+      }
+      plain := without_types(site)
+      place_text := flat_text(site: plain, part: set.base, place: around)
+        + "["
+        + keys_text(site: plain, keys: set.keys, around)
+        + "]"
+      statement_form(
+        site:      writing_as(site, binder: taken, text: place_text),
+        statement: statements.item(1),
+        start:     second,
+        place:     around,
+      )
     },
     _ => None,
   }

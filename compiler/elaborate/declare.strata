@@ -1245,11 +1245,11 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
   match written.form {
     WrittenTypeDefinition { distinct_: is_distinct, type_parameters: written_type_parameters, value, align } => {
       require_upper_camel(mut state, position: written.position, what: "a type", name: written.name)
-      if align is Some(_) && !(value.form is WrittenRecordType { .. }) {
+      if align is Some(_) && !is_distinct && !(value.form is WrittenRecordType { .. }) {
         report(
           mut state,
           position: written.position,
-          message:  "only a record type takes `align`: its values are blocks of their own (SPEC.md 10.2)",
+          message:  "`align` is for a record type or a `distinct` type: write `distinct type` (SPEC.md 10.2)",
         )
       }
       stored_type_parameters := type_parameters(
@@ -2057,7 +2057,6 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
               mut with_derive := generic
               mut with_derive.bounds.push(DeriveBound { contract_: used_contract.key })
               state.generics[index] = with_derive
-              ()
             },
             None => (),
           }

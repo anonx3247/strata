@@ -150,18 +150,12 @@ pub fn open_node(mut writer: PayloadWriter) {
 /// Closes the node: its fields of variable size go after its fixed ones.
 pub fn close_node(mut writer: PayloadWriter) {
   fixed := u64(writer.words.len() - writer.node_start)
-  patches := writer.patches
-  writer.patches = []
-  tail := writer.tail
-  writer.tail = []
-  mut words := writer.words
-  writer.words = []
-  for at in patches {
-    words[at] += fixed
-    ()
+  for at in writer.patches {
+    writer.words[at] += fixed
   }
-  mut words.append(tail)
-  writer.words = words
+  mut writer.words.append(writer.tail)
+  writer.tail = []
+  writer.patches = []
 }
 
 /// Writes one word as the node's next field, or inside the field of variable size being written.
@@ -1222,7 +1216,6 @@ pub fn unflattened(flat: FlatDefinition, types: []Expression) -> FlatDefinition 
       }
       node := rebuilt_node(flat, types, at, bodies, built)!
       built[at] = node
-      ()
     }
   }
   FlatDefinition { ...flat, nodes: built }

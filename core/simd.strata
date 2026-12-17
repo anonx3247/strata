@@ -584,13 +584,80 @@ pub type Lanes[T: Record] = Record {
   fields: [Field { name: f.name, type_: Vector[f.type_], public: true } for f in T.fields],
 }
 
-/// A record of arrays (SPEC.md 12.13): for `A` an array of records, one column per field of its rows, each an array of that field's type. `ROA[[..]Vec3]` is `{ x, y, z: [..]f32 }`.
+/// A record of arrays (SPEC.md 12.13): for `A` an array or a list of records, one column per field of its rows, each an array (a list for a list) of that field's type. `ROA[[..]Vec3]` is `{ x, y, z: [..]f32 }`; `ROA[[]Vec3]` grows a row at a time.
 pub type ROA[A] = Record {
   fields: [Field {
     name: f.name,
-    type_: Array[f.type_],
+    type_: if A.name == "List" {
+      List[f.type_]
+    } else {
+      Array[f.type_]
+    },
     public: true,
   } for row in A.parameters for f in row.fields],
+}
+
+/// `rows[i]`, the row `i` of a growing `ROA`, and `rows[i] = row`, written field by field (SPEC.md 12.13).
+impl[T: Record] Index[usize, T] for ROA[[]T] {
+  fn at(self, key: usize) -> T {
+    T { f: f.get(self)[key] for f in T.fields }
+  }
+  fn set(mut self, key: usize, value: T) {
+    self = ROA[[]T] { f: with_element(
+      column: f.get(self),
+      index:  key,
+      item:   f.get(value),
+    ) for f in T.fields }
+  }
+}
+
+/// `column` with its element `index` replaced by `item`.
+fn with_element[S](column: []S, index: usize, item: S) -> []S {
+  mut changed := column
+  changed[index] = item
+  changed
+}
+
+/// `column` with `item` added last.
+fn with_last[S](column: []S, item: S) -> []S {
+  mut grown := column
+  mut grown.push(item)
+  grown
+}
+
+/// `column` without its last element.
+fn without_last[S](column: []S) -> []S {
+  mut shrunk := column
+  _ := mut shrunk.pop()
+  shrunk
+}
+
+/// A growing `ROA` with no row: `T` from the type expected.
+pub fn no_rows[T: Record]() -> ROA[[]T] {
+  ROA[[]T] { f: [] for f in T.fields }
+}
+
+impl[T: Record] ROA[[]T] {
+  /// How many rows: every column's length (an invariant of the type).
+  pub fn len(self) -> usize {
+    for f in T.fields {
+      return f.get(self).len()
+    }
+    0
+  }
+  /// Adds `row` last, field by field.
+  pub fn push(mut self, row: T) {
+    self = ROA[[]T] { f: with_last(column: f.get(self), item: f.get(row)) for f in T.fields }
+  }
+  /// The last row, taken off; none for no row.
+  pub fn pop(mut self) -> T? {
+    if self.len() == 0 {
+      return None
+    }
+    last := self[self.len() - 1]
+    self = ROA[[]T] { f: without_last(column: f.get(self)) for f in T.fields }
+    Some(last)
+  }
 }
 
 /// `rows[i]`, the row `i`, and `rows[i] = row`, written field by field into the columns (SPEC.md 12.13).
@@ -708,7 +775,6 @@ impl[T: Record[MachineScalar]] Iterator[Lanes[T]] for RowLanes[T] {
 pub fn update[T: Record[MachineScalar]](mut rows: ROA[[..]T], change: (Lanes[T]) -> Lanes[T]) {
   for c in rows.chunks() {
     rows[c] = change(rows[c])
-    ()
   }
 }
 
@@ -722,7 +788,6 @@ pub fn map[T: Record[MachineScalar], S: MachineScalar](
   mut column: [..]S = filled_list(count, item: vector_lane(zeros, 0)).to_array()
   for c in rows.chunks() {
     column[c] = each(rows[c])
-    ()
   }
   column
 }

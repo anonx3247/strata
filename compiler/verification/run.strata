@@ -1,7 +1,9 @@
 //! The `verify` command's own part (SPEC.md 8.2): its options, each obligation up the ladder, a line for each verdict with its rung, the count for each verdict, and what `--require proven` accepts.
 
+use std.fs.Files
 use std.process.Process
-use verification.smt.terms.{Terms, Assertion}
+use verification.smt.terms.{Terms, TermId, Assertion}
+use verification.static.rung.Formula
 use verification.smt.verdict.{
   Proven,
   ProvenIfItEnds,
@@ -124,16 +126,39 @@ pub fn verify_stated(
   mut cache: ProofCache,
   stated: []Stated,
   callees_end: Bool,
+  cap disk: Files,
+  cap process: Process,
+) -> []Line {
+  with_the_end(
+    lines: decided_lines(settings, mut terms, mut cache, stated, cap disk, cap process),
+    callees_end,
+  )
+}
+
+/// The line each of `stated` reaches up the ladder, in their order, before its end is known (`with_the_end`).
+pub fn decided_lines(
+  settings: Settings where it.budget > 0,
+  mut terms: Terms,
+  mut cache: ProofCache,
+  stated: []Stated,
+  cap disk: Files,
   cap process: Process,
 ) -> []Line {
   mut ready: []Prepared = []
   mut queries: [][]Assertion = []
+  mut formulas: Dict[TermId, Formula] = Dict {}
   for stated_ in stated {
     standing := match stated_.blocked {
       Some(reason) => Settled {
         outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked },
       },
-      None => prepared(settings, mut terms, mut cache, obligation: stated_.obligation),
+      None => prepared(
+        settings,
+        mut terms,
+        mut cache,
+        mut formulas,
+        obligation: stated_.obligation,
+      ),
     }
     match standing {
       Asking { assertions } => mut queries.push(assertions),
@@ -145,7 +170,9 @@ pub fn verify_stated(
     solver: settings.solver,
     terms,
     queries,
-    budget: settings.budget,
+    budget:  settings.budget,
+    answers: settings.answers,
+    cap disk,
     cap process,
   )
   mut asked := 0
@@ -157,9 +184,16 @@ pub fn verify_stated(
       Asking { .. } => {
         answer := answers[asked]
         asked += 1
-        Ok(answered(settings, mut cache, obligation: stated_.obligation, answer))
+        Ok(answered(settings, terms, mut cache, obligation: stated_.obligation, answer))
       },
-      Alone => decide(settings, mut terms, mut cache, obligation: stated_.obligation, cap process),
+      Alone => decide(
+        settings,
+        mut terms,
+        mut cache,
+        obligation: stated_.obligation,
+        cap disk,
+        cap process,
+      ),
     }
     settled := match outcome {
       Ok(reached) => reached,
@@ -179,7 +213,7 @@ pub fn verify_stated(
     }
     mut decided.push(line)
   }
-  with_the_end(lines: decided, callees_end)
+  decided
 }
 
 /// Whether each termination line among a definition's lines is proven.

@@ -109,15 +109,12 @@ pub fn undo(mut solver: Solver, to: usize) {
     match change {
       BindingChange { index, value } => {
         solver.bindings[index] = value
-        ()
       },
       IntegerChange { index, value } => {
         solver.integer[index] = value
-        ()
       },
       DecimalChange { index, value } => {
         solver.decimal[index] = value
-        ()
       },
       CyclicChange { value } => {
         solver.cyclic = value
@@ -220,21 +217,18 @@ fn set_binding(mut solver: Solver, index: usize, value: Type?) {
   replaced := solver.bindings.get(index) or None
   logged(mut solver, change: BindingChange { index, value: replaced })
   solver.bindings[index] = value
-  ()
 }
 
 fn set_integer(mut solver: Solver, index: usize, value: Bool) {
   replaced := solver.integer.get(index) or false
   logged(mut solver, change: IntegerChange { index, value: replaced })
   solver.integer[index] = value
-  ()
 }
 
 fn set_decimal(mut solver: Solver, index: usize, value: Bool) {
   replaced := solver.decimal.get(index) or false
   logged(mut solver, change: DecimalChange { index, value: replaced })
   solver.decimal[index] = value
-  ()
 }
 
 /// Records whether a variable was found inside the type it would be bound to.
@@ -613,7 +607,7 @@ pub fn fits(mut solver: Solver, world: World, core: CoreKeys, actual, expected: 
     ),
     _ => (),
   }
-  match flattened_members(world, declared: wanted) {
+  match flattened_members(world, declared: settled(solver, declared: wanted)) {
     Some(wanted_members) => {
       match given {
         TypeNamed { key, arguments } => match wanted {

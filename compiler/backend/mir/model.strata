@@ -37,6 +37,7 @@ use backend.mir.{
   Compare,
   Overflows,
   FloatRounded,
+  FloatBits,
   FloatFunction,
   BitWord,
   OnVectors,
@@ -801,6 +802,15 @@ pub fn run_instruction(
     FloatRounded { value, format } => {
       word := value_word(activation, value) or { return undefined }
       asked(world, machine, name: f"float.rounded.{format}", arguments: [word], defines)
+    },
+    FloatBits { value, format, into_bits } => {
+      word := value_word(activation, value) or { return undefined }
+      direction := if into_bits {
+        "to"
+      } else {
+        "from"
+      }
+      asked(world, machine, name: f"float.{direction}{format}", arguments: [word], defines)
     },
     FloatFunction { value, function } => {
       word := value_word(activation, value) or { return undefined }

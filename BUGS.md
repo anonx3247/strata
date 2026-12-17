@@ -67,6 +67,10 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **`usize(f()!)` gives a wrong value.** With `fn counted(mut counter: Counter) -> u64 ! String` returning `Ok(1)`, `count := usize(counted(mut counter)!)` gives 481036468504 and `f` runs once. Binding first (`number := counted(mut counter)!` then `usize(number)`) gives 1. In `storage.flat_part` this misread the part's header numbers.
   Where: elaboration or lowering of `!` inside a conversion call. Source: store-flat. Confidence: sure (a 20-line program, compiler built from 4ab6f6e02 plus store-flat, 2026-12-17).
+- [ ] **the accepted sample `duties` is refused.** `elaborate_samples/accepted/duties.strata` line 83: "`checksum` keeps its parameter `_buffer` (it stores, sends, returns or moves it): write `move other` to give `other` away", so `the_accepted_samples_elaborate` and `the_round_trip_laws_hold_for_the_accepted_samples` (`strata test compiler accepted --integration`) fail.
+  Where: the keeps-its-parameter check in elaborate, or the sample. Source: front-end profiling. Confidence: sure (main 4221d79a6, 2026-12-17).
+- [ ] **the checker infers a type parameter from a field loop's own type.** In `flat.empty()`, `Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields }` was accepted: the value's expected type was the loop field's own type, and `no_rows[T]()` took `T` to be that field type, not the row type, with no error.
+  Where: compiler/elaborate/infer.strata, field comprehensions and `made_field_type`. Source: flat-core (#1758). Confidence: sure (seen while writing core/flat.strata, 2026-12-17).
 
 - [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
   Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).

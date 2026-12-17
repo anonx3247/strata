@@ -52,6 +52,7 @@ use backend.mir.{
   Compare,
   Overflows,
   FloatRounded,
+  FloatBits,
   FloatFunction,
   BitWord,
   Load,
@@ -85,6 +86,11 @@ use backend.mir.{
 }
 use backend.native.portable.assembly.{
   AssemblyRoutine,
+  FastPath,
+  CountUp,
+  CountDown,
+  LoadWord,
+  StoreWord,
   SymbolTable,
   Register,
   Virtual,
@@ -127,8 +133,12 @@ use backend.native.portable.assembly.{
 }
 use backend.llvm.text.{llvm_name, in_signed_range}
 
-/// The symbols of a part's constants: of each text and each integer, by the program's index.
-pub type PartConstants = { pub texts: Dict[usize, u32], pub integers: Dict[usize, u32] }
+/// The symbols of a part's constants: of each text and each integer, by the program's index; and the word each routine of the part that only returns a constant word returns, by its name.
+pub type PartConstants = {
+  pub texts:    Dict[usize, u32],
+  pub integers: Dict[usize, u32],
+  pub results:  Dict[String, Int],
+}
 
 /// A routine's abstract assembly, and the part's symbols with those it names added.
 pub type Selected = { pub routine: AssemblyRoutine, pub symbols: SymbolTable }
@@ -394,7 +404,6 @@ fn types_of_values(routine: Routine) -> []ValueType {
   for parameter in routine.parameters {
     if at < types.len() {
       types[at] = parameter
-      ()
     }
     at += 1
   }
@@ -403,7 +412,6 @@ fn types_of_values(routine: Routine) -> []ValueType {
       index := instruction.defines.value
       if index < types.len() {
         types[index] = instruction.gives
-        ()
       }
     }
   }
@@ -537,7 +545,7 @@ fn call(
   } else {
     u32(into.len()) except 0
   }
-  mut state.instructions.push(Call { callee, arguments: count, results, pad: None })
+  mut state.instructions.push(Call { callee, arguments: count, results, pad: None, fast: None })
   mut position: u32 = 0
   for register in into.take(usize(results)) {
     mut state.instructions.push(Copy { into: register, from: Returned(position) })
@@ -571,6 +579,39 @@ fn call_named(
     },
     gives,
   )
+}
+
+/// A call of the count operation `name` on `arguments` that makes the change `change` in line where it can.
+fn counted_call(mut state: SelectionState, name: String, arguments: []Register, change: FastPath) {
+  call_named(mut state, name, arguments, into: None, gives: Nothing)
+  with_fast_path(mut state, path: change)
+}
+
+/// The last call, doing its work in line by `path` where it can.
+fn with_fast_path(mut state: SelectionState, path: FastPath) {
+  mut at := state.instructions.len()
+  while at > 0 {
+    at -= 1
+    match state.instructions.get(at) {
+      Some(Call { callee, arguments: count, results, pad, .. }) => {
+        state.instructions[at] = Call { callee, arguments: count, results, pad, fast: path }
+        return
+      },
+      _ => {},
+    }
+  }
+}
+
+/// The work core's word accesses with a checked offset do (`pages.get`, `pages.put`, `runtime.runtime_load`, `runtime.runtime_store`), by the function's name.
+fn fast_path_of(function: String) -> FastPath? {
+  if function.starts_with("core:pages.get#") || function.starts_with("core:runtime.runtime_load#") {
+    return LoadWord
+  }
+  if function.starts_with("core:pages.put#")
+    || function.starts_with("core:runtime.runtime_store#") {
+    return StoreWord
+  }
+  None
 }
 
 /// The address `offset` words after `base`, in a fresh register.
@@ -787,6 +828,9 @@ fn selected_instruction(
       from := value_register(state, value)
       mut state.instructions.push(FloatRound { into, from, format: u64(format) except 32 })
     },
+    FloatBits { .. } => {
+      return "a float's bits"
+    },
     FloatFunction { value, function } => {
       applied := if function == "sqrt" {
         SquareRoot
@@ -881,6 +925,13 @@ fn selected_instruction(
       call_named(mut state, name: copy, arguments: [from], into: into, gives: Word)
     },
     CallNamed { function, arguments } => {
+      match state.constants.results.get(function) {
+        Some(value) => {
+          mut state.instructions.push(Constant { into, value: in_signed_range(value, wide: false) })
+          return ""
+        },
+        None => {},
+      }
       if function.starts_with("strata_atomic_") {
         return atomic_call(mut state, name: function, arguments, into)
       }
@@ -893,6 +944,10 @@ fn selected_instruction(
           state.value_types.get(argument.value) or Word,
         ) for argument in arguments]
         call(mut state, callee: Direct(symbol), arguments: words, shapes, into: targets, gives)
+        match fast_path_of(function) {
+          Some(path) => with_fast_path(mut state, path),
+          None => {},
+        }
       }
     },
     CallAddress { address, arguments } => {
@@ -903,11 +958,11 @@ fn selected_instruction(
     },
     Dup(value) => {
       held := value_register(state, value)
-      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+      counted_call(mut state, name: "strata.dup", arguments: [held], change: CountUp)
     },
     Retain(value) => {
       held := value_register(state, value)
-      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+      counted_call(mut state, name: "strata.dup", arguments: [held], change: CountUp)
     },
     TakeOut { value, block, offset } => {
       position := constant_register(mut state, value: Int(offset))
@@ -932,13 +987,7 @@ fn selected_instruction(
     DropBy { value, release } => {
       held := value_register(state, value)
       routine := value_register(state, value: release)
-      call_named(
-        mut state,
-        name:      "strata.drop",
-        arguments: [held, routine],
-        into:      None,
-        gives:     Nothing,
-      )
+      counted_call(mut state, name: "strata.drop", arguments: [held, routine], change: CountDown)
     },
     _ => return "an operation on vectors",
   }
@@ -950,13 +999,7 @@ fn dropped(mut state: SelectionState, value: Register, release: String) {
   routine := fresh(mut state)
   symbol := symbol_number(table: mut state.symbols, name: symbol_name(release))
   mut state.instructions.push(SymbolAddress { into: routine, symbol, addend: 0 })
-  call_named(
-    mut state,
-    name:      "strata.drop",
-    arguments: [value, routine],
-    into:      None,
-    gives:     Nothing,
-  )
+  counted_call(mut state, name: "strata.drop", arguments: [value, routine], change: CountDown)
 }
 
 /// The words of a slot into `into`: its registers, or its cell's words.
@@ -1005,8 +1048,8 @@ fn with_pad(mut instructions: []Instruction, from: usize, pad: u32) -> Bool {
   while at > from {
     at -= 1
     match instructions.get(at) {
-      Some(Call { callee, arguments, results, .. }) => {
-        instructions[at] = Call { callee, arguments, results, pad: pad }
+      Some(Call { callee, arguments, results, fast, .. }) => {
+        instructions[at] = Call { callee, arguments, results, pad: pad, fast }
         return true
       },
       _ => {},
@@ -1050,7 +1093,7 @@ fn selected_landing_pad(
     if here.contains(holder.held) || holder.held < parameters {
       words := value_words(state, value: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
-      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+      counted_call(mut state, name: "strata.dup", arguments: [held], change: CountUp)
     }
   }
   for holder in cleanup.drops {

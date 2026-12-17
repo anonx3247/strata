@@ -247,7 +247,6 @@ pub fn alike_classes(program: Program) -> Dict[String, usize] {
         },
       }
       shape_of_routine[member] = number
-      ()
     }
   }
   references_of := [piece.references for piece in pieces]
