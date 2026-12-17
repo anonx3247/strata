@@ -7,6 +7,8 @@ use verification.kernel.core.{
   Lambda,
   Apply,
   Constant,
+  Inductive,
+  Sort,
   Constructor,
   Recursor,
   IntegerChoose,
@@ -235,6 +237,58 @@ fn note_all(
     }
   }
   ()
+}
+
+/// `term` in normal form (`normalize` at fuel 1000 with the library's foldings), taken from the law's `normal_forms` when found there before.
+pub fn normal_form(library: Library, term: Term) -> Term ! KernelError {
+  forms := match library.normal_forms {
+    Some(found) => found,
+    None => {
+      return normalize(environment: library.environment, term, fuel: 1000, known: library.foldings)
+    },
+  }
+  hash := term_hash(term)
+  stored := forms.cell.lock(mut entries -> entries.get(hash))
+  match stored {
+    Some(pairs) => {
+      for pair in pairs {
+        if pair.0 == term {
+          return pair.1
+        }
+      }
+    },
+    None => (),
+  }
+  normal := normalize(environment: library.environment, term, fuel: 1000, known: library.foldings)!
+  forms.cell.lock(mut entries -> {
+    pairs := entries.get(hash) or []
+    mut entries.insert(key: hash, value: pairs + [(term, normal)])
+  })
+  normal
+}
+
+/// A hash of `term`'s shape: equal terms hash alike.
+fn term_hash(term: Term) -> u64 {
+  match term {
+    Variable(index) => u64(index).wrapping_mul(31).wrapping_add(1),
+    Constant(id) => u64(id).wrapping_mul(37).wrapping_add(2),
+    Sort(level) => u64(level).wrapping_add(3),
+    Pi { domain, body } => term_hash(term: domain).wrapping_mul(1000003).wrapping_add(
+      term_hash(term: body),
+    ).wrapping_add(5),
+    Lambda { domain, body } => term_hash(term: domain).wrapping_mul(1000033).wrapping_add(
+      term_hash(term: body),
+    ).wrapping_add(7),
+    Apply { function, argument } => term_hash(term: function).wrapping_mul(1000037).wrapping_add(
+      term_hash(term: argument),
+    ).wrapping_add(11),
+    Inductive(id) => u64(id).wrapping_mul(41).wrapping_add(13),
+    Constructor { inductive, index } => u64(inductive).wrapping_mul(43).wrapping_add(
+      u64(index),
+    ).wrapping_add(17),
+    Recursor { inductive, .. } => u64(inductive).wrapping_mul(47).wrapping_add(19),
+    _ => 23,
+  }
 }
 
 /// Whether `term`, or the value of a definition it names (and so on through their values), holds `part`: a constant `normalize` can bring into `term` only when it does.
@@ -1159,12 +1213,7 @@ fn stated_form(library: Library, statement: Term) -> Term ! KernelError {
   if kept_folded(library).any(kept -> holds_term(term: statement, part: kept)) {
     statement
   } else {
-    normalize(
-      environment: library.environment,
-      term:        statement,
-      fuel:        1000,
-      known:       library.foldings,
-    )
+    normal_form(library, term: statement)
   }
 }
 
@@ -1249,12 +1298,7 @@ pub fn hypothesis_instance(
             return None
           },
         }
-        normal := normalize(
-          environment: library.environment,
-          term:        premise,
-          fuel:        1000,
-          known:       library.foldings,
-        ) except error { return None }
+        normal := normal_form(library, term: premise) except error { return None }
         mut found: Term? = None
         for fact in known {
           if found is None && same_term(fact.0, normal) {
@@ -1318,11 +1362,9 @@ pub fn hypothesis_statements(library: Library, goal: Goal) -> []Term? {
     None => {},
   }
   for position in start..size {
-    match normalize(
-      environment: library.environment,
-      term:        lift(term: goal.context[position], amount: size - position, cutoff: 0),
-      fuel:        1000,
-      known:       library.foldings,
+    match normal_form(
+      library,
+      term: lift(term: goal.context[position], amount: size - position, cutoff: 0),
     ) {
       Ok(normal) => {
         mut statements.push(Some(normal))
