@@ -4,7 +4,6 @@
 
 use std.mapped.{MappedFile, items_of_bytes, word_at, numbers_at}
 use syntax.tree.{
-  Definition,
   Id,
   Module,
   LiteralNumber,
@@ -14,7 +13,7 @@ use syntax.tree.{
   Procedure,
 }
 use storage.flat_part.{PartReading, pad_to_word}
-use core.flat.{Flat, Tables, Rows, Row, Children, node_kinds}
+use core.flat.{Flat, Tables, Children, node_kinds}
 use syntax.codec.{
   TreeEncode,
   TreeDecode,
@@ -44,6 +43,7 @@ pub type ColumnWriter = {
 pub type ColumnReader = {
   pub lying:     MappedFile,
   pub addresses: []s64 = [],
+  pub end:       s64 = 0,
   pub counts:    []usize = [],
   pub read:      []usize = [],
   pub at:        usize = 0,
@@ -55,8 +55,8 @@ pub type ColumnReader = {
 pub contract StoredColumn {
   /// Adds the column's items after those of the definitions written before.
   fn put_column(self, mut writer: ColumnWriter)
-  /// The next `count` items of the column; on bytes that are no such column, no items and `reader.failed` set.
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self
+  /// The next `count` items of a column of `self`'s type; on bytes that are no such column, no items and `reader.failed` set.
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self
 }
 
 /// Adds machine numbers to the writer's next block, `width` bytes each.
@@ -86,6 +86,10 @@ fn take_numbers[n: (u8 where it % 8 == 0)](mut reader: ColumnReader, count: usiz
   width := s64(n / 8)
   address := reader.addresses[at] + (s64(reader.read[at]) except 0) * width
   reader.read[at] += count
+  if address + (s64(count) except 0) * width > reader.end {
+    reader.failed = Some(EndOfBytes)
+    return []
+  }
   numbers_at(address, count)
 }
 
@@ -93,7 +97,7 @@ impl StoredColumn for []u8 {
   fn put_column(self, mut writer: ColumnWriter) {
     put_numbers(items: self, width: 1, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_numbers(reader: mut reader, count)
   }
 }
@@ -102,7 +106,7 @@ impl StoredColumn for []u32 {
   fn put_column(self, mut writer: ColumnWriter) {
     put_numbers(items: self, width: 4, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_numbers(reader: mut reader, count)
   }
 }
@@ -111,7 +115,7 @@ impl StoredColumn for []u64 {
   fn put_column(self, mut writer: ColumnWriter) {
     put_numbers(items: self, width: 8, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_numbers(reader: mut reader, count)
   }
 }
@@ -120,8 +124,9 @@ impl StoredColumn for []usize {
   fn put_column(self, mut writer: ColumnWriter) {
     [u64(item) for item in self].put_column(writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
-    words: []u64 = taken(reader: mut reader, count)
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
+    no_words: []u64 = []
+    words := no_words.take_column(reader: mut reader, count)
     [usize(word) for word in words]
   }
 }
@@ -131,9 +136,10 @@ impl StoredColumn for []Children {
     [range.start for range in self].put_column(writer: mut writer)
     [range.count for range in self].put_column(writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
-    starts: []u32 = taken(reader: mut reader, count)
-    counts: []u32 = taken(reader: mut reader, count)
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
+    no_numbers: []u32 = []
+    starts := no_numbers.take_column(reader: mut reader, count)
+    counts := no_numbers.take_column(reader: mut reader, count)
     [Children { start, count: counts.get(index) or 0 } for (index, start) in starts.enumerate()]
   }
 }
@@ -166,7 +172,7 @@ impl StoredColumn for []Bool {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -175,7 +181,7 @@ impl StoredColumn for []Int {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -184,7 +190,7 @@ impl StoredColumn for []String {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -193,7 +199,7 @@ impl StoredColumn for []String? {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -202,7 +208,7 @@ impl StoredColumn for []Id {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -211,7 +217,7 @@ impl StoredColumn for []Id? {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -220,7 +226,7 @@ impl StoredColumn for [][]Id {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -229,7 +235,7 @@ impl StoredColumn for []LiteralNumber {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -238,7 +244,7 @@ impl StoredColumn for []Variance {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -247,7 +253,7 @@ impl StoredColumn for []ParameterMode {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -256,7 +262,7 @@ impl StoredColumn for []ForeignLanguage {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
@@ -265,42 +271,46 @@ impl StoredColumn for []Procedure {
   fn put_column(self, mut writer: ColumnWriter) {
     put_coded(items: self, writer: mut writer)
   }
-  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+  fn take_column(self, mut reader: ColumnReader, count: usize) -> Self {
     take_coded(reader: mut reader, count)
   }
 }
 
-/// The next `count` items of a column, its type the one expected.
-fn taken[C: StoredColumn](mut reader: ColumnReader, count: usize) -> C {
-  C.take_column(mut reader, count)
-}
-
 /// Adds a definition's tree: its node and child counts to the tree codec, then its kinds, children and each node kind's table.
-pub fn put_flat(tree: Flat[Definition, Never], mut writer: ColumnWriter) {
+pub fn put_flat[T](tree: Flat[T, Never], mut writer: ColumnWriter) {
   writer.at = 0
   put_number(writer: mut writer.coded, value: u64(tree.kinds.len()))
   put_number(writer: mut writer.coded, value: u64(tree.children.len()))
   tree.kinds.put_column(writer: mut writer)
   tree.children.put_column(writer: mut writer)
-  for kind in node_kinds(root: Definition, kept: Never) {
-    for table in Tables[Definition, Never].fields {
-      if table.name == kind.name {
-        rows := table.get(tree.tables)
-        for column in Row[Definition, kind, Never].fields {
-          column.get(rows).put_column(writer: mut writer)
-        }
-      }
-    }
+  for table in Tables[T, Never].fields {
+    put_table(rows: table.get(tree.tables), writer: mut writer)
   }
 }
 
+/// Adds a node kind's table, column by column.
+fn put_table[R: Record](rows: ROA[[]R], mut writer: ColumnWriter) {
+  for column in R.fields {
+    column.get(rows).put_column(writer: mut writer)
+  }
+}
+
+/// The next node kind's table, of `count` rows, of the type of `empty`, a table with no row.
+fn take_table[R: Record](empty: ROA[[]R], mut reader: ColumnReader, count: usize) -> ROA[[]R] {
+  ROA[[]R] { column: column.get(empty).take_column(reader: mut reader, count) for column in R.fields }
+}
+
 /// The next definition's tree; each node's row is its place among the nodes of its kind before it.
-pub fn take_flat(mut reader: ColumnReader) -> Flat[Definition, Never] ! TreeDecodeError {
+pub fn take_flat[T](mut reader: ColumnReader) -> Flat[T, Never] ! TreeDecodeError {
   reader.at = 0
-  node_count := usize(take_number(reader: mut reader.coded)!)
-  child_count := usize(take_number(reader: mut reader.coded)!)
-  kinds: []u8 = taken(reader: mut reader, count: node_count)
-  children: []u32 = taken(reader: mut reader, count: child_count)
+  node_number := take_number(reader: mut reader.coded)!
+  child_number := take_number(reader: mut reader.coded)!
+  node_count := usize(node_number)
+  child_count := usize(child_number)
+  no_kinds: []u8 = []
+  no_children: []u32 = []
+  kinds := no_kinds.take_column(reader: mut reader, count: node_count)
+  children := no_children.take_column(reader: mut reader, count: child_count)
   mut rows: []u32 = list_with_room(room: kinds.len())
   mut seen: []usize = []
   for kind in kinds {
@@ -311,15 +321,17 @@ pub fn take_flat(mut reader: ColumnReader) -> Flat[Definition, Never] ! TreeDeco
     mut rows.push(u32(seen[place]) except 0)
     seen[place] += 1
   }
-  names := [kind.name for kind in node_kinds(root: Definition, kept: Never)]
+  names := [kind.name for kind in node_kinds(root: T, kept: Never)]
   mut row_counts: Dict[String, usize] = Dict {}
   for (place, count) in seen.enumerate() {
-    row_counts.set(key: names.get(place) or "", value: count)
+    mut row_counts.set(key: names.get(place) or "", value: count)
   }
-  tables := Tables[Definition, Never] { row: ROA[[]row.type_] { column: taken(
+  empty: Flat[T, Never] = core.flat.empty()
+  tables := Tables[T, Never] { table: take_table(
+    empty:  table.get(empty.tables),
     reader: mut reader,
-    count:  row_counts.get(row.name) or 0,
-  ) for column in row.type_.fields } for row in Rows[Definition, Never].fields }
+    count:  row_counts.get(table.name) or 0,
+  ) for table in Tables[T, Never].fields }
   match reader.failed {
     Some(error) => Err(error),
     None => Ok(Flat { kinds, rows, children, tables }),
@@ -327,12 +339,12 @@ pub fn take_flat(mut reader: ColumnReader) -> Flat[Definition, Never] ! TreeDeco
 }
 
 /// A module's part: its tree without its definitions and its definitions' trees, keys of other modules by name (`module_paths`, `key_names`).
-pub fn tables_part(
+pub fn tables_part[T](
   module_paths: []String,
   key_names: Dict[u64, String],
   module_id: u32,
   module: Module,
-  trees: []Flat[Definition, Never],
+  trees: []Flat[T, Never],
 ) -> []u8 {
   mut writer := ColumnWriter {
     coded: TreeWriter {
@@ -365,7 +377,8 @@ pub fn tables_part(
     width := writer.widths[index]
     pad_to_word(out: mut part)
     put_word_bytes(out: mut part, word: NEVER_COUNTED)
-    set_word_bytes(bytes: mut part, at: table_at + index * 8, word: u64(part.len()))
+    offset := u64(part.len())
+    set_word_bytes(bytes: mut part, at: table_at + index * 8, word: offset)
     put_word_bytes(out: mut part, word: u64(bytes.len()) / width)
     put_word_bytes(out: mut part, word: u64(bytes.len()) / width)
     mut part.append(bytes)
@@ -375,7 +388,7 @@ pub fn tables_part(
 }
 
 /// A module's part read back: its tree without its definitions, and its definitions' trees.
-pub fn read_tables_part(reading: PartReading) -> (Module, []Flat[Definition, Never]) ! TreeDecodeError {
+pub fn read_tables_part[T](reading: PartReading) -> (Module, []Flat[T, Never]) ! TreeDecodeError {
   lying := items_of_bytes(bytes: reading.bytes)
   if reading.from + 8 > reading.bytes.len() {
     return EndOfBytes
@@ -391,7 +404,8 @@ pub fn read_tables_part(reading: PartReading) -> (Module, []Flat[Definition, Nev
   }
   take_key_table(reader: mut coded)!
   header := module_header(reader: mut coded)!
-  definition_count := usize(take_number(reader: mut coded)!)
+  definition_number := take_number(reader: mut coded)!
+  definition_count := usize(definition_number)
   start := reading.from + 8 + codec_length
   at := start + (8 - start % 8) % 8
   if at + 8 > reading.bytes.len() {
@@ -404,7 +418,7 @@ pub fn read_tables_part(reading: PartReading) -> (Module, []Flat[Definition, Nev
   mut addresses: []s64 = list_with_room(room: block_count)
   mut counts: []usize = list_with_room(room: block_count)
   for index in 0..block_count {
-    offset := usize(word_in(lying, offset: at + 8 + index * 8))
+    offset := reading.from + usize(word_in(lying, offset: at + 8 + index * 8))
     if offset + 16 > reading.bytes.len() {
       return EndOfBytes
     }
@@ -414,11 +428,12 @@ pub fn read_tables_part(reading: PartReading) -> (Module, []Flat[Definition, Nev
   mut reader := ColumnReader {
     lying,
     addresses,
+    end: lying.address + lying.length,
     counts,
     read: [0 for _ in 0..block_count],
     coded,
   }
-  mut trees: []Flat[Definition, Never] = list_with_room(room: definition_count)
+  mut trees: []Flat[T, Never] = list_with_room(room: definition_count)
   for _ in 0..definition_count {
     mut trees.push(take_flat(reader: mut reader)!)
   }
@@ -446,4 +461,174 @@ fn set_word_bytes(mut bytes: []u8, at: usize, word: u64) {
 /// The word at byte `offset` of the bytes, a multiple of 8 within them.
 fn word_in(lying: MappedFile, offset: usize) -> u64 {
   word_at(file: lying, offset: s64(offset) except 0)
+}
+
+/// A tree to store in a test: numbers, texts, pairs and lists.
+type Sample =
+  | Leaf { value: Int }
+  | Word { text: String, key: Id }
+  | Name { text: String }
+  | Key { key: Id }
+  | Pair { left: Sample, right: Sample? }
+  | Many { items: []Sample, count: u32 }
+
+test a_tree_reads_back_as_written {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  one := mut tree.push(node: Leaf { value: -12345678901234567890 })
+  word := mut tree.push(node: Word { text: "two", key: Id { module_id: 0, id: 7 } })
+  pair := mut tree.push(node: Pair { left: one, right: word + 1 })
+  items := mut tree.push_children(ids: [pair, one, word])
+  _ := mut tree.push(node: Many { items, count: 3 })
+  mut second: Flat[Sample, Never] = core.flat.empty()
+  _ := mut second.push(node: Leaf { value: 0 })
+  module := Module {
+    doc: ["a sample"],
+    imports: [],
+    definitions: [],
+    names: Dict {},
+    local_names: Dict {},
+    docs: Dict {},
+    comments: Dict {},
+  }
+  part := tables_part(module_paths: ["sample"], key_names: Dict {}, module_id: 0, module, trees: [tree, second])
+  read: (Module, []Flat[Sample, Never]) ! TreeDecodeError = read_tables_part(
+    reading: PartReading {
+      module_numbers: Dict { "sample": 0 },
+      named_keys: Dict {},
+      module_id: 0,
+      bytes: part,
+      from: 0,
+    },
+  )
+  match read {
+    Ok((module_read, trees)) => {
+      assert module_read == module
+      assert trees.len() == 2
+      for (index, written) in [tree, second].enumerate() {
+        assert same_nodes(written, read_back: trees[index])
+      }
+    },
+    Err(_) => {
+      assert false
+    },
+  }
+}
+
+/// Whether two trees hold the same nodes, node for node.
+fn same_nodes(written, read_back: Flat[Sample, Never]) -> Bool {
+  if written.kinds != read_back.kinds || written.rows != read_back.rows
+    || written.children != read_back.children {
+    return false
+  }
+  for id in 0..written.len() {
+    at := u32(id) except 0
+    if written[at] != read_back[at] {
+      return false
+    }
+  }
+  true
+}
+
+test a_tree_is_written {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  one := mut tree.push(node: Leaf { value: 5 })
+  _ := mut tree.push(node: Pair { left: one, right: 0 })
+  module := Module {
+    doc: [],
+    imports: [],
+    definitions: [],
+    names: Dict {},
+    local_names: Dict {},
+    docs: Dict {},
+    comments: Dict {},
+  }
+  part := tables_part(module_paths: ["sample"], key_names: Dict {}, module_id: 0, module, trees: [tree])
+  assert part.len() > 40
+}
+
+test numbers_are_read_where_they_lie {
+  mut bytes: []u8 = []
+  append_little_endian(mut bytes, values: [u32(7), u32(9)])
+  lying := items_of_bytes(bytes)
+  read: []u32 = numbers_at(address: lying.address, count: 2)
+  assert read == [7, 9]
+}
+
+/// A module with nothing in it, for the tests.
+fn empty_module() -> Module {
+  Module {
+    doc: [],
+    imports: [],
+    definitions: [],
+    names: Dict {},
+    local_names: Dict {},
+    docs: Dict {},
+    comments: Dict {},
+  }
+}
+
+/// The trees of a part written of `trees`, read back.
+fn round_trip(trees: []Flat[Sample, Never]) -> usize {
+  part := tables_part(module_paths: ["sample"], key_names: Dict {}, module_id: 0, module: empty_module(), trees)
+  read: (Module, []Flat[Sample, Never]) ! TreeDecodeError = read_tables_part(
+    reading: PartReading {
+      module_numbers: Dict { "sample": 0 },
+      named_keys: Dict {},
+      module_id: 0,
+      bytes: part,
+      from: 0,
+    },
+  )
+  match read {
+    Ok((_, found)) => found.len(),
+    Err(_) => 1000,
+  }
+}
+
+test b_no_tree_reads_back {
+  assert round_trip(trees: []) == 0
+}
+
+test b_a_leaf_reads_back {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  _ := mut tree.push(node: Leaf { value: 5 })
+  assert round_trip(trees: [tree]) == 1
+}
+
+test b_a_word_reads_back {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  _ := mut tree.push(node: Word { text: "two", key: Id { module_id: 0, id: 7 } })
+  assert round_trip(trees: [tree]) == 1
+}
+
+test b_a_pair_reads_back {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  one := mut tree.push(node: Leaf { value: 5 })
+  _ := mut tree.push(node: Pair { left: one, right: 0 })
+  assert round_trip(trees: [tree]) == 1
+}
+
+test c_a_word_is_written {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  _ := mut tree.push(node: Word { text: "two", key: Id { module_id: 0, id: 7 } })
+  part := tables_part(module_paths: ["sample"], key_names: Dict {}, module_id: 0, module: empty_module(), trees: [tree])
+  assert part.len() > 40
+}
+
+test c_a_name_reads_back {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  _ := mut tree.push(node: Name { text: "two" })
+  assert round_trip(trees: [tree]) == 1
+}
+
+test c_a_key_reads_back {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  _ := mut tree.push(node: Key { key: Id { module_id: 0, id: 7 } })
+  assert round_trip(trees: [tree]) == 1
+}
+
+test d_a_word_is_pushed {
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  _ := mut tree.push(node: Word { text: "two", key: Id { module_id: 0, id: 7 } })
+  assert tree.len() == 1
 }
