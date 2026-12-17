@@ -62,7 +62,7 @@ use verification.ladder.{
   rung_number,
   statement_hash,
 }
-use verification.kernel.names.Library
+use verification.kernel.names.{Library, RunMemory}
 use verification.kernel.stored_library.kept_library
 use verification.kernel.kept_proofs.{
   read_kept_proofs,
@@ -73,6 +73,7 @@ use verification.kernel.kept_proofs.{
   keep_new_failures,
 }
 use verification.kernel.translate.{
+  with_strings,
   Translator,
   translator_from,
   with_strings_of,
@@ -2285,11 +2286,12 @@ fn kept_translator(
           checked
         },
         kept_checks: [],
+        run: RunMemory { proofs: mutex(Dict {}), checks: mutex(empty_set()) },
       }
     },
   }
   base = Some(library.copy())
-  translator_from(packages, library)
+  with_strings(t: translator_from(packages, library))
 }
 
 /// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it and, when `timed`, the milliseconds at which the callees were ready. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.

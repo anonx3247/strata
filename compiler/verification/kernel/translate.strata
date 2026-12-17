@@ -1869,6 +1869,15 @@ fn string_ready(mut t: Translator) -> NamedTerm ! ProofError {
   string
 }
 
+/// `t` with core's `String` and its operations (`string_ready`), made once before the translator is copied for each law; `t` when they cannot be made.
+pub fn with_strings(t: Translator) -> Translator {
+  mut ready := t
+  match string_ready(t: mut ready) {
+    Ok(_) => ready,
+    Err(_) => t,
+  }
+}
+
 /// `t` with core's `String` and its operations (`string_ready`) when `proved` has them: a law proven over only the members it names (`restricted_to`) leaves its own translator, and this keeps its strings for the laws after it.
 pub fn with_strings_of(t, proved: Translator) -> Translator {
   if !(proved.library.table.get("String.contains") is Some(_))
