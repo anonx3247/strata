@@ -1,0 +1,557 @@
+//! Modules opened (SPEC.md 5.2, 5.3): each definition and each type a sum declares gets its id, then each import its module, in one reading of every module.
+
+use elaborate.state.{ImportedEntry, ModuleAlias, ModuleScope, is_snake_case, is_upper_camel, to_snake_case, to_upper_camel}
+use elaborate.world.{ConstantEntry, ContractEntry, Entry, EntryKind, FunctionEntry, LawEntry, MemberEntry, TestEntry, TypeEntry, module_or_prefix, module_text}
+use syntax.program.{Problem, WrittenPackage, WrittenPackageModule}
+use syntax.tree.{Id, Import, ImportedDefinition, ImportedModule, ImportedName, ModulePath, Names, WholeModule, number_of, numbered_path}
+use syntax.written.{WrittenBracket, WrittenConstant, WrittenContract, WrittenDeclared, WrittenDefinition, WrittenDefinitionForm, WrittenExpression, WrittenExtern, WrittenFunction, WrittenGlobal, WrittenImpl, WrittenImport, WrittenLaw, WrittenModule, WrittenName, WrittenSumType, WrittenTest, WrittenTypeDefinition}
+use typecheck.meanings.{Meanings, keep_name}
+
+/// A module with its ids drawn: its definitions with those its derives ask for, each one's id, and what its names refer to.
+pub type Opened = {
+  pub path:            ModulePath,
+  pub module_id:       u32,
+  pub doc:             []String,
+  pub imports_written: []WrittenImport,
+  pub definitions:     []WrittenDefinition,
+  pub ids:             []Id,
+  pub next_id:         u32,
+  pub names:           Dict[Id, String],
+  pub member_owner:    Dict[Id, Id],
+  pub imports:         []Import,
+  pub module_scope:    ModuleScope,
+  pub problems:        []Problem,
+}
+
+/// Opens every module of a package against its dependencies' names.
+pub fn opened_modules(
+  mut meanings: Meanings,
+  written: WrittenPackage,
+  known: []ModulePath,
+) -> []Opened {
+  mut opened: []Opened = list_with_room(room: written.modules.len())
+  for source in written.modules {
+    module_id := number_of(modules: meanings.table, path: source.path)
+    found := named_module(known, package: written.name, source, module_id)
+    if !meanings.modules.contains(found.path) {
+      mut meanings.modules.push(found.path)
+    }
+    mut meanings.module_names.insert(key: found.path, value: found.module_scope.own)
+    for (id, name) in found.names.items() {
+      keep_name(mut meanings, key: id, name)
+    }
+    mut opened.push(found)
+  }
+  for at in 0..opened.len() {
+    opened[at] = with_imports(meanings, package: written.name, known, opened: opened[at])
+  }
+  opened
+}
+
+/// The names a module's imports bring in, as written: what a sum's member can't declare again.
+fn names_brought(
+  known: []ModulePath,
+  package: String,
+  imports: []WrittenImport,
+) -> Set[String] {
+  mut brought: Set[String] = Set {}
+  for written in imports {
+    match written.names {
+      Some(listed) => {
+        for item in listed {
+          mut brought.insert(item.alias or item.name)
+        }
+      },
+      None => if module_for(known, package, parts: written.path) is None {
+        mut brought.insert(written.alias or { written.path.last() or "" })
+      },
+    }
+  }
+  brought
+}
+
+/// A module with the id of each definition, then of each type or atom its sums declare, and the problems of its names.
+fn named_module(
+  known: []ModulePath,
+  package: String,
+  source: WrittenPackageModule,
+  module_id: u32,
+) -> Opened {
+  path := source.path
+  expanded := with_derived_impls(module: source.module)
+  mut problems: []Problem = []
+  for part in path.path {
+    if part == "module" {
+      mut problems.push(
+        Problem {
+          module: path,
+          position: 0,
+          message: "no module is named `module`: `module.strata` is its folder's own module",
+        },
+      )
+    } else if !is_snake_case(part) {
+      mut problems.push(
+        Problem {
+          module: path,
+          position: 0,
+          message: f"a module is named in snake_case: `{to_snake_case(part)}`",
+        },
+      )
+    } else if part.starts_with("_") {
+      mut problems.push(
+        Problem {
+          module: path,
+          position: 0,
+          message: f"a module is named with a leading `_`, which marks a positional parameter and nothing else: `{part.slice(from: 1, to: part.byte_len())}`",
+        },
+      )
+    }
+  }
+  mut own: Dict[String, Entry] = Dict {}
+  mut names: Dict[Id, String] = Dict {}
+  mut next_id := 1
+  mut definition_ids: []Id = list_with_room(room: expanded.definitions.len())
+  for definition in expanded.definitions {
+    id := Id { module_id, id: wrap_u32(next_id) }
+    next_id += 1
+    mut definition_ids.push(id)
+    match entry_kind(definition.form) {
+      Some(kind) => if own.contains(definition.name) {
+        mut problems.push(
+          Problem {
+            module: path,
+            position: definition.position,
+            message: f"`{definition.name}` is defined twice in this module",
+          },
+        )
+      } else {
+        mut own.insert(
+          key:   definition.name,
+          value: Entry { key: id, public: definition.public, kind },
+        )
+        mut names.insert(key: id, value: definition.name)
+      },
+      None => (),
+    }
+  }
+  imported_names := names_brought(known, package, imports: source.module.imports)
+  mut member_owner: Dict[Id, Id] = Dict {}
+  mut ordinal: usize = 0
+  for definition in expanded.definitions {
+    match definition.form {
+      WrittenTypeDefinition { value, .. } => match value.form {
+        WrittenSumType { members, .. } => {
+          for member in members {
+            match member.form {
+              WrittenDeclared { name, payload, .. } => if own.contains(name)
+                || imported_names.contains(name) {
+                if payload is Some(_) {
+                  mut problems.push(
+                    Problem {
+                      module: path,
+                      position: member.position,
+                      message: f"`{name}` is declared here and is already a name of this module",
+                    },
+                  )
+                }
+              } else {
+                id := Id { module_id, id: wrap_u32(next_id) }
+                next_id += 1
+                if !is_upper_camel(name) && !(package == "core" && is_snake_case(name)) {
+                  mut problems.push(
+                    Problem {
+                      module: path,
+                      position: member.position,
+                      message: f"a type declared in a sum is named in UpperCamel: `{to_upper_camel(name)}`",
+                    },
+                  )
+                }
+                mut own.insert(
+                  key:   name,
+                  value: Entry { key: id, public: definition.public, kind: MemberEntry },
+                )
+                mut names.insert(key: id, value: name)
+                mut member_owner.insert(
+                  key:   id,
+                  value: definition_ids.get(ordinal) or Id { module_id, id: 1 },
+                )
+              },
+              _ => (),
+            }
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+    ordinal += 1
+  }
+  Opened {
+    path,
+    module_id,
+    doc: source.module.doc,
+    imports_written: source.module.imports,
+    definitions: expanded.definitions,
+    ids: definition_ids,
+    next_id: wrap_u32(next_id),
+    names,
+    member_owner,
+    imports: [],
+    module_scope: ModuleScope {
+      path,
+      own,
+      imported: Dict {},
+      aliases: Dict {},
+      prelude: Dict {},
+      law_: [],
+    },
+    problems,
+  }
+}
+
+/// A module with each import read, against every module's names.
+fn with_imports(
+  meanings: Meanings,
+  package: String,
+  known: []ModulePath,
+  opened: Opened,
+) -> Opened {
+  path := opened.path
+  own := opened.module_scope.own
+  mut problems := opened.problems
+  mut imported: Dict[String, ImportedEntry] = Dict {}
+  mut aliases: Dict[String, ModuleAlias] = Dict {}
+  mut imports: []Import = []
+  mut place: usize = 0
+  for written in opened.imports_written {
+    match import_module(known, package, written) {
+      None => mut problems.push(
+        Problem {
+          module: path,
+          position: written.position,
+          message: f"no module `{join(parts: written.path, separator: ".")}`: an import names a module of this package or of a dependency",
+        },
+      ),
+      Some(module) => {
+        if (module == runtime_module() || module == pages_module())
+          && package != "core"
+          && package != "std" {
+          mut problems.push(Problem {
+            module: path,
+            position: written.position,
+            message: if module == pages_module() {
+              "only core and std import `core.pages`"
+            } else {
+              "only core and std import `core.runtime`"
+            },
+          })
+        }
+        whole_path := module_for(known, package, parts: written.path) is Some(_)
+        mut wanted: [](String, String?, usize) = []
+        match written.names {
+          Some(listed) => {
+            for item in listed {
+              mut wanted.push((item.name, item.alias, item.position))
+            }
+          },
+          None => if !whole_path {
+            match written.path.last() {
+              Some(last) => mut wanted.push((last, written.alias, written.position)),
+              None => (),
+            }
+          },
+        }
+        if whole_path && written.names is None {
+          name := written.alias or { module.path.last() or module.package }
+          if aliases.contains(name) {
+            mut problems.push(
+              Problem {
+                module: path,
+                position: written.position,
+                message: f"two imports bring in a module named `{name}`",
+              },
+            )
+          }
+          mut aliases.insert(key: name, value: ModuleAlias { module, source: place })
+          mut imports.push(WholeModule { module, alias: written.alias })
+        } else {
+          mut stored: []ImportedName = []
+          for (name, alias, position) in wanted {
+            below := numbered_path(package: module.package, path: module.path + [name])
+            found_name: Entry? = (meanings.module_names.get(module) or { Dict {} }).get(name)
+            if found_name is None
+              && written.names is Some(_)
+              && module_or_prefix(known, path: below) {
+              given := alias or name
+              if own.contains(given) {
+                mut problems.push(
+                  Problem {
+                    module: path,
+                    position,
+                    message: f"`{given}` is defined in this module and brought in by this import: one of them takes another name",
+                  },
+                )
+              } else if aliases.contains(given) || imported.contains(given) {
+                mut problems.push(
+                  Problem { module: path, position, message: f"two imports bring in `{given}`" },
+                )
+              } else {
+                mut aliases.insert(key: given, value: ModuleAlias { module: below, source: place })
+                mut stored.push(ImportedModule { name, alias })
+              }
+              continue
+            }
+            match found_name {
+              Some(entry) => {
+                given := alias or name
+                if !entry.public {
+                  mut problems.push(
+                    Problem {
+                      module: path,
+                      position,
+                      message: f"`{name}` is private to module `{module_text(module)}`",
+                    },
+                  )
+                } else if own.contains(given) {
+                  mut problems.push(
+                    Problem {
+                      module: path,
+                      position,
+                      message: f"`{given}` is defined in this module and brought in by this import: one of them takes another name",
+                    },
+                  )
+                } else if imported.contains(given) {
+                  mut problems.push(
+                    Problem { module: path, position, message: f"two imports bring in `{given}`" },
+                  )
+                } else {
+                  mut imported.insert(key: given, value: ImportedEntry { entry, source: place })
+                  mut stored.push(ImportedDefinition { key: entry.key, alias })
+                }
+              },
+              None => mut problems.push(
+                Problem {
+                  module: path,
+                  position,
+                  message: f"module `{module_text(module)}` has no `{name}`",
+                },
+              ),
+            }
+          }
+          mut imports.push(Names { module, names: stored })
+        }
+      },
+    }
+    place += 1
+  }
+  (prelude, core_modules) := prelude_of(meanings, path)
+  mut every_alias := core_modules
+  for (name, alias) in aliases.items() {
+    mut every_alias.insert(key: name, value: alias)
+  }
+  Opened {
+    ...opened,
+    imports,
+    module_scope: ModuleScope {
+      ...opened.module_scope,
+      imported,
+      aliases: every_alias,
+      prelude,
+    },
+    problems,
+  }
+}
+
+/// The rules of a package's files and folders (SPEC.md 5.1): no file beside a
+/// folder of the same name, and no definition of a folder's own module
+/// (`module.strata`) named as a module of that folder.
+pub fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
+  mut problems: []Problem = []
+  for module in written.modules {
+    if module.path.path != module.folder {
+      for other in written.modules {
+        if other.folder.len() >= module.path.path.len()
+          && other.folder.take(module.path.path.len()) == module.path.path {
+          mut problems.push(
+            Problem {
+              module: module.path,
+              position: 0,
+              message: f"`{module_text(module.path)}` is a file beside a folder of the same name: a folder's own module is its `module.strata`",
+            },
+          )
+          break
+        }
+      }
+    } else {
+      for definition in module.module.definitions {
+        below := numbered_path(
+          package: module.path.package,
+          path:    module.path.path + [definition.name],
+        )
+        if module_or_prefix(known, path: below) {
+          mut problems.push(
+            Problem {
+              module: module.path,
+              position: definition.position,
+              message: f"`{definition.name}` is also a module of this folder: a definition of a folder's own module takes another name",
+            },
+          )
+        }
+      }
+    }
+  }
+  problems
+}
+
+/// The module an import reads from: its whole path, or its path without the
+/// last part when that part is a name of the module.
+pub fn import_module(known: []ModulePath, package: String, written: WrittenImport) -> ModulePath? {
+  match module_for(known, package, parts: written.path) {
+    Some(found) => found,
+    None => {
+      if written.names is Some(_) || written.path.len() < 2 {
+        return None
+      }
+      module_for(known, package, parts: written.path.take(written.path.len().to_int() - 1))
+    },
+  }
+}
+
+/// The module an import's path names: one of the package's own, by its path
+/// alone or after the package's name, or a dependency's; or a folder without
+/// its own module, which is only a prefix of the modules under it (SPEC.md
+/// 5.1).
+fn module_for(known: []ModulePath, package: String, parts: []String) -> ModulePath? {
+  own := numbered_path(package, path: parts)
+  if parts.len() > 0 && module_or_prefix(known, path: own) {
+    return own
+  }
+  match parts.get(0) {
+    Some(first) => {
+      other := numbered_path(package: first, path: parts.drop(1))
+      if known.contains(other) || parts.len() > 1 && module_or_prefix(known, path: other) {
+        other
+      } else {
+        None
+      }
+    },
+    None => None,
+  }
+}
+
+/// The impls a written type definition's derives ask for: for each contract, an impl of it for the type, over the type's parameters, with nothing given; the impl keeps the derive as its own `derives`, which declares it derived.
+fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
+  ensures it.len() == written.derives.len() || it.len() == 0 {
+  match written.form {
+    WrittenTypeDefinition { type_parameters, .. } => {
+      named := WrittenExpression {
+        position: written.position,
+        annotation: None,
+        form: WrittenName { name: written.name },
+      }
+      mut arguments: []WrittenExpression = list_with_room(room: type_parameters.len())
+      for parameter in type_parameters {
+        mut arguments.push(
+          WrittenExpression {
+            position: parameter.position,
+            annotation: None,
+            form: WrittenName { name: parameter.name },
+          },
+        )
+      }
+      target := if arguments.len() == 0 {
+        named
+      } else {
+        WrittenExpression {
+          position: written.position,
+          annotation: None,
+          form: WrittenBracket { base: named, items: arguments },
+        }
+      }
+      mut impls: []WrittenDefinition = list_with_room(room: written.derives.len())
+      for derive_ in written.derives {
+        mut impls.push(
+          WrittenDefinition {
+            position: derive_.position,
+            name: "",
+            public: written.public,
+            doc: [],
+            comments: [],
+            derives: [derive_],
+            form: WrittenImpl {
+              type_parameters,
+              contract_: derive_,
+              target,
+              models: [],
+              laws: [],
+              for_derives: false,
+              methods: [],
+            },
+          },
+        )
+      }
+      impls
+    },
+    _ => [],
+  }
+}
+
+/// A module as written, with the impl each `derive Tr for` line above a type asks for placed after the type (SPEC.md 2.3).
+fn with_derived_impls(module: WrittenModule) -> WrittenModule {
+  mut definitions: []WrittenDefinition = []
+  for definition in module.definitions {
+    mut definitions.push(definition)
+    for derived_ in derived_impls(written: definition) {
+      mut definitions.push(derived_)
+    }
+  }
+  WrittenModule { ...module, definitions }
+}
+
+fn entry_kind(_form: WrittenDefinitionForm) -> EntryKind? {
+  match _form {
+    WrittenFunction { .. } => FunctionEntry,
+    WrittenExtern { .. } => FunctionEntry,
+    WrittenTypeDefinition { .. } => TypeEntry,
+    WrittenContract { .. } => ContractEntry,
+    WrittenImpl { .. } => None,
+    WrittenTest { .. } => TestEntry,
+    WrittenConstant { .. } => ConstantEntry,
+    WrittenGlobal { .. } => ConstantEntry,
+    WrittenLaw { .. } => LawEntry,
+  }
+}
+
+fn runtime_module() -> ModulePath {
+  numbered_path(package: "core", path: ["runtime"])
+}
+
+/// core's page allocator, which only core and std import, like `core.runtime`.
+fn pages_module() -> ModulePath {
+  numbered_path(package: "core", path: ["pages"])
+}
+
+/// Core's names as a module sees them bare: every `pub` name of core's
+/// modules but `runtime` and the module itself (SPEC.md 5.3), and each of
+/// those modules under its own name.
+pub fn prelude_of(meanings: Meanings, path: ModulePath) -> (Dict[String, Entry], Dict[String, ModuleAlias]) {
+  mut names: Dict[String, Entry] = Dict {}
+  mut aliases: Dict[String, ModuleAlias] = Dict {}
+  for module in meanings.modules {
+    if module.package == "core"
+      && module != path
+      && module.path != ["runtime"]
+      && module.path != ["pages"] {
+      for (name, entry) in (meanings.module_names.get(module) or { Dict {} }).items() {
+        if entry.public {
+          mut names.insert(key: name, value: entry)
+        }
+      }
+      match module.path.last() {
+        Some(last) => mut aliases.insert(key: last, value: ModuleAlias { module, source: None }),
+        None => (),
+      }
+    }
+  }
+  (names, aliases)
+}
