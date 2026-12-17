@@ -198,7 +198,7 @@ fn put_text_words(mut writer: Writer, text: String) {
 }
 
 /// Takes bytes into the hash: their count, then the bytes, eight to a word.
-fn put_bytes_words(mut writer: Writer, content: []u8) {
+pub fn put_bytes_words(mut writer: Writer, content: []u8) {
   if writer.recording {
     put_word(mut writer, word: u64(content.len()))
     for word in bytes_words(content) {
@@ -524,7 +524,7 @@ pub fn put_bool(mut writer: Writer, value: Bool) {
 }
 
 /// Writes a key that may be absent, as an `option`.
-fn put_optional_key(mut writer: Writer, key: Id?) {
+pub fn put_optional_key(mut writer: Writer, key: Id?) {
   match key {
     Some(present) => {
       put_bool(mut writer, value: true)
@@ -816,7 +816,7 @@ pub fn write_type_entry(mut writer: Writer, stored: Expression) {
 }
 
 /// Writes a literal number.
-fn put_number(mut writer: Writer, number: LiteralNumber) {
+pub fn put_number(mut writer: Writer, number: LiteralNumber) {
   match number {
     Small(value) => {
       put(mut writer, value: 0)

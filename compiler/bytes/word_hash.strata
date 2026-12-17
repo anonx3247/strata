@@ -146,11 +146,20 @@ noalloc fn word_at(_taken: []u8, offset: usize) -> u64 {
   word
 }
 
-/// The 16 bytes of a finished hash: each lane mixed with the count of words,
-/// the second with the first too, eight bytes each, the lowest first.
-pub fn finished(_hash: WordHash) -> ([]u8) where it.len() == 16 {
+/// A finished hash as two words.
+pub type FinishedHash = { pub first: u64, pub second: u64 }
+
+/// The two words of a finished hash: each lane mixed with the count of words, the second with the first too.
+pub noalloc fn finished_words(_hash: WordHash) -> FinishedHash {
   first := mixed(_hash.first.wrapping_add(_hash.count.wrapping_mul(PRIME_5)))
-  second := mixed(_hash.second ^ first)
+  FinishedHash { first, second: mixed(_hash.second ^ first) }
+}
+
+/// The 16 bytes of a finished hash: its two words (`finished_words`), eight bytes each, the lowest first.
+pub fn finished(_hash: WordHash) -> ([]u8) where it.len() == 16 {
+  words := finished_words(_hash)
+  first := words.first
+  second := words.second
   [
     low_byte(first),
     low_byte(first >> 8),

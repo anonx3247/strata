@@ -253,7 +253,6 @@ pub fn flat_part(
 fn set_word_bytes(mut bytes: []u8, at: usize, word: u64) {
   for shift in 0..8 {
     bytes[at + shift] = u8(word >> u64(shift) * 8 & 255) except 0
-    ()
   }
 }
 
@@ -283,7 +282,6 @@ fn parents_of_children(flat: FlatDefinition) -> []u32 {
       child := usize(flat.children[at])
       if child < count {
         parents[child] = u32(node + 1) except 0
-        ()
       }
     }
   }
@@ -461,7 +459,6 @@ pub fn definition_flat(
     node := usize(arrays.kept_parents[kept * 2])
     if node < parents.len() {
       parents[node] = arrays.kept_parents[kept * 2 + 1]
-      ()
     }
   }
   FlatDefinition { ...flat, parents }

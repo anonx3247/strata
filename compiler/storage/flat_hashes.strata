@@ -1,0 +1,334 @@
+//! The hashes of SPEC.md 4.1 over a flat tree: a node's digest is the hash of its kind, its own fields and its children's digests, so a subtree's digest is the same wherever its nodes lie and however often they are shared.
+
+use core.flat.{
+  Flat,
+  Tables,
+  Children,
+  OwnFields,
+  IdReferences,
+  OptionalReferences,
+  ListReferences,
+  node_kinds,
+}
+use syntax.tree.{Id, Modules, numbered_path, LiteralNumber, Variance, ParameterMode, ForeignLanguage, Procedure}
+use bytes.word_hash.{WordHash, word_hash, take, take_hash, finished, finished_words}
+use storage.file_layout.EntryHashes
+use storage.node_writer.{
+  Own,
+  Writer,
+  hashed_writer,
+  put,
+  put_bool,
+  put_text,
+  put_key,
+  put_optional_key,
+  put_number,
+  language_position,
+  mode_position,
+  variance_position,
+  procedure_position,
+}
+
+/// A field of a node kind that a tree's interface hash leaves out: a body.
+pub type BodyField = { pub kind: String, pub field: String }
+
+/// What a tree's hashes treat apart: the fields that hold bodies, and the fields that enter no hash.
+pub type HashedShape = { pub bodies: []BodyField, pub left_out: []String }
+
+/// A field's value as its words of the hashed form.
+pub contract HashedValue {
+  /// Adds the value's words.
+  fn put_value(self, mut writer: Writer)
+}
+
+impl HashedValue for Bool {
+  fn put_value(self, mut writer: Writer) {
+    put_bool(mut writer, value: self)
+  }
+}
+
+impl HashedValue for u8 {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: self)
+  }
+}
+
+impl HashedValue for u32 {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: self)
+  }
+}
+
+impl HashedValue for u64 {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: self)
+  }
+}
+
+impl HashedValue for usize {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: self)
+  }
+}
+
+impl HashedValue for Int {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: self)
+  }
+}
+
+impl HashedValue for String {
+  fn put_value(self, mut writer: Writer) {
+    put_text(mut writer, text: self)
+  }
+}
+
+impl HashedValue for String? {
+  fn put_value(self, mut writer: Writer) {
+    put_bool(mut writer, value: self is Some(_))
+    match self {
+      Some(text) => put_text(mut writer, text),
+      None => (),
+    }
+  }
+}
+
+impl HashedValue for Id {
+  fn put_value(self, mut writer: Writer) {
+    put_key(mut writer, key: self)
+  }
+}
+
+impl HashedValue for Id? {
+  fn put_value(self, mut writer: Writer) {
+    put_optional_key(mut writer, key: self)
+  }
+}
+
+impl HashedValue for []Id {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: self.len())
+    for key in self {
+      put_key(mut writer, key)
+    }
+  }
+}
+
+impl HashedValue for LiteralNumber {
+  fn put_value(self, mut writer: Writer) {
+    put_number(mut writer, number: self)
+  }
+}
+
+impl HashedValue for Variance {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: variance_position(self))
+  }
+}
+
+impl HashedValue for ParameterMode {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: mode_position(self))
+  }
+}
+
+impl HashedValue for ForeignLanguage {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: language_position(self))
+  }
+}
+
+impl HashedValue for Procedure {
+  fn put_value(self, mut writer: Writer) {
+    put(mut writer, value: procedure_position(self))
+  }
+}
+
+/// The digest of each node of a tree hashed so far, as two words.
+type Digests = { first: []u64 = [], second: []u64 = [] }
+
+/// Takes the digest of node `id`.
+fn take_digest(mut hash: WordHash, digests: Digests, id: u32) {
+  take(mut hash, word: digests.first[usize(id)])
+  take(mut hash, word: digests.second[usize(id)])
+}
+
+/// A field of one family id or of a range of them, as a node's hash takes it.
+contract HashedReference {
+  /// Takes the digest of each node the field names.
+  fn take_digests(self, mut hash: WordHash, digests: Digests, children: []u32)
+  /// Takes whether the field, an id plus 1, names a node, then that node's digest.
+  fn take_optional(self, mut hash: WordHash, digests: Digests)
+  /// Adds the body the field names, an id plus `raised`, to `bodies`, and takes whether there is one.
+  fn take_body(self, mut hash: WordHash, mut bodies: []u32, raised: u32)
+}
+
+impl HashedReference for u32 {
+  fn take_digests(self, mut hash: WordHash, digests: Digests, children: []u32) {
+    take_digest(mut hash, digests, id: self)
+  }
+  fn take_optional(self, mut hash: WordHash, digests: Digests) {
+    if self == 0 {
+      take(mut hash, word: 0)
+    } else {
+      take(mut hash, word: 1)
+      take_digest(mut hash, digests, id: self - 1)
+    }
+  }
+  fn take_body(self, mut hash: WordHash, mut bodies: []u32, raised: u32) {
+    if self < raised {
+      take(mut hash, word: 0)
+    } else {
+      take(mut hash, word: 1)
+      mut bodies.push(self - raised)
+    }
+  }
+}
+
+impl HashedReference for Children {
+  fn take_digests(self, mut hash: WordHash, digests: Digests, children: []u32) {
+    take(mut hash, word: u64(self.count))
+    for place in usize(self.start)..usize(self.start) + usize(self.count) {
+      take_digest(mut hash, digests, id: children[place])
+    }
+  }
+  fn take_optional(self, mut hash: WordHash, digests: Digests) {
+    panic("a range of children is no optional id")
+  }
+  fn take_body(self, mut hash: WordHash, mut bodies: []u32, raised: u32) {
+    panic("a range of children is no body")
+  }
+}
+
+/// The hashes of a definition's tree, its root the last node: the interface's, of the root's digest, each body it holds counted but not read; the code's, of the interface hash and the digest of each body, in the order of the nodes that hold them.
+pub fn flat_hashes[T](own: Own, tree: Flat[T, Never], shape: HashedShape) -> EntryHashes
+  requires tree.len() > 0 {
+  mut digests := Digests {}
+  mut bodies: []u32 = []
+  mut writer := hashed_writer(own)
+  for id in 0..tree.len() {
+    writer.hash = word_hash()
+    put_node(mut writer, tree, id, digests, shape, mut bodies)
+    digest := finished_words(writer.hash)
+    mut digests.first.push(digest.first)
+    mut digests.second.push(digest.second)
+  }
+  mut hash := word_hash()
+  take_digest(mut hash, digests, id: u32(tree.len() - 1) except 0)
+  interface_hash := finished(hash)
+  hash = word_hash()
+  take_hash(mut hash, taken: interface_hash)
+  take(mut hash, word: u64(bodies.len()))
+  for body in bodies {
+    take_digest(mut hash, digests, id: body)
+  }
+  EntryHashes { interface_hash, code_hash: finished(hash) }
+}
+
+/// Adds node `id`'s words: its kind, its own fields, then the digests its other fields name, the bodies among them added to `bodies` and only said to be there.
+fn put_node[T](
+  mut writer: Writer,
+  tree: Flat[T, Never],
+  id: usize,
+  digests: Digests,
+  shape: HashedShape,
+  mut bodies: []u32,
+) {
+  kind := usize(tree.kinds[id])
+  row_place := usize(tree.rows[id])
+  put(mut writer, value: kind)
+  mut place: usize = 0
+  for k in node_kinds(root: T, kept: Never) {
+    if place == kind {
+      for table in Tables[T, Never].fields {
+        if table.name == k.name {
+          row := table.get(tree.tables)[row_place]
+          for f in OwnFields[T, k, Never].fields {
+            if !shape.left_out.contains(f.name) {
+              f.get(row).put_value(mut writer)
+            }
+          }
+          mut hash := writer.hash
+          for f in IdReferences[T, k, Never].fields {
+            if is_body(shape, kind: k.name, field: f.name) {
+              f.get(row).take_body(mut hash, mut bodies, raised: 0)
+            } else {
+              f.get(row).take_digests(mut hash, digests, children: tree.children)
+            }
+          }
+          for f in OptionalReferences[T, k, Never].fields {
+            if is_body(shape, kind: k.name, field: f.name) {
+              f.get(row).take_body(mut hash, mut bodies, raised: 1)
+            } else {
+              f.get(row).take_optional(mut hash, digests)
+            }
+          }
+          for f in ListReferences[T, k, Never].fields {
+            f.get(row).take_digests(mut hash, digests, children: tree.children)
+          }
+          writer.hash = hash
+        }
+      }
+    }
+    place += 1
+  }
+}
+
+/// Whether a kind's field holds a body.
+fn is_body(shape: HashedShape, kind, field: String) -> Bool {
+  shape.bodies.any(body -> body.kind == kind && body.field == field)
+}
+
+/// A tree to hash in a test: a routine with a body, over texts, keys and pairs.
+type Sample =
+  | Word { text: String, key: Id, place: u64 }
+  | Pair { left: Sample, right: Sample? }
+  | Routine { parameters: []Sample, body: Sample? }
+
+/// The hashes of `tree`, a routine's `body` left out of its interface and `place` out of all.
+fn sample_hashes(tree: Flat[Sample, Never]) -> EntryHashes {
+  flat_hashes(
+    own: Own {
+      path: numbered_path(package: "sample", path: ["main"]),
+      module_id: 0,
+      table: Modules { paths: [], numbers: Dict {} },
+    },
+    tree,
+    shape: HashedShape {
+      bodies: [BodyField { kind: "Routine", field: "body" }],
+      left_out: ["place"],
+    },
+  )
+}
+
+/// A routine of two parameters and a body, `shared` when its body names the first parameter's node instead of one equal to it.
+fn sample_routine(parameter, body: String, place: u64, shared: Bool) -> Flat[Sample, Never] {
+  key := Id { module_id: 0, id: 7 }
+  mut tree: Flat[Sample, Never] = core.flat.empty()
+  first := mut tree.push(node: Word { text: parameter, key, place })
+  second := mut tree.push(node: Pair { left: first, right: first + 1 })
+  inner := mut tree.push(node: Word { text: body, key, place: 0 })
+  again := if shared {
+    first
+  } else {
+    mut tree.push(node: Word { text: parameter, key, place: 0 })
+  }
+  whole := mut tree.push(node: Pair { left: inner, right: again + 1 })
+  parameters := mut tree.push_children(ids: [first, second])
+  _ := mut tree.push(node: Routine { parameters, body: whole + 1 })
+  tree
+}
+
+test a_hash_holds_what_a_tree_says {
+  base := sample_hashes(tree: sample_routine(parameter: "a", body: "b", place: 0, shared: false))
+  same := sample_hashes(tree: sample_routine(parameter: "a", body: "b", place: 9, shared: true))
+  other_body := sample_hashes(tree: sample_routine(parameter: "a", body: "c", place: 0, shared: false))
+  other_parameter := sample_hashes(
+    tree: sample_routine(parameter: "c", body: "b", place: 0, shared: false),
+  )
+  assert same == base
+  assert other_body.interface_hash == base.interface_hash
+  assert other_body.code_hash != base.code_hash
+  assert other_parameter.interface_hash != base.interface_hash
+  assert other_parameter.code_hash != base.code_hash
+}
