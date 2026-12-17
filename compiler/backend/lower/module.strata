@@ -743,6 +743,8 @@ type BatchTypes = {
   kind_keys: Dict[u64, KindKey] = Dict {},
   /// `field_place`'s slots of each concrete record type, by its identity and the module reading it.
   field_slots: Dict[(TypeIdentity, ModulePath), []FieldSlot] = Dict {},
+  /// `member_shapes` of each sum type `tag_in` reads a tag of, by its identity.
+  member_shapes: Dict[TypeIdentity, []MemberShape] = Dict {},
 }
 
 /// What `kind_of` looks a type's kind up by: none for a type whose values are plain words whatever it is, else the key and the type `find_kind` works the kind out of.
@@ -1371,8 +1373,16 @@ fn payload_tag(mut f: Frame, value: ValueIndex, none, own: Int) -> ValueIndex {
 
 /// The tag of a value of a type: `sum_tag` over its members.
 fn tag_in(mut l: Lowering, mut f: Frame, value: ValueIndex, type_: Expression) -> ValueIndex {
-  mut shapes: []MemberShape = []
-  member_shapes(l, type_, found: mut shapes)
+  key := identity_of(type_)
+  shapes := match l.batch.member_shapes.get(key) {
+    Some(known) => known,
+    None => {
+      mut found: []MemberShape = []
+      member_shapes(l, type_, mut found)
+      mut l.batch.member_shapes.insert(key, value: found)
+      found
+    },
+  }
   sum_tag(mut l, mut f, value, shapes)
 }
 
