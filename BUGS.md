@@ -11,6 +11,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **a list literal of wide integers crashes LLVM.** `for shift in [0, 1, 5]` with `shift` used as a `u128`, or `values: []s128 = [0, 1, -1]`, stops `strata build` with "a memory fault" inside LLVM's `computeKnownBits`, with the seed of main too. The native backend builds it, but the loop sees other values than the literal's.
   Where: lowering of a list literal of wide elements. Source: native-self branch. Confidence: sure (seed of main, 2026-12-16).
+- [ ] **lowering gives one of two programs for `examples/run/trait_fields`.** Over 8 runs of one compiler, `strata dump examples/run/trait_fields --mir` gave two texts, 4 times each. They differ in one line: `strata$release<trait_fields:main#1>` releases its value by `strata$release<trait_fields:main#2>` or by `strata_drop`.
+  Where: lowering's release routines; not looked into. Source: lower-walk-nodes branch. Confidence: sure (reproduced with a compiler built from main at 7d4550ec1, 2026-12-17).
+
 - [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
   Where: compiler lowering of comprehensions over ranges of narrow unsigned integers. Source: native-hello PR (#1687). Confidence: sure (reproduced with a compiler built from origin/main eefb8511b, 2026-12-16).
 
