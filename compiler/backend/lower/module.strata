@@ -418,6 +418,8 @@ use stored.types.{
   payload_type,
   tags_of,
   bind_type_parameters,
+  made_member_id,
+  made_value,
 }
 
 /// Where a variable's word is: in a slot of its own, or at the address a slot holds (a `mut` parameter).
@@ -6751,6 +6753,123 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
   base
 }
 
+/// `k.make(row)` (SPEC.md 6.7): the made member the `Member` `k`, known while compiling, describes, built as a literal of it whose fields read `row`'s fields of the same names.
+fn lower_member_make(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  arguments: []Argument,
+) -> ValueIndex {
+  (member_argument, row) := match (arguments.get(0), arguments.get(1)) {
+    (Some(first), Some(second)) => (first.value, second.value),
+    _ => return constant(b: mut f.builder, value: 0),
+  }
+  known := known_value(mut l, expression: member_argument, what: "the member `make` builds")
+  mut name := ""
+  match known {
+    Some(value) => match value.form {
+      RecordValue { fields } => {
+        for read in fields {
+          match read.value.form {
+            TextValue(text_) => {
+              name = text_
+            },
+            _ => (),
+          }
+        }
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  made_sum := without_names(index: l.index, type_: concrete(l, type_: expression.type_))
+  key := made_member_id(table: l.index.table, made: made_sum, name)
+  built := match entry_of(index: l.index, key) {
+    Some(AtomEntry { .. }) => Expression { type_: expression.type_, form: Global { key } },
+    Some(MemberEntry { .. }) => {
+      member_type := Expression { type_: None, form: Global { key } }
+      fields := record_fields(index: l.index, source: l.source, type_: member_type) or []
+      row_type := concrete(l, type_: row.type_)
+      row_fields := record_fields(index: l.index, source: l.source, type_: row_type) or []
+      mut values: []FieldValue = []
+      for field_ in fields {
+        for read in row_fields {
+          if read.name == field_.name || read.id == field_.id {
+            mut values.push(
+              FieldValue {
+                field: field_.id,
+                value: Expression {
+                  type_: read.declared,
+                  form: FieldAccess { record: row, field: read.id },
+                },
+              },
+            )
+          }
+        }
+      }
+      Expression {
+        type_: expression.type_,
+        form: Construct {
+          named: key,
+          value: Expression {
+            type_: member_type,
+            form: RecordLiteral { base: None, fields: values },
+          },
+        },
+      }
+    },
+    _ => {
+      message := f"`make` builds no member `{name}` of {type_key(made_sum, table: l.index.table)}"
+      report(mut l, message)
+      return constant(b: mut f.builder, value: 0)
+    },
+  }
+  lower_expression(mut l, mut f, expression: built)
+}
+
+/// `member_of(value)` (SPEC.md 6.7): the place of the value's member among its made sum's members, from its tag.
+fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> ValueIndex {
+  given := match arguments.get(0) {
+    Some(found) => found.value,
+    None => return constant(b: mut f.builder, value: 0),
+  }
+  made_sum := concrete(l, type_: given.type_)
+  value := lower_expression(mut l, mut f, expression: given)
+  tag := tag_in(mut l, mut f, value, type_: made_sum)
+  members := match (made_value(index: l.index, type_: made_sum) or made_sum).form {
+    SumType { members } => members,
+    _ => [],
+  }
+  mut place := constant(b: mut f.builder, value: 0)
+  mut at := 0
+  for member in members {
+    for member_tag in tags_of(index: l.index, type_: member) {
+      if at > 0 {
+        own := constant(b: mut f.builder, value: member_tag)
+        same := emit_compare(b: mut f.builder, gives: Bit, comparison: Equal, left: tag, right: own)
+        wide := emit_extend(b: mut f.builder, gives: Word, value: same, signed: false)
+        step := constant(b: mut f.builder, value: at)
+        counted := emit_word_arithmetic(
+          b:        mut f.builder,
+          gives:    Word,
+          operator: WrappingMultiply,
+          left:     wide,
+          right:    step,
+        )
+        place = emit_word_arithmetic(
+          b:        mut f.builder,
+          gives:    Word,
+          operator: WrappingAdd,
+          left:     place,
+          right:    counted,
+        )
+      }
+    }
+    at += 1
+  }
+  place
+}
+
 /// Binds each variable known while compiling that names a type to that type, for the type parameters whose binder is the variable's (SPEC.md 6.6): a `Type` to the type, a `Field` to its field's type.
 fn bind_known_types(mut l: Lowering, locals: Dict[usize, KnownValue]) {
   for binder in locals.keys() {
@@ -9369,6 +9488,20 @@ fn lower_call(
               None => false,
             } {
             return lower_field_get(mut l, mut f, arguments)
+          }
+          if written.ends_with("make")
+            && match arguments.get(0) {
+              Some(first) => is_core(
+                l,
+                type_: concrete(l, type_: first.value.type_),
+                name:  "core:types.Member",
+              ),
+              None => false,
+            } {
+            return lower_member_make(mut l, mut f, expression, arguments)
+          }
+          if written == "member_of" {
+            return lower_member_of(mut l, mut f, arguments)
           }
           mut subject := unknown_type()
           match arguments.get(0) {
