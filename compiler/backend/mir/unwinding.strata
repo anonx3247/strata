@@ -3,7 +3,6 @@
 use backend.mir.slot_flow.{grouped, row_of, row_slots}
 use backend.mir.{
   Program,
-  Routine,
   Operation,
   ValueIndex,
   SlotIndex,
@@ -15,8 +14,11 @@ use backend.mir.{
   CallNamed,
   CallAddress,
   is_counted,
-  value_kind,
-  slot_kind,
+  value_kind_of,
+  slot_kind_of,
+  no_credits,
+  credit,
+  defines_at,
   held_step,
   held_at_starts,
   credits_step,
@@ -275,9 +277,9 @@ pub fn routine_cleanups(
   keeping: Dict[String, Set[ValueIndex]],
   parts: Dict[String, []CountedWord],
   unwinds: Unwinds,
-  routine: Routine,
+  code: Code,
 ) -> Dict[ValueIndex, Cleanup] {
-  in_supervised_task := unwinds.reached_by_supervised.contains(routine.name)
+  in_supervised_task := unwinds.reached_by_supervised.contains(code.header.name)
   stopping := if in_supervised_task {
     unwinds.stopping
   } else {
@@ -289,49 +291,51 @@ pub fn routine_cleanups(
     unwinds.uncancelled
   }
   mut cleanups: Dict[ValueIndex, Cleanup] = Dict {}
-  if routine.by_hand {
+  if code.header.by_hand {
     return cleanups
   }
-  starts := held_at_starts(routine)
-  mut index: usize = 0
-  for block in routine.blocks {
-    if !routine.uncounted.contains(index) {
+  starts := held_at_starts(code)
+  values := code.value_kinds.len()
+  for index in 0..block_count(code) {
+    if !code.header.uncounted.contains(index) {
       mut held := row_of(starts, row: index)
-      mut credits: Dict[ValueIndex, Int] = Dict {}
+      mut credits := no_credits(values)
       if index == 0 {
-        for parameter in routine.kept.to_list() {
-          if is_counted(value_kind(routine, value: parameter)) {
-            mut credits.insert(key: parameter, value: 1)
+        for parameter in code.header.kept.to_list() {
+          if is_counted(value_kind_of(code, value: parameter)) {
+            credit(code, mut credits, value: parameter, change: 1)
           }
         }
       }
-      for instruction in block.instructions {
-        credits_step(owning, keeping, routine, mut credits, instruction)
-        if may_unwind(operation: instruction.operation, foreign: unwinds.foreign, stopping, calm) {
+      for at in instructions_of(code, block: index) {
+        credits_step(owning, keeping, code, mut credits, at)
+        if may_unwind_at(code, at, foreign: unwinds.foreign, stopping, calm) {
+          defined := defines_at(code, at)
           mut dups: []CleanupDrop = []
           mut drops: []CleanupDrop = []
-          for (value, owed) in credits.items() {
-            if value != instruction.defines {
+          for value in credits.order {
+            owed := credits.owed.item(value.value)
+            if value != defined {
+              kind := value_kind_of(code, value)
               for _ in 0..owed {
-                drops += drops_of(parts, kind: value_kind(routine, value), held: value.value)
+                drops += drops_of(parts, kind, held: value.value)
               }
               for _ in owed..0 {
-                dups += drops_of(parts, kind: value_kind(routine, value), held: value.value)
+                dups += drops_of(parts, kind, held: value.value)
               }
             }
           }
           mut slots: []CleanupDrop = []
           for slot in row_slots(held, row: 0) {
-            slots += drops_of(parts, kind: slot_kind(routine, slot: SlotIndex(slot)), held: slot)
+            slots += drops_of(parts, kind: slot_kind_of(code, slot: SlotIndex(slot)), held: slot)
           }
           if drops.len() > 0 || slots.len() > 0 {
-            mut cleanups.insert(key: instruction.defines, value: Cleanup { dups, drops, slots })
+            mut cleanups.insert(key: defined, value: Cleanup { dups, drops, slots })
           }
         }
-        held_step(routine, mut held, operation: instruction.operation)
+        held_step(code, mut held, row: 0, at)
       }
     }
-    index += 1
   }
   cleanups
 }

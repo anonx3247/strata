@@ -646,22 +646,20 @@ fn owning_of(results: Dict[String, Kind]) -> Set[String] {
 
 /// The program's routine `function`, at `position`, counted and typed after counting (`typed_after_counting`); with `counting.finishes`, finished too (`finished_routine`).
 fn counted_at(counting: Counting, position: usize, function: Code) -> Code {
-  mut counted_routine := decode(
-    code: counted_flat(
-      results:  counting.results,
-      keeping:  counting.keeping,
-      prepared: counting.prepared.get(position),
-      code:     function,
-    ),
+  mut counted_code := counted_flat(
+    results:  counting.results,
+    keeping:  counting.keeping,
+    prepared: counting.prepared.get(position),
+    code:     function,
   )
-  counted_routine.cleanups = routine_cleanups(
+  counted_code.header.cleanups = routine_cleanups(
     owning:  counting.owning,
     keeping: counting.keeping,
     parts:   counting.parts,
     unwinds: counting.unwinds,
-    routine: counted_routine,
+    code:    counted_code,
   )
-  typed := routine_typed_after_counting(parts: counting.parts, routine: counted_routine)
+  typed := routine_typed_after_counting(parts: counting.parts, routine: decode(code: counted_code))
   if counting.finishes {
     encode(routine: finished_routine(parts: counting.parts, routine: typed))
   } else {

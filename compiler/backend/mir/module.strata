@@ -1003,134 +1003,143 @@ pub fn successors(_end: Terminator) -> []BlockIndex {
   }
 }
 
-/// What one instruction does to the slots that may hold a value: a counted value written to a counted slot is held, a plain one leaves the slot holding nothing, and a slot whose address is taken may be given a value by whoever has the address.
-pub fn held_step(routine: Routine, mut held: SlotRows, operation: Operation) {
-  match operation {
-    WriteSlot { slot, value } => {
-      if is_counted(slot_kind(routine, slot)) && is_counted(value_kind(routine, value)) {
-        add_slot(mut held, row: 0, slot: slot.value)
-      }
-    },
-    SwapSlot { slot, value } => {
-      if is_counted(slot_kind(routine, slot)) {
-        if is_counted(value_kind(routine, value)) {
-          add_slot(mut held, row: 0, slot: slot.value)
-        } else {
-          remove_slot(mut held, row: 0, slot: slot.value)
-        }
-      }
-    },
-    SlotAddress(slot) => {
-      if is_counted(slot_kind(routine, slot)) {
-        add_slot(mut held, row: 0, slot: slot.value)
-      }
-    },
-    _ => {},
+/// Row `row` of `held` after instruction `at` (`held_effect`).
+pub fn held_step(code: Code, mut held: SlotRows, row, at: usize) {
+  match held_effect(code, at) {
+    PutsHeld(slot) => add_slot(mut held, row, slot),
+    TakesHeld(slot) => remove_slot(mut held, row, slot),
+    LeavesHeld => {},
+  }
+}
+
+/// What one instruction does to whether a slot may hold a value.
+type HeldEffect =
+  | PutsHeld(usize)
+  | TakesHeld(usize)
+  | LeavesHeld
+
+/// The `HeldEffect` of instruction `at`: a counted value written or swapped into a counted slot, or its address taken, puts it held; a plain value swapped into one takes it out.
+fn held_effect(code: Code, at: usize) -> HeldEffect {
+  opcode := opcode_at(code, at)
+  if opcode != WriteSlotOpcode && opcode != SwapSlotOpcode && opcode != SlotAddressOpcode {
+    return LeavesHeld
+  }
+  slot := first_of(code, at)
+  if !is_counted(slot_kind_of(code, slot: SlotIndex(slot))) {
+    LeavesHeld
+  } else if opcode == SlotAddressOpcode
+    || is_counted(value_kind_of(code, value: ValueIndex(second_of(code, at)))) {
+    PutsHeld(slot)
+  } else if opcode == SwapSlotOpcode {
+    TakesHeld(slot)
+  } else {
+    LeavesHeld
   }
 }
 
 /// The slots of a routine that may hold a value where each block starts: those a path to the block gave a counted value and did not take it out of again, and those whose address a path took.
-pub fn held_at_starts(_routine: Routine) -> SlotRows {
-  count := _routine.blocks.len()
-  mut set_rows := empty_rows(count, slots: _routine.slots)
-  mut cleared := empty_rows(count, slots: _routine.slots)
-  mut row: usize = 0
-  for block in _routine.blocks {
-    for instruction in block.instructions {
-      match instruction.operation {
-        WriteSlot { slot, value } => {
-          if is_counted(slot_kind(routine: _routine, slot))
-            && is_counted(value_kind(routine: _routine, value)) {
-            add_slot(mut set_rows, row, slot: slot.value)
-            remove_slot(mut cleared, row, slot: slot.value)
-          }
+pub fn held_at_starts(code: Code) -> SlotRows {
+  count := block_count(code)
+  mut set_rows := empty_rows(count, slots: code.header.slots)
+  mut cleared := empty_rows(count, slots: code.header.slots)
+  for row in 0..count {
+    for at in instructions_of(code, block: row) {
+      match held_effect(code, at) {
+        PutsHeld(slot) => {
+          add_slot(mut set_rows, row, slot)
+          remove_slot(mut cleared, row, slot)
         },
-        SwapSlot { slot, value } => {
-          if is_counted(slot_kind(routine: _routine, slot)) {
-            if is_counted(value_kind(routine: _routine, value)) {
-              add_slot(mut set_rows, row, slot: slot.value)
-              remove_slot(mut cleared, row, slot: slot.value)
-            } else {
-              remove_slot(mut set_rows, row, slot: slot.value)
-              add_slot(mut cleared, row, slot: slot.value)
-            }
-          }
+        TakesHeld(slot) => {
+          remove_slot(mut set_rows, row, slot)
+          add_slot(mut cleared, row, slot)
         },
-        SlotAddress(slot) => {
-          if is_counted(slot_kind(routine: _routine, slot)) {
-            add_slot(mut set_rows, row, slot: slot.value)
-            remove_slot(mut cleared, row, slot: slot.value)
-          }
-        },
-        _ => {},
+        LeavesHeld => {},
       }
     }
-    row += 1
   }
-  targets := [[target.value for target in successors(block.end)] for block in _routine.blocks]
+  targets := [[successor_at(code, block: row, position: k) for k in 0..successor_count(code, block: row)]
+    for row in 0..count]
   held_rows(successors: targets, set: set_rows, cleared, mask: set_rows, masked: false)
 }
 
-/// Adds `change` to the holders a block has of a counted value.
-fn credit(routine: Routine, mut credits: Dict[ValueIndex, Int], value: ValueIndex, change: Int) {
-  if is_counted(value_kind(routine, value)) {
-    now := (credits.get(value) or 0) + change
-    mut credits.insert(key: value, value: now)
+/// The holders a block owes of each counted value, by its index, and the values in the order they were first owed.
+pub type Credits = { pub owed: []Int, pub order: []ValueIndex, pub listed: []Bool }
+
+/// No holders owed, for a routine of `values` values.
+pub fn no_credits(values: usize) -> Credits {
+  Credits {
+    owed: filled_list(count: values, item: 0),
+    order: [],
+    listed: filled_list(count: values, item: false),
   }
 }
 
-/// What one instruction does to the holders a block owes of each counted value (`block_balances` says which).
+/// Adds `change` to the holders a block owes of `value`, when it is counted.
+pub fn credit(code: Code, mut credits: Credits, value: ValueIndex, change: Int) {
+  if value.value < credits.owed.len() && is_counted(value_kind_of(code, value)) {
+    before := credits.owed.item(value.value)
+    if !credits.listed.item(value.value) {
+      mut credits.listed.put(index: value.value, item: true)
+      mut credits.order.push(value)
+    }
+    mut credits.owed.put(index: value.value, item: before + change)
+  }
+}
+
+/// What instruction `at` does to the holders a block owes of each counted value (`block_balances` says which).
 pub fn credits_step(
   owning: Set[String],
   keeping: Dict[String, Set[ValueIndex]],
-  routine: Routine,
-  mut credits: Dict[ValueIndex, Int],
-  instruction: Instruction,
+  code: Code,
+  mut credits: Credits,
+  at: usize,
 ) {
-  own := instruction.defines
-  match instruction.operation {
-    Store { value, .. } => credit(routine, mut credits, value, change: -1),
-    Replace { value, .. } => {
-      credit(routine, mut credits, value, change: -1)
-      credit(routine, mut credits, value: own, change: 1)
+  own := defines_at(code, at)
+  first := ValueIndex(first_of(code, at))
+  second := ValueIndex(second_of(code, at))
+  third := ValueIndex(third_of(code, at))
+  match opcode_at(code, at) {
+    StoreOpcode => credit(code, mut credits, value: third, change: -1),
+    ReplaceOpcode => {
+      credit(code, mut credits, value: third, change: -1)
+      credit(code, mut credits, value: own, change: 1)
     },
-    WriteSlot { slot, value } => if is_counted(slot_kind(routine, slot)) {
-      credit(routine, mut credits, value, change: -1)
+    WriteSlotOpcode => if is_counted(slot_kind_of(code, slot: SlotIndex(first.value))) {
+      credit(code, mut credits, value: second, change: -1)
     },
-    SwapSlot { slot, value } => if is_counted(slot_kind(routine, slot)) {
-      credit(routine, mut credits, value, change: -1)
-      credit(routine, mut credits, value: own, change: 1)
+    SwapSlotOpcode => if is_counted(slot_kind_of(code, slot: SlotIndex(first.value))) {
+      credit(code, mut credits, value: second, change: -1)
+      credit(code, mut credits, value: own, change: 1)
     },
-    Take(_) => credit(routine, mut credits, value: own, change: 1),
-    Move(value) => {
-      credit(routine, mut credits, value, change: -1)
-      credit(routine, mut credits, value: own, change: 1)
+    TakeOpcode => credit(code, mut credits, value: own, change: 1),
+    MoveOpcode => {
+      credit(code, mut credits, value: first, change: -1)
+      credit(code, mut credits, value: own, change: 1)
     },
-    Unique { value, .. } => {
-      credit(routine, mut credits, value, change: -1)
-      credit(routine, mut credits, value: own, change: 1)
+    UniqueOpcode => {
+      credit(code, mut credits, value: first, change: -1)
+      credit(code, mut credits, value: own, change: 1)
     },
-    CallNamed { function, arguments } => {
+    CallNamedOpcode => {
+      function := callee_at(code, at)
       if owning.contains(function) {
-        credit(routine, mut credits, value: own, change: 1)
+        credit(code, mut credits, value: own, change: 1)
       }
       match keeping.get(function) {
         Some(kept) => {
-          mut position: usize = 0
-          for argument in arguments {
+          for position in 0..argument_count(code, at) {
             if kept.contains(ValueIndex(position)) {
-              credit(routine, mut credits, value: argument, change: -1)
+              credit(code, mut credits, value: argument_at(code, at, position), change: -1)
             }
-            position += 1
           }
         },
         None => {},
       }
     },
-    CallAddress { .. } => credit(routine, mut credits, value: own, change: 1),
-    Dup(value) => credit(routine, mut credits, value, change: 1),
-    TakeOut { value, .. } => credit(routine, mut credits, value, change: 1),
-    Drop { value, .. } => credit(routine, mut credits, value, change: -1),
+    CallAddressOpcode => credit(code, mut credits, value: own, change: 1),
+    DupOpcode => credit(code, mut credits, value: first, change: 1),
+    TakeOutOpcode => credit(code, mut credits, value: first, change: 1),
+    DropOpcode => credit(code, mut credits, value: first, change: -1),
     _ => {},
   }
 }
@@ -1144,12 +1153,15 @@ fn block_balances(
   block: BasicBlock,
   start: SlotRows,
   first: Bool,
+  code: Code,
+  block_index: usize,
 ) -> Bool {
   mut held := start
-  mut credits: Dict[ValueIndex, Int] = Dict {}
+  mut at := code.block_start.item(block_index)
+  mut credits := no_credits(values: code.value_kinds.len())
   if first {
     for parameter in routine.kept.to_list() {
-      credit(routine, mut credits, value: parameter, change: 1)
+      credit(code, mut credits, value: parameter, change: 1)
     }
   }
   mut unique: Set[ValueIndex] = Set {}
@@ -1189,8 +1201,9 @@ fn block_balances(
       },
       _ => {},
     }
-    credits_step(owning, keeping, routine, mut credits, instruction)
-    held_step(routine, mut held, operation: instruction.operation)
+    credits_step(owning, keeping, code, mut credits, at)
+    held_step(code, mut held, row: 0, at)
+    at += 1
   }
   mut returns := false
   match block.end {
@@ -1199,7 +1212,7 @@ fn block_balances(
     },
     ReturnValue(value) => {
       if routine.lends {} else if is_counted(routine.result_kind) {
-        credit(routine, mut credits, value, change: -1)
+        credit(code, mut credits, value, change: -1)
       } else if is_counted(value_kind(routine, value)) {
         return false
       }
@@ -1215,7 +1228,7 @@ fn block_balances(
       return false
     }
   }
-  for owed in credits.values() {
+  for owed in credits.owed {
     if owed != 0 {
       return false
     }
@@ -1348,7 +1361,8 @@ pub fn counts_balance(
   if routine.by_hand {
     return true
   }
-  starts := held_at_starts(routine)
+  code := encode(routine)
+  starts := held_at_starts(code)
   places := parameter_places(routine)
   mut index: usize = 0
   for block in routine.blocks {
@@ -1361,6 +1375,8 @@ pub fn counts_balance(
         block,
         start: row_of(starts, row: index),
         first: index == 0,
+        code,
+        block_index: index,
       ) {
       return false
     }
