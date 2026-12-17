@@ -74,8 +74,8 @@ pub fn fields_taken(code: Code) -> Code {
     range := instructions_of(code, block)
     mut fields: []TakenField = []
     for at in range {
-      match taken_field(code, defined, uses, addressed, at) {
-        Some(field) => if word_unread(code, uses, field, block, start: at + 1) {
+      match taken_field(code, defined, uses, addressed, block_start: range.start, at) {
+        Some(field) => if word_unread(code, uses, field, block, start: at + 1 - range.start) {
           mut fields.push(field)
         },
         None => {},
@@ -84,6 +84,7 @@ pub fn fields_taken(code: Code) -> Code {
     if fields.len() > 0 {
       start := taken.opcodes.len()
       mut next_field: usize = 0
+      mut latest: Dict[usize, usize] = Dict {}
       for at in range {
         if next_field < fields.len() && fields.item(next_field).at == at {
           field := fields.item(next_field)
@@ -97,7 +98,7 @@ pub fn fields_taken(code: Code) -> Code {
             code:      mut taken,
             defines:   next_value + 1,
             gives:     record_type,
-            aggregate: field.record,
+            aggregate: ValueIndex(latest.get(field.slot.value) or field.record.value),
             word:      field.word,
             value:     next_value,
           )
@@ -108,8 +109,15 @@ pub fn fields_taken(code: Code) -> Code {
             slot:    field.slot,
             value:   next_value + 1,
           )
+          mut latest.insert(key: field.slot.value, value: next_value + 1)
           next_value += 3
         } else {
+          opcode := opcode_at(code, at)
+          if opcode == ReadSlotOpcode {
+            mut latest.insert(key: first_of(code, at), value: defines_at(code, at).value)
+          } else if opcode == WriteSlotOpcode || opcode == SwapSlotOpcode {
+            mut latest.remove(first_of(code, at))
+          }
           repeated_instruction(code: mut taken, at)
         }
       }
@@ -168,18 +176,29 @@ fn uses_of(code: Code) -> Uses {
   Uses { readers, ended }
 }
 
-/// The field the `Dup` at `at` takes out of a slot that holds an aggregate, whose address is never taken, when the record is read for no other use of that word.
+/// The field the `Dup` at `at` takes out of a slot that holds an aggregate, whose address is never taken, when the record is read earlier in the same block with no write of the slot between, and for no other use of that word.
 fn taken_field(
   code: Code,
   defined: []usize,
   uses: Uses,
   addressed: Set[usize],
-  at: usize,
+  block_start, at: usize,
 ) -> TakenField? {
   if opcode_at(code, at) != DupOpcode {
     return None
   }
   (slot, record, word) := read_slot_field(code, defined, at)?
+  reading := defined.item(record.value)
+  if reading < block_start || reading > at {
+    return None
+  }
+  for between in reading + 1..at {
+    opcode := opcode_at(code, at: between)
+    if (opcode == WriteSlotOpcode || opcode == SwapSlotOpcode)
+      && first_of(code, at: between) == slot.value {
+      return None
+    }
+  }
   slot_type := code.header.slot_types.get(slot) or Word
   if addressed.contains(slot.value) || !(slot_type is Aggregate { .. }) {
     return None
@@ -208,7 +227,7 @@ fn only_extracts(code: Code, uses: Uses, record: ValueIndex, word: usize) -> Boo
   seen == 1
 }
 
-/// Whether no path from `start` in `block` reads the field's word of its slot before the slot is written or swapped for its release: a read of the slot gives only other words, a swap gives that word only to `Drop`s.
+/// Whether no path from the `start`th instruction of `block` reads the field's word of its slot before the slot is written or swapped for its release: a read of the slot gives only other words, a swap gives that word only to `Drop`s.
 fn word_unread(code: Code, uses: Uses, field: TakenField, block, start: usize) -> Bool {
   slot := field.slot.value
   mut pending := [(block, start)]
