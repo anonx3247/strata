@@ -52,6 +52,7 @@ use backend.mir.{
   Compare,
   Overflows,
   FloatRounded,
+  FloatBits,
   FloatFunction,
   BitWord,
   Load,
@@ -790,6 +791,9 @@ fn selected_instruction(
       }
       from := value_register(state, value)
       mut state.instructions.push(FloatRound { into, from, format: u64(format) except 32 })
+    },
+    FloatBits { .. } => {
+      return "a float's bits"
     },
     FloatFunction { value, function } => {
       applied := if function == "sqrt" {
