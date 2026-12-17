@@ -118,6 +118,8 @@ pub type Index = {
   pub giving: Set[String] = Set {},
   /// The type each type function applied in the program makes, by the applied type's identity (SPEC.md 6.7).
   pub made: Dict[TypeIdentity, MadeType] = Dict {},
+  /// The types evaluations of type functions read while making those of `made`, by the applied type's key: made, their parts not yet indexed.
+  pub made_on_the_way: Dict[TypeIdentity, MadeType] = Dict {},
   /// Each `derive C for T` of the program, as `derive_text(contract, type)` (SPEC.md 6.6).
   pub derives: Set[String] = Set {},
   /// The keys of the types that name a refinement of another type, which `without_names` replaces by what they refine (`refinement_name`).

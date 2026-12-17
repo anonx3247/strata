@@ -10,7 +10,16 @@ use core.flat.{
   ListReferences,
   node_kinds,
 }
-use syntax.tree.{Id, Modules, numbered_path, LiteralNumber, Variance, ParameterMode, ForeignLanguage, Procedure}
+use syntax.tree.{
+  Id,
+  Modules,
+  numbered_path,
+  LiteralNumber,
+  Variance,
+  ParameterMode,
+  ForeignLanguage,
+  Procedure,
+}
 use bytes.word_hash.{WordHash, word_hash, take, take_hash, finished, finished_words}
 use storage.file_layout.EntryHashes
 use storage.node_writer.{
@@ -201,8 +210,11 @@ impl HashedReference for Children {
 }
 
 /// The hashes of a definition's tree, its root the last node: the interface's, of the root's digest, each body it holds counted but not read; the code's, of the interface hash and the digest of each body, in the order of the nodes that hold them.
-pub fn flat_hashes[T](own: Own, tree: Flat[T, Never], shape: HashedShape) -> EntryHashes
-  requires tree.len() > 0 {
+pub fn flat_hashes[T](
+  own: Own,
+  tree: Flat[T, Never] where it.len() > 0,
+  shape: HashedShape,
+) -> EntryHashes {
   mut digests := Digests {}
   mut bodies: []u32 = []
   mut writer := hashed_writer(own)
@@ -304,16 +316,16 @@ fn sample_hashes(tree: Flat[Sample, Never]) -> EntryHashes {
 /// A routine of two parameters and a body, `shared` when its body names the first parameter's node instead of one equal to it.
 fn sample_routine(parameter, body: String, place: u64, shared: Bool) -> Flat[Sample, Never] {
   key := Id { module_id: 0, id: 7 }
-  mut tree: Flat[Sample, Never] = core.flat.empty()
-  first := mut tree.push(node: Word { text: parameter, key, place })
-  second := mut tree.push(node: Pair { left: first, right: first + 1 })
-  inner := mut tree.push(node: Word { text: body, key, place: 0 })
-  again := if shared {
+  mut tree: Flat[Sample, Never] = empty()
+  first: u32 = mut tree.push(node: Word { text: parameter, key, place })
+  second: u32 = mut tree.push(node: Pair { left: first, right: first + 1 })
+  inner: u32 = mut tree.push(node: Word { text: body, key, place: 0 })
+  again: u32 = if shared {
     first
   } else {
     mut tree.push(node: Word { text: parameter, key, place: 0 })
   }
-  whole := mut tree.push(node: Pair { left: inner, right: again + 1 })
+  whole: u32 = mut tree.push(node: Pair { left: inner, right: again + 1 })
   parameters := mut tree.push_children(ids: [first, second])
   _ := mut tree.push(node: Routine { parameters, body: whole + 1 })
   tree
@@ -322,7 +334,9 @@ fn sample_routine(parameter, body: String, place: u64, shared: Bool) -> Flat[Sam
 test a_hash_holds_what_a_tree_says {
   base := sample_hashes(tree: sample_routine(parameter: "a", body: "b", place: 0, shared: false))
   same := sample_hashes(tree: sample_routine(parameter: "a", body: "b", place: 9, shared: true))
-  other_body := sample_hashes(tree: sample_routine(parameter: "a", body: "c", place: 0, shared: false))
+  other_body := sample_hashes(
+    tree: sample_routine(parameter: "a", body: "c", place: 0, shared: false),
+  )
   other_parameter := sample_hashes(
     tree: sample_routine(parameter: "c", body: "b", place: 0, shared: false),
   )

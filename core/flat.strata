@@ -93,14 +93,45 @@ pub fn in_family(type_: Type, family: []Type) -> Bool {
     && type_.parameters.any(element -> holds_type(types: family, type_: element))
 }
 
-/// The node kinds of `root`'s family, in a fixed order: each record member of a family sum, and each family record that wraps no sum (`wrapped_sum`). A node's kind is its place here.
-pub fn node_kinds(root, kept: Type) -> []Type {
-  types := family(root, kept)
-  kinds_of(
-    types: types.filter(t -> wrapped_sum(record: t, family: types) is None),
+/// A record with one field per type of `T`'s family, named after the type and of it: the family worked out once for the types a program names.
+pub type Family[T, Kept] = Record {
+  fields: [Field { name: t.name, type_: t, public: true } for t in family(root: T, kept: Kept)],
+}
+
+/// A record with one field per sum of `T`'s family that a record wraps (`wrapped_sum`), named after the sum and of the record's type.
+pub type Wrappers[T, Kept] = Record {
+  fields: wrapper_fields(types: [f.type_ for f in Family[T, Kept].fields]),
+}
+
+/// `Wrappers`' fields for the family `types`.
+fn wrapper_fields(types: []Type) -> []Field {
+  types.flat_map(record -> match wrapped_sum(record, family: types) {
+    Some(sum) => [Field { name: sum.name, type_: record, public: true }],
+    None => [],
+  })
+}
+
+/// A record with one field per node kind of `T`'s family, named after the kind and of it, in the kinds' order (`node_kinds`).
+pub type Kinds[T, Kept] = Record {
+  fields: kind_fields(
+    types:    [f.type_ for f in Family[T, Kept].fields],
+    wrappers: [f.type_ for f in Wrappers[T, Kept].fields],
+  ),
+}
+
+/// `Kinds`' fields: each record member of a sum of `types`, and each record of them that is none of `wrappers`.
+fn kind_fields(types, wrappers: []Type) -> []Field {
+  unwrapped := types.filter(t -> !holds_type(types: wrappers, type_: t))
+  [Field { name: k.name, type_: k, public: true } for k in kinds_of(
+    types: unwrapped,
     at:    0,
     found: [],
-  )
+  )]
+}
+
+/// The node kinds of `root`'s family, in a fixed order: each record member of a family sum, and each family record that wraps no sum (`wrapped_sum`). A node's kind is its place here.
+pub fn node_kinds(root, kept: Type) -> []Type {
+  [f.type_ for f in Kinds[root, kept].fields]
 }
 
 /// The sum a family record wraps: its one field whose type is a family sum that no other family type names. A wrapping record and its sum's member are one node, the member's kind with the record's other fields first (`node_fields`).
@@ -141,19 +172,19 @@ fn names_type(part, type_: Type) -> Bool {
 
 /// The fields of a node of kind `kind` in `root`'s family: a member of a wrapped sum has its wrapping record's other fields, then its own.
 pub fn node_fields(kind, root, kept: Type) -> []Field {
-  fields_in_family(kind, types: family(root, kept))
+  fields_in_family(kind, wrappers: Wrappers[root, kept].fields)
 }
 
-/// `node_fields` of `kind`, its family `types` worked out once.
-fn fields_in_family(kind: Type, types: []Type) -> []Field {
+/// `node_fields` of `kind` in a family whose wrapped sums are `wrappers`' fields.
+fn fields_in_family(kind: Type, wrappers: []Field) -> []Field {
   own := fields_of(type_: kind)
-  for wrapper in types {
-    match wrapped_sum(record: wrapper, family: types) {
-      Some(sum) => if sum.members.any(member -> member.name == kind.name) {
-        others := fields_of(type_: wrapper).filter(f -> !holds_type(types: [f.type_], type_: sum))
-        return [others, own].flat_map(part -> part)
-      },
-      None => (),
+  for wrapper in wrappers {
+    fields := fields_of(type_: wrapper.type_)
+    if fields.any(
+      f -> f.type_.name == wrapper.name && parts_of(type_: f.type_).any(m -> m.name == kind.name),
+    ) {
+      others := fields.filter(f -> f.type_.name != wrapper.name)
+      return [others, own].flat_map(part -> part)
     }
   }
   own
@@ -211,15 +242,15 @@ pub type ReferenceShape =
 
 /// The fields of the node kind `K` that hold no family id.
 pub type OwnFields[T, K, Kept] = Record {
-  fields: reference_fields(kind: K, family: family(root: T, kept: Kept), shape: NoReference),
+  fields: reference_fields(kind: K, root: T, kept: Kept, shape: NoReference),
 }
 
-/// The fields of `kind` that hold family ids in the shape `shape`, each with its stored type.
-pub fn reference_fields(kind: Type, family: []Type, shape: ReferenceShape) -> []Field {
+/// The fields of the node kind `kind` of `root`'s family that hold family ids in the shape `shape`, each with its stored type.
+pub fn reference_fields(kind, root, kept: Type, shape: ReferenceShape) -> []Field {
   reference_fields_from(
-    fields: fields_in_family(kind, types: family),
+    fields: node_fields(kind, root, kept),
     at:     0,
-    family,
+    family: [f.type_ for f in Family[root, kept].fields],
     shape,
     found: [],
   )
@@ -286,17 +317,17 @@ impl StoredReference for Children {
 
 /// The fields of the node kind `K` that hold one family id.
 pub type IdReferences[T, K, Kept] = Record {
-  fields: reference_fields(kind: K, family: family(root: T, kept: Kept), shape: OneReference),
+  fields: reference_fields(kind: K, root: T, kept: Kept, shape: OneReference),
 }
 
 /// The fields of the node kind `K` that hold a family id plus 1, 0 for none.
 pub type OptionalReferences[T, K, Kept] = Record {
-  fields: reference_fields(kind: K, family: family(root: T, kept: Kept), shape: OptionalReference),
+  fields: reference_fields(kind: K, root: T, kept: Kept, shape: OptionalReference),
 }
 
 /// The fields of the node kind `K` that hold a range of `children`.
 pub type ListReferences[T, K, Kept] = Record {
-  fields: reference_fields(kind: K, family: family(root: T, kept: Kept), shape: ListReference),
+  fields: reference_fields(kind: K, root: T, kept: Kept, shape: ListReference),
 }
 
 /// A row of the node kind `K`'s table: its fields (`node_fields`), each as `stored_type` stores it.
@@ -304,12 +335,12 @@ pub type Row[T, K, Kept] = Record { fields: stored_fields(kind: K, root: T, kept
 
 /// The fields of a row of the node kind `kind` of `root`'s family, each as `stored_type` stores it, the family worked out once.
 pub fn stored_fields(kind, root, kept: Type) -> []Field {
-  types := family(root, kept)
+  types := [f.type_ for f in Family[root, kept].fields]
   [Field {
     name: f.name,
     type_: stored_type(type_: f.type_, family: types),
     public: true,
-  } for f in fields_in_family(kind, types)]
+  } for f in node_fields(kind, root, kept)]
 }
 
 /// A tree of `T` values as tables of rows (SPEC.md 12.13): node `i` is the row `rows[i]` of the table of its kind, `kinds[i]`; `children` holds the ids list fields name.
