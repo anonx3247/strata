@@ -1,7 +1,6 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
 
 use verification.kernel.core.{
-  KernelError,
   Term,
   Variable,
   Pi,
@@ -82,6 +81,7 @@ use verification.kernel.rewrite.{
   Wanted,
   with_foldings,
   reaches,
+  normal_form,
   equality_sides,
   abstracted,
   lowered,
@@ -3333,58 +3333,6 @@ fn chained(
     (proof, less_equal(left: start.0, right: previous))
   } else {
     (proof, equal(level: 0, carrier, left: start.0, right: previous))
-  }
-}
-
-/// `term` in normal form (`normalize` at fuel 1000 with the library's foldings), taken from the law's `normal_forms` when found there before.
-fn normal_form(library: Library, term: Term) -> Term ! KernelError {
-  forms := match library.normal_forms {
-    Some(found) => found,
-    None => {
-      return normalize(environment: library.environment, term, fuel: 1000, known: library.foldings)
-    },
-  }
-  hash := term_hash(term)
-  stored := forms.cell.lock(mut entries -> entries.get(hash))
-  match stored {
-    Some(pairs) => {
-      for pair in pairs {
-        if pair.0 == term {
-          return pair.1
-        }
-      }
-    },
-    None => (),
-  }
-  normal := normalize(environment: library.environment, term, fuel: 1000, known: library.foldings)!
-  forms.cell.lock(mut entries -> {
-    pairs := entries.get(hash) or []
-    mut entries.insert(key: hash, value: pairs + [(term, normal)])
-  })
-  normal
-}
-
-/// A hash of `term`'s shape: equal terms hash alike.
-fn term_hash(term: Term) -> u64 {
-  match term {
-    Variable(index) => u64(index).wrapping_mul(31).wrapping_add(1),
-    Constant(id) => u64(id).wrapping_mul(37).wrapping_add(2),
-    Sort(level) => u64(level).wrapping_add(3),
-    Pi { domain, body } => term_hash(term: domain).wrapping_mul(1000003).wrapping_add(
-      term_hash(term: body),
-    ).wrapping_add(5),
-    Lambda { domain, body } => term_hash(term: domain).wrapping_mul(1000033).wrapping_add(
-      term_hash(term: body),
-    ).wrapping_add(7),
-    Apply { function, argument } => term_hash(term: function).wrapping_mul(1000037).wrapping_add(
-      term_hash(term: argument),
-    ).wrapping_add(11),
-    Inductive(id) => u64(id).wrapping_mul(41).wrapping_add(13),
-    Constructor { inductive, index } => u64(inductive).wrapping_mul(43).wrapping_add(
-      u64(index),
-    ).wrapping_add(17),
-    Recursor { inductive, .. } => u64(inductive).wrapping_mul(47).wrapping_add(19),
-    _ => 23,
   }
 }
 
