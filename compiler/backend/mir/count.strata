@@ -3253,6 +3253,7 @@ fn without_passed_along(code: Code) -> Code {
         value := ValueIndex(first_of(code, at))
         walked := passed_along(code, found, block, at: index, value)
         if walked.pair.len() > 0 {
+          dbg f"PA walk same={walked.stop.block == block} slots={walked.holders.slots.len()} next={opcode_at(code, at: at + 1).debug()} gap={walked.stop.index - index}"
           mut holders.values.insert(value)
           for held in walked.holders.values {
             mut holders.values.insert(held)
@@ -3284,6 +3285,7 @@ fn without_passed_along(code: Code) -> Code {
     for walked in left {
       pair := slot_drops(code, mut found, uses, walked)
       if pair.len() > 0 {
+        dbg f"PA slot drops={pair.len() - 1} sameblock={walked.stop.block == walked.dup.block}"
         for held in walked.holders.values {
           mut holders.values.insert(held)
         }
