@@ -9637,6 +9637,9 @@ fn without_entry_poll(routine: Code) -> Code {
     return routine
   }
   range := instructions_of(code: routine, block: 0)
+  if !range.any(at -> calls_named(code: routine, at, name: "strata.poll")) {
+    return routine
+  }
   mut kept := routine
   start := kept.opcodes.len()
   mut removed := false
@@ -9646,9 +9649,6 @@ fn without_entry_poll(routine: Code) -> Code {
       continue
     }
     repeated_instruction(code: mut kept, at)
-  }
-  if !removed {
-    return routine
   }
   moved_block(code: mut kept, block: 0, start)
   kept
