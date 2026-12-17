@@ -872,6 +872,8 @@ pub fn verify_packages(
   }
   mut reused: usize = 0
   mut unsaved: usize = 0
+  mut cache_changed := kept_entries.keys().any(key -> !to_stable.contains(key))
+    || kept_definitions.keys().any(key -> !to_stable.contains(key))
   mut walk := start_walk(packages, hashing: keeps)
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
@@ -1185,6 +1187,9 @@ pub fn verify_packages(
               entry.kind
             },
           } for entry in kept_entries.get(own_key) or []]
+          if ended_entries != (kept_entries.get(own_key) or []) {
+            cache_changed = true
+          }
           mut kept_entries.insert(key: own_key, value: ended_entries)
         }
         for line in kept {
@@ -1436,23 +1441,30 @@ pub fn verify_packages(
         mut depends.push(OriginStamp { origin, stamp: walk.depends.get(origin) or "" })
       }
       replayed_entries += entries
+      if entries != (kept_entries.get(own_key) or []) {
+        cache_changed = true
+      }
       mut kept_entries.insert(key: own_key, value: entries)
       unsaved += 1
       if timed_out {
+        if kept_definitions.contains(own_key) {
+          cache_changed = true
+        }
         mut kept_definitions.remove(own_key)
       } else {
-        mut kept_definitions.insert(
-          key:   own_key,
-          value: CachedDefinition {
-            definition: own_key,
-            code_hash: walk.code,
-            stamp: walk.stamp,
-            depends,
-          },
-        )
+        definition := CachedDefinition {
+          definition: own_key,
+          code_hash: walk.code,
+          stamp: walk.stamp,
+          depends,
+        }
+        if kept_definitions.get(own_key) != Some(definition) {
+          cache_changed = true
+        }
+        mut kept_definitions.insert(key: own_key, value: definition)
       }
     }
-    if keeps && (used_kernel || unsaved >= saved_every()) {
+    if keeps && cache_changed && (used_kernel || unsaved >= saved_every()) {
       unsaved = 0
       match saved_cache(
         folder,
@@ -1629,6 +1641,7 @@ pub fn verify_packages(
               }
             }
             if kept_entries.contains(line.definition) {
+              cache_changed = true
               mut kept_entries.insert(key: line.definition, value: entries)
             }
           }
@@ -1657,6 +1670,9 @@ pub fn verify_packages(
             mut entries.push(entry)
           }
         }
+        if entries != (kept_entries.get(each.key) or []) {
+          cache_changed = true
+        }
         mut kept_entries.insert(key: each.key, value: entries)
       }
     }
@@ -1679,6 +1695,8 @@ pub fn verify_packages(
     if timed {
       say(quiet, cap console, line: f"  {reused} verdicts kept from strata.proofs")
     }
+  }
+  if keeps && cache_changed {
     match saved_cache(
       folder,
       definitions: kept_definitions,
