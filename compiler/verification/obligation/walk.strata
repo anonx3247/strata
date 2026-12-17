@@ -8435,6 +8435,12 @@ fn used_outside(walk: Walk, node: Node, binder: Int, named: []Expression) -> Str
             return found
           }
         }
+        for given in values_set(expression) {
+          found := used_outside(walk, node: ExpressionNode(given), binder, named)
+          if found is Some(_) {
+            return found
+          }
+        }
         return None
       }
       return "the body uses a part of its `mut` parameter outside its footprint"
@@ -8448,6 +8454,14 @@ fn used_outside(walk: Walk, node: Node, binder: Int, named: []Expression) -> Str
     }
   }
   None
+}
+
+/// The arguments of an item write, `xs[k] = v`, after its list and key: the values written.
+fn values_set(expression: Expression) -> []Expression {
+  match expression.form {
+    Call { arguments, .. } => [argument.value for argument in arguments.drop(2)],
+    _ => [],
+  }
 }
 
 /// Whether an expression is a place: a local, a field of a place, or an item or range of a list place.

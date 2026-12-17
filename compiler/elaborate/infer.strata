@@ -9504,6 +9504,9 @@ fn scope_block(
   uses_before := state.variable_uses.len()
   typed := infer(mut state, written: ending_in_a_statement(body), expected)
   refuse_split_uses(mut state, from: uses_before)
+  if state.scopes == 1 {
+    state.variable_uses = []
+  }
   value := match expected {
     Some(wanted) => coerce(mut state, typed, expected: wanted, position: body.position),
     None => typed.expression,
