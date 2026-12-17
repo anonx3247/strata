@@ -187,6 +187,7 @@ use verification.kernel.names.{
 use verification.kernel.kept_members.{
   MembersRead,
   KeptMembers,
+  nothing_read,
   every_member,
   only_named,
   is_restricted,
@@ -1472,11 +1473,20 @@ fn type_reads(mut t: Translator, key: Id) -> []Id {
   mut waiting := [key]
   while waiting.len() > 0 {
     next := mut waiting.pop() or key
-    for other in types_named(mut t, key: next) {
+    step: ([]Id, Bool) = match t.type_reads_of.get(next) {
+      Some(known) => {
+        note_reads(kept: mut t.kept, read: known.1)
+        (known.0, false)
+      },
+      None => (types_named(mut t, key: next), true),
+    }
+    for other in step.0 {
       if !seen.contains(other) {
         mut seen.insert(other)
         mut found.push(other)
-        mut waiting.push(other)
+        if step.1 {
+          mut waiting.push(other)
+        }
       }
     }
   }
@@ -1487,12 +1497,27 @@ fn type_reads(mut t: Translator, key: Id) -> []Id {
   found
 }
 
+/// `type_reads_of` for a copy that keeps fewer members: the types `t` made have all of theirs in every copy.
+fn unrestricted_reads(t: Translator) -> Dict[Id, ([]Id, MembersRead)] {
+  mut reads: Dict[Id, ([]Id, MembersRead)] = Dict {}
+  for (key, known) in t.type_reads_of {
+    mut reads.insert(key, value: (known.0, nothing_read()))
+  }
+  reads
+}
+
 /// The definitions the type definition `key` names, in the members it keeps; for a member of a sum, the sum too.
 fn types_named(mut t: Translator, key: Id) -> []Id {
   mut found: []Id = []
   match owning_sum(t, member: key) {
     Some(owner) => mut found.push(owner),
     None => (),
+  }
+  if ["Dict", "Set", "DictOf", "SetOf"].any(one -> qualified(t, key) == "core:collections." + one) {
+    match core_key(index: t.index, name: "core:types.Option") {
+      Some(option) => mut found.push(option),
+      None => (),
+    }
   }
   definition := top_definition(t, key) or { return found }
   match definition.1.form {
@@ -10832,6 +10857,7 @@ pub fn restricted_to(t: Translator, key: Id) -> Translator {
   }
   Translator {
     ...t,
+    type_reads_of: unrestricted_reads(t),
     kept: only_named(named: names_reached(t, key), while_lemmas_skipped: computed_only(t, key)),
   }
 }
