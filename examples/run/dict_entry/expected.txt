@@ -1,0 +1,4 @@
+["apple", "avocado", "apricot"] ["bean", "beet"] ["corn"] 3 6
+3 1 2
+["old", "new"] ["new", "new"]
+20000
