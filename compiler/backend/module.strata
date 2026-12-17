@@ -89,6 +89,7 @@ pub fn build_llvm(
   cap disk: Files,
   cap process: Process,
 ) -> Program? ! []Report {
+  notes_allocations := (process.variable("STRATA_NOTE_ALLOCATIONS") or "") != ""
   stamp := if emits_llvm || checks_mir {
     None
   } else {
@@ -102,7 +103,14 @@ pub fn build_llvm(
         release,
         optimizes_code,
         debug,
-        libraries: libraries + ["hot"] + hot_functions,
+        libraries: libraries
+          + ["hot"]
+          + hot_functions
+          + if notes_allocations {
+            ["noted allocations"]
+          } else {
+            []
+          },
         cap disk,
         cap process,
       ),
@@ -123,6 +131,7 @@ pub fn build_llvm(
     release,
     debug,
     made_index: index,
+    notes_allocations,
   ) {
     Ok(found) => found,
     Err(problems) => {

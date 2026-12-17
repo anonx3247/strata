@@ -48,7 +48,7 @@ pub fn find[N: Parts](table: Table[N], node: N) -> NodeId?
 /// The id of `node`, added to `table` when it lacks it.
 pub fn intern[N: Parts](mut table: Table[N], node: N) -> NodeId
   requires table.nodes.len() < NODES_BOUND
-  ensures table.nodes.slice(from: 0, to: old table.nodes.len()) == old table.nodes
+  ensures table.nodes == old table.nodes || table.nodes == old table.nodes + [node]
   ensures holds_node(table, id: it) && node_of(table, id: it) == node {
   match find(table, node) {
     Some(found) => found,

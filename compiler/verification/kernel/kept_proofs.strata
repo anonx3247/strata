@@ -1,0 +1,338 @@
+//! Law proofs kept between runs (`~/.cache/strata/store/proofs`): each proof term the steps found, with its constants by name, so a later run, under any prover, has the kernel check it again instead of searching for it. The kernel's check decides; a kept proof it refuses is searched for anew.
+
+use std.fs.Files
+use std.process.Process
+use syntax.codec.{TreeWriter, TreeReader, TreeDecode, TreeDecodeError, put_text, take_text}
+use bytes.sha256.{sha256, hexadecimal}
+use verification.kernel.core.{Term, Constant, Inductive, Constructor, Recursor, Pi, Lambda, Apply}
+use verification.kernel.names.{Library, KeptProof, KeptFailure, ProofError, show}
+use verification.prover_hash.prover_hash
+use verification.kernel.core_hash.core_hash
+
+/// The first text of a kept proof's file, naming its layout.
+let PROOF_FORMAT: String = "strata kernel proof 2"
+
+/// What a kept proof is found by: the law's name and its statement as shown.
+pub fn proof_key(library: Library, name: String, statement: Term) -> String {
+  name + "\n" + show(library, scope_: [], term: statement)
+}
+
+/// `proof` with each constant, inductive type, constructor and recursor numbered by its place in `names`.
+pub fn kept_form(library: Library, proof: Term) -> KeptProof? {
+  mut names: []String = []
+  numbered := renamed_out(library, term: proof, mut names)?
+  KeptProof { proof: numbered, names }
+}
+
+fn name_at(mut names: []String, name: String) -> usize {
+  for at in 0..names.len() {
+    if names[at] == name {
+      return at
+    }
+  }
+  mut names.push(name)
+  names.len() - 1
+}
+
+fn renamed_out(library: Library, term: Term, mut names: []String) -> Term? {
+  match term {
+    Constant(id) => Constant(name_at(mut names, name: library.constant_names.get(id)?)),
+    Inductive(id) => Inductive(name_at(mut names, name: library.inductive_names.get(id)?)),
+    Constructor { inductive, index } => Constructor {
+      inductive: name_at(mut names, name: library.inductive_names.get(inductive)?),
+      index,
+    },
+    Recursor { inductive, level } => Recursor {
+      inductive: name_at(mut names, name: library.inductive_names.get(inductive)?),
+      level,
+    },
+    Pi { domain, body } => Pi {
+      domain: renamed_out(library, term: domain, mut names)?,
+      body: renamed_out(library, term: body, mut names)?,
+    },
+    Lambda { domain, body } => Lambda {
+      domain: renamed_out(library, term: domain, mut names)?,
+      body: renamed_out(library, term: body, mut names)?,
+    },
+    Apply { function, argument } => Apply {
+      function: renamed_out(library, term: function, mut names)?,
+      argument: renamed_out(library, term: argument, mut names)?,
+    },
+    _ => term,
+  }
+}
+
+/// The proof `kept` names, in `library`'s numbering: None when a name it uses is not in `library`.
+pub fn restored(library: Library, kept: KeptProof) -> Term? {
+  mut ids: []usize = []
+  for name in kept.names {
+    match library.table.get(name)? {
+      Constant(id) => mut ids.push(id),
+      Inductive(id) => mut ids.push(id),
+      _ => return None,
+    }
+  }
+  renamed_in(term: kept.proof, ids)
+}
+
+fn renamed_in(term: Term, ids: []usize) -> Term? {
+  match term {
+    Constant(at) => Constant(ids.get(at)?),
+    Inductive(at) => Inductive(ids.get(at)?),
+    Constructor { inductive, index } => Constructor { inductive: ids.get(inductive)?, index },
+    Recursor { inductive, level } => Recursor { inductive: ids.get(inductive)?, level },
+    Pi { domain, body } => Pi {
+      domain: renamed_in(term: domain, ids)?,
+      body: renamed_in(term: body, ids)?,
+    },
+    Lambda { domain, body } => Lambda {
+      domain: renamed_in(term: domain, ids)?,
+      body: renamed_in(term: body, ids)?,
+    },
+    Apply { function, argument } => Apply {
+      function: renamed_in(term: function, ids)?,
+      argument: renamed_in(term: argument, ids)?,
+    },
+    _ => term,
+  }
+}
+
+/// The folder kept proofs are in; None when the store is off or there is no `HOME`.
+fn proofs_folder(cap process: Process) -> String? {
+  home := process.variable("HOME")?
+  if process.variable("STRATA_STORE") == Some("off") {
+    return None
+  }
+  home + "/.cache/strata/store/proofs"
+}
+
+/// The name of the file the proof kept for `key` is in.
+fn proof_file_name(key: String) -> String {
+  key.bytes() |> sha256 |> hexadecimal
+}
+
+/// The file the proof kept for `key` is in.
+fn proof_file(folder, key: String) -> String {
+  folder + "/" + proof_file_name(key)
+}
+
+/// The proof kept for `key` among `library.stored_proofs`, read from its file.
+pub fn stored_proof(library: Library, key: String) -> KeptProof? {
+  bytes := library.stored_proofs.get(proof_file_name(key))?
+  (stored_key, proof) := decoded(bytes)?
+  if stored_key != key {
+    return None
+  }
+  proof
+}
+
+/// The file of every proof kept in the store, unread, by file name.
+pub fn read_kept_proofs(cap disk: Files, cap process: Process) -> Dict[String, []u8] {
+  mut kept: Dict[String, []u8] = Dict {}
+  folder := proofs_folder(cap process) or { return kept }
+  files := disk.list(folder) except { return kept }
+  for file in files {
+    if !file.ends_with(".writing") {
+      match disk.read_bytes(folder + "/" + file) {
+        Ok(bytes) => {
+          mut kept.insert(key: file, value: bytes)
+        },
+        Err(_) => (),
+      }
+    }
+  }
+  kept
+}
+
+fn decoded(bytes: []u8) -> (String, KeptProof)? {
+  mut reader := TreeReader {
+    bytes,
+    at: 0,
+    own_module: 0,
+    module_numbers: Dict {},
+    named_keys: Dict {},
+    types: [],
+  }
+  format := take_text(mut reader) except { return None }
+  if format != PROOF_FORMAT {
+    return None
+  }
+  key := take_text(mut reader) except { return None }
+  proof := decoded_proof(mut reader) except { return None }
+  if reader.at != bytes.len() {
+    return None
+  }
+  (key, proof)
+}
+
+fn decoded_proof(mut reader: TreeReader) -> KeptProof ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+/// Keeps each proof of `found` in the store, in place of the one kept under its key: a proof is found by search only when the kept one is missing or the kernel refuses it.
+pub fn keep_new_proofs(found: Dict[String, KeptProof], cap disk: Files, cap process: Process) {
+  folder := proofs_folder(cap process) or return
+  mut made := false
+  for (key, proof) in found {
+    path := proof_file(folder, key)
+    {
+      if !made {
+        _ := disk.make_folder(folder)
+        made = true
+      }
+      mut writer := TreeWriter {
+        out: [],
+        own_module: 0,
+        module_paths: [],
+        key_names: Dict {},
+        types: Dict {},
+      }
+      put_text(mut writer, text: PROOF_FORMAT)
+      put_text(mut writer, text: key)
+      proof.encode(mut writer)
+      written := path + ".writing"
+      match disk.write_bytes(path: written, contents: writer.out) {
+        Ok(_) => {
+          _ := disk.rename(from: written, to: path)
+        },
+        Err(_) => (),
+      }
+    }
+  }
+}
+
+/// What a failed search is found by: the prover, how many constants the library holds (an oracle's answer adds one), and the law's `proof_key`.
+pub fn failure_key(library: Library, key: String) -> String {
+  f"{prover_hash()}\n{library.constant_names.len()}\n{key}"
+}
+
+/// `error` with the search `key` noted as failed, when no oracle's answer could change that.
+pub fn noted_failure(error: ProofError, key: String) -> ProofError {
+  if error.question is Some(_) {
+    return error
+  }
+  mut noted := error
+  mut noted.failed_searches.insert(
+    key,
+    value: KeptFailure { step: error.step, goal: error.goal, reason: error.reason },
+  )
+  noted
+}
+
+/// The text a kept failure's file starts with, naming its layout.
+let FAILURE_FORMAT: String = "strata kernel failure 1"
+
+/// Every failed search kept in the store under this prover, by `failure_key`.
+pub fn read_kept_failures(cap disk: Files, cap process: Process) -> Dict[String, KeptFailure] {
+  mut kept: Dict[String, KeptFailure] = Dict {}
+  folder := failures_folder(cap process) or { return kept }
+  files := disk.list(folder) except { return kept }
+  for file in files {
+    if !file.ends_with(".writing") {
+      match disk.read_bytes(folder + "/" + file) {
+        Ok(bytes) => match decoded_failure(bytes) {
+          Some(entry) => {
+            mut kept.insert(key: entry.0, value: entry.1)
+          },
+          None => (),
+        },
+        Err(_) => (),
+      }
+    }
+  }
+  kept
+}
+
+fn failures_folder(cap process: Process) -> String? {
+  home := process.variable("HOME")?
+  if process.variable("STRATA_STORE") == Some("off") {
+    return None
+  }
+  home + "/.cache/strata/store/failures-" + prover_hash()
+}
+
+fn decoded_failure(bytes: []u8) -> (String, KeptFailure)? {
+  mut reader := TreeReader {
+    bytes,
+    at: 0,
+    own_module: 0,
+    module_numbers: Dict {},
+    named_keys: Dict {},
+    types: [],
+  }
+  format := take_text(mut reader) except { return None }
+  if format != FAILURE_FORMAT {
+    return None
+  }
+  key := take_text(mut reader) except { return None }
+  failure := decoded_kept_failure(mut reader) except { return None }
+  if reader.at != bytes.len() {
+    return None
+  }
+  (key, failure)
+}
+
+fn decoded_kept_failure(mut reader: TreeReader) -> KeptFailure ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+/// Keeps each failed search of `found` in the store.
+pub fn keep_new_failures(found: Dict[String, KeptFailure], cap disk: Files, cap process: Process) {
+  folder := failures_folder(cap process) or return
+  if found.len() == 0 {
+    return
+  }
+  _ := disk.make_folder(folder)
+  for (key, failure) in found {
+    path := folder + "/" + hexadecimal(sha256(key.bytes()))
+    mut writer := TreeWriter {
+      out: [],
+      own_module: 0,
+      module_paths: [],
+      key_names: Dict {},
+      types: Dict {},
+    }
+    put_text(mut writer, text: FAILURE_FORMAT)
+    put_text(mut writer, text: key)
+    failure.encode(mut writer)
+    written := path + ".writing"
+    match disk.write_bytes(path: written, contents: writer.out) {
+      Ok(_) => {
+        _ := disk.rename(from: written, to: path)
+      },
+      Err(_) => (),
+    }
+  }
+}
+
+/// The folder of the checks this core made (`core.check_key`), each an empty file named by its key; None when the store is off or there is no `HOME`.
+fn checks_folder(cap process: Process) -> String? {
+  home := process.variable("HOME")?
+  if process.variable("STRATA_STORE") == Some("off") {
+    return None
+  }
+  home + "/.cache/strata/store/checked-" + core_hash()
+}
+
+/// Every check this core made, kept in the store, by key.
+pub fn read_kept_checks(cap disk: Files, cap process: Process) -> Set[String] {
+  mut checked: Set[String] = empty_set()
+  folder := checks_folder(cap process) or { return checked }
+  files := disk.list(folder) except { return checked }
+  for file in files {
+    mut checked.insert(file)
+  }
+  checked
+}
+
+/// Keeps each check of `found` in the store.
+pub fn keep_new_checks(found: []String, cap disk: Files, cap process: Process) {
+  folder := checks_folder(cap process) or return
+  if found.len() == 0 {
+    return
+  }
+  _ := disk.make_folder(folder)
+  for key in found {
+    _ := disk.write_bytes(path: folder + "/" + key, contents: [])
+  }
+}

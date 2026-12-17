@@ -154,7 +154,7 @@ let HEAP_RUNS: s64 = 13
 let HEAP_PACKED: s64 = 14
 
 /// The region's flags (`REGION_FLAGS`), copied for each free to read.
-let HEAP_FLAGS: s64 = 15
+pub let HEAP_FLAGS: s64 = 15
 
 /// The first of the lists of pages with slots left, one for each class.
 let HEAP_AVAILABLE: s64 = 16
@@ -245,6 +245,12 @@ pub let POISON_FREED: s64 = 1
 
 /// A flag of the region: allocations are tallied (`HEAP_ALLOCATED`, `HEAP_PEAK_WORDS`), for the C runtime's reports.
 pub let TALLIED: s64 = 2
+
+/// A flag of the region: the sites a build's lowering notes (`core.memory`'s `strata_site_allocated`) are counted, and listed when the program ends (`strata_allocations_report`).
+pub let NOTED_SITES: s64 = 4
+
+/// The region's word holding its table of allocation sites (`core.memory`'s `strata_site_allocated`), 0 until the first note.
+pub let REGION_SITES: s64 = 31
 
 let FREED_COUNT: s64 = -8589934592
 

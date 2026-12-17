@@ -313,22 +313,42 @@ impl TreeDecode for u64 {
 }
 
 impl TreeEncode for Int {
+  /// The sign (1 when negative), the count of 64-bit limbs, then the limbs of the magnitude, lowest first.
   fn encode(self, mut writer: TreeWriter) {
-    if self < 0 {
+    mut magnitude := if self < 0 {
       put_number(mut writer, value: 1)
-      put_number(mut writer, value: u64(-self) except 0)
+      -self
     } else {
       put_number(mut writer, value: 0)
-      put_number(mut writer, value: u64(self) except 0)
+      self
+    }
+    mut limbs: []u64 = []
+    while magnitude > 0 {
+      mut limbs.push(u64(magnitude % LIMB) except 0)
+      magnitude /= LIMB
+    }
+    put_number(mut writer, value: u64(limbs.len()))
+    for limb in limbs {
+      put_number(mut writer, value: limb)
     }
   }
 }
 
+/// The base of an `Int`'s limbs in the tree code.
+let LIMB: Int = 18446744073709551616
+
 impl TreeDecode for Int {
   fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
     negative := take_number(mut reader)! == 1
-    number := take_number(mut reader)!
-    magnitude := Int(number)
+    count := take_number(mut reader)!
+    mut magnitude := 0
+    mut scale := 1
+    for _ in 0..count {
+      read := take_number(mut reader)!
+      limb := Int(read)
+      magnitude += limb * scale
+      scale *= LIMB
+    }
     if negative {
       Ok(-magnitude)
     } else {
@@ -384,6 +404,23 @@ impl[T: TreeDecode] TreeDecode for T? {
   }
 }
 
+impl[T: TreeEncode] TreeEncode for Arc[T] {
+  fn encode(self, mut writer: TreeWriter) {
+    self.held().encode(mut writer)
+  }
+}
+
+impl[T: TreeDecode] TreeDecode for Arc[T] {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    held := T.decode(mut reader)!
+    Ok(
+      arc {
+        held
+      },
+    )
+  }
+}
+
 impl[K: TreeEncode, V: TreeEncode] TreeEncode for Dict[K, V] {
   fn encode(self, mut writer: TreeWriter) {
     put_number(mut writer, value: u64(self.len()))
@@ -408,6 +445,28 @@ impl[K: TreeDecode + Hash + Eq, V: TreeDecode] TreeDecode for Dict[K, V] {
       key := K.decode(mut reader)!
       value := V.decode(mut reader)!
       mut made.insert(key, value)
+    }
+    Ok(made)
+  }
+}
+
+impl[T: TreeEncode] TreeEncode for Set[T] {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: u64(self.len()))
+    for item in self {
+      item.encode(mut writer)
+    }
+  }
+}
+
+impl[T: TreeDecode + Hash + Eq] TreeDecode for Set[T] {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    count_number := take_number(mut reader)!
+    count := usize(count_number)
+    mut made: Set[T] = empty_set()
+    for _ in 0..count {
+      item := T.decode(mut reader)!
+      mut made.insert(item)
     }
     Ok(made)
   }

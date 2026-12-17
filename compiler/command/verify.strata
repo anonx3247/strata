@@ -62,6 +62,14 @@ use verification.ladder.{
 }
 use verification.kernel.names.Library
 use verification.kernel.stored_library.kept_library
+use verification.kernel.kept_proofs.{
+  read_kept_proofs,
+  keep_new_proofs,
+  read_kept_failures,
+  read_kept_checks,
+  keep_new_checks,
+  keep_new_failures,
+}
 use verification.kernel.translate.{
   Translator,
   translator_from,
@@ -604,7 +612,7 @@ fn decided_one(
 }
 
 /// The definitions in an order where each law comes before every definition that calls it; otherwise in their own order.
-fn law_ordered(walk: Walk, placed: []Placed) -> []Placed {
+fn law_ordered(mut walk: Walk, placed: []Placed) -> []Placed {
   table := walk.logic.index.table
   mut by_key: Dict[String, Placed] = Dict {}
   for item in placed {
@@ -613,14 +621,14 @@ fn law_ordered(walk: Walk, placed: []Placed) -> []Placed {
   mut ordered: []Placed = []
   mut placed_keys: Set[String] = Set {}
   for item in placed {
-    place_after_laws(walk, by_key, item, mut placed_keys, mut ordered)
+    place_after_laws(mut walk, by_key, item, mut placed_keys, mut ordered)
   }
   ordered
 }
 
 /// Adds `item` to `ordered` after the laws it calls that are among `by_key`, each added once.
 fn place_after_laws(
-  walk: Walk,
+  mut walk: Walk,
   by_key: Dict[String, Placed],
   item: Placed,
   mut placed_keys: Set[String],
@@ -631,9 +639,9 @@ fn place_after_laws(
     return
   }
   mut placed_keys.insert(key)
-  for stated_law in lemmas_reached(walk, placed: item) {
+  for stated_law in lemmas_reached(mut walk, placed: item) {
     match by_key.get(stated_law) {
-      Some(found) => place_after_laws(walk, by_key, item: found, mut placed_keys, mut ordered),
+      Some(found) => place_after_laws(mut walk, by_key, item: found, mut placed_keys, mut ordered),
       None => (),
     }
   }
@@ -660,7 +668,7 @@ fn laws_relied_on(mut walk: Walk, placed: []Placed, selector: String?) -> Set[St
     key := mut waiting.pop() or break
     match by_key.get(key) {
       Some(item) => {
-        for stated_law in lemmas_reached(walk, placed: item) {
+        for stated_law in lemmas_reached(mut walk, placed: item) {
           if !found.contains(stated_law) {
             mut found.insert(stated_law)
             mut waiting.push(stated_law)
@@ -883,11 +891,19 @@ pub fn verify_packages(
     console.print_error("strata verify: " + problem)
     return 1
   }
-  placed_ones := law_ordered(walk, placed: provable(walk, package))
-  supporting := laws_relied_on(mut walk, placed: placed_ones, selector)
+  provable_ones := provable(walk, package)
+  supporting := laws_relied_on(mut walk, placed: provable_ones, selector)
+  mut wanted_ones: []Placed = []
+  for placed in provable_ones {
+    if wanted_by(selector, name: shown_name(walk, placed))
+      || supporting.contains(key_text(placed.function.id, table)) {
+      mut wanted_ones.push(placed)
+    }
+  }
+  placed_ones := law_ordered(mut walk, placed: wanted_ones)
   mut proven_laws: Dict[String, Bool] = Dict {}
   mut law_names: Dict[String, String] = Dict {}
-  for placed in placed_ones {
+  for placed in provable_ones {
     if placed.function.form is (Law { .. }) {
       mut law_names.insert(
         key:   key_text(placed.function.id, table),
@@ -990,11 +1006,15 @@ pub fn verify_packages(
     } else {
       0
     }
+    walk_function(mut walk, placed)
+    mut newly_proven := false
     for callee in calls_of(mut walk, placed).named {
-      if callee != own_key && !equations_asked.contains(callee) {
+      if callee != own_key
+        && walk.equations_wanted.contains(callee)
+        && !equations_asked.contains(callee) {
         mut equations_asked.insert(callee)
         match walk.places.get(callee) {
-          Some(called) => if calls_itself(mut walk, key: callee) {
+          Some(called) => {
             found := match translator {
               Some(kept) => Ok(kept),
               None => kept_translator(packages, base: mut base_library, cap disk, cap process),
@@ -1005,8 +1025,20 @@ pub fn verify_packages(
                   Some(asked) => {
                     if asked.proven {
                       mut walk.equations_proven.insert(callee)
+                      newly_proven = true
                     }
-                    translator = Some(asked.prover)
+                    keep_new_proofs(found: asked.prover.library.kept_proofs, cap disk, cap process)
+                    keep_new_failures(
+                      found: asked.prover.library.kept_failures,
+                      cap disk,
+                      cap process,
+                    )
+                    keep_new_checks(found: asked.prover.library.kept_checks, cap disk, cap process)
+                    mut after := asked.prover
+                    after.library.kept_proofs = Dict {}
+                    after.library.kept_failures = Dict {}
+                    after.library.kept_checks = []
+                    translator = Some(after)
                   },
                   None => {
                     translator = Some(ready)
@@ -1020,7 +1052,9 @@ pub fn verify_packages(
         }
       }
     }
-    walk_function(mut walk, placed)
+    if newly_proven {
+      walk_function(mut walk, placed)
+    }
     mut cache := ProofCache {
       prover: prover_version(),
       verdicts: kept_entries.get(own_key) or [],
@@ -1283,6 +1317,7 @@ pub fn verify_packages(
               ask,
               solver: settings.solver,
               timed,
+              cap disk,
               cap process,
               cap clock,
             )
@@ -1743,10 +1778,11 @@ fn proven_in_time(
   key: Id,
   ask: KernelAsk,
   solver: String,
+  cap disk: Files,
   cap process: Process,
   cap clock: Clock,
 ) -> KernelProof? {
-  race {
+  found: KernelProof? = race {
     kernel_proof(
       prover: prover.copy(),
       key,
@@ -1755,6 +1791,19 @@ fn proven_in_time(
       cap process,
     ) as done => Some(done),
     clock.after(seconds(kernel_seconds())) => None,
+  }
+  match found {
+    Some(done) => {
+      keep_new_proofs(found: done.prover.library.kept_proofs, cap disk, cap process)
+      keep_new_failures(found: done.prover.library.kept_failures, cap disk, cap process)
+      keep_new_checks(found: done.prover.library.kept_checks, cap disk, cap process)
+      mut kept := done
+      kept.prover.library.kept_proofs = Dict {}
+      kept.prover.library.kept_failures = Dict {}
+      kept.prover.library.kept_checks = []
+      kept
+    },
+    None => None,
   }
 }
 
@@ -1767,7 +1816,28 @@ fn kept_translator(
 ) -> Translator ! ProofError {
   library := match base {
     Some(read) => read.copy(),
-    None => kept_library(cap disk, cap process)!,
+    None => {
+      stored := read_kept_proofs(cap disk, cap process)
+      failed := read_kept_failures(cap disk, cap process)
+      checked := read_kept_checks(cap disk, cap process)
+      made := kept_library(cap disk, cap process)!
+      keep_new_proofs(found: made.kept_proofs, cap disk, cap process)
+      keep_new_checks(found: made.kept_checks, cap disk, cap process)
+      Library {
+        ...made,
+        kept_proofs: Dict {},
+        stored_proofs: arc {
+          stored
+        },
+        stored_failures: arc {
+          failed
+        },
+        stored_checks: arc {
+          checked
+        },
+        kept_checks: [],
+      }
+    },
   }
   base = Some(library.copy())
   translator_from(packages, library)
@@ -1780,38 +1850,45 @@ fn proven_after_callees(
   ask: KernelAsk,
   solver: String,
   timed: Bool,
+  cap disk: Files,
   cap process: Process,
   cap clock: Clock,
 ) -> (KernelProof?, Translator, Int) {
   if ask is WholeLaw {
-    narrow := with_callees_proven(
-      prover: restricted_to(t: prover, key),
-      key,
-      solver,
-      cap process,
-      cap clock,
-    )
+    shared := with_callees_proven(prover, key, solver, cap disk, cap process, cap clock)
     callees_ready := if timed {
       milliseconds(cap process)
     } else {
       0
     }
-    match proven_in_time(prover: narrow, key, ask, solver, cap process, cap clock) {
+    match proven_in_time(
+      prover: restricted_to(t: shared, key),
+      key,
+      ask,
+      solver,
+      cap disk,
+      cap process,
+      cap clock,
+    ) {
       Some(done) => if !(done.verdict is Unknown { .. }) {
-        return (Some(done), with_strings_of(t: prover, proved: done.prover), callees_ready)
+        mut kept := with_strings_of(t: shared, proved: done.prover)
+        kept.library.kept_proofs = done.prover.library.kept_proofs
+        kept.library.kept_failures = done.prover.library.kept_failures
+        kept.library.kept_checks = done.prover.library.kept_checks
+        return (Some(done), kept, callees_ready)
       },
       None => {
-        return (None, prover, callees_ready)
+        return (None, shared, callees_ready)
       },
     }
   }
-  ready := with_callees_proven(prover, key, solver, cap process, cap clock)
+  ready := with_callees_proven(prover, key, solver, cap disk, cap process, cap clock)
   callees_ready := if timed {
     milliseconds(cap process)
   } else {
     0
   }
-  match proven_in_time(prover: ready, key, ask, solver, cap process, cap clock) {
+  match proven_in_time(prover: ready, key, ask, solver, cap disk, cap process, cap clock) {
     Some(done) => (Some(done), done.prover, callees_ready),
     None => (None, ready, callees_ready),
   }
@@ -1822,6 +1899,7 @@ fn with_callees_proven(
   prover: Translator,
   key: Id,
   solver: String,
+  cap disk: Files,
   cap process: Process,
   cap clock: Clock,
 ) -> Translator {
@@ -1837,6 +1915,7 @@ fn with_callees_proven(
           key:    top.0,
           ask:    WholeLaw,
           solver,
+          cap disk,
           cap process,
           cap clock,
         ) {
@@ -2007,19 +2086,24 @@ pub fn command(
   loaded := command_line.load(options, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
   }
-  if options.flags.contains("--prover-hash") {
-    decoded := all_decoded(packages: loaded.packages) or {
-      console.print("the stored compiler package does not read back")
-      return 1
-    }
-    hash := folder_hash(
-      packages: decoded,
-      package:  "strata",
-      folder:   "verification",
-      leaving:  ["verification", "prover_hash"],
-    )
-    console.print(hexadecimal(hash).slice(from: 0, to: 16))
-    return 0
+  hashed: ([]String, []String)? = if options.flags.contains("--prover-hash") {
+    (["verification"], ["verification", "prover_hash"])
+  } else if options.flags.contains("--core-hash") {
+    Some((["verification", "kernel", "core"], []))
+  } else {
+    None
+  }
+  match hashed {
+    Some((within, leaving)) => {
+      decoded := all_decoded(packages: loaded.packages) or {
+        console.print("the stored compiler package does not read back")
+        return 1
+      }
+      hash := folder_hash(packages: decoded, package: "strata", within, leaving)
+      console.print(hexadecimal(hash).slice(from: 0, to: 16))
+      return 0
+    },
+    None => (),
   }
   verify_packages(
     packages:  loaded.packages,

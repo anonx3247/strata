@@ -44,8 +44,11 @@ impl Field {
 /// A record type made while compiling by a type function (SPEC.md 6.7): `Record { fields }` is the type with those fields. As a bound, `T: Record` takes any record type.
 pub type Record = { pub fields: []Field }
 
-/// A sum type made while compiling by a type function (SPEC.md 6.7): `Sum { members }` is the sum of those types.
-pub type Sum = { pub members: []Type }
+/// A sum type made while compiling by a type function (SPEC.md 6.7): `Sum { members }` is the sum of those types, then of the members it makes, `made`.
+pub type Sum = { pub members: []Type, pub made: []Member = [] }
+
+/// A member a type function makes in its sum (SPEC.md 6.7): an atom (`AtomKind`) or a record (`RecordKind { fields }`) named `name`, owned by the made type.
+pub type Member = { pub name: String, pub kind: MemberKind }
 
 /// The type with no value.
 pub type Never = ?primitive

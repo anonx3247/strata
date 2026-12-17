@@ -87,6 +87,8 @@ pub type Reading =
   // `a < b <= c`
   | Compared { pub operands: []Placed, pub symbols: []String }
   | Indexed { pub base: Placed, pub keys: []Placed }
+  // `mut xs[i]`, the element lent to a nameless binder: `Index.lend(mut xs, i)`
+  | LentIndexed { pub base: Placed, pub keys: []Placed }
   | RangeTo { pub end: Placed }
   | RangeFrom { pub begin: Placed }
   // `where e`
@@ -177,6 +179,7 @@ pub type OperatorShape =
   | PrefixShape
   | IndexShape
   | IndexSetShape
+  | IndexLendShape
 
 /// The parts of `mut xs[i] = v`: the call `Index.set(mut xs, i, v)`.
 pub type IndexSet = { pub base: Placed, pub keys: []Placed, pub value: Placed }
@@ -281,6 +284,8 @@ pub fn operator_sign(site: Site, key: Id) -> OperatorSign? {
     infix(symbol: ">>", level: 7)
   } else if owner == "Index" && name == "at" {
     OperatorSign { symbol: "[", level: 2, shape: IndexShape }
+  } else if owner == "Index" && name == "lend" {
+    OperatorSign { symbol: "[", level: 2, shape: IndexLendShape }
   } else if owner == "Index" && name == "set" {
     OperatorSign { symbol: "[", level: 2, shape: IndexSetShape }
   } else {
@@ -764,6 +769,14 @@ pub fn read_operator(site: Site, part: Placed) -> Reading? {
           _ => None,
         },
         IndexSetShape => None,
+        IndexLendShape => match (values.get(0), values.get(1)) {
+          (Some(base), Some(key_value)) => if values.len() == 2 {
+            LentIndexed { base, keys: index_keys(key_value) }
+          } else {
+            None
+          },
+          _ => None,
+        },
       }
     },
     Not { value } => match read_operator(site, part: placed(written: value, start: part.start)) {
@@ -1627,6 +1640,7 @@ pub fn level_of(reading: Reading, written: Expression) -> Int where 1 <= it <= 1
     PrefixSign { .. } => 4,
     Compared { .. } => 13,
     Indexed { .. } => 2,
+    LentIndexed { .. } => 4,
     RangeTo { .. } => 11,
     RangeFrom { .. } => 11,
     WherePredicate { .. } => 18,
