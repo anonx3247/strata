@@ -1779,7 +1779,7 @@ fn global_declaration(
   if starts && outside {
     mut c.defined.insert(spelled)
   } else {
-    Ok(())
+    ()
   }
 }
 

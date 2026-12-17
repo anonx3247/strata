@@ -1,0 +1,33 @@
+//! What each phase of a compile costs: the instructions the process has retired so far, written to the error output at the end of each phase when `$STRATA_SPENT` is set. With `$STRATA_CARRIERS=1` no two phases overlap.
+
+extern c "getenv" fn variable(_name: CString) -> Ptr
+
+extern c "getpid" fn process_number() -> s32
+
+extern c "calloc" fn zeroed_bytes(count, size: usize) -> usize
+
+extern c "free" fn freed(_memory: usize)
+
+extern c "proc_pid_rusage" fn process_usage(process, version: s32, usage: usize) -> s32
+
+extern c "memcpy" fn copied_number(mut to: usize, from, count: usize) -> usize
+
+extern c "write" fn written(to: s32, text: String, count: usize) -> s64
+
+/// The instructions the process has retired: `ri_instructions` of a `rusage_info_v4`, 248 bytes in.
+pub fn instructions() -> Int {
+  usage := zeroed_bytes(count: 1, size: 1024)
+  _ := process_usage(process: process_number(), version: 4, usage)
+  mut number: usize = 0
+  _ := copied_number(to: mut number, from: usage + 248, count: 8)
+  freed(usage)
+  Int(number)
+}
+
+/// Writes the instructions so far, at the end of `phase`.
+pub fn spent(_phase: String) {
+  if variable("STRATA_SPENT") != null_pointer() {
+    line := f"spent {instructions()} {_phase}\n"
+    _ := written(to: 2, text: line, count: line.byte_len())
+  }
+}

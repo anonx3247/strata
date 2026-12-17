@@ -3,7 +3,7 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use std.time.Clock
+use backend.llvm.spent.{spent, instructions}
 use command.line.{Options, failed}
 use c.compile.c_module
 use backend.llvm.in_process.{
@@ -38,27 +38,27 @@ fn preprocessed(path: String, cap process: Process) -> String ! String {
   }
 }
 
-/// Compiles the C file `options` name to an executable, its LLVM IR beside it with `--emit-llvm`; with `--times`, says how long each step took.
+/// Compiles the C file `options` name to an executable, its LLVM IR beside it with `--emit-llvm`; with `--times`, says how many instructions each step took.
 pub fn command(
   options: Options,
   cap console: Console,
   cap disk: Files,
   cap process: Process,
-  cap clock: Clock,
 ) -> Int {
   output := options.output or "a.out"
-  mut times := [("start", clock.now())]
+  mut times := [("start", instructions())]
   source := preprocessed(path: options.folder, cap process) except message {
     return failed(messages: [message], cap console)
   }
-  mut times.push(("preprocess (clang)", clock.now()))
+  mut times.push(("preprocess (clang)", instructions()))
   prepare_in_process(inline_limit: inline_limit())
   context := new_context()
-  mut times.push(("LLVM's start", clock.now()))
+  mut times.push(("LLVM's start", instructions()))
   module := c_module(source, context) except message {
     return failed(messages: [options.folder + ": " + message], cap console)
   }
-  mut times.push(("C to LLVM IR", clock.now()))
+  mut times.push(("C to LLVM IR", instructions()))
+  spent("LLVM IR built")
   if options.flags.contains("--emit-llvm") {
     _ := module_written(module, path: output + ".ll")
   }
@@ -75,7 +75,7 @@ pub fn command(
   if unbuilt != "" {
     return failed(messages: [unbuilt], cap console)
   }
-  mut times.push(("LLVM", clock.now()))
+  mut times.push(("LLVM", instructions()))
   linked_executable(
     objects:   [object],
     libraries: [],
@@ -85,12 +85,12 @@ pub fn command(
     cap process,
   ) except message { return failed(messages: [message], cap console) }
   _ := disk.remove(object)
-  mut times.push(("link", clock.now()))
+  mut times.push(("link", instructions()))
   if options.flags.contains("--times") {
-    mut before := clock.now()
+    mut before := instructions()
     for (step, at) in times {
       if step != "start" {
-        console.print(f"{(at - before) / 1000} us  {step}")
+        console.print(f"{(at - before) / 1000000} M instructions  {step}")
       }
       before = at
     }

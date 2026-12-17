@@ -807,7 +807,7 @@ type Command =
     output: String?,
     /// Also write the LLVM IR as built, before LLVM's passes, beside the program.
     emit_llvm: Bool,
-    /// Say how long each step took.
+    /// Say how many instructions each step took.
     times: Bool,
   }
   /// Times reading the package's stored trees, a check of the compiler.

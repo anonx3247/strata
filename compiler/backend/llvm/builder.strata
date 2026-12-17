@@ -1,5 +1,6 @@
 //! LLVM modules built from the mid-level IR through LLVM's C API (`llvm_c`), with no IR text but the declarations every module begins with (`declarations_text`), parsed: the same functions `text.strata` writes, in the same parts, every value an `i64`, an `i128`, an `i1` or nothing. A slot is an `alloca` (made SSA by `mem2reg`) unless each read of it follows a write in its block (`slots_in_memory`), whose value the read is, a constant is an operand, and a copy of a value (`Same`, `Take`, `Move`) is that value.
 
+use backend.llvm.spent.spent
 use parallel.spread.spread
 use backend.mir.{
   Cleanup,
@@ -580,7 +581,9 @@ pub fn module_object(
   ) {
     Ok(pointer) => {
       module := LlvmModule { pointer }
+      spent("before LLVM IR")
       built(part, context, module)
+      spent("LLVM IR built")
       dumped := if dump_path == "" {
         ""
       } else {
