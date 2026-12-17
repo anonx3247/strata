@@ -464,6 +464,32 @@ pub fn branch_if_zero_word(nonzero: Bool, tested: GeneralRegister, distance: s64
   word(encoding: opcode | signed_bits(distance, width: 19) << 5 | field(tested))
 }
 
+/// The word of `tbz` or `tbnz` (`nonzero`): a branch `distance` instructions away when bit `bit` (below 64) of `tested` is 0, or not 0.
+pub fn test_bit_word(nonzero: Bool, tested: GeneralRegister, bit: u64, distance: s64) -> u32 {
+  opcode: u64 = if nonzero {
+    922746880
+  } else {
+    905969664
+  }
+  word(
+    encoding: opcode
+      | bit / 32 % 2 << 31
+      | bit % 32 << 19
+      | signed_bits(distance, width: 14) << 5
+      | field(tested),
+  )
+}
+
+/// The word of `ldr` or `str` (`load`) of the doubleword at `base` plus `offset` × 8.
+pub fn scaled_register_access_word(load: Bool, value, base, offset: GeneralRegister) -> u32 {
+  opcode: u64 = if load {
+    4167071744
+  } else {
+    4162877440
+  }
+  word(encoding: opcode | field(offset) << 16 | field(base) << 5 | field(value))
+}
+
 /// The word of `BranchTo`, made from its fields without building the instruction.
 pub fn branch_to_word(link, returns: Bool, target: GeneralRegister) -> u32 {
   opcode: u64 = if returns {
