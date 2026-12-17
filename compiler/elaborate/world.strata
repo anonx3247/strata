@@ -4,7 +4,7 @@ use syntax.tree.{Modules, NO_MODULE, path_of}
 use syntax.tree
 use syntax.tree.{Id, ModulePath, Expression, ParameterMode}
 use stored.types.{structural_id, type_identity}
-use stored.index.{Index, MadeRecord, MadeSum}
+use stored.index.{Index, MadeRecord, MadeSum, MadeField}
 use stored.evaluate.{made_type, unevaluated_text}
 
 pub type World = {
@@ -148,6 +148,8 @@ pub type MemberInfo = {
   pub sum:      Id,
   pub generics: usize,
   pub payload:  Payload,
+  /// For a member a type function makes (SPEC.md 6.7), the made sum that owns it: `Maybe[Int]` for its `Just`.
+  pub made_in: Type? = None,
 }
 
 pub type Payload =
@@ -665,7 +667,7 @@ fn flattened_within(world: World, declared: Type, inside: []Id) -> ([]Type)? {
         return None
       }
       match world.types.get(key) {
-        Some(info) => match info.shape {
+        Some(info) => match made_or_declared_shape(world, shape: info.shape, key, arguments) {
           SumShape { members } => {
             mut flat: []Type = []
             for member in substitute_all(declared: members, arguments) {
@@ -785,7 +787,7 @@ pub fn substitute_all(declared, arguments: []Type) -> []Type {
 pub fn declaring_sum(world: World, declared: Type) -> Type? {
   match declared {
     TypeNamed { key, arguments } => match world.members.get(key) {
-      Some(member) => TypeNamed { key: member.sum, arguments },
+      Some(member) => member.made_in or Some(TypeNamed { key: member.sum, arguments }),
       None => None,
     },
     _ => None,
@@ -925,6 +927,15 @@ pub fn made_shape(world: World, function: Id, arguments: []Type) -> TypeShape ! 
     Some(shape) => return shape,
     None => (),
   }
+  made := made_shape_and_members(world, function, arguments)!
+  made.shape
+}
+
+/// What a type function makes for its arguments: its shape, and the members it makes in its sum (SPEC.md 6.7), which the shape names.
+pub type MadeShape = { pub shape: TypeShape, pub members: []MemberInfo }
+
+/// The shape the type function `function` makes for `arguments` and the members it makes, computed by the evaluator over `index`. An error says why it can't be.
+pub fn made_shape_and_members(world: World, function: Id, arguments: []Type) -> MadeShape ! String {
   index := world.index or {
     return "a type function is applied only in function bodies and in the signatures of a package that doesn't define it yet"
   }
@@ -938,32 +949,74 @@ pub fn made_shape(world: World, function: Id, arguments: []Type) -> TypeShape ! 
     return unevaluated_text(reason)
   }
   match made {
-    MadeRecord(fields) => {
-      mut infos: []FieldInfo = []
-      for field in fields {
-        mut infos.push(
-          FieldInfo {
-            key: field.id,
-            name: field.name,
-            public: field.public,
-            type_: closed_type(field.type_) or {
-              return "a field's type made by a type function is not a known type"
-            },
-            has_default: false,
-          },
-        )
-      }
-      RecordShape { fields: infos }
+    MadeRecord(fields) => MadeShape {
+      shape: RecordShape { fields: field_infos(fields)! },
+      members: [],
     },
-    MadeSum(members) => {
+    MadeSum { members, made: made_members } => {
       mut read: []Type = []
       for member in members {
         mut read.push(
           closed_type(member) or { return "a member made by a type function is not a known type" },
         )
       }
-      SumShape { members: read }
+      made_in := TypeNamed { key: function, arguments }
+      mut infos: []MemberInfo = []
+      for member in made_members {
+        payload := match member.fields {
+          Some(fields) => RecordPayload { fields: field_infos(fields)! },
+          None => AtomPayload,
+        }
+        mut infos.push(
+          MemberInfo {
+            key: member.id,
+            name: member.name,
+            public: true,
+            sum: function,
+            generics: 0,
+            payload,
+            made_in: made_in,
+          },
+        )
+        mut read.push(TypeNamed { key: member.id, arguments: [] })
+      }
+      MadeShape { shape: SumShape { members: read }, members: infos }
     },
+  }
+}
+
+/// The fields of a made record or made member as elaboration reads them.
+fn field_infos(fields: []MadeField) -> []FieldInfo ! String {
+  mut infos: []FieldInfo = []
+  for field in fields {
+    mut infos.push(
+      FieldInfo {
+        key: field.id,
+        name: field.name,
+        public: field.public,
+        type_: closed_type(field.type_) or {
+          return "a field's type made by a type function is not a known type"
+        },
+        has_default: false,
+      },
+    )
+  }
+  infos
+}
+
+/// A named type's shape: for a type function applied to `arguments`, the shape it made, kept in the world's `made` (SPEC.md 6.7); else `shape` as declared.
+pub fn made_or_declared_shape(
+  world: World,
+  shape: TypeShape,
+  key: Id,
+  arguments: []Type,
+) -> TypeShape {
+  match shape {
+    FunctionShape { .. } => match made_key(function: key, arguments) {
+      Some(known) => world.made.get(known) or shape,
+      None => shape,
+    },
+    _ => shape,
   }
 }
 
