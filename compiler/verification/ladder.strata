@@ -2,7 +2,7 @@
 
 use std.fs.Files
 use std.process.Process
-use verification.smt.terms.{Terms, TermError, NoSuchTerm, has_term, combine, hash_text}
+use verification.smt.terms.{Terms, Assertion, TermError, NoSuchTerm, has_term, combine, hash_text}
 use verification.smt.facts.{
   Obligation,
   assertions_of,
@@ -11,7 +11,7 @@ use verification.smt.facts.{
   origin_stamps,
   stamped_origin,
 }
-use verification.smt.solver.{ModelValue, ask}
+use verification.smt.solver.{ModelValue, SolverAnswer, ask}
 use verification.smt.verdict.{
   Verdict,
   Proven,
@@ -387,6 +387,64 @@ pub fn decide(
   )
   keep(mut cache, settings, terms, obligation, verdict: decided)
   Outcome { verdict: decided, how: ByFullQuery { fell_back } }
+}
+
+/// Where an obligation stands before the solver: decided below it, left to `decide` alone, or waiting on the answer to the full query of `assertions`.
+pub type Prepared =
+  | Settled { pub outcome: Outcome }
+  | Alone
+  | Asking { pub assertions: []Assertion }
+
+/// The steps of `decide` before the solver, for obligations whose queries are asked together: `Asking` only where `decide` would ask the full query and nothing else.
+pub fn prepared(
+  settings: Settings where it.budget > 0,
+  mut terms: Terms,
+  mut cache: ProofCache,
+  obligation: Obligation,
+) -> Prepared {
+  if settings.replaying
+    || !has_term(terms, id: obligation.goal)
+    || !obligation.facts.all(fact -> has_term(terms, id: fact.term)) {
+    return Alone
+  }
+  (kept, found) := kept_for(settings, terms, cache, obligation)
+  match kept {
+    Some(standing) => return Settled { outcome: Outcome { verdict: standing, how: FromCache } },
+    None => (),
+  }
+  if may_decide(settings, rung: Static) {
+    match static_verdict(terms, obligation) {
+      Some(decided) => {
+        keep(mut cache, settings, terms, obligation, verdict: decided)
+        return Settled { outcome: Outcome { verdict: decided, how: ByStaticPass } }
+      },
+      None => (),
+    }
+  }
+  if !may_decide(settings, rung: Solver) {
+    return Settled { outcome: Outcome { verdict: Unknown { reason: NoRungAsked }, how: NotAsked } }
+  }
+  match found {
+    Replay { .. } => return Alone,
+    _ => (),
+  }
+  match assertions_of(mut terms, facts: obligation.facts, goal: obligation.goal) {
+    Ok(assertions) => Asking { assertions },
+    Err(_) => Alone,
+  }
+}
+
+/// The outcome of an obligation `prepared` left `Asking`, from the solver's answer to its query, kept in the cache as `decide` keeps it.
+pub fn answered(
+  settings: Settings where it.budget > 0,
+  terms: Terms,
+  mut cache: ProofCache,
+  obligation: Obligation,
+  answer: SolverAnswer,
+) -> Outcome {
+  decided := verdict_of(answer, goal: goal_name(), budget: settings.budget)
+  keep(mut cache, settings, terms, obligation, verdict: decided)
+  Outcome { verdict: decided, how: ByFullQuery { fell_back: None } }
 }
 
 /// A kept proof of an obligation replayed by its rung alone (SPEC.md 8.8): rung 1 by the static step, rung 2 by the solver on the goal and the facts its core names, nothing else. Not asked when no proof is kept for the obligation's code hash, or when its rung is the kernel's, which rechecks the written proof from source.

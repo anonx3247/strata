@@ -551,7 +551,7 @@ fn built(options: Options, output: String, cap console: Console) -> Int {
   0
 }
 
-/// One line for each package whose `strata.proofs` holds verdicts another version of the part of the prover that gave them found: they are not read, so the build keeps the checks they prove.
+/// One line for each package whose `strata.proofs` is in another format or holds verdicts another version of the part of the prover that gave them found: they are not read, so the build keeps the checks they prove.
 fn stale_proofs(files: []PackageFiles, deciders: Deciders, cap disk: Files) -> []String {
   mut lines: []String = []
   for package in files {
@@ -565,7 +565,9 @@ fn stale_proofs(files: []PackageFiles, deciders: Deciders, cap disk: Files) -> [
           )
         }
       },
-      Err(_) => {},
+      Err(_) => mut lines.push(
+        f"the proofs of `{package.name}` are in a format this compiler does not read: the build keeps the checks they prove; `strata verify` refreshes them",
+      ),
     }
   }
   lines

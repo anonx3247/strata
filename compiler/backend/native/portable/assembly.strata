@@ -103,6 +103,71 @@ pub type AssemblyRoutine = {
   pub cells:      []Cell,
 }
 
+/// The register an instruction reads at place `at` of `registers_read`, without building the list.
+pub fn register_read(instruction: Instruction, at: usize) -> Register? {
+  match instruction {
+    Copy { from, .. } => if at == 0 {
+      from
+    } else {
+      None
+    },
+    Arithmetic { left, right, .. } => pair_read(left, right, at),
+    CompareInto { left, right, .. } => pair_read(left, right, at),
+    OverflowInto { left, right, .. } => pair_read(left, right, at),
+    FloatRound { from, .. } => if at == 0 {
+      from
+    } else {
+      None
+    },
+    FloatApply { from, .. } => if at == 0 {
+      from
+    } else {
+      None
+    },
+    LoadFrom { base, .. } => if at == 0 {
+      base
+    } else {
+      None
+    },
+    StoreTo { from, base, .. } => pair_read(left: from, right: base, at),
+    Atomically { operation, base, operand, expected, .. } => match operation {
+      AtomicRead => if at == 0 {
+        base
+      } else {
+        None
+      },
+      AtomicCompareExchange => if at == 2 {
+        expected
+      } else {
+        pair_read(left: base, right: operand, at)
+      },
+      _ => pair_read(left: base, right: operand, at),
+    },
+    Call { callee: Indirect(register), .. } => if at == 0 {
+      register
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// Reading one place gives that place of the list.
+law register_read_agrees(instruction: Instruction, at: usize)
+  holds register_read(instruction, at) == registers_read(instruction).get(at)
+  by ?proof_of_register_read_agrees
+
+/// `left` at place 0, `right` at place 1.
+fn pair_read(left, right: Register, at: usize) -> Register? {
+  if at == 0 {
+    left
+  } else if at == 1 {
+    right
+  } else {
+    None
+  }
+}
+
 /// The registers an instruction reads.
 pub fn registers_read(instruction: Instruction) -> []Register {
   match instruction {

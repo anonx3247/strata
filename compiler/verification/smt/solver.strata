@@ -1,4 +1,4 @@
-//! Asks Z3: one process for each query, under a budget of resource units, with named assertions so an unsat core names the facts used. Each answer is kept in the store under the sha256 of the query and z3's arguments, so the same query is not asked twice.
+//! Asks Z3: the queries of a definition in one process, each from a fresh state, under a budget of resource units, with named assertions so an unsat core names the facts used. Each answer is kept in the store under the sha256 of the query and z3's arguments, so the same query is not asked twice.
 
 use std.fs.Files
 use std.process.Process
@@ -325,29 +325,6 @@ pub fn unknown_names(terms: Terms, assertions: []Assertion) -> []String {
   names
 }
 
-/// The version z3 at `solver` prints (`z3 --version` gives `Z3 version 4.13.0 - 64 bit`), when it runs.
-pub fn solver_version(solver: String, cap process: Process) -> String? {
-  finished := process.run(program: solver, arguments: ["--version"], input: "") except {
-    return None
-  }
-  words := finished.output.trimmed().split(" ")
-  if finished.code != 0 || words.len() < 3 || words[0] != "Z3" {
-    return None
-  }
-  "z3 " + words[2]
-}
-
-/// The folder that keeps the answers of z3 of version `version`: `~/.cache/strata/store/z3-VERSION`, made when missing. None when `STRATA_STORE` is `off` or there is no home.
-pub fn answers_folder(version: String?, cap disk: Files, cap process: Process) -> String? {
-  if process.variable("STRATA_STORE") == Some("off") {
-    return None
-  }
-  home := process.variable("HOME")?
-  folder := home + "/.cache/strata/store/" + version?.replace(old_: " ", new: "-")
-  disk.make_folder(folder) except { return None }
-  folder
-}
-
 /// Asks the solver at `solver` whether the assertions can all hold, in a process of its own, within `budget` resource units. A model keeps the values of the unknowns only. When the solver gives up before the budget is spent, the query is asked once more with relevancy off, within what is left: with named assertions, z3's sequence theory can grow a length bound until it cancels before arithmetic finds a short conflict.
 pub fn ask(
   solver: String,
@@ -371,33 +348,196 @@ pub fn ask(
     cap process,
   )
   match first {
-    Undecided { units, .. } => if units < budget {
-      match asked_once(
-        solver,
-        terms,
-        assertions,
-        text,
-        budget:  budget - units,
-        options: ["smt.relevancy=0"],
-        answers,
-        cap disk,
-        cap process,
-      ) {
-        Unsatisfiable { core, units: more } => Unsatisfiable {
-          core,
-          units: spent_in_both(first: units, second: more, budget),
-        },
-        Satisfiable { model, units: more } => Satisfiable {
-          model,
-          units: spent_in_both(first: units, second: more, budget),
-        },
-        _ => first,
-      }
-    } else {
-      first
+    Undecided { units, .. } => retried(
+      solver,
+      terms,
+      assertions,
+      text,
+      first,
+      units,
+      budget,
+      answers,
+      cap disk,
+      cap process,
+    ),
+    _ => first,
+  }
+}
+
+/// The answer to a query whose first run, `first`, gave up after `units`: when the budget is not spent, its run once more with relevancy off within what is left, if that one decides.
+fn retried(
+  solver: String,
+  terms: Terms,
+  assertions: []Assertion,
+  text: String,
+  first: SolverAnswer,
+  units: u64,
+  budget: u64 where it > 0,
+  answers: String?,
+  cap disk: Files,
+  cap process: Process,
+) -> SolverAnswer {
+  if units >= budget {
+    return first
+  }
+  match asked_once(
+    solver,
+    terms,
+    assertions,
+    text,
+    budget:  budget - units,
+    options: ["smt.relevancy=0"],
+    answers,
+    cap disk,
+    cap process,
+  ) {
+    Unsatisfiable { core, units: more } => Unsatisfiable {
+      core,
+      units: spent_in_both(first: units, second: more, budget),
+    },
+    Satisfiable { model, units: more } => Satisfiable {
+      model,
+      units: spent_in_both(first: units, second: more, budget),
     },
     _ => first,
   }
+}
+
+/// The line the solver prints after each query of a batch.
+fn query_end() -> String {
+  "strata-query-end"
+}
+
+/// The text of a batch: each query, then the end line, then `(reset)`, which brings the solver back to its starting state, its count of units included.
+pub fn batch_text(queries: []String) -> String {
+  mut text := ""
+  for query in queries {
+    text += query + f"(echo \"{query_end()}\")\n(reset)\n"
+  }
+  text
+}
+
+/// The output of each query of a batch, from the solver's whole output: the pieces before each end line. A query whose end line is missing has none.
+pub fn batch_outputs(output: String) -> []String {
+  pieces := (output + "\n").split(query_end() + "\n")
+  [pieces[at] for at in 0..pieces.len() - min(pieces.len(), 1)]
+}
+
+/// Asks the solver each query in `queries`, the assertions of one each, as `ask` does, in one process. A query whose answer the batch lacks, or whose run failed or ran out of time, is asked again in a process of its own, so each answer is the one `ask` gives: `(reset)` leaves nothing of the queries before.
+pub fn ask_together(
+  solver: String,
+  terms: Terms,
+  queries: [][]Assertion,
+  budget: u64 where it > 0,
+  answers: String?,
+  cap disk: Files,
+  cap process: Process,
+) -> []SolverAnswer
+  ensures it.len() == queries.len() {
+  texts := [query_text(terms, assertions) for assertions in queries]
+  arguments := first_arguments(budget)
+  mut kept_outputs: []String? = []
+  mut missing: []usize = []
+  for at in 0..queries.len() {
+    output := kept_output(answers, arguments, text: texts[at], cap disk)
+    if output is None {
+      mut missing.push(at)
+    }
+    mut kept_outputs.push(output)
+  }
+  if missing.len() < 2 {
+    mut alone: []SolverAnswer = []
+    for at in 0..queries.len() {
+      mut alone.push(match kept_outputs[at] {
+        Some(output) => finished_answer(
+          solver,
+          terms,
+          assertions: queries[at],
+          text:       texts[at],
+          output,
+          budget,
+          answers,
+          cap disk,
+          cap process,
+        ),
+        None => ask(solver, terms, assertions: queries[at], budget, answers, cap disk, cap process),
+      })
+    }
+    return alone
+  }
+  outputs := match process.run(
+    program: solver,
+    arguments,
+    input: batch_text(queries: [texts[at] for at in missing]),
+  ) {
+    Ok(finished) => batch_outputs(output: finished.output),
+    Err(_) => [],
+  }
+  for place in 0..missing.len() {
+    match outputs.get(place) {
+      Some(output) => {
+        at := missing[place]
+        if is_kept_answer(answer: read_answer(output)) {
+          keep_output(answers, arguments, text: texts[at], output, cap disk)
+          kept_outputs[at] = Some(output)
+          ()
+        }
+      },
+      None => (),
+    }
+  }
+  mut decided: []SolverAnswer = []
+  for at in 0..queries.len() {
+    mut decided.push(match kept_outputs[at] {
+      Some(output) => finished_answer(
+        solver,
+        terms,
+        assertions: queries[at],
+        text:       texts[at],
+        output,
+        budget,
+        answers,
+        cap disk,
+        cap process,
+      ),
+      None => ask(solver, terms, assertions: queries[at], budget, answers, cap disk, cap process),
+    })
+  }
+  decided
+}
+
+/// The answer a first run's output gives: a model keeping the assertions' unknowns only, a give-up asked once more with relevancy off (`retried`).
+fn finished_answer(
+  solver: String,
+  terms: Terms,
+  assertions: []Assertion,
+  text, output: String,
+  budget: u64 where it > 0,
+  answers: String?,
+  cap disk: Files,
+  cap process: Process,
+) -> SolverAnswer {
+  first := answer_of(output, terms, assertions)
+  match first {
+    Undecided { units, .. } => retried(
+      solver,
+      terms,
+      assertions,
+      text,
+      first,
+      units,
+      budget,
+      answers,
+      cap disk,
+      cap process,
+    ),
+    _ => first,
+  }
+}
+
+/// z3's arguments for a query's first run within `budget`.
+fn first_arguments(budget: u64) -> []String {
+  ["-in", "-smt2", f"rlimit={budget}", f"-T:{crash_guard_seconds()}", f"-memory:{memory_limit()}"]
 }
 
 /// The units two runs spent, at most `budget`.
@@ -423,23 +563,9 @@ fn asked_once(
   cap disk: Files,
   cap process: Process,
 ) -> SolverAnswer {
-  arguments := [
-    "-in",
-    "-smt2",
-    f"rlimit={budget}",
-    f"-T:{crash_guard_seconds()}",
-    f"-memory:{memory_limit()}",
-  ]
-    + options
-  kept_at := match answers {
-    Some(folder) => Some(folder + "/" + answer_key(arguments, text)),
-    None => None,
-  }
-  match kept_at {
-    Some(path) => match disk.read(path) {
-      Ok(output) => return answer_of(output, terms, assertions),
-      Err(_) => (),
-    },
+  arguments := first_arguments(budget) + options
+  match kept_output(answers, arguments, text, cap disk) {
+    Some(output) => return answer_of(output, terms, assertions),
     None => (),
   }
   match process.run(program: solver, arguments, input: text) {
@@ -450,21 +576,31 @@ fn asked_once(
         return Failed { message: "the solver printed nothing: " + errors }
       }
       answer := answer_of(output, terms, assertions)
-      match kept_at {
-        Some(path) => if is_kept_answer(answer) {
-          writing := path + ".writing"
-          match disk.write(path: writing, text: output) {
-            Ok(_) => {
-              _ := disk.rename(from: writing, to: path)
-            },
-            Err(_) => (),
-          }
-        },
-        None => (),
+      if is_kept_answer(answer) {
+        keep_output(answers, arguments, text, output, cap disk)
       }
       answer
     },
     Err(problem) => Failed { message: problem.message },
+  }
+}
+
+/// The output kept in the folder `answers` for this query and these arguments.
+fn kept_output(answers: String?, arguments: []String, text: String, cap disk: Files) -> String? {
+  folder := answers?
+  disk.read(folder + "/" + answer_key(arguments, text)) except None
+}
+
+/// Keeps an output in the folder `answers` for this query and these arguments: written beside, then renamed into place.
+fn keep_output(answers: String?, arguments: []String, text, output: String, cap disk: Files) {
+  folder := answers or return
+  path := folder + "/" + answer_key(arguments, text)
+  writing := path + ".writing"
+  match disk.write(path: writing, text: output) {
+    Ok(_) => {
+      _ := disk.rename(from: writing, to: path)
+    },
+    Err(_) => (),
   }
 }
 
@@ -492,6 +628,29 @@ fn answer_of(output: String, terms: Terms, assertions: []Assertion) -> SolverAns
     },
     other => other,
   }
+}
+
+/// The version z3 at `solver` prints (`z3 --version` gives `Z3 version 4.13.0 - 64 bit`), when it runs.
+pub fn solver_version(solver: String, cap process: Process) -> String? {
+  finished := process.run(program: solver, arguments: ["--version"], input: "") except {
+    return None
+  }
+  words := finished.output.trimmed().split(" ")
+  if finished.code != 0 || words.len() < 3 || words[0] != "Z3" {
+    return None
+  }
+  "z3 " + words[2]
+}
+
+/// The folder that keeps the answers of z3 of version `version`: `~/.cache/strata/store/z3-VERSION`, made when missing. None when `STRATA_STORE` is `off` or there is no home.
+pub fn answers_folder(version: String?, cap disk: Files, cap process: Process) -> String? {
+  if process.variable("STRATA_STORE") == Some("off") {
+    return None
+  }
+  home := process.variable("HOME")?
+  folder := home + "/.cache/strata/store/" + version?.replace(old_: " ", new: "-")
+  disk.make_folder(folder) except { return None }
+  folder
 }
 
 /// An answer is `unsat` only when the output's first word is.
