@@ -755,12 +755,13 @@ fn hand_offs(facts: Facts, code: Code) -> HandOffs {
           slot := SlotIndex(first_of(code, at: here))
           value := ValueIndex(second_of(code, at: here))
           giving := facts.slots.contains(slot) && !facts.lent.contains(slot)
-          if value.value < count {
-            if !facts.lent.contains(slot) {
+          carried := parameters_in(of: parameters_of, key: value)
+          if value.value < count || carried.len() > 0 && facts.lent.contains(slot) {
+            if value.value < count && !facts.lent.contains(slot) {
               mut refused.insert(value)
             }
             mut owners := parameters_in(of: own_slots, key: slot)
-            mut owners.insert(value)
+            mut owners.insert_all(carried)
             mut own_slots.insert(key: slot, value: owners)
           }
           if giving {
@@ -1883,6 +1884,31 @@ noalloc fn is_plain_word(_opcode: Opcode) -> Bool {
   }
 }
 
+/// The positions in a block of each read of a followed slot whose next use in the block writes the slot over, so the value read is the slot's last.
+fn overwritten_after_reads(facts: Facts, code: Code, block: usize) -> Set[Int] {
+  places := instructions_of(code, block)
+  mut overwritten: Set[Int] = Set {}
+  mut written_next: Set[SlotIndex] = Set {}
+  mut at := places.end
+  while at > places.start {
+    at -= 1
+    slot := SlotIndex(first_of(code, at))
+    match opcode_at(code, at) {
+      ReadSlotOpcode => if followed(facts, slot) {
+        if written_next.contains(slot) {
+          mut overwritten.insert((at - places.start).to_int())
+        }
+        mut written_next.remove(slot)
+      },
+      WriteSlotOpcode => mut written_next.insert(slot),
+      SwapSlotOpcode => mut written_next.remove(slot),
+      SlotAddressOpcode => mut written_next.remove(slot),
+      _ => {},
+    }
+  }
+  overwritten
+}
+
 /// Whether the pass follows a slot's value from block to block: a counted slot that is not lent and whose address is not taken.
 fn followed(facts: Facts, slot: SlotIndex) -> Bool {
   facts.slots.contains(slot) && !facts.lent.contains(slot) && !facts.pinned.contains(slot)
@@ -2273,6 +2299,7 @@ fn counted_block(
     }
     position += 1
   }
+  overwritten := overwritten_after_reads(facts, code, block)
   returns := ending_at(code, block) == ReturnValueEnding
     || ending_at(code, block) == ReturnNothingEnding
   lent_reads := if calls_keeping(keeping, code, block) {
@@ -2295,9 +2322,10 @@ fn counted_block(
         slot := SlotIndex(first_of(code, at))
         if followed(facts, slot)
           && has_slot(held, row: 0, slot: slot.value)
-          && !has_slot(after, row: 0, slot: slot.value)
-          && last.number(slot, otherwise: -1) == position
-          && reads.number(slot, otherwise: 0) == 1 {
+          && reads.number(slot, otherwise: 0) == 1
+          && (overwritten.contains(position)
+            || !has_slot(after, row: 0, slot: slot.value)
+              && last.number(slot, otherwise: -1) == position) {
           zero := add(mut r, gives: Word, operation: IntegerConstant(0))
           pushed_instruction(
             code:        mut r.code,

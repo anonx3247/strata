@@ -118,8 +118,8 @@ type Library = {
   pub foldings: []Folding = [],
   /// Proofs of laws found in this run and not yet in the store, by `kept_proofs.proof_key`.
   pub kept_proofs: Dict[String, KeptProof] = Dict {},
-  /// Proofs of laws from the store, by `kept_proofs.proof_key`: shared, so a copy of the library does not copy them.
-  pub stored_proofs: Arc[Dict[String, KeptProof]] = arc {
+  /// The files of the proofs of laws in the store, unread, by file name (`kept_proofs.proof_file_name`): shared, so a copy of the library does not copy them.
+  pub stored_proofs: Arc[Dict[String, []u8]] = arc {
     Dict {}
   },
   /// Searches that failed under this prover, from the store, by `kept_proofs.failure_key`.

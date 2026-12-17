@@ -85,7 +85,14 @@ use verification.kernel.rewrite.{
 }
 use verification.kernel.linear_arithmetic.{linear, linear_over}
 use verification.kernel.oracle.{nonlinear_question, answer_name}
-use verification.kernel.kept_proofs.{proof_key, kept_form, restored, failure_key, noted_failure}
+use verification.kernel.kept_proofs.{
+  stored_proof,
+  proof_key,
+  kept_form,
+  restored,
+  failure_key,
+  noted_failure,
+}
 
 /// One line of a proof.
 pub type Step =
@@ -3403,7 +3410,7 @@ pub fn proven(
   statement_ := resolve(library, scope_: [], named: statement)!
   whole := Goal { context: [], names: [], statement: statement_, read: None }
   key := proof_key(library, name, statement: statement_)
-  match library.stored_proofs.get(key) {
+  match stored_proof(library, key) {
     Some(kept) => match restored(library, kept) {
       Some(stored) => match proven_constant_checked_before(
         environment: library.environment,

@@ -457,7 +457,13 @@ pub fn made_value(index: Index, type_: Expression) -> Expression? {
         open: false,
       },
     },
-    MadeSum(members) => Expression { type_: None, form: SumType { members } },
+    MadeSum { members, made } => Expression {
+      type_: None,
+      form: SumType {
+        members: members
+          + [Expression { type_: None, form: Global { key: member.id } } for member in made],
+      },
+    },
   }
 }
 
@@ -771,6 +777,11 @@ law narrow_fields_share_one_word(kinds: []IntegerKind)
 law slots_of_prefix_stay(kinds, more: []IntegerKind?, position: usize)
   requires position < kinds.len()
   holds pack_slots(kinds + more)[position] == pack_slots(kinds)[position]
+
+/// The key of the member `name` a type function makes in the type `made` (SPEC.md 6.7): derived from the made type's key, its modules named by path, and the name, so a build that numbers its modules otherwise gives the same key.
+pub fn made_member_id(table: Modules, made: Expression, name: String) -> Id {
+  structural_id(type_key_naming(made, key_name: key -> key_text(key, table)) + "." + name)
+}
 
 /// The id derived from a structural field's or a function type's parameter's
 /// name: the first 4 bytes of the name's word hash (`text_hash`), the next 4 when those are

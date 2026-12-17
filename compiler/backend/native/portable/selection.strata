@@ -13,8 +13,10 @@ use backend.mir.{
   Aggregate,
   Bit,
   Nothing,
+  MemoryWidth,
   Whole,
   Narrow,
+  NarrowFloat,
   WrappingAdd,
   WrappingSubtract,
   ShiftLeft,
@@ -803,6 +805,9 @@ fn selected_instruction(
       mut state.instructions.push(Copy { into, from })
     },
     Load { address, offset, width } => {
+      if sixteen_bit_float(width) {
+        return "a load of a 16-bit float"
+      }
       base := value_register(state, value: address)
       if targets.len() > 1 && width != Whole {
         return "a load of more than a word that is not whole"
@@ -814,6 +819,9 @@ fn selected_instruction(
       }
     },
     Store { address, offset, value, width } => {
+      if sixteen_bit_float(width) {
+        return "a store of a 16-bit float"
+      }
       base := value_register(state, value: address)
       words := value_words(state, value)
       if words.len() > 1 && width != Whole {
@@ -1547,4 +1555,12 @@ fn signed_multiply_overflow(mut state: SelectionState, left, right: []Register, 
   mut state.instructions.push(
     Arithmetic { into, operator: OrBits, left: unsigned_out, right: too_large },
   )
+}
+
+/// Whether a memory access is of a 16-bit float (`f16` or `bf16`), which the native backend leaves to LLVM.
+fn sixteen_bit_float(width: MemoryWidth) -> Bool {
+  match width {
+    NarrowFloat { format } => format != 32,
+    _ => false,
+  }
 }

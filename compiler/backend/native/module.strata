@@ -49,13 +49,7 @@ fn never_counted_header() -> u64 {
 
 /// Appends each of `values` as 8 bytes, least significant first.
 fn put_words(mut out: []u8, values: []u64) {
-  for value in values {
-    mut rest := value
-    for _ in 0..8 {
-      mut out.push(u8(rest & 255) except 0)
-      rest = rest >> 8
-    }
-  }
+  append_little_endian(bytes: mut out, values)
 }
 
 /// Appends zeros until `out`'s length is a multiple of 8.
@@ -195,13 +189,7 @@ pub fn native_part(part: ModulePlan) -> NativePart {
         },
       )
     }
-    for word in made.words {
-      mut rest := u64(word)
-      for _ in 0..4 {
-        mut code.push(u8(rest & 255) except 0)
-        rest = rest >> 8
-      }
-    }
+    append_little_endian(bytes: mut code, values: made.words)
     end := u32(code.len()) except 0
     length := end - start
     mut placed.insert(

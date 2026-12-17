@@ -104,6 +104,7 @@ use syntax.tree.{
   Alternatives,
   ListPattern,
   Requires,
+  Modifies,
   Ensures,
   Test,
   NodeKey,
@@ -182,7 +183,7 @@ use backend.mir.{
   MemoryWidth,
   Whole,
   Narrow,
-  Float32,
+  NarrowFloat,
   Unaligned,
   ArithmeticOperator,
   Comparison,
@@ -492,6 +493,8 @@ type Frame = {
   /// How many loops that may run without bound are around the code (SPEC.md 10.8), and the blocks made inside one, as ranges from the first to past the last.
   looped:        usize = 0,
   looped_blocks: []LoopedBlocks = [],
+  /// In a split task's body, until its call is lowered: the call checks that its callee's footprint parts hold each counted block once (SPEC.md 9.6).
+  split_walk: Bool = false,
   /// For a lambda run a bounded number of times each time its writer runs: the writer's routine.
   bounded_in: String? = None,
   /// Whether the routine is a spawned task's body, which runs in a task of its own under no allocator.
@@ -558,6 +561,8 @@ type InstanceKind =
   | ReleaseInstance { subject: Expression }
   /// The routine that gives a block held once with what a value of the type `subject` holds: the value itself, or a copy.
   | UniqueInstance { subject: Expression }
+  /// `UniqueInstance`'s path for a value its count does not show held once: the value itself when the runtime says one place holds it (an arena's block, a placed one), else a copy.
+  | UniqueCopyInstance { subject: Expression }
   /// The routine that copies a value of the type `subject` for another task: each block copied by the runtime, each counted word of it by its own type's routine.
   | CopyInstance { subject: Expression }
   /// The routine that walks the blocks a value of the type `subject` holds strongly: `walk`'s step on each block, then each counted word of it by its own type's routine.
@@ -789,6 +794,7 @@ fn lowered_again(l: Lowering, instance: Instance) -> Bool {
     ShowInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
     ReleaseInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
     UniqueInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
+    UniqueCopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
     CopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
     TextInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
     WalkInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
@@ -1974,7 +1980,7 @@ fn packed_integer(kind: IntegerKind) -> PackedElement
   }
 }
 
-/// How an array holds an element of a type (SPEC.md 10.2): a machine integer and an `f32` at their own size, any other value in its word (a counted one included) or its wide integer.
+/// How an array holds an element of a type (SPEC.md 10.2): a machine integer, a float narrower than a word (`float_memory_format`) and a `Bool` (a byte) at their own size, any other value in its word (a counted one included) or its wide integer.
 fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
   if kind_of(mut l, given: type_) is Counted {
     return PackedElement { width: Whole, bytes: 8 }
@@ -1982,11 +1988,41 @@ fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
   plain := without_names(index: l.index, type_: concrete(l, type_: type_))
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
     Some(kind) => packed_integer(kind),
-    None => if is_core(l, type_: plain, name: "core:numbers.f32") {
-      PackedElement { width: Float32, bytes: 4 }
-    } else {
-      PackedElement { width: Whole, bytes: 8 }
+    None => match float_memory_format(l, type_: plain) {
+      Some(format) => PackedElement {
+        width: NarrowFloat { format },
+        bytes: if format == 32 {
+          4
+        } else {
+          2
+        },
+      },
+      None => if held_as_bool(l, type_: plain) {
+        PackedElement { width: Narrow { size: 8, signed: false }, bytes: 1 }
+      } else {
+        PackedElement { width: Whole, bytes: 8 }
+      },
     },
+  }
+}
+
+/// Whether a type's values are `Bool`'s, 0 or 1 in a word: `Bool`, or one of its atoms `True` and `False`, which a literal's type may be where a type argument is inferred from it.
+fn held_as_bool(l: Lowering, type_: Expression) -> Bool {
+  is_core(l, type_, name: "core:types.Bool")
+    || is_core(l, type_, name: "core:types.True")
+    || is_core(l, type_, name: "core:types.False")
+}
+
+/// The memory format of a float type narrower than a word, as `FloatRounded` numbers them: 16 for `f16`, 17 for `bf16`, 32 for `f32`; `None` for any other type.
+fn float_memory_format(l: Lowering, type_: Expression) -> usize? {
+  if is_core(l, type_, name: "core:numbers.f32") {
+    32
+  } else if is_core(l, type_, name: "core:numbers.f16") {
+    16
+  } else if is_core(l, type_, name: "core:numbers.bf16") {
+    17
+  } else {
+    None
   }
 }
 
@@ -2038,7 +2074,7 @@ fn by_shift(held: ListItem) -> Bool {
   held.bit_width < 64 && held.width == Whole
 }
 
-/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
+/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in a byte; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
 fn list_item(mut l: Lowering, item: Expression) -> ListItem {
   match underlying_layout(l, type_: item) {
     Some(under) => {
@@ -2053,6 +2089,21 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
     return ListItem { width: Whole, bit_width: 64, signed: false }
   }
   plain := without_names(index: l.index, type_: concrete(l, type_: item))
+  match float_memory_format(l, type_: plain) {
+    Some(format) => return ListItem {
+      width: NarrowFloat { format },
+      bit_width: if format == 32 {
+        32
+      } else {
+        16
+      },
+      signed: false,
+    },
+    None => {},
+  }
+  if held_as_bool(l, type_: plain) {
+    return ListItem { width: Narrow { size: 8, signed: false }, bit_width: 8, signed: false }
+  }
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
     Some(kind) => if kind.width >= 64 {
       ListItem { width: Whole, bit_width: 64, signed: false }
@@ -3890,7 +3941,7 @@ fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
   name := name_of(index: l.index, key)
   match home.top.form {
     Impl { target, .. } => if is_core(l, type_: target, name: "core:collections.List") {
-      ["len", "item"].contains(name)
+      ["len", "item", "loop_item"].contains(name)
     } else {
       name == "len"
         && (is_core(l, type_: target, name: "core:collections.Dict")
@@ -3913,7 +3964,7 @@ fn moves_items_only(l: Lowering, key: Id, home: Home) -> Bool {
   }
 }
 
-/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the bits a list holds it in when not a word (`list_item`).
+/// How a list of types have their values counted and held, as one name: for each, whether its values are counted, with `by_release` the routine that releases them, and the bits a list holds it in when not a word (`list_item`), a float's marked `f` and a `bf16`'s `f16b`.
 fn counting_class(mut l: Lowering, types: []Expression, by_release: Bool) -> String {
   mut class := ""
   for type_ in types {
@@ -3926,7 +3977,15 @@ fn counting_class(mut l: Lowering, types: []Expression, by_release: Bool) -> Str
       Plain | CountedBy { .. } => "p",
     }
     held := list_item(mut l, item: type_)
-    if held.bit_width != 64 {
+    class += match held.width {
+      NarrowFloat { format } => if format == 17 {
+        "f16b"
+      } else {
+        f"f{format}"
+      },
+      _ => "",
+    }
+    if !(held.width is NarrowFloat { .. }) && held.bit_width != 64 {
       class += if held.bit_width > 64 {
         f"{held.bit_width}b"
       } else if held.signed {
@@ -8010,7 +8069,22 @@ fn lower_closure(
   poll(mut l, f: mut inner)
   mut kinds: []Kind = []
   mut offset: usize = 4
+  split := if own_task {
+    split_binders(l, task: body)
+  } else {
+    []
+  }
+  inner.split_walk = split.len() > 0 && !l.left_out.contains(every_check())
   for binder in captured {
+    if split.contains(binder) {
+      mut kinds.push(Plain)
+      address := emit_load(b: mut inner.builder, gives: Word, address: 0, offset)
+      slot := kept(f: mut inner, value: address)
+      mut inner.variables.insert(key: binder, value: AddressVariable { slot })
+      mut inner.kinds.insert(key: binder, value: f.kinds.get(binder) or Plain)
+      offset += 1
+      continue
+    }
     kind := f.kinds.get(binder) or Plain
     lent := own_task && f.moved.contains(binder)
     match kind {
@@ -8126,7 +8200,9 @@ fn lower_closure(
   mut values := [address, release, copier]
   for binder in captured {
     match f.variables.get(binder) {
-      Some(variable) => {
+      Some(variable) => if split.contains(binder) {
+        mut values.push(variable_address(mut f, variable))
+      } else {
         read := read_variable(mut f, variable)
         if own_task && f.moved.contains(binder) {
           lent := emit_same(b: mut f.builder, gives: Word, value: read)
@@ -8152,6 +8228,34 @@ fn lower_closure(
     None => {},
   }
   make_block(mut l, mut f, tag: 0, values)
+}
+
+/// The variables a spawned call takes `mut` as whole arguments, split among its scope's tasks (SPEC.md 9.6): the task is given each one's address, and writes it where the spawner holds it.
+fn split_binders(l: Lowering, task: Expression) -> []usize {
+  mut found: []usize = []
+  match task.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      home := match entry_of(index: l.index, key: definition) {
+        Some(FunctionEntry { home }) => home,
+        _ => return found,
+      }
+      interface := interface_at(home) or { return found }
+      for parameter in interface.parameters {
+        if parameter.mode is Mutable {
+          for argument in arguments {
+            if Some(argument.parameter) == parameter.id {
+              match argument.value.form {
+                Local { binder } => mut found.push(binder),
+                _ => (),
+              }
+            }
+          }
+        }
+      }
+    },
+    _ => (),
+  }
+  found
 }
 
 /// The name of the routine that copies a value for another task, from its type's release routine: the runtime's for a block that holds no other value, a closure and a channel's end; a generated one for the type the release routine is of.
@@ -8816,14 +8920,14 @@ fn panicked_routine(mut _l: Lowering) -> String {
   core_routine(l: mut _l, name: "core:task.panicked", arguments: [unit])
 }
 
-/// A call of the runtime that starts a task in the scope whose handle is in `scope` (None: the innermost the running task has open): the task's handle. `result` is the type of the task's value; `stack` and `placement` are slots, or None for the program's stack and anywhere.
+/// A call of the runtime that starts a task in the scope whose handle is in `scope` (None: the innermost the running task has open): the task's handle. Its flag word: 1 supervised, 2 split (its heap goes to the spawner's at the scope's end, SPEC.md 9.6). `result` is the type of the task's value; `stack` and `placement` are slots, or None for the program's stack and anywhere.
 fn spawn_task(
   mut l: Lowering,
   mut f: Frame,
   scope_: SlotIndex?,
   closure: ValueIndex,
   result: Expression,
-  is_supervised: Bool,
+  is_supervised, is_split: Bool,
   stack, placement: SlotIndex?,
 ) -> ValueIndex {
   kind := kind_of(mut l, given: result)
@@ -8839,6 +8943,16 @@ fn spawn_task(
     routine := panicked_routine(mut l)
     on_panic = emit_function_address(b: mut f.builder, gives: Word, function: routine)
     flag = constant(b: mut f.builder, value: 1)
+  }
+  if is_split {
+    flag = constant(
+      b:     mut f.builder,
+      value: if is_supervised {
+        3
+      } else {
+        2
+      },
+    )
   }
   stack_ := match stack {
     Some(slot) => read_slot(mut f, slot),
@@ -8891,6 +9005,15 @@ fn lower_spawn(
     None => {},
   }
   result := type_arguments(concrete(l, type_: expression.type_)).get(0) or unknown_type()
+  split_node := l.next + size(ExpressionNode(task)) - 1
+  is_split := split_binders(l, task).len() > 0
+  if is_split && !l.left_out.contains(f"{l.function} split {split_node}") {
+    function := l.function
+    report(
+      mut l,
+      message: f"{function}: a task takes a variable of its scope `mut` (SPEC.md 9.6), and `strata verify` has not proven it apart from the scope's other tasks and within its footprint: split at word boundaries for items narrower than a byte, use a record type with `align N`, or a `Mutex`",
+    )
+  }
   closure := lower_closure(
     mut l,
     mut f,
@@ -8912,6 +9035,7 @@ fn lower_spawn(
     closure,
     result,
     is_supervised,
+    is_split,
     stack: stack_,
     placement,
   )
@@ -9120,6 +9244,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
         closure,
         result:        whole,
         is_supervised: arm.supervised_,
+        is_split:      false,
         stack:         None,
         placement:     None,
       )
@@ -11474,6 +11599,8 @@ fn lower_function_call(
       return skip_type(mut l, mut f, expression)
     },
   }
+  walks_split := f.split_walk
+  f.split_walk = false
   narrow_key := narrow_index(l, f, key, interface, arguments)
   type_arguments_given := call_type_arguments(
     l,
@@ -11659,6 +11786,20 @@ fn lower_function_call(
         views,
       },
     )
+  }
+  if walks_split {
+    mut walked := bound
+    for (at, place) in places.items() {
+      address := place_address(mut l, mut f, place)
+      slot := kept(mut f, value: address)
+      mut walked.insert(key: layout.parameters.get(at) or 0, value: AddressVariable { slot })
+    }
+    for (at, given) in lent.items() {
+      value := read_place(mut l, mut f, place: given)
+      slot := kept(mut f, value)
+      mut walked.insert(key: layout.parameters.get(at) or 0, value: SlotVariable { slot })
+    }
+    held_once_parts(mut l, mut f, home, interface, layout, bound: walked)
   }
   mut values: []ValueIndex = []
   position = 0
@@ -13367,7 +13508,7 @@ fn lower_for(
       source = kept(mut f, value: items)
     }
     length = core_routine(mut l, name: "core:collections.List.len", arguments: element)
-    item = core_routine(mut l, name: "core:collections.List.item", arguments: element)
+    item = core_routine(mut l, name: "core:collections.List.loop_item", arguments: element)
     zero := constant(b: mut f.builder, value: 0)
     _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: zero)
     count := emit_call_named(b: mut f.builder, gives: Word, function: length, arguments: [items])
@@ -15643,7 +15784,7 @@ fn release_name(_kind: Kind) -> String {
   }
 }
 
-/// The routine that makes a value of a type held once, for a change in place: the value itself when one place holds it; else a copy of its block, each counted word of which gets one more holder, while the value loses the holder it came with.
+/// The routine that makes a value of a type held once, for a change in place: the value itself when it is a block whose count is 1, read in line (the routine is small enough to be copied into its callers' parts and inlined, `always_inlined`); else `UniqueCopyInstance`'s.
 fn lower_unique_instance(mut l: Lowering, instance: Instance, subject: Expression) {
   match underlying_layout(l, type_: subject) {
     Some(under) => {
@@ -15651,6 +15792,55 @@ fn lower_unique_instance(mut l: Lowering, instance: Instance, subject: Expressio
     },
     None => {},
   }
+  enter(mut l, instance)
+  mut f := new_frame(name: instance.name, parameters: 1)
+  f.builder.by_hand = true
+  slot := f.result_slot
+  exit := f.exit_block
+  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot, value: 0)
+  copy := request_generated(
+    mut l,
+    stem: "strata$unique_copy",
+    subject,
+    kind: UniqueCopyInstance { subject },
+  )
+  shared := new_block(mut f.builder)
+  one := constant(b: mut f.builder, value: 1)
+  low := operate(mut f, operator: AndBits, left: 0, right: one)
+  zero := constant(b: mut f.builder, value: 0)
+  even := compare(mut f, comparison: Equal, left: low, right: zero)
+  block_word := new_block(mut f.builder)
+  end_block(
+    b:    mut f.builder,
+    end:  Branch { condition: even, then: block_word, otherwise: shared },
+    next: block_word,
+  )
+  limit := constant(b: mut f.builder, value: 1048576)
+  below := compare(mut f, comparison: LessUnsigned, left: 0, right: limit)
+  counted := new_block(mut f.builder)
+  end_block(
+    b:    mut f.builder,
+    end:  Branch { condition: below, then: shared, otherwise: counted },
+    next: counted,
+  )
+  minus_one := constant(b: mut f.builder, value: -1)
+  header := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [0, minus_one])
+  half := constant(b: mut f.builder, value: 32)
+  count := operate(mut f, operator: ShiftRightSigned, left: header, right: half)
+  once_more := constant(b: mut f.builder, value: 1)
+  counted_once := compare(mut f, comparison: Equal, left: count, right: once_more)
+  end_block(
+    b:    mut f.builder,
+    end:  Branch { condition: counted_once, then: exit, otherwise: shared },
+    next: shared,
+  )
+  made := emit_call_named(b: mut f.builder, gives: Word, function: copy, arguments: [0])
+  finish_frame(mut l, mut f, value: made)
+  return_frame(mut l, mut f)
+}
+
+/// `lower_unique_instance`'s path for a value whose count is not 1: the value itself when one place holds it (`held_once_word`); else a copy of its block, each counted word of which gets one more holder, while the value loses the holder it came with.
+fn lower_unique_copy_instance(mut l: Lowering, instance: Instance, subject: Expression) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
   f.builder.by_hand = true
@@ -16295,6 +16485,7 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
     EqualInstance { subject } => lower_equal_instance(l: mut _l, instance, subject),
     ReleaseInstance { subject } => lower_release_instance(l: mut _l, instance, subject),
     UniqueInstance { subject } => lower_unique_instance(l: mut _l, instance, subject),
+    UniqueCopyInstance { subject } => lower_unique_copy_instance(l: mut _l, instance, subject),
     CopyInstance { subject } => lower_copy_instance(l: mut _l, instance, subject),
     WalkInstance { subject, walk } => lower_walk_instance(l: mut _l, instance, subject, walk),
   }
@@ -17592,6 +17783,72 @@ fn function_parameter_modes(l: Lowering, function: Expression) -> []ParameterMod
   match unrefined(concrete(l, type_: function.type_)).form {
     FunctionType { parameters, .. } => [parameter.mode for parameter in parameters],
     _ => [],
+  }
+}
+
+/// Checks at a split task's start that each part its callee's `modifies` clauses name, read with the call's arguments `bound`, holds each counted block once (SPEC.md 9.6): a walk of the part by its type's copy routine in `WALK_HELD_ONCE`. A part of a type with no counted block, and a range of items, are not walked.
+fn held_once_parts(
+  mut l: Lowering,
+  mut f: Frame,
+  home: Home,
+  interface: Interface,
+  layout: FunctionLayout,
+  bound: Dict[usize, Variable],
+) {
+  for (clause, clause_start) in interface.contracts.zip(layout.contracts) {
+    match clause.form {
+      Modifies { places } => {
+        mut start := clause_start
+        for place in places {
+          kind := kind_read(mut l, type_: place.type_)
+          match kind {
+            Counted { release } => if !is_range_place(l, place) {
+              part := lower_default(mut l, mut f, home, start, default: place, given: bound)
+              routine := copy_routine(mut l, release)
+              mode := constant(b: mut f.builder, value: 5)
+              record := foreign_call(mut l, mut f, symbol: "strata_walk_begin", arguments: [mode])
+              _ := emit_call_named(
+                b:         mut f.builder,
+                gives:     Word,
+                function:  routine,
+                arguments: [part],
+              )
+              failed := emit_load(b: mut f.builder, gives: Word, address: record, offset: 3)
+              _ := foreign_call(mut l, mut f, symbol: "strata_walk_end", arguments: [record])
+              zero := constant(b: mut f.builder, value: 0)
+              held_once := emit_compare(
+                b:          mut f.builder,
+                gives:      Bit,
+                comparison: Equal,
+                left:       failed,
+                right:      zero,
+              )
+              held_once_word := emit_bit_word(b: mut f.builder, gives: Word, value: held_once)
+              check(
+                mut l,
+                mut f,
+                value:   held_once_word,
+                message: "a split task's part holds a block another place holds too (SPEC.md 9.6)",
+              )
+            },
+            Plain | CountedBy { .. } => {},
+          }
+          start += size(ExpressionNode(place))
+        }
+      },
+      _ => {},
+    }
+  }
+}
+
+/// Whether a `modifies` place is a range of a list's items, `xs[a..b]`.
+fn is_range_place(l: Lowering, place: Expression) -> Bool {
+  match place.form {
+    Call { arguments, .. } => match arguments.get(1) {
+      Some(key) => ranged(l, expression: key.value),
+      None => false,
+    },
+    _ => false,
   }
 }
 

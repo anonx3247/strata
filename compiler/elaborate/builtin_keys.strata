@@ -151,6 +151,7 @@ pub type CoreKeys = {
   pub shift_right:      OperatorMethod,
   pub index_at:         OperatorMethod,
   pub index_set:        OperatorMethod,
+  pub index_lend:       OperatorMethod,
   pub display_text:     OperatorMethod,
   pub convert:          OperatorMethod,
   pub concat:           Id,
@@ -332,6 +333,13 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   shift_right := find_method(world: _world, module: "ops", name: "Shr", method: "shr", mut missing)
   index_at := find_method(world: _world, module: "ops", name: "Index", method: "at", mut missing)
   index_set := find_method(world: _world, module: "ops", name: "Index", method: "set", mut missing)
+  index_lend := find_method(
+    world:  _world,
+    module: "ops",
+    name:   "Index",
+    method: "lend",
+    mut missing,
+  )
   display_text := find_method(
     world:  _world,
     module: "text",
@@ -457,6 +465,7 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     shift_right,
     index_at,
     index_set,
+    index_lend,
     display_text,
     convert,
     concat,
