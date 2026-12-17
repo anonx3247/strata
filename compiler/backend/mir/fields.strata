@@ -1,0 +1,365 @@
+//! Fields taken out of a record's slot: a counted word read out of a slot that holds an aggregate, and given a holder of its own, is taken out of the slot (0 written in its place) when no path reads that word of the slot again before the slot is written. A list read out of a record and changed, with the record written after, is then held once and changed in place.
+
+use backend.mir.{
+  Code,
+  SlotIndex,
+  ValueIndex,
+  Word,
+  Nothing,
+  Aggregate,
+  BranchEnding,
+  ReturnValueEnding,
+  DupOpcode,
+  DropOpcode,
+  DropByOpcode,
+  ExtractWordOpcode,
+  ReadSlotOpcode,
+  WriteSlotOpcode,
+  SwapSlotOpcode,
+  SlotAddressOpcode,
+  block_count,
+  instructions_of,
+  opcode_at,
+  defines_at,
+  first_of,
+  second_of,
+  read_at,
+  read_count,
+  ending_at,
+  end_first_of,
+  terminator_at,
+  successors,
+  type_number,
+  repeated_instruction,
+  moved_block,
+  pushed_integer_constant,
+  pushed_insert_word,
+  pushed_write_slot,
+}
+
+/// A field to take out: the `Dup` at `at` of word `word` of `record`, read out of `slot`.
+type TakenField = { at: usize, slot: SlotIndex, record: ValueIndex, word: usize }
+
+/// The instruction reading each value, by value: a read by a block's end is `ended`, a place no instruction is at.
+type Uses = { readers: Dict[usize, []usize], ended: usize }
+
+/// The code with every field read out of a slot whose word is not read again before the slot is written taken out of the slot: its `Dup` becomes a write of the record with 0 in that word.
+pub fn fields_taken(code: Code) -> Code {
+  values := code.value_kinds.len()
+  ended := code.opcodes.len()
+  mut defined: []usize = [ended for _ in 0..values]
+  mut addressed: Set[usize] = Set {}
+  mut any_candidate := false
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      value := defines_at(code, at).value
+      if value < values {
+        mut defined.put(index: value, item: at)
+      }
+      opcode := opcode_at(code, at)
+      if opcode == SlotAddressOpcode {
+        mut addressed.insert(first_of(code, at))
+      } else if opcode == DupOpcode {
+        any_candidate = any_candidate || read_slot_field(code, defined, at) is Some(_)
+      }
+    }
+  }
+  if !any_candidate {
+    return code
+  }
+  uses := uses_of(code)
+  predecessors := predecessors_of(code)
+  mut taken := code
+  mut next_value := values
+  for block in 0..block_count(code) {
+    range := instructions_of(code, block)
+    mut fields: []TakenField = []
+    for at in range {
+      match taken_field(code, defined, uses, addressed, block_start: range.start, at) {
+        Some(field) => if word_unread(code, uses, field, block, start: at + 1 - range.start)
+          && no_earlier_alias(code, uses, field, block, predecessors) {
+          mut fields.push(field)
+        },
+        None => {},
+      }
+    }
+    if fields.len() > 0 {
+      start := taken.opcodes.len()
+      mut next_field: usize = 0
+      mut latest: Dict[usize, usize] = Dict {}
+      for at in range {
+        if next_field < fields.len() && fields.item(next_field).at == at {
+          field := fields.item(next_field)
+          next_field += 1
+          slot_type := code.header.slot_types.get(field.slot) or Word
+          word_type := type_number(code: mut taken, type_: Word)
+          record_type := type_number(code: mut taken, type_: slot_type)
+          nothing_type := type_number(code: mut taken, type_: Nothing)
+          pushed_integer_constant(code: mut taken, defines: next_value, gives: word_type, value: 0)
+          pushed_insert_word(
+            code:      mut taken,
+            defines:   next_value + 1,
+            gives:     record_type,
+            aggregate: ValueIndex(latest.get(field.slot.value) or field.record.value),
+            word:      field.word,
+            value:     next_value,
+          )
+          pushed_write_slot(
+            code:    mut taken,
+            defines: next_value + 2,
+            gives:   nothing_type,
+            slot:    field.slot,
+            value:   next_value + 1,
+          )
+          mut latest.insert(key: field.slot.value, value: next_value + 1)
+          next_value += 3
+        } else {
+          opcode := opcode_at(code, at)
+          if opcode == ReadSlotOpcode {
+            mut latest.insert(key: first_of(code, at), value: defines_at(code, at).value)
+          } else if opcode == WriteSlotOpcode || opcode == SwapSlotOpcode {
+            mut latest.remove(first_of(code, at))
+          }
+          repeated_instruction(code: mut taken, at)
+        }
+      }
+      moved_block(code: mut taken, block, start)
+    }
+  }
+  while taken.value_kinds.len() < next_value {
+    mut taken.value_kinds.push(0)
+  }
+  taken
+}
+
+/// The record, word and slot of the `Dup` at `at`, when it duplicates a word extracted from a record read out of a slot.
+fn read_slot_field(code: Code, defined: []usize, at: usize) -> (SlotIndex, ValueIndex, usize)? {
+  ended := code.opcodes.len()
+  extracted := first_of(code, at)
+  if extracted >= defined.len() {
+    return None
+  }
+  extracting := defined.item(extracted)
+  if extracting == ended || opcode_at(code, at: extracting) != ExtractWordOpcode {
+    return None
+  }
+  record := first_of(code, at: extracting)
+  if record >= defined.len() {
+    return None
+  }
+  reading := defined.item(record)
+  if reading == ended || opcode_at(code, at: reading) != ReadSlotOpcode {
+    return None
+  }
+  (SlotIndex(first_of(code, at: reading)), ValueIndex(record), second_of(code, at: extracting))
+}
+
+/// The readers of each value in the code's blocks.
+fn uses_of(code: Code) -> Uses {
+  ended := code.opcodes.len()
+  mut readers: Dict[usize, []usize] = Dict {}
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      for position in 0..read_count(code, at) {
+        value := read_at(code, at, position).value
+        mut list := readers.get(value) or []
+        mut list.push(at)
+        mut readers.insert(key: value, value: list)
+      }
+    }
+    ending := ending_at(code, block)
+    if ending == ReturnValueEnding || ending == BranchEnding {
+      value := end_first_of(code, block)
+      mut list := readers.get(value) or []
+      mut list.push(ended)
+      mut readers.insert(key: value, value: list)
+    }
+  }
+  Uses { readers, ended }
+}
+
+/// The field the `Dup` at `at` takes out of a counted slot that holds an aggregate, whose address is never taken, when that `Dup` is the extracted word's only one, when the record is read earlier in the same block with no write of the slot between, and for no other use of that word.
+fn taken_field(
+  code: Code,
+  defined: []usize,
+  uses: Uses,
+  addressed: Set[usize],
+  block_start, at: usize,
+) -> TakenField? {
+  if opcode_at(code, at) != DupOpcode {
+    return None
+  }
+  (slot, record, word) := read_slot_field(code, defined, at)?
+  reading := defined.item(record.value)
+  if reading < block_start || reading > at {
+    return None
+  }
+  for between in reading + 1..at {
+    opcode := opcode_at(code, at: between)
+    if (opcode == WriteSlotOpcode || opcode == SwapSlotOpcode)
+      && first_of(code, at: between) == slot.value {
+      return None
+    }
+  }
+  slot_type := code.header.slot_types.get(slot) or Word
+  if addressed.contains(slot.value)
+    || !(slot_type is Aggregate { .. })
+    || (code.slot_kinds.get(slot.value) or 0) == 0 {
+    return None
+  }
+  extracted := first_of(code, at)
+  mut dups: usize = 0
+  for reader in uses.readers.get(extracted) or [] {
+    if reader != uses.ended && opcode_at(code, at: reader) == DupOpcode {
+      dups += 1
+    }
+  }
+  if dups != 1 {
+    return None
+  }
+  for reader in uses.readers.get(record.value) or [] {
+    if reader == uses.ended || opcode_at(code, at: reader) != ExtractWordOpcode {
+      return None
+    }
+    if second_of(code, at: reader) == word && !only_extracts(code, uses, record, word) {
+      return None
+    }
+  }
+  TakenField { at, slot, record, word }
+}
+
+/// Whether `record` gives `word` once.
+fn only_extracts(code: Code, uses: Uses, record: ValueIndex, word: usize) -> Bool {
+  mut seen: usize = 0
+  for reader in uses.readers.get(record.value) or [] {
+    if reader != uses.ended
+      && opcode_at(code, at: reader) == ExtractWordOpcode
+      && second_of(code, at: reader) == word {
+      seen += 1
+    }
+  }
+  seen == 1
+}
+
+/// Whether no path from the `start`th instruction of `block` reads the field's word of its slot before the slot is written or swapped for its release: a read of the slot gives only other words, a swap gives that word only to `Drop`s.
+fn word_unread(code: Code, uses: Uses, field: TakenField, block, start: usize) -> Bool {
+  slot := field.slot.value
+  mut pending := [(block, start)]
+  mut visited: Set[usize] = Set {}
+  while pending.len() > 0 {
+    (at_block, from) := pending.item(pending.len() - 1)
+    _ := mut pending.pop()
+    range := instructions_of(code, block: at_block)
+    mut ended := false
+    mut at := range.start + from
+    while !ended && at < range.end {
+      opcode := opcode_at(code, at)
+      if opcode == ReadSlotOpcode && first_of(code, at) == slot {
+        if !gives_other_words(code, uses, record: defines_at(code, at), word: field.word) {
+          return false
+        }
+      } else if opcode == SwapSlotOpcode && first_of(code, at) == slot {
+        if !gives_word_to_drops(code, uses, record: defines_at(code, at), word: field.word) {
+          return false
+        }
+        ended = true
+      } else if opcode == WriteSlotOpcode && first_of(code, at) == slot {
+        ended = true
+      }
+      at += 1
+    }
+    if !ended {
+      for next in successors(terminator_at(code, block: at_block)) {
+        if next.value == block {
+          return false
+        }
+        if !visited.contains(next.value) {
+          mut visited.insert(next.value)
+          mut pending.push((next.value, 0))
+        }
+      }
+    }
+  }
+  true
+}
+
+/// The blocks that jump or branch to each block.
+fn predecessors_of(code: Code) -> [][]usize {
+  mut found: [][]usize = [[] for _ in 0..block_count(code)]
+  for block in 0..block_count(code) {
+    for next in successors(terminator_at(code, block)) {
+      mut list := found.item(next.value)
+      mut list.push(block)
+      found[next.value] = list
+    }
+  }
+  found
+}
+
+/// Whether no other read of the field's slot that may run before its `Dup` gives the word to anything: such a read lends the word, and the slot taken out of would no longer keep it alive. A read earlier in the block, or in a block that reaches it, counts.
+fn no_earlier_alias(
+  code: Code,
+  uses: Uses,
+  field: TakenField,
+  block: usize,
+  predecessors: [][]usize,
+) -> Bool {
+  mut reaching: Set[usize] = Set {}
+  mut pending := [block]
+  while pending.len() > 0 {
+    at_block := mut pending.pop() or break
+    for previous in predecessors.item(at_block) {
+      if !reaching.contains(previous) {
+        mut reaching.insert(previous)
+        mut pending.push(previous)
+      }
+    }
+  }
+  for other in 0..block_count(code) {
+    range := instructions_of(code, block: other)
+    for at in range {
+      earlier := reaching.contains(other) || other == block && at < field.at
+      if earlier
+        && opcode_at(code, at) == ReadSlotOpcode
+        && first_of(code, at) == field.slot.value
+        && defines_at(code, at) != field.record
+        && !gives_other_words(code, uses, record: defines_at(code, at), word: field.word) {
+        return false
+      }
+    }
+  }
+  true
+}
+
+/// Whether a record read out of the slot is used only for words other than `word`.
+fn gives_other_words(code: Code, uses: Uses, record: ValueIndex, word: usize) -> Bool {
+  for reader in uses.readers.get(record.value) or [] {
+    if reader == uses.ended
+      || opcode_at(code, at: reader) != ExtractWordOpcode
+      || second_of(code, at: reader) == word {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether a record swapped out of the slot is used only for its words, and its word `word` only to be dropped.
+fn gives_word_to_drops(code: Code, uses: Uses, record: ValueIndex, word: usize) -> Bool {
+  for reader in uses.readers.get(record.value) or [] {
+    if reader == uses.ended || opcode_at(code, at: reader) != ExtractWordOpcode {
+      return false
+    }
+    if second_of(code, at: reader) == word {
+      for dropping in uses.readers.get(defines_at(code, at: reader).value) or [] {
+        if dropping == uses.ended {
+          return false
+        }
+        opcode := opcode_at(code, at: dropping)
+        if opcode != DropOpcode && opcode != DropByOpcode {
+          return false
+        }
+      }
+    }
+  }
+  true
+}
