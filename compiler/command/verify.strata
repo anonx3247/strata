@@ -1145,6 +1145,97 @@ pub fn verify_packages(
       mut laws_proven.insert(item.own_key)
     }
   }
+  saved_terms := walk.logic.terms
+  saved_gaps := walk.gaps
+  saved_soft := walk.soft
+  saved_depends := walk.depends
+  saved_code := walk.code
+  saved_stamp := walk.stamp
+  mut kernel_jobs: []KernelJob = []
+  for at in 0..pending.len() {
+    item := pending.get(at) or continue
+    if item.kept is Some {
+      continue
+    }
+    walk.logic.terms = item.terms
+    walk.gaps = item.gaps
+    walk.soft = item.soft
+    walk.depends = item.depends
+    walk.code = item.code
+    walk.stamp = item.stamp
+    mut asked_at: usize = 0
+    for line in decided_all.get(at) or [] {
+      (_, ask, _) := seen_and_asked(
+        walk,
+        settings,
+        placed: item.placed,
+        stated: item.stated,
+        asked_at,
+        line,
+      )
+      if !(ask is NothingAsked) {
+        standing := match item.stated.get(asked_at) {
+          Some(asked) => kernel_kept(
+            mut walk,
+            line,
+            entry: entry_for(
+              cache:      item.cache,
+              definition: item.own_key,
+              node:       asked.obligation.node,
+              part:       asked.obligation.part,
+            ),
+          ),
+          None => None,
+        }
+        if standing is None {
+          mut kernel_jobs.push(KernelJob { at, asked_at, key: item.placed.function.id, ask })
+        }
+      }
+      asked_at += 1
+    }
+  }
+  walk.logic.terms = saved_terms
+  walk.gaps = saved_gaps
+  walk.soft = saved_soft
+  walk.depends = saved_depends
+  walk.code = saved_code
+  walk.stamp = saved_stamp
+  mut kernel_done: Dict[String, KernelDone] = Dict {}
+  if kernel_jobs.len() > 0 {
+    found: Translator ! ProofError = match translator {
+      Some(kept) => if kept.contracts_proven == contracts_proven
+        && kept.laws_proven == laws_proven {
+        kept
+      } else {
+        kept_translator(packages, base: mut base_library, cap disk, cap process)
+      },
+      None => kept_translator(packages, base: mut base_library, cap disk, cap process),
+    }
+    answers := match found {
+      Ok(ready) => kernel_answers(
+        prover: Translator { ...ready, contracts_proven, laws_proven },
+        jobs:   kernel_jobs,
+        workers,
+        solver: settings.solver,
+        timed,
+        cap disk,
+        cap process,
+        cap clock,
+      ),
+      Err(error) => [KernelDone {
+        proof: None,
+        refused: Some(f"{error.step}: {error.reason}"),
+        library_ms: 0,
+        callees_ms: 0,
+        own_ms: 0,
+      } for _ in kernel_jobs],
+    }
+    for position in 0..kernel_jobs.len() {
+      job := kernel_jobs.get(position) or continue
+      answer := answers.get(position) or continue
+      mut kernel_done.insert(key: f"{job.at}:{job.asked_at}", value: answer)
+    }
+  }
   for at in 0..pending.len() {
     item := pending.get(at) or continue
     reached := decided_all.get(at) or []
@@ -1212,57 +1303,7 @@ pub fn verify_packages(
     mut used_kernel := false
     mut kernel_reads: Dict[Int, []OriginStamp] = Dict {}
     for line in reached {
-      doubt := match line.outcome.verdict {
-        Refuted { .. } => match walk.soft.get(asked_at.to_int()) {
-          Some(reason) => Some(reason),
-          None => match stated.get(asked_at) {
-            Some(asked) => match doubt_of(walk, obligation: asked.obligation) {
-              Some(role) => Some(f"no counterexample: it rests on {role}"),
-              None => None,
-            },
-            None => None,
-          },
-        },
-        _ => None,
-      }
-      seen := match doubt {
-        Some(reason) => Line {
-          ...line,
-          outcome: Outcome {
-            verdict: Unknown { reason: NotEncoded { reason } },
-            how: line.outcome.how,
-          },
-          finding: None,
-        },
-        None => line,
-      }
-      own := placed.function.id
-      auto_first := match placed.function.form {
-        Law { proof, .. } => proof_is_auto(proof),
-        _ => false,
-      }
-      by_kernel := match stated.get(asked_at) {
-        Some(asked) => asked.kind == LawHolds
-          && (asked.blocked == Some(kernel_reason()) || auto_first),
-        None => false,
-      }
-      kernel_decides := settings.only is None || settings.only == Some(Kernel)
-      ask: KernelAsk = match stated.get(asked_at) {
-        Some(asked) => if by_kernel {
-          WholeLaw
-        } else if asked.kind == Asserted && asked.blocked == Some(kernel_reason()) {
-          AssertionAt(asked.obligation.node)
-        } else if kernel_decides
-          && is_function(placed.function)
-          && (asked.kind == InvariantOnEntry || asked.kind == InvariantAfterPass)
-          && (kernel_may_read(seen.outcome.verdict)
-            || seen.outcome.verdict is Proven { rung: Kernel, .. }) {
-          InvariantAt { node: asked.obligation.node, on_entry: asked.kind == InvariantOnEntry }
-        } else {
-          NothingAsked
-        },
-        None => NothingAsked,
-      }
+      (seen, ask, auto_first) := seen_and_asked(walk, settings, placed, stated, asked_at, line)
       if !(ask is NothingAsked) {
         standing := match stated.get(asked_at) {
           Some(asked) => kernel_kept(
@@ -1290,52 +1331,29 @@ pub fn verify_packages(
           None => (),
         }
         used_kernel = true
-        library_started := if timed {
-          milliseconds(cap process)
-        } else {
-          0
+        done := kernel_done.get(f"{at}:{asked_at}") or KernelDone {
+          proof: None,
+          refused: None,
+          library_ms: 0,
+          callees_ms: 0,
+          own_ms: 0,
         }
-        found: Translator ! ProofError = match translator {
-          Some(kept) => if kept.contracts_proven == contracts_proven
-            && kept.laws_proven == laws_proven {
-            kept
-          } else {
-            kept_translator(packages, base: mut base_library, cap disk, cap process)
-          },
-          None => kept_translator(packages, base: mut base_library, cap disk, cap process),
-        }
-        match found {
-          Ok(found_ready) => {
-            library_ready := if timed {
-              milliseconds(cap process)
-            } else {
-              0
-            }
-            (in_time, ready, callees_ready) := proven_after_callees(
-              prover: Translator { ...found_ready, contracts_proven, laws_proven },
-              key:    own,
-              ask,
-              solver: settings.solver,
-              timed,
-              cap disk,
-              cap process,
-              cap clock,
-            )
+        match done.refused {
+          None => {
             if timed {
-              own_done := milliseconds(cap process)
               mut kernel_times.push(
-                f"  {name} node {line.node}: {library_ready - library_started} ms library, {callees_ready - library_ready} ms callees, {own_done - callees_ready} ms own",
+                f"  {name} node {line.node}: {done.library_ms} ms library, {done.callees_ms} ms callees, {done.own_ms} ms own",
               )
             }
+            in_time := done.proof
             proven := match in_time {
-              Some(done) => done.verdict,
+              Some(found) => found.verdict,
               None => Unknown { reason: KernelTimedOut { seconds: Int(kernel_seconds()) } },
             }
             reads := match in_time {
-              Some(done) => done.reads,
+              Some(found) => found.reads,
               None => [],
             }
-            after := Some(ready)
             mut read_stamps: []OriginStamp = []
             for read in reads {
               origin := "definition:" + key_text(read, table)
@@ -1344,7 +1362,6 @@ pub fn verify_packages(
               mut read_stamps.push(OriginStamp { origin, stamp: stamp_now })
             }
             mut kernel_reads.insert(key: asked_at.to_int(), value: read_stamps)
-            translator = after
             kept_found := auto_first
               || ask is InvariantAt { .. } && !(line.outcome.verdict is Proven { .. })
             if kept_found && !(proven is Proven { .. }) {
@@ -1359,13 +1376,13 @@ pub fn verify_packages(
               )
             }
           },
-          Err(error) => mut decided.push(
+          Some(error) => mut decided.push(
             Line {
               ...line,
               outcome: Outcome {
                 verdict: Unknown {
                   reason: NotEncoded {
-                    reason: f"the kernel library is refused: {error.step}: {error.reason}",
+                    reason: f"the kernel library is refused: {error}",
                   },
                 },
                 how: line.outcome.how,
@@ -1700,6 +1717,209 @@ pub fn verify_packages(
     0
   } else {
     1
+  }
+}
+
+/// A line as the ladder left it, with its doubt read in, and what the kernel is asked of it: the line `line`, the `asked_at`-th of `placed`, and whether the kernel is asked first.
+fn seen_and_asked(
+  walk: Walk,
+  settings: Settings,
+  placed: Placed,
+  stated: []Stated,
+  asked_at: usize,
+  line: Line,
+) -> (Line, KernelAsk, Bool) {
+  doubt := match line.outcome.verdict {
+    Refuted { .. } => match walk.soft.get(asked_at.to_int()) {
+      Some(reason) => Some(reason),
+      None => match stated.get(asked_at) {
+        Some(asked) => match doubt_of(walk, obligation: asked.obligation) {
+          Some(role) => Some(f"no counterexample: it rests on {role}"),
+          None => None,
+        },
+        None => None,
+      },
+    },
+    _ => None,
+  }
+  seen := match doubt {
+    Some(reason) => Line {
+      ...line,
+      outcome: Outcome {
+        verdict: Unknown { reason: NotEncoded { reason } },
+        how: line.outcome.how,
+      },
+      finding: None,
+    },
+    None => line,
+  }
+  auto_first := match placed.function.form {
+    Law { proof, .. } => proof_is_auto(proof),
+    _ => false,
+  }
+  by_kernel := match stated.get(asked_at) {
+    Some(asked) => asked.kind == LawHolds
+      && (asked.blocked == Some(kernel_reason()) || auto_first),
+    None => false,
+  }
+  kernel_decides := settings.only is None || settings.only == Some(Kernel)
+  ask: KernelAsk = match stated.get(asked_at) {
+    Some(asked) => if by_kernel {
+      WholeLaw
+    } else if asked.kind == Asserted && asked.blocked == Some(kernel_reason()) {
+      AssertionAt(asked.obligation.node)
+    } else if kernel_decides
+      && is_function(placed.function)
+      && (asked.kind == InvariantOnEntry || asked.kind == InvariantAfterPass)
+      && (kernel_may_read(seen.outcome.verdict)
+        || seen.outcome.verdict is Proven { rung: Kernel, .. }) {
+      InvariantAt { node: asked.obligation.node, on_entry: asked.kind == InvariantOnEntry }
+    } else {
+      NothingAsked
+    },
+    None => NothingAsked,
+  }
+  (seen, ask, auto_first)
+}
+/// A kernel question of one obligation: the `asked_at`-th line of the `at`-th definition, `key`, and what is asked of it.
+type KernelJob = { at: usize, asked_at: usize, key: Id, ask: KernelAsk }
+
+/// The kernel's answer to a `KernelJob`: its proof when it ended in time, the reason when the library is refused, and when timed the milliseconds spent on the library, the callees and its own proof.
+type KernelDone = {
+  proof: KernelProof?,
+  refused: String?,
+  library_ms: Int,
+  callees_ms: Int,
+  own_ms: Int,
+}
+
+/// The answers to `jobs`, in their order, by `workers` tasks that each take the next job from a queue as they come free, each on its own copy of `prover`, kept from one of its jobs to its next (the laws it proved stay proven). One long proof holds up no other.
+fn kernel_answers(
+  prover: Translator,
+  jobs: []KernelJob,
+  workers: usize,
+  solver: String,
+  timed: Bool,
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) -> []KernelDone {
+  count := jobs.len()
+  tasks := min(workers, count)
+  if tasks < 2 {
+    mut working := prover
+    mut answers: []KernelDone = []
+    for job in jobs {
+      mut answers.push(kernel_answer(mut working, job, solver, timed, cap disk, cap process, cap clock))
+    }
+    return answers
+  }
+  shared_prover: Arc[Translator] = arc {
+    prover
+  }
+  shared_jobs: Arc[[]KernelJob] = arc {
+    jobs
+  }
+  scope {
+    (queue, taken) := run_queue(capacity: Int(count + tasks))
+    (finished, done) := runs_done(capacity: Int(count))
+    for at in 0..count {
+      _ := queue.send(at)
+    }
+    for _ in 0..tasks {
+      _ := queue.send(count)
+    }
+    queue.close()
+    for _ in 0..tasks {
+      spawn kernel_from_queue(
+        prover: shared_prover,
+        jobs:   shared_jobs,
+        solver: solver.copy(),
+        timed,
+        taken,
+        finished,
+        cap disk,
+        cap process,
+        cap clock,
+      )
+    }
+    finished.close()
+    results_in_order(done, runs: count)
+  }
+}
+
+/// A worker of `kernel_answers`: takes positions from `taken` until one past the last, and sends the answer to each to `finished`.
+fn kernel_from_queue(
+  prover: Arc[Translator],
+  jobs: Arc[[]KernelJob],
+  solver: String,
+  timed: Bool,
+  taken: Receiver[usize],
+  finished: Sender[Arc[RunDone[KernelDone]]],
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) {
+  mut working: Translator = prover.held()
+  mut going := true
+  while going {
+    match taken.recv() {
+      Some(at) => match jobs.get(at) {
+        Some(job) => {
+          answers := [kernel_answer(mut working, job, solver, timed, cap disk, cap process, cap clock)]
+          _ := finished.send(arc {
+            RunDone { run: at, results: answers }
+          })
+        },
+        None => {
+          going = false
+        },
+      },
+      None => {
+        going = false
+      },
+    }
+  }
+  finished.close()
+}
+
+/// The kernel's answer to `job` on `working`, which is left as the proof leaves it.
+fn kernel_answer(
+  mut working: Translator,
+  job: KernelJob,
+  solver: String,
+  timed: Bool,
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) -> KernelDone {
+  started := if timed {
+    milliseconds(cap process)
+  } else {
+    0
+  }
+  (in_time, ready, callees_ready) := proven_after_callees(
+    prover: working,
+    key:    job.key,
+    ask:    job.ask,
+    solver,
+    timed,
+    cap disk,
+    cap process,
+    cap clock,
+  )
+  working = ready
+  own_done := if timed {
+    milliseconds(cap process)
+  } else {
+    0
+  }
+  KernelDone {
+    proof: in_time,
+    refused: None,
+    library_ms: 0,
+    callees_ms: callees_ready - started,
+    own_ms: own_done - callees_ready,
   }
 }
 
