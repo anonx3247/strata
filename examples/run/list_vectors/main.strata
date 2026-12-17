@@ -1,0 +1,32 @@
+//! Lists of vectors: each item keeps every lane, beside a list of records of the same size (SPEC.md 10.2, 12.13).
+
+use std.io.Console
+use core.simd.Vector
+
+type Four = { a: s64, b: s64, c: s64, d: s64 }
+
+fn lanes(_vector: Vector[s64, 4]) -> []s64 {
+  [_vector.lane(index) for index in 0..4]
+}
+
+fn main(cap console: Console) {
+  ones: Vector[s64, 4] = splat(1)
+  twos: Vector[s64, 4] = splat(2)
+  first := [ones, twos]
+  mut second := first
+  mut second.push(ones)
+  second[0] = first.item(1)
+  for item in second {
+    console.print(f"{lanes(item)}")
+  }
+  records := [Four { a: 1, b: 2, c: 3, d: 4 }]
+  mut more := records
+  mut more.push(Four { a: 5, b: 6, c: 7, d: 8 })
+  console.print(f"{more} {records.len()}")
+  small: Vector[f32, 4] = splat(1.5)
+  mut floats: []Vector[f32, 4] = []
+  for _ in 0..10 {
+    mut floats.push(small)
+  }
+  console.print(f"{floats.len()} {floats.item(9).lane(3)}")
+}
