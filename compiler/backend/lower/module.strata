@@ -15681,7 +15681,7 @@ fn make_applied_types(mut l: Lowering, instance: Instance) {
 
 /// Makes the types that type functions applied under a node make with the instance's bindings, reporting those that can't be made; an application still open (inside an unrolled loop, say) waits for more bindings.
 fn make_applied_types_in(mut l: Lowering, node: Node) {
-  if l.index.made.len() == 0 || l.bindings.len() == 0 {
+  if l.bindings.len() == 0 {
     return
   }
   mut written: []Expression = []

@@ -715,6 +715,9 @@ pub fn add_made_members(mut index: Index, function: Id, made: []MadeMember) {
     }
     tag := first_tag + place.to_int()
     mut index.names.insert(key: member.id, value: member.name)
+    for field in member.fields or [] {
+      mut index.names.insert(key: field.id, value: field.name)
+    }
     entry := match member.payload {
       Some(inner) => MemberEntry { module, owner, inner, tag },
       None => match member.fields {
