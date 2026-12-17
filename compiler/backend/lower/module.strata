@@ -2876,12 +2876,12 @@ fn word_wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
     && !l.boxed.contains(type_key(plain, table: l.index.table)) {
     return AsPointer
   }
+  concrete_payload := without_names(index: l.index, type_: concrete(l, type_: payload))
+  payload_sum := atom_owner(l, type_: concrete_payload) or concrete_payload
+  if atoms_only(l, type_: payload_sum) {
+    return InWord { signed: false }
+  }
   if same_key(left: member, right: core_key(index: l.index, name: "core:types.Some")) {
-    concrete_payload := without_names(index: l.index, type_: concrete(l, type_: payload))
-    payload_sum := atom_owner(l, type_: concrete_payload) or concrete_payload
-    if atoms_only(l, type_: payload_sum) {
-      return InWord { signed: false }
-    }
     if payload_in_word(l, type_: payload_sum)
       && !l.boxed.contains(payload_layout_key(l, payload: concrete_payload)) {
       return AsPayload
