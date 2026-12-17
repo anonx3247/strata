@@ -209,7 +209,7 @@ pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
             ReturnNothing => [[]],
             _ => [],
           }
-          mut instructions: []Instruction = [Instruction {
+          mut instructions := [Instruction {
             defines: value_of(value: copied.defines),
             gives: copied.gives,
             operation: slots_shifted(
@@ -262,10 +262,20 @@ pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
           }
         }
         if later.len() > 0 {
-          (prelude, moved) := carried(needed: later, defined, touched, mut kinds, slot_kinds, slot_types)
+          (prelude, moved) := carried(
+            needed: later,
+            defined,
+            touched,
+            mut kinds,
+            slot_kinds,
+            slot_types,
+          )
           for made in rest {
             match cleanups.get(made.defines) {
-              Some(cleanup) => mut cleanups.insert(key: made.defines, value: renamed_cleanup(cleanup, moved)),
+              Some(cleanup) => mut cleanups.insert(
+                key:   made.defines,
+                value: renamed_cleanup(cleanup, moved),
+              ),
               None => {},
             }
           }
@@ -338,7 +348,7 @@ fn carried(
           new := kinds.len()
           kind := kinds.get(value) or Plain
           mut kinds.push(kind)
-          mut prelude.push(Instruction { defines: ValueIndex(new), gives, operation: Same(ValueIndex(value)) })
+          mut prelude.push(Instruction { defines: new, gives, operation: Same(ValueIndex(value)) })
           mut moved.insert(key: value, value: new)
         },
         None => {},
@@ -349,11 +359,13 @@ fn carried(
         mut read.insert(drop.held)
         new := kinds.len()
         mut kinds.push(slot_kinds.get(drop.held) or Plain)
-        mut prelude.push(Instruction {
-          defines: ValueIndex(new),
-          gives: slot_types.get(SlotIndex(drop.held)) or Word,
-          operation: ReadSlot(SlotIndex(drop.held)),
-        })
+        mut prelude.push(
+          Instruction {
+            defines: new,
+            gives: slot_types.get(SlotIndex(drop.held)) or Word,
+            operation: ReadSlot(SlotIndex(drop.held)),
+          },
+        )
       }
     }
   }
@@ -366,7 +378,7 @@ fn renamed_cleanup(cleanup: Cleanup, moved: Dict[usize, usize]) -> Cleanup {
     ...drop,
     held: moved.get(drop.held) or drop.held,
     released_by: match drop.released_by {
-      Some(release) => Some(ValueIndex(moved.get(release.value) or release.value)),
+      Some(release) => ValueIndex(moved.get(release.value) or release.value),
       None => None,
     },
   }
@@ -376,7 +388,7 @@ fn renamed_cleanup(cleanup: Cleanup, moved: Dict[usize, usize]) -> Cleanup {
     slots: [CleanupDrop {
       ...drop,
       released_by: match drop.released_by {
-        Some(release) => Some(ValueIndex(moved.get(release.value) or release.value)),
+        Some(release) => ValueIndex(moved.get(release.value) or release.value),
         None => None,
       },
     } for drop in cleanup.slots],
