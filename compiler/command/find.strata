@@ -12,6 +12,7 @@ use storage.files.SourceModule
 use package.planning.dotted
 use syntax.lex.is_word_byte
 use print.highlight.highlighted
+use std.term.pick.DEFINITION_PREVIEW
 use command.pick.{picks, picked_line, place_preview}
 use command.line.{Options, failed, paint_of, core_folder_of, std_folder_of, shown}
 
@@ -58,7 +59,14 @@ pub fn command(
     cap process,
   ) except problem { return failed(messages: ["strata find: " + problem], cap console) }
   if wanted == "" && picks(options, cap terminal, cap process) {
-    chosen := picked_line(lines: all, preview: place_preview(), cap process) or { return 130 }
+    chosen := picked_line(
+      lines:   all,
+      preview: (line, _asked, cap files, cap out) -> place_preview(line, disk: cap files),
+      start:   DEFINITION_PREVIEW,
+      cap console,
+      cap disk,
+      cap terminal,
+    ) or { return 130 }
     console.print(chosen)
     return 0
   }

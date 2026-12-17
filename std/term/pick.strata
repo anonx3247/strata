@@ -1,0 +1,483 @@
+//! A fuzzy picker as a pure state machine: lines to choose among, a query typed against them, the lines that match it ranked by score, and the one selected; drawn as a list beside a preview of the selected line.
+
+use term.keys.{Key, Character, Paste, Enter, Escape, Backspace, Up, Down, PageUp, PageDown, Control}
+use term.style.{Command, Write, MoveTo, ClearScreen, Span, Style, Basic, PLAIN}
+
+/// What a picker holds. `plain` holds what the query is matched against, a key for each item; `matches` indexes `items`, best first; `selected` and `top` index `matches`; `preview` is the letter of the Ctrl key that chose what the preview shows.
+pub type Picker = {
+  pub items:    []String,
+  pub plain:    []String,
+  pub query:    String,
+  pub matches:  []usize,
+  pub selected: usize,
+  pub top:      usize,
+  pub preview:  u8,
+}
+
+/// The preview of the selected line's definition: Ctrl-V.
+pub let DEFINITION_PREVIEW: u8 = 118
+
+/// The preview of its uses: Ctrl-R.
+pub let USES_PREVIEW: u8 = 114
+
+/// The preview of the tests and laws that name it: Ctrl-T.
+pub let TESTS_PREVIEW: u8 = 116
+
+/// What the program showing a picker does after a key.
+pub type Choice =
+  /// Draw the picker again.
+  | Picking
+  /// Enter on a line: its index in `items`.
+  | Chosen { pub index: usize }
+  /// Escape, Ctrl-C or Ctrl-G, or Enter with nothing matching.
+  | GivenUp
+
+/// A picker over lines, the query empty: every line matches, in its order; the query is matched against each whole line.
+pub fn picker_of(_items: []String) -> Picker {
+  keyed_picker(_items, keys: [without_escapes(item) for item in _items])
+}
+
+/// A picker whose query is matched against a key of each line (its name, say) rather than the whole line.
+pub fn keyed_picker(_items, keys: []String) -> Picker {
+  Picker {
+    items: _items,
+    plain: keys,
+    query: "",
+    matches: all_indices(_items.len()),
+    selected: 0,
+    top: 0,
+    preview: DEFINITION_PREVIEW,
+  }
+}
+
+/// Whether the selection is a match whenever there is one: the invariant every step keeps.
+pub fn well_formed(_picker: Picker) -> Bool {
+  _picker.matches.len() == 0 || _picker.selected < _picker.matches.len()
+}
+
+/// The index in `items` of the line selected, None when nothing matches.
+pub fn selected_item(_picker: Picker) -> usize? {
+  _picker.matches.get(_picker.selected)
+}
+
+/// The picker after a key, with `rows` lines of the list in view, and what to do next.
+pub fn step(picker: Picker, key: Key, rows: usize) -> (Picker, Choice) {
+  match key {
+    Character { text } => (queried(picker, query: picker.query + text), Picking),
+    Paste { text } => (
+      queried(picker, query: picker.query + text.replace(old_: "\n", new: " ")),
+      Picking,
+    ),
+    Backspace => (queried(picker, query: without_last_character(picker.query)), Picking),
+    Up => (moved(picker, delta: -1, rows), Picking),
+    Down => (moved(picker, delta: 1, rows), Picking),
+    PageUp => (moved(picker, delta: 0 - rows.to_int(), rows), Picking),
+    PageDown => (moved(picker, delta: rows.to_int(), rows), Picking),
+    Enter => match selected_item(picker) {
+      Some(index) => (picker, Chosen { index }),
+      None => (picker, GivenUp),
+    },
+    Escape => (picker, GivenUp),
+    Control { letter } => if letter == 99 || letter == 103 {
+      (picker, GivenUp)
+    } else if letter == 112 || letter == 107 {
+      (moved(picker, delta: -1, rows), Picking)
+    } else if letter == 110 || letter == 106 {
+      (moved(picker, delta: 1, rows), Picking)
+    } else if letter == USES_PREVIEW || letter == TESTS_PREVIEW || letter == DEFINITION_PREVIEW {
+      (Picker { ...picker, preview: letter }, Picking)
+    } else if letter == 117 {
+      (queried(picker, query: ""), Picking)
+    } else if letter == 119 {
+      (queried(picker, query: without_last_word(picker.query)), Picking)
+    } else {
+      (picker, Picking)
+    },
+    _ => (picker, Picking),
+  }
+}
+
+/// The picker with a new query: the lines it matches, ranked, the best selected.
+pub fn queried(picker: Picker, query: String) -> Picker {
+  Picker { ...picker, query, matches: ranked(lines: picker.plain, query), selected: 0, top: 0 }
+}
+
+/// The selection moved by some lines, kept among the matches, and the list scrolled to show it in `rows` lines.
+pub fn moved(picker: Picker, delta: Int, rows: usize) -> Picker {
+  count := picker.matches.len()
+  if count == 0 {
+    return Picker { ...picker, selected: 0, top: 0 }
+  }
+  wanted := picker.selected.to_int() + delta
+  selected := if wanted <= 0 {
+    0
+  } else if wanted >= count.to_int() {
+    count - 1
+  } else {
+    match usize(wanted) {
+      Ok(at) => at,
+      Err(_) => 0,
+    }
+  }
+  Picker { ...picker, selected, top: scrolled_top(top: picker.top, selected, rows) }
+}
+
+/// The first line in view of a list showing `rows` lines, moved as little as needed to show the selected one.
+pub fn scrolled_top(top, selected, rows: usize) -> usize {
+  if rows == 0 || selected < top {
+    selected
+  } else if selected - top >= rows {
+    selected - (rows - 1)
+  } else {
+    top
+  }
+}
+
+/// The indices of the lines a query matches, best first; ties keep the shorter line, then the earlier.
+pub fn ranked(lines: []String, query: String) -> []usize {
+  if query == "" {
+    return all_indices(lines.len())
+  }
+  wanted := query.lowercase().bytes()
+  mut scored: [](Int, usize, usize) = []
+  mut index: usize = 0
+  for line in lines {
+    match score(wanted, candidate: line) {
+      Some(points) => {
+        mut scored.push((points, line.byte_len(), index))
+      },
+      None => (),
+    }
+    index += 1
+  }
+  ordered := scored.sorted_by(
+    (a, b) -> a.0 > b.0 || a.0 == b.0 && (a.1 < b.1 || a.1 == b.1 && a.2 < b.2),
+  )
+  [entry.2 for entry in ordered]
+}
+
+/// Points for each byte of the query matched.
+let MATCHED: Int = 16
+
+/// Extra points for a match at a word's start: the line's start, after a separator, or a capital after a lowercase letter.
+let WORD_START: Int = 10
+
+/// Extra points for a match right after the previous one.
+let CONSECUTIVE: Int = 12
+
+/// Points lost for each byte skipped between two matches, up to `GAP_LIMIT`.
+let GAP: Int = 1
+
+/// The most points one gap loses.
+let GAP_LIMIT: Int = 8
+
+/// How well a line matches a query (its lowercase bytes), None when the query's bytes are not all in it, in order. Each query byte takes the line's first byte at a word's start that is left, else the next equal byte: fzf's greedy match, favoured toward word starts.
+pub fn score(wanted: []u8, candidate: String) -> Int? {
+  bytes := candidate.bytes()
+  lower := candidate.lowercase().bytes()
+  mut points := 0
+  mut at: usize = 0
+  mut previous: usize? = None
+  for byte in wanted {
+    found := next_match(lower, original: bytes, byte, from: at)?
+    points += MATCHED
+    if is_word_start(bytes, at: found) {
+      points += WORD_START
+    }
+    match previous {
+      Some(before) => if before + 1 == found {
+        points += CONSECUTIVE
+      } else {
+        points -= (found - before - 1).to_int().min(GAP_LIMIT) * GAP
+      },
+      None => {
+        points -= found.to_int().min(GAP_LIMIT) * GAP
+      },
+    }
+    previous = Some(found)
+    at = found + 1
+  }
+  if contains_bytes(haystack: lower, needle: wanted) {
+    points += WHOLE
+  }
+  points
+}
+
+/// Extra points for a line that holds the query as it is typed, all together.
+let WHOLE: Int = 24
+
+/// Whether some bytes appear, all together, in others.
+fn contains_bytes(haystack, needle: []u8) -> Bool {
+  if needle.len() > haystack.len() {
+    return false
+  }
+  mut start: usize = 0
+  while start <= haystack.len() - needle.len() {
+    mut same := true
+    mut at: usize = 0
+    while same && at < needle.len() {
+      same = haystack[start + at] == needle[at]
+      at += 1
+    }
+    if same {
+      return true
+    }
+    start += 1
+  }
+  false
+}
+
+/// Where a byte next appears in `lower` from an index: its first place at a word's start when there is one before the next line break's worth of text, else its first place.
+fn next_match(lower, original: []u8, byte: u8, from: usize) -> usize? {
+  mut first: usize? = None
+  mut at := from
+  while at < lower.len() {
+    if lower[at] == byte {
+      if is_word_start(bytes: original, at) {
+        return at
+      }
+      if first is None {
+        first = Some(at)
+      }
+    }
+    at += 1
+  }
+  first
+}
+
+/// Whether a byte starts a word: the line's first, one after a separator, or a capital after a lowercase letter.
+pub fn is_word_start(bytes: []u8, at: usize) -> Bool {
+  if at == 0 || at >= bytes.len() {
+    return at == 0
+  }
+  before := bytes[at - 1]
+  here := bytes[at]
+  is_separator(before) || is_lower(before) && is_upper(here)
+}
+
+fn is_separator(_byte: u8) -> Bool {
+  _byte == 46
+    || _byte == 95
+    || _byte == 32
+    || _byte == 58
+    || _byte == 47
+    || _byte == 45
+    || _byte == 40
+}
+
+fn is_lower(_byte: u8) -> Bool {
+  _byte >= 97 && _byte <= 122
+}
+
+fn is_upper(_byte: u8) -> Bool {
+  _byte >= 65 && _byte <= 90
+}
+
+/// 0 … count - 1.
+fn all_indices(_count: usize) -> []usize {
+  mut out: []usize = []
+  mut at: usize = 0
+  while at < _count {
+    mut out.push(at)
+    at += 1
+  }
+  out
+}
+
+/// A text without its last code point.
+fn without_last_character(_text: String) -> String {
+  mut end := _text.byte_len()
+  if end == 0 {
+    return _text
+  }
+  end -= 1
+  while end > 0 && _text.byte_at(end) >= 128 && _text.byte_at(end) < 192 {
+    end -= 1
+  }
+  _text.slice(from: 0, to: end)
+}
+
+/// A text without its last word and the spaces after it (Ctrl-W).
+fn without_last_word(_text: String) -> String {
+  mut end := _text.byte_len()
+  while end > 0 && _text.byte_at(end - 1) == 32 {
+    end -= 1
+  }
+  while end > 0 && _text.byte_at(end - 1) != 32 {
+    end -= 1
+  }
+  _text.slice(from: 0, to: end)
+}
+
+/// A text without its `ESC [ … m` colour codes.
+pub fn without_escapes(_text: String) -> String {
+  if !_text.contains("\u{1b}") {
+    return _text
+  }
+  mut out: []u8 = []
+  bytes := _text.bytes()
+  mut at: usize = 0
+  while at < bytes.len() {
+    if bytes[at] == 27 && at + 1 < bytes.len() && bytes[at + 1] == 91 {
+      at += 2
+      while at < bytes.len() && bytes[at] != 109 {
+        at += 1
+      }
+      at += 1
+    } else {
+      mut out.push(bytes[at])
+      at += 1
+    }
+  }
+  match text_of_bytes(out) {
+    Ok(text) => text,
+    Err(_) => _text,
+  }
+}
+
+/// A line cut to a number of columns as a terminal shows it: escape codes take none, nor UTF-8's continuation bytes; a cut line ends its colours.
+pub fn cut_to(_line: String, columns: usize) -> String {
+  bytes := _line.bytes()
+  mut shown: usize = 0
+  mut at: usize = 0
+  while at < bytes.len() {
+    if bytes[at] == 27 && at + 1 < bytes.len() && bytes[at + 1] == 91 {
+      at += 2
+      while at < bytes.len() && bytes[at] != 109 {
+        at += 1
+      }
+      at += 1
+    } else if bytes[at] >= 128 && bytes[at] < 192 {
+      at += 1
+    } else if bytes[at] == 9 {
+      return cut_to(_line.replace(old_: "\t", new: "  "), columns)
+    } else {
+      if shown == columns {
+        return _line.slice(from: 0, to: at) + "\u{1b}[0m"
+      }
+      shown += 1
+      at += 1
+    }
+  }
+  _line
+}
+
+/// The rows a list of a terminal's height shows: all but the query's and the count's.
+pub fn list_rows(_height: usize) -> usize {
+  if _height > 2 {
+    _height - 2
+  } else {
+    1
+  }
+}
+
+/// The marker before the selected line.
+let SELECTED_STYLE: Style = Style { ...PLAIN, foreground: Basic { index: 5 }, bold: true }
+
+/// Text drawn less bright: the count and the preview's border.
+let QUIET_STYLE: Style = Style { ...PLAIN, dim: true }
+
+/// The prompt before the query.
+let PROMPT_STYLE: Style = Style { ...PLAIN, foreground: Basic { index: 4 }, bold: true }
+
+/// The whole screen of a picker of a terminal's size: the query on the first row, the count on the second, the matches under them on the left and the preview of the selected line on the right, with the cursor left after the query.
+pub fn drawn(picker: Picker, preview: []String, rows, columns: usize) -> []Command {
+  rows_ := list_rows(rows)
+  list_width := if preview.len() == 0 {
+    columns
+  } else {
+    (columns / 5 * 2).max(20).min(columns)
+  }
+  mut out: []Command = [ClearScreen]
+  mut out.push(MoveTo { row: 0, column: 0 })
+  mut out.push(Write { span: Span { text: "> ", style: PROMPT_STYLE } })
+  mut out.push(
+    Write {
+      span: Span {
+        text: cut_to(picker.query, columns: columns - (2: usize).min(columns)),
+        style: PLAIN,
+      },
+    },
+  )
+  mut out.push(MoveTo { row: 1, column: 0 })
+  mut out.push(
+    Write {
+      span: Span {
+        text: cut_to(f"  {picker.matches.len()}/{picker.items.len()}", columns: list_width),
+        style: QUIET_STYLE,
+      },
+    },
+  )
+  mut row: usize = 0
+  while row < rows_ && row < picker.matches.len() - picker.top.min(picker.matches.len()) {
+    at := picker.top + row
+    item := picker.items.get(picker.matches.get(at) or 0) or ""
+    mut out.push(MoveTo { row: row + 2, column: 0 })
+    if at == picker.selected {
+      mut out.push(Write { span: Span { text: "▌ ", style: SELECTED_STYLE } })
+    } else {
+      mut out.push(Write { span: Span { text: "  ", style: PLAIN } })
+    }
+    mut out.push(
+      Write {
+        span: Span {
+          text: cut_to(item, columns: list_width - (3: usize).min(list_width)),
+          style: PLAIN,
+        },
+      },
+    )
+    row += 1
+  }
+  if preview.len() > 0 && columns > list_width + 3 {
+    preview_width := columns - list_width - 3
+    mut line: usize = 0
+    while line < rows - (1: usize).min(rows) {
+      mut out.push(MoveTo { row: line + 1, column: list_width })
+      mut out.push(Write { span: Span { text: "│ ", style: QUIET_STYLE } })
+      match preview.get(line) {
+        Some(text) => {
+          mut out.push(
+            Write { span: Span { text: cut_to(text, columns: preview_width), style: PLAIN } },
+          )
+        },
+        None => (),
+      }
+      line += 1
+    }
+  }
+  mut out.push(MoveTo { row: 0, column: 2 + picker.query.byte_len().min(columns) })
+  out
+}
+
+/// Every key keeps the selection among the matches.
+law step_keeps_selection(picker: Picker, key: Key, rows: usize)
+  requires well_formed(picker)
+  holds well_formed(step(picker, key, rows).0)
+
+/// A line chosen is one of the picker's.
+law chosen_is_an_item(picker: Picker, key: Key, rows: usize)
+  requires well_formed(picker) && picker.matches.all(index -> index < picker.items.len())
+  holds match step(picker, key, rows).1 {
+    Chosen { index } => index < picker.items.len(),
+    _ => true,
+  }
+
+/// The empty query matches every line.
+law empty_query_matches_all(lines: []String)
+  holds ranked(lines, query: "").len() == lines.len()
+
+/// A query matches a line that holds it.
+law line_holding_query_matches(line: String)
+  requires line.byte_len() > 0
+  holds score(wanted: line.lowercase().bytes(), candidate: line) is Some(_)
+
+/// The selection, moved, stays in view.
+law moved_stays_in_view(picker: Picker, delta: Int, rows: usize)
+  requires rows > 0 && picker.matches.len() > 0
+  holds moved(picker, delta, rows).selected >= moved(picker, delta, rows).top
+    && moved(picker, delta, rows).selected < moved(picker, delta, rows).top + rows
+
+/// Taking colour codes out leaves text without them alone.
+law plain_text_kept(_text: String)
+  requires !_text.contains("\u{1b}")
+  holds without_escapes(_text) == _text
