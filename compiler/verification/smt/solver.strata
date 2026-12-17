@@ -1,4 +1,4 @@
-//! Asks Z3: one process for each query, under a budget of resource units, with named assertions so an unsat core names the facts used.
+//! Asks Z3: the queries of a definition in one process, each from a fresh state, under a budget of resource units, with named assertions so an unsat core names the facts used.
 
 use std.fs.Files
 use std.process.Process
@@ -335,31 +335,134 @@ pub fn ask(
   text := query_text(terms, assertions)
   first := asked_once(solver, terms, assertions, text, budget, options: [], cap process)
   match first {
-    Undecided { units, .. } => if units < budget {
-      match asked_once(
-        solver,
-        terms,
-        assertions,
-        text,
-        budget:  budget - units,
-        options: ["smt.relevancy=0"],
-        cap process,
-      ) {
-        Unsatisfiable { core, units: more } => Unsatisfiable {
-          core,
-          units: spent_in_both(first: units, second: more, budget),
-        },
-        Satisfiable { model, units: more } => Satisfiable {
-          model,
-          units: spent_in_both(first: units, second: more, budget),
-        },
-        _ => first,
-      }
-    } else {
-      first
+    Undecided { units, .. } => retried(
+      solver,
+      terms,
+      assertions,
+      text,
+      first,
+      units,
+      budget,
+      cap process,
+    ),
+    _ => first,
+  }
+}
+
+/// The answer to a query whose first run, `first`, gave up after `units`: when the budget is not spent, its run once more with relevancy off within what is left, if that one decides.
+fn retried(
+  solver: String,
+  terms: Terms,
+  assertions: []Assertion,
+  text: String,
+  first: SolverAnswer,
+  units: u64,
+  budget: u64 where it > 0,
+  cap process: Process,
+) -> SolverAnswer {
+  if units >= budget {
+    return first
+  }
+  match asked_once(
+    solver,
+    terms,
+    assertions,
+    text,
+    budget:  budget - units,
+    options: ["smt.relevancy=0"],
+    cap process,
+  ) {
+    Unsatisfiable { core, units: more } => Unsatisfiable {
+      core,
+      units: spent_in_both(first: units, second: more, budget),
+    },
+    Satisfiable { model, units: more } => Satisfiable {
+      model,
+      units: spent_in_both(first: units, second: more, budget),
     },
     _ => first,
   }
+}
+
+/// The line the solver prints after each query of a batch.
+fn query_end() -> String {
+  "strata-query-end"
+}
+
+/// The text of a batch: each query, then the end line, then `(reset)`, which brings the solver back to its starting state, its count of units included.
+pub fn batch_text(queries: []String) -> String {
+  mut text := ""
+  for query in queries {
+    text += query + f"(echo \"{query_end()}\")\n(reset)\n"
+  }
+  text
+}
+
+/// The output of each query of a batch, from the solver's whole output: the pieces before each end line. A query whose end line is missing has none.
+pub fn batch_outputs(output: String) -> []String {
+  pieces := (output + "\n").split(query_end() + "\n")
+  [pieces[at] for at in 0..pieces.len() - min(pieces.len(), 1)]
+}
+
+/// Asks the solver each query in `queries`, the assertions of one each, as `ask` does, in one process. A query whose answer the batch lacks, or whose run failed or ran out of time, is asked again in a process of its own, so each answer is the one `ask` gives: `(reset)` leaves nothing of the queries before.
+pub fn ask_together(
+  solver: String,
+  terms: Terms,
+  queries: [][]Assertion,
+  budget: u64 where it > 0,
+  cap process: Process,
+) -> []SolverAnswer
+  ensures it.len() == queries.len() {
+  if queries.len() < 2 {
+    mut alone: []SolverAnswer = []
+    for assertions in queries {
+      mut alone.push(ask(solver, terms, assertions, budget, cap process))
+    }
+    return alone
+  }
+  texts := [query_text(terms, assertions) for assertions in queries]
+  outputs := match process.run(
+    program:   solver,
+    arguments: [
+      "-in",
+      "-smt2",
+      f"rlimit={budget}",
+      f"-T:{crash_guard_seconds()}",
+      f"-memory:{memory_limit()}",
+    ],
+    input:     batch_text(queries: texts),
+  ) {
+    Ok(finished) => batch_outputs(output: finished.output),
+    Err(_) => [],
+  }
+  mut answers: []SolverAnswer = []
+  for at in 0..queries.len() {
+    assertions := queries[at]
+    first := match outputs.get(at) {
+      Some(output) => read_answer(output),
+      None => Failed { message: "" },
+    }
+    answer := match first {
+      Satisfiable { model, units } => {
+        names := unknown_names(terms, assertions)
+        Satisfiable { model: model.filter(value -> names.contains(value.name)), units }
+      },
+      Undecided { units, .. } => retried(
+        solver,
+        terms,
+        assertions,
+        text: texts[at],
+        first,
+        units,
+        budget,
+        cap process,
+      ),
+      Unsatisfiable { .. } => first,
+      _ => ask(solver, terms, assertions, budget, cap process),
+    }
+    mut answers.push(answer)
+  }
+  answers
 }
 
 /// The units two runs spent, at most `budget`.
