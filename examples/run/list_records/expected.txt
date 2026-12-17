@@ -1,0 +1,11 @@
+p3 p100 19 true
+["p0", "p2", "p4", "p6", "p8", "p10", "p12", "p14", "p16", "p18"]
+["herep16", "herep17", "herep18", "herep19"] true
+7 true f0 9
+7 false f1 9
+7 true f2 9
+p2 2
+39 p5
+true true false
+p0 p1
+p50 p1 20 20
