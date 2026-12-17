@@ -65,6 +65,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **a block under an allocator with no heap of its own that gives a tuple makes its blocks elsewhere.** With `examples/run/bump_block`'s `Bump`, `pair: (Bool, usize) = b { mut made: []s64 = [1, 2, 3]; mut made.push(4); (b.live() > 0, made.len()) }` gives `(false, 4)`, while the same body giving `b.live() > 0` alone gives `true`; afterwards `b.live()` is not 0, so `close`'s `requires` fails. The same with a `global` allocator.
   Where: compiler lowering of `Allocated` (`lowered_under`) for a result that is a block. Source: grada-globals. Confidence: sure (reproduced at 2026-12-16).
+- [ ] **a bare `None` in a tuple takes the wrong room.** `type Id = { first: u32, second: u32 }` / `fn main(cap console: Console) { pair: (Id?, Int) = (None, 7); console.print(f"{pair.1}") }` panics "a memory fault: an address is not a value's", and the same pair in a list prints 2147483649. With `none: Id? = None` bound first and `(none, 7)` it prints 7. In a larger program it showed as "the stack is too deep" and "a block is used after it was freed".
+  Where: lowering of a tuple literal whose item is an empty `Option` of a record of two `u32` (an `Int?` or `u32?` there works). Source: share-translations. Confidence: sure (main 7e75896e5, 2026-12-17).
 
 ## Elaborate
 

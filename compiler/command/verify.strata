@@ -80,6 +80,8 @@ use verification.kernel.translate.{
   recursion_equations_proven,
   prove_with,
   restricted_to,
+  with_ladder_proven,
+  with_answered_library,
   read_for_law,
   laws_called,
   law_text,
@@ -1403,7 +1405,7 @@ pub fn verify_packages(
     }
     answers := match found {
       Ok(ready) => kernel_answers(
-        prover: Translator { ...ready, contracts_proven, laws_proven },
+        prover: with_ladder_proven(t: ready, contracts_proven, laws_proven),
         jobs:   kernel_jobs,
         workers,
         solver: settings.solver,
@@ -2522,7 +2524,11 @@ fn kept_translator(
         },
         stored_checks,
         kept_checks: [],
-        run: RunMemory { proofs: mutex(Dict {}), checks: mutex(empty_set()) },
+        run: RunMemory {
+          proofs: mutex(Dict {}),
+          checks: mutex(empty_set()),
+          definitions: mutex(empty_set()),
+        },
       }
     },
   }
@@ -2652,7 +2658,7 @@ fn kernel_proof(
     }
     match with_answer(library: working.library, question) {
       Ok(answered) => {
-        working.library = answered
+        working = with_answered_library(t: working, library: answered)
       },
       Err(_) => {
         break

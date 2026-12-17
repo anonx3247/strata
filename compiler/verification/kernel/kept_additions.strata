@@ -1,0 +1,340 @@
+//! What one library was grown by, kept with its constants and inductive types by name, so another library, which numbers them its own way, can be grown by the same (SPEC.md 8.5). `kernel_core` checks each addition again in the library it is added to.
+
+use verification.kernel.core.{
+  Term,
+  Constant,
+  Inductive,
+  Constructor,
+  Recursor,
+  Pi,
+  Lambda,
+  Apply,
+  InductiveGroup,
+  InductiveDeclaration,
+  ConstructorDeclaration,
+  constant_statement,
+  constant_value,
+  constant_oracle,
+  constant_count,
+  define,
+  declare,
+  admit,
+}
+use verification.kernel.names.{
+  Library,
+  ProofError,
+  Addition,
+  AddedConstant,
+  AddedGroup,
+  checked_definition,
+  grow,
+  refused,
+  with_resolved_group,
+}
+
+/// How many constants and inductive types the libraries that share additions have in common: those numbered below these are the same in each.
+pub type CommonBase = { pub constants: usize, pub inductives: usize }
+
+/// The names of the constants and inductive types past the common base that some terms mention, each with its number in the library the terms are from.
+pub type Mentioned = { pub constants: Dict[usize, String], pub inductives: Dict[usize, String] }
+
+/// One addition, its terms numbered as in the library it was made in.
+pub type KeptAddition = { pub added: AddedTerms, pub mentioned: Mentioned }
+
+/// What an addition adds: a constant with a value, one an oracle claims, a type with no definition, or a group of inductive types numbered from `first`.
+pub type AddedTerms =
+  | KeptDefinition { pub name: String, pub statement: Term, pub value: Term }
+  | KeptAdmission { pub name: String, pub oracle: String, pub statement: Term }
+  | KeptDeclaration { pub name: String, pub statement: Term }
+  | KeptGroup {
+    pub first:        usize,
+    pub names:        []String,
+    pub constructors: [][]String,
+    pub group:        InductiveGroup,
+  }
+
+/// The names `addition` gives to constants and inductive types in `library`.
+pub fn added_names(library: Library, addition: Addition) -> []String {
+  match addition {
+    AddedConstant(id) => match library.constant_names.get(id) {
+      Some(name) => [name],
+      None => [],
+    },
+    AddedGroup { first, group } => library.inductive_names.slice(
+      from: first,
+      to:   first + group.types.len(),
+    ),
+  }
+}
+
+/// The names `kept` gives to constants and inductive types.
+pub fn kept_names(kept: KeptAddition) -> []String {
+  match kept.added {
+    KeptDefinition { name, .. } => [name],
+    KeptAdmission { name, .. } => [name],
+    KeptDeclaration { name, .. } => [name],
+    KeptGroup { names, .. } => names,
+  }
+}
+
+/// `addition` as another library takes it: none when a name it mentions now names something else in `library`.
+pub fn kept_addition(library: Library, addition: Addition, base: CommonBase) -> KeptAddition? {
+  added := match addition {
+    AddedConstant(id) => {
+      name := library.constant_names.get(id)?
+      statement := constant_statement(environment: library.environment, id) except { return None }
+      value := constant_value(environment: library.environment, id) except { return None }
+      oracle := constant_oracle(environment: library.environment, id) except { return None }
+      match value {
+        Some(given) => KeptDefinition { name, statement, value: given },
+        None => match oracle {
+          Some(claimed) => KeptAdmission { name, oracle: claimed, statement },
+          None => KeptDeclaration { name, statement },
+        },
+      }
+    },
+    AddedGroup { first, group } => KeptGroup {
+      first,
+      names: library.inductive_names.slice(from: first, to: first + group.types.len()),
+      constructors: library.constructor_names.slice(from: first, to: first + group.types.len()),
+      group,
+    },
+  }
+  mut mentioned := Mentioned { constants: Dict {}, inductives: Dict {} }
+  for term in terms_of(added) {
+    if !note_mentions(library, term, base, mut mentioned) {
+      return None
+    }
+  }
+  KeptAddition { added, mentioned }
+}
+
+/// The terms of `added`.
+fn terms_of(added: AddedTerms) -> []Term {
+  match added {
+    KeptDefinition { statement, value, .. } => [statement, value],
+    KeptAdmission { statement, .. } => [statement],
+    KeptDeclaration { statement, .. } => [statement],
+    KeptGroup { group, .. } => {
+      mut terms := group.parameters
+      for one in group.types {
+        for constructor in one.constructors {
+          terms += constructor.fields
+        }
+      }
+      terms
+    },
+  }
+}
+
+/// Notes in `mentioned` the name of each constant and inductive type past `base` that `term` mentions; whether each name still names it in `library`.
+fn note_mentions(library: Library, term: Term, base: CommonBase, mut mentioned: Mentioned) -> Bool {
+  mut waiting := [term]
+  while waiting.len() > 0 {
+    inductive: usize? = match mut waiting.pop() {
+      Some(Constant(id)) => {
+        if id >= base.constants && !mentioned.constants.contains(id) {
+          name := library.constant_names.get(id) or { return false }
+          if library.table.get(name) != Some(Constant(id)) {
+            return false
+          }
+          mut mentioned.constants.insert(key: id, value: name)
+        }
+        None
+      },
+      Some(Inductive(id)) => id,
+      Some(Constructor { inductive, .. }) => inductive,
+      Some(Recursor { inductive, .. }) => inductive,
+      Some(Pi { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+        None
+      },
+      Some(Lambda { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+        None
+      },
+      Some(Apply { function, argument }) => {
+        mut waiting.push(function)
+        mut waiting.push(argument)
+        None
+      },
+      _ => None,
+    }
+    match inductive {
+      Some(id) => if id >= base.inductives && !mentioned.inductives.contains(id) {
+        name := library.inductive_names.get(id) or { return false }
+        if library.table.get(name) != Some(Inductive(id)) {
+          return false
+        }
+        mut mentioned.inductives.insert(key: id, value: name)
+      },
+      None => {},
+    }
+  }
+  true
+}
+
+/// The numbers a library gives what `mentioned` names, by their numbers where the terms were made: only those that differ.
+type Renumbering = { constants: Dict[usize, usize], inductives: Dict[usize, usize] }
+
+/// How `library`, with the inductive types `own` numbered from `own_first` where they were made about to be added to it, renumbers what `mentioned` names.
+fn renumbering(
+  library: Library,
+  mentioned: Mentioned,
+  own_first, own_count: usize,
+) -> Renumbering ! ProofError {
+  mut numbers := Renumbering { constants: Dict {}, inductives: Dict {} }
+  for (id, name) in mentioned.constants {
+    match library.table.get(name) {
+      Some(Constant(here)) => if here != id {
+        mut numbers.constants.insert(key: id, value: here)
+      },
+      _ => return missing(name),
+    }
+  }
+  for (id, name) in mentioned.inductives {
+    here := if id >= own_first && id < own_first + own_count {
+      library.inductive_names.len() + (id - own_first)
+    } else {
+      match library.table.get(name) {
+        Some(Inductive(found)) => found,
+        _ => return missing(name),
+      }
+    }
+    if here != id {
+      mut numbers.inductives.insert(key: id, value: here)
+    }
+  }
+  numbers
+}
+
+/// The error of a library without `name`, which a kept addition mentions.
+fn missing(name: String) -> ProofError {
+  ProofError { step: "translate", goal: name, reason: f"a shared translation mentions `{name}`" }
+}
+
+/// `term` with its constants and inductive types renumbered by `numbers`.
+fn renumbered(term: Term, numbers: Renumbering) -> Term {
+  match term {
+    Constant(id) => Constant(numbers.constants.get(id) or id),
+    Inductive(id) => Inductive(numbers.inductives.get(id) or id),
+    Constructor { inductive, index } => Constructor {
+      inductive: numbers.inductives.get(inductive) or inductive,
+      index,
+    },
+    Recursor { inductive, level } => Recursor {
+      inductive: numbers.inductives.get(inductive) or inductive,
+      level,
+    },
+    Pi { domain, body } => Pi {
+      domain: renumbered(term: domain, numbers),
+      body: renumbered(term: body, numbers),
+    },
+    Lambda { domain, body } => Lambda {
+      domain: renumbered(term: domain, numbers),
+      body: renumbered(term: body, numbers),
+    },
+    Apply { function, argument } => Apply {
+      function: renumbered(term: function, numbers),
+      argument: renumbered(term: argument, numbers),
+    },
+    _ => term,
+  }
+}
+
+/// Grows `library` by `kept`, checked by `kernel_core` there.
+pub fn take_kept(mut library: Library, kept: KeptAddition) -> () ! ProofError {
+  (own_first, own_count) := match kept.added {
+    KeptGroup { first, names, .. } => (first, names.len()),
+    _ => (0, 0),
+  }
+  numbers := renumbering(library, mentioned: kept.mentioned, own_first, own_count)!
+  match kept.added {
+    KeptDefinition { name, statement, value } => {
+      defined := checked_definition(
+        library,
+        statement: renumbered(term: statement, numbers),
+        value:     renumbered(term: value, numbers),
+      ) except error { return refused(library, step: f"define {name}", goal: "", error) }
+      grow(mut library, name: name.copy(), environment: defined.0, id: defined.1)
+    },
+    KeptAdmission { name, oracle, statement } => {
+      admitted := admit(
+        environment: library.environment,
+        oracle:      oracle.copy(),
+        statement:   renumbered(term: statement, numbers),
+      ) except error { return refused(library, step: f"admit {name}", goal: "", error) }
+      grow(mut library, name: name.copy(), environment: admitted.0, id: admitted.1)
+    },
+    KeptDeclaration { name, statement } => {
+      declared := declare(
+        environment: library.environment,
+        statement:   renumbered(term: statement, numbers),
+      ) except error { return refused(library, step: f"declare {name}", goal: "", error) }
+      grow(mut library, name: name.copy(), environment: declared.0, id: declared.1)
+    },
+    KeptGroup { names, constructors, group, .. } => {
+      library = with_resolved_group(
+        library,
+        names:        names.copy(),
+        constructors: constructors.copy(),
+        group:        InductiveGroup {
+          parameters: [renumbered(term: parameter, numbers) for parameter in group.parameters],
+          level: group.level,
+          types: [InductiveDeclaration {
+            constructors: [ConstructorDeclaration {
+              fields: [renumbered(term: field, numbers) for field in constructor.fields],
+            } for constructor in one.constructors],
+          } for one in group.types],
+        },
+      )!
+    },
+  }
+  ()
+}
+
+/// Terms that mention nothing numbered otherwise stay as they are.
+law renumbered_by_none(term: Term)
+  holds renumbered(term, numbers: Renumbering { constants: Dict {}, inductives: Dict {} }) == term
+  by {
+    match term {
+      Pi { domain, body } => {
+        renumbered_by_none(term: domain)
+        renumbered_by_none(term: body)
+        simplify
+      },
+      Lambda { domain, body } => {
+        renumbered_by_none(term: domain)
+        renumbered_by_none(term: body)
+        simplify
+      },
+      Apply { function, argument } => {
+        renumbered_by_none(term: function)
+        renumbered_by_none(term: argument)
+        simplify
+      },
+      _ => simplify,
+    }
+  }
+
+/// A definition taken in is the one `define` adds to the library it joins.
+law taken_definition_is_defined(library, larger: Library, name: String, statement, value: Term)
+  requires with_taken(
+    library,
+    kept: KeptAddition {
+      added: KeptDefinition { name, statement, value },
+      mentioned: Mentioned { constants: Dict {}, inductives: Dict {} },
+    },
+  )
+    == Ok(larger)
+  holds define(environment: library.environment, statement, value)
+    == Ok((larger.environment, constant_count(library.environment)))
+
+/// `library` grown by `take_kept`.
+fn with_taken(library: Library, kept: KeptAddition) -> Library ! ProofError {
+  mut larger := library
+  take_kept(library: mut larger, kept)!
+  larger
+}
