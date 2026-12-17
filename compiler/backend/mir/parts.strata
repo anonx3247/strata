@@ -307,6 +307,11 @@ pub fn sum_prefix() -> String {
   "strata$sum:"
 }
 
+/// Whether `release` is the kind's of a sum held in place.
+pub fn of_held_sum(release: String) -> Bool {
+  release.starts_with(sum_prefix())
+}
+
 /// The routine that adds a holder to each counted word of a sum held in place, of the release `release`.
 pub fn sum_dup_name(release: String) -> String {
   "strata$sum_dup:" + release.slice(from: sum_prefix().byte_len(), to: release.byte_len())

@@ -1,0 +1,111 @@
+//! Sums held in place in a few words, their tag first (SPEC.md 10.2), held by each thing that counts, copies or lets go of them: lists, dicts, closures, tasks and the frames a panic unwinds.
+
+use std.io.Console
+
+/// A shape with counted words at places that differ by member.
+type Shape =
+  | Named { sides: Int, name: String }
+  | Tagged { name: String, marks: []Int }
+  | Count(String)
+  | Nothing
+
+/// A generic record that holds an item as its own parameter gives it.
+type Table[N] = { rows: []N, last: N? }
+
+fn shown(_shape: Shape) -> String {
+  match _shape {
+    Named { sides, name } => f"{name} of {sides} sides",
+    Tagged { name, marks } => f"{name} marked {marks.len()}",
+    Count(text) => f"count {text}",
+    Nothing => "nothing",
+  }
+}
+
+fn joined(_texts: []String) -> String {
+  mut whole := ""
+  for text in _texts {
+    whole = whole + text + "; "
+  }
+  whole
+}
+
+fn shapes(round: Int) -> []Shape {
+  [
+    Named { sides: round, name: f"shape {round}" },
+    Tagged { name: f"tag {round}", marks: [round, round + 1] },
+    Count(f"{round}"),
+    Nothing,
+  ]
+}
+
+fn all_shown(shapes: []Shape) -> String {
+  joined([shown(one_) for one_ in shapes])
+}
+
+fn tagged(round: Int) -> Shape {
+  Tagged { name: f"task {round}", marks: [round] }
+}
+
+/// The shapes by name, read back.
+fn by_name(round: Int) -> String {
+  mut held: Dict[String, Shape] = Dict {}
+  for shape in shapes(round) {
+    mut held.insert(key: shown(shape), value: shape)
+  }
+  mut texts: []String = []
+  for (key, value) in held.items() {
+    mut texts.push(f"{key} is {shown(value)}")
+  }
+  joined(texts)
+}
+
+/// Changes `shape` through a closure that reads it.
+fn renamed(mut shape: Shape) -> String {
+  before := shape
+  show := () -> shown(before)
+  shape = Count(show())
+  show()
+}
+
+/// Panics at the bottom, each frame holding a shape.
+fn falling(depth: Int, shape: Shape) -> Int {
+  own := Tagged { name: f"frame {depth}", marks: [depth] }
+  if depth == 0 {
+    panic(shown(own))
+  }
+  below := falling(depth: depth - 1, shape: own)
+  below + Int(shown(own).byte_len()) + Int(shown(shape).byte_len())
+}
+
+fn main(cap console: Console) {
+  console.print(by_name(round: 3))
+  mut shape := Named { sides: 4, name: f"square {1}" }
+  console.print(renamed(mut shape))
+  console.print(shown(shape))
+  table := Table { rows: shapes(round: 5), last: Some(Count("last")) }
+  console.print(joined([shown(one_) for one_ in table.rows]))
+  console.print(match table.last {
+    Some(last) => shown(last),
+    None => "none",
+  })
+  held := shapes(round: 7)
+  one := held[0]
+  lengths: (String, String, []Shape, Shape) = scope {
+    texts: Task[String] = spawn all_shown(shapes: held.copy())
+    alone: Task[String] = spawn shown(one.copy())
+    whole: Task[[]Shape] = spawn shapes(round: 8)
+    single: Task[Shape] = spawn tagged(round: 9)
+    (await texts, await alone, await whole, await single)
+  }
+  console.print(shown(lengths.3))
+  scope {
+    task: Task[Int ! Panic] = supervised spawn falling(depth: 4, shape: one.copy())
+    match await task {
+      Ok(total) => console.print(f"{total}"),
+      Err(panic_) => console.print(f"stopped: {panic_.message}"),
+    }
+  }
+  console.print(lengths.0)
+  console.print(lengths.1)
+  console.print(joined([shown(one_) for one_ in lengths.2]))
+}

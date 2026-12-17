@@ -1,0 +1,10 @@
+shape 3 of 3 sides is shape 3 of 3 sides; tag 3 marked 2 is tag 3 marked 2; count 3 is count 3; nothing is nothing; 
+square 1 of 4 sides
+count square 1 of 4 sides
+shape 5 of 5 sides; tag 5 marked 2; count 5; nothing; 
+count last
+task 9 marked 1
+stopped: frame 0 marked 1
+shape 7 of 7 sides; tag 7 marked 2; count 7; nothing; 
+shape 7 of 7 sides
+shape 8 of 8 sides; tag 8 marked 2; count 8; nothing; 
