@@ -335,7 +335,7 @@ fn code_shape_hash(code: Code, routines: Set[String]) -> u64 {
 
 /// `hash` with `item` folded in (FNV-1a over words).
 noalloc fn mixed(hash, item: u64) -> u64 {
-  (hash ^ item) * 1099511628211
+  (hash ^ item).wrapping_mul(1099511628211)
 }
 
 /// The name of a routine or C function instruction `at` holds, if any.
