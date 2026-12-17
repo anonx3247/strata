@@ -558,7 +558,7 @@ fn decide_queued(
       None => 0,
     })
   }
-  order := [at for at in 0..parts.len()].sorted_by(
+  order: []usize = [at for at in 0..parts.len()].sorted_by(
     (left, right) -> (sizes.get(left) or 0) > (sizes.get(right) or 0),
   )
   count := parts.len()
@@ -606,15 +606,13 @@ fn decide_queued(
   }
   mut ended: [][]Line = []
   for at in 0..asked.len() {
-    mut ended.push(
-      with_the_end(
-        lines:       joined.get(at) or [],
-        callees_end: match asked.get(at) {
-          Some(item) => item.callees_end,
-          None => true,
-        },
-      ),
-    )
+    mut ended.push(with_the_end(
+      lines:       joined.get(at) or [],
+      callees_end: match asked.get(at) {
+        Some(item) => item.callees_end,
+        None => true,
+      },
+    ))
   }
   ended
 }
@@ -1222,7 +1220,7 @@ pub fn verify_packages(
     }
     mut pending.put(
       index: at,
-      item: Pending {
+      item:  Pending {
         ...item,
         stated: done.stated,
         terms: done.terms,
@@ -1363,7 +1361,7 @@ pub fn verify_packages(
       ),
       Err(error) => [KernelDone {
         proof: None,
-        refused: Some(f"{error.step}: {error.reason}"),
+        refused: f"{error.step}: {error.reason}",
         library_ms: 0,
         callees_ms: 0,
         own_ms: 0,
@@ -1520,9 +1518,7 @@ pub fn verify_packages(
               ...line,
               outcome: Outcome {
                 verdict: Unknown {
-                  reason: NotEncoded {
-                    reason: f"the kernel library is refused: {error}",
-                  },
+                  reason: NotEncoded { reason: f"the kernel library is refused: {error}" },
                 },
                 how: line.outcome.how,
               },
@@ -1897,8 +1893,7 @@ fn seen_and_asked(
     _ => false,
   }
   by_kernel := match stated.get(asked_at) {
-    Some(asked) => asked.kind == LawHolds
-      && (asked.blocked == Some(kernel_reason()) || auto_first),
+    Some(asked) => asked.kind == LawHolds && (asked.blocked == Some(kernel_reason()) || auto_first),
     None => false,
   }
   kernel_decides := settings.only is None || settings.only == Some(Kernel)
@@ -1920,16 +1915,17 @@ fn seen_and_asked(
   }
   (seen, ask, auto_first)
 }
+
 /// What walking one definition leaves: its obligations on their own store of terms, the holes and soft spots found, what it read with the hashes, its code hash and stamp, and the functions whose equations it would read.
 type Walked = {
-  stated: []Stated,
-  terms: Terms,
-  gaps: Dict[Int, String],
-  soft: Dict[Int, String],
+  stated:  []Stated,
+  terms:   Terms,
+  gaps:    Dict[Int, String],
+  soft:    Dict[Int, String],
   depends: Dict[String, String],
-  code: String,
-  stamp: String,
-  wanted: Set[String],
+  code:    String,
+  stamp:   String,
+  wanted:  Set[String],
 }
 
 /// `walk_function` of `placed` on `walk`, and what it leaves.
@@ -1990,7 +1986,7 @@ fn walked_from_queue(
   taken: Receiver[usize],
   finished: Sender[Arc[RunDone[Walked]]],
 ) {
-  mut working: Walk = walk.held()
+  mut working := walk.held()
   mut going := true
   while going {
     match taken.recv() {
@@ -2018,11 +2014,11 @@ type KernelJob = { at: usize, asked_at: usize, key: Id, ask: KernelAsk }
 
 /// The kernel's answer to a `KernelJob`: its proof when it ended in time, the reason when the library is refused, and when timed the milliseconds spent on the library, the callees and its own proof.
 type KernelDone = {
-  proof: KernelProof?,
-  refused: String?,
-  library_ms: Int,
-  callees_ms: Int,
-  own_ms: Int,
+  proof:            KernelProof?,
+  refused:          String?,
+  library_ms:       Int,
+  callees_ms:       Int,
+  own_ms:           Int,
   equations_proven: Bool = false,
 }
 
@@ -2043,7 +2039,9 @@ fn kernel_answers(
     mut working := prover
     mut answers: []KernelDone = []
     for job in jobs {
-      mut answers.push(kernel_answer(mut working, job, solver, timed, cap disk, cap process, cap clock))
+      mut answers.push(
+        kernel_answer(mut working, job, solver, timed, cap disk, cap process, cap clock),
+      )
     }
     return answers
   }
@@ -2093,13 +2091,15 @@ fn kernel_from_queue(
   cap process: Process,
   cap clock: Clock,
 ) {
-  mut working: Translator = prover.held()
+  mut working := prover.held()
   mut going := true
   while going {
     match taken.recv() {
       Some(at) => match jobs.get(at) {
         Some(job) => {
-          answers := [kernel_answer(mut working, job, solver, timed, cap disk, cap process, cap clock)]
+          answers := [
+            kernel_answer(mut working, job, solver, timed, cap disk, cap process, cap clock),
+          ]
           _ := finished.send(arc {
             RunDone { run: at, results: answers }
           })
