@@ -2419,8 +2419,16 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
       WrittenBracket { base, items } => if mark == MarkedMutable && range_index(value) is None {
         subject := infer(mut state, written: base, expected: None)
         key := index_key(mut state, position, items)
+        mut trial := state
         method := state.core.index_lend
-        operator_call(mut state, position, method, operands: [subject, key])
+        lent := operator_call(state: mut trial, position, method, operands: [subject, key])
+        if trial.problems.len() == state.problems.len() {
+          state = trial
+          lent
+        } else {
+          copied := state.core.index_at
+          operator_call(mut state, position, method: copied, operands: [subject, key])
+        }
       } else {
         if mark == MarkedMove {
           return moved_value(mut state, position, value, expected)
