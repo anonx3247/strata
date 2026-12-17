@@ -2072,10 +2072,8 @@ pub let WALK_PATH: s64 = 36
 /// The words of a walk record's header.
 let WALK_WORDS_USED: s64 = 39
 
-/// How a walk goes: a copy into `WALK_PAGES`; a survey of a value that may go with its heap; a freezing survey (a value frozen in place); a compacting copy; a value sealed for `arc` in place; a check that each block a split task's part holds is held once (SPEC.md 9.6).
+/// How a walk goes, 1 unused (the lowering writes `WALK_HELD_ONCE` as 5): a copy into `WALK_PAGES`; a freezing survey (a value frozen in place); a compacting copy; a value sealed for `arc` in place; a check that each block a split task's part holds is held once (SPEC.md 9.6).
 pub let WALK_COPY: s64 = 0
-
-pub let WALK_SURVEY: s64 = 1
 
 pub let WALK_FREEZE: s64 = 2
 
@@ -2099,8 +2097,6 @@ let FORWARDED_SIZE: s64 = 65534
 let HELD_TWICE_BIT: s64 = 16777216
 
 let FROZEN_BIT: s64 = 67108864
-
-let SURVEYED_BIT: s64 = 134217728
 
 /// The words of the program's own file as loaded, written by the C runtime at the start: a static block lies between them.
 pub let REGION_IMAGE_START: s64 = 26
@@ -2510,7 +2506,7 @@ fn block_copied(pages, block: s64) -> s64 {
   copy
 }
 
-/// The step of every walk at a word `value` the value holds (the copy routines' `strata_copy_start`, `routine` the copy routine that calls it, 0 for none of its own): the block to go into (a copy, or the block itself for a survey), or 0 when the routine goes no further and takes `strata_copy_found`.
+/// The step of every walk at a word `value` the value holds (the copy routines' `strata_copy_start`, `routine` the copy routine that calls it, 0 for none of its own): the block to go into (a copy, or the block itself for a survey or a seal), or 0 when the routine goes no further and takes `strata_copy_found`.
 pub fn strata_copy_start(value, routine: s64) -> s64 {
   record := walk_now()
   put(address: record, offset: WALK_ANSWER, value)
@@ -2520,9 +2516,6 @@ pub fn strata_copy_start(value, routine: s64) -> s64 {
   mode := get(address: record, offset: WALK_MODE)
   if mode == WALK_COPY {
     return copy_step(record, value)
-  }
-  if mode == WALK_SURVEY {
-    return survey_step(record, value)
   }
   if mode == WALK_COMPACT {
     return compact_step(record, value)
@@ -2550,11 +2543,11 @@ pub fn strata_copy_leaf(value: s64) -> s64 {
   strata_copy_found()
 }
 
-/// A block holding no other value, given away by its one owner (an `Owned`, SPEC.md 10.7): moved into the message when it is a run of pages, else copied and given back (`copy_step` under `WALK_OWNED_DEPTH`). A survey fails at it, noting the block last gone into and this one, its word 1 put back when the survey ends.
+/// A block holding no other value, given away by its one owner (an `Owned`, SPEC.md 10.7): moved into the message when it is a run of pages, else copied and given back (`copy_step` under `WALK_OWNED_DEPTH`). A freezing survey fails at it, noting the block last gone into and this one, its word 1 put back when the survey ends.
 pub fn strata_move_leaf(value: s64) -> s64 {
   record := walk_now()
   mode := get(address: record, offset: WALK_MODE)
-  if mode == WALK_SURVEY || mode == WALK_FREEZE {
+  if mode == WALK_FREEZE {
     put(address: record, offset: WALK_FAILED, value: 1)
     list_added(
       record,
@@ -2822,7 +2815,6 @@ fn arc_seal_step(record, value: s64) -> s64 {
   copy
 }
 
-/// A step of a survey (`WALK_SURVEY`): a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block, or a never-counted block of another heap (a frozen region's part, `result_region_parts_stay`), is left as it is.
 /// A step of a held-once check (`WALK_HELD_ONCE`): a block counted plainly with other holders fails the walk, else it is gone into. A cell, an atomically counted block and a static or frozen one are counted apart from any task, and are left as they are.
 fn held_once_step(record, value: s64) -> s64 {
   count := header_word(value) >> 32
@@ -2833,32 +2825,6 @@ fn held_once_step(record, value: s64) -> s64 {
     put(address: record, offset: WALK_FAILED, value: 1)
     return 0
   }
-  value
-}
-
-fn survey_step(record, value: s64) -> s64 {
-  header := header_word(value)
-  count := header >> 32
-  // a cell is in the cell heap, and an atomically counted block in an `arc` heap, not the task's: its holders go with the value
-  if count == COUNT_CELL || is_arc_count(count) {
-    return 0
-  }
-  if count == COUNT_IMMORTAL
-    && (in_program_image(value)
-      || depth_of(header) == 0
-      || strata_block_heap(block: value) != running_heap()) {
-    return 0
-  }
-  if count <= 0 || depth_of(header) != 0 {
-    put(address: record, offset: WALK_FAILED, value: 1)
-    return 0
-  }
-  if header & SURVEYED_BIT != 0 {
-    return 0
-  }
-  header_word_set(block: value, word: header | SURVEYED_BIT)
-  list_pushed(record, list: WALK_REACHED, item: value)
-  walked(record, value, header)
   value
 }
 
@@ -2880,21 +2846,6 @@ fn list_pushed(record, list, item: s64) {
     return
   }
   list_added(record, list, first: item, second: 0, two: false)
-}
-
-/// Tallies a block the walk went into, as the block it went into last.
-fn walked(record, value, header: s64) {
-  put(
-    address: record,
-    offset:  WALK_BLOCKS,
-    value:   get(address: record, offset: WALK_BLOCKS).wrapping_add(1),
-  )
-  put(
-    address: record,
-    offset:  WALK_WORDS,
-    value:   get(address: record, offset: WALK_WORDS).wrapping_add(words_with_header(value, header)),
-  )
-  put(address: record, offset: WALK_LAST, value)
 }
 
 /// A step of a compacting copy (`WALK_COMPACT`), which surveys as it goes: a never-counted block of another heap (a frozen region's part) is left as it is; a block of the heap at the depth 0 is copied once into `WALK_PAGES`, and gone into; a block reached again is held once more by its copy. Each block gone into is listed with its header word (`WALK_REACHED`), which is the address of its copy until the walk is undone or given up.
@@ -2955,22 +2906,11 @@ pub fn strata_compact_undone(record: s64) -> s64 {
   0
 }
 
-/// The end of a survey: its marks taken off the blocks it went into, and each `Owned` block's word 1 put back; a naming freezing survey's blame found (`blame_found`).
+/// The end of a survey: each `Owned` block's word 1 put back; a naming freezing survey's blame found (`blame_found`).
 pub fn strata_survey_undone(record: s64) -> s64 {
   if get(address: record, offset: WALK_NAMING) != 0
     && get(address: record, offset: WALK_MODE) == WALK_FREEZE {
     blame_found(record)
-  }
-  if get(address: record, offset: WALK_MODE) == WALK_SURVEY {
-    reached := get(address: record, offset: WALK_REACHED)
-    used := get(address: record, offset: WALK_REACHED + 2)
-    mut at: s64 = 0
-    while at < used
-      invariant at >= 0 {
-      block := word_at(address: reached, index: at)
-      header_word_set(block, word: header_word(block) & -1 - SURVEYED_BIT)
-      at += 1
-    }
   }
   owned := get(address: record, offset: WALK_OWNED)
   owned_used := get(address: record, offset: WALK_OWNED + 2)

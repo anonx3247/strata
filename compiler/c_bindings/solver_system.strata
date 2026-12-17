@@ -1,0 +1,22 @@
+//! What solver_system.h doesn't say: which calls wait, and the arrays and text its pointers are.
+
+extern c fn posix_spawnp(
+  mut process: s32,
+  file: CString,
+  mut actions: Ptr,
+  mut attributes: Ptr,
+  arguments, environment: [..]Ptr,
+) -> s32
+
+extern c fn send(socket: s32, bytes: String, length: u64, flags: s32) -> s64
+  requires Int(length) == Int(bytes.byte_len())
+
+extern c blocking fn poll(mut request: PollRequest, count: u32, milliseconds: s32) -> s32
+
+extern c blocking fn waitpid(process: s32, mut status: s32, options: s32) -> s32
+
+extern c fn setsockopt(socket: s32, level: s32, option: s32, mut value: s32, length: u32) -> s32
+
+extern c fn strdup(_text: CString) -> Ptr?
+
+extern c fn malloc(_bytes: u64) -> Ptr?
