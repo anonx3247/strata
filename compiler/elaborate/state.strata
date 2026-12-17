@@ -40,6 +40,7 @@ pub type State = {
   pub next_node:         usize,
   pub slots:             []Type,
   pub slot_positions:    []usize,
+  pub deferred_nodes:    []DeferredNode,
   pub solver:            Solver,
   pub generics:          []GenericBinder,
   pub self_generic:      Bool,
@@ -311,6 +312,7 @@ pub fn new_state(
     next_node: 0,
     slots: [],
     slot_positions: [],
+    deferred_nodes: [],
     solver: empty_solver(),
     generics: [],
     self_generic: false,
@@ -358,6 +360,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.next_node = 0
   state.slots = []
   state.slot_positions = []
+  state.deferred_nodes = []
   state.solver = empty_solver()
   state.generics = []
   state.self_generic = false
@@ -890,11 +893,17 @@ pub fn generic_names(_state: State) -> []String {
   names
 }
 
-/// The one node of a type that is an integer literal's, not found yet: a
-/// `Global` whose key is in the deferred module and names the slot that holds
-/// the type. A machine integer type is always one `Global`, so the node count
-/// is right, and `settle` puts the type's key in.
+/// A `deferred_type`: the index of its one node, and the slot that holds its type.
+pub type DeferredNode = { pub node: usize, pub slot: usize }
+
+/// The one node of a type that is a literal's, not found yet: a `Global` whose
+/// key is in the deferred module and names the slot that holds the type.
+/// `settle` puts the type in, and `deferred_nodes_widened` makes room for its
+/// other nodes.
 pub fn deferred_type(mut state: State, position: usize, kind, declared: Type) -> Expression {
+  if !state.scratch {
+    mut state.deferred_nodes.push(DeferredNode { node: state.next_node, slot: state.slots.len() })
+  }
   mut state.slots.push(declared)
   mut state.slot_positions.push(position)
   number := state.slots.len()
@@ -904,6 +913,60 @@ pub fn deferred_type(mut state: State, position: usize, kind, declared: Type) ->
     declared: kind,
     form:     Global { key: Id { module_id: DEFERRED_MODULE, id: u32(number & 4294967295) except 0 } },
   )
+}
+
+/// A node index, and how many nodes are added after it.
+pub type Widened = { pub node: usize, pub extra: usize }
+
+/// A node's index once the nodes added before it are there.
+pub fn index_after(_widened: []Widened, node: usize) -> usize {
+  mut moved := node
+  for each in _widened {
+    if each.node < node {
+      moved += each.extra
+    }
+  }
+  moved
+}
+
+/// Makes room for the nodes of the deferred types' types: the indices of variables and type parameters in scope, and the names, documentation and comments of nodes, move on by the nodes added before them.
+pub fn deferred_nodes_widened(mut state: State, widened: []Widened) {
+  state.deferred_nodes = []
+  if widened.len() == 0 {
+    return
+  }
+  for each in widened {
+    state.next_node += each.extra
+  }
+  state.locals = [LocalBinding {
+    ...binding,
+    binder: index_after(widened, node: binding.binder),
+  } for binding in state.locals]
+  state.generics = [GenericBinder {
+    ...generic,
+    binder: index_after(widened, node: generic.binder),
+  } for generic in state.generics]
+  state.local_names = moved_on(state.local_names, definition: state.definition, widened)
+  state.docs = moved_on(state.docs, definition: state.definition, widened)
+  state.comments = moved_on(state.comments, definition: state.definition, widened)
+}
+
+/// What is recorded of a definition's nodes, each by its index after `widened`.
+fn moved_on[V](
+  _recorded: Dict[NodeKey, V],
+  definition: Id,
+  widened: []Widened,
+) -> Dict[NodeKey, V] {
+  mut moved: Dict[NodeKey, V] = Dict {}
+  for (key, value) in _recorded {
+    place := if key.definition == definition {
+      NodeKey { definition, node: tree.node_index(Int(index_after(widened, node: key.node))) }
+    } else {
+      key
+    }
+    mut moved.insert(key: place, value)
+  }
+  moved
 }
 
 /// Makes an expression node of a type.
