@@ -1,0 +1,7 @@
+main.impl#3.base node 23, integer in range: proven [static] (static pass)
+main.impl#3.scored node 40, assert: refuted [z3] when main.impl#3.scored#9.parameter = (|impl_law_proofs:main#2.of| 4) (full query)
+main.impl#3.scored node 46, assert: refuted [z3] when main.impl#3.scored#9.parameter = (|impl_law_proofs:main#2.of| 0) (full query)
+main.impl#3.scored node 53, integer in range: proven [static], its facts contradict each other (static pass)
+main.impl#3.scored node 54, integer in range: proven [static], its facts contradict each other (static pass)
+3 proven, 0 proven if they end, 2 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1

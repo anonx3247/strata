@@ -86,6 +86,23 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Printer
 
+- [ ] **`strata fmt` moves a `//` comment that stands between two definitions.** With a package whose `main.strata` is
+
+  ```strata
+  /// One.
+  pub type One = { pub a: s64, pub b: s64 }
+
+  // A section
+
+  /// Two.
+  pub type Two = { pub a: s64, pub b: s64 }
+
+  fn main() {}
+  ```
+
+  the first `strata fmt FOLDER` puts `// A section` under `/// Two.`, and the second puts it inside the type, after `pub a: s64,`, with the record broken over lines. So `fmt FOLDER --check` refuses what `fmt` just wrote.
+  Where: the parser's attachment of comments, or the printer's place for them (not isolated). Source: type-list-design branch. Confidence: sure (reproduced with a compiler built from origin/main acb039d77, 2026-12-17).
+
 - [ ] **`strata fmt` drops a `ValueIndex(...)` conversion.** `strata fmt compiler` reprints `compiler/backend/mir/count.strata`, in `without_passed_along` (around line 3243), and changes what the code means. Before: `|| source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)`. After: `|| source_slots(code, block, at: index, value: first_of(code, at)).len() > 0)`. The file was in canonical form on main, so `fmt --check` does not report it.
   Where: the printer (`strata fmt`), a conversion call written as an argument inside a condition that spans several lines. Source: z3-keep PR (#1847). Confidence: sure (seen with the compiler built from that branch, 2026-12-17).
 
