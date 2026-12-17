@@ -1271,26 +1271,33 @@ pub fn verify_packages(
         None => NothingAsked,
       }
       if !(ask is NothingAsked) {
-        standing := match stated.get(asked_at) {
-          Some(asked) => kernel_kept(
-            mut walk,
-            line,
-            entry: entry_for(
-              cache:      item.cache,
-              definition: own_key,
-              node:       asked.obligation.node,
-              part:       asked.obligation.part,
-            ),
+        kept_entry := match stated.get(asked_at) {
+          Some(asked) => entry_for(
+            cache:      item.cache,
+            definition: own_key,
+            node:       asked.obligation.node,
+            part:       asked.obligation.part,
           ),
           None => None,
         }
+        standing := kernel_kept(mut walk, line, entry: kept_entry, walker: deciders.walker)
         match standing {
           Some(reads) => {
             for read in reads {
               mut walk.depends.insert(key: read.origin, value: read.stamp)
             }
             mut kernel_reads.insert(key: asked_at.to_int(), value: reads)
-            mut decided.push(line)
+            mut decided.push(Line {
+              ...line,
+              outcome: Outcome {
+                verdict: match kept_entry {
+                  Some(entry) => kept_verdict(entry) or line.outcome.verdict,
+                  None => line.outcome.verdict,
+                },
+                how: FromCache,
+              },
+              finding: None,
+            })
             asked_at += 1
             continue
           },
@@ -2064,16 +2071,23 @@ fn saved_every() -> usize {
   1
 }
 
-/// The definitions a kernel proof read, with their hashes now, when the line is that proof's verdict kept for this code (`FromCache`, by the kernel) and none of those definitions changed: then the kernel is not run again.
-fn kernel_kept(mut walk: Walk, line: Line, entry: CachedVerdict?) -> ([]OriginStamp)? {
-  if !(line.outcome.how is FromCache) {
+/// The definitions a kernel proof read, with their hashes now, when the line's obligation has the kernel's proof kept for this code (`FromCache`, or an entry the kernel proved for this code hash and stamp, stated by this walker) and none of those definitions changed: then the kernel is not run again.
+fn kernel_kept(
+  mut walk: Walk,
+  line: Line,
+  entry: CachedVerdict?,
+  walker: String,
+) -> ([]OriginStamp)? {
+  found := entry?
+  from_line := line.outcome.how is FromCache && line.outcome.verdict is Proven { rung: Kernel, .. }
+  from_entry := found.kind == CachedProven
+    && found.rung == 3
+    && found.code_hash == walk.code
+    && found.stamp == walk.stamp
+    && found.walker == walker
+  if !from_line && !from_entry {
     return None
   }
-  match line.outcome.verdict {
-    Proven { rung: Kernel, .. } => (),
-    _ => return None,
-  }
-  found := entry?
   reads := [origin for origin in found.origins where origin.origin.starts_with("definition:")]
   for read in reads {
     if current_hash(mut walk, origin: read.origin) != read.stamp {
