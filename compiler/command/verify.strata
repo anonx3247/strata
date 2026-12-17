@@ -82,6 +82,7 @@ use verification.kernel.translate.{
   restricted_to,
   read_for_law,
   laws_called,
+  law_text,
   law_known,
   prove_assert_with,
   read_for_assert,
@@ -2045,6 +2046,45 @@ fn kernel_answers(
     }
     return answers
   }
+  for wave in shared_callee_waves(prover, jobs) {
+    _ := answers_in_pool(
+      prover,
+      jobs:  wave,
+      order: [at for at in 0..wave.len()],
+      tasks: min(workers, wave.len()),
+      solver,
+      timed,
+      cap disk,
+      cap process,
+      cap clock,
+    )
+  }
+  answers_in_pool(
+    prover,
+    jobs,
+    order: by_dependents(prover, jobs),
+    tasks,
+    solver,
+    timed,
+    cap disk,
+    cap process,
+    cap clock,
+  )
+}
+
+/// The answers to `jobs`, in their order, by `tasks` tasks taking the jobs' positions in the order `order` gives (`kernel_answers`).
+fn answers_in_pool(
+  prover: Translator,
+  jobs: []KernelJob,
+  order: []usize,
+  tasks: usize,
+  solver: String,
+  timed: Bool,
+  cap disk: Files,
+  cap process: Process,
+  cap clock: Clock,
+) -> []KernelDone {
+  count := jobs.len()
   shared_prover: Arc[Translator] = arc {
     prover
   }
@@ -2054,7 +2094,7 @@ fn kernel_answers(
   scope {
     (queue, taken) := run_queue(capacity: Int(count + tasks))
     (finished, done) := runs_done(capacity: Int(count))
-    for at in 0..count {
+    for at in order {
       _ := queue.send(at)
     }
     for _ in 0..tasks {
@@ -2077,6 +2117,89 @@ fn kernel_answers(
     finished.close()
     results_in_order(done, runs: count)
   }
+}
+
+/// For each law, by its key text: how many of `jobs` reach it through the laws their proofs call, and how deep its own callees go.
+fn callee_counts(
+  prover: Translator,
+  jobs: []KernelJob,
+) -> (Dict[String, Int], Dict[String, (Id, Int)]) {
+  mut counts: Dict[String, Int] = Dict {}
+  mut depths: Dict[String, (Id, Int)] = Dict {}
+  for job in jobs {
+    if !(job.ask is WholeLaw) {
+      continue
+    }
+    mut seen: Set[String] = empty_set()
+    mut pending: [](Id, Bool) = [(job.key, false)]
+    while pending.len() > 0 {
+      top := mut pending.pop() or break
+      text := law_text(t: prover, key: top.0)
+      if top.1 {
+        mut deepest := -1
+        for callee in laws_called(t: prover, key: top.0) {
+          match depths.get(law_text(t: prover, key: callee)) {
+            Some(found) => {
+              deepest = max(deepest, found.1)
+            },
+            None => (),
+          }
+        }
+        mut depths.insert(key: text, value: (top.0, deepest + 1))
+      } else if !seen.contains(text) {
+        mut seen.insert(text)
+        if top.0 != job.key {
+          before := counts.get(text) or 0
+          mut counts.insert(key: text, value: before + 1)
+        }
+        mut pending.push((top.0, true))
+        for callee in laws_called(t: prover, key: top.0) {
+          mut pending.push((callee, false))
+        }
+      }
+    }
+  }
+  (counts, depths)
+}
+
+/// The laws two or more of `jobs` reach through the laws their proofs call, not yet proven and not jobs themselves, as whole-law jobs in waves: each wave's laws call only laws of the waves before it.
+fn shared_callee_waves(prover: Translator, jobs: []KernelJob) -> [][]KernelJob {
+  (counts, depths) := callee_counts(prover, jobs)
+  mut own: Set[String] = empty_set()
+  for job in jobs {
+    mut own.insert(law_text(t: prover, key: job.key))
+  }
+  mut waves: [][]KernelJob = []
+  for text in counts.keys().sorted() {
+    if (counts.get(text) or 0) < 2 || own.contains(text) {
+      continue
+    }
+    (key, depth) := depths.get(text) or continue
+    if law_known(t: prover, key) {
+      continue
+    }
+    place := usize(depth) except continue
+    while waves.len() <= place {
+      mut waves.push([])
+    }
+    mut wave := waves[place]
+    mut wave.push(KernelJob { at: 0, asked_at: 0, key, ask: WholeLaw })
+    waves[place] = wave
+  }
+  waves
+}
+
+/// The positions of `jobs`, those whose law more of the other jobs reach first.
+fn by_dependents(prover: Translator, jobs: []KernelJob) -> []usize {
+  (counts, _) := callee_counts(prover, jobs)
+  mut ranked: [](Int, usize) = []
+  for at in 0..jobs.len() {
+    mut ranked.push((counts.get(law_text(t: prover, key: jobs[at].key)) or 0, at))
+  }
+  sorted := ranked.sorted_by(
+    (first, second) -> first.0 > second.0 || first.0 == second.0 && first.1 < second.1,
+  )
+  [pair.1 for pair in sorted]
 }
 
 /// A worker of `kernel_answers`: takes positions from `taken` until one past the last, and sends the answer to each to `finished`.

@@ -2520,6 +2520,22 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           } else {
             ""
           }
+          if local_name(site, index: start) != None {
+            match read(site, part: value_part, chained: false) {
+              LentIndexed { base, keys } => return Sequence(
+                [
+                  Words(mark + name + " := "),
+                  postfix_base(site, part: base, place: around),
+                  listed(
+                    opening: "[",
+                    items:   [expression(site, part: key, place: inside(around)) for key in keys],
+                    closing: "]",
+                  ),
+                ],
+              ),
+              _ => (),
+            }
+          }
           if binding_type_left_out(site, pattern, part: value_part) {
             Sequence(
               [Words(mark + name + " := "), expression(site, part: value_part, place: around)],
