@@ -93,6 +93,7 @@ pub fn checks_left_out(
   mut ranged: Dict[usize, Bool] = Dict {}
   mut divided: Dict[usize, Bool] = Dict {}
   mut laned: Dict[usize, Bool] = Dict {}
+  mut split: Dict[usize, Bool] = Dict {}
   for entry in found {
     proven := entry.kind == CachedProven
     if entry.what == 1 {
@@ -116,6 +117,9 @@ pub fn checks_left_out(
     } else if entry.what == 18 {
       before := laned.get(entry.node) or true
       mut laned.insert(key: entry.node, value: before && proven)
+    } else if entry.what == 19 || entry.what == 20 {
+      before := split.get(entry.node) or true
+      mut split.insert(key: entry.node, value: before && proven)
     }
   }
   if ensured > 0 && all_ensured {
@@ -151,7 +155,17 @@ pub fn checks_left_out(
       mut left_out.push(lanes_check(function: definition, node: item.0))
     }
   }
+  for item in split.items() {
+    if item.1 {
+      mut left_out.push(split_check(function: definition, node: item.0))
+    }
+  }
   left_out
+}
+
+/// The key of a split's proofs at a spawned call (SPEC.md 9.6, "Split among a scope's tasks"): its task stays within its footprint, and is apart from the scope's other tasks. A build refuses the split unless they are proven.
+pub fn split_check(function: String, node: usize) -> String {
+  f"{function} split {node}"
 }
 
 /// The key of a call's checks, all of them: the callee's `requires` and the refinements of its parameters' types, which a call that proved them does not run.
@@ -191,6 +205,8 @@ pub fn check_of(_entry: CachedVerdict) -> String? {
     divisor_check(function: _entry.definition, node: _entry.node)
   } else if _entry.what == 18 {
     lanes_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 19 || _entry.what == 20 {
+    split_check(function: _entry.definition, node: _entry.node)
   } else {
     None
   }

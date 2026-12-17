@@ -1,0 +1,52 @@
+//! A program tree split among a scope's tasks (SPEC.md 9.6): one task settles the types, and one per module walks its module, each writing its own part of one value with no copy and no lock.
+
+use std.io.Console
+
+pub type Module = { pub name: String, pub lines: []String, pub walked: usize }
+
+pub type World = { pub types: []String, pub modules: []Module }
+
+/// Settles the type table.
+fn settle_types(mut world: World)
+  modifies world.types {
+  mut world.types.push("Int")
+}
+
+/// Walks one module: counts its lines' bytes and keeps a line of its own.
+fn walk_module(mut world: World, index: usize)
+  requires index < world.modules.len()
+  modifies world.modules[index] {
+  mut total: usize = 0
+  for line in world.modules[index].lines {
+    total += line.byte_len()
+  }
+  module := world.modules[index]
+  lines := module.lines + [f"walked {total}"]
+  world.modules[index] = Module { ...module, lines, walked: total }
+  ()
+}
+
+fn main(cap console: Console) {
+  mut world := World {
+    types: [],
+    modules: [Module {
+      name: f"module {index}",
+      lines: [f"line {line}" for line in 0..index],
+      walked: 0,
+    } for index in 0..64],
+  }
+  count := world.modules.len()
+  scope {
+    spawn settle_types(mut world)
+    for index in 0..count {
+      spawn walk_module(mut world, index)
+    }
+  }
+  mut walked: usize = 0
+  mut lines: usize = 0
+  for module in world.modules {
+    walked += module.walked
+    lines += module.lines.len()
+  }
+  console.print(f"types {world.types.len()}, walked {walked}, lines {lines}")
+}

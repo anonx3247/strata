@@ -342,6 +342,7 @@ use elaborate.state.{
   PendingOwned,
   RegionValue,
   ScopeMoved,
+  VariableUse,
   RegionTask,
   LockBody,
   Lent,
@@ -2869,7 +2870,16 @@ fn local_value(mut state: State, position: usize, binding: LocalBinding) -> Type
       message: f"a lambda can't capture the capability `{binding.name}`: give the lambda a `cap` parameter",
     )
   }
-  if binding.task < state.task_depth {
+  split := state.split_allowed.contains(binding.binder)
+  if split {
+    state.split_allowed = [held for held in state.split_allowed where held != binding.binder]
+  }
+  if state.scopes > 0 {
+    mut state.variable_uses.push(
+      VariableUse { binder: binding.binder, name: binding.name, position, split },
+    )
+  }
+  if binding.task < state.task_depth && !split {
     captured_by_task(mut state, position, binding)
   }
   if binding.depth < state.lambda_depth
@@ -9833,7 +9843,12 @@ fn scope_block(
     }
   }
   state.scopes += 1
+  uses_before := state.variable_uses.len()
   typed := infer(mut state, written: ending_in_a_statement(body), expected)
+  refuse_split_uses(mut state, from: uses_before)
+  if state.scopes == 1 {
+    state.variable_uses = []
+  }
   value := match expected {
     Some(wanted) => coerce(mut state, typed, expected: wanted, position: body.position),
     None => typed.expression,
@@ -9905,6 +9920,49 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   typed
 }
 
+/// The variables of the scope around a spawned call that it takes `mut` as whole arguments, `spawn f(mut x, …)` (SPEC.md 9.6, "Split among a scope's tasks"): each is given to the task in place, once.
+fn split_arguments(state: State, task: WrittenExpression) -> []usize {
+  mut found: []usize = []
+  match task.form {
+    WrittenApply { arguments, .. } => {
+      for argument in arguments {
+        if argument.mark == MarkedMutable {
+          match argument.value.form {
+            WrittenName { name } => match find_local(state, name) {
+              Some(binding) => if binding.mutable && binding.task == state.task_depth {
+                mut found.push(binding.binder)
+              },
+              None => (),
+            },
+            _ => (),
+          }
+        }
+      }
+    },
+    _ => (),
+  }
+  found
+}
+
+/// Refuses each use, from the `from`th on, of a variable some spawned call of the scope took `mut` whole: the scope's tasks hold it until the scope's end (SPEC.md 9.6, "Split among a scope's tasks").
+fn refuse_split_uses(mut state: State, from: usize) {
+  mut split: []usize = []
+  for each_use in state.variable_uses.drop(from) {
+    if each_use.split && !split.contains(each_use.binder) {
+      mut split.push(each_use.binder)
+    }
+  }
+  for each_use in state.variable_uses.drop(from) {
+    if !each_use.split && split.contains(each_use.binder) {
+      report(
+        mut state,
+        position: each_use.position,
+        message:  f"`{each_use.name}` is split among this scope's tasks (a `spawn` takes it `mut`): nothing else in the scope may use it until the scope's end (SPEC.md 9.6)",
+      )
+    }
+  }
+}
+
 /// Whether a variable is moved into an open scope (`scope move`, SPEC.md 9.6): read-only, and read by its tasks in place.
 fn moved_into_scope(state: State, binder: usize) -> Bool {
   state.scope_moved.any(held -> held.binder == binder)
@@ -9912,6 +9970,11 @@ fn moved_into_scope(state: State, binder: usize) -> Bool {
 
 /// Refuses a change to a variable moved into an open scope (SPEC.md 9.6), `how` the change.
 fn refuse_moved_change(mut state: State, position: usize, binding: LocalBinding, how: String) {
+  if state.scopes > 0 && !state.split_allowed.contains(binding.binder) {
+    mut state.variable_uses.push(
+      VariableUse { binder: binding.binder, name: binding.name, position, split: false },
+    )
+  }
   if moved_into_scope(state, binder: binding.binder) {
     report(
       mut state,
@@ -10569,7 +10632,10 @@ fn spawned(
     Some(place) => Some(check(mut state, written: place, expected: place_type)),
     None => None,
   }
+  outer_allowed := state.split_allowed
+  state.split_allowed = split_arguments(state, task)
   body := task_body(mut state, task)
+  state.split_allowed = outer_allowed
   if holds_identity(state, declared: body.type_) {
     message_7 := f"a task's value can't hold a `Ref` or a `Weak`, and this one is a `{show(state, declared: body.type_)}`: they are one task's (SPEC.md 10.6)"
     report(mut state, position, message: message_7)

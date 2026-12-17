@@ -203,9 +203,10 @@ example() {
   # an example with a proven-calls.txt is verified first, so its build reads
   # its proofs: each name the file lists is then called through the entry
   # that checks nothing (SPEC.md 7.6: a proven check never runs)
-  # (proven-ensures.txt and checked-ensures.txt likewise)
+  # (proven-ensures.txt and checked-ensures.txt likewise; verify-first.txt
+  # for a build that refuses what is not proven, a split among tasks)
   local verified=
-  for listed in proven-calls proven-ensures checked-ensures; do
+  for listed in proven-calls proven-ensures checked-ensures verify-first; do
     [ -f "$folder/$listed.txt" ] && verified=1
   done
   if [ -n "$verified" ]; then
