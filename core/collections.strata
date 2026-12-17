@@ -73,6 +73,13 @@ fn changeable[T](_list: []T) -> Bool {
   word_of(_list) != 0 && (counted_once(word_of(_list)) || held_once(_list))
 }
 
+/// Whether a list of `count` items may take one more where it is: its block counted once (`counted_once`) with room for it. `push`'s test; an arena's block goes to `room_for_one`.
+fn roomy[T](_list: []T, count: s64) -> Bool {
+  word_of(_list) != 0
+    && counted_once(word_of(_list))
+    && runtime_load(address: word_of(_list), offset: 1) != count
+}
+
 /// An array (SPEC.md 12.6): `[..]T` (`size` left out) has a length known while running, `[n]T` (`size` is `Some(n)`) exactly `n` elements: its makers `filled_array` and `fixed_of` ensure a block's length is `n`. One block in `Buffer`'s layout: the count of elements written, the length, then the elements packed at their own size (`packed_size`); the word 0 is the array of no elements. A part `a[i..j]` bound to a name is a copy in a block of its own; given to a call it is a view (`range_view_start`). Made and read through the runtime, never as a record.
 pub type Array[T, size: usize?] = { first: T } where match size {
   Some(n) => length_of(it) == word_of(n),
@@ -335,6 +342,23 @@ pub fn append_bytes_at(
   mut bytes.make_room(total: start + count)
   _ := runtime_copy_bytes(to: word_of(bytes) + HEADER_WORDS * 8 + start, from: address, count)
   set_count(mut bytes, start + count)
+}
+
+/// Adds `values` at the end of `bytes`, each as its `n / 8` bytes, the lowest first: one copy of the bytes the list holds them in (`item_bits`, a little-endian target).
+pub fn append_little_endian[n: (u8 where it % 8 == 0)](mut bytes: []u8, values: []Unsigned[n]) {
+  added := count_of(values)
+  if added == 0 {
+    return
+  }
+  moved := item_bytes(count: added, width: item_bits(items_of(values)))
+  start := count_of(bytes)
+  mut bytes.make_room(total: start + moved)
+  _ := runtime_copy_bytes(
+    to:    word_of(bytes) + HEADER_WORDS * 8 + start,
+    from:  word_of(values) + HEADER_WORDS * 8,
+    count: moved,
+  )
+  set_count(mut bytes, start + moved)
 }
 
 /// The eight bytes of a list from `offset` on as one word, the first the lowest: a list holds its bytes one after another (`item_bits`).
@@ -603,10 +627,18 @@ impl[T] []T {
     mut made.push(_item)
     made
   }
-  /// Adds an item at the end: where the list is when its block may be changed there (`changeable`) and has room, else in a block grown from it (held once) or copied from it.
+  /// Adds an item at the end: where the list is when its block is held once here and has room (`roomy`), else in a block grown from it or copied from it (`room_for_one`).
   pub fn push(mut self, _item: T)
     ensures self.len() == old self.len() + 1 {
     count := count_of(self)
+    if !roomy(self, count) {
+      mut self.room_for_one(count)
+    }
+    item_store(buffer: items_of(self), index: count, value: _item)
+    set_count(mut self, count + 1)
+  }
+  /// Makes the list's block of `count` items its own with room for one more: grown from it (held once) or copied from it, the room doubled up to `TAPER_ROOM` items and tapered past it.
+  fn room_for_one(mut self, count: s64 where 0 <= it < MEMORY_BOUND) {
     if !changeable(self) || runtime_load(address: word_of(self), offset: 1) == count {
       room: s64 = if count < 4 {
         8
@@ -621,8 +653,6 @@ impl[T] []T {
         self = copied(list: self, count, room)
       }
     }
-    item_store(buffer: items_of(self), index: count, value: _item)
-    set_count(mut self, count + 1)
   }
   /// Adds the items of `_items` at the end, in order: their bytes moved in one copy when the list ends on a byte, else item by item.
   pub fn append(mut self, _items: []T)

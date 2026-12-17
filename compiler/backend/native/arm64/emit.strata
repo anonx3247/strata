@@ -31,7 +31,7 @@ use backend.mir.{
   MultiplyOverflows,
   Whole,
   Narrow,
-  Float32,
+  NarrowFloat,
   Unaligned,
 }
 use backend.native.portable.assembly.{
@@ -659,7 +659,7 @@ fn access_of(width: MemoryWidth) -> Access {
   match width {
     Whole => Doubleword,
     Unaligned => Doubleword,
-    Float32 => Word32 { signed: false },
+    NarrowFloat { .. } => Word32 { signed: false },
     Narrow { size, signed } => if size == 32 {
       Word32 { signed }
     } else if size == 16 {
@@ -674,7 +674,7 @@ fn unit_bytes(width: MemoryWidth) -> u64 {
   match width {
     Whole => 8,
     Unaligned => 8,
-    Float32 => 4,
+    NarrowFloat { .. } => 4,
     Narrow { size, .. } => u64(size / 8),
   }
 }
@@ -880,7 +880,7 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       result_held := target(out, register: into, scratch: result_scratch())
       first_held := source(mut out, register: base, scratch: first_scratch())
       (address, units) := access_place(mut out, base: first_held, offset, width)
-      if width == Float32 {
+      if is_float(width) {
         put(
           mut out,
           word: float_load_store_word(
@@ -911,7 +911,7 @@ fn emitted_instruction(mut out: Emission, instruction: Instruction) {
       first_held := source(mut out, register: base, scratch: first_scratch())
       second_held := source(mut out, register: from, scratch: second_scratch())
       (address, units) := access_place(mut out, base: first_held, offset, width)
-      if width == Float32 {
+      if is_float(width) {
         to_float(mut out, float: 0, from: second_held)
         put(mut out, word: float_convert_word(into: 0, from: 0, into_size: 32, from_size: 64))
         put(
@@ -1192,5 +1192,13 @@ fn branched(instruction: Arm64, distance: s64?) -> Arm64 {
       _ => instruction,
     },
     None => instruction,
+  }
+}
+
+/// Whether a memory access is of a float (`f32`, the one the native backend selects).
+fn is_float(width: MemoryWidth) -> Bool {
+  match width {
+    NarrowFloat { .. } => true,
+    _ => false,
   }
 }

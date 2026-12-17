@@ -276,6 +276,10 @@ fn aligned(_value: u64, alignment: u64 where it > 0) -> u64 {
 
 /// Appends each of `values` in `width` bytes, least significant first.
 fn words(mut out: []u8, values: []u64, width: usize) {
+  if width == 8 {
+    append_little_endian(bytes: mut out, values)
+    return
+  }
   for value in values {
     mut rest := value
     for _ in 0..width {
