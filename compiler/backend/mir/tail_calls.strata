@@ -33,13 +33,14 @@ use backend.mir.{
   read_count,
   third_of,
 }
+use backend.mir.forwarding.plain_slots_forwarded
 use backend.mir.stages.{Stage, at_stage}
 use backend.mir.model.{World, Counts, run, agree}
 
 /// A program with the self tail calls of each routine made loops (`routine_looped`).
 pub fn self_tail_calls_looped(program: Program) -> Program {
   mut looped := program
-  looped.functions = [routine_looped(code) for code in program.functions]
+  looped.functions = [plain_slots_forwarded(code: routine_looped(code)) for code in program.functions]
   looped
 }
 

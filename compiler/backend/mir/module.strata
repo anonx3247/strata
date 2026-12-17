@@ -3190,6 +3190,46 @@ pub fn set_first(mut code: Code, at, value: usize) {
   mut code.words.put(index: 3 * at + 1, item: value | high_half(word) << 32)
 }
 
+/// Sets the second field of instruction `at`.
+pub fn set_second(mut code: Code, at, value: usize) {
+  word := code.words.item(3 * at + 1)
+  mut code.words.put(index: 3 * at + 1, item: low_half(word) | value << 32)
+}
+
+/// Sets the third field of instruction `at`.
+pub fn set_third(mut code: Code, at, value: usize) {
+  word := code.words.item(3 * at + 2)
+  mut code.words.put(index: 3 * at + 2, item: value | high_half(word) << 32)
+}
+
+/// Sets the value numbered `position` of those instruction `at` reads, in `read_at`'s order.
+pub fn set_read_at(mut code: Code, at, position: usize, value: ValueIndex) {
+  match opcode_at(code, at) {
+    AssembleOpcode | OnVectorsOpcode => mut code.extra.put(
+      index: first_of(code, at) + position,
+      item:  value.value,
+    ),
+    CallNamedOpcode => mut code.extra.put(index: second_of(code, at) + position, item: value.value),
+    CallAddressOpcode => if position == 0 {
+      set_first(mut code, at, value: value.value)
+    } else {
+      mut code.extra.put(index: second_of(code, at) + position - 1, item: value.value)
+    },
+    InsertWordOpcode | StoreOpcode | ReplaceOpcode => if position == 0 {
+      set_first(mut code, at, value: value.value)
+    } else {
+      set_third(mut code, at, value: value.value)
+    },
+    WordArithmeticOpcode | CompareOpcode | OverflowsOpcode | TakeOutOpcode | DropByOpcode => if position == 0 {
+      set_first(mut code, at, value: value.value)
+    } else {
+      set_second(mut code, at, value: value.value)
+    },
+    WriteSlotOpcode | SwapSlotOpcode => set_second(mut code, at, value: value.value),
+    _ => set_first(mut code, at, value: value.value),
+  }
+}
+
 /// Whether instruction `at` calls the routine named `name`.
 pub fn calls_named(code: Code, at: usize, name: String) -> Bool {
   opcode_at(code, at) == CallNamedOpcode && name_at(code, number: first_of(code, at)) == name

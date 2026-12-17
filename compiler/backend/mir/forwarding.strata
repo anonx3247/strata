@@ -1,0 +1,203 @@
+//! Plain values forwarded within a block, before counting: a read of a plain slot whose value the block already wrote or read stands for that value, each plain word constant is made once per block, and a write of a plain slot nothing reads is left out. A slot whose address is taken keeps all its reads and writes.
+
+use backend.mir.{
+  Code,
+  ValueIndex,
+  UnmarkedValue,
+  ReadSlotOpcode,
+  WriteSlotOpcode,
+  SwapSlotOpcode,
+  SlotAddressOpcode,
+  IntegerConstantOpcode,
+  ReturnValueEnding,
+  BranchEnding,
+  block_count,
+  instructions_of,
+  opcode_at,
+  defines_at,
+  gives_number,
+  first_of,
+  second_of,
+  constant_at,
+  read_at,
+  read_count,
+  set_read_at,
+  ending_at,
+  end_first_of,
+  type_number,
+  repeated_instruction,
+  moved_block,
+}
+
+/// The number standing for "no type known" among a code's type numbers.
+let NO_TYPE: usize = 1 << 40
+
+/// The code with each read of a plain slot that its block wrote or read before replaced by the value it holds, each plain word constant made once per block, and each write of a plain slot that nothing reads left out.
+pub fn plain_slots_forwarded(code: Code) -> Code {
+  if code.header.by_hand {
+    return code
+  }
+  values := code.value_kinds.len()
+  slots := code.slot_kinds.len()
+  mut plain: []Bool = [code.slot_kinds.item(slot) == 0 for slot in 0..slots]
+  mut any_plain_read := false
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      opcode := opcode_at(code, at)
+      if opcode == SlotAddressOpcode {
+        slot := first_of(code, at)
+        if slot < slots {
+          plain[slot] = false
+        }
+      } else if opcode == ReadSlotOpcode || opcode == IntegerConstantOpcode {
+        any_plain_read = true
+      }
+    }
+  }
+  if !any_plain_read {
+    return code
+  }
+  mut forwarded := code
+  mut type_of: []usize = [NO_TYPE for _ in 0..values]
+  mut position: usize = 0
+  for parameter in code.header.parameters {
+    if position < values {
+      type_of[position] = type_number(code: mut forwarded, type_: parameter)
+    }
+    position += 1
+  }
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      defined := defines_at(code, at).value
+      if defined < values {
+        type_of[defined] = gives_number(code, at)
+      }
+    }
+  }
+  mut forward: []usize = []
+  mut removed: Set[usize] = Set {}
+  mut known_value: []usize = [0 for _ in 0..slots]
+  mut known_block: []usize = [0 for _ in 0..slots]
+  for block in 0..block_count(code) {
+    mut constants: Dict[Int, usize] = Dict {}
+    for at in instructions_of(code, block) {
+      opcode := opcode_at(code, at)
+      defined := defines_at(code, at).value
+      if opcode == ReadSlotOpcode {
+        slot := first_of(code, at)
+        if slot < slots && plain.item(slot) {
+          if known_block.item(slot) == block + 1
+            && forwardable(code, values, value: defined)
+            && type_of.item(known_value.item(slot)) == gives_number(code, at)
+            && kind_of_value(code, value: known_value.item(slot)) == 0 {
+            forward_to(mut forward, values, from: defined, to: known_value.item(slot))
+            mut removed.insert(at)
+          } else {
+            known_value[slot] = defined
+            known_block[slot] = block + 1
+          }
+        }
+      } else if opcode == WriteSlotOpcode || opcode == SwapSlotOpcode {
+        slot := first_of(code, at)
+        if slot < slots && plain.item(slot) {
+          known_value[slot] = forwarded_value(forward, value: second_of(code, at))
+          known_block[slot] = block + 1
+        }
+      } else if opcode == IntegerConstantOpcode
+        && gives_number(code, at) == 0
+        && forwardable(code, values, value: defined) {
+        constant := constant_at(code, number: first_of(code, at))
+        match constants.get(constant) {
+          Some(first) => {
+            forward_to(mut forward, values, from: defined, to: first)
+            mut removed.insert(at)
+          },
+          None => mut constants.insert(key: constant, value: defined),
+        }
+      }
+    }
+  }
+  if forward.len() > 0 {
+    for block in 0..block_count(code) {
+      for at in instructions_of(code, block) {
+        for read in 0..read_count(code, at) {
+          value := read_at(code, at, position: read).value
+          if value < values && forward.item(value) != value {
+            set_read_at(code: mut forwarded, at, position: read, value: ValueIndex(forward.item(value)))
+          }
+        }
+      }
+      ending := ending_at(code, block)
+      if ending == ReturnValueEnding || ending == BranchEnding {
+        value := end_first_of(code, block)
+        if value < values && forward.item(value) != value {
+          mut forwarded.end_first.put(index: block, item: forward.item(value))
+        }
+      }
+    }
+  }
+  mut reads: []usize = [0 for _ in 0..slots]
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      opcode := opcode_at(code, at)
+      if (opcode == ReadSlotOpcode || opcode == SwapSlotOpcode) && !removed.contains(at) {
+        slot := first_of(code, at)
+        if slot < slots {
+          reads[slot] = reads.item(slot) + 1
+        }
+      }
+    }
+  }
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      if opcode_at(code, at) == WriteSlotOpcode {
+        slot := first_of(code, at)
+        if slot < slots && plain.item(slot) && reads.item(slot) == 0 {
+          mut removed.insert(at)
+        }
+      }
+    }
+  }
+  if removed.len() == 0 {
+    return forwarded
+  }
+  for block in 0..block_count(code) {
+    range := instructions_of(code, block)
+    if range.any(at -> removed.contains(at)) {
+      start := forwarded.opcodes.len()
+      for at in range {
+        if !removed.contains(at) {
+          repeated_instruction(code: mut forwarded, at)
+        }
+      }
+      moved_block(code: mut forwarded, block, start)
+    }
+  }
+  forwarded
+}
+
+/// Whether a value may be replaced by another: plain and unmarked, and no lent value.
+fn forwardable(code: Code, values: usize, value: usize) -> Bool {
+  value < values
+    && kind_of_value(code, value) == 0
+    && (code.value_marks.get(value) or UnmarkedValue) == UnmarkedValue
+    && !code.header.lent_values.contains(ValueIndex(value))
+}
+
+/// The kind number of `value`: 0 for a plain one.
+fn kind_of_value(code: Code, value: usize) -> usize {
+  code.value_kinds.get(value) or 0
+}
+
+/// What `value` stands for after forwarding.
+fn forwarded_value(forward: []usize, value: usize) -> usize {
+  forward.get(value) or value
+}
+
+/// Makes `from` stand for `to`, the list made the first time.
+fn forward_to(mut forward: []usize, values: usize, from, to: usize) {
+  if forward.len() == 0 {
+    forward = [value for value in 0..values]
+  }
+  forward[from] = to
+}
