@@ -4,6 +4,7 @@
 
 use backend.llvm.spent.spent
 use syntax.program.{Report, Unplaced, without_place}
+use solver_system.SolverSystem
 use std.io.Console
 use std.fs.Files
 use std.process.Process
@@ -78,6 +79,7 @@ fn build_through_llvm(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   if options.command != "build" && options.command != "run" {
@@ -92,8 +94,8 @@ fn build_through_llvm(
   }
   runtime := runtime_path(options, cap process)
   deciders := deciders_here(cap disk, cap process)
-  release := options.flags.contains("--release")
-  if release && !options.flags.contains("--no-verify") {
+  release := links_whole(options)
+  if options.flags.contains("--release") && !options.flags.contains("--no-verify") {
     _ := verify_packages(
       packages:  loaded.packages,
       files:     loaded.files,
@@ -105,6 +107,7 @@ fn build_through_llvm(
       cap console,
       cap disk,
       cap process,
+      cap system,
       cap clock,
     )
   }
@@ -385,6 +388,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   scope {
@@ -394,6 +398,7 @@ pub fn command(
       cap console,
       cap disk,
       cap process,
+      cap system,
       cap clock,
     )
   }
@@ -403,7 +408,7 @@ pub fn command(
 fn warmed_runtime(options: Options, cap disk: Files, cap process: Process) {
   if (options.command == "build" || options.command == "run")
     && !options.flags.contains("--jit")
-    && !options.flags.contains("--release") {
+    && !links_whole(options) {
     settings := match disk.read(options.folder + "/strata.toml") {
       Ok(found) => found,
       Err(_) => "",
@@ -432,6 +437,7 @@ fn built_with_runtime(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   quick := quick_build(options)
@@ -467,16 +473,21 @@ fn built_with_runtime(
       )
     },
   }
-  built_loaded(options, loaded, early, cap console, cap disk, cap process, cap clock)
+  built_loaded(options, loaded, early, cap console, cap disk, cap process, cap system, cap clock)
 }
 
 /// Whether a `build` may find its output already built before it decodes the packages it reads from the store: a plain `build` to an executable.
 fn quick_build(options: Options) -> Bool {
   options.command == "build"
-    && !options.flags.contains("--release")
+    && !links_whole(options)
     && !options.flags.contains("--certify")
     && !options.flags.contains("--emit-llvm")
     && !options.flags.contains("--check-mir")
+}
+
+/// Whether `build` links the program whole: `--release`, or `--whole` without verifying first.
+fn links_whole(options: Options) -> Bool {
+  options.flags.contains("--release") || options.flags.contains("--whole")
 }
 
 /// Where `build` writes its program.
@@ -555,6 +566,7 @@ fn built_loaded(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   if options.command == "precompile" {
@@ -628,6 +640,7 @@ fn built_loaded(
         cap console,
         cap disk,
         cap process,
+        cap system,
         cap clock,
       )
     }

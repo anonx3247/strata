@@ -187,7 +187,12 @@ pub type ProofError = {
   pub question: OracleQuestion? = None,
   /// The searches that failed on the way, which need no oracle's answer, by `kept_proofs.failure_key`.
   pub failed_searches: Dict[String, KeptFailure] = Dict {},
+  /// The goal `goal_shown` prints in place of `goal`, kept unprinted until a failure is read.
+  pub unshown: UnshownGoal? = None,
 }
+
+/// A goal and the library whose names print it.
+pub type UnshownGoal = { pub library: Library, pub goal: Goal }
 
 /// A goal asked of Z3: the SMT-LIB query, and the statement its `unsat` answer proves, closed over the goal's context.
 pub type OracleQuestion = { pub query: String, pub statement: Term }
@@ -831,6 +836,19 @@ pub type ReadHypotheses = {
 
 /// A proof error at `step` for `goal`: its statement, then each of its hypotheses on a line of its own.
 pub fn failed(library: Library, step: String, goal: Goal, reason: String) -> ProofError {
+  ProofError { step, goal: "", reason, unshown: UnshownGoal { library, goal } }
+}
+
+/// The goal `error` was given, printed: its statement, then each of its hypotheses on a line of its own.
+pub fn goal_shown(error: ProofError) -> String {
+  match error.unshown {
+    Some(unshown) => shown_goal(library: unshown.library, goal: unshown.goal),
+    None => error.goal,
+  }
+}
+
+/// `goal`'s statement, then each of its hypotheses on a line of its own.
+fn shown_goal(library: Library, goal: Goal) -> String {
   size := goal.context.len()
   mut shown := show(library, scope_: goal.names, term: goal.statement)
   for position in 0..size {
@@ -842,7 +860,7 @@ pub fn failed(library: Library, step: String, goal: Goal, reason: String) -> Pro
     name := goal.names.get(position) or "_"
     shown += f"\n    given {name}: {given}"
   }
-  ProofError { step, goal: shown, reason }
+  shown
 }
 
 /// A proof error for a kernel error at `step` for `goal`.

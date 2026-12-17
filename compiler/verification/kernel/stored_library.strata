@@ -1,16 +1,22 @@
-//! The kernel's base library kept in the store (SPEC.md 8.5): `decision_library` checked once per prover hash, written to `~/.cache/strata/store`, and read back without checking by later runs of the same prover.
+//! The kernel's base library kept in the store (SPEC.md 8.5): `decision_library` checked once per kernel and core hash, written to `~/.cache/strata/store`, and read back without checking by later runs of the same prover.
 
 use std.fs.Files
 use std.process.Process
 use syntax.codec.{TreeWriter, TreeReader, TreeDecode, TreeDecodeError, put_text, take_text}
-use verification.kernel.names.{Library, ProofError}
+use verification.kernel.names.{Library, ProofError, empty_library}
 use verification.kernel.decisions.decision_library
-use verification.prover_hash.prover_hash
+use verification.prover_hash.kernel_hash
+use verification.kernel.core_hash.core_hash
 
 /// The first text of a kept library, naming its layout.
-let LIBRARY_FORMAT: String = "strata kernel library 6"
+let LIBRARY_FORMAT: String = "strata kernel library 7"
 
-/// A library's bytes: the format, the prover's hash, then the library in the tree codec.
+/// What a kept library is found by: the hashes of the kernel and of its trusted core, which are all the library is made by.
+fn library_key() -> String {
+  f"{kernel_hash()}-{core_hash()}"
+}
+
+/// A library's bytes: the format, `library_key`, then the library in the tree codec.
 pub fn library_bytes(library: Library) -> []u8 {
   mut writer := TreeWriter {
     out: [],
@@ -20,12 +26,12 @@ pub fn library_bytes(library: Library) -> []u8 {
     types: Dict {},
   }
   put_text(mut writer, text: LIBRARY_FORMAT)
-  put_text(mut writer, text: prover_hash())
+  put_text(mut writer, text: library_key())
   library.encode(mut writer)
   writer.out
 }
 
-/// The library `bytes` hold, when they are a whole library of this format written by this prover.
+/// The library `bytes` hold, when they are a whole library of this format written by this kernel and core.
 pub fn library_of_bytes(bytes: []u8) -> Library? {
   mut reader := TreeReader {
     bytes,
@@ -37,7 +43,7 @@ pub fn library_of_bytes(bytes: []u8) -> Library? {
   }
   format := take_text(mut reader) except { return None }
   hash := take_text(mut reader) except { return None }
-  if format != LIBRARY_FORMAT || hash != prover_hash() {
+  if format != LIBRARY_FORMAT || hash != library_key() {
     return None
   }
   library := decoded_library(mut reader) except { return None }
@@ -52,14 +58,14 @@ fn decoded_library(mut reader: TreeReader) -> Library ! TreeDecodeError {
   TreeDecode.decode(mut reader)
 }
 
-/// The base library: read from the store when this prover kept it there, else checked by `decision_library` and kept. `STRATA_STORE=off`, or no `HOME`, checks it each time.
-pub fn kept_library(cap disk: Files, cap process: Process) -> Library ! ProofError {
-  home := process.variable("HOME") or { return decision_library() }
+/// The base library: read from the store when this kernel and core kept it there, else checked by `decision_library` from the proofs and checks `known` holds, and kept. `STRATA_STORE=off`, or no `HOME`, checks it each time.
+pub fn kept_library(known: Library, cap disk: Files, cap process: Process) -> Library ! ProofError {
+  home := process.variable("HOME") or { return decision_library(start: known) }
   if process.variable("STRATA_STORE") == Some("off") {
-    return decision_library()
+    return decision_library(start: known)
   }
   folder := home + "/.cache/strata/store"
-  path := f"{folder}/kernel-library-{prover_hash()}"
+  path := f"{folder}/kernel-library-{library_key()}"
   match disk.read_bytes(path) {
     Ok(bytes) => match library_of_bytes(bytes) {
       Some(kept) => return kept,
@@ -67,16 +73,20 @@ pub fn kept_library(cap disk: Files, cap process: Process) -> Library ! ProofErr
     },
     Err(_) => (),
   }
-  library := decision_library()!
+  library := decision_library(start: known)!
   _ := disk.make_folder(folder)
   written := path + ".writing"
+  base := empty_library()
   match disk.write_bytes(
     path:     written,
     contents: library_bytes(
       library: Library {
         ...library,
         kept_proofs: Dict {},
+        stored_proofs: base.stored_proofs,
+        stored_failures: base.stored_failures,
         kept_failures: Dict {},
+        stored_checks: base.stored_checks,
         kept_checks: [],
       },
     ),

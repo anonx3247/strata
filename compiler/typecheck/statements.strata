@@ -823,7 +823,7 @@ pub fn appended_to(
   value: WrittenExpression,
 ) -> WrittenExpression? {
   match form_of(state.solver.types, type_: binding.original) {
-    NamedForm { key, .. } => if key != state.core.list {
+    NamedForm { key, .. } => if key != state.core.list && key != state.core.string {
       return None
     },
     _ => return None,

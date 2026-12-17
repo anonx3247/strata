@@ -96,6 +96,8 @@ pub type Logic = {
   pub range_inclusive_name: String,
   /// The type definitions whose shape or refinement a sort was made from, by key text.
   pub touched: Dict[String, Id],
+  /// Each type's sort (`sort_of`) in `terms`, where its datatypes are declared and its definitions are in `touched`: emptied whenever `terms` is replaced.
+  pub sorts: Dict[Expression, Sort] = Dict {},
 }
 
 /// The start of the name of each datatype made from core's generic type of a name, written whole (`core_key`): its key and the bracket that opens its arguments. A text no name starts with when core has no such type.
@@ -328,8 +330,19 @@ fn named_sort(mut logic: Logic, key: Id, arguments: []Expression, whole: Express
   }
 }
 
-/// The sort of the values of a stored type.
+/// The sort of the values of a stored type, kept in `logic.sorts`.
 pub fn sort_of(mut logic: Logic, type_: Expression) -> Sort {
+  match logic.sorts.get(type_) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := sort_made(mut logic, type_)
+  mut logic.sorts.insert(key: type_, value: found)
+  found
+}
+
+/// `sort_of`, its datatypes declared.
+fn sort_made(mut logic: Logic, type_: Expression) -> Sort {
   logic_table := logic.index.table
   plain := unrefined(type_)
   found := match plain.form {

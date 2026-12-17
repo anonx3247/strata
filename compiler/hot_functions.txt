@@ -925,7 +925,6 @@ strata:verification.smt.terms.each_is
 strata:verification.smt.terms.first_sort
 strata:verification.smt.terms.form_hash
 strata:verification.smt.terms.form_head
-strata:verification.smt.terms.form_key
 strata:verification.smt.terms.function_named
 strata:verification.smt.terms.has_term
 strata:verification.smt.terms.hash_text

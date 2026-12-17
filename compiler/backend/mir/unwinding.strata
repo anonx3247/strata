@@ -316,11 +316,15 @@ pub fn routine_cleanups(
   if code.header.by_hand {
     return cleanups
   }
+  unwinding := unwinding_blocks(code, foreign: unwinds.foreign, stopping, calm)
+  if !unwinding.contains(true) {
+    return cleanups
+  }
   starts := held_at_starts(code)
   mut credits := no_credits(values: code.value_kinds.len())
   mut held := empty_rows(count: 1, slots: code.header.slots)
   for index in 0..block_count(code) {
-    if !code.header.uncounted.contains(index) {
+    if unwinding.item(index) {
       copy_row(into: mut held, from: starts, row: index)
       cleared_credits(mut credits)
       if index == 0 {
@@ -361,6 +365,14 @@ pub fn routine_cleanups(
     }
   }
   cleanups
+}
+
+/// Whether each block of a routine, counted (not in `uncounted`), holds an instruction that may unwind (`may_unwind_at`).
+fn unwinding_blocks(code: Code, foreign, stopping, calm: Set[String]) -> []Bool {
+  [!code.header.uncounted.contains(index)
+    && instructions_of(code, block: index).any(
+      at -> may_unwind_at(code, at, foreign, stopping, calm),
+    ) for index in 0..block_count(code)]
 }
 
 /// `cleanups` with each value moved where `shift` puts it: the calls they are by, and the values they drop. Slots stay.

@@ -171,10 +171,6 @@ use backend.llvm.text.{
   part_contents,
   FunctionUses,
   function_uses,
-  hashed,
-  followed_by,
-  TextHash,
-  HashedText,
 }
 use backend.llvm.llvm_c.{
   global_cell,
@@ -310,18 +306,18 @@ pub type BuildPlan = {
 }
 
 /// A function's uses, the hash of its mid-level IR (`hash`, fed from its fields), a piece of the program's identity, and that hash in decimal, a piece of its part's key (`part_key`).
-type RoutinePiece = { uses: FunctionUses, hash: HashedText, digest: String }
+type RoutinePiece = { uses: FunctionUses, hash: u64, digest: String }
 
 /// The piece of `function`, the `position`th.
 fn routine_piece(nothing: (), position: usize, code: Code) -> RoutinePiece {
   function := code
-  digest := f"{code.hash()}"
-  text := hashed(digest)
-  RoutinePiece {
-    uses: function_uses(code),
-    hash: HashedText { text: "", hash: text.hash, power: text.power },
-    digest,
-  }
+  hash := code.hash()
+  RoutinePiece { uses: function_uses(code), hash, digest: f"{hash}" }
+}
+
+/// A program's identity so far, followed by the hash of one more of its pieces.
+fn identity_followed_by(identity, piece: u64) -> u64 {
+  identity.wrapping_mul(1099511628211).wrapping_add(piece)
 }
 
 /// The declarations `text` with each function but LLVM's intrinsics declared `extern_weak`: a symbol no library defines is then null rather than an error, as a library compiled apart from any program declares C functions that only some programs call.
@@ -354,18 +350,18 @@ pub fn build_plan(
   }
     + running_heap_lines()
   pieces: []RoutinePiece = spread(context: (), items: program.functions, work: routine_piece)
-  mut identity := TextHash { hash: 0 }
+  mut identity: u64 = 0
   for text in program.texts {
-    identity = followed_by(before: identity, piece: hashed(text))
+    identity = identity_followed_by(identity, piece: text.hash())
   }
   for integer in program.integers {
-    identity = followed_by(before: identity, piece: hashed(f"{integer}"))
+    identity = identity_followed_by(identity, piece: integer.hash())
   }
-  identity = followed_by(before: identity, piece: hashed(declared))
+  identity = identity_followed_by(identity, piece: declared.hash())
   for piece in pieces {
-    identity = followed_by(before: identity, piece: piece.hash)
+    identity = identity_followed_by(identity, piece: piece.hash)
   }
-  identity = followed_by(before: identity, piece: hashed(program.entry))
+  identity = identity_followed_by(identity, piece: program.entry.hash())
   cut := parts >= 2 && program.functions.len() >= 2
   placement := placement_of(
     functions: program.functions,
@@ -391,7 +387,7 @@ pub fn build_plan(
     },
     hot: hot.len() > 0,
     allocator_last: cut && placement.allocator_last,
-    identity: Int(identity.hash / 4),
+    identity: Int(identity / 4),
     shares_instances,
   }
 }
@@ -1697,6 +1693,24 @@ fn memory_type(place: Place, width: MemoryWidth) -> LlvmType {
   }
 }
 
+/// The two words a load's address adds, when an instruction shortly before the load at `at` makes it as a wrapping sum: the load is then a `getelementptr` from the first, which LLVM's loop vectorizer reads as a pointer moving through memory, where an `inttoptr` of the sum it does not.
+fn summed_address(code: Code, at: usize, address: ValueIndex) -> (ValueIndex, ValueIndex)? {
+  mut back := at
+  mut steps := 0
+  while back > 0 && steps < 8 {
+    back -= 1
+    steps += 1
+    if defines_at(code, at: back) == address {
+      if opcode_at(code, at: back) == WordArithmeticOpcode
+        && operator_of(code, at: back) == WrappingAdd {
+        return (ValueIndex(first_of(code, at: back)), ValueIndex(second_of(code, at: back)))
+      }
+      return None
+    }
+  }
+  None
+}
+
 /// The address `offset` units of `width` after the word `address`.
 fn memory_place(place: Place, address: LlvmValue, offset: Int, width: MemoryWidth) -> LlvmValue {
   element_address(
@@ -2441,12 +2455,25 @@ fn instruction_value(place: Place, values: []LlvmValue, code: Code, at: usize) -
       address := ValueIndex(first_of(code, at))
       offset := second_of(code, at)
       width := width_of(code, at)
-      memory_at := memory_place(
-        place,
-        address: operand(place, values, index: address),
-        offset:  Int(offset),
-        width,
-      )
+      memory_at := match summed_address(code, at, address) {
+        Some((base, added)) => element_address(
+          builder: place.builder,
+          unit:    memory_type(place, width),
+          pointer: element_address(
+            builder: place.builder,
+            unit:    place.types.byte,
+            pointer: as_pointer(place, value: operand(place, values, index: base)),
+            index:   operand(place, values, index: added),
+          ),
+          index:   word_constant(place, value: Int(offset)),
+        ),
+        None => memory_place(
+          place,
+          address: operand(place, values, index: address),
+          offset:  Int(offset),
+          width,
+        ),
+      }
       match width {
         Whole => load(builder, type_: given, address: memory_at, alignment: 8),
         Unaligned => load(builder, type_: given, address: memory_at, alignment: 1),
