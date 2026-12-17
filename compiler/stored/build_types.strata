@@ -107,8 +107,11 @@ pub fn id_of_place(types: Types, place: u64) -> NodeId? {
   }
   module := usize(place >> 32)
   index := usize((place & 4294967295) - 1)
-  ids := types.module_ids.get(module)?
-  ids.get(index)
+  if module < types.module_ids.len() && index < types.module_ids[module].len() {
+    types.module_ids[module][index]
+  } else {
+    None
+  }
 }
 
 /// An overlay on `types` with nothing added.
