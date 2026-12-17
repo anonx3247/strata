@@ -6778,7 +6778,7 @@ fn lower_global_start_instance(mut l: Lowering, instance: Instance) {
   return_frame(mut l, mut f)
 }
 
-/// The address of a whole-word field of a record held inline at a place that has an address (`inline_record_address`): the field is changed where it is, so its value is never held twice while a callee changes it. A variable's slot gives its address only for a `counted` field: a plain one is written in the slot's value, which stays out of memory.
+/// The address of a whole-word field (or a record held inline in whole words) of a record held inline at a place that has an address (`inline_record_address`): the field is changed where it is, so its value is never held twice while a callee changes it. A variable's slot gives its address only for a `counted` field: a plain one is written in the slot's value, which stays out of memory.
 fn field_of_lent_record(
   mut l: Lowering,
   mut f: Frame,
@@ -6786,7 +6786,7 @@ fn field_of_lent_record(
   slot: FieldSlot,
   counted: Bool,
 ) -> ValueIndex? {
-  if slot.width < 64 || slot.aggregate {
+  if slot.width < 64 {
     return None
   }
   match inline_record_address(mut l, mut f, record, slots: counted) {
@@ -7123,7 +7123,7 @@ fn write_back_lent(mut l: Lowering, mut f: Frame, first: usize) {
   }
 }
 
-/// The address of a place's word, for a callee that changes the place. A narrow field is copied to a slot whose address is lent, and written back after the call (`write_back_lent`).
+/// The address of a place's word, for a callee that changes the place. A record held inline in whole words of a block is changed where it is; a narrow field is copied to a slot whose address is lent, and written back after the call (`write_back_lent`).
 fn place_address(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
   match place_word(mut l, mut f, place) {
     InSlot { slot } => {
@@ -7141,6 +7141,9 @@ fn place_address(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex
       emit_part_address(b: mut f.builder, gives: Word, block: address, offset)
     },
     InPackedWord { address, slot } => {
+      if slot.aggregate {
+        return word_after(mut f, address, words: slot.word)
+      }
       loaded := load_slot(mut f, address, slot)
       lent := kept(mut f, value: loaded)
       mut f.lent_back.push(LentField { place, slot: lent })
