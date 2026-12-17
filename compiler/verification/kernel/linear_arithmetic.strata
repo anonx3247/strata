@@ -24,7 +24,9 @@ use verification.kernel.core.{
   LessEqualMultiply,
   MultiplyZero,
   LessEqualCancel,
+  LessEqualTotal,
   spine,
+  lift,
   apply,
   add,
   multiply,
@@ -1006,12 +1008,7 @@ fn bounded(
         0
       }
       if slack < 0 {
-        return failed(
-          library,
-          step: "arithmetic",
-          goal,
-          reason: "the goal follows only by rounding to whole numbers, which this procedure doesn't do",
-        )
+        return by_totality(library, goal, tools, bounds, found, left, right, mut atoms)
       }
       mut lower_sum := IntegerLiteral(0)
       mut upper_sum := IntegerLiteral(slack)
@@ -1099,52 +1096,18 @@ fn bounded(
           ),
         }
       } else {
-        shift := multiply(left: IntegerLiteral(-1), right: lower_sum)
-        shifted := apply(
-          function:  Axiom(LessEqualAdd),
-          arguments: [lower_sum, upper_sum, shift, proof],
+        contradiction(
+          library,
+          goal,
+          tools,
+          bounds,
+          found,
+          target: less_equal(left, right),
+          lower_sum,
+          upper_sum,
+          proof,
+          mut atoms,
         )
-        zero := IntegerLiteral(0)
-        negative := IntegerLiteral(found.form.constant)
-        match ring_equal(tools, left: zero, right: add(left: lower_sum, right: shift), mut atoms) {
-          Some(left_equal) => match ring_equal(
-            tools,
-            left:  negative,
-            right: add(left: upper_sum, right: shift),
-            mut atoms,
-          ) {
-            Some(right_equal) => apply(
-              function:  LiteralNotLessEqual { left: 0, right: found.form.constant, level: 0 },
-              arguments: [
-                apply(
-                  function:  tools.rewritten,
-                  arguments: [
-                    add(left: lower_sum, right: shift),
-                    zero,
-                    add(left: upper_sum, right: shift),
-                    negative,
-                    left_equal,
-                    right_equal,
-                    shifted,
-                  ],
-                ),
-                less_equal(left, right),
-              ],
-            ),
-            None => failed(
-              library,
-              step: "arithmetic",
-              goal,
-              reason: "the combination found doesn't add up",
-            ),
-          },
-          None => failed(
-            library,
-            step: "arithmetic",
-            goal,
-            reason: "the combination found doesn't add up",
-          ),
-        }
       }
     },
     None => failed(
@@ -1422,4 +1385,150 @@ pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! Pro
       reason: "the goal is not a linear equality or inequality",
     ),
   }
+}
+
+/// The proof of `target` from the hypotheses `bounds` whose combination `found` sums to `0 <= c` for a negative `c`: `lower_sum <= upper_sum` (`proof`) is that sum.
+fn contradiction(
+  library: Library,
+  goal: Goal,
+  tools: Tools,
+  bounds: []Bound,
+  found: Constraint,
+  target, lower_sum, upper_sum, proof: Term,
+  mut atoms: []Term,
+) -> Term ! ProofError {
+  shift := multiply(left: IntegerLiteral(-1), right: lower_sum)
+  shifted := apply(function: Axiom(LessEqualAdd), arguments: [lower_sum, upper_sum, shift, proof])
+  zero := IntegerLiteral(0)
+  negative := IntegerLiteral(found.form.constant)
+  match ring_equal(tools, left: zero, right: add(left: lower_sum, right: shift), mut atoms) {
+    Some(left_equal) => match ring_equal(
+      tools,
+      left:  negative,
+      right: add(left: upper_sum, right: shift),
+      mut atoms,
+    ) {
+      Some(right_equal) => apply(
+        function:  LiteralNotLessEqual { left: 0, right: found.form.constant, level: 0 },
+        arguments: [
+          apply(
+            function:  tools.rewritten,
+            arguments: [
+              add(left: lower_sum, right: shift),
+              zero,
+              add(left: upper_sum, right: shift),
+              negative,
+              left_equal,
+              right_equal,
+              shifted,
+            ],
+          ),
+          target,
+        ],
+      ),
+      None => failed(
+        library,
+        step: "arithmetic",
+        goal,
+        reason: "the combination found doesn't add up",
+      ),
+    },
+    None => failed(
+      library,
+      step: "arithmetic",
+      goal,
+      reason: "the combination found doesn't add up",
+    ),
+  }
+}
+
+/// The proof of `left <= right` by cases on `LessEqualTotal`: where `right + 1 <= left`, that bound with `bounds` refutes itself by `found`, the combination that has the goal's negation last. Whole numbers are what make the negation `right + 1 <= left`, so no rounding is left.
+fn by_totality(
+  library: Library,
+  goal: Goal,
+  tools: Tools,
+  bounds: []Bound,
+  found: Constraint,
+  left, right: Term,
+  mut atoms: []Term,
+) -> Term ! ProofError {
+  above := less_equal(left: add(left: right, right: IntegerLiteral(1)), right: left)
+  mut inner_bounds: []Bound = []
+  for bound in bounds {
+    mut inner_bounds.push(
+      Bound {
+        proof: lift(term: bound.proof, amount: 1, cutoff: 0),
+        left: lift(term: bound.left, amount: 1, cutoff: 0),
+        right: lift(term: bound.right, amount: 1, cutoff: 0),
+      },
+    )
+  }
+  mut inner_bounds.push(
+    Bound {
+      proof: Variable(0),
+      left: lift(term: add(left: right, right: IntegerLiteral(1)), amount: 1, cutoff: 0),
+      right: lift(term: left, amount: 1, cutoff: 0),
+    },
+  )
+  target := lift(term: less_equal(left, right), amount: 1, cutoff: 0)
+  (lower_sum, upper_sum, proof) := summed(
+    tools,
+    bounds:      inner_bounds,
+    combination: found.combination,
+  )
+  refuted := contradiction(
+    library,
+    goal,
+    tools,
+    bounds: inner_bounds,
+    found,
+    target,
+    lower_sum,
+    upper_sum,
+    proof,
+    mut atoms,
+  )!
+  goal_statement := less_equal(left, right)
+  apply(
+    function:  Axiom(LessEqualTotal),
+    arguments: [
+      left,
+      right,
+      goal_statement,
+      Lambda { domain: goal_statement, body: Variable(0) },
+      Lambda { domain: above, body: refuted },
+    ],
+  )
+}
+
+/// The sum of `bounds` each taken as often as `combination` says (none for a count not above 0), as `lower_sum <= upper_sum` with its proof.
+fn summed(tools: Tools, bounds: []Bound, combination: []Int) -> (Term, Term, Term) {
+  mut lower_sum := IntegerLiteral(0)
+  mut upper_sum := IntegerLiteral(0)
+  mut proof := LiteralLessEqual { left: 0, right: 0 }
+  for index in 0..bounds.len() {
+    times := combination[index]
+    if times > 0 {
+      bound := bounds[index]
+      lower := multiply(left: IntegerLiteral(times), right: bound.left)
+      upper := multiply(left: IntegerLiteral(times), right: bound.right)
+      multiple := apply(
+        function:  Axiom(LessEqualMultiply),
+        arguments: [
+          bound.left,
+          bound.right,
+          IntegerLiteral(times),
+          LiteralLessEqual { left: 0, right: times },
+          bound.proof,
+        ],
+      )
+      proof = apply(
+        function:  tools.add_both,
+        arguments: [lower, upper, lower_sum, upper_sum, multiple, proof],
+      )
+      lower_sum = add(left: lower, right: lower_sum)
+      upper_sum = add(left: upper, right: upper_sum)
+    }
+  }
+  (lower_sum, upper_sum, proof)
 }

@@ -1,6 +1,6 @@
 //! The models of what core decides and computes, as kernel definitions with their lemmas: the order and equality of integers as `Bool` values, and core's `map`, `all` and `any` over a list. Untrusted: each definition and lemma is checked by `kernel_core` as it is added.
 
-use verification.kernel.core.{Inductive, Recursor}
+use verification.kernel.core.{Inductive, Recursor, Constant, with_opaque}
 use verification.kernel.names.{
   NamedTerm,
   Name,
@@ -737,12 +737,29 @@ fn with_list_functions(_library: Library) -> Library ! ProofError {
   )
 }
 
+/// `library` with the functions `names` opaque (`Environment.opaque`): unfolded only on literals, read elsewhere by their lemmas.
+pub fn with_kept_folded(library: Library, names: []String) -> Library {
+  mut environment := library.environment
+  for name in names {
+    match library.table.get(name) {
+      Some(Constant(id)) => {
+        environment = with_opaque(environment, id)
+      },
+      _ => (),
+    }
+  }
+  Library { ...library, environment }
+}
+
 /// The library the translation starts from: the integer lemmas, then the decisions and core's list functions.
 pub fn decision_library() -> Library ! ProofError {
   integers := full_library()!
   booleans := with_bool_lemmas(integers)!
   decisions := with_integer_decisions(booleans)!
-  divided := with_division(decisions)!
+  divided := with_kept_folded(
+    library: with_division(decisions)!,
+    names:   ["Integer.divide", "Integer.remainder"],
+  )
   listed := with_list_functions(divided)!
   counted := with_counting(listed)!
   appended := with_count_append(library: counted)!
@@ -5400,7 +5417,7 @@ pub fn integer_recursion_lemmas(
           proof: call(function: equation.2, arguments: [n, Name("recursion.held")]),
         },
         Unfold { functions: [name] },
-        Simplify { laws: [Name("recursion.counted")], once_only: false },
+        Simplify { laws: [Name("recursion.counted")], once_only: true },
       ],
     )!
     mut made.push(equation_name)
@@ -5436,12 +5453,10 @@ pub fn integer_recursion_lemmas(
         proof: [Decide(Arithmetic)],
       },
       Simplify {
-        laws: [
-          call(function: f"{name}.step", arguments: moved + [Name("recursion.above")]),
-          Name("recursion.back"),
-        ],
-        once_only: false,
+        laws: [call(function: f"{name}.step", arguments: moved + [Name("recursion.above")])],
+        once_only: true,
       },
+      Simplify { laws: [Name("recursion.back")], once_only: true },
     ],
   ) {
     Ok(larger) => {

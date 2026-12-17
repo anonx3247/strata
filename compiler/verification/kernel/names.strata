@@ -116,7 +116,33 @@ type Library = {
   pub loop_lemmas: Dict[String, []String],
   /// The definitions `normalize` has read already, kept so each is read once (`rewrite.with_foldings`).
   pub foldings: []Folding = [],
+  /// Proofs of laws found in this run and not yet in the store, by `kept_proofs.proof_key`.
+  pub kept_proofs: Dict[String, KeptProof] = Dict {},
+  /// Proofs of laws from the store, by `kept_proofs.proof_key`: shared, so a copy of the library does not copy them.
+  pub stored_proofs: Arc[Dict[String, KeptProof]] = arc {
+    Dict {}
+  },
+  /// Searches that failed under this prover, from the store, by `kept_proofs.failure_key`.
+  pub stored_failures: Arc[Dict[String, KeptFailure]] = arc {
+    Dict {}
+  },
+  /// Searches that failed in this run and need no oracle's answer, not yet in the store, by `kept_proofs.failure_key`.
+  pub kept_failures: Dict[String, KeptFailure] = Dict {},
+  /// The checks this core made before, from the store, by `core.check_key`.
+  pub stored_checks: Arc[Set[String]] = arc {
+    empty_set()
+  },
+  /// The checks this core made in this run, not yet in the store, by `core.check_key`.
+  pub kept_checks: []String = [],
 }
+
+/// Why a search failed, as kept between runs.
+pub derive TreeEncode, TreeDecode for
+type KeptFailure = { pub step: String, pub goal: String, pub reason: String }
+
+/// A law's proof kept between runs: the term, with each constant, inductive type, constructor and recursor numbered by its place in `names`.
+pub derive TreeEncode, TreeDecode for
+type KeptProof = { pub proof: Term, pub names: []String }
 
 /// A definition that may be folded back: the constant, how many arguments its value takes, and its value's body reduced at the head, with those arguments as the innermost variables.
 pub derive TreeEncode, TreeDecode for
@@ -129,6 +155,8 @@ pub type ProofError = {
   pub reason: String,
   /// The question the `nonlinear` step waits on Z3's answer to, when that is why it failed.
   pub question: OracleQuestion? = None,
+  /// The searches that failed on the way, which need no oracle's answer, by `kept_proofs.failure_key`.
+  pub failed_searches: Dict[String, KeptFailure] = Dict {},
 }
 
 /// A goal asked of Z3: the SMT-LIB query, and the statement its `unsat` answer proves, closed over the goal's context.

@@ -1,0 +1,6 @@
+//! The trusted core's hash, which keys the checks it remembers (`core.check_key`): `tools/core-hash.sh --write` writes it, and `tools/check.sh check` refuses it when it is not that of `verification.kernel.core`.
+
+/// The hash of the code hashes of the definitions of `verification.kernel.core`, as `tools/core-hash.sh` computes it.
+pub fn core_hash() -> String {
+  "b1d9ef6c35064f11"
+}
