@@ -62,7 +62,7 @@ use verification.ladder.{
   rung_number,
   statement_hash,
 }
-use verification.kernel.names.Library
+use verification.kernel.names.{Library, RunMemory}
 use verification.kernel.stored_library.kept_library
 use verification.kernel.kept_proofs.{
   read_kept_proofs,
@@ -2286,6 +2286,7 @@ fn kept_translator(
           checked
         },
         kept_checks: [],
+        run: RunMemory { proofs: mutex(Dict {}), checks: mutex(empty_set()) },
       }
     },
   }
