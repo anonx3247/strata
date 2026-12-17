@@ -28,7 +28,7 @@ fn main(cap console: Console) {
 `x := 3` declares an immutable variable, `mut x := 3` a mutable one; `x: Int = 3` gives the type. A top-level `let` is a constant. Names can't be shadowed.
 
 - `Int` is an integer of any size, `Real` an exact rational (a decimal literal is a `Real`). Machine integers `s1` to `s128` and `u1` to `u128`, `usize`, and the floats `f16`, `bf16`, `f32`, `f64` compile to machine arithmetic; an operation out of range panics, so each is an obligation for `verify`.
-- `[]T` is a list, `[..]T` an array of fixed length, `[n]T` an array of a length known while compiling, held inline. `Dict[K, V]` and `Set[T]` are hash tables.
+- `[]T` is a list, `[..]T` an array of fixed length, `[n]T` an array of a length known while compiling, held inline. `Dict[K, V]` and `Set[T]` are hash tables. `mut groups.entry(key, or: []).push(x)` changes a key's value where it is, adding it first when it is missing.
 - Records are named; fields are private to their module unless `pub`, and may have defaults.
 - Sums list members: records, wrappers and atoms. `match` must cover every member.
 - `distinct type` makes a new type over the same values; `where` refines one.
