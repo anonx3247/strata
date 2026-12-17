@@ -352,8 +352,15 @@ type Open = { request: Request, busy: usize, making: usize, shareable: Bool }
 /// What a translation read of the members a law keeps: the sums it took the members of, and whether it asked if `while` loops get lemmas.
 type Restriction = { sums: Set[Id], while_lemmas: Bool }
 
-/// A request made in this copy: its term, what it read of the members kept, and the requests it made in turn.
-type Answered = { term: NamedTerm, restriction: Restriction, through: []Request }
+/// Why a request can't be met, as every copy is told it.
+type Failure = { step: String, goal: String, reason: String }
+
+/// A request made in this copy: its term or why there is none, what it read of the members kept, and the requests it made in turn.
+type Answered = {
+  outcome:     NamedTerm ! Failure,
+  restriction: Restriction,
+  through:     []Request,
+}
 
 /// One change of the translator, as it happens.
 type Change =
@@ -372,7 +379,7 @@ type KeptChange =
 
 /// What a request changed in one copy, for the copies that keep the same members of the sums it read.
 type Translation = {
-  term:         NamedTerm,
+  outcome:      NamedTerm ! Failure,
   kept_members: [](Id, String),
   /// Whether `while` lemmas were skipped, when the translation asked.
   while_lemmas_skipped: Bool?,
@@ -842,7 +849,7 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
   match t.answered.get(request) {
     Some(known) => {
       log_request(mut t, request, read: known.restriction)
-      return known.term
+      return told(outcome: known.outcome)
     },
     None => {},
   }
@@ -900,29 +907,26 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
       if t.busy.len() != ended.busy {
         unshared(mut t)
       }
-      match made {
-        Ok(term) => {
+      match outcome_of(made) {
+        Some(outcome) => if outcome is Ok(_) || ended.shareable {
           made_request(
             mut t,
             request,
-            term,
+            outcome,
             start,
             shareable: ended.shareable,
             shared_key,
             translations,
           )
         },
-        Err(_) => (),
+        None => (),
       }
       made
     },
   }
   t.reading = joined_ids(first: outer_reading, second: t.reading)
-  if attempt is Ok(_) {
-    read := match t.answered.get(request) {
-      Some(known) => known.restriction,
-      None => no_restriction(),
-    }
+  if t.answered.get(request) is Some(known) {
+    read := known.restriction
     t.log = t.log.take(start)
     t.requested = outer_requested
     t.restriction = outer_restriction
@@ -937,6 +941,26 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
     t.requested = requested
   }
   attempt
+}
+
+/// The outcome of a request made in this copy, for the others: none when it waits on an oracle's answer.
+fn outcome_of(made: NamedTerm ! ProofError) -> (NamedTerm ! Failure)? {
+  match made {
+    Ok(term) => Some(Ok(term)),
+    Err(error) => if error.question is Some(_) {
+      None
+    } else {
+      Some(Err(Failure { step: error.step, goal: goal_shown(error), reason: error.reason }))
+    },
+  }
+}
+
+/// The outcome as the request's caller takes it.
+fn told(outcome: NamedTerm ! Failure) -> NamedTerm ! ProofError {
+  match outcome {
+    Ok(term) => term,
+    Err(failure) => ProofError { step: failure.step, goal: failure.goal, reason: failure.reason },
+  }
 }
 
 /// `first`, then each of `second` not in it.
@@ -954,7 +978,7 @@ fn joined_ids(first, second: []Id) -> []Id {
 fn made_request(
   mut t: Translator,
   request: Request,
-  term: NamedTerm,
+  outcome: NamedTerm ! Failure,
   start: usize,
   shareable: Bool,
   shared_key: (Request, (Bool, Bool)),
@@ -979,7 +1003,7 @@ fn made_request(
     }
   }
   restriction := t.restriction
-  answer(mut t, request, term, restriction, through, changes: facts_of(changes))
+  answer(mut t, request, outcome, restriction, through, changes: facts_of(changes))
   if !shareable || request is TruncatedOf(_) {
     return
   }
@@ -999,7 +1023,7 @@ fn made_request(
     mut kept_members_.push((sum, kept_text(mut t, key: sum)))
   }
   made_ := Translation {
-    term,
+    outcome,
     kept_members: kept_members_,
     while_lemmas_skipped: if read.while_lemmas {
       t.while_lemmas_skipped
@@ -1035,19 +1059,19 @@ fn facts_of(changes: []Change) -> []Learning {
 fn answer(
   mut t: Translator,
   request: Request,
-  term: NamedTerm,
+  outcome: NamedTerm ! Failure,
   restriction: Restriction,
   through: []Request,
   changes: []Learning,
 ) {
-  mut t.answered.insert(key: request, value: Answered { term, restriction, through })
+  mut t.answered.insert(key: request, value: Answered { outcome, restriction, through })
   for fact in changes {
     match fact {
       TypeKnown { key, id: made, info } => match made {
         Some(id) => if !t.answered.contains(TypeOf(id)) && t.types.contains(key) {
           mut t.answered.insert(
             key:   TypeOf(id),
-            value: Answered { term: Name(info.name), restriction, through: [request] },
+            value: Answered { outcome: Ok(Name(info.name)), restriction, through: [request] },
           )
         },
         None => (),
@@ -1141,7 +1165,7 @@ fn taken_in(
         t.library = with_kept(library: t.library, kept)!
       },
       KeptAsk(asked) => {
-        _ := provided_and_read(mut t, request: asked)!
+        _ := provided_and_read(mut t, request: asked)
       },
       KeptFact(fact) => {
         take_fact(mut t, fact)
@@ -1157,12 +1181,12 @@ fn taken_in(
   answer(
     mut t,
     request,
-    term:        translation.term,
+    outcome:     translation.outcome,
     restriction: Restriction { sums, while_lemmas: translation.while_lemmas_skipped is Some(_) },
     through:     translation.through,
     changes:     facts,
   )
-  translation.term
+  told(outcome: translation.outcome)
 }
 
 /// `provided`, with what a type or a function reads noted under its own name.
