@@ -7861,6 +7861,17 @@ fn bind_source_field_types(mut l: Lowering, locals: Dict[usize, KnownValue], rec
   }
 }
 
+/// Rebinds each field variable of a loop over `R.fields` (a read of the type `R`), `R` a type function's application, to the type its made field was made from: `f.get(r)` on an `R` has the type the checker gave it (`source_field_type`).
+fn bind_owner_field_types(mut l: Lowering, locals: Dict[usize, KnownValue], iterable: Expression) {
+  match iterable.form {
+    FieldAccess { record, .. } => {
+      owner := concrete(l, type_: record)
+      bind_source_field_types(mut l, locals, record: owner)
+    },
+    _ => (),
+  }
+}
+
 /// The name of a `Field` value known while compiling.
 fn known_field_name(value: KnownValue) -> String {
   match value.form {
@@ -8074,6 +8085,7 @@ fn lower_unrolled_for(
       Ok(Some(locals)) => {
         l.known = locals
         bind_known_types(mut l, locals)
+        bind_owner_field_types(mut l, locals, iterable)
         make_applied_types_in(mut l, node: ExpressionNode(body))
       },
       _ => report(mut l, message: "an unrolled `for`'s pattern does not take an item"),
@@ -12871,6 +12883,7 @@ fn lower_generated_arms(
       Ok(Some(locals)) => {
         l.known = locals
         bind_known_types(mut l, locals)
+        bind_owner_field_types(mut l, locals, iterable: generator.iterable)
         make_applied_types_in(mut l, node: ExpressionNode(arm.body))
       },
       _ => report(mut l, message: "an arm comprehension's pattern does not take an item"),
