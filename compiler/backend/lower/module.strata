@@ -2971,12 +2971,12 @@ fn word_wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
     && !l.boxed.contains(type_key(plain, table: l.index.table)) {
     return AsPointer
   }
+  concrete_payload := without_names(index: l.index, type_: concrete(l, type_: payload))
+  payload_sum := atom_owner(l, type_: concrete_payload) or concrete_payload
+  if atoms_only(l, type_: payload_sum) {
+    return InWord { signed: false }
+  }
   if same_key(left: member, right: core_key(index: l.index, name: "core:types.Some")) {
-    concrete_payload := without_names(index: l.index, type_: concrete(l, type_: payload))
-    payload_sum := atom_owner(l, type_: concrete_payload) or concrete_payload
-    if atoms_only(l, type_: payload_sum) {
-      return InWord { signed: false }
-    }
     if payload_in_word(l, type_: payload_sum)
       && !l.boxed.contains(payload_layout_key(l, payload: concrete_payload)) {
       return AsPayload
@@ -5626,7 +5626,14 @@ fn add_payload_text(
     _ => {
       add_literal(mut l, mut f, total, text: "(")
       loaded := unwrap(mut f, whole: 0, held)
-      add_word_text(mut l, mut f, total, type_: payload, loaded, debug)
+      shown := match entry_of(
+        index: l.index,
+        key:   head_key(payload) or Id { module_id: 0, id: 0 },
+      ) {
+        Some(AtomEntry { .. }) => atom_owner(l, type_: payload) or payload,
+        _ => payload,
+      }
+      add_word_text(mut l, mut f, total, type_: shown, loaded, debug)
       add_literal(mut l, mut f, total, text: ")")
     },
   }
@@ -11509,10 +11516,7 @@ fn lower_primitive(
         )
         _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: result, value: ok)
         end_block(b: mut f.builder, end: Jump(after), next: outside)
-        reason := core_tag(mut l, name: "core:numbers.OutOfRange")
-        atom := constant(b: mut f.builder, value: reason)
-        err_tag := core_tag(mut l, name: "core:types.Err")
-        err := make_block(mut l, mut f, tag: err_tag, values: [atom])
+        err := out_of_range(mut l, mut f)
         _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: result, value: err)
         end_block(b: mut f.builder, end: Jump(after), next: after)
         read_slot(mut f, slot: result)
@@ -11550,10 +11554,7 @@ fn lower_primitive(
         )
         _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: result, value: ok)
         end_block(b: mut f.builder, end: Jump(after), next: outside)
-        reason := core_tag(mut l, name: "core:numbers.OutOfRange")
-        atom := constant(b: mut f.builder, value: reason)
-        err_tag := core_tag(mut l, name: "core:types.Err")
-        err := make_block(mut l, mut f, tag: err_tag, values: [atom])
+        err := out_of_range(mut l, mut f)
         _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: result, value: err)
         end_block(b: mut f.builder, end: Jump(after), next: after)
         read_slot(mut f, slot: result)
@@ -11609,6 +11610,25 @@ fn int_of_wide(mut l: Lowering, mut f: Frame, value: ValueIndex, signed: Bool) -
   numbers_call(mut l, mut f, name: "int_add", arguments: [raised, low])
 }
 
+/// `Err(OutOfRange)`, held as `Err` of the atom is held (`wrapper_of`).
+fn out_of_range(mut l: Lowering, mut f: Frame) -> ValueIndex {
+  reason := core_tag(mut l, name: "core:numbers.OutOfRange")
+  atom := constant(b: mut f.builder, value: reason)
+  err_tag := core_tag(mut l, name: "core:types.Err")
+  held := match (
+    core_key(index: l.index, name: "core:types.Err"),
+    core_key(index: l.index, name: "core:numbers.OutOfRange"),
+  ) {
+    (Some(member), Some(atom_key)) => wrapper_of(
+      l,
+      member,
+      payload: Expression { type_: None, form: Global { key: atom_key } },
+    ),
+    _ => InBlock,
+  }
+  wrap(mut l, mut f, tag: err_tag, value: atom, held)
+}
+
 /// `Ok` of the machine integer of `width` bits (above 64), signed or not, an `Int` is, or `Err(OutOfRange)` when it is outside the type: the low 128 bits of the `Int`, narrowed to the width, fit when their `Int` is the one given.
 fn wide_of_int(
   mut l: Lowering,
@@ -11647,10 +11667,7 @@ fn wide_of_int(
   ok := wrap(mut l, mut f, tag: ok_tag, value: candidate_again, held: InWideBlock)
   _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: result, value: ok)
   end_block(b: mut f.builder, end: Jump(after), next: outside)
-  reason := core_tag(mut l, name: "core:numbers.OutOfRange")
-  atom := constant(b: mut f.builder, value: reason)
-  err_tag := core_tag(mut l, name: "core:types.Err")
-  err := make_block(mut l, mut f, tag: err_tag, values: [atom])
+  err := out_of_range(mut l, mut f)
   _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: result, value: err)
   end_block(b: mut f.builder, end: Jump(after), next: after)
   read_slot(mut f, slot: result)
