@@ -9130,7 +9130,7 @@ fn appended_to(
   value: WrittenExpression,
 ) -> WrittenExpression? {
   match binding.original {
-    TypeNamed { key, .. } => if key != state.core.list {
+    TypeNamed { key, .. } => if key != state.core.list && key != state.core.string {
       return None
     },
     _ => return None,
