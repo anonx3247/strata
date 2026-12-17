@@ -1690,6 +1690,24 @@ fn memory_type(place: Place, width: MemoryWidth) -> LlvmType {
   }
 }
 
+/// The two words a load's address adds, when an instruction shortly before the load at `at` makes it as a wrapping sum: the load is then a `getelementptr` from the first, which LLVM's loop vectorizer reads as a pointer moving through memory, where an `inttoptr` of the sum it does not.
+fn summed_address(code: Code, at: usize, address: ValueIndex) -> (ValueIndex, ValueIndex)? {
+  mut back := at
+  mut steps := 0
+  while back > 0 && steps < 8 {
+    back -= 1
+    steps += 1
+    if defines_at(code, at: back) == address {
+      if opcode_at(code, at: back) == WordArithmeticOpcode
+        && operator_of(code, at: back) == WrappingAdd {
+        return Some((ValueIndex(first_of(code, at: back)), ValueIndex(second_of(code, at: back))))
+      }
+      return None
+    }
+  }
+  None
+}
+
 /// The address `offset` units of `width` after the word `address`.
 fn memory_place(place: Place, address: LlvmValue, offset: Int, width: MemoryWidth) -> LlvmValue {
   element_address(
@@ -2434,12 +2452,25 @@ fn instruction_value(place: Place, values: []LlvmValue, code: Code, at: usize) -
       address := ValueIndex(first_of(code, at))
       offset := second_of(code, at)
       width := width_of(code, at)
-      memory_at := memory_place(
-        place,
-        address: operand(place, values, index: address),
-        offset:  Int(offset),
-        width,
-      )
+      memory_at := match summed_address(code, at, address) {
+        Some((base, added)) => element_address(
+          builder: place.builder,
+          unit:    memory_type(place, width),
+          pointer: element_address(
+            builder: place.builder,
+            unit:    place.types.byte,
+            pointer: as_pointer(place, value: operand(place, values, index: base)),
+            index:   operand(place, values, index: added),
+          ),
+          index:   word_constant(place, value: Int(offset)),
+        ),
+        None => memory_place(
+          place,
+          address: operand(place, values, index: address),
+          offset:  Int(offset),
+          width,
+        ),
+      }
       match width {
         Whole => load(builder, type_: given, address: memory_at, alignment: 8),
         Unaligned => load(builder, type_: given, address: memory_at, alignment: 1),
