@@ -4299,7 +4299,7 @@ fn call_extern(
             block := leaves_block(mut l, mut f, count: 1)
             held := emit_load(
               b:       mut f.builder,
-              gives:   machine_type(l, type_),
+              gives:   machine_type(l, type_: type_),
               address: given,
               offset:  0,
             )
@@ -4998,6 +4998,14 @@ fn lower_dynamic_instance(mut l: Lowering, instance: Instance, implemented: Id, 
         values:           arguments,
         method_arguments: [],
       )
+      match interface_at(instance.home) {
+        Some(interface) => retype(
+          b:     mut f.builder,
+          value: result,
+          type_: machine_type(l, type_: without_names(index: l.index, type_: interface.result)),
+        ),
+        None => {},
+      }
       slot := f.result_slot
       exit := f.exit_block
       _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot, value: result)
