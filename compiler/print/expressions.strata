@@ -2387,7 +2387,11 @@ pub fn block_form(site: Site, part: Placed, place: Place, lined: Bool) -> Docume
       for statement in statements {
         mut lines.push(statement_form(site, statement, start: next, place))
         last_is_expression = match statement {
-          Evaluate { .. } => true,
+          Evaluate { value: evaluated } => appended_form(
+            site,
+            part:   placed(written: evaluated, start: next),
+            around: inside(place),
+          ) is None,
           _ => false,
         }
         next += statement_size(statement)
@@ -2676,6 +2680,10 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
         }
       }
       if !site.settings.core {
+        match appended_form(site, part, around) {
+          Some(written) => return written,
+          None => (),
+        }
         match nested_place_form(typed_site: site, part, around) {
           Some(written) => return written,
           None => (),
@@ -3491,6 +3499,57 @@ fn is_proof_step(_statement: Statement) -> Bool {
 
 /// `mut a.b[i].c = v`: the assignment a block of statements is the stored
 /// form of, when the block assigns a nested place.
+/// `xs += ys`: the stored form `{ more := ys; mut xs.append(more) }`, with `more` a binder no program named.
+fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
+  match part.written.form {
+    Block { statements, result } => {
+      if statements.len() != 1 {
+        return None
+      }
+      start := part.start
+      (more, after) := match statements.get(0) {
+        Some(Bind { pattern, value }) => if pattern.form is (Binding { .. })
+          && local_name(site, index: start) == None {
+          (value, start + statement_size(Bind { pattern, value }))
+        } else {
+          return None
+        },
+        _ => return None,
+      }
+      match result.form {
+        Call { target, arguments } => {
+          key := named_key(target)?
+          if signature_of(site, key)?.name != "append" || arguments.len() != 2 {
+            return None
+          }
+          values := placed_in_order(
+            items: [arguments.item(0).value, arguments.item(1).value],
+            start: after,
+          )
+          match arguments.item(1).value.form {
+            Local { binder } => if binder != start {
+              return None
+            },
+            _ => return None,
+          }
+          if !(arguments.item(0).value.form is Local { .. }) {
+            return None
+          }
+          receiver := flat_text(site, part: values.item(0), place: around)
+          Sequence(
+            [
+              Words(receiver + " += "),
+              expression(site, part: placed(written: more, start: start + 1), place: around),
+            ],
+          )
+        },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
 fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document? {
   site := without_types(typed_site)
   match part.written.form {
