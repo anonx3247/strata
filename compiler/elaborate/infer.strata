@@ -3605,7 +3605,31 @@ fn nameless_binding(pattern: WrittenPattern) -> Bool {
   }
 }
 
-/// `mut xs[i].f(…)` as the block that lends the element to the call's receiver, as `lending` does an argument: None for any other call.
+/// The element `xs[i]` a receiver `xs[i]` or `xs[i].a.b` is in, the fields of the element: None when there is none or `i` is a range.
+fn lent_element(written: WrittenExpression) -> WrittenExpression? {
+  match written.form {
+    WrittenBracket { .. } => if range_index(written) is None {
+      written
+    } else {
+      None
+    },
+    WrittenMember { base, .. } => lent_element(written: base),
+    _ => None,
+  }
+}
+
+/// `written`, a receiver `lent_element` finds an element in, with that element replaced by `element`.
+fn with_element(written, element: WrittenExpression) -> WrittenExpression {
+  match written.form {
+    WrittenMember { base, name } => WrittenExpression {
+      ...written,
+      form: WrittenMember { base: with_element(written: base, element), name },
+    },
+    _ => element,
+  }
+}
+
+/// `mut xs[i].f(…)`, or `mut xs[i].a.b.f(…)` through fields of the element, as the block that lends the element to the call's receiver, as `lending` does an argument: None for any other call.
 fn receiver_lending(
   position: usize,
   mark: ArgumentMark,
@@ -3616,12 +3640,14 @@ fn receiver_lending(
     return None
   }
   (place, name) := match function.form {
-    WrittenMember { base, name } => if base.form is (WrittenBracket { .. })
-      && range_index(base) is None {
-      (base, name)
-    } else {
-      return None
+    WrittenMember { base, name } => match lent_element(written: base) {
+      Some(element) => (element, name),
+      None => return None,
     },
+    _ => return None,
+  }
+  receiver := match function.form {
+    WrittenMember { base, .. } => base,
     _ => return None,
   }
   lent := f"0lent{position}"
@@ -3655,7 +3681,10 @@ fn receiver_lending(
           function: WrittenExpression {
             position,
             annotation: None,
-            form: WrittenMember { base: name_of(lent), name },
+            form: WrittenMember {
+              base: with_element(written: receiver, element: name_of(lent)),
+              name,
+            },
           },
           arguments,
         },
@@ -7661,19 +7690,50 @@ fn block(
 ) -> Typed {
   mark := state.locals.len()
   mut stored: []Statement = list_with_room(room: statements.len())
-  for statement in statements {
-    state.exit_facts = []
-    mut stored.push(statement_node(mut state, written: statement))
-    is_test := match statement.form {
-      WrittenEvaluate { value } => value.form is WrittenIf { .. },
-      _ => false,
+  mut at: usize = 0
+  while at < statements.len() {
+    match written_back(state, statements, at) {
+      Some(back) => {
+        before := state
+        mut trial: []Statement = []
+        bind := statements.item(at)
+        lent := match bind.form {
+          WrittenBind { pattern, value } => WrittenStatement {
+            ...bind,
+            form: WrittenBind {
+              pattern,
+              value: WrittenExpression {
+                position: value.position,
+                annotation: None,
+                form: WrittenMarked { mark: MarkedMutable, value },
+              },
+            },
+          },
+          _ => bind,
+        }
+        state.lending_back = true
+        mut trial.push(next_statement(mut state, written: lent))
+        state.lending_back = false
+        mut clear := true
+        for between in at + 1..back.end + 1 {
+          made := next_statement(mut state, written: statements.item(between))
+          if between < back.end
+            && node_reads_or_leaves(node: walk.StatementNode(made), binder: back.binder) {
+            clear = false
+          }
+          mut trial.push(made)
+        }
+        if clear {
+          stored += trial
+          at = back.end + 1
+          continue
+        }
+        state = before
+      },
+      None => (),
     }
-    if is_test {
-      for fact in state.exit_facts {
-        narrow(mut state, fact)
-      }
-    }
-    state.exit_facts = []
+    mut stored.push(next_statement(mut state, written: statements.item(at)))
+    at += 1
   }
   value := match result {
     Some(result_written) => {
@@ -7718,6 +7778,85 @@ fn block(
   }
 }
 
+/// A statement of a block, and the facts an `if` statement leaves for the ones after it.
+fn next_statement(mut state: State, written: WrittenStatement) -> Statement {
+  state.exit_facts = []
+  made := statement_node(mut state, written)
+  is_test := match written.form {
+    WrittenEvaluate { value } => value.form is WrittenIf { .. },
+    _ => false,
+  }
+  if is_test {
+    for fact in state.exit_facts {
+      narrow(mut state, fact)
+    }
+  }
+  state.exit_facts = []
+  made
+}
+
+/// Where `mut v := xs[k]` at `at` is written back by `xs[k] = v`, and the binder of `xs`: `xs` a variable, `k` read from integers and variables no statement changes.
+type WrittenBack = { end: usize, binder: usize }
+
+fn written_back(state: State, statements: []WrittenStatement, at: usize) -> WrittenBack? {
+  (name, place) := match statements.item(at).form {
+    WrittenBind { pattern, value } => match pattern.form {
+      WrittenBinding { name, .. } => if pattern.annotation is None {
+        (name, value)
+      } else {
+        return None
+      },
+      _ => return None,
+    },
+    _ => return None,
+  }
+  binder := match place.form {
+    WrittenBracket { base, items } => match base.form {
+      WrittenName { name: base_name } => if items.len() == 1
+        && fixed_key(state, key: items.item(0)) {
+        find_local(state, name: base_name)?.binder
+      } else {
+        return None
+      },
+      _ => return None,
+    },
+    _ => return None,
+  }
+  for end in at + 1..statements.len() {
+    match statements.item(end).form {
+      WrittenAssign { place: written_place, value, .. } => if same_written(
+        left:  written_place,
+        right: place,
+      )
+        && value.form == (WrittenName { name }) {
+        return WrittenBack { end, binder }
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
+/// Whether a key is integers, operators and variables bound without `mut`: it reads the same wherever it is read.
+fn fixed_key(state: State, key: WrittenExpression) -> Bool {
+  match key.form {
+    WrittenName { name } => match find_local(state, name) {
+      Some(binding) => !binding.mutable,
+      None => false,
+    },
+    WrittenInteger { .. } => true,
+    WrittenOperator { operands, .. } => {
+      for operand in operands {
+        if !fixed_key(state, key: operand) {
+          return false
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
 fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
   position := written.position
   reads_before := state.region_reads.len()
@@ -7745,7 +7884,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
           && marked.form is WrittenBracket { .. },
         _ => false,
       }
-      if lent_index && !nameless_binding(pattern) {
+      if lent_index && !nameless_binding(pattern) && !state.lending_back {
         report(
           mut state,
           position: value.position,
@@ -9020,7 +9159,7 @@ fn appended_to(
   value: WrittenExpression,
 ) -> WrittenExpression? {
   match binding.original {
-    TypeNamed { key, .. } => if key != state.core.list {
+    TypeNamed { key, .. } => if key != state.core.list && key != state.core.string {
       return None
     },
     _ => return None,
