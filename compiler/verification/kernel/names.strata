@@ -128,6 +128,12 @@ type Library = {
   },
   /// Searches that failed in this run and need no oracle's answer, not yet in the store, by `kept_proofs.failure_key`.
   pub kept_failures: Dict[String, KeptFailure] = Dict {},
+  /// The checks this core made before, from the store, by `core.check_key`.
+  pub stored_checks: Arc[Set[String]] = arc {
+    empty_set()
+  },
+  /// The checks this core made in this run, not yet in the store, by `core.check_key`.
+  pub kept_checks: []String = [],
 }
 
 /// Why a search failed, as kept between runs.

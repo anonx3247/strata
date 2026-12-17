@@ -450,6 +450,28 @@ impl[K: TreeDecode + Hash + Eq, V: TreeDecode] TreeDecode for Dict[K, V] {
   }
 }
 
+impl[T: TreeEncode] TreeEncode for Set[T] {
+  fn encode(self, mut writer: TreeWriter) {
+    put_number(mut writer, value: u64(self.len()))
+    for item in self {
+      item.encode(mut writer)
+    }
+  }
+}
+
+impl[T: TreeDecode + Hash + Eq] TreeDecode for Set[T] {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    count_number := take_number(mut reader)!
+    count := usize(count_number)
+    mut made: Set[T] = empty_set()
+    for _ in 0..count {
+      item := T.decode(mut reader)!
+      mut made.insert(item)
+    }
+    Ok(made)
+  }
+}
+
 derived impl[T: Record] TreeEncode for T {
   fn encode(self, mut writer: TreeWriter) {
     for f in T.fields {

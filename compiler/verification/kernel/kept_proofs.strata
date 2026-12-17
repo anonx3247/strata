@@ -7,6 +7,7 @@ use bytes.sha256.{sha256, hexadecimal}
 use verification.kernel.core.{Term, Constant, Inductive, Constructor, Recursor, Pi, Lambda, Apply}
 use verification.kernel.names.{Library, KeptProof, KeptFailure, ProofError, show}
 use verification.prover_hash.prover_hash
+use verification.kernel.core_hash.core_hash
 
 /// The first text of a kept proof's file, naming its layout.
 let PROOF_FORMAT: String = "strata kernel proof 2"
@@ -289,5 +290,37 @@ pub fn keep_new_failures(found: Dict[String, KeptFailure], cap disk: Files, cap 
       },
       Err(_) => (),
     }
+  }
+}
+
+/// The folder of the checks this core made (`core.check_key`), each an empty file named by its key; None when the store is off or there is no `HOME`.
+fn checks_folder(cap process: Process) -> String? {
+  home := process.variable("HOME")?
+  if process.variable("STRATA_STORE") == Some("off") {
+    return None
+  }
+  home + "/.cache/strata/store/checked-" + core_hash()
+}
+
+/// Every check this core made, kept in the store, by key.
+pub fn read_kept_checks(cap disk: Files, cap process: Process) -> Set[String] {
+  mut checked: Set[String] = empty_set()
+  folder := checks_folder(cap process) or { return checked }
+  files := disk.list(folder) except { return checked }
+  for file in files {
+    mut checked.insert(file)
+  }
+  checked
+}
+
+/// Keeps each check of `found` in the store.
+pub fn keep_new_checks(found: []String, cap disk: Files, cap process: Process) {
+  folder := checks_folder(cap process) or return
+  if found.len() == 0 {
+    return
+  }
+  _ := disk.make_folder(folder)
+  for key in found {
+    _ := disk.write_bytes(path: folder + "/" + key, contents: [])
   }
 }

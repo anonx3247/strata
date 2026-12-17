@@ -9953,6 +9953,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
         t.read_for = restricted.read_for
         t.library.kept_proofs = restricted.library.kept_proofs
         t.library.kept_failures = restricted.library.kept_failures
+        t.library.kept_checks = restricted.library.kept_checks
         return Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false }
       },
       Err(error) => if error.step != "translate" {
