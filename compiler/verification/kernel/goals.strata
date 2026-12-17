@@ -60,6 +60,7 @@ use verification.kernel.core.{
   Constant,
 }
 use verification.kernel.names.{
+  goal_shown,
   NamedTerm,
   Name,
   Number,
@@ -130,7 +131,7 @@ fn law_added(
       result.0
     },
     Err(error) => {
-      mut failures.push(f"{name}: {error.step}: {error.reason}; goal: {error.goal}")
+      mut failures.push(f"{name}: {error.step}: {error.reason}; goal: {goal_shown(error)}")
       library
     },
   }
@@ -1026,7 +1027,7 @@ pub fn failures_of_all() -> []String {
       kernel_laws(library, mut failures)
     },
     Err(error) => {
-      mut failures.push(f"base library: {error.step}: {error.reason} ({error.goal})")
+      mut failures.push(f"base library: {error.step}: {error.reason} ({goal_shown(error)})")
     },
   }
   failures
