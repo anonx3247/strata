@@ -8946,37 +8946,47 @@ fn place_within(
         start:      past(start, count: size(ExpressionNode(list))),
       )
       step := footprint_key(mut walk, mut frame, key: value, width: 0, by_law: false)?
-      keys := match (steps.last()?, step) {
-        (IntoItem { index: named_index, .. }, IntoItem { index, .. }) => apply(
-          terms:     mut walk.logic.terms,
-          operator:  smt_terms.Equal,
-          arguments: [named_index, index],
-        ) except { return None },
-        (IntoItems { start: first, end, .. }, IntoItem { index, .. }) => if whole {
-          after_first := at_most(mut walk, low: first, high: index)?
-          before_end := apply(
-            terms:     mut walk.logic.terms,
-            operator:  smt_terms.Less,
-            arguments: [index, end],
-          ) except { return None }
-          both(mut walk, left: after_first, right: before_end)
-        } else {
-          return None
-        },
-        (IntoItems { start: first, end, .. }, IntoItems { start: from, end: to, .. }) => if whole {
-          zero := integer(terms: mut walk.logic.terms, value: 0)
-          after_first := at_most(mut walk, low: first, high: from)?
-          before_end := at_most(mut walk, low: to, high: end)?
-          ends_inside := both(mut walk, left: after_first, right: before_end)
-          counted := at_most(mut walk, low: zero, high: to)?
-          both(mut walk, left: ends_inside, right: counted)
-        } else {
-          return None
-        },
-        _ => return None,
-      }
+      keys := step_within(mut walk, named: steps.last()?, step, whole)?
       both(mut walk, left: lists, right: keys)
     },
+  }
+}
+
+/// When the index or range `step` is the index `named`, or inside the range `named` where the place named ends in it (`whole`), as a term.
+fn step_within(mut walk: Walk, named, step: FootprintStep, whole: Bool) -> Int? {
+  match (named, step) {
+    (IntoItem { index: named_index, .. }, IntoItem { index, .. }) => {
+      same := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Equal,
+        arguments: [named_index, index],
+      ) except { return None }
+      same
+    },
+    (IntoItems { start, end, .. }, IntoItem { index, .. }) => {
+      if !whole {
+        return None
+      }
+      after_start := at_most(mut walk, low: start, high: index)?
+      before_end := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Less,
+        arguments: [index, end],
+      ) except { return None }
+      both(mut walk, left: after_start, right: before_end)
+    },
+    (IntoItems { start, end, .. }, IntoItems { start: from, end: to, .. }) => {
+      if !whole {
+        return None
+      }
+      zero := integer(terms: mut walk.logic.terms, value: 0)
+      after_start := at_most(mut walk, low: start, high: from)?
+      before_end := at_most(mut walk, low: to, high: end)?
+      ends_inside := both(mut walk, left: after_start, right: before_end)
+      counted := at_most(mut walk, low: zero, high: to)?
+      both(mut walk, left: ends_inside, right: counted)
+    },
+    _ => None,
   }
 }
 
