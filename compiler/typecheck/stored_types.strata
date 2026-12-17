@@ -185,8 +185,8 @@ fn computes_value(types: Types, core: CoreKeys, type_: TypeId) -> Bool {
 }
 
 /// The type of the value written for an optional value parameter (`size: usize?`, SPEC.md 6.7); None for any other parameter.
-pub fn optional_value_type(types: Types, core: CoreKeys, type_: TypeId) -> TypeId? {
-  match form_of(types, type_) {
+pub fn optional_value_type(_types: Types, core: CoreKeys, type_: TypeId) -> TypeId? {
+  match form_of(_types, type_) {
     NamedForm { key, arguments } => if key == core.option {
       arguments.get(0)
     } else {
@@ -196,11 +196,11 @@ pub fn optional_value_type(types: Types, core: CoreKeys, type_: TypeId) -> TypeI
   }
 }
 
-/// How many type arguments a definition with these parameter types takes at least: all but its trailing optional value parameters (SPEC.md 6.7).
-pub fn required_arguments(types: Types, core: CoreKeys, parameter_types: []TypeId) -> usize {
+/// How many type arguments a definition with these parameter _types takes at least: all but its trailing optional value parameters (SPEC.md 6.7).
+pub fn required_arguments(_types: Types, core: CoreKeys, parameter_types: []TypeId) -> usize {
   mut required := parameter_types.len()
   while required > 0
-    && optional_value_type(types, core, type_: parameter_types[required - 1]) is Some(_) {
+    && optional_value_type(_types, core, type_: parameter_types[required - 1]) is Some(_) {
     required -= 1
   }
   required

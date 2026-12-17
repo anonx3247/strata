@@ -1,0 +1,16 @@
+//! Expressions checked: each once, against the type its place expects, its node written as it is checked.
+
+use interning.table.NodeId as TypeId
+use syntax.tree.Expression
+use syntax.written.WrittenExpression
+use typecheck.state.{State, Typed, unbuilt}
+
+/// Checks an expression against the type its place expects, putting in the constructor the types decide (SPEC.md 6.4, R2 and R3).
+pub fn check(mut state: State, written: WrittenExpression, expected: TypeId) -> Expression {
+  unbuilt(mut state, position: written.position, what: f"an expression for {expected.value}").expression
+}
+
+/// The expression and type of a written expression. `expected` is the type its place expects, when one is known.
+pub fn infer(mut state: State, written: WrittenExpression, expected: TypeId?) -> Typed {
+  unbuilt(mut state, position: written.position, what: f"an expression {expected is Some(_)}")
+}

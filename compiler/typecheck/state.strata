@@ -53,6 +53,8 @@ pub type State = {
   pub docs:         Dict[NodeKey, []String],
   pub comments:     Dict[NodeKey, []String],
   pub member_owner: Dict[Id, Id],
+  /// The place of the predicate of each refinement written in the module's interfaces, by its position.
+  pub predicate_places: Dict[usize, usize],
   /// What the definition at hand stands for, found while its interface is read.
   pub found:         [](Id, Meaning),
   pub found_impls:   []ImplMeaning,
@@ -163,6 +165,7 @@ pub fn state_for(
     docs: Dict {},
     comments: Dict {},
     member_owner: Dict {},
+    predicate_places: Dict {},
     found: [],
     found_impls: [],
     definition: Id { module_id, id: 1 },

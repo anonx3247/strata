@@ -92,6 +92,8 @@ pub type Types = {
   pub own:               Table[TypeForm],
   pub own_holds:         []Holds,
   pub own_predicates:    []Expression?,
+  /// Predicates of shared places checked since the types were shared.
+  pub filled: Dict[usize, Expression] = Dict {},
 }
 
 /// No type yet.
@@ -194,7 +196,9 @@ pub fn new_predicate(mut _types: Types) -> usize {
 /// Keeps the predicate checked for its place.
 pub fn keep_predicate(mut _types: Types, predicate: usize, checked: Expression) {
   shared := _types.shared_predicates.len()
-  if predicate >= shared && predicate - shared < _types.own_predicates.len() {
+  if predicate < shared {
+    mut _types.filled.insert(key: predicate, value: checked)
+  } else if predicate - shared < _types.own_predicates.len() {
     _types.own_predicates[predicate - shared] = Some(checked)
   }
 }
@@ -203,7 +207,10 @@ pub fn keep_predicate(mut _types: Types, predicate: usize, checked: Expression) 
 pub fn predicate_at(_types: Types, predicate: usize) -> Expression? {
   shared := _types.shared_predicates.len()
   if predicate < shared {
-    _types.shared_predicates[predicate]
+    match _types.shared_predicates[predicate] {
+      Some(checked) => checked,
+      None => _types.filled.get(predicate),
+    }
   } else {
     _types.own_predicates.get(predicate - shared) or None
   }

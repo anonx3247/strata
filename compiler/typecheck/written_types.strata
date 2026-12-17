@@ -1,0 +1,741 @@
+//! Written types (SPEC.md 6): each read for the type it stands for, with its node written where the stored tree holds one.
+
+use elaborate.builtin_keys.{CoreKeys, type_arithmetic_contract}
+use elaborate.world.{ContractEntry, Entry, FunctionEntry, MemberEntry, TypeEntry, module_or_prefix}
+use interning.table.NodeId as TypeId
+use syntax.tree.{AnyValue, Expression, ExpressionForm, Field, FunctionType, Global, Hole, Id, Integer, Large, Local, ModulePath, Parameter, RecordType, Refinement, SelfType, Small, SumType, TupleType, TypeApplication, numbered_path}
+use syntax.written.{CoreArray, CoreBoth, CoreCompare, CoreConcat, CoreConstant, CoreDict, CoreDisplayText, CoreEither, CoreEqual, CoreErr, CoreFalse, CoreGreater, CoreGreaterOrEqual, CoreItem, CoreLess, CoreLessOrEqual, CoreList, CoreNegated, CoreNone, CoreOk, CoreOpaque, CoreOperandIt, CoreOption, CoreRange, CoreRangeFrom, CoreRangeInclusive, CoreRangeTo, CoreResult, CoreSet, CoreSigned, CoreSome, CoreTrue, CoreUnsigned, CoreWhere, WrittenBracket, WrittenCore, WrittenDeclared, WrittenExpression, WrittenField, WrittenFunctionType, WrittenInteger, WrittenMember, WrittenName, WrittenOperator, WrittenParameter, WrittenRecordType, WrittenRefinement, WrittenSelfType, WrittenSumType, WrittenTupleType}
+use typecheck.expressions.check
+use typecheck.meanings.{Bound, FunctionShape, MemberMeant, TypeMeant, contract_meaning, function_meaning, meaning_of, name_of, type_meaning}
+use typecheck.questions.{allows, holds_identity, value_holds_function}
+use typecheck.relations.{arithmetic_value, is_arithmetic}
+use typecheck.state.{Obligation, State, Typed, boolean, core_type, count_node, failed, find_global, find_in_module, find_local, find_module, is_key, kind_type, leave_scope, make, not_built, plain_type, refuse, remember_structural, report, require_snake_case, show, unbuilt}
+use typecheck.stored_types.{optional_value_type, required_arguments}
+use typecheck.type_forms.{AnyValueForm, FieldForm, FunctionForm, GenericForm, NamedForm, OpenForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, TypeForm, Types, ValueForm, form_of, holds_of, keep_predicate, named_type, new_predicate, parts_of, type_for}
+
+/// The entry a written type name refers to.
+pub fn type_entry(mut state: State, written: WrittenExpression) -> Entry? {
+  match written.form {
+    WrittenName { name } => find_global(mut state, name),
+    WrittenMember { base, name } => match module_written(mut state, written: base) {
+      Some(module) => find_in_module(mut state, position: written.position, module, name),
+      None => None,
+    },
+    WrittenCore { item } => core_entry(state.core, item),
+    _ => None,
+  }
+}
+
+/// The module an expression before a `.` names: an import's module name, a module of core, `core.name`, or a module below one of these. None when it is a value. The module is noted as reached, with where it was written.
+pub fn module_written(mut state: State, written: WrittenExpression) -> ModulePath? {
+  found := module_named(mut state, written)?
+  own := state.module_scope.path.package
+  if found.package == "core" && found.path == ["runtime"] && own != "core" && own != "std" {
+    report(mut state, position: written.position, message: "only core and std reach `core.runtime`")
+  }
+  mut state.module_scope.reached.push((found, written.position))
+  found
+}
+
+fn module_named(mut state: State, written: WrittenExpression) -> ModulePath? {
+  match written.form {
+    WrittenName { name } => if find_local(state, name) is Some(_) {
+      None
+    } else {
+      find_module(mut state, name)
+    },
+    WrittenMember { base, name } => {
+      known := state.solver.meanings.modules
+      match module_named(mut state, written: base) {
+        Some(outer) => {
+          below := numbered_path(package: outer.package, path: outer.path + [name])
+          return if module_or_prefix(known, path: below) {
+            below
+          } else {
+            None
+          }
+        },
+        None => (),
+      }
+      match base.form {
+        WrittenName { name: package } => {
+          if find_local(state, name: package) is Some(_) {
+            return None
+          }
+          path := numbered_path(package, path: [name])
+          if module_or_prefix(known, path)
+            && (package == "core" || package == state.module_scope.path.package) {
+            path
+          } else {
+            None
+          }
+        },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+pub fn core_entry(_core: CoreKeys, item: CoreItem) -> Entry {
+  match item {
+    CoreOk => Entry { key: _core.ok, public: true, kind: MemberEntry },
+    CoreErr => Entry { key: _core.err, public: true, kind: MemberEntry },
+    CoreSome => Entry { key: _core.some, public: true, kind: MemberEntry },
+    CoreNone => Entry { key: _core.none, public: true, kind: MemberEntry },
+    CoreTrue => Entry { key: _core.true_atom, public: true, kind: MemberEntry },
+    CoreFalse => Entry { key: _core.false_atom, public: true, kind: MemberEntry },
+    CoreConcat => Entry { key: _core.concat, public: true, kind: FunctionEntry },
+    CoreDisplayText => Entry {
+      key: _core.display_text.method,
+      public: true,
+      kind: FunctionEntry,
+    },
+    CoreDict => Entry { key: _core.dict_function, public: true, kind: FunctionEntry },
+    CoreSet => Entry { key: _core.set_function, public: true, kind: FunctionEntry },
+    CoreOption => Entry { key: _core.option, public: true, kind: TypeEntry },
+    CoreList => Entry { key: _core.list, public: true, kind: TypeEntry },
+    CoreArray => Entry { key: _core.array, public: true, kind: TypeEntry },
+    CoreResult => Entry { key: _core.result, public: true, kind: TypeEntry },
+    CoreRange => Entry { key: _core.range_type, public: true, kind: TypeEntry },
+    CoreRangeInclusive => Entry {
+      key: _core.range_inclusive_type,
+      public: true,
+      kind: TypeEntry,
+    },
+    CoreRangeTo => Entry { key: _core.range_to_type, public: true, kind: TypeEntry },
+    CoreRangeFrom => Entry { key: _core.range_from_type, public: true, kind: TypeEntry },
+    CoreSigned => Entry { key: _core.signed_integer, public: true, kind: TypeEntry },
+    CoreUnsigned => Entry { key: _core.unsigned_integer, public: true, kind: TypeEntry },
+    CoreWhere => Entry { key: _core.where_type, public: true, kind: TypeEntry },
+    CoreCompare => Entry { key: _core.predicate_compare, public: true, kind: MemberEntry },
+    CoreBoth => Entry { key: _core.predicate_both, public: true, kind: MemberEntry },
+    CoreEither => Entry { key: _core.predicate_either, public: true, kind: MemberEntry },
+    CoreNegated => Entry { key: _core.predicate_negated, public: true, kind: MemberEntry },
+    CoreOpaque => Entry { key: _core.predicate_opaque, public: true, kind: MemberEntry },
+    CoreOperandIt => Entry { key: _core.operand_it, public: true, kind: MemberEntry },
+    CoreConstant => Entry { key: _core.operand_constant, public: true, kind: MemberEntry },
+    CoreEqual => Entry { key: _core.comparison_equal, public: true, kind: MemberEntry },
+    CoreLess => Entry { key: _core.comparison_less, public: true, kind: MemberEntry },
+    CoreLessOrEqual => Entry {
+      key: _core.comparison_less_or_equal,
+      public: true,
+      kind: MemberEntry,
+    },
+    CoreGreater => Entry { key: _core.comparison_greater, public: true, kind: MemberEntry },
+    CoreGreaterOrEqual => Entry {
+      key: _core.comparison_greater_or_equal,
+      public: true,
+      kind: MemberEntry,
+    },
+  }
+}
+
+/// How many type parameters a type or a member has.
+pub fn generics_of(_state: State, key: Id) -> usize {
+  match meaning_of(_state.solver.meanings, key) {
+    TypeMeant(meant) => meant.generics,
+    MemberMeant(member) => member.generics,
+    _ => 0,
+  }
+}
+
+/// A type's node being made.
+fn kind_node(mut state: State, position: usize, form: ExpressionForm) -> Expression {
+  type_ := kind_type(mut state)
+  make(mut state, position, type_, form)
+}
+
+/// A value argument's node being made, an `Int`.
+fn value_node(mut state: State, position: usize, form: ExpressionForm) -> Expression {
+  type_ := core_type(mut state, chosen: core -> core.int)
+  make(mut state, position, type_, form)
+}
+
+/// A type with its node, from its form and its node's form.
+fn typed_node(
+  mut state: State,
+  position: usize,
+  form: ExpressionForm,
+  meant: TypeForm,
+) -> Typed {
+  expression := kind_node(mut state, position, form)
+  Typed { expression, type_: type_for(mut state.solver.types, form: meant) }
+}
+
+/// A written type as the node the stored tree holds, and the type it stands for.
+pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
+  position := written.position
+  match written.form {
+    WrittenName { name } => {
+      for (index, generic) in state.generics.enumerate() {
+        if generic.name == name {
+          form: ExpressionForm = if generic.binder < 4294967296 {
+            Local { binder: generic.binder }
+          } else {
+            Hole { choices: [] }
+          }
+          return typed_node(mut state, position, form, meant: GenericForm { index })
+        }
+      }
+      applied_type(mut state, written, items: [])
+    },
+    WrittenMember { .. } => applied_type(mut state, written, items: []),
+    WrittenCore { .. } => applied_type(mut state, written, items: []),
+    WrittenBracket { base, items } => applied_type(mut state, written: base, items),
+    WrittenSelfType => match state.self_type {
+      Some(type_) => Typed {
+        expression: kind_node(mut state, position, form: SelfType),
+        type_,
+      },
+      None => refuse(
+        mut state,
+        position,
+        message: "`Self` is written only in a contract or an impl",
+      ),
+    },
+    WrittenTupleType { elements } => {
+      (nodes, types) := type_nodes(mut state, written: elements)
+      typed_node(
+        mut state,
+        position,
+        form:  TupleType { elements: nodes },
+        meant: TupleForm { elements: types },
+      )
+    },
+    WrittenRecordType { fields, open } => record_type(mut state, position, fields, open),
+    WrittenSumType { members, shared } => sum_type(mut state, position, members, shared),
+    WrittenFunctionType { parameters, result } => function_type(
+      mut state,
+      position,
+      parameters,
+      result,
+    ),
+    WrittenRefinement { base, predicate } => refined_type(mut state, position, base, predicate),
+    WrittenInteger { value } => match value {
+      Small(number) => Typed {
+        expression: value_node(mut state, position, form: Integer { value }),
+        type_: type_for(mut state.solver.types, form: ValueForm { value: number }),
+      },
+      Large(_) => refuse(
+        mut state,
+        position,
+        message: "a value argument is too large for any value parameter's type",
+      ),
+    },
+    WrittenOperator { operator, operands } => match type_arithmetic_contract(
+      core: state.core,
+      operator,
+    ) {
+      Some(contract_) => match operands {
+        [left, right] => arithmetic_argument(mut state, position, contract_, left, right),
+        _ => refuse(mut state, position, message: "a value argument's operator takes two operands"),
+      },
+      None => refuse(
+        mut state,
+        position,
+        message: "a value argument computes with `+`, `-`, `*`, `/` and `%` only",
+      ),
+    },
+    _ => refuse(
+      mut state,
+      position,
+      message: "a type is expected here (type functions and value arguments other than integers are not built yet)",
+    ),
+  }
+}
+
+/// Several written types, their nodes and what they stand for.
+fn type_nodes(mut state: State, written: []WrittenExpression) -> ([]Expression, []TypeId) {
+  mut nodes: []Expression = list_with_room(room: written.len())
+  mut types: []TypeId = list_with_room(room: written.len())
+  for each in written {
+    typed := type_node(mut state, written: each)
+    mut nodes.push(typed.expression)
+    mut types.push(typed.type_)
+  }
+  (nodes, types)
+}
+
+/// A structural record type, its fields in their names' order.
+fn record_type(
+  mut state: State,
+  position: usize,
+  fields: []WrittenField,
+  open: Bool,
+) -> Typed {
+  mut nodes: []Field = list_with_room(room: fields.len())
+  mut types: []FieldForm = list_with_room(room: fields.len())
+  for field in fields.sorted_by((one, other) -> one.name.compare(other.name) < 0) {
+    if types.any(earlier -> earlier.name == field.name) {
+      report(
+        mut state,
+        position: field.position,
+        message:  f"the field `{field.name}` is written twice",
+      )
+    }
+    require_snake_case(mut state, position: field.position, what: "a field", name: field.name)
+    typed := type_node(mut state, written: field.type_)
+    if field.default is Some(_) {
+      not_built(
+        mut state,
+        position: field.position,
+        what:     "a default in a structural record type",
+      )
+    }
+    id := remember_structural(mut state, position: field.position, name: field.name)
+    mut nodes.push(Field { id, public: true, type_: typed.expression, default: None })
+    _ := count_node(mut state)
+    mut types.push(FieldForm { id, name: field.name, type_: typed.type_ })
+  }
+  typed_node(
+    mut state,
+    position,
+    form:  RecordType { fields: nodes, open },
+    meant: RecordForm { fields: types, open },
+  )
+}
+
+/// A sum written where it is used.
+fn sum_type(
+  mut state: State,
+  position: usize,
+  members: []WrittenExpression,
+  shared: []WrittenField,
+) -> Typed {
+  if shared.len() > 0 {
+    report(mut state, position, message: "shared fields are written only in a type definition")
+  }
+  mut nodes: []Expression = list_with_room(room: members.len())
+  mut types: []TypeId = list_with_room(room: members.len())
+  for member in members {
+    typed := match member.form {
+      WrittenDeclared { name, payload, .. } => if payload is Some(_) {
+        refuse(
+          mut state,
+          position: member.position,
+          message:  f"`{name}` is declared here: a sum declares its members only in a type definition",
+        )
+      } else {
+        type_node(
+          mut state,
+          written: WrittenExpression {
+            position: member.position,
+            annotation: None,
+            form: WrittenName { name },
+          },
+        )
+      },
+      _ => type_node(mut state, written: member),
+    }
+    if (form_of(state.solver.types, type_: typed.type_) is GenericForm { .. }) {
+      report(
+        mut state,
+        position: member.position,
+        message:  "a type parameter in a sum is wrapped: write a member that holds it, `Replace(T)`",
+      )
+    }
+    mut nodes.push(typed.expression)
+    if !types.contains(typed.type_) {
+      mut types.push(typed.type_)
+    }
+  }
+  typed_node(
+    mut state,
+    position,
+    form:  SumType { members: nodes },
+    meant: SumForm { members: types },
+  )
+}
+
+fn function_type(
+  mut state: State,
+  position: usize,
+  parameters: []WrittenParameter,
+  result: WrittenExpression,
+) -> Typed {
+  mut nodes: []Parameter = list_with_room(room: parameters.len())
+  mut types: []ParameterForm = list_with_room(room: parameters.len())
+  for (place, parameter) in parameters.enumerate() {
+    name := if parameter.name == "" {
+      f"_{place}"
+    } else {
+      parameter.name
+    }
+    typed := match parameter.type_ {
+      Some(written_type) => type_node(mut state, written: written_type),
+      None => refuse(
+        mut state,
+        position: parameter.position,
+        message:  "a function type's parameter has a type",
+      ),
+    }
+    id := remember_structural(mut state, position: parameter.position, name)
+    mut nodes.push(
+      Parameter { id: id, type_: typed.expression, mode: parameter.mode, default: None },
+    )
+    _ := count_node(mut state)
+    mut types.push(ParameterForm { id, name, type_: typed.type_, mode: parameter.mode })
+  }
+  given := type_node(mut state, written: result)
+  typed_node(
+    mut state,
+    position,
+    form:  FunctionType { parameters: nodes, result: given.expression },
+    meant: FunctionForm { parameters: types, result: given.type_ },
+  )
+}
+
+/// `base where predicate`. The predicate has one place, taken the first time the type is read.
+fn refined_type(mut state: State, position: usize, base, predicate: WrittenExpression) -> Typed {
+  typed := type_node(mut state, written: base)
+  place := match state.predicate_places.get(position) {
+    Some(found) => found,
+    None => {
+      made := new_predicate(mut state.solver.types)
+      mut state.predicate_places.insert(key: position, value: made)
+      made
+    },
+  }
+  type_ := type_for(
+    mut state.solver.types,
+    form: RefinedForm { base: typed.type_, predicate: place },
+  )
+  if state.signatures_only {
+    return Typed { expression: typed.expression, type_ }
+  }
+  saved_type := state.it_type
+  saved_scratch := state.scratch
+  saved_node := state.next_node
+  state.it_type = Some(typed.type_)
+  state.scratch = false
+  count := state.locals.len()
+  expected := boolean(mut state)
+  condition := check(mut state, written: predicate, expected)
+  leave_scope(mut state, count)
+  state.it_type = saved_type
+  state.scratch = saved_scratch
+  if saved_scratch {
+    state.next_node = saved_node
+  }
+  keep_predicate(mut state.solver.types, predicate: place, checked: condition)
+  Typed {
+    expression: kind_node(
+      mut state,
+      position,
+      form: Refinement { base: typed.expression, predicate: condition },
+    ),
+    type_,
+  }
+}
+
+/// A value argument computed from others, `m * n` (SPEC.md 6.7): the type `Mul[m, n]`, the operator's contract applied to its operands, a value once both are.
+fn arithmetic_argument(
+  mut state: State,
+  position: usize,
+  contract_: Id,
+  left, right: WrittenExpression,
+) -> Typed {
+  before := state.next_node
+  first := value_argument(mut state, written: left, parameter_type: None)
+  second := value_argument(mut state, written: right, parameter_type: None)
+  match (
+    form_of(state.solver.types, type_: first.type_),
+    form_of(state.solver.types, type_: second.type_),
+  ) {
+    (ValueForm { value: one }, ValueForm { value: other }) => match arithmetic_value(
+      core:  state.core,
+      key:   contract_,
+      left:  one,
+      right: other,
+    ) {
+      Some(value) => {
+        state.next_node = before
+        return Typed {
+          expression: value_node(mut state, position, form: Integer { value: Small(value) }),
+          type_: type_for(mut state.solver.types, form: ValueForm { value }),
+        }
+      },
+      None => (),
+    },
+    _ => (),
+  }
+  generic := kind_node(mut state, position, form: Global { key: contract_ })
+  type_ := named_type(
+    mut state.solver.types,
+    key:       contract_,
+    arguments: [first.type_, second.type_],
+  )
+  Typed {
+    expression: value_node(
+      mut state,
+      position,
+      form: TypeApplication { generic, arguments: [first.expression, second.expression] },
+    ),
+    type_,
+  }
+}
+
+/// A type written by name, with its type arguments.
+pub fn applied_type(
+  mut state: State,
+  written: WrittenExpression,
+  items: []WrittenExpression,
+) -> Typed {
+  position := written.position
+  entry := type_entry(mut state, written) or {
+    match written.form {
+      WrittenName { name } => report(mut state, position, message: f"no type `{name}` is in scope"),
+      WrittenMember { name, .. } => report(
+        mut state,
+        position,
+        message: f"no type `{name}` is in that module",
+      ),
+      _ => report(mut state, position, message: "a type is expected here"),
+    }
+    return failed(mut state, position)
+  }
+  match entry.kind {
+    TypeEntry => (),
+    MemberEntry => (),
+    ContractEntry => match contract_value_problem(state, key: entry.key) {
+      Some(reason) => report(mut state, position, message: reason),
+      None => (),
+    },
+    _ => {
+      report(mut state, position, message: "this names a value where a type is expected")
+      return failed(mut state, position)
+    },
+  }
+  meant := type_meaning(state.solver.meanings, key: entry.key)
+  wanted := match contract_meaning(state.solver.meanings, key: entry.key) {
+    Some(info) => if items.len() == 0 {
+      0
+    } else {
+      info.generics - 1
+    },
+    None => generics_of(state, key: entry.key),
+  }
+  parameter_types := match meant {
+    Some(info) => info.parameter_types,
+    None => [],
+  }
+  required := if parameter_types.len() == wanted {
+    required_arguments(state.solver.types, core: state.core, parameter_types)
+  } else {
+    wanted
+  }
+  if items.len() > wanted || items.len() < required && items.len() > 0 {
+    name := name_of(state.solver.meanings, key: entry.key) or "?"
+    message := if required < wanted {
+      f"`{name}` takes {required} to {wanted} type arguments, and {items.len()} are written"
+    } else {
+      f"`{name}` takes {wanted} type arguments, and {items.len()} are written"
+    }
+    report(mut state, position, message)
+  }
+  generic := kind_node(mut state, position, form: Global { key: entry.key })
+  if items.len() == 0 {
+    if required > 0 {
+      name := name_of(state.solver.meanings, key: entry.key) or "?"
+      report(
+        mut state,
+        position,
+        message: f"`{name}` takes {wanted} type arguments, and 0 are written",
+      )
+    } else if wanted > 0 {
+      apply_type_function(mut state, position, function: entry.key, arguments: [])
+    }
+    return Typed { expression: generic, type_: plain_type(mut state, key: entry.key) }
+  }
+  mut nodes: []Expression = list_with_room(room: items.len())
+  mut arguments: []TypeId = list_with_room(room: items.len())
+  for (place, item) in items.enumerate() {
+    typed := value_argument(
+      mut state,
+      written:        item,
+      parameter_type: parameter_types.get(place),
+    )
+    mut nodes.push(typed.expression)
+    mut arguments.push(typed.type_)
+  }
+  if !state.signatures_only {
+    if entry.key == state.core.dict || entry.key == state.core.set {
+      refuse_unhashed(mut state, position, key: entry.key, hashed: arguments[0])
+    }
+    match meant {
+      Some(info) => require_bounds(
+        mut state,
+        position,
+        bounds:        info.bounds,
+        callee:        info.name,
+        instantiation: arguments,
+      ),
+      None => (),
+    }
+    apply_type_function(mut state, position, function: entry.key, arguments)
+  }
+  typed_node(
+    mut state,
+    position,
+    form:  TypeApplication { generic, arguments: nodes },
+    meant: NamedForm { key: entry.key, arguments },
+  )
+}
+
+/// Keeps each bound a type argument must meet, checked once every type of the definition is known.
+pub fn require_bounds(
+  mut state: State,
+  position: usize,
+  bounds: [][]Bound,
+  callee: String,
+  instantiation: []TypeId,
+) {
+  for (place, of_parameter) in bounds.enumerate() {
+    type_ := instantiation.get(place) or break
+    for bound in of_parameter {
+      mut state.obligations.push(Obligation { position, type_, bound, callee, instantiation })
+    }
+  }
+}
+
+/// Refuses a `Dict`'s or a `Set`'s key with no hash.
+fn refuse_unhashed(mut state: State, position: usize, key: Id, hashed: TypeId) {
+  reason := if value_holds_function(mut state, type_: hashed) {
+    "holds a function, which has no `Hash`"
+  } else if holds_identity(mut state, type_: hashed) {
+    "holds a `Ref` or a `Weak`, which has no hash"
+  } else {
+    return
+  }
+  name := name_of(state.solver.meanings, key) or "?"
+  shown := show(mut state, type_: hashed)
+  report(
+    mut state,
+    position,
+    message: f"a `{name}`'s keys are hashed, and `{shown}` {reason}",
+  )
+}
+
+/// When `function` is a type function and its arguments are known types, the shape it makes for them (SPEC.md 6.7).
+pub fn apply_type_function(
+  mut state: State,
+  position: usize,
+  function: Id,
+  arguments: []TypeId,
+) {
+  match type_meaning(state.solver.meanings, key: function) {
+    Some(info) => if info.shape == FunctionShape {
+      _ := unbuilt(mut state, position, what: f"a type function applied to {arguments.len()}")
+    },
+    None => (),
+  }
+}
+
+/// A type argument, or a value argument checked against its value parameter's type `parameter_type` when that is known: `_` for every value the type allows (SPEC.md 6.7).
+pub fn value_argument(
+  mut state: State,
+  written: WrittenExpression,
+  parameter_type: TypeId?,
+) -> Typed {
+  position := written.position
+  expected_type := match parameter_type {
+    Some(type_) => Some(
+      optional_value_type(state.solver.types, core: state.core, type_) or type_,
+    ),
+    None => None,
+  }
+  value_parameter := match expected_type {
+    Some(type_) => !is_key(state, type_, key: state.core.type_of_types),
+    None => false,
+  }
+  match written.form {
+    WrittenName { name } => if name == "_" {
+      if expected_type is Some(_) && !value_parameter {
+        return refuse(
+          mut state,
+          position,
+          message: "`_` stands for a value argument, never for a type",
+        )
+      }
+      return Typed {
+        expression: value_node(mut state, position, form: AnyValue),
+        type_: type_for(mut state.solver.types, form: AnyValueForm),
+      }
+    },
+    _ => (),
+  }
+  typed := type_node(mut state, written)
+  type_ := expected_type or { return typed }
+  if state.signatures_only {
+    return typed
+  }
+  match form_of(state.solver.types, type_: typed.type_) {
+    ValueForm { value } => if !value_parameter {
+      report(mut state, position, message: f"`{value}` is a value, and a type is expected here")
+    } else if !allows(mut state, type_, value) {
+      shown := show(mut state, type_)
+      report(
+        mut state,
+        position,
+        message: f"`{value}` is not a value of the parameter's type `{shown}`",
+      )
+    },
+    GenericForm { .. } => (),
+    OpenForm { .. } => (),
+    found => {
+      computed_value := match found {
+        NamedForm { key, .. } => is_arithmetic(core: state.core, key),
+        _ => false,
+      }
+      if value_parameter && !computed_value {
+        shown := show(mut state, type_)
+        report(mut state, position, message: f"a value of type `{shown}` is expected here")
+      }
+    },
+  }
+  typed
+}
+
+/// Why a contract can't be used as a type: one of its methods has type parameters of its own, or mentions `Self` other than as its receiver (SPEC.md 6.6). None when it can.
+pub fn contract_value_problem(_state: State, key: Id) -> String? {
+  meanings := _state.solver.meanings
+  info := contract_meaning(meanings, key)?
+  for method in info.methods {
+    found := function_meaning(meanings, key: method.key) or continue
+    if found.generics > info.generics {
+      return f"`{info.name}` can't be used as a type: its method `{method.name}` has type parameters of its own"
+    }
+    for (place, parameter) in found.parameters.enumerate() {
+      if (place > 0 || !found.has_self)
+        && mentions_self(_state.solver.types, type_: parameter.type_) {
+        return f"`{info.name}` can't be used as a type: its method `{method.name}` takes a `Self` other than its receiver"
+      }
+    }
+    if mentions_self(_state.solver.types, type_: found.result) {
+      return f"`{info.name}` can't be used as a type: its method `{method.name}` gives a `Self`"
+    }
+  }
+  None
+}
+
+/// Whether a type of a contract's method mentions `Self`, the contract's first type parameter.
+fn mentions_self(_types: Types, type_: TypeId) -> Bool {
+  if !holds_of(_types, type_).generic {
+    return false
+  }
+  form := form_of(_types, type_)
+  match form {
+    GenericForm { index } => index == 0,
+    _ => parts_of(form).any(part -> mentions_self(_types, type_: part)),
+  }
+}
+
+/// The type a written type stands for, where the stored tree holds no node for it: a binding's or an expression's annotation.
+pub fn annotation_type(mut state: State, written: WrittenExpression) -> TypeId {
+  saved_scratch := state.scratch
+  state.scratch = true
+  typed := type_node(mut state, written)
+  state.scratch = saved_scratch
+  typed.type_
+}
