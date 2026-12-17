@@ -1,11 +1,53 @@
 //! Subtyping and unification (SPEC.md 6.2, 6.4) over interned types.
 
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use syntax.tree.{Contravariant, Covariant, Id, Invariant, Mutable, Variance}
 use typecheck.builtin_keys.CoreKeys
 use typecheck.making.made_application
-use typecheck.meanings.{Bound, ContractMeant, DeriveBound, FunctionShape, ImplMeaning, Meanings, MemberMeant, PresentBound, RecordBound, RefinementShape, SumBound, TypeMeant, as_sum, declaring_sum, fields_of, flattened_members, is_sum, is_type_function, meaning_of}
-use typecheck.type_forms.{AnyValueForm, FieldForm, FunctionForm, GenericForm, NamedForm, OpenForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, TypeForm, Types, ValueForm, form_of, instantiated, is_open, named_type, parts_of, type_for, variable_type}
+use typecheck.meanings.{
+  Bound,
+  ContractMeant,
+  DeriveBound,
+  FunctionShape,
+  ImplMeaning,
+  Meanings,
+  MemberMeant,
+  PresentBound,
+  RecordBound,
+  RefinementShape,
+  SumBound,
+  TypeMeant,
+  as_sum,
+  declaring_sum,
+  fields_of,
+  flattened_members,
+  is_sum,
+  is_type_function,
+  meaning_of,
+}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FieldForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  ParameterForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  TypeForm,
+  Types,
+  ValueForm,
+  form_of,
+  instantiated,
+  is_open,
+  named_type,
+  parts_of,
+  type_for,
+  variable_type,
+}
 
 /// What unification has found: the type of each variable that has one, and which variables stand for a literal's type. Every change is logged while a mark is open, so `undo` can take it back.
 pub type Solver = {
@@ -17,8 +59,10 @@ pub type Solver = {
   pub cyclic:   Bool,
   /// The head of each type with no variable asked for so far, by its number: the head's number plus 1, or 0.
   pub heads: []u32,
-  log:       []Change,
-  open:      usize,
+  /// Whether the type a type function makes was asked for before any could be made.
+  pub unmade_met: Bool,
+  log:            []Change,
+  open:           usize,
 }
 
 /// What a change to a solver replaced.
@@ -39,6 +83,7 @@ pub fn solver_over(_types: Types, meanings: Meanings) -> Solver {
     decimal: [],
     cyclic: false,
     heads: [],
+    unmade_met: false,
     log: [],
     open: 0,
   }

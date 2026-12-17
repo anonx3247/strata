@@ -30,7 +30,10 @@ pub fn made_application(mut _solver: Solver, type_: TypeId) -> TypeId {
     || _solver.meanings.made.contains(applied) {
     return applied
   }
-  index := _solver.meanings.index or { return applied }
+  index := _solver.meanings.index or {
+    _solver.unmade_met = true
+    return applied
+  }
   match form_of(_solver.types, type_: applied) {
     NamedForm { key, arguments } => match making(
       solver: mut _solver,

@@ -1,11 +1,25 @@
 //! What each name a check can see stands for: for each module a table by id, read the same way from a dependency's stored interface and from the package's own.
 
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use stored.index.Index
 use syntax.tree.{Expression, Id, ModulePath, Modules, ParameterMode, Variance, path_of}
 use typecheck.builtin_keys.CoreKeys
 use typecheck.names.{Entry, no_key}
-use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, RecordForm, RefinedForm, SumForm, TupleForm, Types, all_instantiated, form_of, instantiated, named_type, type_for}
+use typecheck.type_forms.{
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  Types,
+  all_instantiated,
+  form_of,
+  instantiated,
+  named_type,
+  type_for,
+}
 
 /// Every name of the build by module, and the impls and methods found by what they are for.
 pub type Meanings = {
@@ -675,20 +689,12 @@ fn settle_member_bounds(mut _types: Types, mut meanings: Meanings) {
     for at in 0..meanings.meant[module].len() {
       match meanings.meant[module][at] {
         TypeMeant(meant) => if names_a_sum(meanings, bounds: meant.bounds) {
-          meanings.meant[module][at] = TypeMeant(
-            TypeMeaning {
-              ...meant,
-              bounds: member_bounds(mut _types, meanings, bounds: meant.bounds),
-            },
-          )
+          bounds := member_bounds(mut _types, meanings, bounds: meant.bounds)
+          meanings.meant[module][at] = TypeMeant(TypeMeaning { ...meant, bounds })
         },
         FunctionMeant(meant) => if names_a_sum(meanings, bounds: meant.bounds) {
-          meanings.meant[module][at] = FunctionMeant(
-            FunctionMeaning {
-              ...meant,
-              bounds: member_bounds(mut _types, meanings, bounds: meant.bounds),
-            },
-          )
+          bounds := member_bounds(mut _types, meanings, bounds: meant.bounds)
+          meanings.meant[module][at] = FunctionMeant(FunctionMeaning { ...meant, bounds })
         },
         _ => (),
       }

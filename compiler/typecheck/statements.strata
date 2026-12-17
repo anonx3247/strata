@@ -75,6 +75,8 @@ use typecheck.memory.{arc_bound, arena_writes, region_parts_kept, region_valued}
 use typecheck.names.{FunctionEntry, MemberEntry, no_key}
 use typecheck.operators.{operator_call, operator_result}
 use typecheck.questions.{
+  fields_in,
+  top,
   bound_contracts,
   close_unknowns,
   compile_time_only,
@@ -88,6 +90,12 @@ use typecheck.questions.{
 }
 use typecheck.relations.{commit, fresh_types, head, mark, undo, unify}
 use typecheck.rewritten.{
+  Ahead,
+  with_keys_ahead,
+  names_or_leaves,
+  written_binding,
+  written_name,
+  written_statement,
   appended_block,
   arm_names_or_leaves,
   has_bracket,
@@ -335,7 +343,10 @@ pub fn statement_node(mut state: State, written: WrittenStatement) -> Statement 
           type_ := annotation_type(mut state, written: annotation)
           Typed { expression: check(mut state, written: value, expected: type_), type_ }
         },
-        None => {
+        None => if state.bound_type is Some(type_) {
+          state.bound_type = None
+          Typed { expression: check(mut state, written: value, expected: type_), type_ }
+        } else {
           given := infer(mut state, written: value, expected: None)
           default_literals(mut state, type_: given.type_)
           plain := unrefined_type(mut state, type_: given.type_)
@@ -603,7 +614,7 @@ pub fn bind_size(mut state: State, written: WrittenPattern) -> usize? {
     WrittenRecordPattern { named: record_name, fields, .. } => {
       mut total: usize = 1
       match record_name {
-        Some(written_name) => match type_entry(mut state, written: written_name) {
+        Some(named) => match type_entry(mut state, written: named) {
           Some(entry) => if entry.kind == MemberEntry {
             total = 2
           },
@@ -708,10 +719,7 @@ pub fn assignment(
     _ => (),
   }
   if nested {
-    statements := place_statements(position, place, value, depth: 1)
-    return Evaluate {
-      value: block(mut state, position, statements, result: None, expected: None).expression,
-    }
+    return nested_assignment(mut state, position, root, place, value)
   }
   match place.form {
     WrittenName { .. } => {
@@ -842,6 +850,83 @@ pub fn appended_to(
       }
     } else {
       None
+    },
+    _ => None,
+  }
+}
+
+/// An assignment to an item inside an item. What reads the variable the place starts from, or may leave the function, is worked out before any item is taken out: in `grid[i][j] = grid[i][k] + 1` the value, then `grid[i]` taken out, changed and set back.
+fn nested_assignment(
+  mut state: State,
+  position: usize,
+  root: Variable?,
+  place, value: WrittenExpression,
+) -> Statement {
+  name := match root {
+    Some(binding) => binding.name,
+    None => "",
+  }
+  mut ahead: []Ahead = []
+  settled_place := with_keys_ahead(place, root: name, mut ahead)
+  keys := ahead.len()
+  settled_value := if names_or_leaves(written: value, name) {
+    mut ahead.push(Ahead { name: "0value", value })
+    written_name(position: value.position, given: "0value")
+  } else {
+    value
+  }
+  locals_before := state.locals.len()
+  mut stored: []Statement = list_with_room(room: ahead.len())
+  for (at, each) in ahead.enumerate() {
+    state.bound_type = if at == keys {
+      place_type(mut state, place)
+    } else {
+      None
+    }
+    statement := written_statement(
+      position: each.value.position,
+      form:     WrittenBind {
+        pattern: written_binding(position: each.value.position, given: each.name, mutable: false),
+        value: each.value,
+      },
+    )
+    mut stored.push(next_statement(mut state, written: statement))
+  }
+  statements := place_statements(position, place: settled_place, value: settled_value, depth: 1)
+  assigned := block(mut state, position, statements, result: None, expected: None).expression
+  leave_scope(mut state, count: locals_before)
+  match assigned.form {
+    Block { statements: after, result } => Evaluate {
+      value: Expression { ...assigned, form: Block { statements: stored + after, result } },
+    },
+    _ => Evaluate { value: assigned },
+  }
+}
+
+/// The type of a place's value where its variable, its fields and its lists' items give it; None for any other place.
+fn place_type(mut state: State, place: WrittenExpression) -> TypeId? {
+  match place.form {
+    WrittenName { name } => find_local(state, name)?.original,
+    WrittenMember { base, name } => {
+      holder := place_type(mut state, place: base)?
+      for field in fields_in(mut state, type_: holder)? {
+        if field.name == name {
+          return field.type_
+        }
+      }
+      None
+    },
+    WrittenBracket { base, .. } => {
+      holder := place_type(mut state, place: base)?
+      list := state.core.list
+      match top(mut state, type_: holder) {
+        NamedForm { key, arguments } => if key == list {
+          arguments.get(0)
+        } else {
+          None
+        },
+        _ => None,
+      }
     },
     _ => None,
   }

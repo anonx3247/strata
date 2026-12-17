@@ -1,17 +1,89 @@
 //! What a check carries through a module: its names, the tables it fills, and for the definition at hand its variables in scope, its type variables and its nodes. Every node of the stored tree is made here, at its final number.
 
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use stored.types.structural_id
 use syntax.program.Problem
-use syntax.tree.{Arm, Atom, Block, Bound as BoundTarget, Call, Construct, Dynamic, Expression, ExpressionForm, FieldAccess, Global, Hole, Id, If, LiteralNumber, Match, ModulePath, NO_MODULE, NamedPattern, NodeKey, Pattern, PatternForm, RecordLiteral, RecordPattern, Static, type_key_of_place}
+use syntax.tree.{
+  Arm,
+  Atom,
+  Block,
+  Bound as BoundTarget,
+  Call,
+  Construct,
+  Dynamic,
+  Expression,
+  ExpressionForm,
+  FieldAccess,
+  Global,
+  Hole,
+  Id,
+  If,
+  LiteralNumber,
+  Match,
+  ModulePath,
+  NO_MODULE,
+  NamedPattern,
+  NodeKey,
+  Pattern,
+  PatternForm,
+  RecordLiteral,
+  RecordPattern,
+  Static,
+  type_key_of_place,
+}
 use typecheck.builtin_keys.{CoreKeys, OperatorMethod}
-use typecheck.following.{ArcBound, ArcGiven, Fact, LambdaGiven, Lent, Linear, LockBody, OpenArena, OwnedLend, OwnedTake, PartGiven, PendingCapture, PendingOwned, PendingSend, RegionTask, RegionValue, ScopeMoved, VariableUse}
+use typecheck.following.{
+  ArcBound,
+  ArcGiven,
+  Fact,
+  LambdaGiven,
+  Lent,
+  Linear,
+  LockBody,
+  OpenArena,
+  OwnedLend,
+  OwnedTake,
+  PartGiven,
+  PendingCapture,
+  PendingOwned,
+  PendingSend,
+  RegionTask,
+  RegionValue,
+  ScopeMoved,
+  VariableUse,
+}
 use typecheck.meanings.{Bound, ImplMeaning, Meaning, Meanings, module_of}
-use typecheck.names.{Entry, ModuleScope, is_built_in_type_name, is_capital_snake_case, is_snake_case, is_upper_camel, is_written_name, to_snake_case, to_upper_camel, with_derived_name}
+use typecheck.names.{
+  Entry,
+  ModuleScope,
+  is_built_in_type_name,
+  is_capital_snake_case,
+  is_snake_case,
+  is_upper_camel,
+  is_written_name,
+  to_snake_case,
+  to_upper_camel,
+  with_derived_name,
+}
 use typecheck.questions.ImplChoice
 use typecheck.relations.{Solver, forget_variables, fresh, settled, solver_over}
 use typecheck.stored_types.{Binders, StoredBinder, stored_type}
-use typecheck.type_forms.{FunctionForm, NamedForm, RecordForm, RefinedForm, TupleForm, Types, form_of, holds_generic, holds_refinement, holds_structural, is_open, named_type, parts_of, type_for}
+use typecheck.type_forms.{
+  FunctionForm,
+  NamedForm,
+  RecordForm,
+  RefinedForm,
+  TupleForm,
+  Types,
+  form_of,
+  holds_generic,
+  holds_refinement,
+  holds_structural,
+  is_open,
+  named_type,
+  parts_of,
+  type_for,
+}
 use typecheck.type_texts.type_text
 
 pub type State = {
@@ -107,6 +179,8 @@ pub type State = {
   pub applications: [](usize, TypeId),
   /// The predicates checked in this definition with nodes still open in them.
   pub open_predicates: []usize,
+  /// The type expected of the value the next statement binds, where the binding is not written.
+  pub bound_type: TypeId?,
   /// Whether each type with no variable and no type parameter carries a duty to close it, by its number: 1 for no, 2 for yes, 0 while not asked.
   pub duties: []u8,
   /// The questions asked about what types hold.
@@ -273,6 +347,7 @@ pub fn state_for(
     region_reads: [],
     applications: [],
     open_predicates: [],
+    bound_type: None,
     duties: [],
     holdings: [],
     operator_choices: Dict {},
@@ -999,8 +1074,4 @@ pub type DeclaredHolding =
   | HeldByArguments
 
 /// A question about what types hold (`keys`, not looked for inside a type of `opaque`), with the answer for each definition asked so far.
-pub type Holding = {
-  pub keys:     []Id,
-  pub opaque:   []Id,
-  pub declared: Dict[Id, DeclaredHolding],
-}
+pub type Holding = { pub keys: []Id, pub opaque: []Id, pub declared: Dict[Id, DeclaredHolding] }

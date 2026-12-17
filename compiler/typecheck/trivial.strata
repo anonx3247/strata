@@ -1,8 +1,29 @@
 //! Functions that only build a record or a member of a sum from their parameters, each passed as it is (SPEC.md 6.4): `check` refuses one, and `fix` writes its literal at each call.
 
 use syntax.number.{nodes, parameter_indices}
-use syntax.tree.{Block, Construct, Definition, Expression, Function, Id, Impl, Local, Plain, RecordLiteral, Refinement, Tuple}
-use typecheck.meanings.{FieldMeaning, Meanings, RecordPayload, RecordShape, member_meaning, name_of, type_meaning}
+use syntax.tree.{
+  Block,
+  Construct,
+  Definition,
+  Expression,
+  Function,
+  Id,
+  Impl,
+  Local,
+  Plain,
+  RecordLiteral,
+  Refinement,
+  Tuple,
+}
+use typecheck.meanings.{
+  FieldMeaning,
+  Meanings,
+  RecordPayload,
+  RecordShape,
+  member_meaning,
+  name_of,
+  type_meaning,
+}
 
 /// The functions a definition holds that a call could be of: the function itself, or the methods of a type's own impl. A contract's impl has none: its methods' signatures are the contract's.
 pub fn callable_functions(definition: Definition) -> []Definition {

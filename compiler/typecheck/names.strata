@@ -2,7 +2,25 @@
 
 use stored.types.structural_id
 use syntax.sugar.integer_spelling
-use syntax.tree.{Atom, Conflict, Constant, Contract, Extern, Function, GlobalVariable, Id, Impl, Law, Module, ModulePath, NO_MODULE, Named, SumType, Test, TypeDefinition}
+use syntax.tree.{
+  Atom,
+  Conflict,
+  Constant,
+  Contract,
+  Extern,
+  Function,
+  GlobalVariable,
+  Id,
+  Impl,
+  Law,
+  Module,
+  ModulePath,
+  NO_MODULE,
+  Named,
+  SumType,
+  Test,
+  TypeDefinition,
+}
 
 /// What a name of a module refers to.
 pub type Entry = { pub key: Id, pub public: Bool, pub kind: EntryKind }

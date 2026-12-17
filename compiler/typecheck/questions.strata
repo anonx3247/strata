@@ -1,13 +1,109 @@
 //! What the checks ask about types where they stand: with the variables found so far and the type parameters in scope.
 
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use syntax.computed.computed_by
-use syntax.tree.{Bound as BoundTarget, Dynamic, Expression, Id, Large, LiteralNumber, Small, Static, Target, Value}
+use syntax.tree.{
+  Bound as BoundTarget,
+  Dynamic,
+  Expression,
+  Id,
+  Large,
+  LiteralNumber,
+  Small,
+  Static,
+  Target,
+  Value,
+}
 use typecheck.builtin_keys.OperatorMethod
-use typecheck.meanings.{AtomPayload, Bound, ConditionBound, ContractBound, ContractMeant, DeriveBound, DistinctShape, FieldMeaning, FunctionMeaning, FunctionMeant, ImplMeaning, Meanings, MemberBound, MemberMeant, MethodName, PresentBound, PrimitiveShape, RecordBound, RecordPayload, RecordShape, SumBound, TuplePayload, TupleShape, TypeMeant, WrapperPayload, as_sum, declaring_sum, fields_of, flattened_members, function_meaning, holds_function, is_type_function, meaning_of, type_meaning, under_capability}
-use typecheck.relations.{IntegerType, derives, fits, fresh_types, head, head_form, integer_type, is_left_out, mark, reaches_contract, resolve, settled, tried_fit, tried_unify, undo, unify, would_fit, would_unify}
-use typecheck.state.{DeclaredHolding, Held, HeldByArguments, Holding, NotHeld, State, core_type, plain_type, show}
-use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, OpenForm, RecordForm, RefinedForm, SumForm, TupleForm, TypeForm, ValueForm, all_instantiated, form_of, instantiated, is_open, is_settled, named_type, parts_of, predicate_at, type_for}
+use typecheck.meanings.{
+  AtomPayload,
+  Bound,
+  ConditionBound,
+  ContractBound,
+  ContractMeant,
+  DeriveBound,
+  DistinctShape,
+  FieldMeaning,
+  FunctionMeaning,
+  FunctionMeant,
+  ImplMeaning,
+  Meanings,
+  MemberBound,
+  MemberMeant,
+  MethodName,
+  PresentBound,
+  PrimitiveShape,
+  RecordBound,
+  RecordPayload,
+  RecordShape,
+  SumBound,
+  TuplePayload,
+  TupleShape,
+  TypeMeant,
+  WrapperPayload,
+  as_sum,
+  declaring_sum,
+  fields_of,
+  flattened_members,
+  function_meaning,
+  holds_function,
+  is_type_function,
+  meaning_of,
+  type_meaning,
+  under_capability,
+}
+use typecheck.relations.{
+  IntegerType,
+  derives,
+  fits,
+  fresh_types,
+  head,
+  head_form,
+  integer_type,
+  is_left_out,
+  mark,
+  reaches_contract,
+  resolve,
+  settled,
+  tried_fit,
+  tried_unify,
+  undo,
+  unify,
+  would_fit,
+  would_unify,
+}
+use typecheck.state.{
+  DeclaredHolding,
+  Held,
+  HeldByArguments,
+  Holding,
+  NotHeld,
+  State,
+  core_type,
+  plain_type,
+  show,
+}
+use typecheck.type_forms.{
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  TypeForm,
+  ValueForm,
+  all_instantiated,
+  form_of,
+  instantiated,
+  is_open,
+  is_settled,
+  named_type,
+  parts_of,
+  predicate_at,
+  type_for,
+}
 
 /// A contract a type implements, with the contract's type arguments after `Self`.
 pub type BoundContract = { pub contract_: Id, pub arguments: []TypeId }
@@ -1136,7 +1232,7 @@ fn declared_holding(mut state: State, key: Id, arity, asked: usize) -> DeclaredH
   whole := named_type(mut state.solver.types, key, arguments)
   mut walk := HoldingWalk { seen: [], applied: false }
   held := key_held(mut state, type_: whole, asked, mut walk)
-  found := if held {
+  found: DeclaredHolding = if held {
     Held
   } else if walk.applied {
     HeldByArguments

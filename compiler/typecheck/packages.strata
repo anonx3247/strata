@@ -25,7 +25,15 @@ use typecheck.arrangement.{ModuleLinks, arrangement_problems, folder_cycles, imp
 use typecheck.bodies.{test_definition, with_bodies}
 use typecheck.builtin_keys.{CoreKeys, CoreNames, find_builtin_keys}
 use typecheck.constants.constant_problems
-use typecheck.interfaces.{Interface, condition_bounds, has_conditions, interfaces, signatures}
+use typecheck.interfaces.{
+  LateInterface,
+  Interface,
+  condition_bounds,
+  has_conditions,
+  interfaces,
+  signatures,
+  late_interface,
+}
 use typecheck.meanings.{
   Bound,
   ContractMethod,
@@ -60,7 +68,7 @@ use typecheck.whole_package.{CheckedModule, kept_lends, lock_waits, package_prob
 use typecheck.written_types.apply_type_function
 
 /// A module on its way through the check: its names, what checking it carries, and its interfaces.
-type ModuleWork = { opened: Opened, state: State, interfaces: []Interface? }
+type ModuleWork = { opened: Opened, state: State, interfaces: []Interface?, late: []LateInterface }
 
 /// What every module of a package is checked against.
 type Known = {
@@ -86,12 +94,12 @@ pub fn check_package(
   mut problems := known.problems
   mut modules: []ModuleWork = spread(context: known, items: known.opened, work: with_interfaces)
   types := with_predicates(types: known.types, modules)
-  for at in 0..modules.len() {
-    mut working := modules[at]
-    working.state.solver.types.shared_predicates = types.shared_predicates
-    modules[at] = working
-  }
+  share_predicates(mut modules, types)
   early := type_functions_ready(mut modules, written, dependencies)
+  if read_late_interfaces(mut modules) {
+    filled := with_predicates(types, modules)
+    share_predicates(mut modules, types: filled)
+  }
   checked: []CheckedModule = spread(context: early, items: modules, work: with_definitions)
   for module in checked {
     problems += module.opened.problems + module.state.problems
@@ -435,9 +443,9 @@ fn with_interfaces(known: Known, position: usize, opened: Opened) -> ModuleWork 
     module_id:    opened.module_id,
   )
   enter_module(mut state, opened, places: known.places[position])
-  made := interfaces(mut state, opened)
+  (made, late) := interfaces(mut state, opened)
   keep_filled(mut state)
-  ModuleWork { opened, state, interfaces: made }
+  ModuleWork { opened, state, interfaces: made, late }
 }
 
 /// The types with the predicates each module checked in their places.
@@ -538,6 +546,34 @@ fn applied_here(mut state: State, position: usize, type_: TypeId) {
     ),
     _ => (),
   }
+}
+
+/// Gives every module the predicates of the types they share.
+fn share_predicates(mut modules: []ModuleWork, types: Types) {
+  for at in 0..modules.len() {
+    mut working := modules[at]
+    working.state.solver.types.shared_predicates = types.shared_predicates
+    modules[at] = working
+  }
+}
+
+/// Reads the interfaces that waited for type functions, and says whether there were any.
+fn read_late_interfaces(mut modules: []ModuleWork) -> Bool {
+  mut read := false
+  for at in 0..modules.len() {
+    if modules[at].late.len() == 0 {
+      continue
+    }
+    read = true
+    mut working := modules[at]
+    opened := working.opened
+    for late in working.late {
+      working.interfaces[late.place] = late_interface(state: mut working.state, opened, late)
+    }
+    keep_filled(mut working.state)
+    modules[at] = working
+  }
+  read
 }
 
 /// The module and the place in it of a definition of the package.

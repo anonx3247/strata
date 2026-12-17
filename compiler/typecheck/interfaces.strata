@@ -281,12 +281,38 @@ pub fn condition_bounds(mut state: State, written: WrittenDefinition, id: Id) ->
 }
 
 /// Each definition's interface, stored: None for a test, which has no interface.
-pub fn interfaces(mut state: State, opened: Opened) -> []Interface? {
+pub fn interfaces(mut state: State, opened: Opened) -> ([]Interface?, []LateInterface) {
   state.next_id = opened.next_id
   mut made: []Interface? = list_with_room(room: opened.ids.len())
-  for (written, id) in opened.definitions.zip(opened.ids) {
+  mut late: []LateInterface = []
+  for (place, (written, id)) in opened.definitions.zip(opened.ids).enumerate() {
+    first_id := state.next_id
+    problems := state.problems.len()
+    applications := state.applications.len()
+    state.solver.unmade_met = false
     mut made.push(definition_interface(mut state, written, id))
+    if state.solver.unmade_met {
+      state.problems = state.problems.take(problems)
+      state.applications = state.applications.take(applications)
+      mut late.push(LateInterface { place, first_id })
+    }
   }
+  (made, late)
+}
+
+/// A definition whose interface looks into a type that a type function makes, as `requires points.x.len() == 1` does where `points: ROA[[..]Vec3]`: read once type functions are ready. `first_id` is the first id it draws.
+pub type LateInterface = { pub place: usize, pub first_id: u32 }
+
+/// The interface of `late`, read with type functions ready.
+pub fn late_interface(mut state: State, opened: Opened, late: LateInterface) -> Interface? {
+  following := state.next_id
+  state.next_id = late.first_id
+  made := definition_interface(
+    mut state,
+    written: opened.definitions[late.place],
+    id:      opened.ids[late.place],
+  )
+  state.next_id = following
   made
 }
 

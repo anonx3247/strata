@@ -181,6 +181,63 @@ pub fn nameless_binding(pattern: WrittenPattern) -> Bool {
   }
 }
 
+/// The name a place starts from: `xs` of `xs[i].a[j]`.
+fn root_name(place: WrittenExpression) -> String? {
+  match place.form {
+    WrittenName { name } => name,
+    WrittenMember { base, .. } => root_name(place: base),
+    WrittenBracket { base, .. } => root_name(place: base),
+    _ => None,
+  }
+}
+
+/// What takes the item `place` for a call with `others`: taken out (`lent_value`), or, when one of `others` reads what it is taken from or may leave the function, a copy.
+fn item_for_call(
+  position: usize,
+  place: WrittenExpression,
+  others: []WrittenArgument,
+) -> WrittenExpression {
+  root := root_name(place) or ""
+  if range_index(place) is None
+    && others.any(other -> names_or_leaves(written: other.value, name: root)) {
+    place
+  } else {
+    lent_value(position, place)
+  }
+}
+
+/// A value bound ahead of an assignment under a name no program writes.
+pub type Ahead = { pub name: String, pub value: WrittenExpression }
+
+/// `place` with each key that reads what the place starts from bound ahead: the keys are then worked out before an item is taken out.
+pub fn with_keys_ahead(
+  place: WrittenExpression,
+  root: String,
+  mut ahead: []Ahead,
+) -> WrittenExpression {
+  match place.form {
+    WrittenBracket { base, items } => {
+      before := with_keys_ahead(place: base, root, mut ahead)
+      mut keys: []WrittenExpression = list_with_room(room: items.len())
+      for item in items {
+        if names_or_leaves(written: item, name: root) {
+          name := f"0key{ahead.len()}"
+          mut ahead.push(Ahead { name, value: item })
+          mut keys.push(written_name(position: item.position, given: name))
+        } else {
+          mut keys.push(item)
+        }
+      }
+      WrittenExpression { ...place, form: WrittenBracket { base: before, items: keys } }
+    },
+    WrittenMember { base, name } => WrittenExpression {
+      ...place,
+      form: WrittenMember { base: with_keys_ahead(place: base, root, mut ahead), name },
+    },
+    _ => place,
+  }
+}
+
 /// The element `xs[i]` a receiver `xs[i]` or `xs[i].a.b` is in, the fields of the element: None when there is none or `i` is a range.
 fn lent_element(written: WrittenExpression) -> WrittenExpression? {
   match written.form {
@@ -276,7 +333,11 @@ pub fn receiver_lending(
     position,
     annotation: None,
     form: WrittenBlock {
-      statements: [bind(lent, true, lent_value(position, place)), bind(result, false, call), back],
+      statements: [
+        bind(lent, true, item_for_call(position, place, others: arguments)),
+        bind(result, false, call),
+        back,
+      ],
       result: Some(named_here(result)),
     },
   }
@@ -290,7 +351,7 @@ pub fn lending(
   function: WrittenExpression,
   arguments: []WrittenArgument,
 ) -> WrittenExpression? {
-  mut place := 0
+  mut place: usize = 0
   for argument in arguments {
     match argument.value.form {
       WrittenBracket { .. } => if argument.mark == MarkedMutable && !argument.spread {
@@ -302,7 +363,7 @@ pub fn lending(
           form: WrittenName { name: _text },
         }
         mut changed: []WrittenArgument = []
-        mut index := 0
+        mut index: usize = 0
         for other in arguments {
           if index == place {
             mut changed.push(WrittenArgument { ...other, value: named_here(lent) })
@@ -338,7 +399,18 @@ pub fn lending(
           annotation: None,
           form: WrittenBlock {
             statements: [
-              bind(lent, true, lent_value(position, place: argument.value)),
+              bind(
+                lent,
+                true,
+                item_for_call(
+                  position,
+                  place:  argument.value,
+                  others: [other for (at, other) in arguments.enumerate().filter(binder_151 -> {
+                    (at, other) := binder_151
+                    at != place
+                  })],
+                ),
+              ),
               bind(result, false, call),
               back,
             ],

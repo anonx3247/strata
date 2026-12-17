@@ -5,7 +5,20 @@ use syntax.tree
 use stored.index.head_key
 use syntax.number.nodes_at
 use syntax.program.Package
-use syntax.tree.{Bound, Capability, Contract, Definition, Dynamic, Extern, Function, Global, Id, Impl, ModulePath, Static}
+use syntax.tree.{
+  Bound,
+  Capability,
+  Contract,
+  Definition,
+  Dynamic,
+  Extern,
+  Function,
+  Global,
+  Id,
+  Impl,
+  ModulePath,
+  Static,
+}
 use syntax.walk.{DefinitionNode, ExpressionNode, Node}
 
 /// What is known of one function: whether it is impure by itself, and the
@@ -169,7 +182,7 @@ fn wait_search(packages: []Package) -> WaitSearch {
     for module in package.modules {
       names := module.module.names
       for definition in module.module.definitions {
-        methods := match definition.form {
+        methods: []Definition = match definition.form {
           Function { .. } => [definition],
           Extern { .. } => {
             if waits_on_a_task(names.get(definition.id) or "") {
@@ -209,7 +222,7 @@ fn wait_search(packages: []Package) -> WaitSearch {
 /// Whether a function may wait: a search through what it calls, from `start`.
 fn may_wait(mut search: WaitSearch, start: Id) -> Bool {
   mut reached := [start]
-  mut seen: Set[Id] = Set { start }
+  mut seen := Set { start }
   mut next: usize = 0
   while next < reached.len() {
     key := reached[next]
