@@ -801,6 +801,32 @@ law layout_dropped_splits(front, back: []u8)
     }
   }
 
+/// Appending no bytes changes nothing.
+law bytes_append_empty(bytes: []u8)
+  holds bytes + [] == bytes
+  by {
+    match bytes {
+      [] => simplify,
+      [head, ..rest] => {
+        bytes_append_empty(bytes: rest)
+        simplify
+      },
+    }
+  }
+
+/// Appending bytes is associative.
+law bytes_append_associative(a, b, c: []u8)
+  holds a + b + c == a + (b + c)
+  by {
+    match a {
+      [] => simplify,
+      [head, ..rest] => {
+        bytes_append_associative(a: rest, b, c)
+        simplify
+      },
+    }
+  }
+
 /// Dropping layout from texts appended drops it from each side.
 law layout_dropped_splits_texts(front, back: String)
   holds layout_dropped((front + back).bytes())
@@ -937,7 +963,6 @@ law padded_cells_last(
     == written + line.slice(from, to: end)
   by simplify
 
-/// Padding a line's cells changes only layout.
 /// The room after a cell is layout.
 law room_dropped(cell: String, widths: []Int, column: usize)
   holds layout_dropped(room_after(cell, widths, column).bytes()) == []
@@ -947,6 +972,242 @@ law room_dropped(cell: String, widths: []Int, column: usize)
       simplify
     } else {
       simplify
+    }
+  }
+
+/// A count past zero, less one, is in range.
+law count_less_one_in_range(count: usize)
+  requires count > 0
+  holds 0 <= count - 1 && count - 1 <= 18446744073709551615
+  by {
+    lemma in_word: count <= 18446744073709551615 by simplify
+    lemma positive: 1 <= count by simplify
+    lemma natural: 0 <= count - 1 by arithmetic
+    lemma below: count - 1 <= 18446744073709551615 by arithmetic
+    simplify
+  }
+
+/// Past a cell, fewer bytes are left than one less than the bound above those from its start.
+law fewer_bytes_after(length, from, end, bound: usize)
+  requires from <= end < length && length - from < bound
+  holds length - (end + 1) + 1 <= bound - 1
+  by arithmetic
+
+/// The cell after a mark: its start, end and column in range.
+law padded_cells_next_in_range(line: String, from, end, column: usize)
+  requires from <= line.byte_len()
+    && column <= from
+    && separator_from(line, separator: 11, from) == end
+    && end < line.byte_len()
+  holds from <= end
+    && 0 <= column + 1
+    && column + 1 <= end + 1
+    && end + 1 <= line.byte_len()
+    && 0 <= end + 1
+    && end + 1 <= 18446744073709551615
+    && column + 1 <= 18446744073709551615
+    && 0 <= separator_from(line, separator: 11, from: end + 1)
+    && separator_from(line, separator: 11, from: end + 1) <= 18446744073709551615
+  by {
+    lemma cell_ends_after: from <= separator_from(line, separator: 11, from) by simplify
+    lemma cell_in_text: from <= end by arithmetic
+    lemma column_natural: 0 <= column + 1 by arithmetic
+    lemma column_in_cell: column + 1 <= end + 1 by arithmetic
+    lemma length_in_word: line.byte_len() <= 18446744073709551615 by simplify
+    lemma next_in_range: end + 1 <= line.byte_len() by arithmetic
+    lemma next_natural: 0 <= end + 1 by arithmetic
+    lemma next_in_word: end + 1 <= 18446744073709551615 by arithmetic
+    lemma column_in_word: column + 1 <= 18446744073709551615 by arithmetic
+    lemma next_end_in_text: end + 1 <= separator_from(line, separator: 11, from: end + 1)
+      && separator_from(line, separator: 11, from: end + 1) <= line.byte_len() by simplify
+    lemma next_end_natural: 0 <= separator_from(line, separator: 11, from: end + 1) by arithmetic
+    lemma next_end_in_word: separator_from(line, separator: 11, from: end + 1)
+      <= 18446744073709551615 by arithmetic
+    simplify
+  }
+
+/// A cell that ends before the line does ends at a mark.
+law cell_ends_at_mark(line: String, from: usize)
+  requires from <= line.byte_len() && separator_from(line, separator: 11, from) < line.byte_len()
+  holds line.byte_at(separator_from(line, separator: 11, from)) == 11
+  by {
+    lemma ends_at_mark: separator_from(line, separator: 11, from) == line.byte_len()
+      || line.byte_at(separator_from(line, separator: 11, from)) == 11 by simplify
+    lemma ends_before_line_end: (separator_from(line, separator: 11, from) == line.byte_len())
+      == false by simplify
+    simplify
+  }
+
+/// Padding a line's cells changes only layout.
+law padded_cells_changes_only_layout(
+  line: String,
+  widths: []Int,
+  from, end, column: usize,
+  written: String,
+  bound: usize,
+)
+  requires from <= line.byte_len()
+    && column <= from
+    && separator_from(line, separator: 11, from) == end
+    && line.byte_len() - from < bound
+  holds layout_dropped(padded_cells(line, widths, from, end, column, written, bound).bytes())
+    == layout_dropped(written.bytes())
+      + layout_dropped(line.slice(from, to: line.byte_len()).bytes())
+  by {
+    if bound <= 0 {
+      arithmetic
+    } else {
+      if end < line.byte_len() {
+        padded_cells_next_in_range(line, from, end, column)
+        count_less_one_in_range(count: bound)
+        fewer_bytes_after(length: line.byte_len(), from, end, bound)
+        lemma next_natural: 0 <= end + 1 by simplify
+        lemma next_in_word: end + 1 <= 18446744073709551615 by simplify
+        lemma next_end_natural: 0 <= separator_from(line, separator: 11, from: end + 1) by simplify
+        lemma next_end_in_word: separator_from(line, separator: 11, from: end + 1)
+          <= 18446744073709551615 by simplify
+        lemma column_natural: 0 <= column + 1 by simplify
+        lemma column_in_word: column + 1 <= 18446744073709551615 by simplify
+        lemma rest_bound_natural: 0 <= bound - 1 by simplify
+        lemma rest_bound_in_word: bound - 1 <= 18446744073709551615 by simplify
+        lemma next_in_range: end + 1 <= line.byte_len() by simplify
+        lemma column_in_cell: column + 1 <= end + 1 by simplify
+        lemma next_end: separator_from(line, separator: 11, from: end + 1)
+          == separator_from(line, separator: 11, from: end + 1) by simplify
+        lemma rest_shorter: line.byte_len() - (end + 1) + 1 <= bound - 1 by simplify
+        lemma mark_at_end: line.byte_at(end) == 11 by calc {
+          line.byte_at(end)
+          == line.byte_at(separator_from(line, separator: 11, from)) by simplify
+          == 11 by cell_ends_at_mark(line, from)
+        }
+        lemma mark_is_layout: is_layout(line.byte_at(end)) by simplify
+        lemma cell_and_after: layout_dropped(line.slice(from, to: end).bytes())
+          + layout_dropped(line.slice(from: end + 1, to: line.byte_len()).bytes())
+          == layout_dropped(line.slice(from, to: line.byte_len()).bytes()) by layout_byte_joins(
+          text: line,
+          from,
+          at: end,
+        )
+        lemma rest: layout_dropped(
+          padded_cells(
+            line,
+            widths,
+            from:    end + 1,
+            end:     separator_from(line, separator: 11, from: end + 1),
+            column:  column + 1,
+            written: written
+              + line.slice(from, to: end)
+              + room_after(cell: line.slice(from, to: end), widths, column),
+            bound:   bound - 1,
+          ).bytes(),
+        )
+          == layout_dropped(
+            (written
+              + line.slice(from, to: end)
+              + room_after(cell: line.slice(from, to: end), widths, column)).bytes(),
+          )
+            + layout_dropped(
+              line.slice(from: end + 1, to: line.byte_len()).bytes(),
+            ) by padded_cells_changes_only_layout(
+          line,
+          widths,
+          from:    end + 1,
+          end:     separator_from(line, separator: 11, from: end + 1),
+          column:  column + 1,
+          written: written
+            + line.slice(from, to: end)
+            + room_after(cell: line.slice(from, to: end), widths, column),
+          bound:   bound - 1,
+        )
+        calc {
+          layout_dropped(padded_cells(line, widths, from, end, column, written, bound).bytes())
+          == layout_dropped(
+            padded_cells(
+              line,
+              widths,
+              from:    end + 1,
+              end:     separator_from(line, separator: 11, from: end + 1),
+              column:  column + 1,
+              written: written
+                + line.slice(from, to: end)
+                + room_after(cell: line.slice(from, to: end), widths, column),
+              bound:   bound - 1,
+            ).bytes(),
+          ) by simplify once by padded_cells_step(line, widths, from, end, column, written, bound)
+          == layout_dropped(
+            (written
+              + line.slice(from, to: end)
+              + room_after(cell: line.slice(from, to: end), widths, column)).bytes(),
+          )
+            + layout_dropped(line.slice(from: end + 1, to: line.byte_len()).bytes()) by rest
+          == layout_dropped((written + line.slice(from, to: end)).bytes())
+            + layout_dropped(room_after(cell: line.slice(from, to: end), widths, column).bytes())
+            + layout_dropped(
+              line.slice(from: end + 1, to: line.byte_len()).bytes(),
+            ) by simplify once by layout_dropped_splits_texts(
+            front: written + line.slice(from, to: end),
+            back:  room_after(cell: line.slice(from, to: end), widths, column),
+          )
+          == layout_dropped(written.bytes())
+            + layout_dropped(line.slice(from, to: end).bytes())
+            + layout_dropped(room_after(cell: line.slice(from, to: end), widths, column).bytes())
+            + layout_dropped(
+              line.slice(from: end + 1, to: line.byte_len()).bytes(),
+            ) by simplify once by layout_dropped_splits_texts(
+            front: written,
+            back:  line.slice(from, to: end),
+          )
+          == layout_dropped(written.bytes())
+            + layout_dropped(line.slice(from, to: end).bytes())
+            + []
+            + layout_dropped(
+              line.slice(from: end + 1, to: line.byte_len()).bytes(),
+            ) by simplify once by room_dropped(cell: line.slice(from, to: end), widths, column)
+          == layout_dropped(written.bytes())
+            + layout_dropped(line.slice(from, to: end).bytes())
+            + layout_dropped(
+              line.slice(from: end + 1, to: line.byte_len()).bytes(),
+            ) by simplify once by bytes_append_empty(
+            bytes: layout_dropped(written.bytes())
+              + layout_dropped(line.slice(from, to: end).bytes()),
+          )
+          == layout_dropped(written.bytes())
+            + (layout_dropped(line.slice(from, to: end).bytes())
+              + layout_dropped(
+                line.slice(from: end + 1, to: line.byte_len()).bytes(),
+              )) by simplify once by bytes_append_associative(
+            a: layout_dropped(written.bytes()),
+            b: layout_dropped(line.slice(from, to: end).bytes()),
+            c: layout_dropped(line.slice(from: end + 1, to: line.byte_len()).bytes()),
+          )
+          == layout_dropped(written.bytes())
+            + layout_dropped(
+              line.slice(from, to: line.byte_len()).bytes(),
+            ) by simplify once by cell_and_after
+        }
+      } else {
+        lemma cell_ends_before: separator_from(line, separator: 11, from)
+          <= line.byte_len() by simplify
+        lemma end_in_text: end <= line.byte_len() by arithmetic
+        lemma end_is_length: end == line.byte_len() by arithmetic
+        calc {
+          layout_dropped(padded_cells(line, widths, from, end, column, written, bound).bytes())
+          == layout_dropped(
+            (written + line.slice(from, to: end)).bytes(),
+          ) by simplify once by padded_cells_last(line, widths, from, end, column, written, bound)
+          == layout_dropped(written.bytes())
+            + layout_dropped(
+              line.slice(from, to: end).bytes(),
+            ) by simplify once by layout_dropped_splits_texts(
+            front: written,
+            back:  line.slice(from, to: end),
+          )
+          == layout_dropped(written.bytes())
+            + layout_dropped(
+              line.slice(from, to: line.byte_len()).bytes(),
+            ) by simplify once by end_is_length
+        }
+      }
     }
   }
 
