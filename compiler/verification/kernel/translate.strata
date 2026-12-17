@@ -625,6 +625,11 @@ fn is_law(t: Translator, key: Id) -> Bool {
   }
 }
 
+/// The text of the key of the definition `key`, as `law_known` reads it.
+pub fn law_text(t: Translator, key: Id) -> String {
+  key_text(key, table: t.index.table)
+}
+
 /// Whether the law `key` was proven earlier in this run, so a proof that names it uses its theorem as made then.
 pub fn law_known(t: Translator, key: Id) -> Bool {
   t.laws.contains(key_text(key, table: t.index.table))
