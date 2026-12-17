@@ -14,12 +14,17 @@ use syntax.tree.{
   RaceArm,
   Clause,
   type_key_of_place,
+  Impl,
+  Scope,
+  Race,
 }
 use syntax.flat.{FlatDefinition, flatten}
 use syntax.walk.{
   Rewrite,
   ExpressionNode,
   PatternNode,
+  DefinitionNode,
+  ArmNode,
   map_definition,
   map_expression,
   map_pattern,
@@ -44,29 +49,140 @@ pub fn placed_flat_module(
 ) -> (Module, []Expression, []FlatDefinition) {
   mut placed := PlacedTypes { types: [], places: Dict {} }
   mut given_flats: []FlatDefinition = list_with_room(room: module.definitions.len())
+  mut definitions: []Definition = list_with_room(room: module.definitions.len())
   for (at, definition) in module.definitions.enumerate() {
     mut flat := flats.get(at) or flatten(definition)
     mut types: []u32 = list_with_room(room: flat.nodes.len())
+    mut order: []NodeOrder = list_with_room(room: flat.nodes.len())
     for node in flat.nodes {
-      type_ := match node {
-        ExpressionNode(expression) => expression.type_,
-        PatternNode(pattern) => pattern.type_,
-        _ => None,
+      (type_, own_order) := match node {
+        ExpressionNode(expression) => (
+          expression.type_,
+          NodeOrder {
+            typed: true,
+            rotated: match expression.form {
+              Scope { moved, .. } => moved.len(),
+              Race { given, .. } => given.len(),
+              _ => 0,
+            },
+            methods: 0,
+          },
+        ),
+        PatternNode(pattern) => (pattern.type_, NodeOrder { typed: true, rotated: 0, methods: 0 }),
+        ArmNode(arm) => (
+          None,
+          NodeOrder {
+            typed: false,
+            rotated: if arm.generator is Some(_) { 2 } else { 0 },
+            methods: 0,
+          },
+        ),
+        DefinitionNode(own) => (
+          None,
+          NodeOrder {
+            typed: false,
+            rotated: 0,
+            methods: match own.form {
+              Impl { methods, .. } => methods.len(),
+              _ => 0,
+            },
+          },
+        ),
+        _ => (None, NodeOrder { typed: false, rotated: 0, methods: 0 }),
       }
       mut types.push(place_type(mut placed, module_id, type_))
+      mut order.push(own_order)
     }
     flat.types = types
+    given := PlacesGiven { places: walk_order_places(flat, order, module_id), next: ref(0) }
+    mut definitions.push(map_definition(definition, change: given))
     mut given_flats.push(flat)
   }
-  given := PlacesGiven { places: placed.places }
-  (
-    Module {
-      ...module,
-      definitions: [map_definition(definition, change: given) for definition in module.definitions],
-    },
-    placed.types,
-    given_flats,
-  )
+  (Module { ...module, definitions }, placed.types, given_flats)
+}
+
+/// What orders a flat node's children as `map_definition` reaches them: whether the node has a type to place, how many of its first children come after the others (a match arm's generator, a scope's moved values, a race's given values), and an impl's methods, which come after its law proofs.
+type NodeOrder = { typed: Bool, rotated: usize, methods: usize }
+
+/// The type place of each expression and pattern node of a flat definition (0 for none), in the order `map_definition` reaches them: children before their node, and a definition's bodies where its tree holds them (after its other children; an impl's law proofs before its methods).
+fn walk_order_places(flat: FlatDefinition, order: []NodeOrder, module_id: u32) -> []u64 {
+  count := flat.parents.len()
+  mut is_child := filled_list(count, item: false)
+  for child in flat.children {
+    is_child[usize(child)] = true
+  }
+  mut body_starts: []u32 = filled_list(count: count + 1, item: 0)
+  for index in 0..count {
+    parent := flat.parents[index]
+    if parent > 0 && !is_child[index] {
+      owner := usize(parent) - 1
+      body_starts[owner] = body_starts[owner] + 1
+    }
+  }
+  mut total: u32 = 0
+  for index in 0..count + 1 {
+    own := body_starts[index]
+    body_starts[index] = total
+    total = total + own
+  }
+  mut filled: []u32 = filled_list(count, item: 0)
+  mut body_roots: []u32 = filled_list(count: usize(total), item: 0)
+  for index in 0..count {
+    parent := flat.parents[index]
+    if parent > 0 && !is_child[index] {
+      owner := usize(parent) - 1
+      body_roots[usize(body_starts[owner] + filled[owner])] = u32(index) except 0
+      filled[owner] = filled[owner] + 1
+    }
+  }
+  mut out: []u64 = list_with_room(room: count)
+  push_walk_order(flat, order, module_id, node: flat.own_node, body_starts, body_roots, mut out)
+  out
+}
+
+/// The index at `at` of a list of indices, 0 past its end.
+fn index_at(list: []u32, at: usize) -> usize {
+  match list.get(at) {
+    Some(index) => usize(index),
+    None => 0,
+  }
+}
+
+/// Pushes the places of the nodes below `node`, then `node`'s, as `walk_order_places` orders them.
+fn push_walk_order(
+  flat: FlatDefinition,
+  order: []NodeOrder,
+  module_id: u32,
+  node: u32,
+  body_starts: []u32,
+  body_roots: []u32,
+  mut out: []u64,
+) {
+  at := usize(node)
+  own := order.get(at) or NodeOrder { typed: false, rotated: 0, methods: 0 }
+  first := index_at(list: flat.child_starts, at)
+  last := index_at(list: flat.child_starts, at: at + 1)
+  bodies_first := index_at(list: body_starts, at)
+  bodies_last := index_at(list: body_starts, at: at + 1)
+  methods := if bodies_last > bodies_first { own.methods } else { 0 }
+  before_methods := if last - first >= methods { last - methods } else { first }
+  rotated := if before_methods - first >= own.rotated { own.rotated } else { 0 }
+  for place in first + rotated..before_methods {
+    push_walk_order(flat, order, module_id, node: flat.children[place], body_starts, body_roots, mut out)
+  }
+  for place in first..first + rotated {
+    push_walk_order(flat, order, module_id, node: flat.children[place], body_starts, body_roots, mut out)
+  }
+  for place in bodies_first..bodies_last {
+    push_walk_order(flat, order, module_id, node: body_roots[place], body_starts, body_roots, mut out)
+  }
+  for place in before_methods..last {
+    push_walk_order(flat, order, module_id, node: flat.children[place], body_starts, body_roots, mut out)
+  }
+  if own.typed {
+    number := flat.types.get(at) or 0
+    mut out.push(if number == 0 { 0 } else { type_key_of_place(module: module_id, place: usize(number) - 1) })
+  }
 }
 
 /// Gives `type_` a place when it has none yet, and gives its place plus 1 as `FlatDefinition.types` holds it; 0 for none.
@@ -86,15 +202,21 @@ fn place_type(mut placed: PlacedTypes, module_id: u32, type_: Expression?) -> u3
   }
 }
 
-/// A rewrite that sets each node type's place from `places`.
-pub type PlacesGiven = { pub places: Dict[Expression, u64] }
+/// A rewrite that sets each node type's place: the places of its expression and pattern nodes in the order it reaches them (`walk_order_places`), and the next one's index.
+pub type PlacesGiven = { pub places: []u64, pub next: Ref[usize] }
 
 impl PlacesGiven {
-  /// `type_` with its place.
+  /// `type_` with the next place, when there is one.
   fn given(self, type_: Expression?) -> Expression? {
+    mut next := self.next
+    at := mut next.mutate(mut taken -> {
+      own := taken
+      taken += 1
+      own
+    })
     match type_ {
-      Some(held) => match self.places.get(held) {
-        Some(place) => Expression { ...held, place },
+      Some(held) => match self.places.get(at) {
+        Some(place) => if place == 0 { type_ } else { Expression { ...held, place } },
         None => type_,
       },
       None => None,
