@@ -1,0 +1,999 @@
+//! Subtyping and unification (SPEC.md 6.2, 6.4) over interned types.
+
+use syntax.tree.{Id, Variance, Covariant, Contravariant, Invariant, Mutable}
+use interning.table.{NodeId as TypeId}
+use elaborate.builtin_keys.CoreKeys
+use typecheck.type_forms.{
+  Types,
+  TypeForm,
+  NamedForm,
+  RecordForm,
+  TupleForm,
+  SumForm,
+  FunctionForm,
+  RefinedForm,
+  GenericForm,
+  ValueForm,
+  AnyValueForm,
+  OpenForm,
+  FieldForm,
+  ParameterForm,
+  form_of,
+  is_open,
+  named_type,
+  type_for,
+  parts_of,
+  instantiated,
+}
+use typecheck.meanings.{
+  Meanings,
+  TypeMeant,
+  MemberMeant,
+  ContractMeant,
+  ImplMeaning,
+  Bound,
+  PresentBound,
+  DeriveBound,
+  RecordBound,
+  SumBound,
+  RefinementShape,
+  FunctionShape,
+  meaning_of,
+  flattened_members,
+  declaring_sum,
+  as_sum,
+  fields_of,
+}
+
+/// What unification has found: the type of each variable that has one, and which variables stand for a literal's type. Every change is logged while a mark is open, so `undo` can take it back.
+pub type Solver = {
+  pub types:    Types,
+  pub meanings: Meanings,
+  pub bindings: []TypeId?,
+  pub integer:  []Bool,
+  pub decimal:  []Bool,
+  pub cyclic:   Bool,
+  log:          []Change,
+  open:         usize,
+}
+
+/// What a change to a solver replaced.
+type Change =
+  | BindingChange { index: usize, value: TypeId? }
+  | IntegerChange { index: usize, value: Bool }
+  | DecimalChange { index: usize, value: Bool }
+  | CyclicChange { value: Bool }
+  | VariableAdded
+
+/// A solver with no variable over these types.
+pub fn solver_over(_types: Types, meanings: Meanings) -> Solver {
+  Solver { types: _types, meanings, bindings: [], integer: [], decimal: [], cyclic: false, log: [], open: 0 }
+}
+
+/// Forgets every variable: a definition's bodies start with none.
+pub fn forget_variables(mut _solver: Solver) {
+  _solver.bindings = []
+  _solver.integer = []
+  _solver.decimal = []
+  _solver.cyclic = false
+  _solver.log = []
+  _solver.open = 0
+}
+
+/// Opens a trial: the changes from here on can be taken back with `undo` or kept with `commit`.
+pub fn mark(mut _solver: Solver) -> usize {
+  _solver.open += 1
+  _solver.log.len()
+}
+
+/// Takes back every change made since `to`, and closes that mark.
+pub fn undo(mut _solver: Solver, to: usize) {
+  while _solver.log.len() > to
+    decreases _solver.log.len() {
+    change := mut _solver.log.pop() or break
+    match change {
+      BindingChange { index, value } => {
+        _solver.bindings[index] = value
+      },
+      IntegerChange { index, value } => {
+        _solver.integer[index] = value
+      },
+      DecimalChange { index, value } => {
+        _solver.decimal[index] = value
+      },
+      CyclicChange { value } => {
+        _solver.cyclic = value
+      },
+      VariableAdded => {
+        _ := mut _solver.bindings.pop()
+        _ := mut _solver.integer.pop()
+        _ := mut _solver.decimal.pop()
+      },
+    }
+  }
+  commit(mut _solver)
+}
+
+/// Keeps the changes made since the last mark, and closes it.
+pub fn commit(mut _solver: Solver) {
+  if _solver.open > 0 {
+    _solver.open -= 1
+  }
+  if _solver.open == 0 && _solver.log.len() > 0 {
+    _solver.log = []
+  }
+}
+
+fn log_change(mut _solver: Solver, change: Change) {
+  if _solver.open > 0 {
+    mut _solver.log.push(change)
+  }
+}
+
+/// Records whether a variable was found inside the type it would be bound to.
+pub fn set_cyclic(mut _solver: Solver, value: Bool) {
+  replaced := _solver.cyclic
+  log_change(mut _solver, change: CyclicChange { value: replaced })
+  _solver.cyclic = value
+}
+
+fn added_variable(mut _solver: Solver, integer, decimal: Bool) -> TypeId {
+  index := _solver.bindings.len()
+  log_change(mut _solver, change: VariableAdded)
+  mut _solver.bindings.push(None)
+  mut _solver.integer.push(integer)
+  mut _solver.decimal.push(decimal)
+  type_for(mut _solver.types, form: OpenForm { variable: index })
+}
+
+/// A new type variable. An `integer` one can only become a machine integer type or `Int`.
+pub fn fresh(mut _solver: Solver, integer: Bool = false) -> TypeId {
+  added_variable(mut _solver, integer, decimal: false)
+}
+
+/// A new type variable for a decimal literal's type: it can only become a float type or `Real`.
+pub fn fresh_decimal(mut _solver: Solver) -> TypeId {
+  added_variable(mut _solver, integer: false, decimal: true)
+}
+
+/// `count` new type variables.
+pub fn fresh_types(mut _solver: Solver, count: usize) -> []TypeId {
+  mut made: []TypeId = []
+  for _ in 0..count {
+    mut made.push(fresh(mut _solver))
+  }
+  made
+}
+
+/// `type_` with a variable at its head replaced by what it was unified with, as far as that is known.
+pub fn resolve(_solver: Solver, type_: TypeId) -> TypeId {
+  mut current := type_
+  while is_open(_solver.types, type_: current) {
+    match form_of(_solver.types, type_: current) {
+      OpenForm { variable } => match _solver.bindings.get(variable) {
+        Some(Some(bound)) => {
+          current = bound
+        },
+        _ => return current,
+      },
+      _ => return current,
+    }
+  }
+  current
+}
+
+/// `type_` with every variable replaced by what it was unified with.
+pub fn settled(mut _solver: Solver, type_: TypeId) -> TypeId {
+  if !is_open(_solver.types, type_) {
+    return type_
+  }
+  whole := resolve(_solver, type_)
+  form: TypeForm = match form_of(_solver.types, type_: whole) {
+    OpenForm { .. } => return whole,
+    found => found,
+  }
+  mut given: Dict[TypeId, TypeId] = Dict {}
+  mut same := true
+  for part in parts_of(form) {
+    next := settled(mut _solver, type_: part)
+    if next != part {
+      same = false
+      mut given.insert(key: part, value: next)
+    }
+  }
+  if same {
+    whole
+  } else {
+    type_for(mut _solver.types, form: form.with_parts(change: part -> given.get(part) or part))
+  }
+}
+
+/// A type as subtyping and unification compare it: its head variable resolved and its refinements left out.
+pub fn head(mut _solver: Solver, type_: TypeId) -> TypeId {
+  resolved := resolve(_solver, type_)
+  match form_of(_solver.types, type_: resolved) {
+    RefinedForm { base, .. } => head(mut _solver, type_: base),
+    NamedForm { key, arguments } => match meaning_of(_solver.meanings, key) {
+      TypeMeant(meant) => match meant.shape {
+        RefinementShape { base } => {
+          whole := instantiated(mut _solver.types, type_: base, arguments)
+          head(mut _solver, type_: whole)
+        },
+        _ => resolved,
+      },
+      ContractMeant(_) => match known_value(_solver, type_: resolved) {
+        Some(value) => type_for(mut _solver.types, form: ValueForm { value }),
+        None => resolved,
+      },
+      _ => resolved,
+    },
+    _ => resolved,
+  }
+}
+
+/// The form of `head`.
+pub fn head_form(mut _solver: Solver, type_: TypeId) -> TypeForm {
+  found := head(mut _solver, type_)
+  form_of(_solver.types, type_: found)
+}
+
+/// The value a type argument stands for (SPEC.md 6.7): a number, or `Mul[m, n]`, `m * n` written, once both operands are known values.
+fn known_value(_solver: Solver, type_: TypeId) -> Int? {
+  found := resolve(_solver, type_)
+  match form_of(_solver.types, type_: found) {
+    ValueForm { value } => value,
+    NamedForm { key, arguments } => match arguments {
+      [first, second] => if is_arithmetic(core: _solver.meanings.core, key) {
+        arithmetic_value(
+          core:  _solver.meanings.core,
+          key,
+          left:  known_value(_solver, type_: first)?,
+          right: known_value(_solver, type_: second)?,
+        )
+      } else {
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// Whether `key` is core's `Add`, `Sub`, `Mul`, `Div` or `Rem`, which a computed value argument applies (SPEC.md 6.7).
+pub fn is_arithmetic(core: CoreKeys, key: Id) -> Bool {
+  key == core.add.contract_
+    || key == core.subtract.contract_
+    || key == core.multiply.contract_
+    || key == core.divide.contract_
+    || key == core.remainder.contract_
+}
+
+/// `left op right` for `key`, one of `is_arithmetic`'s; None for a quotient or remainder by zero.
+pub fn arithmetic_value(core: CoreKeys, key: Id, left, right: Int) -> Int? {
+  if key == core.add.contract_ {
+    Some(left + right)
+  } else if key == core.subtract.contract_ {
+    Some(left - right)
+  } else if key == core.multiply.contract_ {
+    Some(left * right)
+  } else if right == 0 {
+    None
+  } else if key == core.divide.contract_ {
+    Some(left / right)
+  } else {
+    Some(left % right)
+  }
+}
+
+/// Whether a type's head is the named type `key`.
+pub fn is_named(mut _solver: Solver, type_: TypeId, key: Id) -> Bool {
+  match head_form(mut _solver, type_) {
+    NamedForm { key: found, .. } => found == key,
+    _ => false,
+  }
+}
+
+/// The type both types fit, when one fits the other or both are members of one sum: what the branches of an `if` or a `match` give together.
+pub fn joined(mut _solver: Solver, left, right: TypeId) -> TypeId? {
+  meanings := _solver.meanings
+  never := _solver.meanings.core.never
+  if is_named(mut _solver, type_: left, key: never) {
+    return right
+  }
+  if is_named(mut _solver, type_: right, key: never) {
+    return left
+  }
+  if tried_fit(mut _solver, actual: right, expected: left) {
+    return left
+  }
+  if tried_fit(mut _solver, actual: left, expected: right) {
+    return right
+  }
+  narrow := head(mut _solver, type_: left)
+  wide := as_sum(mut _solver.types, meanings, type_: narrow)
+  at := mark(mut _solver)
+  if fits(mut _solver, actual: left, expected: wide)
+    && fits(mut _solver, actual: right, expected: wide) {
+    commit(mut _solver)
+    return wide
+  }
+  undo(mut _solver, to: at)
+  None
+}
+
+/// `fits`, its changes taken back when it doesn't.
+pub fn tried_fit(mut _solver: Solver, actual, expected: TypeId) -> Bool {
+  at := mark(mut _solver)
+  if fits(mut _solver, actual, expected) {
+    commit(mut _solver)
+    true
+  } else {
+    undo(mut _solver, to: at)
+    false
+  }
+}
+
+/// `unify`, its changes taken back when the types can't be equal.
+pub fn tried_unify(mut _solver: Solver, left, right: TypeId) -> Bool {
+  at := mark(mut _solver)
+  if unify(mut _solver, left, right) {
+    commit(mut _solver)
+    true
+  } else {
+    undo(mut _solver, to: at)
+    false
+  }
+}
+
+/// Whether `actual` would fit `expected`, nothing changed.
+pub fn would_fit(mut _solver: Solver, actual, expected: TypeId) -> Bool {
+  at := mark(mut _solver)
+  found := fits(mut _solver, actual, expected)
+  undo(mut _solver, to: at)
+  found
+}
+
+/// Whether two types would unify, nothing changed.
+pub fn would_unify(mut _solver: Solver, left, right: TypeId) -> Bool {
+  at := mark(mut _solver)
+  found := unify(mut _solver, left, right)
+  undo(mut _solver, to: at)
+  found
+}
+
+/// Subtyping (SPEC.md 6.2), giving variables their types on the way: whether a value of `actual` can stand where `expected` is asked. Refinements are left out on both sides.
+pub fn fits(mut _solver: Solver, actual, expected: TypeId) -> Bool {
+  meanings := _solver.meanings
+  if actual == expected {
+    return true
+  }
+  given := head(mut _solver, type_: actual)
+  wanted := head(mut _solver, type_: expected)
+  given_form := form_of(_solver.types, type_: given)
+  wanted_form := form_of(_solver.types, type_: wanted)
+  match given_form {
+    OpenForm { variable } => return bind(mut _solver, variable, bound: wanted),
+    NamedForm { key, .. } => if key == _solver.meanings.core.never {
+      return true
+    },
+    _ => (),
+  }
+  match wanted_form {
+    OpenForm { variable } => {
+      wide := widened(mut _solver, type_: given)
+      return bind(mut _solver, variable, bound: wide)
+    },
+    _ => (),
+  }
+  if given == wanted && !is_open(_solver.types, type_: given) && is_closed_kind(given_form) {
+    return true
+  }
+  whole := settled(mut _solver, type_: wanted)
+  members := flattened_members(mut _solver.types, meanings, type_: whole) or {
+    return fits_plain(mut _solver, given, wanted)
+  }
+  match (given_form, wanted_form) {
+    (NamedForm { key, arguments }, NamedForm { key: wanted_key, arguments: wanted_arguments }) => if key
+      == wanted_key {
+      return fits_arguments(
+        mut _solver,
+        key,
+        given:  arguments,
+        wanted: wanted_arguments,
+      )
+    },
+    _ => (),
+  }
+  match flattened_members(mut _solver.types, meanings, type_: given) {
+    Some(given_members) => {
+      for member in given_members {
+        if !fits_a_member(mut _solver, given: member, members) {
+          return false
+        }
+      }
+      true
+    },
+    None => fits_a_member(mut _solver, given, members),
+  }
+}
+
+/// Whether a type of this form fits itself with no look at what it holds.
+fn is_closed_kind(_form: TypeForm) -> Bool {
+  match _form {
+    NamedForm { .. } => true,
+    TupleForm { .. } => true,
+    GenericForm { .. } => true,
+    ValueForm { .. } => true,
+    AnyValueForm => true,
+    _ => false,
+  }
+}
+
+/// Gives a variable the type `bound`: refused when the variable is inside it, or when a literal's variable would become a type its literal has no value of.
+fn bind(mut _solver: Solver, variable: usize, bound: TypeId) -> Bool {
+  core := _solver.meanings.core
+  is_integer := _solver.integer.get(variable) or false
+  is_decimal := _solver.decimal.get(variable) or false
+  match form_of(_solver.types, type_: bound) {
+    OpenForm { variable: other } => {
+      if other == variable {
+        return true
+      }
+      if other < _solver.integer.len() {
+        other_integer := _solver.integer[other]
+        other_decimal := _solver.decimal[other]
+        if is_integer && other_decimal || is_decimal && other_integer {
+          return false
+        }
+        if is_integer && !other_integer {
+          log_change(mut _solver, change: IntegerChange { index: other, value: other_integer })
+          _solver.integer[other] = true
+        }
+        if is_decimal && !other_decimal {
+          log_change(mut _solver, change: DecimalChange { index: other, value: other_decimal })
+          _solver.decimal[other] = true
+        }
+      }
+    },
+    form => {
+      if occurs(_solver, variable, type_: bound) {
+        set_cyclic(mut _solver, value: true)
+        return false
+      }
+      if is_integer || is_decimal {
+        match form {
+          NamedForm { key, .. } => {
+            if is_integer
+              && integer_type(_solver.types, core, type_: bound) is None
+              && key != core.int
+              && key != core.signed_integer
+              && key != core.unsigned_integer {
+              return false
+            }
+            if is_decimal && key != core.real && !core.floats.contains(key) {
+              return false
+            }
+          },
+          _ => return false,
+        }
+      }
+    },
+  }
+  if variable >= _solver.bindings.len() {
+    return false
+  }
+  replaced := _solver.bindings[variable]
+  log_change(mut _solver, change: BindingChange { index: variable, value: replaced })
+  _solver.bindings[variable] = Some(bound)
+  true
+}
+
+/// The occurs check: whether a variable is inside a type.
+fn occurs(_solver: Solver, variable: usize, type_: TypeId) -> Bool {
+  if !is_open(_solver.types, type_) {
+    return false
+  }
+  found := resolve(_solver, type_)
+  match form_of(_solver.types, type_: found) {
+    OpenForm { variable: other } => other == variable,
+    form => parts_of(form).any(part -> occurs(_solver, variable, type_: part)),
+  }
+}
+
+/// A machine integer type: `width` bits wide, signed or not.
+pub type IntegerType = { pub signed: Bool, pub width: Int }
+
+/// The machine integer type a type is: `Signed[n]` and `Unsigned[n]` with a known width, and `usize`.
+pub fn integer_type(_types: Types, core: CoreKeys, type_: TypeId) -> IntegerType? {
+  match form_of(_types, type_) {
+    NamedForm { key, arguments } => {
+      if key == core.usize {
+        return IntegerType { signed: false, width: 64 }
+      }
+      if key != core.signed_integer && key != core.unsigned_integer {
+        return None
+      }
+      match form_of(_types, type_: arguments.get(0)?) {
+        ValueForm { value } => IntegerType { signed: key == core.signed_integer, width: value },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+/// What a type variable is given when a value of a type meets it: a member of `Bool`, `Option` or `Result` as its sum, so that later values of the other members fit; any other type as it is.
+pub fn widened(mut _solver: Solver, type_: TypeId) -> TypeId {
+  meanings := _solver.meanings
+  sum := declaring_sum(mut _solver.types, meanings, type_) or { return type_ }
+  core := _solver.meanings.core
+  match form_of(_solver.types, type_: sum) {
+    NamedForm { key, .. } => if key == core.bool || key == core.option || key == core.result {
+      sum
+    } else {
+      type_
+    },
+    _ => type_,
+  }
+}
+
+/// The type arguments of one generic type, compared by the variance of each parameter (SPEC.md 6.2 rule 6).
+fn fits_arguments(
+  mut _solver: Solver,
+  key: Id,
+  given, wanted: []TypeId,
+) -> Bool {
+  if given == wanted {
+    return true
+  }
+  given_all := padded(mut _solver, items: given, length: wanted.len())
+  wanted_all := padded(mut _solver, items: wanted, length: given.len())
+  variances := variances_of(_solver.meanings, key)
+  for (at, (item, other)) in given_all.zip(wanted_all).enumerate() {
+    met := match variances.get(at) or Invariant {
+      Covariant => fits(mut _solver, actual: item, expected: other),
+      Contravariant => fits(mut _solver, actual: other, expected: item),
+      Invariant => unify(mut _solver, left: item, right: other),
+    }
+    if !met {
+      return false
+    }
+  }
+  true
+}
+
+/// The variance of each type parameter of a type, or of the sum a member was declared in.
+fn variances_of(_meanings: Meanings, key: Id) -> []Variance {
+  match meaning_of(_meanings, key) {
+    TypeMeant(meant) => meant.variances,
+    MemberMeant(member) => match meaning_of(_meanings, key: member.sum) {
+      TypeMeant(meant) => meant.variances,
+      _ => [],
+    },
+    _ => [],
+  }
+}
+
+/// Makes two types equal by giving variables their types; false, with nothing to rely on in `solver`, when they can't be. Two sums are equal when each holds the other's members.
+pub fn unify(mut _solver: Solver, left, right: TypeId) -> Bool {
+  if left == right {
+    return true
+  }
+  first := head(mut _solver, type_: left)
+  second := head(mut _solver, type_: right)
+  first_form := form_of(_solver.types, type_: first)
+  second_form := form_of(_solver.types, type_: second)
+  match first_form {
+    OpenForm { variable } => return bind(mut _solver, variable, bound: second),
+    _ => (),
+  }
+  match second_form {
+    OpenForm { variable } => return bind(mut _solver, variable, bound: first),
+    _ => (),
+  }
+  if first == second && is_closed_kind(first_form) {
+    return true
+  }
+  match (first_form, second_form) {
+    (NamedForm { key, arguments }, NamedForm { key: other_key, arguments: other_arguments }) => {
+      if key == other_key {
+        left_all := padded(mut _solver, items: arguments, length: other_arguments.len())
+        right_all := padded(mut _solver, items: other_arguments, length: arguments.len())
+        return unify_all(mut _solver, left: left_all, right: right_all)
+      }
+      same_sums(mut _solver, first, second)
+    },
+    (NamedForm { .. }, SumForm { .. }) => same_sums(mut _solver, first, second),
+    (SumForm { .. }, _) => same_sums(mut _solver, first, second),
+    (TupleForm { elements }, TupleForm { elements: others }) => unify_all(
+      mut _solver,
+      left:  elements,
+      right: others,
+    ),
+    (RecordForm { fields, open }, RecordForm { fields: others, open: other_open }) => {
+      if open != other_open || fields.len() != others.len() {
+        return false
+      }
+      for (field, other) in fields.zip(others) {
+        if field.name != other.name
+          || !unify(mut _solver, left: field.type_, right: other.type_) {
+          return false
+        }
+      }
+      true
+    },
+    (FunctionForm { parameters, result }, FunctionForm { parameters: others, result: other_result }) => {
+      if parameters.len() != others.len() {
+        return false
+      }
+      for (parameter, other) in parameters.zip(others) {
+        if parameter.mode != other.mode
+          || !unify(mut _solver, left: parameter.type_, right: other.type_) {
+          return false
+        }
+      }
+      unify(mut _solver, left: result, right: other_result)
+    },
+    (ValueForm { .. }, AnyValueForm) => true,
+    (AnyValueForm, ValueForm { .. }) => true,
+    _ => false,
+  }
+}
+
+/// Whether two types are sums that each hold the other's members.
+fn same_sums(mut _solver: Solver, first, second: TypeId) -> Bool {
+  meanings := _solver.meanings
+  flattened_members(mut _solver.types, meanings, type_: first) is Some(_)
+    && flattened_members(mut _solver.types, meanings, type_: second) is Some(_)
+    && fits(mut _solver, actual: first, expected: second)
+    && fits(mut _solver, actual: second, expected: first)
+}
+
+/// Unifies each of `left` with the type of `right` at its place, in order, stopping at the first that fails.
+pub fn unify_all(mut _solver: Solver, left, right: []TypeId) -> Bool {
+  if left.len() != right.len() {
+    return false
+  }
+  for (one, other) in left.zip(right) {
+    if !unify(mut _solver, left: one, right: other) {
+      return false
+    }
+  }
+  true
+}
+
+/// A named type's arguments made `length` long with the arguments of optional value parameters left out (SPEC.md 6.7): `Array[s64]` unifies with `Array[s64, None]`.
+fn padded(mut _solver: Solver, items: []TypeId, length: usize) -> []TypeId {
+  meanings := _solver.meanings
+  if items.len() >= length {
+    return items
+  }
+  absent := left_out(mut _solver.types, core: meanings.core)
+  mut whole := items
+  while whole.len() < length
+    decreases length - whole.len() {
+    mut whole.push(absent)
+  }
+  whole
+}
+
+/// The argument of an optional value parameter left out: the type of the atom `None` (SPEC.md 6.7).
+pub fn left_out(mut _types: Types, core: CoreKeys) -> TypeId {
+  named_type(mut _types, key: core.none, arguments: [])
+}
+
+/// Whether a type argument is an optional value parameter's argument left out.
+pub fn is_left_out(_types: Types, core: CoreKeys, type_: TypeId) -> Bool {
+  match form_of(_types, type_) {
+    NamedForm { key, arguments } => key == core.none && arguments.len() == 0,
+    _ => false,
+  }
+}
+
+/// Whether an impl's type arguments are ones it takes beyond unifying (SPEC.md 6.6, 6.7).
+pub fn instance_allowed(
+  mut _solver: Solver,
+  bounds: [][]Bound,
+  arguments: []TypeId,
+) -> Bool {
+  for (of_parameter, argument) in bounds.zip(arguments) {
+    for bound in of_parameter {
+      if !bound_allows(mut _solver, bound, argument) {
+        return false
+      }
+    }
+  }
+  true
+}
+
+/// Whether one bound of an impl's parameter takes an argument.
+fn bound_allows(mut _solver: Solver, bound: Bound, argument: TypeId) -> Bool {
+  match bound {
+    PresentBound => {
+      found := head(mut _solver, type_: argument)
+      !is_left_out(_solver.types, core: _solver.meanings.core, type_: found)
+    },
+    DeriveBound { contract_: derived_contract } => {
+      found := head(mut _solver, type_: argument)
+      derives(_solver.types, meanings: _solver.meanings, type_: found, contract_key: derived_contract)
+    },
+    RecordBound { .. } => of_kind(mut _solver, argument, sum: false),
+    SumBound => of_kind(mut _solver, argument, sum: true),
+    _ => true,
+  }
+}
+
+/// Whether a named type is of the kind a `Record` or `Sum` bound takes (SPEC.md 6.7): a sum when `sum`, else a record. Any other type is left to unification.
+fn of_kind(mut _solver: Solver, argument: TypeId, sum: Bool) -> Bool {
+  meanings := _solver.meanings
+  found := head(mut _solver, type_: argument)
+  match form_of(_solver.types, type_: found) {
+    NamedForm { .. } => if sum {
+      flattened_members(mut _solver.types, meanings, type_: found) is Some(_)
+    } else {
+      fields_of(mut _solver.types, meanings, type_: found) is Some(_)
+    },
+    _ => true,
+  }
+}
+
+/// Whether a type derives a contract (`derive C for`, SPEC.md 6.6): a named type that does, or a type not known yet.
+pub fn derives(_types: Types, meanings: Meanings, type_: TypeId, contract_key: Id) -> Bool {
+  match form_of(_types, type_) {
+    NamedForm { key, .. } => (meanings.derives.get(key) or []).contains(contract_key),
+    OpenForm { .. } => true,
+    _ => false,
+  }
+}
+
+/// Tries `given` against each member in order, each in its own trial, and keeps the first that fits.
+fn fits_a_member(mut _solver: Solver, given: TypeId, members: []TypeId) -> Bool {
+  given_head := head(mut _solver, type_: given)
+  if !is_open(_solver.types, type_: given_head)
+    && is_closed_kind(form_of(_solver.types, type_: given_head))
+    && members.contains(given_head)
+    && !members.any(member -> is_open(_solver.types, type_: member)) {
+    return true
+  }
+  for member in members {
+    at := mark(mut _solver)
+    wanted := head(mut _solver, type_: member)
+    if fits_plain(mut _solver, given: given_head, wanted) {
+      commit(mut _solver)
+      return true
+    }
+    undo(mut _solver, to: at)
+  }
+  false
+}
+
+/// `fits` between two heads, the wanted one no sum.
+fn fits_plain(mut _solver: Solver, given, wanted: TypeId) -> Bool {
+  given_form := form_of(_solver.types, type_: given)
+  match form_of(_solver.types, type_: wanted) {
+    OpenForm { variable } => {
+      wide := widened(mut _solver, type_: given)
+      return bind(mut _solver, variable, bound: wide)
+    },
+    wanted_form => match (given_form, wanted_form) {
+      (OpenForm { variable }, _) => bind(mut _solver, variable, bound: wanted),
+      (NamedForm { key, arguments }, NamedForm { key: wanted_key, arguments: wanted_arguments }) => {
+        if key == wanted_key {
+          return fits_arguments(
+            mut _solver,
+            key,
+            given:  arguments,
+            wanted: wanted_arguments,
+          )
+        }
+        (meaning_of(_solver.meanings, key: wanted_key) is ContractMeant(_))
+          && implements(mut _solver, given, wanted: wanted_key, wanted_arguments)
+      },
+      (NamedForm { .. }, RecordForm { fields, open }) => open
+        && has_fields(mut _solver, given, fields),
+      (TupleForm { elements }, TupleForm { elements: others }) => {
+        if elements.len() != others.len() {
+          return false
+        }
+        for (one, other) in elements.zip(others) {
+          if !fits(mut _solver, actual: one, expected: other) {
+            return false
+          }
+        }
+        true
+      },
+      (RecordForm { .. }, RecordForm { fields, open }) => if open {
+        has_fields(mut _solver, given, fields)
+      } else {
+        unify(mut _solver, left: given, right: wanted)
+      },
+      (FunctionForm { parameters, result }, FunctionForm { parameters: others, result: wanted_result }) => {
+        if parameters.len() != others.len() {
+          return false
+        }
+        for (one, other) in parameters.zip(others) {
+          if !parameter_fits(mut _solver, given: one, wanted: other) {
+            return false
+          }
+        }
+        fits(mut _solver, actual: result, expected: wanted_result)
+      },
+      (GenericForm { index }, GenericForm { index: other }) => index == other,
+      (ValueForm { value }, ValueForm { value: other }) => value == other,
+      (ValueForm { .. }, AnyValueForm) => true,
+      (AnyValueForm, AnyValueForm) => true,
+      _ => false,
+    },
+  }
+}
+
+/// Whether a parameter takes another: the same mode, a `mut` one of the same type, any other of a supertype.
+fn parameter_fits(
+  mut _solver: Solver,
+  given, wanted: ParameterForm,
+) -> Bool {
+  if given.mode != wanted.mode {
+    false
+  } else if given.mode == Mutable {
+    unify(mut _solver, left: given.type_, right: wanted.type_)
+  } else {
+    fits(mut _solver, actual: wanted.type_, expected: given.type_)
+  }
+}
+
+/// Whether a type implements a contract, by an impl or by being a value of a contract below it (SPEC.md 6.2 rule 8).
+pub fn implements(
+  mut _solver: Solver,
+  given: TypeId,
+  wanted: Id,
+  wanted_arguments: []TypeId,
+) -> Bool {
+  match form_of(_solver.types, type_: given) {
+    NamedForm { key, .. } => if reaches_contract(_solver.meanings, from: key, wanted) {
+      return true
+    },
+    _ => (),
+  }
+  impls := _solver.meanings.impls_of.get(wanted) or { return false }
+  for place in impls.all {
+    implementation := _solver.meanings.impls[place]
+    if impl_fits(
+      mut _solver,
+      given,
+      implementation,
+      wanted_arguments,
+      widened: false,
+    )
+      || impl_fits(
+        mut _solver,
+        given,
+        implementation,
+        wanted_arguments,
+        widened: true,
+      ) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether `wanted` is a contract above `from`.
+pub fn reaches_contract(_meanings: Meanings, from, wanted: Id) -> Bool {
+  if !(meaning_of(_meanings, key: from) is ContractMeant(_)) {
+    return false
+  }
+  mut above := [from]
+  mut place: usize = 0
+  while place < above.len() {
+    match meaning_of(_meanings, key: above[place]) {
+      ContractMeant(found) => {
+        for parent in found.supercontracts {
+          if parent.contract_ == wanted {
+            return true
+          }
+          if !above.contains(parent.contract_) {
+            mut above.push(parent.contract_)
+          }
+        }
+      },
+      _ => (),
+    }
+    place += 1
+  }
+  false
+}
+
+/// One trial of an impl for `given`, or for the sum it is a member of when `widened`: kept when it fits, taken back when not.
+fn impl_fits(
+  mut _solver: Solver,
+  given: TypeId,
+  implementation: ImplMeaning,
+  wanted_arguments: []TypeId,
+  widened: Bool,
+) -> Bool {
+  meanings := _solver.meanings
+  taken := if widened {
+    wide := as_sum(mut _solver.types, meanings, type_: given)
+    if wide == given {
+      return false
+    }
+    wide
+  } else {
+    given
+  }
+  if !heads_may_meet(_solver, implementation, given: taken) {
+    return false
+  }
+  at := mark(mut _solver)
+  instantiation := fresh_types(mut _solver, count: implementation.generics)
+  target := instantiated(
+    mut _solver.types,
+    type_:     implementation.target,
+    arguments: instantiation,
+  )
+  mut met := unify(mut _solver, left: taken, right: target)
+  if met {
+    for (argument, other) in implementation.arguments.zip(wanted_arguments) {
+      if met {
+        own := instantiated(mut _solver.types, type_: argument, arguments: instantiation)
+        met = unify(mut _solver, left: own, right: other)
+      }
+    }
+  }
+  if met
+    && instance_allowed(
+      mut _solver,
+      bounds:    implementation.bounds,
+      arguments: instantiation,
+    ) {
+    commit(mut _solver)
+    true
+  } else {
+    undo(mut _solver, to: at)
+    false
+  }
+}
+
+/// Whether an impl's target and a type may unify, by their named heads alone: two different named types, neither a sum nor a refinement, can't.
+fn heads_may_meet(_solver: Solver, implementation: ImplMeaning, given: TypeId) -> Bool {
+  match (
+    form_of(_solver.types, type_: implementation.target),
+    form_of(_solver.types, type_: given),
+  ) {
+    (NamedForm { key, .. }, NamedForm { key: other, .. }) => key == other
+      || !(is_apart(_solver.meanings, key) || is_apart(_solver.meanings, key: other)),
+    _ => true,
+  }
+}
+
+/// Whether a named type is one no other named type unifies with: no sum, refinement, type function or contract.
+fn is_apart(_meanings: Meanings, key: Id) -> Bool {
+  match meaning_of(_meanings, key) {
+    TypeMeant(meant) => meant.flat is None
+      && !(meant.shape is RefinementShape { .. })
+      && !(meant.shape is FunctionShape),
+    MemberMeant(_) => true,
+    _ => false,
+  }
+}
+
+/// Whether a record type has each of `fields`, of a type that fits.
+fn has_fields(mut _solver: Solver, given: TypeId, fields: []FieldForm) -> Bool {
+  meanings := _solver.meanings
+  present := fields_of(mut _solver.types, meanings, type_: given) or { return false }
+  for field in fields {
+    mut found := false
+    for candidate in present {
+      if candidate.name == field.name {
+        if !fits(mut _solver, actual: candidate.type_, expected: field.type_) {
+          return false
+        }
+        found = true
+      }
+    }
+    if !found {
+      return false
+    }
+  }
+  true
+}

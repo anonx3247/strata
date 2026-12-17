@@ -1,7 +1,7 @@
 //! The types a checker computes with, each held once: a type is its number in a table, so equal types are equal numbers.
 
-use syntax.tree.{Id, ParameterMode}
-use interning.table.{NodeId, NODES_BOUND, Parts, Table, holds_node, node_of, intern}
+use syntax.tree.{Id, ParameterMode, Expression}
+use interning.table.{NodeId, NODES_BOUND, Parts, Table, empty_table, find, intern}
 
 /// A type over the numbers of its parts.
 pub type TypeForm =
@@ -10,7 +10,7 @@ pub type TypeForm =
   | TupleForm { pub elements: []NodeId }
   | SumForm { pub members: []NodeId }
   | FunctionForm { pub parameters: []ParameterForm, pub result: NodeId }
-  /// `base where predicate`: `predicate` is the predicate's place among those the checker wrote.
+  /// `base where predicate`: `predicate` is the predicate's place among `Types.predicates`.
   | RefinedForm { pub base: NodeId, pub predicate: usize }
   | GenericForm { pub index: usize }
   | ValueForm { pub value: Int }
@@ -60,15 +60,6 @@ fn changed(_parts: []NodeId, _change: (NodeId) -> NodeId) -> []NodeId {
   [_change(part) for part in _parts]
 }
 
-/// Whether a type holds a variable: what settling has to look into.
-pub fn is_open(table: Table[TypeForm], type_: NodeId) -> Bool
-  requires holds_node(table, id: type_) {
-  match node_of(table, id: type_) {
-    OpenForm { .. } => true,
-    form => parts_of(form).any(part -> holds_node(table, id: part) && is_open(table, type_: part)),
-  }
-}
-
 /// The types directly inside a type.
 pub fn parts_of(_form: TypeForm) -> []NodeId {
   match _form {
@@ -85,38 +76,211 @@ pub fn parts_of(_form: TypeForm) -> []NodeId {
   }
 }
 
-/// `type_` with each type parameter replaced by the argument at its index.
-pub fn instantiated(mut table: Table[TypeForm], type_: NodeId, arguments: []NodeId) -> NodeId
-  requires holds_node(table, id: type_) {
-  form := node_of(table, id: type_)
-  match form {
-    GenericForm { index } => return arguments.get(index) or type_,
-    _ => (),
+/// What a type holds anywhere in it: a variable, a type parameter, a refinement, a structural name, a value argument left out.
+pub type Holds = {
+  pub variable:   Bool,
+  pub generic:    Bool,
+  pub refinement: Bool,
+  pub structural: Bool,
+}
+
+/// The types of a check: those every body reads (`shared`), then those one body adds (`own`), numbered after them.
+pub type Types = {
+  pub shared:            Table[TypeForm],
+  pub shared_holds:      []Holds,
+  pub shared_predicates: []Expression?,
+  pub own:               Table[TypeForm],
+  pub own_holds:         []Holds,
+  pub own_predicates:    []Expression?,
+}
+
+/// No type yet.
+pub fn no_types() -> Types {
+  Types {
+    shared: empty_table(),
+    shared_holds: [],
+    shared_predicates: [],
+    own: empty_table(),
+    own_holds: [],
+    own_predicates: [],
   }
-  mut given: Dict[NodeId, NodeId] = Dict {}
-  mut same := true
-  for part in parts_of(form) {
-    if holds_node(table, id: part) {
-      replaced := instantiated(mut table, type_: part, arguments)
-      if replaced != part {
-        same = false
-        mut given.insert(key: part, value: replaced)
-      }
+}
+
+/// The types with everything added so far shared, for bodies to add to apart.
+pub fn all_shared(_types: Types) -> Types
+  requires _types.shared.nodes.len() == 0 {
+  Types {
+    shared: _types.own,
+    shared_holds: _types.own_holds,
+    shared_predicates: _types.own_predicates,
+    own: empty_table(),
+    own_holds: [],
+    own_predicates: [],
+  }
+}
+
+/// A type's form.
+pub fn form_of(_types: Types, type_: NodeId) -> TypeForm {
+  at := usize(type_.value)
+  shared := _types.shared.nodes.len()
+  if at < shared {
+    _types.shared.nodes[at]
+  } else {
+    _types.own.nodes.get(at - shared) or AnyValueForm
+  }
+}
+
+/// What a type holds.
+pub fn holds_of(_types: Types, type_: NodeId) -> Holds {
+  at := usize(type_.value)
+  shared := _types.shared_holds.len()
+  found := if at < shared {
+    _types.shared_holds.get(at)
+  } else {
+    _types.own_holds.get(at - shared)
+  }
+  found or Holds { variable: false, generic: false, refinement: false, structural: false }
+}
+
+/// Whether a type holds a variable.
+pub fn is_open(_types: Types, type_: NodeId) -> Bool {
+  holds_of(_types, type_).variable
+}
+
+/// The number of a form, the same for equal forms.
+pub fn type_for(mut _types: Types, form: TypeForm) -> NodeId {
+  match find(table: _types.shared, node: form) {
+    Some(found) => return found,
+    None => (),
+  }
+  shared := _types.shared.nodes.len()
+  before := _types.own.nodes.len()
+  if before >= NODES_BOUND {
+    return NodeId(0)
+  }
+  local := intern(table: mut _types.own, node: form)
+  if _types.own.nodes.len() > before {
+    mut variable := form is OpenForm { .. }
+    mut generic := form is GenericForm { .. }
+    mut refinement := form is RefinedForm { .. }
+    mut structural := match form {
+      RecordForm { .. } => true,
+      FunctionForm { .. } => true,
+      _ => false,
     }
+    for part in parts_of(form) {
+      inner := holds_of(_types, type_: part)
+      variable = variable || inner.variable
+      generic = generic || inner.generic
+      refinement = refinement || inner.refinement
+      structural = structural || inner.structural
+    }
+    mut _types.own_holds.push(Holds { variable, generic, refinement, structural })
   }
-  if same || table.nodes.len() >= NODES_BOUND {
+  NodeId(u32(shared + usize(local.value)) except 0)
+}
+
+/// A named type with its arguments.
+pub fn named_type(mut _types: Types, key: Id, arguments: []NodeId) -> NodeId {
+  type_for(mut _types, form: NamedForm { key, arguments })
+}
+
+/// A place for a predicate not checked yet.
+pub fn new_predicate(mut _types: Types) -> usize {
+  mut _types.own_predicates.push(None)
+  _types.shared_predicates.len() + _types.own_predicates.len() - 1
+}
+
+/// Keeps the predicate checked for its place.
+pub fn keep_predicate(mut _types: Types, predicate: usize, checked: Expression) {
+  shared := _types.shared_predicates.len()
+  if predicate >= shared && predicate - shared < _types.own_predicates.len() {
+    _types.own_predicates[predicate - shared] = Some(checked)
+  }
+}
+
+/// The predicate at a place, once checked.
+pub fn predicate_at(_types: Types, predicate: usize) -> Expression? {
+  shared := _types.shared_predicates.len()
+  if predicate < shared {
+    _types.shared_predicates[predicate]
+  } else {
+    _types.own_predicates.get(predicate - shared) or None
+  }
+}
+
+/// `form` with each part given by `change`, which may add types.
+pub fn with_changed_parts(
+  mut _types: Types,
+  type_: NodeId,
+  change: (mut _types: Types, part: NodeId) -> NodeId,
+) -> NodeId {
+  form := form_of(_types, type_)
+  match form {
+    NamedForm { key, arguments } => {
+      mut same := true
+      mut changed_arguments: []NodeId = list_with_room(room: arguments.len())
+      for argument in arguments {
+        next := change(mut _types, part: argument)
+        same = same && next == argument
+        mut changed_arguments.push(next)
+      }
+      if same {
+        type_
+      } else {
+        type_for(mut _types, form: NamedForm { key, arguments: changed_arguments })
+      }
+    },
+    _ => {
+      mut given: Dict[NodeId, NodeId] = Dict {}
+      mut same := true
+      for part in parts_of(form) {
+        next := change(mut _types, part)
+        if next != part {
+          same = false
+          mut given.insert(key: part, value: next)
+        }
+      }
+      if same {
+        type_
+      } else {
+        type_for(mut _types, form: form.with_parts(change: part -> given.get(part) or part))
+      }
+    },
+  }
+}
+
+/// `type_` with each type parameter replaced by the argument at its index; one with no argument stays.
+pub fn instantiated(mut _types: Types, type_: NodeId, arguments: []NodeId) -> NodeId {
+  if arguments.len() == 0 || !holds_of(_types, type_).generic {
     return type_
   }
-  intern(mut table, node: form.with_parts(change: part -> given.get(part) or part))
+  match form_of(_types, type_) {
+    GenericForm { index } => arguments.get(index) or type_,
+    _ => with_changed_parts(
+      mut _types,
+      type_,
+      change: (mut within, part) -> instantiated(mut within, type_: part, arguments),
+    ),
+  }
+}
+
+/// `instantiated` for each of a list.
+pub fn all_instantiated(mut _types: Types, items, arguments: []NodeId) -> []NodeId {
+  if arguments.len() == 0 {
+    return items
+  }
+  mut changed_items: []NodeId = list_with_room(room: items.len())
+  for item in items {
+    mut changed_items.push(instantiated(mut _types, type_: item, arguments))
+  }
+  changed_items
 }
 
 /// A type with no type parameter is the same number after `instantiated`.
-law closed_instance_same(table: Table[TypeForm], key: Id, arguments: []NodeId)
+law closed_instance_same(types: Types, type_: NodeId, arguments: []NodeId)
+  requires !holds_of(types, type_).generic
   holds {
-    mut changed_table := table
-    mut before := table
-    at := intern(table: mut before, node: NamedForm { key, arguments: [] })
-    changed_table = before
-    instantiated(table: mut changed_table, type_: at, arguments) == at
+    mut changed_types := types
+    instantiated(mut changed_types, type_, arguments) == type_
   }
-  by ?hole
