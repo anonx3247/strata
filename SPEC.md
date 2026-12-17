@@ -1803,7 +1803,7 @@ type Patch[T: Record] = Record {
 - Two `mut` arguments of one call can't overlap, and a `mut` argument can't overlap another argument of the call: `f(mut xs[i], len(xs))` is an error; bind `n := len(xs)` first.
 - No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
 - **Mutability belongs to the variable**. A `mut` variable reaches everything it holds: its fields, its elements, their fields. There is no `mut` inside a type (`List[mut T]`) or a comprehension. Fields that must never change are kept so by the type's API, not by a mark.
-- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument refers to the list, changed by the callee, and set back with `Index.set` after the call.
+- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument refers to the list, changed by the callee, and set back with `Index.set` after the call. The key is worked out once, before the call, and so are the keys and the value of an assignment inside an element (`xs[f()] += v`, `grid[r][c] = v`): nothing reads the list while the element is out of it.
 - `Ref[T]` and `Weak[T]` are section 10's, and so is `Owned[T]` (section 10.7), whose moves are written `move x` and checked by the same path analysis as section 9.3's duty to close.
 
 ### 6.12 Laws
