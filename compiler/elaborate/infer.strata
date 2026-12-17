@@ -5974,14 +5974,6 @@ fn field_get(
           _ := unify(mut state, left: called.type_, right: field_type)
           return called
         }
-        if derived_contract(state) is None
-          && !(top(state, declared: record) is TypeGeneric { .. }) {
-          return refuse(
-            mut state,
-            position,
-            message: "a field's value is read with `f.get(record)` in a `derived impl`, or from a record a type function makes of the field's type (SPEC.md 6.6)",
-          )
-        }
         _ := unify(mut state, left: called.type_, right: field_type)
       },
     }
@@ -6280,11 +6272,34 @@ fn method_call(
     }
   }
   match top(state, declared: receiver.type_) {
-    TypeGeneric { .. } => {
+    TypeGeneric { index } => {
+      match contract_bound_by_method(mut state, index, name, only) {
+        Some(bounded) => {
+          state.generics = bounded
+          return method_call(mut state, position, receiver, name, only, call_mark, arguments)
+        },
+        None => (),
+      }
       message_2 := f"`{show(state, declared: receiver.type_)}` is a type parameter with no bound that has a method `{name}`"
       return refuse(mut state, position, message: message_2)
     },
     _ => (),
+  }
+  match known_contract_call(mut state, receiver: receiver.type_, name, only) {
+    Some(choice) => {
+      types.replay(solver: mut state.solver, changes: choice.changes)
+      return call_function(
+        mut state,
+        position,
+        info:          choice.info,
+        instantiation: choice.instantiation,
+        target:        choice.target,
+        receiver:      receiver,
+        call_mark,
+        arguments,
+      )
+    },
+    None => (),
   }
   match fields_of(world: state.world, declared: top(state, declared: receiver.type_)) {
     Some(fields) => if fields.any(field -> field.name == name) && only is None {
@@ -6307,6 +6322,94 @@ fn method_call(
   }
   message_3 := f"`{show(state, declared: receiver.type_)}` has no method `{name}`"
   refuse(mut state, position, message: message_3)
+}
+
+/// The type parameters in scope with the parameter `index` bound by the one contract that has a method `name` (`only` when given), when `index` is a field's or member's type known while compiling that no contract bounds (SPEC.md 6.6): a call of it is checked in each unrolled pass, as in a `derived impl`. `None` for any other parameter, or when no contract or several have such a method.
+fn contract_bound_by_method(mut state: State, index: usize, name: String, only: Id?) -> Option[[]GenericBinder] {
+  generic := state.generics.get(index) or { return None }
+  if !generic.known || bound_contracts(mut state, index).len() > 0 {
+    return None
+  }
+  mut contracts: []Id = []
+  for contract_method in state.world.contract_methods.get(name) or [] {
+    if (only is None || only == Some(contract_method.contract_))
+      && !contracts.contains(contract_method.contract_) {
+      mut contracts.push(contract_method.contract_)
+    }
+  }
+  if contracts.len() != 1 {
+    return None
+  }
+  mut bounded := state.generics
+  bounded[index] = GenericBinder {
+    ...generic,
+    bounds: generic.bounds + [world.ContractBound { contract_: contracts[0], arguments: [] }],
+  }
+  Some(bounded)
+}
+
+/// A call of the contract method `name` on a receiver whose type is built from a type known while compiling that no contract bounds, as `[]T` of a field's type `T` (SPEC.md 6.6): the one contract with such a method (`only` when given), its `Self` the receiver's type, the impl taken in each unrolled pass. `None` when the receiver's type mentions no such type, or no contract or several have the method.
+fn known_contract_call(mut state: State, receiver: Type, name: String, only: Id?) -> MethodChoice? {
+  if !mentions_unbound_known(state, declared: settled(solver: state.solver, declared: receiver)) {
+    return None
+  }
+  mut found: MethodChoice? = None
+  mut count: usize = 0
+  for contract_method in state.world.contract_methods.get(name) or [] {
+    if only is None || only == Some(contract_method.contract_) {
+      match (
+        state.world.contracts.get(contract_method.contract_),
+        state.world.functions.get(contract_method.method),
+      ) {
+        (Some(contract_info), Some(info)) => {
+          at := types.mark(solver: mut state.solver)
+          of_contract := bound_instantiation(
+            solver:  mut state.solver,
+            info:    contract_info,
+            subject: receiver,
+            through: BoundContract { contract_: contract_method.contract_, arguments: [] },
+          )
+          instantiation := of_contract
+            + fresh_in(solver: mut state.solver, count: info.generics - of_contract.len())
+          found = Some(
+            MethodChoice {
+              info,
+              instantiation,
+              target: Static { definition: contract_method.method, written_as: None },
+              changes: types.changes_since(solver: state.solver, at),
+            },
+          )
+          count += 1
+          types.undo(solver: mut state.solver, to: at)
+        },
+        _ => (),
+      }
+    }
+  }
+  if count == 1 {
+    found
+  } else {
+    None
+  }
+}
+
+/// Whether a type mentions a type known while compiling that no contract bounds: a field's or member's type outside a `derived impl`.
+fn mentions_unbound_known(state: State, declared: Type) -> Bool {
+  match declared {
+    TypeNamed { arguments, .. } => arguments.any(argument -> mentions_unbound_known(state, declared: argument)),
+    TypeRecord { fields, .. } => fields.any(field -> mentions_unbound_known(state, declared: field.type_)),
+    TypeTuple { elements } => elements.any(element -> mentions_unbound_known(state, declared: element)),
+    TypeSum { members } => members.any(member -> mentions_unbound_known(state, declared: member)),
+    TypeFunction { .. } => false,
+    TypeRefined { base, .. } => mentions_unbound_known(state, declared: base),
+    TypeValue { .. } => false,
+    TypeAnyValue => false,
+    TypeGeneric { index } => match state.generics.get(index) {
+      Some(generic) => generic.known && generic.bounds.len() == 0,
+      None => false,
+    },
+    TypeVariable { .. } => false,
+  }
 }
 
 /// Whether a type is a `Mutex` (SPEC.md 10.8).
