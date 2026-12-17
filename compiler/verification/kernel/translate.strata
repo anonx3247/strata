@@ -187,7 +187,7 @@ use verification.kernel.names.{
 use verification.kernel.kept_members.{
   MembersRead,
   KeptMembers,
-  nothing_read,
+  is_one_copys,
   every_member,
   only_named,
   is_restricted,
@@ -993,6 +993,9 @@ fn made_request(
       None => (),
     }
   }
+  if !is_one_copys(read) {
+    return
+  }
   made_ := Translation {
     outcome,
     read,
@@ -1497,13 +1500,15 @@ fn type_reads(mut t: Translator, key: Id) -> []Id {
   found
 }
 
-/// `type_reads_of` for a copy that keeps fewer members: the types `t` made have all of theirs in every copy.
-fn unrestricted_reads(t: Translator) -> Dict[Id, ([]Id, MembersRead)] {
-  mut reads: Dict[Id, ([]Id, MembersRead)] = Dict {}
-  for (key, known) in t.type_reads_of {
-    mut reads.insert(key, value: (known.0, nothing_read()))
+/// The types `t` made, with those they reach.
+fn types_made(t: Translator) -> Set[Id] {
+  mut made: Set[Id] = empty_set()
+  for (_, known) in t.type_reads_of {
+    for key in known.0 {
+      mut made.insert(key)
+    }
   }
-  reads
+  made
 }
 
 /// The definitions the type definition `key` names, in the members it keeps; for a member of a sum, the sum too.
@@ -10857,8 +10862,11 @@ pub fn restricted_to(t: Translator, key: Id) -> Translator {
   }
   Translator {
     ...t,
-    type_reads_of: unrestricted_reads(t),
-    kept: only_named(named: names_reached(t, key), while_lemmas_skipped: computed_only(t, key)),
+    kept: only_named(
+      named:                names_reached(t, key),
+      whole:                types_made(t),
+      while_lemmas_skipped: computed_only(t, key),
+    ),
   }
 }
 

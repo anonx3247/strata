@@ -2,25 +2,34 @@
 
 use syntax.tree.Id
 
-/// What a translation read of the members kept: for each sum asked about, `1` or `0` for each of its members, in order; and whether `while` loops get no lemma, when it asked.
-pub type MembersRead = { sums: Dict[Id, String], while_lemmas_skipped: Bool? }
+/// What a translation read of the members kept: for each sum asked about, `1` or `0` for each of its members, in order; whether `while` loops get no lemma, when it asked; and whether two answers it rests on differ, as no one copy's do.
+pub type MembersRead = { sums: Dict[Id, String], while_lemmas_skipped: Bool?, contradicts: Bool }
 
-/// What one copy keeps: the names of the definitions and members its law reaches, all of them kept when there are none to go by; and what was read of it.
-pub type KeptMembers = { named: Dict[String, Bool]?, while_lemmas_skipped: Bool, read: MembersRead }
+/// What one copy keeps: the names of the definitions and members its law reaches, all of them kept when there are none to go by; the sums made with all their members before the law was known, which stay so; and what was read of it.
+pub type KeptMembers = {
+  named:                Dict[String, Bool]?,
+  whole:                Set[Id],
+  while_lemmas_skipped: Bool,
+  read:                 MembersRead,
+}
 
 /// Nothing read.
 pub fn nothing_read() -> MembersRead {
-  MembersRead { sums: Dict {}, while_lemmas_skipped: None }
+  MembersRead { sums: Dict {}, while_lemmas_skipped: None, contradicts: false }
 }
 
 /// A copy that keeps every member.
 pub fn every_member() -> KeptMembers {
-  KeptMembers { named: None, while_lemmas_skipped: false, read: nothing_read() }
+  KeptMembers { named: None, whole: empty_set(), while_lemmas_skipped: false, read: nothing_read() }
 }
 
-/// A copy that keeps the members in `named`.
-pub fn only_named(named: Dict[String, Bool], while_lemmas_skipped: Bool) -> KeptMembers {
-  KeptMembers { named: named, while_lemmas_skipped, read: nothing_read() }
+/// A copy that keeps the members in `named`, and every member of the sums in `whole`.
+pub fn only_named(
+  named: Dict[String, Bool],
+  whole: Set[Id],
+  while_lemmas_skipped: Bool,
+) -> KeptMembers {
+  KeptMembers { named: named, whole, while_lemmas_skipped, read: nothing_read() }
 }
 
 /// Whether the copy is one law's.
@@ -28,8 +37,11 @@ pub fn is_restricted(kept: KeptMembers) -> Bool {
   kept.named is Some(_)
 }
 
-/// `1` or `0` for each of `members`, the names of a sum's members, in order: a member with no name is kept.
-fn marks(kept: KeptMembers, members: []String?) -> String {
+/// `1` or `0` for each of `members`, the names of the members of `sum`, in order: a member with no name is kept.
+fn marks(kept: KeptMembers, sum: Id, members: []String?) -> String {
+  if kept.whole.contains(sum) {
+    return "1".repeat(members.len().to_int())
+  }
   named := kept.named or { return "1".repeat(members.len().to_int()) }
   mut text := ""
   for member in members {
@@ -47,14 +59,20 @@ fn marks(kept: KeptMembers, members: []String?) -> String {
 
 /// For each of `members`, the names of the members of `sum` in order, whether the copy keeps it; noted as read.
 pub fn kept_of(mut kept: KeptMembers, sum: Id, members: []String?) -> []Bool {
-  text := marks(kept, members)
+  text := marks(kept, sum, members)
+  if kept.read.sums.get(sum) is Some(other) && other != text {
+    kept.read.contradicts = true
+  }
   mut kept.read.sums.insert(key: sum, value: text)
   [mark == 49 for mark in text.bytes()]
 }
 
 /// Whether `while` loops get no lemma; noted as read.
 pub fn skips_while_lemmas(mut kept: KeptMembers) -> Bool {
-  kept.read.while_lemmas_skipped = Some(kept.while_lemmas_skipped)
+  kept.read = joined_reads(
+    first:  kept.read,
+    second: MembersRead { ...nothing_read(), while_lemmas_skipped: kept.while_lemmas_skipped },
+  )
   kept.while_lemmas_skipped
 }
 
@@ -83,16 +101,31 @@ pub fn note_reads(mut kept: KeptMembers, read: MembersRead) {
 /// What `first` or `second` read.
 pub fn joined_reads(first, second: MembersRead) -> MembersRead {
   mut sums := first.sums
+  mut contradicts := first.contradicts || second.contradicts
   for (sum, text) in second.sums {
-    mut sums.insert(key: sum, value: text)
+    match sums.get(sum) {
+      Some(other) => {
+        contradicts = contradicts || other != text
+      },
+      None => {
+        mut sums.insert(key: sum, value: text)
+      },
+    }
   }
-  MembersRead {
-    sums,
-    while_lemmas_skipped: match first.while_lemmas_skipped {
-      Some(skipped) => skipped,
-      None => second.while_lemmas_skipped,
+  while_lemmas_skipped: Bool? = match (first.while_lemmas_skipped, second.while_lemmas_skipped) {
+    (Some(one), Some(other)) => {
+      contradicts = contradicts || one != other
+      one
     },
+    (None, other) => other,
+    (one, None) => one,
   }
+  MembersRead { sums, while_lemmas_skipped, contradicts }
+}
+
+/// Whether one copy can keep all that `read` says.
+pub fn is_one_copys(read: MembersRead) -> Bool {
+  !read.contradicts
 }
 
 /// The sums `read` is of.
@@ -111,7 +144,7 @@ pub fn keeps_same(kept: KeptMembers, read: MembersRead, members: [][]String?) ->
   sums := sums_read(read)
   for position in 0..sums.len() {
     names := members.get(position) or { return false }
-    if read.sums.get(sums[position]) != Some(marks(kept, members: names)) {
+    if read.sums.get(sums[position]) != Some(marks(kept, sum: sums[position], members: names)) {
       return false
     }
   }
