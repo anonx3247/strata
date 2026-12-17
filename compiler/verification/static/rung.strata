@@ -695,9 +695,9 @@ fn bounded_by(known: Known, high, low: usize, limit: s128, keep_closed: Bool) ->
   }
 }
 
-/// `known`, with what a form at most zero says of one variable's range or of two variables' difference.
+/// `known`, with what a form at most zero says of one variable's range or of two variables' difference. A form known already is kept once.
 fn with_form(known: Known, form: Sum, keep_closed: Bool) -> Known {
-  known_ := if is_plain_bound(form) {
+  known_ := if is_plain_bound(form) || known.forms.contains(form) {
     known
   } else {
     Known { ...known, forms: known.forms + [form] }
