@@ -8369,12 +8369,21 @@ fn assignment(
                         annotation: None,
                         form: WrittenMember { base: place, name: "append" },
                       },
-                      arguments: [WrittenArgument { position, name: None, mark: Unmarked, spread: false, value: more }],
+                      arguments: [WrittenArgument { position, name: None, mark: Unmarked, spread: false, value: WrittenExpression { position, annotation: None, form: WrittenName { name: f"0more{position}" } } }],
                     },
                   },
                 },
               }
-              return Evaluate { value: infer(mut state, written: call, expected: None).expression }
+              bound := WrittenStatement {
+                position,
+                comments: [],
+                form: WrittenBind {
+                  pattern: WrittenPattern { position, annotation: None, form: WrittenBinding { name: f"0more{position}", mutable: false } },
+                  value: more,
+                },
+              }
+              block := WrittenExpression { position, annotation: None, form: WrittenBlock { statements: [bound], result: Some(call) } }
+              return Evaluate { value: infer(mut state, written: block, expected: None).expression }
             },
             None => (),
           }
@@ -8517,7 +8526,7 @@ fn appended_to(state: State, binding: LocalBinding, value: WrittenExpression) ->
   match value.form {
     WrittenOperator { operator, operands } => if operator_method(core: state.core, operator) == Some(state.core.add) && operands.len() == 2 {
       match (operands.item(0).form, operands.item(1).form) {
-        (WrittenName { name }, _) => if name == binding.name && !carries(written: operands.item(1), name) {
+        (WrittenName { name }, _) => if name == binding.name {
           Some(operands.item(1))
         } else {
           None
