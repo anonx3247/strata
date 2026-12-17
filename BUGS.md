@@ -11,8 +11,14 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **a list literal of wide integers crashes LLVM.** `for shift in [0, 1, 5]` with `shift` used as a `u128`, or `values: []s128 = [0, 1, -1]`, stops `strata build` with "a memory fault" inside LLVM's `computeKnownBits`, with the seed of main too. The native backend builds it, but the loop sees other values than the literal's.
   Where: lowering of a list literal of wide elements. Source: native-self branch. Confidence: sure (seed of main, 2026-12-16).
+- [ ] **lowering gives one of two programs for `examples/run/trait_fields`.** Over 8 runs of one compiler, `strata dump examples/run/trait_fields --mir` gave two texts, 4 times each. They differ in one line: `strata$release<trait_fields:main#1>` releases its value by `strata$release<trait_fields:main#2>` or by `strata_drop`.
+  Where: lowering's release routines; not looked into. Source: lower-walk-nodes branch. Confidence: sure (reproduced with a compiler built from main at 7d4550ec1, 2026-12-17).
+
 - [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
   Where: compiler lowering of comprehensions over ranges of narrow unsigned integers. Source: native-hello PR (#1687). Confidence: sure (reproduced with a compiler built from origin/main eefb8511b, 2026-12-16).
+
+- [ ] **a comprehension that spawns inside `scope { }` stops lowering.** `sums: []s64 = scope { tasks: []Task[s64] = [(spawn total(ps: xs.copy())) for _ in 0..4]; [await t for t in tasks] }` gives "internal: `main` was given 103 node indices and has 107 nodes" (and the same for a function returning `[f(i) for i in 0..50]` inside such a program), while the same with `spawn` written out once per task builds.
+  Where: lowering's node numbering of comprehensions inside a `scope` block. Source: list-items-in-place branch. Confidence: sure (reproduced with a compiler of main at 4427ef34f, 2026-12-17).
 
 - [ ] **a shared body's calls have no landing pad.** `backend.mir.shared` makes one body for alike instances whose release routines differ; their cleanups (SPEC.md 9.2) name the first instance's releases, so `shared_body` clears them. A task stopping in a call from a shared body leaks what that frame holds (no crash). Fix: drop through the body's release-address parameters (`DropBy`) in the pad.
   Where: backend.mir.shared, backend.llvm.builder `landing_pad`. Confidence: sure (by construction).
@@ -65,6 +71,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
+- [ ] **a row bound from a table of a field loop is freed twice.** In `core/flat.strata` `references`, `row := table.get(self.tables)[row_place]` (`table` a field of `Tables[T, Kept]` in a field loop) and then `f.get(row)` for each of the row's fields panics "a block is used after it was freed" in `strata$release<record(…List u32…, …List u32…)>` for a node of two `u32` fields. The same reads written without the binding, `f.get(table.get(self.tables)[row_place])`, work.
+  Where: lowering, counting of a value read through `Field.get` and an index and then bound. Source: store-flat (flat-references). Confidence: sure (examples/run/flat_references, main 1fc0fcb02, 2026-12-17).
 - [ ] **the accepted sample `duties` is refused.** `elaborate_samples/accepted/duties.strata` line 83: "`checksum` keeps its parameter `_buffer` (it stores, sends, returns or moves it): write `move other` to give `other` away", so `the_accepted_samples_elaborate` and `the_round_trip_laws_hold_for_the_accepted_samples` (`strata test compiler accepted --integration`) fail.
   Where: the keeps-its-parameter check in elaborate, or the sample. Source: front-end profiling. Confidence: sure (main 4221d79a6, 2026-12-17).
 - [ ] **the checker infers a type parameter from a field loop's own type.** In `flat.empty()`, `Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields }` was accepted: the value's expected type was the loop field's own type, and `no_rows[T]()` took `T` to be that field type, not the row type, with no error.

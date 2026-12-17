@@ -33,7 +33,7 @@ use backend.native.portable.assembly.{
   Trap,
   symbol_number,
 }
-use backend.native.portable.selection.{selected, symbol_name, PartConstants}
+use backend.native.portable.selection.{selected_in, symbol_name, PartConstants}
 use backend.native.portable.peephole.simplified
 use backend.native.portable.allocate.allocated
 use backend.native.arm64.emit.{emitted, CodeRelocation, arm64_pools}
@@ -143,11 +143,8 @@ pub fn native_part(part: ModulePlan) -> NativePart {
   mut left_for_llvm: []String = []
   mut reasons: []String = []
   for function in part.functions.take(part.defined_count) {
-    match selected(routine: decode(code: function), symbols, constants: part_constants) {
-      Ok(made) => {
-        symbols = made.symbols
-        mut routines.push(made.routine)
-      },
+    match selected_in(routine: decode(code: function), mut symbols, constants: part_constants) {
+      Ok(made) => mut routines.push(made),
       Err(reason) => {
         mut left_for_llvm.push(function.header.name)
         mut reasons.push(reason)

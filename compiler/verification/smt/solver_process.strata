@@ -141,11 +141,20 @@ pub fn stop(mut kept: SolverProcess, cap system: SolverSystem) {
   kept = Stopped
 }
 
-/// One read of the socket, which is ready, added to `output`; false when nothing could be read.
-fn read_once(socket: s32, mut output: String, cap system: SolverSystem) -> Bool {
+/// What the solver printed so far: its pieces in order, and the last `kept` bytes of them together, where the end of a query's output is looked for.
+type Received = { pieces: []String, tail: String, kept: usize }
+
+/// One read of the socket, which is ready, added to `received`; false when nothing could be read.
+fn read_once(socket: s32, mut received: Received, cap system: SolverSystem) -> Bool {
   match read(socket, cap system) {
     Some(piece) => {
-      output += piece
+      mut received.pieces.push(piece)
+      joined := received.tail + piece
+      received.tail = if joined.byte_len() > received.kept {
+        joined.slice(from: joined.byte_len() - received.kept, to: joined.byte_len())
+      } else {
+        joined
+      }
       true
     },
     None => false,
@@ -156,7 +165,7 @@ fn read_once(socket: s32, mut output: String, cap system: SolverSystem) -> Bool 
 fn sent(
   socket: s32,
   text: String,
-  mut output: String,
+  mut received: Received,
   milliseconds: s32,
   cap system: SolverSystem,
 ) -> Bool {
@@ -168,7 +177,7 @@ fn sent(
       rest = rest.slice(from: usize(count) except 0, to: rest.byte_len())
     } else {
       if ready(socket, events: READABLE, milliseconds: 0, cap system)
-        && !read_once(socket, mut output, cap system) {
+        && !read_once(socket, mut received, cap system) {
         return false
       }
       if waited >= s64(milliseconds) {
@@ -205,18 +214,19 @@ pub fn asked_kept(
     Stopped => return None,
   }
   waited := s32(seconds * 1000) except 2147483647
-  mut output := ""
   end := query_end() + "\n"
-  if !sent(socket, text: kept_query_text(query), mut output, milliseconds: waited, cap system) {
+  mut received := Received { pieces: [], tail: "", kept: end.byte_len() }
+  if !sent(socket, text: kept_query_text(query), mut received, milliseconds: waited, cap system) {
     stop(mut kept, cap system)
     return None
   }
-  while !output.ends_with(end) {
+  while !received.tail.ends_with(end) {
     if !ready(socket, events: READABLE, milliseconds: waited, cap system)
-      || !read_once(socket, mut output, cap system) {
+      || !read_once(socket, mut received, cap system) {
       stop(mut kept, cap system)
       return None
     }
   }
+  output := join(parts: received.pieces, separator: "")
   output.slice(from: 0, to: output.byte_len() - end.byte_len())
 }

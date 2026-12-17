@@ -1,0 +1,18 @@
+//! A field of a list's element changed where it is: `mut records[i].items.push(x)` lends the element, changes its field and sets it back (SPEC.md 6.11), as `mut records[i].f()` does the element itself.
+
+use std.io.Console
+
+type Inner = { items: []Int, count: Int }
+
+type Outer = { inner: Inner, tag: Int }
+
+fn main(cap console: Console) {
+  mut records: []Inner = [Inner { items: [], count: 0 }, Inner { items: [7], count: 1 }]
+  for at in 0..3 {
+    mut records[1].items.push(at)
+  }
+  mut nested: []Outer = [Outer { inner: Inner { items: [], count: 0 }, tag: 5 }]
+  mut nested[0].inner.items.push(42)
+  console.print(f"{records[1].items.len()} {records[1].items.get(3) or 0} {records[0].items.len()}")
+  console.print(f"{nested[0].inner.items.get(0) or 0} {nested[0].tag}")
+}

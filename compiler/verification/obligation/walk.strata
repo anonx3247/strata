@@ -260,6 +260,8 @@ pub type Walk = {
   pub equations_proven: Set[String],
   /// The functions that call themselves whose equations the definition being walked would read, by key text: each is called outside a callee's body where its body may be read, and is not in `equations_proven`.
   pub equations_wanted: Set[String],
+  /// The functions that call themselves whose place in `equations_proven` the definition being walked read, by key text: its walk is the same under any `equations_proven` that agrees on them.
+  pub equations_looked_up: Set[String],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
@@ -416,6 +418,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     pure_callees,
     equations_proven: Set {},
     equations_wanted: Set {},
+    equations_looked_up: Set {},
     unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
@@ -3240,6 +3243,7 @@ fn equations_read(mut walk: Walk, frame: Frame, name: String) -> Bool {
   if frame.origin == (BodyFrame { callee: name }) {
     return false
   }
+  mut walk.equations_looked_up.insert(name)
   if walk.equations_proven.contains(name) {
     return true
   }
@@ -9151,6 +9155,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.gaps = Dict {}
   walk.soft = Dict {}
   walk.equations_wanted = Set {}
+  walk.equations_looked_up = Set {}
   code := if walk.hashing {
     hashes_of(mut walk, module: placed.module, top: placed.top).1
   } else {
