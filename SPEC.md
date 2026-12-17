@@ -888,13 +888,23 @@ type Name = String where is_identifier(it)
   - a name is never matched outside its scope: a field `name` of one record is never matched to a field `name` of another, nor a parameter to a definition.
   - A name with no match gets a new id. A name that disappears takes its id with it: `edit` reports each definition, field or member removed.
   - `strata rename old new` rewrites the name and every use of it in the package's text, and keeps the id with the new name within its run. The next run draws the new name's id from its place: a rename is then a removal and an addition, and what was kept for the old name (verdicts of the definition and of those that depend on it) is computed again.
-- A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Clause` reachable from it, except through the `type_` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
+- A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm`, `Clause`, `Target`, `Argument`, `FieldValue`, `ArmGenerator`, `FieldPattern`, `CalcStep`, `ModelDeclaration`, `ModelValue` and `LawProof` reachable from it, except through the `type_` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
 - The nodes are numbered from 0 in postorder: a node's children first, in the order of their fields in this section and of their lists, then the node. Bodies are numbered last, so the interface can be read alone (section 4):
   1. first the definition with each body left out, in postorder, which ends with the definition itself;
-  2. then each body (a function's or a test's body, an example's call and expected value, a law's proof, an impl's proof of a law), in postorder, in the order the definition's fields hold them.
+  2. then each body (a function's or a test's body, an example's call and expected value, a law's proof, an impl's proof of a law), in postorder, in the order the definition's fields hold them. An impl's `LawProof` is in the interface, without its proof.
+
+  So the call `f(a)` in a body, `a` a local, is four nodes:
+
+  ```text
+  n      Static { definition: f }
+  n + 1  Local { binder: <a's node> }
+  n + 2  Argument { value: n + 1 }
+  n + 3  Call { target: n, arguments: [n + 2] }
+  ```
+- **Every record that holds nodes is a node.** A definition's nodes are exactly the nodes of its flat tree (`Flat[Definition, Type]`, section 12.13): one kind for each record type above, and one for each member of `DefinitionForm`, `ExpressionForm`, `PatternForm`, `Statement`, `ClauseForm` and `Target`. A `NodeIndex` is the node's id there, so a binder, a `NodeKey` and a child's id are one kind of number, and none is translated into another.
 - A `NodeKey` names a node in its module: its definition's id and its index. Passes keep their results in tables keyed by it.
 - A local variable, a type parameter, a lambda's parameter and a pattern's binding have no id (a lambda's `Parameter.id` is `None`). A use refers to its binder by node index: `Local { binder }`.
-- **Children.** Each node's children are its node-valued fields, in the order this section lists them, each list's items in order. `children(n)` gives them, and `map_children(n, f)` gives `n` with `f` applied to each. Postorder numbering follows the same order. Every pass reads and changes trees through these two, and has its own recursion only where it gives each form a meaning of its own (lowering, inference, printing, encoding) or decides an order and joins (a flow analysis); for the forms it doesn't treat, it calls them. Nodes inside a field that is a record but not a node (`Argument.value`, `FieldValue.value`, `FieldPattern.pattern`, `CalcStep`) are children too, in that record's field order.
+- **Children.** Each node's children are its node-valued fields, in the order this section lists them, each list's items in order. `children(n)` gives them, and `map_children(n, f)` gives `n` with `f` applied to each. Postorder numbering follows the same order. Every pass reads and changes trees through these two, and has its own recursion only where it gives each form a meaning of its own (lowering, inference, printing, encoding) or decides an order and joins (a flow analysis); for the forms it doesn't treat, it calls them. A `Call`'s children are its target, then its arguments; an argument's child is its value. A call's target has no child unless it is a `Value`, whose child is the function.
 
 ```strata
 law children_first(d: Definition, parent: NodeIndex, child: NodeIndex)
