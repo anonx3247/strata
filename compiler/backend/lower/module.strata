@@ -111,6 +111,19 @@ use syntax.tree.{
   Mock,
 }
 use syntax.program.{Package, Problem}
+use stored.build_types.{
+  Types,
+  TypesOverlay,
+  TypeFacts,
+  types_of_packages,
+  types_overlay,
+  type_facts,
+  bindings_of,
+  concrete_of,
+  id_over,
+  type_over,
+}
+use interning.table.{NodeId, empty_table, no_facts}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
 use syntax.computed.computed_by
@@ -677,6 +690,73 @@ type Lowering = {
   class_requests: Dict[String, Instance] = Dict {},
   /// The kinds the instance being lowered asked for that `kinds` did not hold, in order: whether `earlier` held each.
   kind_lookups: []KindLookup = [],
+  /// The packages' types by id, frozen before the batches start.
+  types: Types = Types {
+    table: empty_table(),
+    bindings: empty_table(),
+    substituted: Dict {},
+    module_ids: [],
+  },
+  /// `type_facts` of `types`.
+  facts: TypeFacts = TypeFacts { bases: Dict {}, changes: no_facts(), compile_time: no_facts() },
+  /// What the batch being lowered adds to `types`, kept from one of its instances to the next.
+  batch: BatchTypes = BatchTypes {
+    overlay: types_overlay(
+      types: Types {
+        table: empty_table(),
+        bindings: empty_table(),
+        substituted: Dict {},
+        module_ids: [],
+      },
+    ),
+    machine: Dict {},
+  },
+}
+
+/// What a batch works out by type id, kept across its instances: its overlay on the frozen types, and `machine_type` of each concrete type.
+type BatchTypes = { overlay: TypesOverlay, machine: Dict[NodeId, ValueType] }
+
+/// The id of `l.bindings`, its binders in order.
+fn bindings_id(mut l: Lowering) -> NodeId {
+  types := l.types
+  binders := l.bindings.keys().sorted()
+  mut arguments: []NodeId = list_with_room(room: binders.len())
+  for binder in binders {
+    bound := l.bindings.get(binder) or unknown_type()
+    mut arguments.push(id_over(types, overlay: mut l.batch.overlay, type_: bound))
+  }
+  bindings_of(types, overlay: mut l.batch.overlay, binders, arguments)
+}
+
+/// `concrete` by id: the id of a type read in the definition being walked, under `bindings`.
+fn concrete_id(mut l: Lowering, type_: Expression?, bindings: NodeId) -> NodeId {
+  types := l.types
+  self_written := l.self_type
+  found := type_ or unknown_type()
+  if found.form is SelfType {
+    return id_over(types, overlay: mut l.batch.overlay, type_: self_written)
+  }
+  self_type: NodeId? = if self_written.form is Hole {
+    None
+  } else {
+    id_over(types, overlay: mut l.batch.overlay, type_: self_written)
+  }
+  read := id_over(types, overlay: mut l.batch.overlay, type_: found)
+  facts := l.facts
+  index := l.index
+  concrete_of(types, overlay: mut l.batch.overlay, facts, index, type_: read, bindings, self_type)
+}
+
+/// `machine_type` of a concrete type by its id, worked out once a batch.
+fn machine_type_of(mut l: Lowering, type_: NodeId) -> ValueType {
+  match l.batch.machine.get(type_) {
+    Some(known) => known,
+    None => {
+      found := machine_type(l, type_: type_over(types: l.types, overlay: l.batch.overlay, type_))
+      mut l.batch.machine.insert(key: type_, value: found)
+      found
+    },
+  }
 }
 
 /// A kind `kind_of` looked for past the instance's own: whether the instances lowered before it had found it. An instance that finds one asks for less, so a replayed instance must see the same answers (`lowered_again`).
@@ -14643,6 +14723,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     parameters: machine_count(parameters: interface.parameters.len(), views: instance.views),
   )
   f.builder.result_kind = kind_read(mut l, type_: interface.result)
+  bindings := bindings_id(mut l)
   position = 0
   for parameter in interface.parameters {
     at := machine.get(position) or position
@@ -14650,11 +14731,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       set_parameter_type(b: mut f.builder, position: at, type_: Word)
       set_parameter_type(b: mut f.builder, position: at + 1, type_: Word)
     } else if !(parameter.mode is Mutable) {
-      set_parameter_type(
-        b:        mut f.builder,
-        position: at,
-        type_:    machine_type(l, type_: parameter.type_),
-      )
+      read := concrete_id(mut l, type_: parameter.type_, bindings)
+      set_parameter_type(b: mut f.builder, position: at, type_: machine_type_of(mut l, type_: read))
     }
     position += 1
   }
@@ -16312,8 +16390,9 @@ fn lowered_batch(
 ) -> []InstanceLowered {
   mut results: []InstanceLowered = list_with_room(room: batch.len())
   mut position: usize = 0
+  mut carried := context.held().batch
   for instance in batch.held() {
-    mut results.push(lower_apart(context: context.held(), position, instance))
+    mut results.push(lower_apart(context: context.held(), position, instance, mut carried))
     position += 1
   }
   _ := finished.send(number)
@@ -16337,7 +16416,12 @@ fn fold_found(mut _l: Lowering) {
 }
 
 /// One instance lowered on its own from `context`: what it adds to the program.
-fn lower_apart(context: Lowering, position: usize, instance: Instance) -> InstanceLowered {
+fn lower_apart(
+  context: Lowering,
+  position: usize,
+  instance: Instance,
+  mut carried: BatchTypes,
+) -> InstanceLowered {
   match context.replayed.get(instance.name) {
     Some(done) => if !lowered_again(l: context, instance)
       && done.kind_lookups.all(
@@ -16347,8 +16431,9 @@ fn lower_apart(context: Lowering, position: usize, instance: Instance) -> Instan
     },
     None => {},
   }
-  mut l := context
+  mut l := Lowering { ...context, batch: carried }
   lower_instance(mut l, instance)
+  carried = l.batch
   InstanceLowered {
     name: instance.name,
     routines: l.routines,
@@ -17098,6 +17183,10 @@ fn started_lowering(
     }
   }
   l.stored_types = stored_types_of(packages)
+  mut types := types_of_packages(packages: [])
+  l.facts = type_facts(mut types, index: l.index)
+  l.types = types
+  l.batch = BatchTypes { overlay: types_overlay(types), machine: Dict {} }
   l
 }
 

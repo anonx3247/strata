@@ -1,9 +1,9 @@
 //! The build's types: one table of every module's types, each placed type's id, and substitution worked out once per type and bindings.
 
-use syntax.tree.{Expression, Hole, NodeIndex, Id, Global, TypeDefinition}
+use syntax.tree.{Expression, Hole, Integer, Small, NodeIndex, Id, Global, TypeDefinition}
 use stored.index.{Index, TypeEntry, entry_of}
 use stored.layout.type_definition_parameters
-use stored.types.unrefined
+use stored.types.{unrefined, arithmetic_value}
 use stored.evaluate.is_compile_time_type
 use syntax.program.Package
 use interning.table.{
@@ -39,6 +39,8 @@ use stored.type_table.{
   NamedRefinementNode,
   WholeNode,
   intern_type,
+  shallow_node,
+  expression_over,
 }
 
 /// What each type parameter is bound to, by its binder's node, in the binders' order: one list of a table.
@@ -461,16 +463,125 @@ pub fn without_names_of(
   without_names_of(types, mut overlay, facts, type_: base)
 }
 
-/// What lowering's `concrete` gives of a type it reads: `type_` under `bindings` and `self_type`, then `without_names_of`.
+/// What lowering's `concrete` gives of a type it reads: `type_` under `bindings` and `self_type`, then `without_names_of`, then, when `bindings` binds a number, its arithmetic worked out (`folded_of`).
 pub fn concrete_of(
   types: Types,
   mut overlay: TypesOverlay,
   facts: TypeFacts,
+  index: Index,
   type_, bindings: NodeId,
   self_type: NodeId?,
 ) -> NodeId {
   substituted := subst(types, mut overlay, type_, bindings, self_type)
-  without_names_of(types, mut overlay, facts, type_: substituted)
+  named := without_names_of(types, mut overlay, facts, type_: substituted)
+  if binds_a_number_of(types, overlay, bindings) {
+    folded_of(types, mut overlay, index, type_: named)
+  } else {
+    named
+  }
+}
+
+/// Whether `bindings` binds a type parameter to a number: `binds_a_number` by id.
+pub fn binds_a_number_of(types: Types, overlay: TypesOverlay, bindings: NodeId) -> Bool {
+  match node_over(base: types.bindings, overlay: overlay.bindings, id: bindings) {
+    Some(binding) => binding.arguments.any(
+      argument -> node_over(
+        base:    types.table,
+        overlay: overlay.types,
+        id:      argument,
+      ) is Some(WholeNode { form: Integer { .. } }),
+    ),
+    None => false,
+  }
+}
+
+/// `type_` with each value argument computed from known values worked out: `folded_arithmetic` by id.
+pub fn folded_of(types: Types, mut overlay: TypesOverlay, index: Index, type_: NodeId) -> NodeId {
+  match node_over(base: types.table, overlay: overlay.types, id: type_) {
+    Some(AppliedNode { generic, arguments }) => {
+      mut folded: []NodeId = list_with_room(room: arguments.len())
+      for argument in arguments {
+        mut folded.push(folded_of(types, mut overlay, index, type_: argument))
+      }
+      match folded_number_of(types, overlay, index, generic, operands: folded) {
+        Some(value) => intern_over(
+          base:    types.table,
+          overlay: mut overlay.types,
+          node:    WholeNode { form: Integer { value: Small(value) } },
+        ),
+        None => intern_over(
+          base:    types.table,
+          overlay: mut overlay.types,
+          node:    AppliedNode { generic, arguments: folded },
+        ),
+      }
+    },
+    Some(TupleNode { elements }) => {
+      mut folded: []NodeId = list_with_room(room: elements.len())
+      for element in elements {
+        mut folded.push(folded_of(types, mut overlay, index, type_: element))
+      }
+      intern_over(
+        base:    types.table,
+        overlay: mut overlay.types,
+        node:    TupleNode { elements: folded },
+      )
+    },
+    _ => type_,
+  }
+}
+
+/// The number `generic` applied to two numbers gives, when `generic` is a core arithmetic contract: `folded_value` by id.
+fn folded_number_of(
+  types: Types,
+  overlay: TypesOverlay,
+  index: Index,
+  generic: NodeId,
+  operands: []NodeId,
+) -> Int? {
+  key := match node_over(base: types.table, overlay: overlay.types, id: generic) {
+    Some(NamedNode { key }) => key,
+    _ => return None,
+  }
+  if operands.len() != 2 {
+    return None
+  }
+  left := small_number_of(types, overlay, type_: operands[0])?
+  right := small_number_of(types, overlay, type_: operands[1])?
+  arithmetic_value(index, key, left, right)
+}
+
+/// The number a type id holds, when it is a small integer.
+fn small_number_of(types: Types, overlay: TypesOverlay, type_: NodeId) -> Int? {
+  match node_over(base: types.table, overlay: overlay.types, id: type_) {
+    Some(WholeNode { form: Integer { value: Small(number) } }) => number,
+    _ => None,
+  }
+}
+
+/// The id of a type written as an expression, as the task sees it: its place's when it has one, else interned over the overlay.
+pub fn id_over(types: Types, mut overlay: TypesOverlay, type_: Expression) -> NodeId {
+  match id_of_place(types, place: type_.place) {
+    Some(placed) => {
+      return placed
+    },
+    None => {},
+  }
+  shallow := shallow_node(type_)
+  mut ids: []NodeId = list_with_room(room: shallow.parts.len())
+  for part in shallow.parts {
+    mut ids.push(id_over(types, mut overlay, type_: part))
+  }
+  intern_over(
+    base:    types.table,
+    overlay: mut overlay.types,
+    node:    shallow.node.with_parts(change: at -> ids.get(usize(at.value)) or at),
+  )
+}
+
+/// A type id as an expression, as the task sees it.
+pub fn type_over(types: Types, overlay: TypesOverlay, type_: NodeId) -> Expression {
+  expression_over(base: types.table, overlay: overlay.types, id: type_)
 }
 
 /// `type_` without the refinements at its top.

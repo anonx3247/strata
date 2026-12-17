@@ -864,7 +864,7 @@ noalloc fn folds_to_number(_type: Expression) -> Bool {
 }
 
 /// The value of `left op right`, `key` the core contract `op` calls (`core:ops.Mul` for `*`); None for another key, or a quotient or remainder by zero.
-fn arithmetic_value(index: Index, key: Id, left, right: Int) -> Int? {
+pub fn arithmetic_value(index: Index, key: Id, left, right: Int) -> Int? {
   if Some(key) == core_key(index, name: "core:ops.Add") {
     return left + right
   }
