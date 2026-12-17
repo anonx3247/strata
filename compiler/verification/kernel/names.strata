@@ -138,6 +138,31 @@ type Library = {
   pub normal_forms: NormalForms? = None,
   /// The proofs and checks made in this run, shared by every copy of the base library (`RunMemory`): none outside `strata verify`.
   pub run: RunMemory? = None,
+  /// What the library was grown by since it was the translation's base, in order (`kept_additions`).
+  pub additions: Additions = Additions { made: [] },
+}
+
+/// One growth of a library: the constant of a number, or a group of inductive types numbered from `first`.
+pub type Addition =
+  | AddedConstant(usize)
+  | AddedGroup { pub first: usize, pub group: InductiveGroup }
+
+/// The growths of a library, in order. Not kept between runs: it encodes as nothing.
+pub type Additions = { pub made: []Addition }
+
+impl TreeEncode for Additions {
+  fn encode(self, mut writer: TreeWriter) {}
+}
+
+impl TreeDecode for Additions {
+  fn decode(mut reader: TreeReader) -> Self ! TreeDecodeError {
+    Ok(Additions { made: [] })
+  }
+}
+
+/// `additions` followed by `addition`.
+fn followed_by(additions: Additions, addition: Addition) -> Additions {
+  Additions { made: additions.made + [addition] }
 }
 
 /// The kernel proofs found in this run, by `kept_proofs.proof_key`, and the checks the core made in it, by `core.check_key`: one cell each, shared by every worker's copy of the library, so a law proven once is restored, not searched, by every law after it, and a check made once is not made again. Not kept between runs: it encodes as nothing.
@@ -688,7 +713,13 @@ pub fn with_defined(
 ) -> Library {
   mut table := library.table
   mut table.insert(key: name, value: Constant(id))
-  Library { ...library, environment, table, constant_names: library.constant_names + [name] }
+  Library {
+    ...library,
+    environment,
+    table,
+    constant_names: library.constant_names + [name],
+    additions: followed_by(additions: library.additions, addition: AddedConstant(id)),
+  }
 }
 
 /// The library with a new constant `name` of the type `statement` and the value `value`, checked by `define`.
@@ -714,22 +745,26 @@ pub fn with_admitted(
   oracle, name: String,
   statement: NamedTerm,
 ) -> Library ! ProofError {
-  statement_ := resolve(library, scope_: [], named: statement)!
-  match admit(environment: library.environment, oracle, statement: statement_) {
-    Ok(admitted) => {
-      mut table := library.table
-      mut table.insert(key: name, value: Constant(admitted.1))
-      Library {
-        ...library,
-        environment: admitted.0,
-        table,
-        constant_names: library.constant_names + [name],
-      }
-    },
+  with_admitted_term(
+    library,
+    oracle,
+    name,
+    statement: resolve(library, scope_: [], named: statement)!,
+  )
+}
+
+/// `with_admitted` at a resolved statement.
+pub fn with_admitted_term(
+  library: Library,
+  oracle, name: String,
+  statement: Term,
+) -> Library ! ProofError {
+  match admit(environment: library.environment, oracle, statement) {
+    Ok(admitted) => with_defined(library, name, environment: admitted.0, id: admitted.1),
     Err(error) => refused(
       library,
       step: f"admit {name}",
-      goal: show(library, scope_: [], term: statement_),
+      goal: show(library, scope_: [], term: statement),
       error,
     ),
   }
@@ -741,22 +776,17 @@ pub fn with_declaration(
   name: String,
   statement: NamedTerm,
 ) -> Library ! ProofError {
-  statement_ := resolve(library, scope_: [], named: statement)!
-  match declare(environment: library.environment, statement: statement_) {
-    Ok(declared) => {
-      mut table := library.table
-      mut table.insert(key: name, value: Constant(declared.1))
-      Library {
-        ...library,
-        environment: declared.0,
-        table,
-        constant_names: library.constant_names + [name],
-      }
-    },
+  with_declared_term(library, name, statement: resolve(library, scope_: [], named: statement)!)
+}
+
+/// `with_declaration` at a resolved statement.
+pub fn with_declared_term(library: Library, name: String, statement: Term) -> Library ! ProofError {
+  match declare(environment: library.environment, statement) {
+    Ok(declared) => with_defined(library, name, environment: declared.0, id: declared.1),
     Err(error) => refused(
       library,
       step: f"declare {name}",
-      goal: show(library, scope_: [], term: statement_),
+      goal: show(library, scope_: [], term: statement),
       error,
     ),
   }
@@ -809,7 +839,14 @@ pub fn with_inductive(
     types: [InductiveDeclaration { constructors: constructors_ }],
   }
   match add_inductives(environment: library.environment, group) {
-    Ok(added) => Library { ...named, environment: added.0 },
+    Ok(added) => Library {
+      ...named,
+      environment: added.0,
+      additions: followed_by(
+        additions: library.additions,
+        addition:  AddedGroup { first: id, group },
+      ),
+    },
     Err(error) => refused(
       library: named,
       step:    f"add the inductive type {name}",
@@ -909,32 +946,12 @@ pub fn with_inductive_group(
   library: Library,
   members: [](String, [](String, [](String, NamedTerm))),
 ) -> Library ! ProofError {
-  first := library.inductive_names.len()
-  mut table := library.table
-  mut inductive_names := library.inductive_names
-  mut constructor_names := library.constructor_names
-  for position in 0..members.len() {
-    member := members[position]
-    mut table.insert(key: member.0, value: Inductive(first + position))
-    mut table.insert(
-      key:   f"{member.0}.recursor",
-      value: Recursor { inductive: first + position, level: 0 },
-    )
-    mut own: []String = []
-    for index in 0..member.1.len() {
-      mut table.insert(
-        key:   member.1[index].0,
-        value: Constructor { inductive: first + position, index },
-      )
-      mut own.push(member.1[index].0)
-    }
-    mut inductive_names.push(member.0)
-    mut constructor_names.push(own)
-  }
-  named := Library { ...library, table, inductive_names, constructor_names }
+  names := [member.0 for member in members]
+  constructors := [[constructor.0 for constructor in member.1] for member in members]
+  named := with_group_names(library, names, constructors)
   mut types: []InductiveDeclaration = []
   for member in members {
-    mut constructors: []ConstructorDeclaration = []
+    mut declared: []ConstructorDeclaration = []
     for constructor in member.1 {
       mut field_scope: []String = []
       mut fields: []Term = []
@@ -943,19 +960,60 @@ pub fn with_inductive_group(
         mut fields.push(resolved)
         mut field_scope.push(field.0)
       }
-      mut constructors.push(ConstructorDeclaration { fields })
+      mut declared.push(ConstructorDeclaration { fields })
     }
-    mut types.push(InductiveDeclaration { constructors })
+    mut types.push(InductiveDeclaration { constructors: declared })
   }
-  match add_inductives(
-    environment: library.environment,
-    group:       InductiveGroup { parameters: [], level: 0, types },
-  ) {
-    Ok(added) => Library { ...named, environment: added.0 },
+  with_resolved_group(
+    library,
+    names,
+    constructors,
+    group: InductiveGroup { parameters: [], level: 0, types },
+  )
+}
+
+/// `library` with the names of a group of inductive types and of their constructors, the group itself not added yet.
+fn with_group_names(library: Library, names: []String, constructors: [][]String) -> Library {
+  first := library.inductive_names.len()
+  mut table := library.table
+  for position in 0..names.len() {
+    mut table.insert(key: names[position], value: Inductive(first + position))
+    mut table.insert(
+      key:   f"{names[position]}.recursor",
+      value: Recursor { inductive: first + position, level: 0 },
+    )
+    own := constructors.get(position) or []
+    for index in 0..own.len() {
+      mut table.insert(key: own[index], value: Constructor { inductive: first + position, index })
+    }
+  }
+  Library {
+    ...library,
+    table,
+    inductive_names: library.inductive_names + names,
+    constructor_names: library.constructor_names + constructors,
+  }
+}
+
+/// The library with the inductive types of `group`, named `names` with the constructors `constructors`, checked by `add_inductives`.
+pub fn with_resolved_group(
+  library: Library,
+  names: []String,
+  constructors: [][]String,
+  group: InductiveGroup,
+) -> Library ! ProofError {
+  first := library.inductive_names.len()
+  named := with_group_names(library, names, constructors)
+  match add_inductives(environment: library.environment, group) {
+    Ok(added) => Library {
+      ...named,
+      environment: added.0,
+      additions: followed_by(additions: library.additions, addition: AddedGroup { first, group }),
+    },
     Err(error) => refused(
       library: named,
       step:    "add the inductive types",
-      goal:    [member.0 for member in members].first() or "",
+      goal:    names.first() or "",
       error,
     ),
   }
