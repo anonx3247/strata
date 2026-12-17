@@ -1,4 +1,4 @@
-//! The C compiler: one pass over a preprocessed C file, straight to an LLVM module. It shares nothing with Strata's compiler but LLVM, so it shows what compiling costs without the language (docs/internals.md).
+//! The C compiler: one pass over a preprocessed C file, straight to an LLVM module. It shares nothing with Strata's compiler but LLVM, so it shows what compiling costs without the language.
 
 use c.tokens.{
   CAbove,
@@ -209,7 +209,7 @@ type Declared = { name: usize?, type_: usize, parameters: []usize?, label: Strin
 /// One value of an initializer: where it goes, its type, and the width of the bit-field it is.
 type Written = { offset: usize, value: Operand, type_: usize, first_bit: usize, bit_count: usize }
 
-/// A constant address as an operand of a pointer's type.
+/// Whether the token `offset` ahead starts a declaration.
 fn starts_type(c: Compiler, offset: usize) -> Bool {
   match kind_ahead(c, offset) {
     CVoid | CChar | CShort | CInt | CLong | CFloatWord | CDoubleWord | CSigned | CUnsigned | CBool | CStructWord | CUnion | CEnum | CTypedefWord | CExtern | CStatic | CIgnored | CAttribute | CInt128 | CTypeof => true,
