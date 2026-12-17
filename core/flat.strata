@@ -114,6 +114,9 @@ pub fn wrapped_sum(record: Type, family: []Type) -> Type? {
     return None
   }
   sum := sums.get(0)?.type_
+  if holds_type(types: sum.members, type_: record) {
+    return None
+  }
   naming := family.filter(other -> parts_of(type_: other).any(part -> names_type(part, type_: sum)))
   if naming.len() == 1 && naming.all(other -> other.name == record.name) {
     sum
@@ -199,11 +202,17 @@ pub fn stored_type(type_: Type, family: []Type) -> Type {
   }
 }
 
-/// How a field of a node kind holds family ids: one id, an id that may be absent, or a list of them.
+/// How a field of a node kind holds family ids: none, one id, an id that may be absent, or a list of them.
 pub type ReferenceShape =
+  | NoReference
   | OneReference
   | OptionalReference
   | ListReference
+
+/// The fields of the node kind `K` that hold no family id.
+pub type OwnFields[T, K, Kept] = Record {
+  fields: reference_fields(kind: K, family: family(root: T, kept: Kept), shape: NoReference),
+}
 
 /// The fields of `kind` that hold family ids in the shape `shape`, each with its stored type.
 pub fn reference_fields(kind: Type, family: []Type, shape: ReferenceShape) -> []Field {
@@ -230,7 +239,7 @@ fn reference_fields_from(
       at: at + 1,
       family,
       shape,
-      found: if in_family(type_: f.type_, family) && shape_of(type_: f.type_) == shape {
+      found: if shape_of(type_: f.type_, family) == shape {
         [
           found,
           [Field { name: f.name, type_: stored_type(type_: f.type_, family), public: true }],
@@ -243,9 +252,11 @@ fn reference_fields_from(
   }
 }
 
-/// How a field of a family type holds its ids.
-fn shape_of(type_: Type) -> ReferenceShape {
-  if type_.name == "Option" {
+/// How a field of type `type_` holds ids of `family`.
+fn shape_of(type_: Type, family: []Type) -> ReferenceShape {
+  if !in_family(type_, family) {
+    NoReference
+  } else if type_.name == "Option" {
     OptionalReference
   } else if type_.name == "List" {
     ListReference
@@ -397,24 +408,19 @@ impl[T, Kept] Flat[T, Kept] {
       if place == kind {
         for table in Tables[T, Kept].fields {
           if table.name == k.name {
+            row := table.get(self.tables)[row_place]
             for f in IdReferences[T, k, Kept].fields {
-              mut found.append(
-                f.get(table.get(self.tables)[row_place]).referenced(children: self.children),
-              )
+              mut found.append(f.get(row).referenced(children: self.children))
             }
             for f in OptionalReferences[T, k, Kept].fields {
-              for held in f.get(table.get(self.tables)[row_place]).referenced(
-                children: self.children,
-              ) {
+              for held in f.get(row).referenced(children: self.children) {
                 if held > 0 {
                   mut found.push(held - 1)
                 }
               }
             }
             for f in ListReferences[T, k, Kept].fields {
-              mut found.append(
-                f.get(table.get(self.tables)[row_place]).referenced(children: self.children),
-              )
+              mut found.append(f.get(row).referenced(children: self.children))
             }
           }
         }

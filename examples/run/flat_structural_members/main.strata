@@ -1,0 +1,28 @@
+//! A node whose block holds its fields in another order than its kind declares them: pushed, read, compared and released; and a sum with one member that names it back.
+
+use std.io.Console
+
+/// A key held in one word.
+type Key = { module_id: u32, id: u32 }
+
+/// A tree of texts with keys.
+type Tree =
+  | Leaf { value: Int }
+  | Word { text: String, key: Key }
+  | Pair { left: Tree, right: Tree? }
+
+fn main(cap console: Console) {
+  mut tree: Flat[Tree, Never] = flat.empty()
+  count := tree.len()
+  word := mut tree.push(node: Word { text: f"two {count}", key: Key { module_id: 0, id: 7 } })
+  leaf := mut tree.push(node: Leaf { value: 3 })
+  pair := mut tree.push(node: Pair { left: word, right: leaf + 1 })
+  for id in [word, leaf, pair] {
+    match tree[id] {
+      Word { text, key } => console.print(f"{text} {key.id}"),
+      Leaf { value } => console.print(f"{value}"),
+      Pair { left, right } => console.print(f"{left} {right}"),
+    }
+  }
+  console.print(f"{tree[word] == tree[word]} {tree[word] == tree[leaf]}")
+}
