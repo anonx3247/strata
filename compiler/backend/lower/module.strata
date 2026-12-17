@@ -2214,7 +2214,7 @@ fn by_shift(held: ListItem) -> Bool {
   held.bit_width < 64 && held.width == Whole
 }
 
-/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in a byte; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
+/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in a byte; an option held in place as a pair (`pair_option`) in two words, a record held in place in its words; any other value in its word.
 fn list_item(mut l: Lowering, item: Expression) -> ListItem {
   match aligned_kind(l, type_: item) {
     Some(kind) => {
@@ -2240,6 +2240,10 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
   }
   if pair_option(l, type_: item) is Some(_) {
     return ListItem { width: Whole, bit_width: 128, signed: false }
+  }
+  words := inline_words(l, type_: item)
+  if words >= 2 {
+    return ListItem { width: Whole, bit_width: 64 * words, signed: false }
   }
   if kind_of(mut l, given: item) is Counted {
     return ListItem { width: Whole, bit_width: 64, signed: false }
@@ -3748,16 +3752,14 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
   note_parts(mut l, type_: concrete_type, depth: 0)
 }
 
-/// `note_several_words` for each part of a type, but an option held in place as a pair by a list, a dict, a set or their buffer (as an item, `list_item`) or by a function (as a parameter or its result, in two words), whose own parts alone are looked into; and a value of several words held in the block of a tuple or of a sum's member (`element_slots`, `InAggregateBlock`), whose own parts alone are looked into.
+/// `note_several_words` for each part of a type, but a value of several words held in place by a list or its buffer (an item of its words, `list_item`), a function (a parameter or its result, in registers), a tuple or a sum's member (`element_slots`, `InAggregateBlock`), whose own parts alone are looked into; and an option held in place as a pair by a dict or a set, whose own parts alone are looked into.
 fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
-  items_in_place := type_.form is FunctionType { .. }
-    || [
-      "core:collections.List",
-      "core:collections.Dict",
-      "core:collections.Set",
-      "core:collections.Buffer",
-    ].any(name -> is_core(l, type_, name))
+  items_in_place := ["core:collections.Dict", "core:collections.Set"].any(
+    name -> is_core(l, type_, name),
+  )
   in_blocks := holds_parts_in_blocks(l, type_)
+    || type_.form is FunctionType { .. }
+    || ["core:collections.List", "core:collections.Buffer"].any(name -> is_core(l, type_, name))
   for part in type_parts(type_) {
     if in_blocks {
       note_held_in_place(mut l, type_: part, depth)
@@ -4327,7 +4329,7 @@ fn counting_class(mut l: Lowering, types: []Expression, by_release: Bool) -> Str
   mut class := ""
   for type_ in types {
     class += match kind_of(mut l, given: type_) {
-      Counted { release } => if by_release {
+      Counted { release } => if by_release || release.starts_with(aggregate_prefix()) {
         release + ";"
       } else {
         "c"
@@ -10447,7 +10449,12 @@ fn lower_call(
       values := lower_value_call_operands(mut l, mut f, function, arguments)
       closure := values.get(0) or ValueIndex(0)
       address := emit_load(b: mut f.builder, gives: Word, address: closure, offset: 1)
-      called := emit_call_address(b: mut f.builder, gives: Word, address, arguments: values)
+      called := emit_call_address(
+        b:     mut f.builder,
+        gives: machine_type(l, type_: concrete(l, type_: expression.type_)),
+        address,
+        arguments: values,
+      )
       mut in_arena := false
       for region in f.regions {
         if region is (ArenaRegion { .. }) {
@@ -11743,7 +11750,25 @@ fn lower_count_operation(
   for argument in arguments {
     value = lower_expression(mut l, mut f, expression: argument.value)
   }
-  if name == "retain" {
+  if (name == "retain" || name == "release") && value_type(b: f.builder, value) is Aggregate {
+    held := match arguments.get(0) {
+      Some(argument) => {
+        held_type := concrete(l, type_: argument.value.type_)
+        aggregate_words(mut l, type_: held_type)
+      },
+      None => [],
+    }
+    for counted in held {
+      word := emit_extract_word(b: mut f.builder, gives: Word, aggregate: value, word: counted.word)
+      set_kind(b: mut f.builder, value: word, kind: Counted { release: counted.release })
+      if name == "retain" {
+        _ := emit_retain(b: mut f.builder, gives: Nothing, value: word)
+      } else {
+        _ := emit_release(b: mut f.builder, gives: Nothing, value: word, release: counted.release)
+      }
+    }
+    constant(b: mut f.builder, value: 0)
+  } else if name == "retain" {
     _ := emit_retain(b: mut f.builder, gives: Nothing, value)
     constant(b: mut f.builder, value: 0)
   } else if name == "release" {
@@ -16058,6 +16083,37 @@ fn count_parts(
   }
 }
 
+/// The words one item of a list takes, and those of them that are counted: a record held in place (`held_record_kind`) its words, any other counted value its one word.
+type ItemWords = { words: usize, counted: []CountedWord }
+
+/// `ItemWords` of an item type.
+fn item_words(mut l: Lowering, item: Expression) -> ItemWords {
+  match kind_of(mut l, given: item) {
+    Counted { release } => if release.starts_with(aggregate_prefix()) {
+      ItemWords {
+        words: inline_words(l, type_: item),
+        counted: aggregate_words(mut l, type_: item),
+      }
+    } else {
+      ItemWords { words: 1, counted: [CountedWord { word: 0, release }] }
+    },
+    Plain | CountedBy { .. } => ItemWords { words: 1, counted: [] },
+  }
+}
+
+/// The word offset in a buffer of a counted word of item `position`: past the two header words, `held.words` words an item.
+fn item_word_offset(
+  mut f: Frame,
+  position: ValueIndex,
+  held: ItemWords,
+  counted: CountedWord,
+) -> ValueIndex {
+  stride := constant(b: mut f.builder, value: held.words)
+  scaled := operate(mut f, operator: WrappingMultiply, left: position, right: stride)
+  start := constant(b: mut f.builder, value: 2 + counted.word)
+  operate(mut f, operator: WrappingAdd, left: scaled, right: start)
+}
+
 /// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A contract value is released as the type its tag says it is of; a list's buffer releases the items written to it; a `Ref` first cuts its `Weak`s' link (`ref_released`); a `Mutex`'s cell first lets go of its value and its heap (`mutex_released`).
 fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expression) {
   match underlying_layout(l, type_: subject) {
@@ -16167,53 +16223,46 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
     _ := emit_call_named(b: mut f.builder, gives: Word, function: emptied, arguments: [0])
   }
   if holds_items(l, type_: subject) {
-    match kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type()) {
-      Counted { release } => {
-        used := emit_load(b: mut f.builder, gives: Word, address: 0, offset: 0)
-        limit := kept(mut f, value: used)
-        none := constant(b: mut f.builder, value: 0)
-        counter := kept(mut f, value: none)
-        head := new_block(mut f.builder)
-        inside := new_block(mut f.builder)
-        after := new_block(mut f.builder)
-        end_block(b: mut f.builder, end: Jump(head), next: head)
-        now := read_slot(mut f, slot: counter)
-        bound := read_slot(mut f, slot: limit)
-        more := emit_compare(
-          b:          mut f.builder,
-          gives:      Bit,
-          comparison: LessSigned,
-          left:       now,
-          right:      bound,
-        )
-        end_block(
-          b:    mut f.builder,
-          end:  Branch { condition: more, then: inside, otherwise: after },
-          next: inside,
-        )
-        position := read_slot(mut f, slot: counter)
-        two := constant(b: mut f.builder, value: 2)
-        at := emit_word_arithmetic(
-          b:        mut f.builder,
-          gives:    Word,
-          operator: WrappingAdd,
-          left:     position,
-          right:    two,
-        )
+    held := item_words(mut l, item: type_arguments(subject).get(0) or unknown_type())
+    if held.counted.len() > 0 {
+      used := emit_load(b: mut f.builder, gives: Word, address: 0, offset: 0)
+      limit := kept(mut f, value: used)
+      none := constant(b: mut f.builder, value: 0)
+      counter := kept(mut f, value: none)
+      head := new_block(mut f.builder)
+      inside := new_block(mut f.builder)
+      after := new_block(mut f.builder)
+      end_block(b: mut f.builder, end: Jump(head), next: head)
+      now := read_slot(mut f, slot: counter)
+      bound := read_slot(mut f, slot: limit)
+      more := emit_compare(
+        b:          mut f.builder,
+        gives:      Bit,
+        comparison: LessSigned,
+        left:       now,
+        right:      bound,
+      )
+      end_block(
+        b:    mut f.builder,
+        end:  Branch { condition: more, then: inside, otherwise: after },
+        next: inside,
+      )
+      position := read_slot(mut f, slot: counter)
+      for counted in held.counted {
+        at := item_word_offset(mut f, position, held, counted)
         item := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [0, at])
-        _ := emit_release(b: mut f.builder, gives: Nothing, value: item, release)
-        one := constant(b: mut f.builder, value: 1)
-        next := emit_word_arithmetic(
-          b:        mut f.builder,
-          gives:    Word,
-          operator: WrappingAdd,
-          left:     position,
-          right:    one,
-        )
-        _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
-        end_block(b: mut f.builder, end: Jump(head), next: after)
-      },
-      Plain | CountedBy { .. } => {},
+        _ := emit_release(b: mut f.builder, gives: Nothing, value: item, release: counted.release)
+      }
+      one := constant(b: mut f.builder, value: 1)
+      next := emit_word_arithmetic(
+        b:        mut f.builder,
+        gives:    Word,
+        operator: WrappingAdd,
+        left:     position,
+        right:    one,
+      )
+      _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
+      end_block(b: mut f.builder, end: Jump(head), next: after)
     }
   } else {
     match parts_of(mut l, subject) {
@@ -16501,41 +16550,35 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
       }
     }
   } else if holds_items(l, type_: subject) {
-    match kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type()) {
-      Counted { release } => {
-        routine := copy_routine(mut l, release)
-        block := read_slot(mut f, slot: copy)
-        used := emit_load(b: mut f.builder, gives: Word, address: block, offset: 0)
-        limit := kept(mut f, value: used)
-        nothing := constant(b: mut f.builder, value: 0)
-        counter := kept(mut f, value: nothing)
-        head := new_block(mut f.builder)
-        inside := new_block(mut f.builder)
-        after := new_block(mut f.builder)
-        end_block(b: mut f.builder, end: Jump(head), next: head)
-        now := read_slot(mut f, slot: counter)
-        bound := read_slot(mut f, slot: limit)
-        more := emit_compare(
-          b:          mut f.builder,
-          gives:      Bit,
-          comparison: LessSigned,
-          left:       now,
-          right:      bound,
-        )
-        end_block(
-          b:    mut f.builder,
-          end:  Branch { condition: more, then: inside, otherwise: after },
-          next: inside,
-        )
-        position := read_slot(mut f, slot: counter)
-        two := constant(b: mut f.builder, value: 2)
-        at := emit_word_arithmetic(
-          b:        mut f.builder,
-          gives:    Word,
-          operator: WrappingAdd,
-          left:     position,
-          right:    two,
-        )
+    held := item_words(mut l, item: type_arguments(subject).get(0) or unknown_type())
+    if held.counted.len() > 0 {
+      block := read_slot(mut f, slot: copy)
+      used := emit_load(b: mut f.builder, gives: Word, address: block, offset: 0)
+      limit := kept(mut f, value: used)
+      nothing := constant(b: mut f.builder, value: 0)
+      counter := kept(mut f, value: nothing)
+      head := new_block(mut f.builder)
+      inside := new_block(mut f.builder)
+      after := new_block(mut f.builder)
+      end_block(b: mut f.builder, end: Jump(head), next: head)
+      now := read_slot(mut f, slot: counter)
+      bound := read_slot(mut f, slot: limit)
+      more := emit_compare(
+        b:          mut f.builder,
+        gives:      Bit,
+        comparison: LessSigned,
+        left:       now,
+        right:      bound,
+      )
+      end_block(
+        b:    mut f.builder,
+        end:  Branch { condition: more, then: inside, otherwise: after },
+        next: inside,
+      )
+      position := read_slot(mut f, slot: counter)
+      for counted in held.counted {
+        routine := copy_routine(mut l, release: counted.release)
+        at := item_word_offset(mut f, position, held, counted)
         buffer := read_slot(mut f, slot: copy)
         item := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [buffer, at])
         copied := emit_call_named(
@@ -16545,18 +16588,17 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
           arguments: [item],
         )
         _ := foreign_call(mut l, mut f, symbol: "strata_store", arguments: [buffer, at, copied])
-        one := constant(b: mut f.builder, value: 1)
-        next := emit_word_arithmetic(
-          b:        mut f.builder,
-          gives:    Word,
-          operator: WrappingAdd,
-          left:     position,
-          right:    one,
-        )
-        _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
-        end_block(b: mut f.builder, end: Jump(head), next: after)
-      },
-      Plain | CountedBy { .. } => {},
+      }
+      one := constant(b: mut f.builder, value: 1)
+      next := emit_word_arithmetic(
+        b:        mut f.builder,
+        gives:    Word,
+        operator: WrappingAdd,
+        left:     position,
+        right:    one,
+      )
+      _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
+      end_block(b: mut f.builder, end: Jump(head), next: after)
     }
   } else {
     match parts_of(mut l, subject) {
@@ -16695,50 +16737,44 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
   none_found := constant(b: mut f.builder, value: 0)
   _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot, value: none_found)
   if holds_items(l, type_: subject) {
-    match kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type()) {
-      Counted { release } => {
-        routine := walk_routine(mut l, release, walk)
-        used := emit_load(b: mut f.builder, gives: Word, address: 0, offset: 0)
-        limit := kept(mut f, value: used)
-        nothing := constant(b: mut f.builder, value: 0)
-        counter := kept(mut f, value: nothing)
-        head := new_block(mut f.builder)
-        inside := new_block(mut f.builder)
-        after := new_block(mut f.builder)
-        end_block(b: mut f.builder, end: Jump(head), next: head)
-        now := read_slot(mut f, slot: counter)
-        bound := read_slot(mut f, slot: limit)
-        more := emit_compare(
-          b:          mut f.builder,
-          gives:      Bit,
-          comparison: LessSigned,
-          left:       now,
-          right:      bound,
-        )
-        end_block(
-          b:    mut f.builder,
-          end:  Branch { condition: more, then: inside, otherwise: after },
-          next: inside,
-        )
-        position := read_slot(mut f, slot: counter)
-        two := constant(b: mut f.builder, value: 2)
-        at := emit_word_arithmetic(
-          b:        mut f.builder,
-          gives:    Word,
-          operator: WrappingAdd,
-          left:     position,
-          right:    two,
-        )
+    held := item_words(mut l, item: type_arguments(subject).get(0) or unknown_type())
+    if held.counted.len() > 0 {
+      used := emit_load(b: mut f.builder, gives: Word, address: 0, offset: 0)
+      limit := kept(mut f, value: used)
+      nothing := constant(b: mut f.builder, value: 0)
+      counter := kept(mut f, value: nothing)
+      head := new_block(mut f.builder)
+      inside := new_block(mut f.builder)
+      after := new_block(mut f.builder)
+      end_block(b: mut f.builder, end: Jump(head), next: head)
+      now := read_slot(mut f, slot: counter)
+      bound := read_slot(mut f, slot: limit)
+      more := emit_compare(
+        b:          mut f.builder,
+        gives:      Bit,
+        comparison: LessSigned,
+        left:       now,
+        right:      bound,
+      )
+      end_block(
+        b:    mut f.builder,
+        end:  Branch { condition: more, then: inside, otherwise: after },
+        next: inside,
+      )
+      position := read_slot(mut f, slot: counter)
+      one := constant(b: mut f.builder, value: 1)
+      next := emit_word_arithmetic(
+        b:        mut f.builder,
+        gives:    Word,
+        operator: WrappingAdd,
+        left:     position,
+        right:    one,
+      )
+      _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
+      for counted in held.counted {
+        routine := walk_routine(mut l, release: counted.release, walk)
+        at := item_word_offset(mut f, position, held, counted)
         item := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [0, at])
-        one := constant(b: mut f.builder, value: 1)
-        next := emit_word_arithmetic(
-          b:        mut f.builder,
-          gives:    Word,
-          operator: WrappingAdd,
-          left:     position,
-          right:    one,
-        )
-        _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
         found := emit_call_named(
           b:         mut f.builder,
           gives:     Word,
@@ -16746,9 +16782,8 @@ fn lower_walk_instance(mut l: Lowering, instance: Instance, subject: Expression,
           arguments: [item, 1],
         )
         stop_when_found(mut f, found)
-        end_block(b: mut f.builder, end: Jump(head), next: after)
-      },
-      Plain | CountedBy { .. } => {},
+      }
+      end_block(b: mut f.builder, end: Jump(head), next: after)
     }
   } else {
     match parts_of(mut l, subject) {
@@ -18676,14 +18711,14 @@ fn lower_order_instance(mut l: Lowering, instance: Instance, subject: Expression
     item_type := element.get(0) or unknown_type()
     lent_left := emit_call_named(
       b:         mut f.builder,
-      gives:     Word,
+      gives:     machine_type(l, type_: concrete(l, type_: item_type)),
       function:  item,
       arguments: [0, position],
     )
     left := typed(mut l, mut f, value: lent_left, type_: item_type)
     lent_right := emit_call_named(
       b:         mut f.builder,
-      gives:     Word,
+      gives:     machine_type(l, type_: concrete(l, type_: item_type)),
       function:  item,
       arguments: [1, position],
     )
