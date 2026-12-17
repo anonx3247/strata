@@ -1062,8 +1062,10 @@ pub fn held_at_starts(code: Code) -> SlotRows {
       }
     }
   }
-  targets := [[successor_at(code, block: row, position: k) for k in 0..successor_count(code, block: row)]
-    for row in 0..count]
+  targets: [][]usize = [[successor_at(code, block: row, position: k) for k in 0..successor_count(
+    code,
+    block: row,
+  )] for row in 0..count]
   held_rows(successors: targets, set: set_rows, cleared, mask: set_rows, masked: false)
 }
 
@@ -1118,10 +1120,10 @@ pub fn credits_step(
       credit(code, mut credits, value: third, change: -1)
       credit(code, mut credits, value: own, change: 1)
     },
-    WriteSlotOpcode => if is_counted(slot_kind_of(code, slot: SlotIndex(first.value))) {
+    WriteSlotOpcode => if is_counted(slot_kind_of(code, slot: first.value)) {
       credit(code, mut credits, value: second, change: -1)
     },
-    SwapSlotOpcode => if is_counted(slot_kind_of(code, slot: SlotIndex(first.value))) {
+    SwapSlotOpcode => if is_counted(slot_kind_of(code, slot: first.value)) {
       credit(code, mut credits, value: second, change: -1)
       credit(code, mut credits, value: own, change: 1)
     },
