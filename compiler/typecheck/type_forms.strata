@@ -97,6 +97,8 @@ pub type Types = {
   pub own_hashes:        []u64,
   pub own_slots:         []u32,
   pub own_predicates:    []Expression?,
+  /// The members of each sum with arguments asked for so far, the sums among them replaced by theirs.
+  pub flattened: Dict[NodeId, []NodeId] = Dict {},
   /// The type of each variable, by its index, made when first asked for.
   pub variables: []NodeId,
   /// Predicates of shared places checked since the types were shared.

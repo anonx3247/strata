@@ -157,7 +157,14 @@ pub fn lock_waits(
     return []
   }
   own := [module.placed for module in modules]
-  waiting := waiting_functions(dependencies + [Package { name: package_name, modules: own }])
+  mut asked: []Id = []
+  for module in modules {
+    for body in module.state.lock_bodies {
+      asked += body.calls
+    }
+  }
+  packages := dependencies + [Package { name: package_name, modules: own }]
+  waiting := waiting_functions(packages, asked)
   mut problems: []Problem = []
   for module in modules {
     for body in module.state.lock_bodies {

@@ -2,24 +2,11 @@
 
 use syntax.walk
 use syntax.tree
-use syntax.tree.{
-  Id,
-  ModulePath,
-  Definition,
-  Function,
-  Extern,
-  Contract,
-  Impl,
-  Static,
-  Bound,
-  Dynamic,
-  Global,
-  Capability,
-}
-use syntax.program.Package
-use syntax.walk.{Node, DefinitionNode, ExpressionNode}
-use syntax.number.nodes_at
 use stored.index.head_key
+use syntax.number.nodes_at
+use syntax.program.Package
+use syntax.tree.{Bound, Capability, Contract, Definition, Dynamic, Extern, Function, Global, Id, Impl, ModulePath, Static}
+use syntax.walk.{DefinitionNode, ExpressionNode, Node}
 
 /// What is known of one function: whether it is impure by itself, and the
 /// definitions it calls.
@@ -141,46 +128,112 @@ fn waits_on_a_task(_name: String) -> Bool {
     || _name == "strata_task_spawn"
 }
 
-/// The functions that may wait on another task (SPEC.md 10.8): those that spawn, await, select or race, or call core's runtime entries that receive, select, spawn or await, by themselves or through what they call or name. A `Mutex`'s `lock` receives, so it is among them.
-pub fn waiting_functions(_packages: []Package) -> Set[Id] {
-  reaches := known_reaches(_packages, trusting: true).0
+/// What a search for waiting functions has to go on: each function by its id, the impls' methods each contract's method stands for, and the functions found not to wait.
+type WaitSearch = {
+  functions: Dict[Id, Definition],
+  stood_for: Dict[Id, []Id],
+  runtime:   Set[Id],
+  still:     Set[Id],
+}
+
+/// The functions among `asked` that may wait on another task (SPEC.md 10.8): those that spawn, await, select or race, or call core's runtime entries that receive, select, spawn or await, by themselves or through what they call or name. A `Mutex`'s `lock` receives, so it is among them.
+pub fn waiting_functions(packages: []Package, asked: []Id) -> Set[Id] {
+  mut search := wait_search(packages)
   mut waiting: Set[Id] = Set {}
-  for package in _packages {
-    for module in package.modules {
-      for (place, definition) in module.module.definitions.enumerate() {
-        match definition.form {
-          Extern { .. } => if waits_on_a_task(module.module.names.get(definition.id) or "") {
-            mut waiting.insert(definition.id)
-          },
-          _ => (),
-        }
-        for node in nodes_at(flats: module.flats, place, definition) {
-          match node {
-            DefinitionNode(inner) => match inner.form {
-              Function { body: Some(expression), .. } => if waits_by_itself(
-                node: ExpressionNode(expression),
-              ) {
-                mut waiting.insert(inner.id)
-              },
-              _ => (),
-            },
-            _ => (),
-          }
-        }
-      }
-    }
-  }
-  mut changed := true
-  while changed {
-    changed = false
-    for reach in reaches {
-      if !waiting.contains(reach.key) && reach.calls.any(called -> waiting.contains(called)) {
-        mut waiting.insert(reach.key)
-        changed = true
-      }
+  for key in asked {
+    if !waiting.contains(key) && may_wait(mut search, start: key) {
+      mut waiting.insert(key)
     }
   }
   waiting
+}
+
+/// The functions of some packages, for a search among them.
+fn wait_search(packages: []Package) -> WaitSearch {
+  mut functions: Dict[Id, Definition] = Dict {}
+  mut runtime: Set[Id] = Set {}
+  mut declared: []NamedMethod = []
+  mut implemented: []NamedMethod = []
+  for package in packages {
+    for module in package.modules {
+      names := module.module.names
+      for definition in module.module.definitions {
+        methods := match definition.form {
+          Function { .. } => [definition],
+          Extern { .. } => {
+            if waits_on_a_task(names.get(definition.id) or "") {
+              mut runtime.insert(definition.id)
+            }
+            []
+          },
+          Contract { methods, .. } => methods,
+          Impl { methods, .. } => methods,
+          _ => [],
+        }
+        for method in methods {
+          mut functions.insert(key: method.id, value: method)
+        }
+        methods_of(path: module.path, definition, names, mut declared, mut implemented)
+      }
+    }
+  }
+  mut by_name: Dict[(Id, String), []Id] = Dict {}
+  for given in implemented {
+    mut methods := mut by_name.swap(key: (given.contract_, given.name), value: []) or []
+    mut methods.push(given.method)
+    mut by_name.insert(key: (given.contract_, given.name), value: methods)
+  }
+  mut stood_for: Dict[Id, []Id] = Dict {}
+  for own in declared {
+    match by_name.get((own.contract_, own.name)) {
+      Some(methods) => {
+        mut stood_for.insert(key: own.method, value: methods)
+      },
+      None => (),
+    }
+  }
+  WaitSearch { functions, stood_for, runtime, still: Set {} }
+}
+
+/// Whether a function may wait: a search through what it calls, from `start`.
+fn may_wait(mut search: WaitSearch, start: Id) -> Bool {
+  mut reached := [start]
+  mut seen: Set[Id] = Set { start }
+  mut next: usize = 0
+  while next < reached.len() {
+    key := reached[next]
+    next += 1
+    if search.runtime.contains(key) {
+      return true
+    }
+    if search.still.contains(key) {
+      continue
+    }
+    mut calls := search.stood_for.get(key) or []
+    match search.functions.get(key) {
+      Some(function) => match function.form {
+        Function { body: Some(body), .. } => {
+          if waits_by_itself(node: ExpressionNode(body)) {
+            return true
+          }
+          mut impure := false
+          scan(node: ExpressionNode(body), mut calls, mut impure)
+        },
+        _ => (),
+      },
+      None => (),
+    }
+    for called in calls {
+      if !seen.contains(called) {
+        mut seen.insert(called)
+        mut reached.push(called)
+      }
+    }
+  }
+  for key in reached {
+    mut search.still.insert(key)
+  }
+  false
 }
 
 /// Whether code spawns, awaits, selects or races, itself.

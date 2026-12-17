@@ -2,25 +2,7 @@
 
 use stored.types.structural_id
 use syntax.sugar.integer_spelling
-use syntax.tree.{
-  Atom,
-  Conflict,
-  Constant,
-  Contract,
-  Extern,
-  Function,
-  GlobalVariable,
-  Id,
-  Impl,
-  Law,
-  Module,
-  ModulePath,
-  NO_MODULE,
-  Named,
-  SumType,
-  Test,
-  TypeDefinition,
-}
+use syntax.tree.{Atom, Conflict, Constant, Contract, Extern, Function, GlobalVariable, Id, Impl, Law, Module, ModulePath, NO_MODULE, Named, SumType, Test, TypeDefinition}
 
 /// What a name of a module refers to.
 pub type Entry = { pub key: Id, pub public: Bool, pub kind: EntryKind }
@@ -91,13 +73,16 @@ pub fn module_text(_path: ModulePath) -> String {
 /// Whether a path is a module, or a prefix of one: a folder that holds
 /// modules.
 pub fn module_or_prefix(known: []ModulePath, path: ModulePath) -> Bool {
-  if known.contains(path) {
-    return true
+  depth := path.path.len()
+  if depth == 0 {
+    return known.any(module -> module.package == path.package)
   }
+  last := path.path[depth - 1]
   for module in known {
-    if module.package == path.package
-      && module.path.len() > path.path.len()
-      && module.path.take(path.path.len()) == path.path {
+    if module.path.len() >= depth
+      && module.path[depth - 1] == last
+      && module.package == path.package
+      && module.path.take(depth) == path.path {
       return true
     }
   }

@@ -1,25 +1,11 @@
 //! What each name a check can see stands for: for each module a table by id, read the same way from a dependency's stored interface and from the package's own.
 
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use stored.index.Index
 use syntax.tree.{Expression, Id, ModulePath, Modules, ParameterMode, Variance, path_of}
 use typecheck.builtin_keys.CoreKeys
 use typecheck.names.{Entry, no_key}
-use typecheck.type_forms.{
-  FunctionForm,
-  GenericForm,
-  NamedForm,
-  RecordForm,
-  RefinedForm,
-  SumForm,
-  TupleForm,
-  Types,
-  all_instantiated,
-  form_of,
-  instantiated,
-  named_type,
-  type_for,
-}
+use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, RecordForm, RefinedForm, SumForm, TupleForm, Types, all_instantiated, form_of, instantiated, named_type, type_for}
 
 /// Every name of the build by module, and the impls and methods found by what they are for.
 pub type Meanings = {
@@ -387,11 +373,21 @@ pub fn unrefined(mut _types: Types, meanings: Meanings, type_: TypeId) -> TypeId
 
 /// The members of a sum, each sum among them replaced by its own members: None for a type that is no sum.
 pub fn flattened_members(mut _types: Types, meanings: Meanings, type_: TypeId) -> ([]TypeId)? {
+  match _types.flattened.get(type_) {
+    Some(known) => return known,
+    None => (),
+  }
   plain := unrefined(mut _types, meanings, type_)
   match form_of(_types, type_: plain) {
     NamedForm { key, arguments } => match meaning_of(meanings, key) {
       TypeMeant(meant) => match meant.flat {
-        Some(flat) => all_instantiated(mut _types, items: flat, arguments),
+        Some(flat) => if arguments.len() == 0 {
+          flat
+        } else {
+          members := all_instantiated(mut _types, items: flat, arguments)
+          mut _types.flattened.insert(key: type_, value: members)
+          members
+        },
         None => match meanings.made.get(plain) {
           Some(SumShape { members }) => flattened_list(mut _types, meanings, members),
           _ => None,
@@ -401,6 +397,29 @@ pub fn flattened_members(mut _types: Types, meanings: Meanings, type_: TypeId) -
     },
     SumForm { members } => flattened_list(mut _types, meanings, members),
     _ => None,
+  }
+}
+
+/// Whether an id is a type function's.
+pub fn is_type_function(_meanings: Meanings, key: Id) -> Bool {
+  match meaning_of(_meanings, key) {
+    TypeMeant(meant) => meant.shape is FunctionShape { .. },
+    _ => false,
+  }
+}
+
+/// Whether a type is a sum.
+pub fn is_sum(mut _types: Types, meanings: Meanings, type_: TypeId) -> Bool {
+  plain := unrefined(mut _types, meanings, type_)
+  match form_of(_types, type_: plain) {
+    NamedForm { key, .. } => match meaning_of(meanings, key) {
+      TypeMeant(meant) => meant.flat is Some(_)
+        || meanings.made.get(plain) is Some(SumShape { .. })
+          && flattened_members(mut _types, meanings, type_: plain) is Some(_),
+      _ => false,
+    },
+    SumForm { .. } => flattened_members(mut _types, meanings, type_: plain) is Some(_),
+    _ => false,
   }
 }
 

@@ -1,51 +1,11 @@
 //! Subtyping and unification (SPEC.md 6.2, 6.4) over interned types.
 
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use syntax.tree.{Contravariant, Covariant, Id, Invariant, Mutable, Variance}
 use typecheck.builtin_keys.CoreKeys
 use typecheck.making.made_application
-use typecheck.meanings.{
-  Bound,
-  ContractMeant,
-  DeriveBound,
-  FunctionShape,
-  ImplMeaning,
-  Meanings,
-  MemberMeant,
-  PresentBound,
-  RecordBound,
-  RefinementShape,
-  SumBound,
-  TypeMeant,
-  as_sum,
-  declaring_sum,
-  fields_of,
-  flattened_members,
-  meaning_of,
-}
-use typecheck.type_forms.{
-  AnyValueForm,
-  FieldForm,
-  FunctionForm,
-  GenericForm,
-  NamedForm,
-  OpenForm,
-  ParameterForm,
-  RecordForm,
-  RefinedForm,
-  SumForm,
-  TupleForm,
-  TypeForm,
-  Types,
-  ValueForm,
-  form_of,
-  instantiated,
-  is_open,
-  named_type,
-  parts_of,
-  type_for,
-  variable_type,
-}
+use typecheck.meanings.{Bound, ContractMeant, DeriveBound, FunctionShape, ImplMeaning, Meanings, MemberMeant, PresentBound, RecordBound, RefinementShape, SumBound, TypeMeant, as_sum, declaring_sum, fields_of, flattened_members, is_sum, is_type_function, meaning_of}
+use typecheck.type_forms.{AnyValueForm, FieldForm, FunctionForm, GenericForm, NamedForm, OpenForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, TypeForm, Types, ValueForm, form_of, instantiated, is_open, named_type, parts_of, type_for, variable_type}
 
 /// What unification has found: the type of each variable that has one, and which variables stand for a literal's type. Every change is logged while a mark is open, so `undo` can take it back.
 pub type Solver = {
@@ -255,10 +215,7 @@ fn keep_head(mut _solver: Solver, type_, found: TypeId) {
 /// Whether a type is a type function applied, which makes its type only once the function's body is checked.
 fn is_application(_solver: Solver, type_: TypeId) -> Bool {
   match form_of(_solver.types, type_) {
-    NamedForm { key, .. } => match meaning_of(_solver.meanings, key) {
-      TypeMeant(meant) => meant.shape is FunctionShape { .. },
-      _ => false,
-    },
+    NamedForm { key, .. } => is_type_function(_solver.meanings, key),
     _ => false,
   }
 }
@@ -689,8 +646,8 @@ pub fn unify(mut _solver: Solver, left, right: TypeId) -> Bool {
 /// Whether two types are sums that each hold the other's members.
 fn same_sums(mut _solver: Solver, first, second: TypeId) -> Bool {
   meanings := _solver.meanings
-  flattened_members(mut _solver.types, meanings, type_: first) is Some(_)
-    && flattened_members(mut _solver.types, meanings, type_: second) is Some(_)
+  is_sum(mut _solver.types, meanings, type_: first)
+    && is_sum(mut _solver.types, meanings, type_: second)
     && fits(mut _solver, actual: first, expected: second)
     && fits(mut _solver, actual: second, expected: first)
 }
@@ -776,7 +733,7 @@ fn of_kind(mut _solver: Solver, argument: TypeId, sum: Bool) -> Bool {
   found := head(mut _solver, type_: argument)
   match form_of(_solver.types, type_: found) {
     NamedForm { .. } => if sum {
-      flattened_members(mut _solver.types, meanings, type_: found) is Some(_)
+      is_sum(mut _solver.types, meanings, type_: found)
     } else {
       fields_of(mut _solver.types, meanings, type_: found) is Some(_)
     },

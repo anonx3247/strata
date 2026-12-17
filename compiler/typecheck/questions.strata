@@ -1,97 +1,13 @@
 //! What the checks ask about types where they stand: with the variables found so far and the type parameters in scope.
 
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use syntax.computed.computed_by
-use syntax.tree.{
-  Bound as BoundTarget,
-  Dynamic,
-  Expression,
-  Id,
-  Large,
-  LiteralNumber,
-  Small,
-  Static,
-  Target,
-  Value,
-}
+use syntax.tree.{Bound as BoundTarget, Dynamic, Expression, Id, Large, LiteralNumber, Small, Static, Target, Value}
 use typecheck.builtin_keys.OperatorMethod
-use typecheck.meanings.{
-  AtomPayload,
-  Bound,
-  ConditionBound,
-  ContractBound,
-  ContractMeant,
-  DeriveBound,
-  DistinctShape,
-  FieldMeaning,
-  FunctionMeaning,
-  FunctionMeant,
-  ImplMeaning,
-  Meanings,
-  MemberBound,
-  MemberMeant,
-  MethodName,
-  PresentBound,
-  PrimitiveShape,
-  RecordBound,
-  RecordPayload,
-  RecordShape,
-  SumBound,
-  TuplePayload,
-  TupleShape,
-  TypeMeant,
-  WrapperPayload,
-  as_sum,
-  declaring_sum,
-  fields_of,
-  flattened_members,
-  function_meaning,
-  holds_function,
-  meaning_of,
-  type_meaning,
-  under_capability,
-}
-use typecheck.relations.{
-  IntegerType,
-  derives,
-  fits,
-  fresh_types,
-  head,
-  head_form,
-  integer_type,
-  is_left_out,
-  mark,
-  reaches_contract,
-  resolve,
-  settled,
-  tried_fit,
-  tried_unify,
-  undo,
-  unify,
-  would_fit,
-  would_unify,
-}
-use typecheck.state.{State, core_type, plain_type, show}
-use typecheck.type_forms.{
-  FunctionForm,
-  GenericForm,
-  NamedForm,
-  OpenForm,
-  RecordForm,
-  RefinedForm,
-  SumForm,
-  TupleForm,
-  TypeForm,
-  ValueForm,
-  all_instantiated,
-  form_of,
-  instantiated,
-  is_open,
-  is_settled,
-  parts_of,
-  predicate_at,
-  type_for,
-}
+use typecheck.meanings.{AtomPayload, Bound, ConditionBound, ContractBound, ContractMeant, DeriveBound, DistinctShape, FieldMeaning, FunctionMeaning, FunctionMeant, ImplMeaning, Meanings, MemberBound, MemberMeant, MethodName, PresentBound, PrimitiveShape, RecordBound, RecordPayload, RecordShape, SumBound, TuplePayload, TupleShape, TypeMeant, WrapperPayload, as_sum, declaring_sum, fields_of, flattened_members, function_meaning, holds_function, is_type_function, meaning_of, type_meaning, under_capability}
+use typecheck.relations.{IntegerType, derives, fits, fresh_types, head, head_form, integer_type, is_left_out, mark, reaches_contract, resolve, settled, tried_fit, tried_unify, undo, unify, would_fit, would_unify}
+use typecheck.state.{DeclaredHolding, Held, HeldByArguments, Holding, NotHeld, State, core_type, plain_type, show}
+use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, OpenForm, RecordForm, RefinedForm, SumForm, TupleForm, TypeForm, ValueForm, all_instantiated, form_of, instantiated, is_open, is_settled, named_type, parts_of, predicate_at, type_for}
 
 /// A contract a type implements, with the contract's type arguments after `Self`.
 pub type BoundContract = { pub contract_: Id, pub arguments: []TypeId }
@@ -1163,24 +1079,105 @@ pub fn holds_identity(mut state: State, type_: TypeId) -> Bool {
 
 /// Whether a type holds a value of one of the types with these keys: itself, a type argument, a field, an element or a member's contents; what the `opaque` types hold is left out.
 pub fn holds_key(mut state: State, type_: TypeId, keys: []Id, opaque: []Id = []) -> Bool {
-  mut seen: []Id = []
-  key_held(mut state, type_, keys, opaque, mut seen)
+  mut asked: usize = 0
+  while asked < state.holdings.len()
+    && !(state.holdings[asked].keys == keys && state.holdings[asked].opaque == opaque) {
+    asked += 1
+  }
+  if asked == state.holdings.len() {
+    mut state.holdings.push(Holding { keys, opaque, declared: Dict {} })
+  }
+  held_by_asked(mut state, type_, asked)
 }
 
-/// `holds_key`, with the named types already looked into: each is looked into once.
-fn key_held(mut state: State, type_: TypeId, keys, opaque: []Id, mut seen: []Id) -> Bool {
+/// Whether a type holds a key of the question at `asked`: in its arguments, or in what its definition declares.
+fn held_by_asked(mut state: State, type_: TypeId, asked: usize) -> Bool {
   parts := match top(mut state, type_) {
     NamedForm { key, arguments } => {
-      if keys.contains(key) {
+      holding := state.holdings[asked]
+      if holding.keys.contains(key) {
         return true
       }
-      if opaque.contains(key) {
+      if holding.opaque.contains(key) {
         return false
       }
-      if seen.contains(key) {
+      match declared_holding(mut state, key, arity: arguments.len(), asked) {
+        Held => return true,
+        NotHeld => arguments,
+        HeldByArguments => {
+          mut walk := HoldingWalk { seen: [], applied: false }
+          return key_held(mut state, type_, asked, mut walk)
+        },
+      }
+    },
+    RecordForm { fields, .. } => [field.type_ for field in fields],
+    TupleForm { elements } => elements,
+    SumForm { members } => members,
+    _ => return false,
+  }
+  for part in parts {
+    if held_by_asked(mut state, type_: part, asked) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether a definition's own declaration holds a key, whatever its arguments: worked out once for each definition and question.
+fn declared_holding(mut state: State, key: Id, arity, asked: usize) -> DeclaredHolding {
+  match state.holdings[asked].declared.get(key) {
+    Some(found) => return found,
+    None => (),
+  }
+  mut arguments: []TypeId = list_with_room(room: arity)
+  for index in 0..arity {
+    mut arguments.push(type_for(mut state.solver.types, form: GenericForm { index }))
+  }
+  whole := named_type(mut state.solver.types, key, arguments)
+  mut walk := HoldingWalk { seen: [], applied: false }
+  held := key_held(mut state, type_: whole, asked, mut walk)
+  found := if held {
+    Held
+  } else if walk.applied {
+    HeldByArguments
+  } else {
+    NotHeld
+  }
+  if found is NotHeld {
+    for passed in walk.seen {
+      keep_declared(mut state, asked, key: passed, found)
+    }
+  }
+  keep_declared(mut state, asked, key, found)
+  found
+}
+
+fn keep_declared(mut state: State, asked: usize, key: Id, found: DeclaredHolding) {
+  mut holding := state.holdings[asked]
+  mut holding.declared.insert(key, value: found)
+  state.holdings[asked] = holding
+}
+
+/// The definitions a search for a key passed, and whether it met a type function applied to a type parameter, which holds what its argument makes it hold.
+type HoldingWalk = { seen: []Id, applied: Bool }
+
+/// Searches a type and all it holds for a key of the question at `asked`, each definition's contents once.
+fn key_held(mut state: State, type_: TypeId, asked: usize, mut walk: HoldingWalk) -> Bool {
+  found := top(mut state, type_)
+  parts := match found {
+    NamedForm { key, arguments } => {
+      holding := state.holdings[asked]
+      if holding.keys.contains(key) {
+        return true
+      }
+      if holding.opaque.contains(key) {
+        return false
+      }
+      if walk.seen.contains(key) {
         arguments
       } else {
-        mut seen.push(key)
+        mut walk.seen.push(key)
+        walk.applied = walk.applied || is_type_function(state.solver.meanings, key)
         arguments + (contents_of(mut state, type_) or [])
       }
     },
@@ -1190,7 +1187,7 @@ fn key_held(mut state: State, type_: TypeId, keys, opaque: []Id, mut seen: []Id)
     _ => return false,
   }
   for part in parts {
-    if key_held(mut state, type_: part, keys, opaque, mut seen) {
+    if key_held(mut state, type_: part, asked, mut walk) {
       return true
     }
   }

@@ -154,6 +154,18 @@ fn folder_of(written: WrittenPackage, path: ModulePath) -> []String {
   path.path
 }
 
+/// The paths of modules, and of the folders that hold them.
+fn paths_and_prefixes(known: []ModulePath) -> Set[ModulePath] {
+  mut paths: Set[ModulePath] = Set {}
+  for module in known {
+    mut paths.insert(module)
+    for depth in 0..module.path.len() {
+      mut paths.insert(numbered_path(package: module.package, path: module.path.take(depth)))
+    }
+  }
+  paths
+}
+
 /// The folders on a cycle (SPEC.md 5.1): folders form no cycles. Each cycle
 /// is refused once, at an import or reference that closes it, naming the
 /// folders on it.
@@ -163,6 +175,7 @@ pub fn folder_cycles(
   modules: []ModuleLinks,
 ) -> []Problem {
   mut edges: []FolderEdge = []
+  folders := paths_and_prefixes(known)
   for linked in modules {
     from := folder_of(written, path: linked.path)
     mut targets: [](ModulePath, usize) = []
@@ -172,7 +185,7 @@ pub fn folder_cycles(
           mut targets.push((target, written_.position))
           for item in written_.names or [] {
             below := numbered_path(package: target.package, path: target.path + [item.name])
-            if module_or_prefix(known, path: below) {
+            if folders.contains(below) {
               mut targets.push((below, item.position))
             }
           }
