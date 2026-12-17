@@ -6134,6 +6134,10 @@ fn place_word(mut l: Lowering, mut f: Frame, place: Expression) -> PlaceWord {
           Some(address) => return AtAddress { address, offset: 0 },
           None => {},
         }
+        match narrow_field_of_lent_record(mut l, mut f, record, slot) {
+          Some(packed) => return packed,
+          None => {},
+        }
         return InRecordValue { record, slot }
       }
       match unique_block(mut l, mut f, place: record) {
@@ -6264,6 +6268,23 @@ fn field_of_lent_record(
     Some(address) => word_after(mut f, address, words: slot.word - 1),
     None => None,
   }
+}
+
+/// A narrow field of a record held inline at an address (`inline_record_address`, no slot): its word there, written in place as a block's packed word is, rather than the record's value read, changed and written back, which would hold its counted words twice.
+fn narrow_field_of_lent_record(
+  mut l: Lowering,
+  mut f: Frame,
+  record: Expression,
+  slot: FieldSlot,
+) -> PlaceWord? {
+  if slot.width >= 64 || slot.aggregate {
+    return None
+  }
+  address := inline_record_address(mut l, mut f, record, slots: false)?
+  mut in_words := slot
+  in_words.inline = false
+  in_words.word = slot.word - 1
+  InPackedWord { address, slot: in_words }
 }
 
 /// The address of the first word of a record held inline, any number of fields down: a `mut` parameter's place or, with `slots`, a variable's slot, or a field held inline in such a record or in a block made held once (`unique_block`).
