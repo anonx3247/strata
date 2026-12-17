@@ -294,8 +294,10 @@ pub type Translator = {
   reading: []Id,
   /// The question to Z3 the last failed proof waited on, if it waited on one.
   pub question: OracleQuestion? = None,
-  /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
+  /// For each function and law translated, by `function:KEY` or `law:NAME`: the definitions read for it, those of everything it uses among them.
   read_for: Dict[String, []Id],
+  /// What `type_reads` gives each type asked about, with what it read of the members kept.
+  type_reads_of: Dict[Id, ([]Id, MembersRead)],
   /// For each law and assert the kernel refused, by `law:NAME` or `assert:KEY:NODE`: the definitions read before it was refused, which a kept refusal stands on.
   read_when_refused: Dict[String, []Id],
   /// The laws whose proof calls the law itself at a value that is no field of a matched parameter: proven by strong induction over one of their integer parameters.
@@ -364,8 +366,8 @@ type Open = { request: Request, busy: usize, making: usize, shareable: Bool }
 /// Why a request can't be met, as every copy is told it.
 type Failure = { step: String, goal: String, reason: String }
 
-/// A request made in this copy: its term or why there is none, what it read of the members kept, and the requests it made in turn.
-type Answered = { outcome: NamedTerm ! Failure, read: MembersRead, through: []Request }
+/// A request made in this copy: its term or why there is none, what it read of the members kept, the definitions it read, and the requests it made in turn.
+type Answered = { outcome: NamedTerm ! Failure, read: MembersRead, reads: []Id, through: []Request }
 
 /// One change of the translator, as it happens.
 type Change =
@@ -613,6 +615,7 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
     unequal: [],
     reading: [],
     read_for: Dict {},
+    type_reads_of: Dict {},
     read_when_refused: Dict {},
     integer_recursive: [],
     loop_lemmas: [],
@@ -820,6 +823,7 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
   match t.answered.get(request) {
     Some(known) => {
       log_request(mut t, request, read: known.read)
+      t.reading = joined_ids(first: t.reading, second: known.reads)
       return told(outcome: known.outcome)
     },
     None => {},
@@ -1025,14 +1029,14 @@ fn answer(
   through: []Request,
   changes: []Learning,
 ) {
-  mut t.answered.insert(key: request, value: Answered { outcome, read, through })
+  mut t.answered.insert(key: request, value: Answered { outcome, read, reads: t.reading, through })
   for fact in changes {
     match fact {
       TypeKnown { key, id: made, info } => match made {
         Some(id) => if !t.answered.contains(TypeOf(id)) && t.types.contains(key) {
           mut t.answered.insert(
             key:   TypeOf(id),
-            value: Answered { outcome: Name(info.name), read, through: [request] },
+            value: Answered { outcome: Name(info.name), read, reads: [], through: [request] },
           )
         },
         None => (),
@@ -1226,19 +1230,11 @@ fn begin_reading(mut t: Translator) -> []Id {
   outer
 }
 
-/// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read; one still being made has no reads of its own yet.
+/// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`).
 fn end_reading(mut t: Translator, item: String, outer: []Id, made: Bool) {
   mine := t.reading
-  unfinished := t.making.any(text -> "type:" + text == item)
-  if made && !unfinished && !t.read_for.contains(item) {
+  if made && !t.read_for.contains(item) {
     mut t.read_for.insert(key: item, value: mine)
-    if item.starts_with("type:") {
-      for other in t.types.keys() {
-        if !t.read_for.contains("type:" + other) && !t.making.contains(other) {
-          mut t.read_for.insert(key: "type:" + other, value: mine)
-        }
-      }
-    }
   }
   mut joined := outer
   for key in mine + (t.read_for.get(item) or []) {
@@ -1454,11 +1450,81 @@ fn machine_range(_name: String) -> (Int, Int)? {
 /// The kernel type a named type stands for, made on the way when it is new. A type that can't be made is a type about which nothing is known.
 fn named_type(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
   outer := begin_reading(mut t)
-  note_read(mut t, key)
   result := provided(mut t, request: TypeOf(key))
-  key_table := t.index.table
-  end_reading(mut t, item: "type:" + key_text(key, table: key_table), outer, made: result is Ok)
+  reads := type_reads(mut t, key)
+  t.reading = joined_ids(first: outer, second: joined_ids(first: t.reading, second: reads))
   result
+}
+
+/// The definitions the type `key` is made from: its own, and those of every type its kept members reach. The same whatever was made before it.
+fn type_reads(mut t: Translator, key: Id) -> []Id {
+  match t.type_reads_of.get(key) {
+    Some(known) => {
+      note_reads(kept: mut t.kept, read: known.1)
+      return known.0
+    },
+    None => (),
+  }
+  before := begin_reads(kept: mut t.kept)
+  mut found := [key]
+  mut seen: Set[Id] = empty_set()
+  mut seen.insert(key)
+  mut waiting := [key]
+  while waiting.len() > 0 {
+    next := mut waiting.pop() or key
+    for other in types_named(mut t, key: next) {
+      if !seen.contains(other) {
+        mut seen.insert(other)
+        mut found.push(other)
+        mut waiting.push(other)
+      }
+    }
+  }
+  read := read_so_far(kept: t.kept)
+  end_reads(kept: mut t.kept, before)
+  note_reads(kept: mut t.kept, read)
+  mut t.type_reads_of.insert(key, value: (found, read))
+  found
+}
+
+/// The definitions the type definition `key` names, in the members it keeps; for a member of a sum, the sum too.
+fn types_named(mut t: Translator, key: Id) -> []Id {
+  mut found: []Id = []
+  match owning_sum(t, member: key) {
+    Some(owner) => mut found.push(owner),
+    None => (),
+  }
+  definition := top_definition(t, key) or { return found }
+  match definition.1.form {
+    TypeDefinition { type_parameters, value, .. } => {
+      parts := match value.form {
+        SumType { members } => if type_parameters.len() == 0 {
+          kept_members(mut t, sum: key, members)
+        } else {
+          members
+        },
+        _ => [value],
+      }
+      mut waiting: []Node = [ExpressionNode(part) for part in parts]
+      while waiting.len() > 0 {
+        match mut waiting.pop() {
+          Some(ExpressionNode(e)) => match e.form {
+            Global { key: other } => mut found.push(other),
+            Refinement { base, .. } => mut waiting.push(ExpressionNode(base)),
+            _ => {
+              waiting += children(ExpressionNode(e))
+            },
+          },
+          Some(node) => {
+            waiting += children(node)
+          },
+          None => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  found
 }
 
 fn named_type_read(mut t: Translator, key: Id) -> NamedTerm ! ProofError {
