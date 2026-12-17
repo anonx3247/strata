@@ -131,6 +131,8 @@ use elaborate.state.{
   not_built,
   make,
   count_node,
+  deferred_nodes_widened,
+  Widened,
   name_node,
   comment,
   document,
@@ -1176,6 +1178,25 @@ fn settle_context(mut _state: State) -> SettleContext {
       generic.binder
     })
   }
+  mut widened: []Widened = []
+  for deferred in _state.deferred_nodes {
+    match slots.get(deferred.slot) {
+      Some(declared) => {
+        stored := types.type_expression(
+          core: _state.core,
+          binders,
+          self_generic: _state.self_generic,
+          declared,
+        )
+        nodes := walk.size(walk.ExpressionNode(stored))
+        if nodes > 1 {
+          mut widened.push(Widened { node: deferred.node, extra: nodes - 1 })
+        }
+      },
+      None => {},
+    }
+  }
+  deferred_nodes_widened(state: mut _state, widened)
   SettleContext {
     core: _state.core,
     slots: [without_left_out(
@@ -1187,6 +1208,7 @@ fn settle_context(mut _state: State) -> SettleContext {
     self_generic: _state.self_generic,
     targets: _state.targets,
     settling: [],
+    widened,
   }
 }
 

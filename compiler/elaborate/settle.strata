@@ -1,13 +1,17 @@
 //! Settles a definition once its types are found: every node's type goes from its slot into the tree as a stored expression, and each call left for later gets its target. Done through the walk's `Rewrite`.
 
-use syntax.tree.{DEFERRED_MODULE, place_of}
+use syntax.tree.{DEFERRED_MODULE, NodeIndex, node_index, place_of}
+use elaborate.state.{Widened, index_after}
 use syntax.tree.{
   Expression,
   ExpressionForm,
   Atom,
   Global,
+  Local,
+  KnownType,
   Call,
   Static,
+  Bound,
   Argument,
   Pattern,
   Definition,
@@ -64,6 +68,8 @@ pub type SettleContext = {
   pub targets:      []SettledTarget?,
   /// The slots whose types are being settled: a node in one of their refinements typed by the slot again (`it` of `n: usize where it < 1000`) is left without a type.
   pub settling: []usize,
+  /// Where the deferred types' types add nodes: a variable or type parameter is named by its index after them.
+  pub widened: []Widened,
 }
 
 /// A definition with everything in it settled.
@@ -166,10 +172,28 @@ fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
           _ => form,
         }
       },
+      Bound { type_parameter, method } => if context.widened.len() == 0 {
+        form
+      } else {
+        Call {
+          target: Bound { type_parameter: settled_index(context, type_parameter), method },
+          arguments,
+        }
+      },
       _ => form,
     },
+    Local { binder } => Local { binder: settled_index(context, binder) },
+    KnownType { binder } => KnownType { binder: settled_index(context, binder) },
     _ => form,
   }
+}
+
+/// The index of a node of the definition being settled, once its deferred types have theirs.
+fn settled_index(_context: SettleContext, _node: NodeIndex) -> NodeIndex {
+  if _context.widened.len() == 0 {
+    return _node
+  }
+  index_after(_context.widened, node: _node) |> Int |> node_index
 }
 
 /// The type in a `typed` field: a slot's marker gives the slot's type as a
@@ -193,7 +217,7 @@ fn settle_typed(context: SettleContext, typed: Expression?) -> Expression? {
               self_generic: context.self_generic,
               declared,
             )
-            if settles_as_is(declared) {
+            if context.widened.len() == 0 && settles_as_is(declared) {
               expression
             } else {
               settle_expression(

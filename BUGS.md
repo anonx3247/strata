@@ -41,8 +41,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **a `mut` array parameter pushed into a `mut` list parameter leaks.** `fn stored_away(mut a: [..]usize, mut into: [][..]usize) -> usize requires a.len() == 4 { a[0] = 3; mut into.push(a); a[1] = 4; into[0][1] }`, called as `mut c: [..]usize = filled_list(count: 4, item: (0: usize)).to_array(); mut lists: [][..]usize = []; console.print(f"{stored_away(a: mut c, into: mut lists)}")`, ends with 3 blocks live (`STRATA_MEMORY=1`). The same push and write in `main`, with no call, leaves none.
   Where: compiler backend, counts of a `mut` array argument stored into another `mut` argument. Source: mut-unshared-2 PR. Confidence: sure (reproduced with the shared seed and origin/main 3089ef4f's core, 2026-12-14).
 
-- [ ] **an array of arrays of a fixed length leaks.** `row: [4]s64 = filled_array(element: 1); g: [3][4]s64 = filled_array(element: row); console.print(f"{g[0][1]}")` ends with 2 blocks live (`STRATA_MEMORY=1`), with the shared seed and origin/main's core as with this branch.
-  Where: compiler backend, counts of a `[n]T` whose elements are `[m]U` (an inline array inside a boxed one). Source: next-fixed-array-filled PR. Confidence: sure.
 - [ ] **indexing a `[n]Bool` held in place gives LLVM text that does not compile.** `flags: [2]Bool = filled_array(element: true); console.print(f"{flags[0]}")` lowers `core:collections.at#…<core:numbers#1,core:types#9,2>` as taking an `i64` while passing the `[2 x i64]` aggregate (opt: "'%v' defined with type 'i64' but expected '[2 x i64]'"). `[2]s64`, `[2]f64`, `[3]u8` work (`inline_arrays`, `filled_arrays`).
   Where: compiler backend lowering of `Index` on an inline `[n]T` whose element is `Bool`. Source: next-fixed-array-filled PR. Confidence: sure (reproduced on main's build).
 - [ ] **a list of bare `s128` and a lambda that captures an `s128` lower with `i64`.** `mut xs: []s128 = []; mut xs.push(v)` gives `call i64 @"core:collections.push…<class p>"(…, i64 %v)` with `%v` an `i128` (opt: "defined with type 'i128' but expected 'i64'"); `[Slot { coefficient: slot.coefficient * times } for slot in form.slots]` with `times: s128` loads the capture as `i64` and multiplies it as `i128`. A record holding the `s128` works in a list (rung 1 keeps its bounds as `Limit { most: s128 }` and scales forms with a loop until this is fixed).
@@ -75,8 +73,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **the checker infers a type parameter from a field loop's own type.** In `flat.empty()`, `Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields }` was accepted: the value's expected type was the loop field's own type, and `no_rows[T]()` took `T` to be that field type, not the row type, with no error.
   Where: compiler/elaborate/infer.strata, field comprehensions and `made_field_type`. Source: flat-core (#1758). Confidence: sure (seen while writing core/flat.strata, 2026-12-17).
 
-- [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
-  Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
 - [ ] **globals: the checks SPEC.md 2.3 names are partly built.** Built: parse, print, `main` assigning any global, a `global mut`'s module assigning it, other assignments refused, a `global mut` named in a `spawn` body refused, reads and writes in a one-word cell, start values before `main`, a global allocator (`tensor.device { … }`). Not built: that `main` assigns each global with no start value before a call that may read it, and only once (an unset global reads as the word 0); a start value reading another global; a `global mut` reached by another module through `cap` (section 6.9) or by a function a task calls (section 10.4), and its rules in arenas and freezing (10.4, 10.11); globals wider than a word (refused at build); start values under `strata test` (its entry runs none); the MIR model (`backend.mir.model`) stops at a global's cell.
   Where: elaborate.infer (`global_assignment`, `mutable_in_task`), backend.lower (`global_starts`, `lower_entry`). Source: grada-globals. Confidence: sure.
 
@@ -87,10 +83,25 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - [ ] **`xs.sorted()` is accepted when the element type has no `Ord`.** `distinct type Index = usize` / `fn earlier(items: []Index) -> []Index { items.sorted() }` checks ("ok"), then `build` fails in the backend: "no impl of `Ord` gives `lt` for the type …, in strata$less<…>". `first < second` on two `Index` is refused correctly ("no impl of `Ord` takes `Index` and `Index`"); the gap is `List.sorted`, which has no bound on `T` (its doc: "bounds are not built yet") and which lowering turns into `sorted_by` with `<`. By SPEC §6.6 a distinct type has no `Ord`, so the checker should refuse the call. Needs bounds on a method of a generic type (`fn sorted(self) -> []T where T: Ord`), or the checker requiring `Ord` on `T` at a `sorted` call. Seen in #1488 (`mir` `kept: Set[ValueIndex]` sorted).
   Where: compiler elaborate (method bounds), core/collections.strata `List.sorted`. Confidence: sure (reproduced with the shared seed, 2026-12-14).
 
-- [ ] **a law over `(0..8).any(at -> …)` with shifts gets the wrong node count.** `law l(word: u64) holds f(word) == (0..8).any(at -> (word >> (at * 8)) & 255 == 10)` stops `build` with "internal: `l` was given 25 node indices and has 27 nodes". A helper function with a loop in its place works (`compiler/package/ranges.strata`, `has_byte_ten`).
-  Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
 ## Printer
+
+- [ ] **`strata fmt` moves a `//` comment that stands between two definitions.** With a package whose `main.strata` is
+
+  ```strata
+  /// One.
+  pub type One = { pub a: s64, pub b: s64 }
+
+  // A section
+
+  /// Two.
+  pub type Two = { pub a: s64, pub b: s64 }
+
+  fn main() {}
+  ```
+
+  the first `strata fmt FOLDER` puts `// A section` under `/// Two.`, and the second puts it inside the type, after `pub a: s64,`, with the record broken over lines. So `fmt FOLDER --check` refuses what `fmt` just wrote.
+  Where: the parser's attachment of comments, or the printer's place for them (not isolated). Source: type-list-design branch. Confidence: sure (reproduced with a compiler built from origin/main acb039d77, 2026-12-17).
 
 - [ ] **`strata fmt` drops a `ValueIndex(...)` conversion.** `strata fmt compiler` reprints `compiler/backend/mir/count.strata`, in `without_passed_along` (around line 3243), and changes what the code means. Before: `|| source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)`. After: `|| source_slots(code, block, at: index, value: first_of(code, at)).len() > 0)`. The file was in canonical form on main, so `fmt --check` does not report it.
   Where: the printer (`strata fmt`), a conversion call written as an argument inside a condition that spans several lines. Source: z3-keep PR (#1847). Confidence: sure (seen with the compiler built from that branch, 2026-12-17).
