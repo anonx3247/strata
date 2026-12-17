@@ -751,9 +751,9 @@ pub fn with_kept_folded(library: Library, names: []String) -> Library {
   Library { ...library, environment, normal_forms: None }
 }
 
-/// The library the translation starts from: the integer lemmas, then the decisions and core's list functions.
-pub fn decision_library() -> Library ! ProofError {
-  integers := full_library()!
+/// The library the translation starts from, grown from `start` (`base_library`): the integer lemmas, then the decisions and core's list functions.
+pub fn decision_library(start: Library) -> Library ! ProofError {
+  integers := full_library(start)!
   booleans := with_bool_lemmas(integers)!
   decisions := with_integer_decisions(booleans)!
   divided := with_kept_folded(
