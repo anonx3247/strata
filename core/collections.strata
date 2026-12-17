@@ -128,8 +128,8 @@ pub type RangeTo[T] = { pub end: T }
 /// `start..`.
 pub type RangeFrom[T] = { pub start: T }
 
-/// The bytes one element of `T` takes in an array's buffer: its own size (SPEC.md 10.2) rounded up to 1, 2, 4, 8 or 16 bytes, and a word for a counted value. `_buffer` only names `T`. The backend gives its code.
-pub fn packed_size[T](_buffer: Buffer[T]) -> s64 where 0 < it <= 16 {
+/// The bytes one element of `T` takes in an array's buffer: its own size (SPEC.md 10.2) rounded up to 1, 2, 4, 8 or 16 bytes, a vector's in whole words, and a word for a counted value. `_buffer` only names `T`. The backend gives its code.
+pub fn packed_size[T](_buffer: Buffer[T]) -> s64 where 0 < it <= 512 {
   ?primitive
 }
 
