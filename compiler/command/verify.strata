@@ -151,7 +151,7 @@ use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
 use storage.files.{task_stack, linked_libraries}
-use verification.smt.solver_process.{SolverProcess, Stopped, stop}
+use verification.smt.solver_process.{SolverProcess, SolverProcesses, Stopped, stop}
 use parallel.spread.{run_queue, runs_done, RunDone, results_in_order}
 
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
@@ -544,6 +544,7 @@ fn decide_queued(
   workers: usize,
   cap disk: Files,
   cap process: Process,
+  cap solvers: SolverProcesses,
 ) -> [][]Line {
   mut parts: []Asked = []
   mut owner: []usize = []
@@ -573,9 +574,9 @@ fn decide_queued(
   if tasks < 2 {
     mut kept: SolverProcess = Stopped
     for item in parts {
-      mut decided_parts.push(decided_part(settings, item, mut kept, cap disk, cap process))
+      mut decided_parts.push(decided_part(settings, item, mut kept, cap disk, cap process, cap solvers))
     }
-    stop(mut kept)
+    stop(mut kept, cap solvers)
   } else {
     shared_parts: Arc[[]Asked] = arc {
       parts
@@ -598,6 +599,7 @@ fn decide_queued(
           finished,
           cap disk,
           cap process,
+          cap solvers,
         )
       }
       finished.close()
@@ -637,6 +639,7 @@ fn decided_from_queue(
   finished: Sender[Arc[RunDone[[]Line]]],
   cap disk: Files,
   cap process: Process,
+  cap solvers: SolverProcesses,
 ) {
   mut kept: SolverProcess = Stopped
   mut going := true
@@ -644,7 +647,7 @@ fn decided_from_queue(
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          lines := [decided_part(settings, item, mut kept, cap disk, cap process)]
+          lines := [decided_part(settings, item, mut kept, cap disk, cap process, cap solvers)]
           _ := finished.send(arc {
             RunDone { run: at, results: lines }
           })
@@ -658,7 +661,7 @@ fn decided_from_queue(
       },
     }
   }
-  stop(mut kept)
+  stop(mut kept, cap solvers)
   finished.close()
 }
 
@@ -669,10 +672,20 @@ fn decided_part(
   mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
+  cap solvers: SolverProcesses,
 ) -> []Line {
   mut terms := item.terms
   mut cache := item.cache
-  decided_lines(settings, mut terms, mut cache, stated: item.stated, mut kept, cap disk, cap process)
+  decided_lines(
+    settings,
+    mut terms,
+    mut cache,
+    stated: item.stated,
+    mut kept,
+    cap disk,
+    cap process,
+    cap solvers,
+  )
 }
 
 /// The definitions in an order where each law comes before every definition that calls it; otherwise in their own order.

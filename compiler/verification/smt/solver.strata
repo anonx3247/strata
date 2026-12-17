@@ -4,7 +4,7 @@ use std.fs.Files
 use std.process.Process
 use bytes.sha256.{sha256, hexadecimal}
 use verification.smt.terms.{Terms, Assertion, Unknown, script, reached, standing_name}
-use verification.smt.solver_process.{SolverProcess, asked_kept}
+use verification.smt.solver_process.{SolverProcess, SolverProcesses, asked_kept}
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
 pub fn default_budget() -> u64 where it > 0 {
@@ -414,6 +414,7 @@ pub fn ask_together(
   mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
+  cap solvers: SolverProcesses,
 ) -> []SolverAnswer
   ensures it.len() == queries.len() {
   arguments := first_arguments(budget)
@@ -428,6 +429,7 @@ pub fn ask_together(
         arguments: kept_arguments(budget),
         query:     text,
         seconds:   crash_guard_seconds(),
+        cap solvers,
       ) {
         Some(given) => if is_kept_answer(answer: read_answer(given)) {
           keep_output(answers, arguments, text, output: given, cap disk)
