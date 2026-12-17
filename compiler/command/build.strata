@@ -444,7 +444,13 @@ fn built_with_runtime(
   }
   match early {
     Some(stamp) => if stamp_holds(stamp, output: output_of(options), cap disk) {
-      return built_before(options, read, cap console, cap disk)
+      return built_before(
+        options,
+        read,
+        deciders: deciders_here(cap disk, cap process),
+        cap console,
+        cap disk,
+      )
     },
     None => (),
   }
@@ -519,11 +525,12 @@ fn early_stamp(
 fn built_before(
   options: Options,
   read: LoadedProgram,
+  deciders: Deciders,
   cap console: Console,
   cap disk: Files,
 ) -> Int {
   if !options.flags.contains("--json") {
-    for line in stale_proofs(files: read.files, cap disk) {
+    for line in stale_proofs(files: read.files, deciders, cap disk) {
       console.print_error(f"warning: {line}")
     }
   }
