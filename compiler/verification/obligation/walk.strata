@@ -211,6 +211,10 @@ pub type Walk = {
   pub laws_reached: Dict[String, []String] = Dict {},
   /// Each placed function's layout (`layout_of`), by the function's id.
   pub layouts: Dict[Id, Layout] = Dict {},
+  /// The functions each function's body calls (`static_callees`), by key text.
+  pub body_callees: Dict[String, []String] = Dict {},
+  /// The stamp of a pure callee (`purity_stamped`), by its interface hash.
+  pub pure_stamps: Dict[String, String] = Dict {},
   /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
   pub items: Dict[Int, Int],
   /// The list each rest of a list pattern with items before it was taken from: the rest is a shorter part of the list.
@@ -1546,12 +1550,11 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
   if origin.starts_with("contract:") {
     key := origin.slice(from: 9, to: origin.byte_len())
     match walk.places.get(key) {
-      Some(placed) => purity_stamped(
-        walk,
-        key,
-        interface: hashes_of(mut walk, module: placed.module, top: placed.top).0,
-      ),
-      None => purity_stamped(walk, key, interface: no_hash()),
+      Some(placed) => {
+        interface := hashes_of(mut walk, module: placed.module, top: placed.top).0
+        purity_stamped(mut walk, key, interface)
+      },
+      None => purity_stamped(mut walk, key, interface: no_hash()),
     }
   } else if origin.starts_with("law:") {
     match walk.places.get(origin.slice(from: 4, to: origin.byte_len())) {
@@ -1598,7 +1601,7 @@ fn interface_stamp(mut walk: Walk, key: String) -> String {
     },
     None => no_hash(),
   }
-  text = purity_stamped(walk, key, interface: text)
+  text = purity_stamped(mut walk, key, interface: text)
   mut walk.depends.insert(key: "contract:" + key, value: text)
   if !walk.relied_on.contains(key) {
     mut walk.relied_on.push(key)
@@ -1607,12 +1610,17 @@ fn interface_stamp(mut walk: Walk, key: String) -> String {
 }
 
 /// A callee's interface hash as a stamp: another hash when the callee is pure.
-fn purity_stamped(walk: Walk, key, interface: String) -> String {
-  if walk.pure_callees.contains(key) {
-    hexadecimal(sha256((interface + " pure").bytes())).slice(from: 0, to: 32)
-  } else {
-    interface
+fn purity_stamped(mut walk: Walk, key, interface: String) -> String {
+  if !walk.pure_callees.contains(key) {
+    return interface
   }
+  match walk.pure_stamps.get(interface) {
+    Some(known) => return known,
+    None => (),
+  }
+  stamp := hexadecimal(sha256((interface + " pure").bytes())).slice(from: 0, to: 32)
+  mut walk.pure_stamps.insert(key: interface, value: stamp)
+  stamp
 }
 
 /// A frame for reading part of another definition at a call or a type: no binder yet, the caller's guard, no obligation stated.
@@ -2849,6 +2857,17 @@ pub fn static_callees(_placed: Placed, table: Modules) -> []String {
   found
 }
 
+/// `static_callees` of the function placed at `key`, kept in `walk.body_callees`.
+fn body_callees(mut walk: Walk, key: String, placed: Placed) -> []String {
+  match walk.body_callees.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := static_callees(placed, table: walk.logic.index.table)
+  mut walk.body_callees.insert(key, value: found)
+  found
+}
+
 /// What a body calls: the functions and trait methods it names (in a call, or as a value), and why one of its callees cannot be known, when one cannot.
 pub type Calls = { pub named: []String, pub unknown: String? }
 
@@ -3054,7 +3073,7 @@ fn leads_to(mut walk: Walk, from, to: String) -> Bool {
     mut seen.insert(key)
     match walk.places.get(key) {
       Some(placed) => {
-        for callee in static_callees(placed, table: walk.logic.index.table) {
+        for callee in body_callees(mut walk, key, placed) {
           if callee == to {
             return true
           }
@@ -5030,7 +5049,7 @@ fn in_group(mut walk: Walk, key: String) -> Bool {
   mut found := false
   match walk.places.get(key) {
     Some(placed) => {
-      for callee in static_callees(placed, table: walk.logic.index.table) {
+      for callee in body_callees(mut walk, key, placed) {
         if !found && callee != key && leads_to(mut walk, from: callee, to: key) {
           found = true
         }
