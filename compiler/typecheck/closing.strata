@@ -293,6 +293,8 @@ fn deferred_choice(mut state: State, waiting: DeferredOperator) -> ImplChoice? {
         place: 0,
         result: operand,
         instantiation: [],
+        operands: [],
+        closed: false,
       }
     } else {
       no_impl(mut state, waiting, operand)

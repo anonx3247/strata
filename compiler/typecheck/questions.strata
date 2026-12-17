@@ -14,7 +14,7 @@ use syntax.tree.{
   Target,
   Value,
 }
-use typecheck.builtin_keys.OperatorMethod
+use typecheck.builtin_keys.{CoreKeys, OperatorMethod}
 use typecheck.meanings.{
   AtomPayload,
   Bound,
@@ -115,6 +115,10 @@ pub type ImplChoice = {
   pub place:         usize,
   pub result:        TypeId,
   pub instantiation: []TypeId,
+  /// The operands' types once the impl takes them: what a literal among them is.
+  pub operands:      []TypeId,
+  /// Whether the result and the operands' types hold no variable.
+  pub closed:        Bool,
 }
 
 /// The form of a type as subtyping compares it.
@@ -267,13 +271,18 @@ pub fn literal_fits(integer: IntegerType, value: LiteralNumber, negative: Bool) 
     if negative {
       number <= 2 ** (integer.width - 1)
     } else {
-      number < 2 ** (integer.width - 1)
+      below_power(number, width: integer.width - 1)
     }
   } else if negative {
     number == 0
   } else {
-    number < 2 ** integer.width
+    below_power(number, width: integer.width)
   }
+}
+
+/// Whether a number is less than 2 to the power `width`.
+fn below_power(number, width: Int) -> Bool {
+  width >= 63 && number <= 9223372036854775807 || number < 2 ** width
 }
 
 /// The natural number a literal's digits write; a large one's bytes are least significant first.
@@ -644,22 +653,32 @@ pub type ValueBinding = { pub binder: usize, pub value: Int }
 /// Whether `value` is a value of a value parameter's type: within its machine integer type's range, and meeting its refinement where that is computed. A refinement that can't be computed allows the value; a type that is no machine integer allows none.
 pub fn allows(mut state: State, type_: TypeId, value: Int) -> Bool {
   match form_of(state.solver.types, type_) {
-    RefinedForm { base, predicate } => allows(mut state, type_: base, value)
-      && match predicate_at(state.solver.types, predicate) {
-        Some(checked) => computed(
+    RefinedForm { base, predicate } => {
+      match state.allowed.get((type_, value)) {
+        Some(known) => return known,
+        None => (),
+      }
+      checked := predicate_at(state.solver.types, predicate)
+      allowed := allows(mut state, type_: base, value) && match checked {
+        Some(expression) => computed(
           state.solver.meanings,
-          expression: checked,
-          it_value:   value,
-          bindings:   [],
+          expression,
+          it_value: value,
+          bindings: [],
         )
           != Some(0),
         None => true,
-      },
+      }
+      if checked is Some(_) {
+        mut state.allowed.insert(key: (type_, value), value: allowed)
+      }
+      allowed
+    },
     _ => match integer_type(state.solver.types, core: state.core, type_) {
       Some(integer) => if integer.signed {
-        -2 ** (integer.width - 1) <= value < 2 ** (integer.width - 1)
+        -2 ** (integer.width - 1) <= value && below_power(number: value, width: integer.width - 1)
       } else {
-        0 <= value < 2 ** integer.width
+        0 <= value && below_power(number: value, width: integer.width)
       },
       None => false,
     },
@@ -723,20 +742,35 @@ pub fn impls_taking(
 ) -> []ImplChoice {
   own := resolve(state.solver, type_: target)
   given := [resolve(state.solver, type_: operand) for operand in operands]
-  mut known := is_settled(state.solver.types, type_: own)
+  mut literals: usize = 0
+  mut keys: []TypeId = list_with_room(room: given.len())
   for operand in given {
-    known = known && is_settled(state.solver.types, type_: operand)
+    if is_settled(state.solver.types, type_: operand) {
+      mut keys.push(operand)
+    } else {
+      literals += 1
+      mut keys.push(literal_key(state, type_: operand) or {
+        return impls_tried(mut state, method, target, operands)
+      })
+    }
   }
-  if !known {
+  if literals > 1 || !(is_settled(state.solver.types, type_: own) || given.get(0) == Some(own)) {
     return impls_tried(mut state, method, target, operands)
   }
-  asked := (method.method, own, given)
+  own_key := if literals == 0 || is_settled(state.solver.types, type_: own) {
+    own
+  } else {
+    keys[0]
+  }
+  asked := (method.method, own_key, keys)
   match state.operator_choices.get(asked) {
     Some(found) => return found,
     None => (),
   }
   found := impls_tried(mut state, method, target: own, operands: given)
-  mut state.operator_choices.insert(key: asked, value: found)
+  if literals == 0 || found.all(choice -> choice.closed) {
+    mut state.operator_choices.insert(key: asked, value: found)
+  }
   found
 }
 
@@ -779,6 +813,24 @@ fn may_take(mut state: State, parameter, operand: TypeId) -> Bool {
     OpenForm { variable } => literal_may_be(state, variable, key: wanted),
     GenericForm { .. } => true,
     _ => false,
+  }
+}
+
+/// The number a literal of no type yet goes by among an operator's operands: an integer's or a decimal's, past any type's own; None for any other type.
+fn literal_key(_state: State, type_: TypeId) -> TypeId? {
+  match form_of(_state.solver.types, type_) {
+    OpenForm { variable } => {
+      integer := _state.solver.integer.get(variable) or false
+      decimal := _state.solver.decimal.get(variable) or false
+      if integer {
+        TypeId(4294967295)
+      } else if decimal {
+        TypeId(4294967294)
+      } else {
+        None
+      }
+    },
+    _ => None,
   }
 }
 
@@ -834,13 +886,23 @@ fn impls_tried(
         for argument in instantiation {
           mut settled_arguments.push(settled(mut state.solver, type_: argument))
         }
+        given := settled(mut state.solver, type_: result)
+        mut closed := is_settled(state.solver.types, type_: given)
+        mut taken_as: []TypeId = list_with_room(room: operands.len())
+        for operand in operands {
+          type_ := settled(mut state.solver, type_: operand)
+          closed = closed && is_settled(state.solver.types, type_)
+          mut taken_as.push(type_)
+        }
         mut found.push(
           ImplChoice {
             definition: own_method,
             parameters: [parameter.key for parameter in info.parameters],
             place,
-            result: settled(mut state.solver, type_: result),
+            result: given,
             instantiation: settled_arguments,
+            operands: taken_as,
+            closed,
           },
         )
       }
@@ -1186,16 +1248,48 @@ pub fn holds_key(mut state: State, type_: TypeId, keys: []Id, opaque: []Id = [])
   held_by_asked(mut state, type_, asked)
 }
 
+/// What each type definition holds of senders, references and weak ones, asked once for the whole package.
+pub fn held_by_definitions(mut state: State) -> []Holding {
+  meanings := state.solver.meanings
+  core := state.core
+  for module in meanings.meant {
+    for meaning in module {
+      key := match meaning {
+        TypeMeant(meant) => meant.key,
+        MemberMeant(meant) => meant.key,
+        _ => continue,
+      }
+      type_ := named_type(mut state.solver.types, key, arguments: [])
+      _ := holds_sender(mut state, type_, core)
+      _ := holds_identity(mut state, type_)
+    }
+  }
+  state.holdings
+}
+
+/// Whether a type holds a `Sender` outside a `Reply` and a `Mutex`.
+fn holds_sender(mut state: State, type_: TypeId, core: CoreKeys) -> Bool {
+  holds_key(mut state, type_, keys: [core.sender], opaque: [core.reply, core.mutex])
+}
+
+/// What the question at `asked` says of a definition by its key alone: it is one looked for, or one not looked into; None for any other.
+fn answered_by_key(state: State, asked: usize, key: Id) -> Bool? {
+  if state.holdings[asked].keys.contains(key) {
+    true
+  } else if state.holdings[asked].opaque.contains(key) {
+    false
+  } else {
+    None
+  }
+}
+
 /// Whether a type holds a key of the question at `asked`: in its arguments, or in what its definition declares.
 fn held_by_asked(mut state: State, type_: TypeId, asked: usize) -> Bool {
   parts := match top(mut state, type_) {
     NamedForm { key, arguments } => {
-      holding := state.holdings[asked]
-      if holding.keys.contains(key) {
-        return true
-      }
-      if holding.opaque.contains(key) {
-        return false
+      match answered_by_key(state, asked, key) {
+        Some(answer) => return answer,
+        None => (),
       }
       match declared_holding(mut state, key, arity: arguments.len(), asked) {
         Held => return true,
@@ -1262,14 +1356,16 @@ fn key_held(mut state: State, type_: TypeId, asked: usize, mut walk: HoldingWalk
   found := top(mut state, type_)
   parts := match found {
     NamedForm { key, arguments } => {
-      holding := state.holdings[asked]
-      if holding.keys.contains(key) {
-        return true
+      match answered_by_key(state, asked, key) {
+        Some(answer) => return answer,
+        None => (),
       }
-      if holding.opaque.contains(key) {
-        return false
+      apart := match state.holdings[asked].declared.get(key) {
+        Some(Held) => return true,
+        Some(NotHeld) => true,
+        _ => walk.seen.contains(key),
       }
-      if walk.seen.contains(key) {
+      if apart {
         arguments
       } else {
         mut walk.seen.push(key)
@@ -1330,7 +1426,7 @@ fn carries_duty(mut state: State, type_: TypeId) -> Bool {
     },
     _ => false,
   }
-  holds_key(mut state, type_, keys: [core.sender], opaque: [core.reply, core.mutex])
+  holds_sender(mut state, type_, core)
     || named
       && (implements_contract(mut state, type_, contract_: core.resource_close.contract_)
         || implements_contract(mut state, type_, contract_: core.allocator_close.contract_))

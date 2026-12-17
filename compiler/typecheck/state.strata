@@ -187,6 +187,8 @@ pub type State = {
   pub holdings: []Holding,
   /// The impls that take operands of known types, by the method and the types.
   pub operator_choices: Dict[(Id, TypeId, []TypeId), []ImplChoice],
+  /// Whether a refined type has a whole number among its values, by the type and the number.
+  pub allowed: Dict[(TypeId, Int), Bool],
   /// The modules of the keys the definitions refer to.
   pub referenced:      []u32,
   pub written_binders: []usize,
@@ -351,6 +353,7 @@ pub fn state_for(
     duties: [],
     holdings: [],
     operator_choices: Dict {},
+    allowed: Dict {},
     referenced: [],
     written_binders: [],
     region_tasks: [],

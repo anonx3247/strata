@@ -90,8 +90,15 @@ pub fn opened_modules(
     }
     mut opened.push(found)
   }
+  outside := prelude_of(meanings, path: numbered_path(package: "", path: []))
   for at in 0..opened.len() {
-    opened[at] = with_imports(meanings, package: written.name, known, opened: opened[at])
+    module := opened[at]
+    prelude := if written.name == "core" {
+      prelude_of(meanings, path: module.path)
+    } else {
+      outside
+    }
+    opened[at] = with_imports(meanings, package: written.name, known, opened: module, prelude)
   }
   opened
 }
@@ -259,6 +266,7 @@ fn with_imports(
   package: String,
   known: []ModulePath,
   opened: Opened,
+  prelude: (Dict[String, Entry], Dict[String, ModuleAlias]),
 ) -> Opened {
   path := opened.path
   own := opened.module_scope.own
@@ -388,15 +396,14 @@ fn with_imports(
     }
     place += 1
   }
-  (prelude, core_modules) := prelude_of(meanings, path)
-  mut every_alias := core_modules
+  mut every_alias := prelude.1
   for (name, alias) in aliases.items() {
     mut every_alias.insert(key: name, value: alias)
   }
   Opened {
     ...opened,
     imports,
-    module_scope: ModuleScope { ...opened.module_scope, imported, aliases: every_alias, prelude },
+    module_scope: ModuleScope { ...opened.module_scope, imported, aliases: every_alias, prelude: prelude.0 },
     problems,
   }
 }

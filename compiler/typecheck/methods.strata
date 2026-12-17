@@ -167,6 +167,33 @@ pub fn impl_choice(state: State, place: usize, method: Id, name: String) -> Meth
   }
 }
 
+/// Whether an impl's target is the receiver's type itself, or that type's name over type parameters that each stand once: `[]T` for a `[]s64`.
+fn reached_by_name(state: State, receiver, target: TypeId) -> Bool {
+  if receiver == target {
+    return true
+  }
+  match (form_of(state.solver.types, type_: receiver), form_of(state.solver.types, type_: target)) {
+    (NamedForm { key, .. }, NamedForm { key: wanted, arguments }) => {
+      if key != wanted {
+        return false
+      }
+      mut met: []usize = []
+      for argument in arguments {
+        match form_of(state.solver.types, type_: argument) {
+          GenericForm { index } => if met.contains(index) {
+            return false
+          } else {
+            mut met.push(index)
+          },
+          _ => return false,
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
 /// Whether an impl's method is one of this receiver's, the solver left as it was.
 pub fn has_method(mut state: State, choice: MethodChoice, subject: TypeId) -> Bool {
   place := match choice.reached {
@@ -177,6 +204,10 @@ pub fn has_method(mut state: State, choice: MethodChoice, subject: TypeId) -> Bo
   implementation := state.solver.meanings.impls[place]
   if are_apart(state, receiver: subject, target: implementation.target) {
     return false
+  }
+  if (choice.reached is ByDefault { .. } || implementation.bounds.len() == 0)
+    && reached_by_name(state, receiver: subject, target: implementation.target) {
+    return true
   }
   at := mark(mut state.solver)
   instantiation := fresh_types(mut state.solver, count: implementation.generics)
