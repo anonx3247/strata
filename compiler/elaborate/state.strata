@@ -78,6 +78,7 @@ pub type State = {
   pub lambda_spawns:     Bool,
   pub argument_lambda:   Bool,
   pub lending_back:      Bool = false,          // the binding at hand is `mut v := xs[k]` written back by `xs[k] = v`, so it takes the item out
+  pub assigned_type:     Type? = None,          // the type of the place a nested assignment at hand gives a value, which the next `0assigned` or `0more` is bound as
   pub named_lambda:      Bool = false,          // the lambda at hand is bound to a name, whether the last lambda spawned into a scope around it, the binders of such lambdas, and whether the name at hand is a call's argument
   pub lambda_spawned:    Bool = false,
   pub capture_floor:     Int = 1000000,         // the least lambda depth of a variable that can't cross tasks (SPEC.md 9.6) captured since the lambda at hand began, whether the last lambda captured one, the binders bound to such lambdas, and the calls given one
