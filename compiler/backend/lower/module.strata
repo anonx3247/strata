@@ -708,6 +708,8 @@ type Lowering = {
   facts: TypeFacts = TypeFacts { bases: Dict {}, changes: no_facts(), compile_time: no_facts() },
   /// `machine_type` of each concrete type by its id in `types`, from the batches merged so far in this attempt.
   machine: Dict[NodeId, ValueType] = Dict {},
+  /// `kind_key_of` of each type read from the store, by its place, from the batches merged so far in this attempt.
+  kind_keys: Dict[u64, KindKey] = Dict {},
   /// What the batch being lowered adds to `types`, kept from one of its instances to the next.
   batch: BatchTypes = BatchTypes {
     overlay: types_overlay(
@@ -723,7 +725,17 @@ type Lowering = {
 }
 
 /// What a batch works out by type id, kept across its instances: its overlay on the frozen types, and `machine_type` of each concrete type.
-type BatchTypes = { overlay: TypesOverlay, machine: Dict[NodeId, ValueType] }
+type BatchTypes = {
+  overlay: TypesOverlay,
+  machine: Dict[NodeId, ValueType],
+  /// `kind_key_of` of each type read from the store, by its place.
+  kind_keys: Dict[u64, KindKey] = Dict {},
+}
+
+/// What `kind_of` looks a type's kind up by: none for a type whose values are plain words whatever it is, else the key and the type `find_kind` works the kind out of.
+type KindKey =
+  | PlainKey
+  | TypeKey { key: TypeIdentity, type_: Expression }
 
 /// The id of `l.bindings`, its binders in order.
 fn bindings_id(mut l: Lowering) -> NodeId {
@@ -1424,23 +1436,46 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// The kind of the values of a type: plain for a machine integer, a sum of atoms and the empty tuple; counted for everything held in a block, with the routine that releases it. A type lowering could not find is plain: its values are only passed on.
 fn kind_of(mut l: Lowering, given: Expression) -> Kind {
-  match underlying_layout(l, type_: given) {
-    Some(under) => {
-      return kind_of(mut l, given: under)
-    },
-    None => {},
+  match kind_key_of(mut l, given) {
+    PlainKey => Plain,
+    TypeKey { key, type_ } => kind_by_key(mut l, key, type_),
   }
-  type_ := without_names(index: l.index, type_: given)
-  match type_.form {
-    Hole { .. } => {
-      return Plain
-    },
-    Local { .. } => {
-      return Plain
-    },
-    _ => {},
+}
+
+/// What `kind_of` looks `given`'s kind up by: through its underlying layout and the names of refinements at its top; kept by place for a type read from the store, whose place names one type.
+fn kind_key_of(mut l: Lowering, given: Expression) -> KindKey {
+  if given.place != 0 {
+    match l.kind_keys.get(given.place) {
+      Some(known) => {
+        return known
+      },
+      None => {},
+    }
+    match l.batch.kind_keys.get(given.place) {
+      Some(known) => {
+        return known
+      },
+      None => {},
+    }
   }
-  key := identity_of(type_)
+  found := match underlying_layout(l, type_: given) {
+    Some(under) => kind_key_of(mut l, given: under),
+    None => {
+      type_ := without_names(index: l.index, type_: given)
+      match type_.form {
+        Hole { .. } | Local { .. } => PlainKey,
+        _ => TypeKey { key: identity_of(type_), type_ },
+      }
+    },
+  }
+  if given.place != 0 {
+    mut l.batch.kind_keys.insert(key: given.place, value: found)
+  }
+  found
+}
+
+/// The kind of the values of `type_`, its key `key`: the instance's own, else the instances' before it, else worked out.
+fn kind_by_key(mut l: Lowering, key: TypeIdentity, type_: Expression) -> Kind {
   match l.kinds.get(key) {
     Some(found) => {
       return found
@@ -16629,6 +16664,9 @@ fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
   renumbering := merge_types(types: mut l.types, overlay: batch.overlay)
   for (type_, machine) in batch.machine.items() {
     mut l.machine.insert(key: renumbered_type(renumbering, id: type_), value: machine)
+  }
+  for (place, found) in batch.kind_keys.items() {
+    mut l.kind_keys.insert(key: place, value: found)
   }
 }
 
