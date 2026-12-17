@@ -1,54 +1,17 @@
 //! A package checked: its dependencies read, its modules opened, what each definition stands for, then each interface and each body written once.
 
 use syntax.walk
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use parallel.spread.spread
 use stored.index.build_index
 use syntax.program.{Package, PackageModule, Problem, WrittenPackage, numbers_for}
-use syntax.tree.{
-  Bound as BoundTarget,
-  Call,
-  Contract,
-  Definition,
-  Expression,
-  Global,
-  Id,
-  Module,
-  ModulePath,
-  Modules,
-  Static,
-  TypeDefinition,
-  numbered_path,
-  path_of,
-}
+use syntax.tree.{Bound as BoundTarget, Call, Contract, Definition, Expression, Global, Id, Module, ModulePath, Modules, Static, TypeDefinition, numbered_path, path_of}
 use typecheck.arrangement.{ModuleLinks, arrangement_problems, folder_cycles, import_order}
 use typecheck.bodies.{test_definition, with_bodies}
 use typecheck.builtin_keys.{CoreKeys, CoreNames, find_builtin_keys}
 use typecheck.constants.constant_problems
 use typecheck.interfaces.{Interface, condition_bounds, has_conditions, interfaces, signatures}
-use typecheck.meanings.{
-  Bound,
-  ContractMethod,
-  FreeFunction,
-  FunctionMeaning,
-  FunctionMeant,
-  FunctionShape,
-  ImplMeaning,
-  ImplMethod,
-  Meaning,
-  Meanings,
-  MemberMeant,
-  TypeMeaning,
-  TypeMeant,
-  contract_meaning,
-  index_meanings,
-  keep_meaning,
-  keep_name,
-  meaning_of,
-  name_of,
-  no_meanings,
-  type_meaning,
-}
+use typecheck.meanings.{Bound, ContractMethod, FreeFunction, FunctionMeaning, FunctionMeant, FunctionShape, ImplMeaning, ImplMethod, Meaning, Meanings, MemberMeant, TypeMeaning, TypeMeant, contract_meaning, index_meanings, keep_meaning, keep_name, meaning_of, name_of, no_meanings, type_meaning}
 use typecheck.names.entries_of
 use typecheck.opening.{Opened, opened_modules}
 use typecheck.reading.{keep_derive, read_module, read_names}

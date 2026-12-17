@@ -1,132 +1,24 @@
 //! Calls (SPEC.md 2.6, 5.3, 6.6): what a written call runs, each argument checked against its parameter, and a value taken where another type is expected.
 
 use syntax.walk
-use interning.table.{NodeId as TypeId}
-use syntax.tree.{
-  Argument,
-  Call,
-  Capability,
-  Construct,
-  Expression,
-  FieldAccess,
-  Id,
-  Local,
-  Move,
-  Mutable,
-  ParameterMode,
-  Plain,
-  Small,
-  Static,
-  Target,
-  Tuple,
-  Value,
-}
-use syntax.written.{
-  ArgumentMark,
-  CoreArray,
-  CoreDisplayText,
-  CoreSigned,
-  CoreUnsigned,
-  MarkedCapability,
-  MarkedMove,
-  MarkedMutable,
-  Unmarked,
-  WrittenArgument,
-  WrittenBracket,
-  WrittenCore,
-  WrittenExpression,
-  WrittenInteger,
-  WrittenLambda,
-  WrittenMember,
-  WrittenName,
-  WrittenSelfType,
-}
+use interning.table.NodeId as TypeId
+use syntax.tree.{Argument, Call, Capability, Construct, Expression, FieldAccess, Id, Local, Move, Mutable, ParameterMode, Plain, Small, Static, Target, Tuple, Value}
+use syntax.written.{ArgumentMark, CoreArray, CoreDisplayText, CoreSigned, CoreUnsigned, MarkedCapability, MarkedMove, MarkedMutable, Unmarked, WrittenArgument, WrittenBracket, WrittenCore, WrittenExpression, WrittenInteger, WrittenLambda, WrittenMember, WrittenName, WrittenSelfType}
 use typecheck.expressions.{check, infer, local_value}
 use typecheck.following.{PendingOwned, PendingSend}
 use typecheck.given_up.{after_call, lent_inner, moved, owned_copied, owned_lent, owned_lent_value}
-use typecheck.meanings.{
-  AtomPayload,
-  DistinctShape,
-  FreeFunction,
-  FunctionMeaning,
-  MemberMeaning,
-  ParameterMeaning,
-  RecordPayload,
-  SumShape,
-  TuplePayload,
-  TupleShape,
-  WrapperPayload,
-  function_meaning,
-  member_meaning,
-  type_meaning,
-}
-use typecheck.memory.{
-  arc_given,
-  arena_writes,
-  frozen_cell_refused,
-  holds_arc_block,
-  owned_taken,
-  record_root,
-  region_part_given,
-}
+use typecheck.meanings.{AtomPayload, DistinctShape, FreeFunction, FunctionMeaning, MemberMeaning, ParameterMeaning, RecordPayload, SumShape, TuplePayload, TupleShape, WrapperPayload, function_meaning, member_meaning, type_meaning}
+use typecheck.memory.{arc_given, arena_writes, frozen_cell_refused, holds_arc_block, owned_taken, record_root, region_part_given}
 use typecheck.methods.{chosen_by_expected, method_call, methods_of, static_call}
-use typecheck.names.{
-  ConstantEntry,
-  ContractEntry,
-  Entry,
-  FunctionEntry,
-  LawEntry,
-  MemberEntry,
-  TestEntry,
-  TypeEntry,
-  module_text,
-  no_key,
-  structural_key,
-}
+use typecheck.names.{ConstantEntry, ContractEntry, Entry, FunctionEntry, LawEntry, MemberEntry, TestEntry, TypeEntry, module_text, no_key, structural_key}
 use typecheck.operators.{call_of, display, take_conversion}
-use typecheck.questions.{
-  fields_in,
-  fits_here,
-  impls_taking,
-  is_capability,
-  is_never,
-  is_number,
-  is_of,
-  wide_type,
-  with_arguments,
-}
+use typecheck.questions.{fields_in, fits_here, impls_taking, is_capability, is_never, is_number, is_of, wide_type, with_arguments}
 use typecheck.records.{member_construct, member_expected}
 use typecheck.relations.{fresh_types, head, head_form, tried_unify, would_fit}
 use typecheck.rewritten.is_positional
-use typecheck.state.{
-  Obligation,
-  State,
-  Typed,
-  Variable,
-  failed,
-  find_global,
-  find_in_module,
-  find_local,
-  make,
-  not_built,
-  refuse,
-  report,
-  show,
-  unit,
-  variable,
-}
+use typecheck.state.{Obligation, State, Typed, Variable, failed, find_global, find_in_module, find_local, make, not_built, refuse, report, show, unit, variable}
 use typecheck.tasks.{lambda_given, refuse_moved_change, spawning_name_used}
-use typecheck.type_forms.{
-  FunctionForm,
-  GenericForm,
-  NamedForm,
-  TupleForm,
-  ValueForm,
-  all_instantiated,
-  form_of,
-  named_type,
-  type_for,
-}
+use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, TupleForm, ValueForm, all_instantiated, form_of, named_type, type_for}
 use typecheck.values.{bound_law, distinct_underlying, global_value, member_arguments}
 use typecheck.written_types.{annotation_type, core_entry, generics_of, module_written}
 

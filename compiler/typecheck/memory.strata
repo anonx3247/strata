@@ -1,43 +1,12 @@
 //! Allocators' blocks, arenas, frozen regions and what an `Owned`, a `Frozen` or an `Arc` holds (SPEC.md 10).
 
 use syntax.walk
-use interning.table.{NodeId as TypeId}
-use syntax.tree.{
-  Allocated,
-  Call,
-  Construct,
-  Expression,
-  FieldAccess,
-  FieldValue,
-  Id,
-  ListLiteral,
-  Local,
-  RecordLiteral,
-  Static,
-  Target,
-  Tuple,
-}
-use syntax.written.{
-  WrittenAllocated,
-  WrittenApply,
-  WrittenBind,
-  WrittenExpression,
-  WrittenMember,
-  WrittenName,
-  WrittenStatement,
-}
+use interning.table.NodeId as TypeId
+use syntax.tree.{Allocated, Call, Construct, Expression, FieldAccess, FieldValue, Id, ListLiteral, Local, RecordLiteral, Static, Target, Tuple}
+use syntax.written.{WrittenAllocated, WrittenApply, WrittenBind, WrittenExpression, WrittenMember, WrittenName, WrittenStatement}
 use typecheck.calls.coerce
 use typecheck.expressions.infer
-use typecheck.following.{
-  ArcBound,
-  ArcGiven,
-  Linear,
-  LockBody,
-  OpenArena,
-  OwnedTake,
-  PartGiven,
-  RegionValue,
-}
+use typecheck.following.{ArcBound, ArcGiven, Linear, LockBody, OpenArena, OwnedTake, PartGiven, RegionValue}
 use typecheck.meanings.{FunctionMeaning, ParameterMeaning}
 use typecheck.questions.{crosses_tasks, fields_in, holds_key, implements_contract, is_number, is_of}
 use typecheck.relations.{head, head_form}

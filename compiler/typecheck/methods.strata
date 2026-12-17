@@ -1,46 +1,19 @@
 //! Methods (SPEC.md 5.3, 6.6): those a receiver's type has, and the calls of them.
 
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use syntax.tree.{Bound as BoundTarget, Dynamic, Id, Static, Target}
 use syntax.written.{ArgumentMark, WrittenArgument}
 use typecheck.calls.{call_function, call_value, method_as_function}
 use typecheck.expressions.infer_all
 use typecheck.following.PendingSend
-use typecheck.meanings.{
-  ContractMeaning,
-  ContractMethod,
-  FreeFunction,
-  FunctionHome,
-  FunctionMeaning,
-  ImplMethod,
-  apart_head,
-  contract_meaning,
-  function_meaning,
-  name_of,
-}
+use typecheck.meanings.{ContractMeaning, ContractMethod, FreeFunction, FunctionHome, FunctionMeaning, ImplMethod, apart_head, contract_meaning, function_meaning, name_of}
 use typecheck.memory.region_closed
-use typecheck.questions.{
-  BoundContract,
-  bound_contracts,
-  bounds_met,
-  contract_chain,
-  fields_in,
-  impls_for,
-  is_never,
-  is_of,
-  is_open_literal,
-  is_unknown,
-  method_named,
-  named_head,
-  targets,
-  top,
-  with_arguments,
-}
+use typecheck.questions.{BoundContract, bound_contracts, bounds_met, contract_chain, fields_in, impls_for, is_never, is_of, is_open_literal, is_unknown, method_named, named_head, targets, top, with_arguments}
 use typecheck.records.{contract_bound_by_method, field_get}
 use typecheck.relations.{fits, fresh_types, head, mark, settled, undo}
 use typecheck.state.{State, Typed, failed, is_key, refuse, show, variable}
 use typecheck.tasks.lock_body_checked
-use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, form_of, holds_of, parts_of}
+use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, form_of, holds_generic, parts_of}
 use typecheck.values.{field_access, through_value}
 
 /// A method found for a call: what it is, what the call runs, and how the receiver's type reaches it.
@@ -535,7 +508,7 @@ pub fn known_contract_call(
 
 /// Whether a type mentions a type known while compiling that no contract bounds: a field's or member's type outside a `derived impl`.
 pub fn mentions_unbound_known(state: State, type_: TypeId) -> Bool {
-  if !holds_of(state.solver.types, type_).generic {
+  if !holds_generic(state.solver.types, type_) {
     return false
   }
   match form_of(state.solver.types, type_) {

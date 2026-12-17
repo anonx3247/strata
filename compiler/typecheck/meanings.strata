@@ -259,6 +259,16 @@ pub fn meaning_of(_meanings: Meanings, key: Id) -> Meaning {
   _meanings.meant[module].get(usize(key.id - 1)) or NoMeaning
 }
 
+/// Puts an item at a place of one of some lists, made long enough with `empty`.
+fn put_in[T](mut lists: [][]T, list, place: usize, item, empty: T) {
+  mut changed := lists[list]
+  while changed.len() <= place {
+    mut changed.push(empty)
+  }
+  changed[place] = item
+  lists[list] = changed
+}
+
 /// Keeps what an id stands for.
 pub fn keep_meaning(mut _meanings: Meanings, key: Id, meaning: Meaning) {
   module := usize(key.module_id)
@@ -269,11 +279,13 @@ pub fn keep_meaning(mut _meanings: Meanings, key: Id, meaning: Meaning) {
   if module >= _meanings.meant.len() || key.id == 0 {
     return
   }
-  at := usize(key.id - 1)
-  while _meanings.meant[module].len() <= at {
-    mut _meanings.meant[module].push(NoMeaning)
-  }
-  _meanings.meant[module][at] = meaning
+  put_in(
+    lists: mut _meanings.meant,
+    list:  module,
+    place: usize(key.id - 1),
+    item:  meaning,
+    empty: NoMeaning,
+  )
 }
 
 /// Keeps an id's name.
@@ -283,11 +295,7 @@ pub fn keep_name(mut _meanings: Meanings, key: Id, name: String) {
     mut _meanings.structural_names.insert(key, value: name)
     return
   }
-  at := usize(key.id - 1)
-  while _meanings.names_of[module].len() <= at {
-    mut _meanings.names_of[module].push("")
-  }
-  _meanings.names_of[module][at] = name
+  put_in(lists: mut _meanings.names_of, list: module, place: usize(key.id - 1), item: name, empty: "")
 }
 
 /// An id's name, when it has one.

@@ -1,212 +1,19 @@
 //! Interfaces (SPEC.md 3.3): each definition's parts but its bodies. One walk reads them twice: first what each definition stands for, with types alone (`state.signatures_only`), then, against what every definition stands for, their expressions and their nodes.
 
-use interning.table.{NodeId as TypeId}
+use interning.table.NodeId as TypeId
 use stored.types.structural_id
-use syntax.tree.{
-  Atom,
-  C,
-  Call,
-  Capability,
-  Clause,
-  ClauseForm,
-  Constant,
-  Contract,
-  Decreases,
-  Definition,
-  DefinitionForm,
-  Ensures,
-  Expression,
-  ExpressionForm,
-  Extern,
-  Field,
-  FieldAccess,
-  Function,
-  Global,
-  GlobalVariable,
-  Hole,
-  Id,
-  Impl,
-  Invariant,
-  Law,
-  LawProof,
-  Local,
-  ModelDeclaration,
-  ModelValue,
-  Modifies,
-  Mutable,
-  Named,
-  Parameter,
-  Plain,
-  RecordType,
-  Refinement,
-  Requires,
-  SelfType,
-  Static,
-  SumType,
-  Test,
-  Tuple,
-  TupleType,
-  TypeApplication,
-  TypeDefinition,
-  TypeParameter,
-  node_index,
-  numbered_path,
-}
+use syntax.tree.{Atom, C, Call, Capability, Clause, ClauseForm, Constant, Contract, Decreases, Definition, DefinitionForm, Ensures, Expression, ExpressionForm, Extern, Field, FieldAccess, Function, Global, GlobalVariable, Hole, Id, Impl, Invariant, Law, LawProof, Local, ModelDeclaration, ModelValue, Modifies, Mutable, Named, Parameter, Plain, RecordType, Refinement, Requires, SelfType, Static, SumType, Test, Tuple, TupleType, TypeApplication, TypeDefinition, TypeParameter, node_index, numbered_path}
 use syntax.walk.{ExpressionNode, size}
-use syntax.written.{
-  WrittenBlock,
-  WrittenBracket,
-  WrittenClause,
-  WrittenConstant,
-  WrittenContract,
-  WrittenDeclared,
-  WrittenDecreases,
-  WrittenDefinition,
-  WrittenEnsures,
-  WrittenExpression,
-  WrittenExtern,
-  WrittenField,
-  WrittenFunction,
-  WrittenGlobal,
-  WrittenHole,
-  WrittenIf,
-  WrittenImpl,
-  WrittenLambda,
-  WrittenLaw,
-  WrittenLawProof,
-  WrittenMatch,
-  WrittenMember,
-  WrittenModelValue,
-  WrittenModifies,
-  WrittenName,
-  WrittenParameter,
-  WrittenRecord,
-  WrittenRecordType,
-  WrittenRefinement,
-  WrittenRequires,
-  WrittenSumType,
-  WrittenTest,
-  WrittenTupleType,
-  WrittenTypeDefinition,
-  WrittenTypeParameter,
-  is_value_parameter_name,
-}
+use syntax.written.{WrittenBlock, WrittenBracket, WrittenClause, WrittenConstant, WrittenContract, WrittenDeclared, WrittenDecreases, WrittenDefinition, WrittenEnsures, WrittenExpression, WrittenExtern, WrittenField, WrittenFunction, WrittenGlobal, WrittenHole, WrittenIf, WrittenImpl, WrittenLambda, WrittenLaw, WrittenLawProof, WrittenMatch, WrittenMember, WrittenModelValue, WrittenModifies, WrittenName, WrittenParameter, WrittenRecord, WrittenRecordType, WrittenRefinement, WrittenRequires, WrittenSumType, WrittenTest, WrittenTupleType, WrittenTypeDefinition, WrittenTypeParameter, is_value_parameter_name}
 use typecheck.closing.{ParameterNumbering, UNNUMBERED, closed_definition, closed_expressions}
 use typecheck.expressions.{check, footprint_place, infer}
-use typecheck.meanings.{
-  AtomPayload,
-  Bound,
-  ConditionBound,
-  ConstantMeaning,
-  ConstantMeant,
-  ConstantStorage,
-  ContractBound,
-  ContractMeaning,
-  ContractMeant,
-  ContractMethod,
-  DeriveBound,
-  DistinctShape,
-  FieldMeaning,
-  FreeFunction,
-  FunctionHome,
-  FunctionMeaning,
-  FunctionMeant,
-  FunctionShape,
-  GlobalStorage,
-  ImplMeaning,
-  ImplMethod,
-  MemberBound,
-  MemberMeaning,
-  MemberMeant,
-  MethodName,
-  ModelMeaning,
-  MutableGlobalStorage,
-  ParameterMeaning,
-  Payload,
-  PresentBound,
-  PrimitiveShape,
-  RecordBound,
-  RecordPayload,
-  RecordShape,
-  RefinementShape,
-  Shape,
-  Storage,
-  SumBound,
-  SumShape,
-  Supercontract,
-  TuplePayload,
-  TupleShape,
-  TypeMeaning,
-  TypeMeant,
-  WrapperPayload,
-  contract_meaning,
-  function_meaning,
-  generic_arguments,
-  meaning_of,
-  module_of,
-  name_of,
-  under_capability,
-}
+use typecheck.meanings.{AtomPayload, Bound, ConditionBound, ConstantMeaning, ConstantMeant, ConstantStorage, ContractBound, ContractMeaning, ContractMeant, ContractMethod, DeriveBound, DistinctShape, FieldMeaning, FreeFunction, FunctionHome, FunctionMeaning, FunctionMeant, FunctionShape, GlobalStorage, ImplMeaning, ImplMethod, MemberBound, MemberMeaning, MemberMeant, MethodName, ModelMeaning, MutableGlobalStorage, ParameterMeaning, Payload, PresentBound, PrimitiveShape, RecordBound, RecordPayload, RecordShape, RefinementShape, Shape, Storage, SumBound, SumShape, Supercontract, TuplePayload, TupleShape, TypeMeaning, TypeMeant, WrapperPayload, contract_meaning, function_meaning, generic_arguments, meaning_of, module_of, name_of, under_capability}
 use typecheck.names.{ContractEntry, MemberEntry, TypeEntry}
 use typecheck.opening.Opened
-use typecheck.questions.{
-  close_unknowns,
-  compile_time_only,
-  fields_in,
-  is_capability,
-  machine_integer,
-  members_of,
-  method_named,
-  named_head,
-  top,
-}
+use typecheck.questions.{close_unknowns, compile_time_only, fields_in, is_capability, machine_integer, members_of, method_named, named_head, top}
 use typecheck.relations.{derives, head, implements, mark, undo, would_unify}
-use typecheck.state.{
-  Generic,
-  State,
-  Typed,
-  Variable,
-  begin_definition,
-  bind_local,
-  boolean,
-  core_type,
-  count_node,
-  document,
-  draw_id,
-  find_global,
-  find_in_module,
-  find_local,
-  find_module,
-  is_key,
-  kind_type,
-  leave_scope,
-  make,
-  name_node,
-  not_built,
-  package_of,
-  report,
-  require_constant_case,
-  require_no_leading_underscore,
-  require_snake_case,
-  require_upper_camel,
-  show,
-  unit,
-  variable,
-}
-use typecheck.type_forms.{
-  FunctionForm,
-  GenericForm,
-  NamedForm,
-  ParameterForm,
-  RecordForm,
-  RefinedForm,
-  SumForm,
-  TupleForm,
-  form_of,
-  instantiated,
-  named_type,
-  type_for,
-}
+use typecheck.state.{Generic, State, Typed, Variable, begin_definition, bind_local, boolean, core_type, count_node, document, draw_id, find_global, find_in_module, find_local, find_module, is_key, kind_type, leave_scope, make, name_node, not_built, package_of, report, require_constant_case, require_no_leading_underscore, require_snake_case, require_upper_camel, show, unit, variable}
+use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, form_of, instantiated, named_type, type_for}
 use typecheck.written_types.type_node
 
 /// A definition's stored interface, the bodies it still lacks, and how many nodes the interface has.
@@ -568,6 +375,7 @@ fn keep_function(
       Some(first) => first.name == "self",
       None => false,
     }
+  bounds := bounds_of_generics(state, for_callers: true)
   mut state.found.push(
     (
       id,
@@ -577,10 +385,7 @@ fn keep_function(
           name,
           public,
           generics: state.generics.len(),
-          bounds: [[bound for bound in bounds_for_callers(
-            state,
-            generic,
-          ) where !(bound is DeriveBound { .. })] for generic in state.generics],
+          bounds,
           parameters,
           result,
           has_self,
@@ -590,6 +395,20 @@ fn keep_function(
       ),
     ),
   )
+}
+
+/// Each type parameter's bounds as a use of the definition must meet them: `for_callers`, without those of a `derived impl`.
+fn bounds_of_generics(_state: State, for_callers: Bool) -> [][]Bound {
+  mut bounds: [][]Bound = list_with_room(room: _state.generics.len())
+  for generic in _state.generics {
+    own := bounds_for_callers(_state, generic)
+    mut bounds.push(if for_callers {
+      [bound for bound in own where !(bound is DeriveBound { .. })]
+    } else {
+      own
+    })
+  }
+  bounds
 }
 
 /// A type parameter's bounds as a use of the definition must meet them: a value parameter that is not optional takes a value.
@@ -1464,7 +1283,7 @@ fn type_definition(mut state: State, written: WrittenDefinition, id: Id) -> Defi
                 public: written.public,
                 generics: state.generics.len(),
                 variances: [Invariant for _generic in state.generics],
-                bounds: [bounds_for_callers(state, generic) for generic in state.generics],
+                bounds: bounds_of_generics(state, for_callers: false),
                 parameter_types: [parameter.type_ for parameter in read],
                 distinct_,
                 shape,
@@ -2176,7 +1995,7 @@ fn impl_definition(
         },
         _ => (),
       }
-      bounds := [bounds_for_callers(state, generic) for generic in state.generics]
+      bounds := bounds_of_generics(state, for_callers: false)
       mut stored_models: []ModelValue = []
       mut stored_laws: []LawProof = []
       if !state.signatures_only {

@@ -39,7 +39,7 @@ use syntax.tree.{
 }
 use syntax.walk.{DefinitionNode, ExpressionNode, Node, PatternNode, StatementNode, children, size}
 use typecheck.meanings.{Meanings, RecordShape, function_meaning, type_meaning}
-use typecheck.type_forms.{Types, holds_of}
+use typecheck.type_forms.{holds_generic, Types}
 
 /// The functions of a package and its dependencies, by key, each with the top-level definition it is in; and what is found so far.
 pub type Keeping = {
@@ -336,7 +336,7 @@ fn built_in_keeps(keeping: Keeping, function, parameter: Id) -> Bool {
   mut place: usize = 0
   for each in info.parameters {
     if each.key == parameter {
-      return !(place == 0 && info.has_self) && holds_of(keeping.types, type_: each.type_).generic
+      return !(place == 0 && info.has_self) && holds_generic(keeping.types, type_: each.type_)
     }
     place += 1
   }

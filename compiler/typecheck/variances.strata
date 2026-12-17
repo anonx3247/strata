@@ -13,7 +13,7 @@ use typecheck.meanings.{
   named_parts,
   type_meaning,
 }
-use typecheck.type_forms.{
+use typecheck.type_forms.{holds_generic, 
   FunctionForm,
   GenericForm,
   NamedForm,
@@ -21,7 +21,6 @@ use typecheck.type_forms.{
   TupleForm,
   Types,
   form_of,
-  holds_of,
   parts_of,
   type_for,
 }
@@ -105,7 +104,7 @@ fn parts_with_generic(types: Types, meanings: Meanings, info: TypeMeaning) -> []
     },
     _ => (),
   }
-  [part for part in held where holds_of(types, type_: part).generic]
+  [part for part in held where holds_generic(types, type_: part)]
 }
 
 fn both(one, other: Use) -> Use {
@@ -136,7 +135,7 @@ fn add_uses(
   position: Use,
   mut found: []Use,
 ) {
-  if position == Unused || !holds_of(types, type_).generic {
+  if position == Unused || !holds_generic(types, type_) {
     return
   }
   match form_of(types, type_) {
