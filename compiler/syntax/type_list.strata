@@ -1,0 +1,286 @@
+//! A module's types, each held once: a node of a tree holds its type's place in its module's list, and a run gives each place an id that is the same for equal types of every module.
+
+use interning.table.{NodeId, Table, Parts, NODES_BOUND}
+use syntax.codec.{TreeWriter, TreeReader, TreeDecodeError}
+use syntax.tree.{Id, NodeIndex, ParameterMode, Expression, Definition}
+
+/// A type's place in its module's `TypeList`: what a node holds, in the run and in the store.
+pub distinct type TypeIndex = u32
+
+/// A predicate's place in its module's `TypeList`.
+pub distinct type PredicateIndex = u32
+
+/// The place of core's `Type`, first in every list.
+pub let TYPE_OF_TYPES: TypeIndex = TypeIndex(0)
+
+/// One type, its parts given as `Part`: by place in a module's list (`TypeIndex`), or by id in a run's table (`NodeId`). `Refinement` is how it names a predicate.
+pub type TypeShape[Part, Refinement] =
+  | NamedShape { pub key: Id, pub arguments: []Part }
+  | RecordShape { pub fields: []FieldShape[Part], pub open: Bool }
+  | TupleShape { pub elements: []Part }
+  | SumShape { pub members: []Part }
+  | FunctionShape { pub parameters: []ParameterShape[Part], pub result: Part }
+  | RefinedShape { pub base: Part, pub predicate: Refinement, pub captured: []Captured }
+  /// A type parameter or a type known while compiling, by its position in `type_scope`.
+  | ScopedShape { pub position: u32 }
+  | ValueShape { pub value: Int }
+  | AnyValueShape
+  /// A type a hole leaves unknown.
+  | UnknownShape
+
+/// A structural record type's field.
+pub type FieldShape[Part] = { pub id: Id, pub type_: Part }
+
+/// A function type's parameter.
+pub type ParameterShape[Part] = { pub id: Id, pub type_: Part, pub mode: ParameterMode }
+
+/// What a predicate reads from around it.
+pub type Captured =
+  /// A value parameter of a type (`[n: u8]`), by its position in `type_scope`.
+  | CapturedScoped { pub position: u32 }
+  /// A variable of the definition, by the node that binds it.
+  | CapturedValue { pub binder: NodeIndex }
+
+/// A refinement's condition as a tree of its own. Its nodes are numbered from `captures` on, and `Local { binder: i }` with `i` below `captures` is the refined type's `captured[i]`.
+pub type Predicate = { pub captures: u32, pub condition: Expression }
+
+/// A module's types and the predicates in them, parts first.
+pub type TypeList = {
+  pub shapes:     []TypeShape[TypeIndex, PredicateIndex],
+  pub predicates: []Predicate,
+}
+
+/// The list every module starts from: `TYPE_OF_TYPES` alone.
+pub fn first_types(
+  type_of_types: Id,
+) -> TypeList where parts_first(list: it) && held_once(list: it) {
+  ?first_types
+}
+
+/// Whether `type_` is a place of `list`.
+pub fn holds_type(list: TypeList, type_: TypeIndex) -> Bool {
+  usize(type_.value) < list.shapes.len()
+}
+
+/// The shape of a type of the list.
+pub fn shape_at(list: TypeList, type_: TypeIndex) -> TypeShape[TypeIndex, PredicateIndex]
+  requires holds_type(list, type_) {
+  list.shapes[usize(type_.value)]
+}
+
+/// The types directly inside a type: its parts, and the types of its predicate's nodes.
+pub fn parts_of(list: TypeList, type_: TypeIndex) -> []TypeIndex
+  requires holds_type(list, type_) {
+  ?parts_of
+}
+
+/// Whether each type comes after its parts.
+pub fn parts_first(list: TypeList) -> Bool {
+  (0..list.shapes.len()).all(
+    at -> parts_of(list, type_: TypeIndex(u32(at) except 0)).all(part -> usize(part.value) < at),
+  )
+}
+
+/// Whether no two places hold equal shapes, nor equal predicates.
+pub fn held_once(list: TypeList) -> Bool {
+  ?held_once
+}
+
+/// Whether the list holds every type and predicate a shape names.
+pub fn holds_parts(list: TypeList, shape: TypeShape[TypeIndex, PredicateIndex]) -> Bool {
+  ?holds_parts
+}
+
+/// The place of a shape whose parts the list holds, added when it lacks it.
+pub fn type_index(mut list: TypeList, shape: TypeShape[TypeIndex, PredicateIndex]) -> TypeIndex
+  requires parts_first(list) && held_once(list) && holds_parts(list, shape)
+  requires list.shapes.len() < NODES_BOUND
+  ensures parts_first(list) && held_once(list)
+  ensures holds_type(list, type_: it) && shape_at(list, type_: it) == shape
+  ensures list.shapes.slice(from: 0, to: old list.shapes.len()) == old list.shapes {
+  ?type_index
+}
+
+/// The place of a predicate whose nodes' types the list holds, added when it lacks it.
+pub fn predicate_index(mut list: TypeList, predicate: Predicate) -> PredicateIndex
+  requires held_once(list) && list.predicates.len() < NODES_BOUND
+  ensures held_once(list) && list.predicates[usize(it.value)] == predicate {
+  ?predicate_index
+}
+
+/// Adds the types of `added` to `list`, in order, and gives the place there of each: how definitions checked apart make one list, in the module's order.
+pub fn append_types(mut list: TypeList, added: TypeList where parts_first(list: it)) -> []TypeIndex
+  requires parts_first(list) && held_once(list)
+  requires list.shapes.len() + added.shapes.len() < NODES_BOUND
+  ensures parts_first(list) && held_once(list) && it.len() == added.shapes.len() {
+  ?append_types
+}
+
+/// Whether two types, each read in its own list, are written alike: same shapes, same keys, equal parts, equal predicates.
+pub fn same_written(
+  first_list: TypeList,
+  first: TypeIndex,
+  second_list: TypeList,
+  second: TypeIndex,
+) -> Bool
+  requires holds_type(list: first_list, type_: first)
+    && holds_type(list: second_list, type_: second) {
+  ?same_written
+}
+
+/// In one list, equal types have one place.
+law one_place_each(list: TypeList, first, second: TypeIndex)
+  requires parts_first(list)
+    && held_once(list)
+    && holds_type(list, type_: first)
+    && holds_type(list, type_: second)
+  holds (first == second) == same_written(first_list: list, first, second_list: list, second)
+  by ?one_place_each
+
+/// A type added from another list is the type it was.
+law appended_is_same(list, added: TypeList, type_: TypeIndex)
+  requires parts_first(list)
+    && held_once(list)
+    && parts_first(list: added)
+    && holds_type(list: added, type_)
+    && list.shapes.len() + added.shapes.len() < NODES_BOUND
+  holds {
+    mut grown := list
+    places := append_types(list: mut grown, added)
+    same_written(
+      first_list:  grown,
+      first:       places[usize(type_.value)],
+      second_list: added,
+      second:      type_,
+    )
+  }
+  by ?appended_is_same
+
+/// What a position of `type_scope` names: the node that binds it, and whether it is known while compiling (a comprehension's variable) and not a type parameter.
+// Type parameters by position
+pub type ScopedType = { pub binder: NodeIndex, pub known: Bool }
+
+/// What types written at `node` of a definition can name, outermost first: the type parameters of the contract or impl around it (a contract's `Self` first), its own, then the variables known while compiling whose scope holds the node.
+pub fn type_scope(definition: Definition, node: NodeIndex) -> []ScopedType {
+  ?type_scope
+}
+
+/// What is in scope at a node is in scope below it, at the same position: a type keeps its meaning from a definition into its methods, and from a comprehension into its body.
+law scope_grows_inward(definition: Definition, outer, inner: NodeIndex)
+  requires is_below(definition, node: inner, above: outer)
+  holds {
+    around := type_scope(definition, node: outer)
+    type_scope(definition, node: inner).slice(from: 0, to: around.len()) == around
+  }
+  by ?scope_grows_inward
+
+/// Whether `node` is `above` or inside it.
+pub fn is_below(definition: Definition, node, above: NodeIndex) -> Bool {
+  ?is_below
+}
+
+/// Whether each position `type_` names is below `count`.
+pub fn fits_scope(list: TypeList, type_: TypeIndex, count: usize) -> Bool
+  requires holds_type(list, type_) {
+  ?fits_scope
+}
+
+/// A predicate's hash (SPEC.md 4.1): what a run's table knows a refinement by.
+// One id for each type of a run
+pub type PredicateHash = { pub high: u64, pub low: u64 }
+
+/// A type of a run, its parts by id: renumbered.
+impl Parts for TypeShape[NodeId, PredicateHash] {
+  fn with_parts(self, change: (NodeId) -> NodeId) -> Self {
+    ?with_parts
+  }
+}
+
+/// The run's id of each type of a loaded module, by its place. Nothing writes an id of a run.
+pub type RunIds = { pub ids: []NodeId }
+
+/// Gives each type of `types` its id, adding to `table` those it lacks: one pass, a type's parts having theirs by then.
+pub fn run_ids(
+  mut table: Table[TypeShape[NodeId, PredicateHash]],
+  types: TypeList where parts_first(list: it),
+  hashes: []PredicateHash,
+) -> RunIds
+  requires hashes.len() == types.predicates.len()
+  requires table.nodes.len() + types.shapes.len() < NODES_BOUND
+  ensures it.ids.len() == types.shapes.len() {
+  ?run_ids
+}
+
+/// Whether two lists' predicates have equal hashes just when they are written alike: what 16 bytes are taken to give (SPEC.md 4.1).
+pub fn hashes_tell_apart(
+  first_list: TypeList,
+  first_hashes: []PredicateHash,
+  second_list: TypeList,
+  second_hashes: []PredicateHash,
+) -> Bool {
+  ?hashes_tell_apart
+}
+
+/// Types of two modules have one id just when they are written alike.
+law one_id_each(
+  table: Table[TypeShape[NodeId, PredicateHash]],
+  first_list, second_list: TypeList,
+  first_hashes, second_hashes: []PredicateHash,
+  first, second: TypeIndex,
+)
+  requires parts_first(list: first_list)
+    && parts_first(list: second_list)
+    && first_hashes.len() == first_list.predicates.len()
+    && second_hashes.len() == second_list.predicates.len()
+    && table.nodes.len() + first_list.shapes.len() + second_list.shapes.len() < NODES_BOUND
+    && hashes_tell_apart(first_list, first_hashes, second_list, second_hashes)
+    && holds_type(list: first_list, type_: first)
+    && holds_type(list: second_list, type_: second)
+  holds {
+    mut grown := table
+    firsts := run_ids(table: mut grown, types: first_list, hashes: first_hashes).ids
+    seconds := run_ids(table: mut grown, types: second_list, hashes: second_hashes).ids
+    (firsts[usize(first.value)] == seconds[usize(second.value)])
+      == same_written(first_list, first, second_list, second)
+  }
+  by ?one_id_each
+
+/// The id of a type without its refinements, at its top and in its parts: types that differ in refinements alone have one.
+pub fn without_refinements(
+  mut table: Table[TypeShape[NodeId, PredicateHash]],
+  type_: NodeId,
+) -> NodeId {
+  ?without_refinements
+}
+
+/// Writes a module's list before its tree: each type's parts by place, each key by name.
+// The store
+pub fn put_type_list(mut writer: TreeWriter, list: TypeList) {
+  ?put_type_list
+}
+
+/// Reads the list `put_type_list` wrote, in the order written. Parts not before their type, or a type written twice, are refused.
+pub fn take_type_list(mut reader: TreeReader) -> (TypeList ! TreeDecodeError) where it is Ok(list)
+  ==> parts_first(list) && held_once(list) {
+  ?take_type_list
+}
+
+/// A list reads back as itself, so a node's place needs no change when its module is loaded.
+law type_list_round_trip(writer: TreeWriter, reader: TreeReader, list: TypeList)
+  requires parts_first(list)
+    && held_once(list)
+    && writer.out.len() == 0
+    && reader.at == 0
+    && reads_keys_of(reader, writer)
+  holds {
+    mut written := writer
+    put_type_list(writer: mut written, list)
+    mut reading := TreeReader { ...reader, bytes: written.out }
+    take_type_list(reader: mut reading) == Ok(list)
+  }
+  by ?type_list_round_trip
+
+/// Whether `reader` finds, by path and name, each key `writer` writes.
+pub fn reads_keys_of(reader: TreeReader, writer: TreeWriter) -> Bool {
+  ?reads_keys_of
+}
