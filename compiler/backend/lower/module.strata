@@ -3800,7 +3800,7 @@ fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
   name := name_of(index: l.index, key)
   match home.top.form {
     Impl { target, .. } => if is_core(l, type_: target, name: "core:collections.List") {
-      ["len", "item"].contains(name)
+      ["len", "item", "loop_item"].contains(name)
     } else {
       name == "len"
         && (is_core(l, type_: target, name: "core:collections.Dict")
@@ -13261,7 +13261,7 @@ fn lower_for(
       source = kept(mut f, value: items)
     }
     length = core_routine(mut l, name: "core:collections.List.len", arguments: element)
-    item = core_routine(mut l, name: "core:collections.List.item", arguments: element)
+    item = core_routine(mut l, name: "core:collections.List.loop_item", arguments: element)
     zero := constant(b: mut f.builder, value: 0)
     _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: zero)
     count := emit_call_named(b: mut f.builder, gives: Word, function: length, arguments: [items])
