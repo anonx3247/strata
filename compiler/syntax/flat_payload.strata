@@ -1,5 +1,5 @@
 //! A flat node's own fields as words (the payload columns of `syntax.flat`): every field of its form but its children, which are nodes of their own, and its type, which is `FlatDefinition.types`.
-//! A node's words are its fields in a fixed order for its kind, one word each, so field k of node i is `payloads[payload_starts[i] + k]`: a number, a flag, an id (its slot above its number), a text (its offset in `texts` above its length). A field of a variable size (a list, an option, a record or a sum that is not a node) is one word too, the offset from the node's first word of its words, which come after the node's fixed fields in the generic impls' layout (SPEC.md 6.6): a record its fields in order, a sum its member's place then its fields, a list its length then its items, an option 0 or 1 then its item. A child node is no word at all.
+//! A node's words are its fields in a fixed order for its kind, one word each, below 2^32 (a larger word is kept once in `long_words` and named by its place there), so field k of node i is `payloads[payload_starts[i] + k]`: a number, a flag, an id (its slot above its number), a text (its offset in `texts` above its length). A field of a variable size (a list, an option, a record or a sum that is not a node) is one word too, the offset from the node's first word of its words, which come after the node's fixed fields in the generic impls' layout (SPEC.md 6.6): a record its fields in order, a sum its member's place then its fields, a list its length then its items, an option 0 or 1 then its item. A child node is no word at all.
 
 use syntax.tree.{
   Definition,
@@ -84,6 +84,9 @@ pub type PayloadWriter = {
   pub texts: []u8 = [],
   /// Each text's word in `texts`.
   pub text_words: Dict[String, u64] = Dict {},
+  /// The words of `LONG_WORD` or more, each once; a payload word names one as `LONG_WORD` plus its place here.
+  pub long_words:  []u64 = [],
+  pub long_places: Dict[u64, u64] = Dict {},
   /// The run's module number of each slot, in the order first named.
   pub slots:   []u32 = [],
   pub slot_of: Dict[u32, u32] = Dict {},
@@ -100,12 +103,13 @@ pub type PayloadWriter = {
 
 /// What a node is read from: the definition's words and texts, its slots, the module's types, the node's first word, and its children by kind, each taken in field order.
 pub type PayloadReader = {
-  pub words: []u64,
-  pub texts: []u8,
-  pub slots: []u32,
-  pub at:    usize,
-  pub start: usize,
-  depth:     usize = 0,
+  pub words:      []u64,
+  pub texts:      []u8,
+  pub long_words: []u64,
+  pub slots:      []u32,
+  pub at:         usize,
+  pub start:      usize,
+  depth:          usize = 0,
   /// Where the fixed fields go on once a field of variable size is read.
   resume: usize = 0,
   /// The member of the node's form its kind names, when the next sum read is the form.
@@ -157,10 +161,40 @@ pub fn close_node(mut writer: PayloadWriter) {
 
 /// Writes one word as the node's next field, or inside the field of variable size being written.
 pub fn put_word(mut writer: PayloadWriter, word: u64) {
-  if writer.depth == 0 {
-    mut writer.words.push(word)
+  written := if word < LONG_WORD {
+    word
   } else {
-    mut writer.tail.push(word)
+    LONG_WORD + long_place(mut writer, word)
+  }
+  if writer.depth == 0 {
+    mut writer.words.push(written)
+  } else {
+    mut writer.tail.push(written)
+  }
+}
+
+/// The first word kept in `long_words` rather than in the payloads, so every payload word is below 2^32.
+pub let LONG_WORD: u64 = 2147483648
+
+/// The place of a long word in `long_words`, given one when first written.
+fn long_place(mut writer: PayloadWriter, word: u64) -> u64 {
+  match writer.long_places.get(word) {
+    Some(place) => place,
+    None => {
+      place := u64(writer.long_words.len())
+      mut writer.long_words.push(word)
+      mut writer.long_places.insert(key: word, value: place)
+      place
+    },
+  }
+}
+
+/// The word a payload word stands for, through `long_words`.
+fn word_of_payload(long_words: []u64, word: u64) -> u64 {
+  if word < LONG_WORD {
+    word
+  } else {
+    long_words.get(usize(word - LONG_WORD)) or 0
   }
 }
 
@@ -227,7 +261,7 @@ fn slot_of(mut writer: PayloadWriter, module_id: u32) -> u32 {
 pub fn take_word(mut reader: PayloadReader) -> u64 ! TreeDecodeError {
   word := reader.words.get(reader.at) or { return EndOfBytes }
   reader.at += 1
-  word
+  word_of_payload(long_words: reader.long_words, word)
 }
 
 /// Begins reading a field of variable size: at the node's fixed fields, goes to its words.
@@ -277,7 +311,7 @@ pub fn number_of_word(word: u64) -> Int {
 /// Field `k` of node `node` as its word.
 pub fn word_field(flat: FlatDefinition, node, k: usize) -> u64 {
   start := flat.payload_starts.get(node) or 0
-  flat.payloads.get(usize(start) + k) or 0
+  word_of_payload(long_words: flat.long_words, word: flat.payloads.get(usize(start) + k) or 0)
 }
 
 /// Field `k` of node `node` as an id.
@@ -1153,6 +1187,7 @@ pub fn with_payloads(flat: FlatDefinition, mut writer: PayloadWriter) -> FlatDef
     payload_starts: starts,
     payloads: writer.words,
     texts: writer.texts,
+    long_words: writer.long_words,
     slots: writer.slots,
   }
 }
@@ -1208,6 +1243,7 @@ fn rebuilt_node(
   mut reader := PayloadReader {
     words: flat.payloads,
     texts: flat.texts,
+    long_words: flat.long_words,
     slots: flat.slots,
     at: start,
     start,
