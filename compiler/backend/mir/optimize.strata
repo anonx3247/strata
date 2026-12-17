@@ -17,6 +17,7 @@ use backend.mir.{
   Compare,
   BitWord,
   CallNamed,
+  CallAddress,
   ArithmeticOperator,
   WrappingAdd,
   WrappingSubtract,
@@ -65,23 +66,40 @@ pub fn optimized(program: Program) -> Program {
 
 /// The most instructions a routine may have to be inlined.
 fn inline_budget() -> usize {
-  40
+  24
 }
 
-/// The routines a call may be replaced by: at most `inline_budget()` instructions over at most 8 blocks, no landing pad, no block parameter, counts not written by hand, not a task's body.
+/// The routines a call may be replaced by: leaves (calling no routine of the program, only the runtime) of at most `inline_budget()` instructions over at most 8 blocks, no landing pad, no block parameter, counts not written by hand, not a task's body.
 fn small_routines(program: Program) -> Dict[String, Routine] {
   mut small: Dict[String, Routine] = Dict {}
-  for function in program.functions {
-    routine := decode(code: function)
+  routines := [decode(code: function) for function in program.functions]
+  mut defined: Set[String] = Set {}
+  for routine in routines {
+    mut defined.insert(routine.name)
+  }
+  for routine in routines {
     mut size: usize = 0
     mut parameters := false
+    mut leaf := true
     for block in routine.blocks {
       size += block.instructions.len()
+      for instruction in block.instructions {
+        match instruction.operation {
+          CallNamed { function, .. } => if defined.contains(function) {
+            leaf = false
+          },
+          CallAddress { .. } => {
+            leaf = false
+          },
+          _ => {},
+        }
+      }
       if block.parameters.len() > 0 {
         parameters = true
       }
     }
     if size <= inline_budget()
+      && leaf
       && routine.blocks.len() <= 8
       && routine.blocks.len() > 0
       && routine.cleanups.len() == 0
