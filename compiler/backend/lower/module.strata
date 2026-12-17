@@ -704,7 +704,11 @@ type Lowering = {
   /// `kind_read` of each type read from the stored trees, by its place, under the bindings numbered `read_kinds_version`.
   read_kinds: Dict[u64, Kind] = Dict {},
   /// `machine_read` of each type read from the stored trees, by its place, under the same bindings as `read_kinds`.
-  read_machines:      Dict[u64, ValueType] = Dict {},
+  read_machines: Dict[u64, ValueType] = Dict {},
+  /// `compile_time_read` of each type read from the stored trees, by its place, under the same bindings as `read_kinds`.
+  read_compile_times: Dict[u64, Bool] = Dict {},
+  /// The places `noted_read` noted, under the same bindings as `read_kinds`.
+  read_noted:         Set[u64] = Set {},
   read_kinds_version: u64 = 0,
   /// What sharing settled for each shape asked for (`shape_key`), by the shape.
   shapes: Dict[String, ShapeVerdict] = Dict {},
@@ -1568,6 +1572,8 @@ fn reads_kept(mut l: Lowering) {
   if l.read_kinds_version != l.bindings_version {
     l.read_kinds = Dict {}
     l.read_machines = Dict {}
+    l.read_compile_times = Dict {}
+    l.read_noted = Set {}
     l.read_kinds_version = l.bindings_version
   }
 }
@@ -3698,6 +3704,18 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
       None => {},
     }
   }
+}
+
+/// `note_held_in_types` of a type read from the stored trees, once a place while the bindings stay.
+fn noted_read(mut l: Lowering, type_: Expression) {
+  if type_.place != 0 {
+    reads_kept(mut l)
+    if l.read_noted.contains(type_.place) {
+      return
+    }
+    mut l.read_noted.insert(type_.place)
+  }
+  note_held_in_types(mut l, type_)
 }
 
 /// Notes each record held in several words that a type holds inside it, as `note_tagged` does: a generic type, a tuple, a function or a sum holds its parts as one word each.
@@ -7100,7 +7118,7 @@ fn lower_expression(mut l: Lowering, mut f: Frame, expression: Expression) -> Va
   _ := take(mut l)
   match expression.type_ {
     Some(given) => {
-      note_held_in_types(mut l, type_: given)
+      noted_read(mut l, type_: given)
       held := machine_read(mut l, type_: expression.type_)
       if held != Word
         && is_word_constant(b: f.builder, value)
@@ -7146,6 +7164,57 @@ fn reads_compile_time(l: Lowering, expression: Expression) -> Bool {
   })
 }
 
+/// `reads_compile_time`, with `compile_time` of each type read kept by its place while the bindings stay (`compile_time_read`).
+fn reads_compile_time_kept(mut l: Lowering, expression: Expression) -> Bool {
+  match expression.form {
+    Block { .. } | If { .. } | Match { .. } | Lambda { .. } => return false,
+    _ => {},
+  }
+  if compile_time_operand_kept(mut l, expression) {
+    return true
+  }
+  for child in children(ExpressionNode(expression)) {
+    match child {
+      ExpressionNode(operand) => if compile_time_operand_kept(mut l, expression: operand) {
+        return true
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+/// `compile_time_operand` through `compile_time_read`.
+fn compile_time_operand_kept(mut l: Lowering, expression: Expression) -> Bool {
+  match expression.form {
+    Local { binder } => if l.known.contains(binder) {
+      return true
+    },
+    _ => {},
+  }
+  compile_time_read(mut l, type_: expression.type_)
+}
+
+/// `compile_time` of a type read from the stored trees, kept by its place while the bindings stay.
+fn compile_time_read(mut l: Lowering, type_: Expression?) -> Bool {
+  place := match type_ {
+    Some(found) => found.place,
+    None => 0,
+  }
+  if place == 0 {
+    return compile_time(l, type_)
+  }
+  reads_kept(mut l)
+  match l.read_compile_times.get(place) {
+    Some(known) => known,
+    None => {
+      found := compile_time(l, type_)
+      mut l.read_compile_times.insert(key: place, value: found)
+      found
+    },
+  }
+}
+
 /// Whether an expression is a local known while compiling or of a type that exists only while compiling.
 fn compile_time_operand(l: Lowering, expression: Expression) -> Bool {
   match expression.form {
@@ -7170,7 +7239,7 @@ fn touches_compile_time(l: Lowering, node: Node) -> Bool {
 
 /// An expression that reads values known while compiling, folded to the literal of its value and lowered as that; `None` when it is not folded (it reads a value of run time, or the evaluator has no rule for it), and it is lowered by its parts.
 fn folded(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex? {
-  if !reads_compile_time(l, expression) {
+  if !reads_compile_time_kept(mut l, expression) {
     return None
   }
   start := l.next
@@ -14151,6 +14220,8 @@ fn enter(mut l: Lowering, instance: Instance) {
   bindings_changed(mut l)
   l.read_kinds = Dict {}
   l.read_machines = Dict {}
+  l.read_compile_times = Dict {}
+  l.read_noted = Set {}
   l.instance = instance.name
   l.lambdas = 0
   l.known = instance.known

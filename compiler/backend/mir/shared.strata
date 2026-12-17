@@ -481,6 +481,7 @@ fn instance_of(routine: Routine, body: String, addresses: []String) -> Routine {
     slot_types: Dict {},
     by_hand: true,
     uncounted: Set {},
+    cleanups: Dict {},
   }
 }
 
