@@ -711,15 +711,17 @@ pub fn with_defined(
   environment: Environment,
   id: usize,
 ) -> Library {
-  mut table := library.table
-  mut table.insert(key: name, value: Constant(id))
-  Library {
-    ...library,
-    environment,
-    table,
-    constant_names: library.constant_names + [name],
-    additions: followed_by(additions: library.additions, addition: AddedConstant(id)),
-  }
+  mut larger := library
+  grow(library: mut larger, name, environment, id)
+  larger
+}
+
+/// Names `name` the constant `id` that `environment`, `library`'s grown by one constant, adds.
+pub fn grow(mut library: Library, name: String, environment: Environment, id: usize) {
+  library.environment = environment
+  mut library.table.insert(key: name, value: Constant(id))
+  mut library.constant_names.push(name)
+  mut library.additions.made.push(AddedConstant(id))
 }
 
 /// The library with a new constant `name` of the type `statement` and the value `value`, checked by `define`.

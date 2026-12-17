@@ -15,6 +15,10 @@ use verification.kernel.core.{
   constant_statement,
   constant_value,
   constant_oracle,
+  constant_count,
+  define,
+  declare,
+  admit,
 }
 use verification.kernel.names.{
   Library,
@@ -22,9 +26,8 @@ use verification.kernel.names.{
   Addition,
   AddedConstant,
   AddedGroup,
-  with_constant,
-  with_admitted_term,
-  with_declared_term,
+  grow,
+  refused,
   with_resolved_group,
 }
 
@@ -211,104 +214,102 @@ fn missing(name: String) -> ProofError {
   ProofError { step: "translate", goal: name, reason: f"a shared translation mentions `{name}`" }
 }
 
-/// `term` with its constants and inductive types renumbered by `numbers`.
+/// `term` with its constants and inductive types renumbered by `numbers`, in blocks of its own: the terms kept are shared by every worker.
 fn renumbered(term: Term, numbers: Renumbering) -> Term {
   if numbers.constants.len() == 0 && numbers.inductives.len() == 0 {
-    return term
+    term.copy()
+  } else {
+    rebuilt(term, numbers)
   }
-  renumbered_changed(term, numbers) or term
 }
 
-/// `term` renumbered by `numbers`: none when nothing in it changes.
-fn renumbered_changed(term: Term, numbers: Renumbering) -> Term? {
+/// `term` built again with its constants and inductive types renumbered by `numbers`.
+fn rebuilt(term: Term, numbers: Renumbering) -> Term {
   match term {
-    Constant(id) => Constant(numbers.constants.get(id)?),
-    Inductive(id) => Inductive(numbers.inductives.get(id)?),
+    Constant(id) => Constant(numbers.constants.get(id) or id),
+    Inductive(id) => Inductive(numbers.inductives.get(id) or id),
     Constructor { inductive, index } => Constructor {
-      inductive: numbers.inductives.get(inductive)?,
+      inductive: numbers.inductives.get(inductive) or inductive,
       index,
     },
     Recursor { inductive, level } => Recursor {
-      inductive: numbers.inductives.get(inductive)?,
+      inductive: numbers.inductives.get(inductive) or inductive,
       level,
     },
-    Pi { domain, body } => {
-      first := renumbered_changed(term: domain, numbers)
-      second := renumbered_changed(term: body, numbers)
-      if first is None && second is None {
-        return None
-      }
-      Pi { domain: first or domain, body: second or body }
+    Pi { domain, body } => Pi {
+      domain: rebuilt(term: domain, numbers),
+      body: rebuilt(term: body, numbers),
     },
-    Lambda { domain, body } => {
-      first := renumbered_changed(term: domain, numbers)
-      second := renumbered_changed(term: body, numbers)
-      if first is None && second is None {
-        return None
-      }
-      Lambda { domain: first or domain, body: second or body }
+    Lambda { domain, body } => Lambda {
+      domain: rebuilt(term: domain, numbers),
+      body: rebuilt(term: body, numbers),
     },
-    Apply { function, argument } => {
-      first := renumbered_changed(term: function, numbers)
-      second := renumbered_changed(term: argument, numbers)
-      if first is None && second is None {
-        return None
-      }
-      Apply { function: first or function, argument: second or argument }
+    Apply { function, argument } => Apply {
+      function: rebuilt(term: function, numbers),
+      argument: rebuilt(term: argument, numbers),
     },
-    _ => None,
+    _ => term.copy(),
   }
 }
 
-/// `library` grown by `kept`, checked by `kernel_core` there.
-pub fn with_kept(library: Library, kept: KeptAddition) -> Library ! ProofError {
+/// Grows `library` by `kept`, checked by `kernel_core` there.
+pub fn take_kept(mut library: Library, kept: KeptAddition) -> () ! ProofError {
   (own_first, own_count) := match kept.added {
     KeptGroup { first, names, .. } => (first, names.len()),
     _ => (0, 0),
   }
   numbers := renumbering(library, mentioned: kept.mentioned, own_first, own_count)!
   match kept.added {
-    KeptDefinition { name, statement, value } => with_constant(
-      library,
-      name,
-      statement: renumbered(term: statement, numbers),
-      value:     renumbered(term: value, numbers),
-    ),
-    KeptAdmission { name, oracle, statement } => with_admitted_term(
-      library,
-      oracle,
-      name,
-      statement: renumbered(term: statement, numbers),
-    ),
-    KeptDeclaration { name, statement } => with_declared_term(
-      library,
-      name,
-      statement: renumbered(term: statement, numbers),
-    ),
-    KeptGroup { names, constructors, group, .. } => with_resolved_group(
-      library,
-      names,
-      constructors,
-      group: InductiveGroup {
-        parameters: [renumbered(term: parameter, numbers) for parameter in group.parameters],
-        level: group.level,
-        types: [InductiveDeclaration {
-          constructors: [ConstructorDeclaration {
-            fields: [renumbered(term: field, numbers) for field in constructor.fields],
-          } for constructor in one.constructors],
-        } for one in group.types],
-      },
-    ),
+    KeptDefinition { name, statement, value } => {
+      defined := define(
+        environment: library.environment,
+        statement:   renumbered(term: statement, numbers),
+        value:       renumbered(term: value, numbers),
+      ) except error { return refused(library, step: f"define {name}", goal: "", error) }
+      grow(mut library, name: name.copy(), environment: defined.0, id: defined.1)
+    },
+    KeptAdmission { name, oracle, statement } => {
+      admitted := admit(
+        environment: library.environment,
+        oracle:      oracle.copy(),
+        statement:   renumbered(term: statement, numbers),
+      ) except error { return refused(library, step: f"admit {name}", goal: "", error) }
+      grow(mut library, name: name.copy(), environment: admitted.0, id: admitted.1)
+    },
+    KeptDeclaration { name, statement } => {
+      declared := declare(
+        environment: library.environment,
+        statement:   renumbered(term: statement, numbers),
+      ) except error { return refused(library, step: f"declare {name}", goal: "", error) }
+      grow(mut library, name: name.copy(), environment: declared.0, id: declared.1)
+    },
+    KeptGroup { names, constructors, group, .. } => {
+      library = with_resolved_group(
+        library,
+        names:        names.copy(),
+        constructors: constructors.copy(),
+        group:        InductiveGroup {
+          parameters: [renumbered(term: parameter, numbers) for parameter in group.parameters],
+          level: group.level,
+          types: [InductiveDeclaration {
+            constructors: [ConstructorDeclaration {
+              fields: [renumbered(term: field, numbers) for field in constructor.fields],
+            } for constructor in one.constructors],
+          } for one in group.types],
+        },
+      )!
+    },
   }
+  ()
 }
 
 /// Terms that mention nothing numbered otherwise stay as they are.
 law renumbered_by_none(term: Term)
   holds renumbered(term, numbers: Renumbering { constants: Dict {}, inductives: Dict {} }) == term
 
-/// A definition taken in is the one `with_constant` adds: `define` checks it in the library it joins.
-law with_kept_checks_definitions(library, larger: Library, name: String, statement, value: Term)
-  requires with_kept(
+/// A definition taken in is the one `define` adds to the library it joins.
+law taken_definition_is_defined(library, larger: Library, name: String, statement, value: Term)
+  requires with_taken(
     library,
     kept: KeptAddition {
       added: KeptDefinition { name, statement, value },
@@ -316,4 +317,12 @@ law with_kept_checks_definitions(library, larger: Library, name: String, stateme
     },
   )
     == Ok(larger)
-  holds with_constant(library, name, statement, value) == Ok(larger)
+  holds define(environment: library.environment, statement, value)
+    == Ok((larger.environment, constant_count(library.environment)))
+
+/// `library` grown by `take_kept`.
+fn with_taken(library: Library, kept: KeptAddition) -> Library ! ProofError {
+  mut larger := library
+  take_kept(library: mut larger, kept)!
+  larger
+}

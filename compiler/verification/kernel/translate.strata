@@ -190,7 +190,7 @@ use verification.kernel.kept_additions.{
   added_names,
   kept_names,
   kept_addition,
-  with_kept,
+  take_kept,
 }
 use verification.kernel.decisions.{
   decision_library,
@@ -356,11 +356,7 @@ type Restriction = { sums: Set[Id], while_lemmas: Bool }
 type Failure = { step: String, goal: String, reason: String }
 
 /// A request made in this copy: its term or why there is none, what it read of the members kept, and the requests it made in turn.
-type Answered = {
-  outcome:     NamedTerm ! Failure,
-  restriction: Restriction,
-  through:     []Request,
-}
+type Answered = { outcome: NamedTerm ! Failure, restriction: Restriction, through: []Request }
 
 /// One change of the translator, as it happens.
 type Change =
@@ -889,7 +885,7 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
   }
   attempt := match fitting {
     Some(found) => {
-      translation := found.held().copy()
+      translation := found.held()
       t.taking_in = true
       taken := taken_in(mut t, request, translation)
       t.taking_in = outer_taking_in
@@ -1071,7 +1067,7 @@ fn answer(
         Some(id) => if !t.answered.contains(TypeOf(id)) && t.types.contains(key) {
           mut t.answered.insert(
             key:   TypeOf(id),
-            value: Answered { outcome: Ok(Name(info.name)), restriction, through: [request] },
+            value: Answered { outcome: Name(info.name), restriction, through: [request] },
           )
         },
         None => (),
@@ -1156,24 +1152,27 @@ fn taken_in(
   for change in translation.changes {
     match change {
       KeptGrowth(kept) => {
-        t.library = with_kept(library: t.library, kept)!
+        take_kept(library: mut t.library, kept)!
         for name in kept_names(kept) {
           mut t.made_by.insert(key: name, value: request)
         }
       },
       KeptPresent(kept) => if !kept_names(kept).all(name -> t.library.table.contains(name)) {
-        t.library = with_kept(library: t.library, kept)!
+        take_kept(library: mut t.library, kept)!
       },
       KeptAsk(asked) => {
-        _ := provided_and_read(mut t, request: asked)
+        if !t.answered.contains(asked) {
+          _ := provided_and_read(mut t, request: asked)
+        }
       },
       KeptFact(fact) => {
-        take_fact(mut t, fact)
-        mut facts.push(fact)
+        own := fact.copy()
+        take_fact(mut t, fact: own)
+        mut facts.push(own)
       },
     }
   }
-  t.reading = translation.reads
+  t.reading = translation.reads.copy()
   mut sums: Set[Id] = empty_set()
   for (sum, _) in translation.kept_members {
     mut sums.insert(sum)
@@ -1181,9 +1180,9 @@ fn taken_in(
   answer(
     mut t,
     request,
-    outcome:     translation.outcome,
+    outcome:     translation.outcome.copy(),
     restriction: Restriction { sums, while_lemmas: translation.while_lemmas_skipped is Some(_) },
-    through:     translation.through,
+    through:     translation.through.copy(),
     changes:     facts,
   )
   told(outcome: translation.outcome)
