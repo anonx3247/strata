@@ -1,0 +1,449 @@
+//! A module's part of a store entry: the module's tree without its definitions in the tree codec, then its definitions' trees (`Flat[Definition, Never]`, SPEC.md 12.13) as columns, each column holding every definition's items one after another.
+//! Machine-number columns are blocks laid out as the program's own constant lists are; the other columns' items go in the tree codec after the module's tree, definition by definition, table by table.
+//! The part: its codec bytes' length as a word, the codec bytes, the number of blocks as a word, each block's offset as a word, then the blocks, each on an 8-byte boundary: a never-counted header word, its count, its room, then its items.
+
+use std.mapped.{MappedFile, items_of_bytes, word_at, numbers_at}
+use syntax.tree.{
+  Definition,
+  Id,
+  Module,
+  LiteralNumber,
+  Variance,
+  ParameterMode,
+  ForeignLanguage,
+  Procedure,
+}
+use storage.flat_part.{PartReading, pad_to_word}
+use core.flat.{Flat, Tables, Rows, Row, Children, node_kinds}
+use syntax.codec.{
+  TreeEncode,
+  TreeDecode,
+  TreeWriter,
+  TreeReader,
+  TreeDecodeError,
+  EndOfBytes,
+  put_number,
+  take_number,
+  put_bytes,
+  put_key_table,
+  take_key_table,
+}
+
+/// The header word of a block that is never counted: the count `-1` in its high half.
+let NEVER_COUNTED: u64 = 18446744069414584320
+
+/// What a part's columns are gathered in while its definitions are written: each block's bytes and item width by its place in a definition's order of columns, and the tree codec the other columns' items go in.
+pub type ColumnWriter = {
+  pub blocks: [][]u8 = [],
+  pub widths: []u64 = [],
+  pub at:     usize = 0,
+  pub coded:  TreeWriter,
+}
+
+/// What a part's columns are read from: where the part lies, each block's items' address and width, how far each has been read, the tree codec, and how many items of each block have been read.
+pub type ColumnReader = {
+  pub lying:     MappedFile,
+  pub addresses: []s64 = [],
+  pub counts:    []usize = [],
+  pub read:      []usize = [],
+  pub at:        usize = 0,
+  pub coded:     TreeReader,
+  pub failed:    TreeDecodeError? = None,
+}
+
+/// A column of a node kind's table as a store part keeps it.
+pub contract StoredColumn {
+  /// Adds the column's items after those of the definitions written before.
+  fn put_column(self, mut writer: ColumnWriter)
+  /// The next `count` items of the column; on bytes that are no such column, no items and `reader.failed` set.
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self
+}
+
+/// Adds machine numbers to the writer's next block, `width` bytes each.
+fn put_numbers[n: (u8 where it % 8 == 0)](items: []Unsigned[n], width: u64, mut writer: ColumnWriter) {
+  if writer.at == writer.blocks.len() {
+    mut writer.blocks.push([])
+    mut writer.widths.push(width)
+  }
+  mut bytes := writer.blocks[writer.at]
+  writer.blocks[writer.at] = []
+  append_little_endian(mut bytes, values: items)
+  writer.blocks[writer.at] = bytes
+  writer.at += 1
+}
+
+/// The next `count` machine numbers of the reader's next block.
+fn take_numbers[n: (u8 where it % 8 == 0)](mut reader: ColumnReader, count: usize) -> []Unsigned[n] {
+  at := reader.at
+  reader.at += 1
+  if count == 0 {
+    return []
+  }
+  if at >= reader.addresses.len() || reader.read[at] + count > reader.counts[at] {
+    reader.failed = Some(EndOfBytes)
+    return []
+  }
+  width := s64(n / 8)
+  address := reader.addresses[at] + (s64(reader.read[at]) except 0) * width
+  reader.read[at] += count
+  numbers_at(address, count)
+}
+
+impl StoredColumn for []u8 {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_numbers(items: self, width: 1, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_numbers(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []u32 {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_numbers(items: self, width: 4, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_numbers(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []u64 {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_numbers(items: self, width: 8, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_numbers(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []usize {
+  fn put_column(self, mut writer: ColumnWriter) {
+    [u64(item) for item in self].put_column(writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    words: []u64 = taken(reader: mut reader, count)
+    [usize(word) for word in words]
+  }
+}
+
+impl StoredColumn for []Children {
+  fn put_column(self, mut writer: ColumnWriter) {
+    [range.start for range in self].put_column(writer: mut writer)
+    [range.count for range in self].put_column(writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    starts: []u32 = taken(reader: mut reader, count)
+    counts: []u32 = taken(reader: mut reader, count)
+    [Children { start, count: counts.get(index) or 0 } for (index, start) in starts.enumerate()]
+  }
+}
+
+/// Adds a column's items to the tree codec.
+fn put_coded[T: TreeEncode](items: []T, mut writer: ColumnWriter) {
+  for item in items {
+    item.encode(writer: mut writer.coded)
+  }
+}
+
+/// The next `count` items of a column in the tree codec.
+fn take_coded[T: TreeDecode](mut reader: ColumnReader, count: usize) -> []T {
+  if reader.failed != None || count > reader.coded.bytes.len() - reader.coded.at {
+    reader.failed = Some(EndOfBytes)
+    return []
+  }
+  mut items: []T = list_with_room(room: count)
+  for _ in 0..count {
+    item := T.decode(reader: mut reader.coded) except error {
+      reader.failed = Some(error)
+      return []
+    }
+    mut items.push(item)
+  }
+  items
+}
+
+impl StoredColumn for []Bool {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []Int {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []String {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []String? {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []Id {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []Id? {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for [][]Id {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []LiteralNumber {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []Variance {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []ParameterMode {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []ForeignLanguage {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+impl StoredColumn for []Procedure {
+  fn put_column(self, mut writer: ColumnWriter) {
+    put_coded(items: self, writer: mut writer)
+  }
+  fn take_column(mut reader: ColumnReader, count: usize) -> Self {
+    take_coded(reader: mut reader, count)
+  }
+}
+
+/// The next `count` items of a column, its type the one expected.
+fn taken[C: StoredColumn](mut reader: ColumnReader, count: usize) -> C {
+  C.take_column(mut reader, count)
+}
+
+/// Adds a definition's tree: its node and child counts to the tree codec, then its kinds, children and each node kind's table.
+pub fn put_flat(tree: Flat[Definition, Never], mut writer: ColumnWriter) {
+  writer.at = 0
+  put_number(writer: mut writer.coded, value: u64(tree.kinds.len()))
+  put_number(writer: mut writer.coded, value: u64(tree.children.len()))
+  tree.kinds.put_column(writer: mut writer)
+  tree.children.put_column(writer: mut writer)
+  for kind in node_kinds(root: Definition, kept: Never) {
+    for table in Tables[Definition, Never].fields {
+      if table.name == kind.name {
+        rows := table.get(tree.tables)
+        for column in Row[Definition, kind, Never].fields {
+          column.get(rows).put_column(writer: mut writer)
+        }
+      }
+    }
+  }
+}
+
+/// The next definition's tree; each node's row is its place among the nodes of its kind before it.
+pub fn take_flat(mut reader: ColumnReader) -> Flat[Definition, Never] ! TreeDecodeError {
+  reader.at = 0
+  node_count := usize(take_number(reader: mut reader.coded)!)
+  child_count := usize(take_number(reader: mut reader.coded)!)
+  kinds: []u8 = taken(reader: mut reader, count: node_count)
+  children: []u32 = taken(reader: mut reader, count: child_count)
+  mut rows: []u32 = list_with_room(room: kinds.len())
+  mut seen: []usize = []
+  for kind in kinds {
+    place := usize(kind)
+    while seen.len() <= place {
+      mut seen.push(0)
+    }
+    mut rows.push(u32(seen[place]) except 0)
+    seen[place] += 1
+  }
+  names := [kind.name for kind in node_kinds(root: Definition, kept: Never)]
+  mut row_counts: Dict[String, usize] = Dict {}
+  for (place, count) in seen.enumerate() {
+    row_counts.set(key: names.get(place) or "", value: count)
+  }
+  tables := Tables[Definition, Never] { row: ROA[[]row.type_] { column: taken(
+    reader: mut reader,
+    count:  row_counts.get(row.name) or 0,
+  ) for column in row.type_.fields } for row in Rows[Definition, Never].fields }
+  match reader.failed {
+    Some(error) => Err(error),
+    None => Ok(Flat { kinds, rows, children, tables }),
+  }
+}
+
+/// A module's part: its tree without its definitions and its definitions' trees, keys of other modules by name (`module_paths`, `key_names`).
+pub fn tables_part(
+  module_paths: []String,
+  key_names: Dict[u64, String],
+  module_id: u32,
+  module: Module,
+  trees: []Flat[Definition, Never],
+) -> []u8 {
+  mut writer := ColumnWriter {
+    coded: TreeWriter {
+      out: [],
+      own_module: module_id,
+      module_paths,
+      key_names,
+      types: Dict {},
+      by_place: true,
+    },
+  }
+  Module { ...module, definitions: [] }.encode(writer: mut writer.coded)
+  put_number(writer: mut writer.coded, value: u64(trees.len()))
+  for tree in trees {
+    put_flat(tree, mut writer)
+  }
+  mut whole := TreeWriter { ...writer.coded, out: [], by_place: false }
+  put_key_table(writer: mut whole, keys: writer.coded.keys_written)
+  put_bytes(writer: mut whole, bytes: writer.coded.out)
+  mut part: []u8 = []
+  put_word_bytes(out: mut part, word: u64(whole.out.len()))
+  mut part.append(whole.out)
+  pad_to_word(out: mut part)
+  put_word_bytes(out: mut part, word: u64(writer.blocks.len()))
+  table_at := part.len()
+  for _ in writer.blocks {
+    put_word_bytes(out: mut part, word: 0)
+  }
+  for (index, bytes) in writer.blocks.enumerate() {
+    width := writer.widths[index]
+    pad_to_word(out: mut part)
+    put_word_bytes(out: mut part, word: NEVER_COUNTED)
+    set_word_bytes(bytes: mut part, at: table_at + index * 8, word: u64(part.len()))
+    put_word_bytes(out: mut part, word: u64(bytes.len()) / width)
+    put_word_bytes(out: mut part, word: u64(bytes.len()) / width)
+    mut part.append(bytes)
+  }
+  pad_to_word(out: mut part)
+  part
+}
+
+/// A module's part read back: its tree without its definitions, and its definitions' trees.
+pub fn read_tables_part(reading: PartReading) -> (Module, []Flat[Definition, Never]) ! TreeDecodeError {
+  lying := items_of_bytes(bytes: reading.bytes)
+  if reading.from + 8 > reading.bytes.len() {
+    return EndOfBytes
+  }
+  codec_length := usize(word_in(lying, offset: reading.from))
+  mut coded := TreeReader {
+    bytes: reading.bytes,
+    at: reading.from + 8,
+    own_module: reading.module_id,
+    module_numbers: reading.module_numbers,
+    named_keys: reading.named_keys,
+    types: [],
+  }
+  take_key_table(reader: mut coded)!
+  header := module_header(reader: mut coded)!
+  definition_count := usize(take_number(reader: mut coded)!)
+  start := reading.from + 8 + codec_length
+  at := start + (8 - start % 8) % 8
+  if at + 8 > reading.bytes.len() {
+    return EndOfBytes
+  }
+  block_count := usize(word_in(lying, offset: at))
+  if at + 8 + block_count * 8 > reading.bytes.len() {
+    return EndOfBytes
+  }
+  mut addresses: []s64 = list_with_room(room: block_count)
+  mut counts: []usize = list_with_room(room: block_count)
+  for index in 0..block_count {
+    offset := usize(word_in(lying, offset: at + 8 + index * 8))
+    if offset + 16 > reading.bytes.len() {
+      return EndOfBytes
+    }
+    mut counts.push(usize(word_in(lying, offset: offset)))
+    mut addresses.push(lying.address + s64(offset + 16) except 0)
+  }
+  mut reader := ColumnReader {
+    lying,
+    addresses,
+    counts,
+    read: [0 for _ in 0..block_count],
+    coded,
+  }
+  mut trees: []Flat[Definition, Never] = list_with_room(room: definition_count)
+  for _ in 0..definition_count {
+    mut trees.push(take_flat(reader: mut reader)!)
+  }
+  (header, trees)
+}
+
+/// A module's tree read by its derived impl.
+fn module_header(mut reader: TreeReader) -> Module ! TreeDecodeError {
+  TreeDecode.decode(reader: mut reader)
+}
+
+/// Appends a word, its bytes from the lowest.
+fn put_word_bytes(mut out: []u8, word: u64) {
+  append_little_endian(bytes: mut out, values: [word])
+}
+
+/// Writes a word over the 8 bytes at `at`, the lowest first.
+fn set_word_bytes(mut bytes: []u8, at: usize, word: u64) {
+  for shift in 0..8 {
+    bytes[at + shift] = u8(word >> u64(shift) * 8 & 255) except 0
+    ()
+  }
+}
+
+/// The word at byte `offset` of the bytes, a multiple of 8 within them.
+fn word_in(lying: MappedFile, offset: usize) -> u64 {
+  word_at(file: lying, offset: s64(offset) except 0)
+}

@@ -1,6 +1,6 @@
 //! A file mapped into memory and read where it lies (`mmap`): its bytes are never copied. A mapping stays for the rest of the program.
 
-use core.runtime.{value_of, word_of, runtime_load}
+use core.runtime.{value_of, word_of, runtime_load, runtime_copy_bytes}
 use core.collections.append_bytes_at
 use fs.Files
 
@@ -86,4 +86,18 @@ pub fn append_items[T](mut out: []u8, items: []T, item_bytes: s64 where 0 < it <
   }
   count := s64(items.len()) except 0
   append_bytes_at(bytes: mut out, address: word_of(items) + 16, count: count * item_bytes)
+}
+
+/// The `count` machine numbers at `address`, `n / 8` bytes each, copied into a list of their own in one move.
+pub fn numbers_at[n: (u8 where it % 8 == 0)](address: s64, count: usize) -> []Unsigned[n] {
+  if count == 0 || address == 0 {
+    return []
+  }
+  mut made: []Unsigned[n] = filled_list(count, item: 0)
+  _ := runtime_copy_bytes(
+    to:    word_of(made) + 16,
+    from:  address,
+    count: (s64(count) except 0) * s64(n / 8),
+  )
+  made
 }
