@@ -1944,7 +1944,8 @@ fn type_read(e: Evaluation, read: Expression, field: Id) -> Flow {
   key := match read.form {
     Global { key } => key,
     TypeApplication { generic, arguments } => match head_key(generic) {
-      Some(head) => if key_module(index: e.index, key: head).package == "core" {
+      Some(head) => if key_module(index: e.index, key: head).package == "core"
+        && !is_type_function(index: e.index, key: head) {
         return core_type_read(e, key: head, field)
       } else {
         return made_type_read(e, generic, arguments, field)
@@ -2381,6 +2382,17 @@ pub fn is_type_function_value(value: Expression) -> Bool {
   value.form is Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. }
 }
 
+/// Whether `key` names a type function (SPEC.md 6.7).
+fn is_type_function(index: Index, key: Id) -> Bool {
+  match entry_of(index, key) {
+    Some(TypeEntry { definition, .. }) => match definition.form {
+      TypeDefinition { value, .. } => is_type_function_value(value),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 /// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`.
 pub fn made_type(index: Index, function: Id, arguments: []Expression) -> MadeType ! Unevaluated {
   definition := match entry_of(index, key: function) {
@@ -2645,6 +2657,8 @@ pub fn is_compile_time_type(index: Index, type_: Expression) -> Bool {
         "Field" => core_key(index, name: "core:types.Field") == Some(key),
         "Record" => core_key(index, name: "core:types.Record") == Some(key),
         "Sum" => core_key(index, name: "core:types.Sum") == Some(key),
+        "Member" => core_key(index, name: "core:types.Member") == Some(key),
+        "MemberKind" => core_key(index, name: "core:types.MemberKind") == Some(key),
         _ => false,
       }
     },

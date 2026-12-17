@@ -1746,6 +1746,7 @@ type Patch[T: Record] = Record {
   - **Made members** (user, 2026-12-17). A type function makes a sum with members of its own, not only of types that exist: `Sum { members, made: [Member { name: "Leaf", kind: AtomKind }, Member { name: "Node", kind: RecordKind { fields } }] }`. A made member is a record member or an atom, named by `name`. The made type owns it, as it owns a made field: its key is made from the made type's key and the member's name. Its fields are made fields. The `made` members come after `members`, in order. In a `match` on a value of the made sum, an arm names a made member by its name (`Node { left, right } => …`), as it names a declared one. Each instance of a generic function makes its own members, so `View[A]` and `View[B]` don't share a member.
   - **Made members in generic code** (user, 2026-12-17). Generic code over a made sum reaches its members through two forms evaluated while compiling, as `ROA`'s `Index` reaches fields through `T { f: … for f in T.fields }`.
     - `k.make(row)`, with `k` a `Member` known while compiling, builds the made member `k` describes. `row` is a record value with `k`'s fields, read by name.
+    - `k.row_of(value)` reads it back: the record `R` of the fields of `value`'s member, the one `k` describes.
     - `member_of(value)` gives the place, a `usize`, of a made sum value's member among the sum's members.
     - A `for k in members` loop over values known while compiling (a `[]Member`, a `[]Type`) is unrolled, one copy per value. A loop body that starts `if member_of(v) == place { … }`, `place` the loop's count, unrolls into one switch on the member's tag.
     - In a type function, a `Type` value bound by such a loop is a type argument: `ROA[[..]Row[T, k]]` for `for k in kinds`.
@@ -3385,7 +3386,7 @@ fn total_length(points: ROA[[..]Vec3]) -> f32 {
 - `simd.update(mut rows, f: (Lanes[T]) -> Lanes[T])`, `simd.map` and `simd.fold` are written in Strata over `chunks` and `lanes`, for the common one-input cases. Several inputs use a `chunks` loop.
 - **`Flat[T, Kept = Never]`** (a tree as columns; user, 2026-12-17) is a core type function, built like `ROA`, for a recursive type `T`. It holds a tree of `T` values as columns, with no box per node. A node is named by its id, a `u32` index into the tree.
   - **One tree for the family.** The nodes are the values of `T` and of every type in its recursive family: the types that reach `T` through their fields and that `T` reaches. All of them share one id space. For the compiler's `Expression`, the family is `Expression`, `Pattern`, `Statement`, `Parameter`, `Arm`, …, as in section 3.1. Each record member of a family sum, and each family record, is one **node kind**. `kinds: []u8` holds each node's kind, and `rows: []u32` holds its row in its kind's table.
-  - **A table per kind.** Each node kind has a table, a `ROA` of the kind's fields. A field's column holds:
+  - **A table per kind.** Each node kind has a table, a growing `ROA[[]Row]` of the kind's fields: `ROA[[]T]` has list columns, `push` and `pop` of whole rows, and `rows[i]` / `rows[i] = row` as `ROA[[..]T]` does. A field's column holds:
     - for a family type, an id;
     - for `F?` of a family type, an id plus 1, with 0 for none;
     - for `[]F` of a family type, a range of the shared column `children: []u32`;

@@ -4,6 +4,7 @@ use print.sugar_readers
 use syntax.tree.{
   Small,
   Function,
+  TypeDefinition,
   Target,
   Static,
   Id,
@@ -120,7 +121,7 @@ use print.layout.{
   code_point_text,
   Line,
 }
-use stored.layout.function_type_parameters
+use stored.layout.{function_type_parameters, type_definition_parameters}
 use stored.types.bind_type_parameters
 use print.tokens.{render_number, render_decimal, render_string}
 use syntax.sugar.{
@@ -1103,6 +1104,16 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       ],
     ),
     Hole { choices } => hole_form(site, part, place, choices),
+    TypeApplication { .. } => type_form(
+      site,
+      part,
+      place: if place.in_type {
+        of_type(place)
+      } else {
+        Place { ...of_type(place), in_type: false }
+      },
+      value: false,
+    ),
     _ => type_form(site, part, place: of_type(place), value: false),
   }
 }
@@ -1432,9 +1443,11 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
       ],
     ),
     TypeApplication { generic, arguments } => {
-      match integer_spelled_type(site, generic, arguments) {
-        Some(text) => return Words(text),
-        None => (),
+      if place.in_type {
+        match integer_spelled_type(site, generic, arguments) {
+          Some(text) => return Words(text),
+          None => (),
+        }
       }
       match (
         arithmetic_symbol(site, written: part.written),
@@ -1454,7 +1467,7 @@ pub fn type_form(site: Site, part: Placed, place: Place, value: Bool) -> Documen
         start: part.start + expression_size(generic),
       )
       notation := if place.in_type
-        && !arguments.any(argument -> argument.form is FieldAccess { .. }) {
+        && !arguments.any(argument -> names_variable(site, written: argument)) {
         short_notation(site, generic, arguments)
       } else {
         None
@@ -2162,6 +2175,32 @@ fn with_type_arguments(site: Site, part: Placed, place: Place) -> Document? {
     ),
     _ => None,
   }
+}
+
+/// Whether a type argument reads a variable at any depth (`f.type_`, `k` of a loop, `Row[T, k]`): a type sugar there would be read back as a list or an option, so the type is written by name (SPEC.md 6.7).
+fn names_variable(site: Site, written: Expression) -> Bool {
+  match written.form {
+    FieldAccess { .. } => true,
+    Local { binder } => !is_type_parameter_binder(site, binder),
+    TypeApplication { arguments, .. } => arguments.any(
+      argument -> names_variable(site, written: argument),
+    ),
+    _ => false,
+  }
+}
+
+/// Whether a binder is a type parameter of the definition printed, a function or a type; in any other definition (an impl, whose methods' own are not told apart), every binder of a type argument is taken for one.
+fn is_type_parameter_binder(site: Site, binder: usize) -> Bool {
+  for definition in site.module.module.definitions {
+    if definition.id == site.definition {
+      return match definition.form {
+        Function { .. } => function_type_parameters(definition).contains(binder),
+        TypeDefinition { .. } => type_definition_parameters(definition).contains(binder),
+        _ => true,
+      }
+    }
+  }
+  true
 }
 
 /// Whether a node is a type by its form alone.
