@@ -114,7 +114,9 @@ use typecheck.questions.{
 }
 use typecheck.records.{member_construct, member_expected, record}
 use typecheck.relations.{fresh, fresh_decimal, fresh_types, head, head_form, integer_type}
+use typecheck.lent.lent_call
 use typecheck.rewritten.{
+  LentCall,
   lending,
   opaque_view,
   predicate_view,
@@ -283,7 +285,12 @@ pub fn infer_form(mut state: State, written: WrittenExpression, expected: TypeId
     },
     WrittenMember { base, name } => member_value(mut state, position, base, name, expected),
     WrittenApply { function, arguments } => match lending(position, function, arguments) {
-      Some(lent) => infer(mut state, written: lent, expected),
+      Some(lent) => lent_call(
+        mut state,
+        call: LentCall { position, mark: Unmarked, function, arguments },
+        lent,
+        expected,
+      ),
       None => apply(mut state, position, function, arguments, call_mark: Unmarked, expected),
     },
     WrittenBracket { base, items } => {
@@ -309,7 +316,12 @@ pub fn infer_form(mut state: State, written: WrittenExpression, expected: TypeId
     WrittenMarked { mark, value } => match value.form {
       WrittenApply { function, arguments } => {
         match receiver_lending(position, mark, function, arguments) {
-          Some(lent) => return infer(mut state, written: lent, expected),
+          Some(lent) => return lent_call(
+            mut state,
+            call: LentCall { position, mark, function, arguments },
+            lent,
+            expected,
+          ),
           None => (),
         }
         if mark == MarkedMove {

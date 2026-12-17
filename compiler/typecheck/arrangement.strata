@@ -170,7 +170,7 @@ pub fn folder_cycles(
     mut folder_of.insert(key: module.path, value: module.folder)
   }
   for linked in modules {
-    from := folder_of.get(linked.path) or { linked.path.path }
+    from := folder_of.get(linked.path) or linked.path.path
     mut targets: [](ModulePath, usize) = []
     for written_ in linked.imports {
       match import_module(known, package: written.name, written: written_) {

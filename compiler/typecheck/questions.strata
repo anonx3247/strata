@@ -116,9 +116,9 @@ pub type ImplChoice = {
   pub result:        TypeId,
   pub instantiation: []TypeId,
   /// The operands' types once the impl takes them: what a literal among them is.
-  pub operands:      []TypeId,
+  pub operands: []TypeId,
   /// Whether the result and the operands' types hold no variable.
-  pub closed:        Bool,
+  pub closed: Bool,
 }
 
 /// The form of a type as subtyping compares it.
@@ -659,16 +659,17 @@ pub fn allows(mut state: State, type_: TypeId, value: Int) -> Bool {
         None => (),
       }
       checked := predicate_at(state.solver.types, predicate)
-      allowed := allows(mut state, type_: base, value) && match checked {
-        Some(expression) => computed(
-          state.solver.meanings,
-          expression,
-          it_value: value,
-          bindings: [],
-        )
-          != Some(0),
-        None => true,
-      }
+      allowed := allows(mut state, type_: base, value)
+        && match checked {
+          Some(expression) => computed(
+            state.solver.meanings,
+            expression,
+            it_value: value,
+            bindings: [],
+          )
+            != Some(0),
+          None => true,
+        }
       if checked is Some(_) {
         mut state.allowed.insert(key: (type_, value), value: allowed)
       }
@@ -749,9 +750,11 @@ pub fn impls_taking(
       mut keys.push(operand)
     } else {
       literals += 1
-      mut keys.push(literal_key(state, type_: operand) or {
-        return impls_tried(mut state, method, target, operands)
-      })
+      mut keys.push(
+        literal_key(state, type_: operand) or {
+          return impls_tried(mut state, method, target, operands)
+        },
+      )
     }
   }
   if literals > 1 || !(is_settled(state.solver.types, type_: own) || given.get(0) == Some(own)) {

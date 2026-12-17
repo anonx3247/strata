@@ -403,7 +403,12 @@ fn with_imports(
   Opened {
     ...opened,
     imports,
-    module_scope: ModuleScope { ...opened.module_scope, imported, aliases: every_alias, prelude: prelude.0 },
+    module_scope: ModuleScope {
+      ...opened.module_scope,
+      imported,
+      aliases: every_alias,
+      prelude: prelude.0,
+    },
     problems,
   }
 }

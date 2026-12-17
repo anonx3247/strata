@@ -244,11 +244,7 @@ pub fn local_binder(mut state: State, written: WrittenExpression) -> usize? {
 }
 
 /// The type a value has once none of `shapes` matches it, the last of them of a pattern that matches values of type `matched`: None when they leave some values of `matched`, as `Some(Red)` leaves `Some(Green)`.
-fn without_covered(
-  mut state: State,
-  whole, matched: TypeId,
-  shapes: []PatternShape,
-) -> TypeId? {
+fn without_covered(mut state: State, whole, matched: TypeId, shapes: []PatternShape) -> TypeId? {
   left := without(mut state, whole, matched)?
   covered := shapes.last() is Some(last) && takes_every_part(shape: last)
     || uncovered(mut state, arms: shapes, subject: matched) is None
@@ -263,7 +259,9 @@ fn without_covered(
 fn takes_every_part(shape: PatternShape) -> Bool {
   match shape {
     ShapeAny => true,
-    ShapeNode { constructor: MemberConstructor { .. }, parts } => parts.all(part -> part is ShapeAny),
+    ShapeNode { constructor: MemberConstructor { .. }, parts } => parts.all(
+      part -> part is ShapeAny,
+    ),
     ShapeNode { .. } => false,
     ShapeFields { fields } => fields.all(field -> field.shape is ShapeAny),
     ShapeEither { options } => options.all(option -> takes_every_part(shape: option)),
@@ -565,12 +563,7 @@ pub fn matching(
         None
       } else {
         mut rows.push(found.shape)
-        match without_covered(
-          mut state,
-          whole:   remaining,
-          matched: found.matched,
-          shapes:  rows,
-        ) {
+        match without_covered(mut state, whole: remaining, matched: found.matched, shapes: rows) {
           Some(left) => {
             remaining = left
           },

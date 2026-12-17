@@ -1679,7 +1679,7 @@ Each type parameter of a type definition gets a variance, computed when the type
 
 - In the part of the code an `is` test or a `match` arm covers (the table of section 5.4), the tested variable has the narrower type: in `if s is Circle { … }`, `s` is a `Circle`.
 - After an `if` one of whose branches always leaves the block (`return`, `break`, `continue`, a panic), the variable keeps the type the other branch narrowed it to, for the rest of the block: after `if !(s is Circle) { return }`, `s` is a `Circle`.
-- `!(x is V)` narrows the other way: in its true part, `x` has its type without `V`.
+- `!(x is V)` narrows the other way: in its true part, `x` has its type without `V`. A pattern that takes only some values of a member leaves the member in the type: after `if c is Some(Red) { return }`, `c` may still be a `Some`.
 - Narrowing ends at the first assignment to the variable, wherever it is narrowed: in a branch or after an exit, it holds up to that assignment and not after.
 - Every `match` covers every value of its subject's type: each member of a sum, each atom, each value of a refinement's base the patterns leave. A `match` that doesn't is an error listing what is missing. An arm's `where` condition is a refinement of what its pattern matches (`Some(x) where x > 0`, or `where 3 <= it <= 5` alone, on the subject `it`): a condition comparing `it`, its length or a bound name with constants is counted exactly, and any other is left to `verify`, which proves some arm matches or reports a value none does. An arm no value can reach is an error.
 
@@ -1803,7 +1803,7 @@ type Patch[T: Record] = Record {
 - Two `mut` arguments of one call can't overlap, and a `mut` argument can't overlap another argument of the call: `f(mut xs[i], len(xs))` is an error; bind `n := len(xs)` first.
 - No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
 - **Mutability belongs to the variable**. A `mut` variable reaches everything it holds: its fields, its elements, their fields. There is no `mut` inside a type (`List[mut T]`) or a comprehension. Fields that must never change are kept so by the type's API, not by a mark.
-- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument refers to the list, changed by the callee, and set back with `Index.set` after the call.
+- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument refers to the list, changed by the callee, and set back with `Index.set` after the call. The key is worked out once, before the call, and so are the keys and the value of an assignment inside an element (`xs[f()] += v`, `grid[r][c] = v`): nothing reads the list while the element is out of it.
 - `Ref[T]` and `Weak[T]` are section 10's, and so is `Owned[T]` (section 10.7), whose moves are written `move x` and checked by the same path analysis as section 9.3's duty to close.
 
 ### 6.12 Laws
