@@ -1,0 +1,94 @@
+//! Word constants made once per block, after counting: a plain word constant made again in the block stands for the first, and is left out.
+
+use backend.mir.{
+  Code,
+  ValueIndex,
+  UnmarkedValue,
+  IntegerConstantOpcode,
+  ReturnValueEnding,
+  BranchEnding,
+  block_count,
+  instructions_of,
+  opcode_at,
+  defines_at,
+  gives_number,
+  first_of,
+  constant_at,
+  read_at,
+  read_count,
+  set_read_at,
+  ending_at,
+  end_first_of,
+  repeated_instruction,
+  moved_block,
+}
+
+/// The code with each plain word constant made once per block: a later one of the same number in the block stands for the first.
+pub fn constants_once_per_block(code: Code) -> Code {
+  values := code.value_kinds.len()
+  mut forward: []usize = []
+  mut removed: Set[usize] = Set {}
+  for block in 0..block_count(code) {
+    mut constants: Dict[Int, usize] = Dict {}
+    for at in instructions_of(code, block) {
+      if opcode_at(code, at) == IntegerConstantOpcode && gives_number(code, at) == 0 {
+        defined := defines_at(code, at).value
+        if replaceable(code, values, value: defined) {
+          constant := constant_at(code, number: first_of(code, at))
+          match constants.get(constant) {
+            Some(first) => {
+              if forward.len() == 0 {
+                forward = [value for value in 0..values]
+              }
+              forward[defined] = first
+              mut removed.insert(at)
+            },
+            None => mut constants.insert(key: constant, value: defined),
+          }
+        }
+      }
+    }
+  }
+  if removed.len() == 0 {
+    return code
+  }
+  mut result := code
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      for read in 0..read_count(code, at) {
+        value := read_at(code, at, position: read).value
+        if value < values && forward.item(value) != value {
+          set_read_at(code: mut result, at, position: read, value: forward.item(value))
+        }
+      }
+    }
+    ending := ending_at(code, block)
+    if ending == ReturnValueEnding || ending == BranchEnding {
+      value := end_first_of(code, block)
+      if value < values && forward.item(value) != value {
+        mut result.end_first.put(index: block, item: forward.item(value))
+      }
+    }
+  }
+  for block in 0..block_count(code) {
+    range := instructions_of(code, block)
+    if range.any(at -> removed.contains(at)) {
+      start := result.opcodes.len()
+      for at in range {
+        if !removed.contains(at) {
+          repeated_instruction(code: mut result, at)
+        }
+      }
+      moved_block(code: mut result, block, start)
+    }
+  }
+  result
+}
+
+/// Whether a value may stand for another: plain and unmarked, and no lent value.
+fn replaceable(code: Code, values, value: usize) -> Bool {
+  value < values
+    && (code.value_kinds.get(value) or 0) == 0
+    && (code.value_marks.get(value) or UnmarkedValue) == UnmarkedValue
+    && !code.header.lent_values.contains(ValueIndex(value))
+}
