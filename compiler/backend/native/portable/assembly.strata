@@ -266,10 +266,12 @@ pub fn fits(routine: AssemblyRoutine) -> Bool {
   count := routine.blocks.len()
   for block in routine.blocks {
     for instruction in block.instructions {
-      for register in registers_read(instruction) {
+      mut at: usize = 0
+      while register_read(instruction, at) is Some(register) {
         if !register_in(routine, register) {
           return false
         }
+        at += 1
       }
       match register_written(instruction) {
         Some(register) => if !register_in(routine, register) {
