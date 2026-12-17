@@ -961,34 +961,40 @@ fn difference_bounded(known: Known, goal, first, second: Sum, times: s128) -> Bo
   mut low_coefficient: s128 = 0
   mut high_place: usize = 0
   mut high_coefficient: s128 = 0
+  goal_count := goal.slots.len()
+  first_count := first.slots.len()
+  second_count := second.slots.len()
+  count := known.names.len()
+  has_count := known.has.len()
+  bound_count := known.bound.len()
   mut i: usize = 0
   mut j: usize = 0
   mut k: usize = 0
-  while i < goal.slots.len() || j < first.slots.len() || k < second.slots.len()
-    decreases goal.slots.len() - i + first.slots.len() - j + second.slots.len() - k {
+  while i < goal_count || j < first_count || k < second_count
+    decreases goal_count - i + first_count - j + second_count - k {
     mut place: usize = 0
     mut found := false
-    if i < goal.slots.len() {
+    if i < goal_count {
       place = goal.slots[i].place
       found = true
     }
-    if j < first.slots.len() && (!found || first.slots[j].place < place) {
+    if j < first_count && (!found || first.slots[j].place < place) {
       place = first.slots[j].place
       found = true
     }
-    if k < second.slots.len() && (!found || second.slots[k].place < place) {
+    if k < second_count && (!found || second.slots[k].place < place) {
       place = second.slots[k].place
     }
     mut coefficient: s128 = 0
-    if i < goal.slots.len() && goal.slots[i].place == place {
+    if i < goal_count && goal.slots[i].place == place {
       coefficient += goal.slots[i].coefficient
       i += 1
     }
-    if j < first.slots.len() && first.slots[j].place == place {
+    if j < first_count && first.slots[j].place == place {
       coefficient -= times * first.slots[j].coefficient
       j += 1
     }
-    if k < second.slots.len() && second.slots[k].place == place {
+    if k < second_count && second.slots[k].place == place {
       coefficient -= second.slots[k].coefficient
       k += 1
     }
@@ -1002,13 +1008,19 @@ fn difference_bounded(known: Known, goal, first, second: Sum, times: s128) -> Bo
       }
       slots += 1
       if !open {
-        match slot_upper(known, place, coefficient) {
-          Some(most) => {
-            total += most
-          },
-          None => {
-            open = true
-          },
+        at := if coefficient > 0 {
+          place * count
+        } else {
+          place
+        }
+        if place < count && at < has_count && at < bound_count && known.has[at] {
+          total += if coefficient > 0 {
+            coefficient * known.bound[at].most
+          } else {
+            coefficient * (0 - known.bound[at].most)
+          }
+        } else {
+          open = true
         }
       }
     }
@@ -1020,13 +1032,12 @@ fn difference_bounded(known: Known, goal, first, second: Sum, times: s128) -> Bo
     return false
   }
   constant := goal.constant - times * first.constant - second.constant
-  count := known.names.len()
   at := if low_coefficient > 0 {
     low_place * count + high_place
   } else {
     high_place * count + low_place
   }
-  if low_place >= count || high_place >= count || at >= known.has.len() || at >= known.bound.len() {
+  if low_place >= count || high_place >= count || at >= has_count || at >= bound_count {
     return false
   }
   if low_coefficient > 0 {
