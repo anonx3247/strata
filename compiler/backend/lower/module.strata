@@ -14604,7 +14604,7 @@ fn lower_list_test(
     return None
   }
   parameter := parameters.item(0)
-  subject := concrete(l, type_: arguments.item(0).value.type_)
+  subject := concrete(mut l, type_: arguments.item(0).value.type_)
   if !same_key(left: head_key(subject), right: core_key(index: l.index, name: "core:collections.List")) {
     return None
   }
@@ -14657,9 +14657,11 @@ fn lower_list_test(
   )
   position := read_slot(mut f, slot: counter)
   held := read_slot(mut f, slot: source)
+  item_type := concrete(mut l, type_: parameter.type_)
+  item_machine := machine_type(mut l, type_: item_type)
   lent_item := emit_call_named(
     b:         mut f.builder,
-    gives:     machine_type(l, type_: concrete(l, type_: parameter.type_)),
+    gives:     item_machine,
     function:  item,
     arguments: [held, position],
   )
