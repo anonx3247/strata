@@ -2325,7 +2325,7 @@ fn counted_block(
           && reads.number(slot, otherwise: 0) == 1
           && (overwritten.contains(position)
             || !has_slot(after, row: 0, slot: slot.value)
-            && last.number(slot, otherwise: -1) == position) {
+              && last.number(slot, otherwise: -1) == position) {
           zero := add(mut r, gives: Word, operation: IntegerConstant(0))
           pushed_instruction(
             code:        mut r.code,
