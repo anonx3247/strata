@@ -1513,6 +1513,11 @@ fn note_shape_release(mut l: Lowering, release: String) {
   }
 }
 
+/// Whether a primitive does the same for every type a shape's placeholder stands for (a counted block held in one word): it reads, writes, counts or compares the word.
+fn word_primitive(name: String) -> Bool {
+  ["word_of", "value_of", "count_of", "item_load", "item_store", "item_bits", "set_count", "same_value"].contains(name)
+}
+
 /// The release a counted value of a shape's user type is given while its routine is lowered: the builder makes it `CountedBy` the parameter `parameter` (`by_value_release`); any other use of the name is found in the routine (`settle_shape`), which is then not shared.
 fn shape_release_name(parameter: usize) -> String {
   by_value_release_prefix() + f"{parameter}"
@@ -10331,8 +10336,9 @@ fn lower_call(
               subject: without_names(index: l.index, type_: subject),
             )
           }
-          if type_mentions(type_: subject, keys: l.shape_keys) {
+          if !word_primitive(name) && type_mentions(type_: subject, keys: l.shape_keys) {
             l.shape_dependent = true
+            dbg "shape-primitive " + name
           }
           values := lower_arguments(mut l, mut f, arguments)
           if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
