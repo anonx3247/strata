@@ -209,6 +209,18 @@ pub type Walk = {
   pub direct_calls: Dict[String, []String] = Dict {},
   /// The laws each definition reaches (`lemmas_reached`), by key text.
   pub laws_reached: Dict[String, []String] = Dict {},
+  /// Each placed function's layout (`layout_of`), by the ids of its top and of the function, and its start.
+  pub layouts: Dict[(Id, Id, usize), Layout] = Dict {},
+  /// The functions each function's body calls (`static_callees`), by key text.
+  pub body_callees: Dict[String, []String] = Dict {},
+  /// The stamp of a pure callee (`purity_stamped`), by its interface hash.
+  pub pure_stamps: Dict[String, String] = Dict {},
+  /// Whether `==` on a type is the logic's equality (`equality_is_structural`), by the type.
+  pub structural: Dict[Expression, Bool] = Dict {},
+  /// Whether one function's body leads to another (`leads_to`), by the two keys.
+  pub leads: Dict[(String, String), Bool] = Dict {},
+  /// The range claim of a machine integer value (`range_claim`), by the value's term, width and signedness.
+  pub range_claims: Dict[(Int, usize, usize), (Origin, Int, Bool)] = Dict {},
   /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
   pub items: Dict[Int, Int],
   /// The list each rest of a list pattern with items before it was taken from: the rest is a shorter part of the list.
@@ -318,7 +330,7 @@ type Frame = {
 }
 
 /// The starts of a function's parts among its top's nodes: each parameter's type and node, the result type, each contract, the body.
-type Layout = {
+pub type Layout = {
   parameter_types: []usize,
   parameters:      []Int,
   result:          usize?,
@@ -834,6 +846,18 @@ fn layout_of(_placed: Placed) -> Layout {
     },
   }
   Layout { parameter_types, parameters, result, contracts, body }
+}
+
+/// `layout_of`, kept in `walk.layouts`.
+fn placed_layout(mut walk: Walk, placed: Placed) -> Layout {
+  key := (placed.top.id, placed.function.id, placed.start)
+  match walk.layouts.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := layout_of(placed)
+  mut walk.layouts.insert(key, value: found)
+  found
 }
 
 /// The node of an expression that starts at `start`.
@@ -1533,12 +1557,11 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
   if origin.starts_with("contract:") {
     key := origin.slice(from: 9, to: origin.byte_len())
     match walk.places.get(key) {
-      Some(placed) => purity_stamped(
-        walk,
-        key,
-        interface: hashes_of(mut walk, module: placed.module, top: placed.top).0,
-      ),
-      None => purity_stamped(walk, key, interface: no_hash()),
+      Some(placed) => {
+        interface := hashes_of(mut walk, module: placed.module, top: placed.top).0
+        purity_stamped(mut walk, key, interface)
+      },
+      None => purity_stamped(mut walk, key, interface: no_hash()),
     }
   } else if origin.starts_with("law:") {
     match walk.places.get(origin.slice(from: 4, to: origin.byte_len())) {
@@ -1585,7 +1608,7 @@ fn interface_stamp(mut walk: Walk, key: String) -> String {
     },
     None => no_hash(),
   }
-  text = purity_stamped(walk, key, interface: text)
+  text = purity_stamped(mut walk, key, interface: text)
   mut walk.depends.insert(key: "contract:" + key, value: text)
   if !walk.relied_on.contains(key) {
     mut walk.relied_on.push(key)
@@ -1594,12 +1617,17 @@ fn interface_stamp(mut walk: Walk, key: String) -> String {
 }
 
 /// A callee's interface hash as a stamp: another hash when the callee is pure.
-fn purity_stamped(walk: Walk, key, interface: String) -> String {
-  if walk.pure_callees.contains(key) {
-    hexadecimal(sha256((interface + " pure").bytes())).slice(from: 0, to: 32)
-  } else {
-    interface
+fn purity_stamped(mut walk: Walk, key, interface: String) -> String {
+  if !walk.pure_callees.contains(key) {
+    return interface
   }
+  match walk.pure_stamps.get(interface) {
+    Some(known) => return known,
+    None => (),
+  }
+  stamp := hexadecimal(sha256((interface + " pure").bytes())).slice(from: 0, to: 32)
+  mut walk.pure_stamps.insert(key: interface, value: stamp)
+  stamp
 }
 
 /// A frame for reading part of another definition at a call or a type: no binder yet, the caller's guard, no obligation stated.
@@ -1632,6 +1660,18 @@ fn frame_for(
 
 /// That a value is in the range of a machine integer type, as a claim of `type_claims`.
 fn range_claim(mut walk: Walk, kind: IntegerKind, value: Int) -> (Origin, Int, Bool) {
+  key := (value, kind.width, kind.signed)
+  match walk.range_claims.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := made_range_claim(mut walk, kind, value)
+  mut walk.range_claims.insert(key, value: found)
+  found
+}
+
+/// `range_claim`, its terms made.
+fn made_range_claim(mut walk: Walk, kind: IntegerKind, value: Int) -> (Origin, Int, Bool) {
   (least, most) := integer_range(kind)
   low := integer(terms: mut walk.logic.terms, value: least)
   high := integer(terms: mut walk.logic.terms, value: most)
@@ -2761,6 +2801,25 @@ pub fn holds_loop(node: Node) -> Bool {
   }
 }
 
+/// Whether walking the function placed at `key` may state that it ends: it holds a loop, calls what cannot be known, or calls itself or a function whose body leads back to it. When not, its walk states no `Terminates` (`oblige` states only in the walked function's own frame).
+pub fn may_state_ending(mut walk: Walk, key: String, placed: Placed) -> Bool {
+  if holds_loop(node: DefinitionNode(placed.function)) {
+    return true
+  }
+  calls := calls_of(mut walk, placed)
+  if calls.unknown is Some(_) {
+    return true
+  }
+  for callee in calls.named
+    + stated_calls_of(mut walk, placed).named
+    + direct_calls(mut walk, placed) {
+    if callee == key || leads_to(mut walk, from: callee, to: key) {
+      return true
+    }
+  }
+  false
+}
+
 /// Whether the nodes at and below `node` hold an `assert` or a `lemma`: a step of a proof written in a function's body.
 pub fn holds_proof_step(node: Node) -> Bool {
   match node {
@@ -2836,6 +2895,17 @@ pub fn static_callees(_placed: Placed, table: Modules) -> []String {
   found
 }
 
+/// `static_callees` of the function placed at `key`, kept in `walk.body_callees`.
+fn body_callees(mut walk: Walk, key: String, placed: Placed) -> []String {
+  match walk.body_callees.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := static_callees(placed, table: walk.logic.index.table)
+  mut walk.body_callees.insert(key, value: found)
+  found
+}
+
 /// What a body calls: the functions and trait methods it names (in a call, or as a value), and why one of its callees cannot be known, when one cannot.
 pub type Calls = { pub named: []String, pub unknown: String? }
 
@@ -2853,12 +2923,13 @@ fn predicates_of(type_: Expression, mut nodes: []Node) {
 /// What a placed function's body calls. A function value is known where it is called or passed on only as a lambda written there, a function's name, or a parameter of the function itself (its callers answer for that one).
 pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
   mut calls := Calls { named: [], unknown: None }
+  own := placed_layout(mut walk, placed).parameters
   match signature_of(placed.function) {
     Some(signature) => match signature.body {
       Some(body) => scan_calls(
         mut walk,
-        node:      ExpressionNode(body),
-        own:       layout_of(placed).parameters,
+        node: ExpressionNode(body),
+        own,
         in_lambda: false,
         mut calls,
       ),
@@ -2889,8 +2960,9 @@ pub fn stated_calls_of(mut walk: Walk, placed: Placed) -> Calls {
       Modifies { .. } => (),
     }
   }
+  own := placed_layout(mut walk, placed).parameters
   for node in nodes {
-    scan_calls(mut walk, node, own: layout_of(placed).parameters, in_lambda: false, mut calls)
+    scan_calls(mut walk, node, own, in_lambda: false, mut calls)
   }
   calls
 }
@@ -3029,6 +3101,17 @@ fn scan_calls(mut walk: Walk, node: Node, own: []Int, in_lambda: Bool, mut calls
 
 /// Whether the calls written in one function's body, and in the bodies of those it calls, lead to another function.
 fn leads_to(mut walk: Walk, from, to: String) -> Bool {
+  match walk.leads.get((from, to)) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := searched_leads_to(mut walk, from, to)
+  mut walk.leads.insert(key: (from, to), value: found)
+  found
+}
+
+/// `leads_to`, searched through the bodies' calls.
+fn searched_leads_to(mut walk: Walk, from, to: String) -> Bool {
   mut waiting := [from]
   mut seen: Set[String] = Set {}
   while waiting.len() > 0 {
@@ -3039,7 +3122,7 @@ fn leads_to(mut walk: Walk, from, to: String) -> Bool {
     mut seen.insert(key)
     match walk.places.get(key) {
       Some(placed) => {
-        for callee in static_callees(placed, table: walk.logic.index.table) {
+        for callee in body_callees(mut walk, key, placed) {
           if callee == to {
             return true
           }
@@ -3304,19 +3387,23 @@ fn structural_depth_limit() -> usize {
 }
 
 /// Whether the operands of a call written as `==` are of a type whose `==` is the logic's equality (`equality_is_structural`).
-fn compared_structurally(walk: Walk, arguments: []Argument) -> Bool {
-  match arguments.first() {
-    Some(first) => match first.value.type_ {
-      Some(type_) => equality_is_structural(
-        logic: walk.logic,
-        type_,
-        seen:  [],
-        limit: structural_depth_limit(),
-      ),
-      None => false,
-    },
-    None => false,
+fn compared_structurally(mut walk: Walk, arguments: []Argument) -> Bool {
+  type_ := match arguments.first() {
+    Some(first) => first.value.type_ or { return false },
+    None => return false,
   }
+  match walk.structural.get(type_) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := equality_is_structural(
+    logic: walk.logic,
+    type_,
+    seen:  [],
+    limit: structural_depth_limit(),
+  )
+  mut walk.structural.insert(key: type_, value: found)
+  found
 }
 
 /// A call's value, with the obligations it carries and the facts it gives.
@@ -3539,7 +3626,7 @@ fn eval_call(
   plain := !checks_on_entry(walk, key: name)
   if (plain || structural_equal_call(walk, target, definition))
     && written_as_equal(walk, target)
-    && compared_structurally(walk, arguments)
+    && compared_structurally(mut walk, arguments)
     && values.len() == 2
     && sort_at(walk, term: values[0]) == sort_at(walk, term: values[1]) {
     return made(mut walk, frame, operator: smt_terms.Equal, arguments: values, expression, node)
@@ -3716,7 +3803,7 @@ fn eval_call(
     || signature.parameters.any(parameter -> parameter.type_.form is tree.FunctionType { .. }) {
     walk.ref_epoch += 1
   }
-  layout := layout_of(placed)
+  layout := placed_layout(mut walk, placed)
   stamp := interface_stamp(mut walk, key: name)
   mut callee := frame_for(
     caller: frame,
@@ -5012,7 +5099,7 @@ fn in_group(mut walk: Walk, key: String) -> Bool {
   mut found := false
   match walk.places.get(key) {
     Some(placed) => {
-      for callee in static_callees(placed, table: walk.logic.index.table) {
+      for callee in body_callees(mut walk, key, placed) {
         if !found && callee != key && leads_to(mut walk, from: callee, to: key) {
           found = true
         }
@@ -5051,7 +5138,7 @@ fn same_size_callees(mut walk: Walk, key: String) -> []String {
   match walk.places.get(key) {
     Some(placed) => match signature_of(placed.function) {
       Some(signature) => if !measured_by_value(mut walk, signature) {
-        layout := layout_of(placed)
+        layout := placed_layout(mut walk, placed)
         mut own: []Int = []
         for place in measured_parameters(mut walk, signature) {
           if place < layout.parameters.len() {
@@ -5192,7 +5279,7 @@ fn state_group_decrease(
     )
     return
   }
-  own_layout := layout_of(own)
+  own_layout := placed_layout(mut walk, placed: own)
   placed_text := key_text(placed.function.id, table: walk.logic.index.table)
   own_text := key_text(own.function.id, table: walk.logic.index.table)
   lower := group_rank(mut walk, key: placed_text) < group_rank(mut walk, key: own_text)
@@ -8310,7 +8397,7 @@ fn split_task(mut walk: Walk, mut frame: Frame, spawned: SplitSpawn) -> SplitTas
   name := key_text(definition, table: walk.logic.index.table)
   placed := walk.places.get(name)?
   signature := signature_of(placed.function)?
-  layout := layout_of(placed)
+  layout := placed_layout(mut walk, placed)
   mut values: []Int = []
   mut next := spawned.start
   for argument in arguments {
@@ -9009,7 +9096,7 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
   }
   own := frame.own or return
   signature := signature_of(own.function) or return
-  layout := layout_of(own)
+  layout := placed_layout(mut walk, placed: own)
   kept := frame.subject
   frame.subject = value
   match signature.result {
@@ -9078,13 +9165,14 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   if is_primitive(body) {
     return
   }
-  layout := layout_of(placed)
+  layout := placed_layout(mut walk, placed)
   name := key_text(placed.function.id, table: walk.logic.index.table)
   walk.walking = name
   mut fresh_terms := empty_terms()
   walk.yes = boolean(terms: mut fresh_terms, value: true)
   walk.no = boolean(terms: mut fresh_terms, value: false)
   walk.logic.terms = fresh_terms
+  walk.range_claims = Dict {}
   walk.read_once = Dict {}
   walk.atoms = Dict {}
   walk.vectors = Dict {}
@@ -9492,7 +9580,7 @@ pub fn body_start(_placed: Placed) -> usize? {
 fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
   own := typed.own or return
   signature := signature_of(own.function) or return
-  layout := layout_of(own)
+  layout := placed_layout(mut walk, placed: own)
   mut place := 0
   for clause in signature.contracts {
     match clause.form {
