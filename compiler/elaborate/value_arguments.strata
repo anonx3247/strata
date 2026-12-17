@@ -165,8 +165,10 @@ pub fn is_left_out(core: CoreKeys, declared: Type) -> Bool {
 fn has_left_out(world: World, core: CoreKeys, declared: Type) -> Bool {
   match declared {
     TypeNamed { key, arguments } => {
-      if arguments.any(argument -> has_left_out(world, core, declared: argument)) {
-        return true
+      for argument in arguments {
+        if has_left_out(world, core, declared: argument) {
+          return true
+        }
       }
       match arguments.last() {
         Some(last) => is_left_out(core, declared: last)
@@ -181,11 +183,21 @@ fn has_left_out(world: World, core: CoreKeys, declared: Type) -> Bool {
         None => false,
       }
     },
-    TypeTuple { elements } => elements.any(element -> has_left_out(world, core, declared: element)),
-    TypeSum { members } => members.any(member -> has_left_out(world, core, declared: member)),
+    TypeTuple { elements } => any_left_out(world, core, types: elements),
+    TypeSum { members } => any_left_out(world, core, types: members),
     TypeRefined { base, .. } => has_left_out(world, core, declared: base),
     _ => false,
   }
+}
+
+/// Whether some type of a list `has_left_out`.
+fn any_left_out(world: World, core: CoreKeys, types: []Type) -> Bool {
+  for declared in types {
+    if has_left_out(world, core, declared) {
+      return true
+    }
+  }
+  false
 }
 
 /// `without_left_out` gives back a type it would not change.
