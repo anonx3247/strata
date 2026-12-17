@@ -2411,6 +2411,10 @@ fn infer_form(mut state: State, written: WrittenExpression, expected: Type?) -> 
     },
     WrittenMarked { mark, value } => match value.form {
       WrittenApply { function, arguments } => {
+        match receiver_lending(position, mark, function, arguments) {
+          Some(lent) => return infer(mut state, written: lent, expected),
+          None => (),
+        }
         if mark == MarkedMove {
           return moved_value(mut state, position, value, expected)
         }
@@ -3455,6 +3459,78 @@ fn nameless_binding(pattern: WrittenPattern) -> Bool {
   match pattern.form {
     WrittenBinding { name, .. } => name.starts_with("0") || name.starts_with("binder_"),
     _ => false,
+  }
+}
+
+/// `mut xs[i].f(…)` as the block that lends the element to the call's receiver, as `lending` does an argument: None for any other call.
+fn receiver_lending(
+  position: usize,
+  mark: ArgumentMark,
+  function: WrittenExpression,
+  arguments: []WrittenArgument,
+) -> WrittenExpression? {
+  if mark != MarkedMutable {
+    return None
+  }
+  (place, name) := match function.form {
+    WrittenMember { base, name } => if base.form is (WrittenBracket { .. })
+      && range_index(base) is None {
+      (base, name)
+    } else {
+      return None
+    },
+    _ => return None,
+  }
+  lent := f"0lent{position}"
+  result := f"0result{position}"
+  name_of := (_text: String) -> WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenName { name: _text },
+  }
+  bind := (_text: String, _mutable: Bool, _value: WrittenExpression) -> WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name: _text, mutable: _mutable },
+      },
+      value: _value,
+    },
+  }
+  call := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenMarked {
+      mark,
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenApply {
+          function: WrittenExpression {
+            position,
+            annotation: None,
+            form: WrittenMember { base: name_of(lent), name },
+          },
+          arguments,
+        },
+      },
+    },
+  }
+  back := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenAssign { marked: true, place, value: name_of(lent) },
+  }
+  WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock {
+      statements: [bind(lent, true, lent_value(position, place)), bind(result, false, call), back],
+      result: Some(name_of(result)),
+    },
   }
 }
 
