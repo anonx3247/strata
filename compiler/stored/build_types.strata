@@ -38,6 +38,7 @@ use stored.type_table.{
   RefinedNode,
   NamedRefinementNode,
   WholeNode,
+  appended_type,
   intern_type,
   shallow_node,
   expression_over,
@@ -73,9 +74,9 @@ pub type TypesOverlay = {
   pub substituted: Dict[(NodeId, NodeId), NodeId],
 }
 
-/// The ids of each package module's types, interned in the packages' order: the ids are the same on every run.
+/// The ids of each package module's types, added in the packages' order without hashing (`appended_type`): the ids are the same on every run.
 pub fn types_of_packages(packages: []Package) -> Types {
-  mut table: Table[TypeNode] = empty_table()
+  mut nodes: []TypeNode = []
   mut module_ids: [][]NodeId = []
   for package in packages {
     for placed in package.modules {
@@ -86,12 +87,17 @@ pub fn types_of_packages(packages: []Package) -> Types {
       }
       mut ids: []NodeId = list_with_room(room: placed.types.len())
       for type_ in placed.types {
-        mut ids.push(intern_type(mut table, type_: Expression { ...type_, place: 0 }))
+        mut ids.push(appended_type(mut nodes, type_: Expression { ...type_, place: 0 }))
       }
       module_ids[module] = ids
     }
   }
-  Types { table, bindings: empty_table(), substituted: Dict {}, module_ids }
+  Types {
+    table: Table { nodes, ids: Dict {} },
+    bindings: empty_table(),
+    substituted: Dict {},
+    module_ids,
+  }
 }
 
 /// The id of a type by its place (`Expression.place`), when it has one: a lookup, no walk.
