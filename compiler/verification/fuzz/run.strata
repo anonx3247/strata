@@ -3,7 +3,7 @@ use std.process.Process
 use syntax.tree.{Module, Definition, ModulePath}
 use syntax.program.{Package, PackageModule, Report, Located, Unplaced}
 use print.settings.{Settings, default_settings}
-use package.planning.{Change, plan_trees}
+use package.planning.{Change, plan_module}
 use storage.store.PackageFiles
 use backend.{build_tests_jit, compiled_tests_text, strata_program}
 use backend.lower.LoweredTest
@@ -227,24 +227,19 @@ fn with_tests(
   mut tries := 0
   while waiting.len() > 0 && tries < 8 {
     (text, starts) := joined(waiting)
-    match plan_trees(
+    match plan_module(
       files,
-      changes: [Change { module: member.path, text, removals: [] }],
+      change:  Change { module: member.path, text, removals: [] },
       earlier: package,
       dependencies,
       seed: "",
     ) {
-      Ok(planned) => {
-        for stored in planned.modules {
-          if stored.path == member.path {
-            tied := keeps_keys(before: member.module, after: stored.module)
-            for each in waiting {
-              mut ready.push(Prepared { ...each, tied })
-            }
-            return PackageModule { ...member, module: stored.module, flats: [] }
-          }
+      Ok(stored) => {
+        tied := keeps_keys(before: member.module, after: stored.module)
+        for each in waiting {
+          mut ready.push(Prepared { ...each, tied })
         }
-        return member
+        return PackageModule { ...member, module: stored.module, flats: [] }
       },
       Err(messages) => {
         mut refused: Set[Int] = Set {}
