@@ -592,6 +592,11 @@ impl[T] []T {
     index_ := word_of(_index)
     lent(item_load(buffer: items_of(self), index: index_))
   }
+  /// The item at an index the caller compared with the length already: what a `for` over the list reads, as lowering writes it.
+  pub fn loop_item(self, _index: usize) -> T {
+    index_ := word_of(_index)
+    lent(item_load(buffer: items_of(self), index: index_))
+  }
   /// A copy with an item added at the end.
   pub fn pushed(self, _item: T) -> []T {
     mut made := self
