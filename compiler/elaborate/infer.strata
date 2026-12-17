@@ -6325,7 +6325,12 @@ fn method_call(
 }
 
 /// The type parameters in scope with the parameter `index` bound by the one contract that has a method `name` (`only` when given), when `index` is a field's or member's type known while compiling that no contract bounds (SPEC.md 6.6): a call of it is checked in each unrolled pass, as in a `derived impl`. `None` for any other parameter, or when no contract or several have such a method.
-fn contract_bound_by_method(mut state: State, index: usize, name: String, only: Id?) -> Option[[]GenericBinder] {
+fn contract_bound_by_method(
+  mut state: State,
+  index: usize,
+  name: String,
+  only: Id?,
+) -> ([]GenericBinder)? {
   generic := state.generics.get(index) or { return None }
   if !generic.known || bound_contracts(mut state, index).len() > 0 {
     return None
@@ -6345,7 +6350,7 @@ fn contract_bound_by_method(mut state: State, index: usize, name: String, only: 
     ...generic,
     bounds: generic.bounds + [world.ContractBound { contract_: contracts[0], arguments: [] }],
   }
-  Some(bounded)
+  bounded
 }
 
 /// A call of the contract method `name` on a receiver whose type is built from a type known while compiling that no contract bounds, as `[]T` of a field's type `T` (SPEC.md 6.6): the one contract with such a method (`only` when given), its `Self` the receiver's type, the impl taken in each unrolled pass. `None` when the receiver's type mentions no such type, or no contract or several have the method.
@@ -6396,9 +6401,15 @@ fn known_contract_call(mut state: State, receiver: Type, name: String, only: Id?
 /// Whether a type mentions a type known while compiling that no contract bounds: a field's or member's type outside a `derived impl`.
 fn mentions_unbound_known(state: State, declared: Type) -> Bool {
   match declared {
-    TypeNamed { arguments, .. } => arguments.any(argument -> mentions_unbound_known(state, declared: argument)),
-    TypeRecord { fields, .. } => fields.any(field -> mentions_unbound_known(state, declared: field.type_)),
-    TypeTuple { elements } => elements.any(element -> mentions_unbound_known(state, declared: element)),
+    TypeNamed { arguments, .. } => arguments.any(
+      argument -> mentions_unbound_known(state, declared: argument),
+    ),
+    TypeRecord { fields, .. } => fields.any(
+      field -> mentions_unbound_known(state, declared: field.type_),
+    ),
+    TypeTuple { elements } => elements.any(
+      element -> mentions_unbound_known(state, declared: element),
+    ),
     TypeSum { members } => members.any(member -> mentions_unbound_known(state, declared: member)),
     TypeFunction { .. } => false,
     TypeRefined { base, .. } => mentions_unbound_known(state, declared: base),
