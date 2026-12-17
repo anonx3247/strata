@@ -67,8 +67,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 - [ ] **the checker infers a type parameter from a field loop's own type.** In `flat.empty()`, `Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields }` was accepted: the value's expected type was the loop field's own type, and `no_rows[T]()` took `T` to be that field type, not the row type, with no error.
   Where: compiler/elaborate/infer.strata, field comprehensions and `made_field_type`. Source: flat-core (#1758). Confidence: sure (seen while writing core/flat.strata, 2026-12-17).
-- [ ] **an outer field loop's type binding leaks into a comprehension inside it.** In `Flat.set`, a `for f in Tables[T, Kept].fields` loop around `Tables[T, Kept] { g: … for g in Tables[T, Kept].fields }` overflowed the stack while compiling. The comprehension's field type was read through the outer loop's binding. Rewriting `set` so the comprehension is outside the loop avoids it.
-  Where: compiler lowering, `l.bindings` across nested field loops. Source: flat-core (#1758). Confidence: likely (gone after the rewrite; not reduced to a small program).
 
 - [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
   Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
