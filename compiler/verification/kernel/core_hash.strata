@@ -2,5 +2,5 @@
 
 /// The hash of the code hashes of the definitions of `verification.kernel.core`, as `tools/core-hash.sh` computes it.
 pub fn core_hash() -> String {
-  "544c5ebe07c1d3f6"
+  "e37c8be3990bb685"
 }
