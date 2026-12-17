@@ -13,7 +13,8 @@ use typecheck.meanings.{
   named_parts,
   type_meaning,
 }
-use typecheck.type_forms.{holds_generic, 
+use typecheck.type_forms.{
+  holds_generic,
   FunctionForm,
   GenericForm,
   NamedForm,

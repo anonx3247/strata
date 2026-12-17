@@ -1,9 +1,69 @@
 //! Blocks, statements and assignments (SPEC.md 2.7, 2.8).
 
 use syntax.tree
-use interning.table.NodeId as TypeId
-use syntax.tree.{Assert, Assign, Assume, Bind, Block, Calc, CalcStep, Debug, Decide, Evaluate, Expression, ExpressionForm, For, Global, Hole, Id, Lemma, Local, Pattern, Simplify, Statement, Tuple, Unfold, While, Witness}
-use syntax.written.{MarkedMutable, WrittenAssert, WrittenAssign, WrittenAssume, WrittenBind, WrittenBinding, WrittenBracket, WrittenCalc, WrittenDebug, WrittenDecide, WrittenEvaluate, WrittenExpression, WrittenFact, WrittenFor, WrittenHole, WrittenIf, WrittenInteger, WrittenLambda, WrittenLemma, WrittenMarked, WrittenMatch, WrittenMember, WrittenName, WrittenOperator, WrittenPattern, WrittenRecordPattern, WrittenSimplify, WrittenStatement, WrittenTuplePattern, WrittenUnfold, WrittenWhile, WrittenWildcard, WrittenWitness}
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Assert,
+  Assign,
+  Assume,
+  Bind,
+  Block,
+  Calc,
+  CalcStep,
+  Debug,
+  Decide,
+  Evaluate,
+  Expression,
+  ExpressionForm,
+  For,
+  Global,
+  Hole,
+  Id,
+  Lemma,
+  Local,
+  Pattern,
+  Simplify,
+  Statement,
+  Tuple,
+  Unfold,
+  While,
+  Witness,
+}
+use syntax.written.{
+  MarkedMutable,
+  WrittenAssert,
+  WrittenAssign,
+  WrittenAssume,
+  WrittenBind,
+  WrittenBinding,
+  WrittenBracket,
+  WrittenCalc,
+  WrittenDebug,
+  WrittenDecide,
+  WrittenEvaluate,
+  WrittenExpression,
+  WrittenFact,
+  WrittenFor,
+  WrittenHole,
+  WrittenIf,
+  WrittenInteger,
+  WrittenLambda,
+  WrittenLemma,
+  WrittenMarked,
+  WrittenMatch,
+  WrittenMember,
+  WrittenName,
+  WrittenOperator,
+  WrittenPattern,
+  WrittenRecordPattern,
+  WrittenSimplify,
+  WrittenStatement,
+  WrittenTuplePattern,
+  WrittenUnfold,
+  WrittenWhile,
+  WrittenWildcard,
+  WrittenWitness,
+}
 use typecheck.branches.{condition, logic, require_unit}
 use typecheck.builtin_keys.operator_method
 use typecheck.calls.{coerce, place_root}
@@ -14,10 +74,52 @@ use typecheck.meanings.{ConstantMeaning, MutableGlobalStorage}
 use typecheck.memory.{arc_bound, arena_writes, region_parts_kept, region_valued}
 use typecheck.names.{FunctionEntry, MemberEntry, no_key}
 use typecheck.operators.{operator_call, operator_result}
-use typecheck.questions.{bound_contracts, close_unknowns, compile_time_only, default_literals, impls_for, is_never, is_of, unrefined_type, wide_type, with_arguments}
+use typecheck.questions.{
+  bound_contracts,
+  close_unknowns,
+  compile_time_only,
+  default_literals,
+  impls_for,
+  is_never,
+  is_of,
+  unrefined_type,
+  wide_type,
+  with_arguments,
+}
 use typecheck.relations.{commit, fresh_types, head, mark, undo, unify}
-use typecheck.rewritten.{appended_block, arm_names_or_leaves, has_bracket, item_matched, nameless_binding, place_statements, plain_key, same_written, statement_names_or_leaves, taken_match_block}
-use typecheck.state.{State, Typed, Variable, bind_local, boolean, count_node, document, end_narrowing, find_global, find_local, is_key, leave_scope, make, name_node, narrow, never, report, show, unit}
+use typecheck.rewritten.{
+  appended_block,
+  arm_names_or_leaves,
+  has_bracket,
+  item_matched,
+  nameless_binding,
+  place_statements,
+  plain_key,
+  same_written,
+  statement_names_or_leaves,
+  taken_match_block,
+}
+use typecheck.state.{
+  State,
+  Typed,
+  Variable,
+  bind_local,
+  boolean,
+  count_node,
+  document,
+  end_narrowing,
+  find_global,
+  find_local,
+  is_key,
+  leave_scope,
+  make,
+  name_node,
+  narrow,
+  never,
+  report,
+  show,
+  unit,
+}
 use typecheck.tasks.{refuse_moved_change, stored_outside}
 use typecheck.type_forms.{GenericForm, NamedForm, form_of}
 use typecheck.values.{field_access, global_place, mutable_in_task}

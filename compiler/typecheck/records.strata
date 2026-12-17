@@ -1,19 +1,70 @@
 //! Records and the members and fields known while compiling (SPEC.md 6.6).
 
 use syntax.walk
-use interning.table.NodeId as TypeId
-use syntax.tree.{Block, Construct, Expression, FieldAccess, FieldValue, Global, Id, If, Local, MemberConstruct, RecordComprehension, RecordLiteral, TypeApplication, path_of}
-use syntax.written.{ArgumentMark, WrittenArgument, WrittenBinding, WrittenExpression, WrittenFieldGenerated, WrittenFieldGiven, WrittenFieldSpread, WrittenFieldValue, WrittenName}
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Block,
+  Construct,
+  Expression,
+  FieldAccess,
+  FieldValue,
+  Global,
+  Id,
+  If,
+  Local,
+  MemberConstruct,
+  RecordComprehension,
+  RecordLiteral,
+  TypeApplication,
+  path_of,
+}
+use syntax.written.{
+  ArgumentMark,
+  WrittenArgument,
+  WrittenBinding,
+  WrittenExpression,
+  WrittenFieldGenerated,
+  WrittenFieldGiven,
+  WrittenFieldSpread,
+  WrittenFieldValue,
+  WrittenName,
+}
 use typecheck.branches.arm_generator
 use typecheck.calls.call_function
 use typecheck.expressions.{check, infer, local_value}
 use typecheck.given_up.owned_copied
-use typecheck.meanings.{Bound, ContractBound, DeriveBound, FieldMeaning, FunctionShape, RecordBound, member_meaning, module_of, name_of, type_meaning}
+use typecheck.meanings.{
+  Bound,
+  ContractBound,
+  DeriveBound,
+  FieldMeaning,
+  FunctionShape,
+  RecordBound,
+  member_meaning,
+  module_of,
+  name_of,
+  type_meaning,
+}
 use typecheck.methods.{method_arguments, methods_of}
 use typecheck.names.{module_text, structural_key}
 use typecheck.questions.{bound_contracts, bound_named, fields_in, is_never}
 use typecheck.relations.{fresh_types, head, head_form, settled, tried_unify}
-use typecheck.state.{Generic, State, Typed, Variable, failed, find_local, leave_scope, make, not_built, refuse, remember_structural, report, show, unit}
+use typecheck.state.{
+  Generic,
+  State,
+  Typed,
+  Variable,
+  failed,
+  find_local,
+  leave_scope,
+  make,
+  not_built,
+  refuse,
+  remember_structural,
+  report,
+  show,
+  unit,
+}
 use typecheck.type_forms.{FieldForm, GenericForm, NamedForm, RecordForm, form_of, type_for}
 use typecheck.values.{name_made_field, type_entry_expected, written_arity}
 use typecheck.written_types.{annotation_type, generics_of}

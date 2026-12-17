@@ -1,13 +1,97 @@
 //! What the checks ask about types where they stand: with the variables found so far and the type parameters in scope.
 
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use syntax.computed.computed_by
-use syntax.tree.{Bound as BoundTarget, Dynamic, Expression, Id, Large, LiteralNumber, Small, Static, Target, Value}
+use syntax.tree.{
+  Bound as BoundTarget,
+  Dynamic,
+  Expression,
+  Id,
+  Large,
+  LiteralNumber,
+  Small,
+  Static,
+  Target,
+  Value,
+}
 use typecheck.builtin_keys.OperatorMethod
-use typecheck.meanings.{AtomPayload, Bound, ConditionBound, ContractBound, ContractMeant, DeriveBound, DistinctShape, FieldMeaning, FunctionMeaning, FunctionMeant, ImplMeaning, Meanings, MemberBound, MemberMeant, MethodName, PresentBound, PrimitiveShape, RecordBound, RecordPayload, RecordShape, SumBound, TuplePayload, TupleShape, TypeMeant, WrapperPayload, as_sum, declaring_sum, fields_of, flattened_members, function_meaning, holds_function, meaning_of, type_meaning, under_capability}
-use typecheck.relations.{IntegerType, derives, fits, fresh_types, head, head_form, integer_type, is_left_out, mark, reaches_contract, resolve, settled, tried_fit, tried_unify, undo, unify, would_fit, would_unify}
+use typecheck.meanings.{
+  AtomPayload,
+  Bound,
+  ConditionBound,
+  ContractBound,
+  ContractMeant,
+  DeriveBound,
+  DistinctShape,
+  FieldMeaning,
+  FunctionMeaning,
+  FunctionMeant,
+  ImplMeaning,
+  Meanings,
+  MemberBound,
+  MemberMeant,
+  MethodName,
+  PresentBound,
+  PrimitiveShape,
+  RecordBound,
+  RecordPayload,
+  RecordShape,
+  SumBound,
+  TuplePayload,
+  TupleShape,
+  TypeMeant,
+  WrapperPayload,
+  as_sum,
+  declaring_sum,
+  fields_of,
+  flattened_members,
+  function_meaning,
+  holds_function,
+  meaning_of,
+  type_meaning,
+  under_capability,
+}
+use typecheck.relations.{
+  IntegerType,
+  derives,
+  fits,
+  fresh_types,
+  head,
+  head_form,
+  integer_type,
+  is_left_out,
+  mark,
+  reaches_contract,
+  resolve,
+  settled,
+  tried_fit,
+  tried_unify,
+  undo,
+  unify,
+  would_fit,
+  would_unify,
+}
 use typecheck.state.{State, core_type, plain_type, show}
-use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, OpenForm, RecordForm, RefinedForm, SumForm, TupleForm, TypeForm, ValueForm, all_instantiated, form_of, holds_generic, instantiated, is_open, parts_of, predicate_at, type_for}
+use typecheck.type_forms.{
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  TypeForm,
+  ValueForm,
+  all_instantiated,
+  form_of,
+  instantiated,
+  is_open,
+  is_settled,
+  parts_of,
+  predicate_at,
+  type_for,
+}
 
 /// A contract a type implements, with the contract's type arguments after `Self`.
 pub type BoundContract = { pub contract_: Id, pub arguments: []TypeId }
@@ -625,12 +709,12 @@ pub fn impls_taking(
   target: TypeId,
   operands: []TypeId,
 ) -> []ImplChoice {
-  types := state.solver.types
   own := resolve(state.solver, type_: target)
   given := [resolve(state.solver, type_: operand) for operand in operands]
-  known := !is_open(types, type_: own)
-    && !holds_generic(types, type_: own)
-    && !given.any(operand -> is_open(types, type_: operand) || holds_generic(types, type_: operand))
+  mut known := is_settled(state.solver.types, type_: own)
+  for operand in given {
+    known = known && is_settled(state.solver.types, type_: operand)
+  }
   if !known {
     return impls_tried(mut state, method, target, operands)
   }
@@ -1121,7 +1205,7 @@ pub fn implements_contract(mut state: State, type_: TypeId, contract_: Id) -> Bo
 /// Whether a value of a type carries the duty to close it (SPEC.md 9.3, 10.3), worked out once for a type with no variable and no type parameter.
 pub fn has_duty(mut state: State, type_: TypeId) -> Bool {
   found := resolve(state.solver, type_)
-  if is_open(state.solver.types, type_: found) || holds_generic(state.solver.types, type_: found) {
+  if !is_settled(state.solver.types, type_: found) {
     return carries_duty(mut state, type_: found)
   }
   at := usize(found.value)

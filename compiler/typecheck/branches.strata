@@ -1,20 +1,106 @@
 //! Conditions, `if` and `match` (SPEC.md 6.5), and what each branch knows of the variables tested.
 
-use interning.table.NodeId as TypeId
-use syntax.tree.{And, Arm, ArmGenerator, Expression, Id, If, Iff, Implies, Is, Match, MemberPayload, Not, Or, Tuple, TypeTest, Wildcard}
-use syntax.written.{WrittenAlternatives, WrittenAnd, WrittenArm, WrittenArmGenerator, WrittenBinding, WrittenExpression, WrittenIff, WrittenImplies, WrittenIs, WrittenListPattern, WrittenLiteralPattern, WrittenMatch, WrittenName, WrittenNamedPattern, WrittenNot, WrittenOr, WrittenPattern, WrittenRecordPattern, WrittenTuplePattern, WrittenTypeTest, WrittenWildcard}
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  And,
+  Arm,
+  ArmGenerator,
+  Expression,
+  Id,
+  If,
+  Iff,
+  Implies,
+  Is,
+  Match,
+  MemberPayload,
+  Not,
+  Or,
+  Tuple,
+  TypeTest,
+  Wildcard,
+}
+use syntax.written.{
+  WrittenAlternatives,
+  WrittenAnd,
+  WrittenArm,
+  WrittenArmGenerator,
+  WrittenBinding,
+  WrittenExpression,
+  WrittenIff,
+  WrittenImplies,
+  WrittenIs,
+  WrittenListPattern,
+  WrittenLiteralPattern,
+  WrittenMatch,
+  WrittenName,
+  WrittenNamedPattern,
+  WrittenNot,
+  WrittenOr,
+  WrittenPattern,
+  WrittenRecordPattern,
+  WrittenTuplePattern,
+  WrittenTypeTest,
+  WrittenWildcard,
+}
 use typecheck.calls.coerce
-use typecheck.coverage.{ListConstructor, LiteralConstructor, MemberConstructor, PatternShape, ShapeAny, ShapeEither, ShapeField, ShapeFields, ShapeNode, TupleConstructor, reachable, uncovered}
+use typecheck.coverage.{
+  ListConstructor,
+  LiteralConstructor,
+  MemberConstructor,
+  PatternShape,
+  ShapeAny,
+  ShapeEither,
+  ShapeField,
+  ShapeFields,
+  ShapeNode,
+  TupleConstructor,
+  reachable,
+  uncovered,
+}
 use typecheck.expressions.{check, infer}
 use typecheck.following.{Fact, Linear}
 use typecheck.given_up.{hold_replies, merged_linear}
-use typecheck.matched.{PatternResult, binding_pattern, constant_pattern, pattern_node, shape_of_type}
+use typecheck.matched.{
+  PatternResult,
+  binding_pattern,
+  constant_pattern,
+  pattern_node,
+  shape_of_type,
+}
 use typecheck.meanings.{MemberBound, TuplePayload, WrapperPayload, member_meaning}
 use typecheck.names.{ConstantEntry, MemberEntry, TypeEntry}
-use typecheck.questions.{fields_in, fits_here, is_never, is_of, members_of, named_head, tuple_types, wide_type, with_arguments}
+use typecheck.questions.{
+  fields_in,
+  fits_here,
+  is_never,
+  is_of,
+  members_of,
+  named_head,
+  tuple_types,
+  wide_type,
+  with_arguments,
+}
 use typecheck.records.known_type_parameter
 use typecheck.relations.{fresh_types, head, head_form, joined, settled}
-use typecheck.state.{State, Typed, Variable, boolean, count_node, document, find_local, kind_type, leave_scope, make, make_pattern, narrow, never, report, show, unit, widened_branch}
+use typecheck.state.{
+  State,
+  Typed,
+  Variable,
+  boolean,
+  count_node,
+  document,
+  find_local,
+  kind_type,
+  leave_scope,
+  make,
+  make_pattern,
+  narrow,
+  never,
+  report,
+  show,
+  unit,
+  widened_branch,
+}
 use typecheck.statements.{bind_size, element_type, late_pattern}
 use typecheck.type_forms.{GenericForm, NamedForm, SumForm, form_of, named_type, type_for}
 use typecheck.values.{global_or_made, member_arguments, names_type_or_member, type_entry_expected}

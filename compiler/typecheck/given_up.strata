@@ -1,8 +1,15 @@
 //! Values given up once (SPEC.md 9.3, 10.7): the duty to close, a `Reply`'s one answer, an `Owned`'s `move`, followed on every path.
 
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use syntax.tree.{Argument, Expression, FieldAccess, Id, Local, Move, Mutable, Static, Target, Value}
-use syntax.written.{WrittenApply, WrittenBracket, WrittenCore, WrittenExpression, WrittenMember, WrittenName}
+use syntax.written.{
+  WrittenApply,
+  WrittenBracket,
+  WrittenCore,
+  WrittenExpression,
+  WrittenMember,
+  WrittenName,
+}
 use typecheck.calls.coerce
 use typecheck.following.{Linear, OwnedLend}
 use typecheck.meanings.{FunctionMeaning, ParameterMeaning}

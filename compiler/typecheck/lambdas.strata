@@ -1,9 +1,30 @@
 //! Lambdas (SPEC.md 6.9).
 
 use syntax.walk
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use stored.types.structural_id
-use syntax.tree.{AnyValue, Capability, Expression, ExpressionForm, Field, FunctionType, Global, Hole, Integer, Lambda, Local, Mutable, Parameter, Plain, RecordType, SelfType, Small, SumType, TupleType, TypeApplication}
+use syntax.tree.{
+  AnyValue,
+  Capability,
+  Expression,
+  ExpressionForm,
+  Field,
+  FunctionType,
+  Global,
+  Hole,
+  Integer,
+  Lambda,
+  Local,
+  Mutable,
+  Parameter,
+  Plain,
+  RecordType,
+  SelfType,
+  Small,
+  SumType,
+  TupleType,
+  TypeApplication,
+}
 use syntax.written.{WrittenExpression, WrittenParameter}
 use typecheck.builtin_keys.type_arithmetic_contracts
 use typecheck.calls.coerce
@@ -12,8 +33,37 @@ use typecheck.given_up.hold_replies
 use typecheck.names.is_written_name
 use typecheck.questions.{fits_here, is_open_literal}
 use typecheck.relations.{head_form, resolved_form, settled_form, tried_unify}
-use typecheck.state.{State, Typed, bind_local, count_node, document, failed, kind_type, later_type, leave_scope, make, name_node, refuse, report, variable}
-use typecheck.type_forms.{AnyValueForm, FunctionForm, GenericForm, NamedForm, OpenForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, ValueForm, predicate_at, type_for}
+use typecheck.state.{
+  State,
+  Typed,
+  bind_local,
+  count_node,
+  document,
+  failed,
+  kind_type,
+  later_type,
+  leave_scope,
+  make,
+  name_node,
+  refuse,
+  report,
+  variable,
+}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  ParameterForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  ValueForm,
+  predicate_at,
+  type_for,
+}
 use typecheck.written_types.type_node
 
 pub fn lambda(

@@ -1,8 +1,93 @@
 //! Expressions (SPEC.md 6.4 to 6.11): each written expression becomes its stored node once, in its final form, checked against the type its place expects or inferred from its parts.
 
-use interning.table.NodeId as TypeId
-use syntax.tree.{Break, Construct, Continue, Decimal, Expression, ExpressionForm, Global, Hole, Id, Integer, It, ListLiteral, LiteralNumber, Local, Mock, Move, Old, Plain, Return, SelfValue, Statement, Text, Tuple, TupleElement}
-use syntax.written.{CoreWhere, MarkedMove, MarkedMutable, Operator, OperatorNegate, Unmarked, WrittenAllocated, WrittenAnd, WrittenApply, WrittenArgument, WrittenAwait, WrittenBlock, WrittenBracket, WrittenBreak, WrittenConflict, WrittenContinue, WrittenCore, WrittenDecimal, WrittenDeclared, WrittenExpression, WrittenFieldGiven, WrittenFieldValue, WrittenFunctionType, WrittenHole, WrittenIf, WrittenIff, WrittenImplies, WrittenInteger, WrittenIs, WrittenIt, WrittenLambda, WrittenList, WrittenMarked, WrittenMatch, WrittenMember, WrittenMock, WrittenName, WrittenNot, WrittenOld, WrittenOperator, WrittenOr, WrittenParameter, WrittenRace, WrittenRaceArm, WrittenRecord, WrittenRecordType, WrittenRefinement, WrittenReturn, WrittenScope, WrittenSelect, WrittenSelfType, WrittenSpawn, WrittenStatement, WrittenSumType, WrittenText, WrittenTuple, WrittenTupleElement, WrittenTupleType, WrittenWherePredicate}
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Break,
+  Construct,
+  Continue,
+  Decimal,
+  Expression,
+  ExpressionForm,
+  Global,
+  Hole,
+  Id,
+  Integer,
+  It,
+  ListLiteral,
+  LiteralNumber,
+  Local,
+  Mock,
+  Move,
+  Old,
+  Plain,
+  Return,
+  SelfValue,
+  Statement,
+  Text,
+  Tuple,
+  TupleElement,
+}
+use syntax.written.{
+  CoreWhere,
+  MarkedMove,
+  MarkedMutable,
+  Operator,
+  OperatorNegate,
+  Unmarked,
+  WrittenAllocated,
+  WrittenAnd,
+  WrittenApply,
+  WrittenArgument,
+  WrittenAwait,
+  WrittenBlock,
+  WrittenBracket,
+  WrittenBreak,
+  WrittenConflict,
+  WrittenContinue,
+  WrittenCore,
+  WrittenDecimal,
+  WrittenDeclared,
+  WrittenExpression,
+  WrittenFieldGiven,
+  WrittenFieldValue,
+  WrittenFunctionType,
+  WrittenHole,
+  WrittenIf,
+  WrittenIff,
+  WrittenImplies,
+  WrittenInteger,
+  WrittenIs,
+  WrittenIt,
+  WrittenLambda,
+  WrittenList,
+  WrittenMarked,
+  WrittenMatch,
+  WrittenMember,
+  WrittenMock,
+  WrittenName,
+  WrittenNot,
+  WrittenOld,
+  WrittenOperator,
+  WrittenOr,
+  WrittenParameter,
+  WrittenRace,
+  WrittenRaceArm,
+  WrittenRecord,
+  WrittenRecordType,
+  WrittenRefinement,
+  WrittenReturn,
+  WrittenScope,
+  WrittenSelect,
+  WrittenSelfType,
+  WrittenSpawn,
+  WrittenStatement,
+  WrittenSumType,
+  WrittenText,
+  WrittenTuple,
+  WrittenTupleElement,
+  WrittenTupleType,
+  WrittenWherePredicate,
+}
 use typecheck.branches.{branch_type, conditional, logic, matching}
 use typecheck.builtin_keys.{operator_method, range_literal}
 use typecheck.calls.{apply, coerce}
@@ -14,15 +99,76 @@ use typecheck.memory.{allocator_block, arena_reads, region_value_read}
 use typecheck.methods.method_call
 use typecheck.mocks.mock_has_zeros
 use typecheck.operators.{operator_call, takes_operator}
-use typecheck.questions.{any_capability, bound_contracts, close_unknowns, crosses_tasks, implements_contract, is_capability, is_never, is_of, literal_fits, literal_text, tuple_types}
+use typecheck.questions.{
+  any_capability,
+  bound_contracts,
+  close_unknowns,
+  crosses_tasks,
+  implements_contract,
+  is_capability,
+  is_never,
+  is_of,
+  literal_fits,
+  literal_text,
+  tuple_types,
+}
 use typecheck.records.{member_construct, member_expected, record}
 use typecheck.relations.{fresh, fresh_decimal, fresh_types, head, head_form, integer_type}
-use typecheck.rewritten.{lending, opaque_view, predicate_view, range_index, receiver_lending, rest_of_errors, written_form, written_name}
-use typecheck.state.{PendingLiteral, State, Typed, Variable, failed, find_local, is_key, kind_type, leave_scope, make, name_node, never, plain_type, refuse, report, show, unit, variable}
+use typecheck.rewritten.{
+  lending,
+  opaque_view,
+  predicate_view,
+  range_index,
+  receiver_lending,
+  rest_of_errors,
+  written_form,
+  written_name,
+}
+use typecheck.state.{
+  PendingLiteral,
+  State,
+  Typed,
+  Variable,
+  failed,
+  find_local,
+  is_key,
+  kind_type,
+  leave_scope,
+  make,
+  name_node,
+  never,
+  plain_type,
+  refuse,
+  report,
+  show,
+  unit,
+  variable,
+}
 use typecheck.statements.{block, statement_node}
-use typecheck.tasks.{awaited, capability_used, captured_by_task, moved_arguments, raced, region_captured, scope_block, selected, spawn_expression, spawning_name_used, with_given}
+use typecheck.tasks.{
+  awaited,
+  capability_used,
+  captured_by_task,
+  moved_arguments,
+  raced,
+  region_captured,
+  scope_block,
+  selected,
+  spawn_expression,
+  spawning_name_used,
+  with_given,
+}
 use typecheck.type_forms.{GenericForm, NamedForm, SumForm, TupleForm, ValueForm, form_of, type_for}
-use typecheck.values.{applied_type_value, bound_law, field_access, function_value_type, global_or_made, global_value, member_value, names_type}
+use typecheck.values.{
+  applied_type_value,
+  bound_law,
+  field_access,
+  function_value_type,
+  global_or_made,
+  global_value,
+  member_value,
+  names_type,
+}
 use typecheck.written_types.{annotation_type, core_entry, type_node}
 
 pub fn infer_form(mut state: State, written: WrittenExpression, expected: TypeId?) -> Typed {

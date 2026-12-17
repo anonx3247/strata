@@ -1,20 +1,85 @@
 //! Scopes, tasks and what may cross them (SPEC.md 9).
 
 use syntax.walk
-use interning.table.NodeId as TypeId
-use syntax.tree.{Allocated, Await, Bound as BoundTarget, Call, Dynamic, Expression, Global, Id, Lambda, Mutable, Race, RaceArm, Return, Scope, Select, SelectArm, Spawn, Statement, Static, Target}
-use syntax.written.{MarkedMutable, WrittenApply, WrittenArgument, WrittenBind, WrittenDecimal, WrittenExpression, WrittenInteger, WrittenMember, WrittenName, WrittenRaceArm, WrittenSelectArm, WrittenStatement, WrittenText}
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Allocated,
+  Await,
+  Bound as BoundTarget,
+  Call,
+  Dynamic,
+  Expression,
+  Global,
+  Id,
+  Lambda,
+  Mutable,
+  Race,
+  RaceArm,
+  Return,
+  Scope,
+  Select,
+  SelectArm,
+  Spawn,
+  Statement,
+  Static,
+  Target,
+}
+use syntax.written.{
+  MarkedMutable,
+  WrittenApply,
+  WrittenArgument,
+  WrittenBind,
+  WrittenDecimal,
+  WrittenExpression,
+  WrittenInteger,
+  WrittenMember,
+  WrittenName,
+  WrittenRaceArm,
+  WrittenSelectArm,
+  WrittenStatement,
+  WrittenText,
+}
 use typecheck.branches.branch_type
 use typecheck.calls.coerce
 use typecheck.expressions.{check, infer}
-use typecheck.following.{LambdaGiven, Lent, Linear, LockBody, PendingCapture, RegionTask, ScopeMoved, VariableUse}
+use typecheck.following.{
+  LambdaGiven,
+  Lent,
+  Linear,
+  LockBody,
+  PendingCapture,
+  RegionTask,
+  ScopeMoved,
+  VariableUse,
+}
 use typecheck.given_up.{hold_task_copies, is_owned}
 use typecheck.matched.pattern_node
 use typecheck.meanings.{FunctionMeaning, ParameterMeaning, contract_meaning, function_meaning}
 use typecheck.questions.{crosses_tasks, holds_identity, holds_key, implements_contract, is_never}
 use typecheck.relations.{head, head_form, tried_unify}
-use typecheck.rewritten.{MOVED_IN, ending_in_a_statement, written_binding, written_name, written_statement}
-use typecheck.state.{State, Typed, Variable, count_node, failed, find_local, leave_scope, make, never, plain_type, refuse, report, show, variable}
+use typecheck.rewritten.{
+  MOVED_IN,
+  ending_in_a_statement,
+  written_binding,
+  written_name,
+  written_statement,
+}
+use typecheck.state.{
+  State,
+  Typed,
+  Variable,
+  count_node,
+  failed,
+  find_local,
+  leave_scope,
+  make,
+  never,
+  plain_type,
+  refuse,
+  report,
+  show,
+  variable,
+}
 use typecheck.statements.statement_node
 use typecheck.type_forms.{NamedForm, OpenForm, RecordForm, TupleForm, form_of, type_for}
 

@@ -295,7 +295,13 @@ pub fn keep_name(mut _meanings: Meanings, key: Id, name: String) {
     mut _meanings.structural_names.insert(key, value: name)
     return
   }
-  put_in(lists: mut _meanings.names_of, list: module, place: usize(key.id - 1), item: name, empty: "")
+  put_in(
+    lists: mut _meanings.names_of,
+    list:  module,
+    place: usize(key.id - 1),
+    item:  name,
+    empty: "",
+  )
 }
 
 /// An id's name, when it has one.

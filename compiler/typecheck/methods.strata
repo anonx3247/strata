@@ -1,14 +1,41 @@
 //! Methods (SPEC.md 5.3, 6.6): those a receiver's type has, and the calls of them.
 
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use syntax.tree.{Bound as BoundTarget, Dynamic, Id, Static, Target}
 use syntax.written.{ArgumentMark, WrittenArgument}
 use typecheck.calls.{call_function, call_value, method_as_function}
 use typecheck.expressions.infer_all
 use typecheck.following.PendingSend
-use typecheck.meanings.{ContractMeaning, ContractMethod, FreeFunction, FunctionHome, FunctionMeaning, ImplMethod, apart_head, contract_meaning, function_meaning, name_of}
+use typecheck.meanings.{
+  ContractMeaning,
+  ContractMethod,
+  FreeFunction,
+  FunctionHome,
+  FunctionMeaning,
+  ImplMethod,
+  apart_head,
+  contract_meaning,
+  function_meaning,
+  name_of,
+}
 use typecheck.memory.region_closed
-use typecheck.questions.{BoundContract, bound_contracts, bounds_met, contract_chain, fields_in, impls_for, is_never, is_of, is_open_literal, is_unknown, method_named, named_head, targets, top, with_arguments}
+use typecheck.questions.{
+  BoundContract,
+  bound_contracts,
+  bounds_met,
+  contract_chain,
+  fields_in,
+  impls_for,
+  is_never,
+  is_of,
+  is_open_literal,
+  is_unknown,
+  method_named,
+  named_head,
+  targets,
+  top,
+  with_arguments,
+}
 use typecheck.records.{contract_bound_by_method, field_get}
 use typecheck.relations.{fits, fresh_types, head, mark, settled, undo}
 use typecheck.state.{State, Typed, failed, is_key, refuse, show, variable}

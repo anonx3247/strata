@@ -20,15 +20,13 @@ use typecheck.meanings.{
 use typecheck.reading.closed_stored_type
 use typecheck.relations.{Solver, settled}
 use typecheck.stored_types.{Binders, stored_type}
-use typecheck.type_forms.{is_open, holds_generic, holds_structural, NamedForm, form_of, named_type}
+use typecheck.type_forms.{NamedForm, form_of, holds_structural, is_settled, named_type}
 
 /// The application `type_` of a type function, its known variables put in, after working out what it makes; `type_` itself while an argument is not known.
 pub fn made_application(mut _solver: Solver, type_: TypeId) -> TypeId {
   applied := settled(mut _solver, type_)
-  types := _solver.types
-  if is_open(types, type_: applied)
-    || holds_generic(types, type_: applied)
-    || holds_structural(types, type_: applied)
+  if !is_settled(_solver.types, type_: applied)
+    || holds_structural(_solver.types, type_: applied)
     || _solver.meanings.made.contains(applied) {
     return applied
   }
