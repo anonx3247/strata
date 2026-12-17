@@ -127,8 +127,12 @@ use backend.native.portable.assembly.{
 }
 use backend.llvm.text.{llvm_name, in_signed_range}
 
-/// The symbols of a part's constants: of each text and each integer, by the program's index.
-pub type PartConstants = { pub texts: Dict[usize, u32], pub integers: Dict[usize, u32] }
+/// The symbols of a part's constants: of each text and each integer, by the program's index; and the word each routine of the part that only returns a constant word returns, by its name.
+pub type PartConstants = {
+  pub texts:    Dict[usize, u32],
+  pub integers: Dict[usize, u32],
+  pub results:  Dict[String, Int],
+}
 
 /// A routine's abstract assembly, and the part's symbols with those it names added.
 pub type Selected = { pub routine: AssemblyRoutine, pub symbols: SymbolTable }
@@ -881,6 +885,13 @@ fn selected_instruction(
       call_named(mut state, name: copy, arguments: [from], into: into, gives: Word)
     },
     CallNamed { function, arguments } => {
+      match state.constants.results.get(function) {
+        Some(value) => {
+          mut state.instructions.push(Constant { into, value: in_signed_range(value, wide: false) })
+          return ""
+        },
+        None => {},
+      }
       if function.starts_with("strata_atomic_") {
         return atomic_call(mut state, name: function, arguments, into)
       }
