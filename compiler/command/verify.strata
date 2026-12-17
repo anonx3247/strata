@@ -2182,7 +2182,9 @@ fn shared_callee_waves(prover: Translator, jobs: []KernelJob) -> [][]KernelJob {
     while waves.len() <= place {
       mut waves.push([])
     }
-    mut waves[place].push(KernelJob { at: 0, asked_at: 0, key, ask: WholeLaw })
+    mut wave := waves[place]
+    mut wave.push(KernelJob { at: 0, asked_at: 0, key, ask: WholeLaw })
+    waves[place] = wave
   }
   waves
 }
