@@ -10993,9 +10993,8 @@ fn lower_call(
           if (written.ends_with("take") || written.ends_with("set"))
             && match arguments.get(0) {
               Some(first) => is_core(
-                l,
                 type_: concrete(mut l, type_: first.value.type_),
-                name:  "core:types.Field",
+                core:  l.index.core.field_type,
               ),
               None => false,
             } {
@@ -13175,7 +13174,7 @@ fn inline_list_item(mut l: Lowering, key: Id, home: Home, given: []Expression) -
     _ => return None,
   }
   by_range := head_key(type_arguments(contract_).get(0)?) is Some(_)
-  if by_range || !is_core(l, type_: target, name: "core:collections.List") {
+  if by_range || !is_core(type_: target, core: l.index.core.list) {
     return None
   }
   index_type := given.get(0)?
