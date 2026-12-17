@@ -293,11 +293,7 @@ fn plain_words(code: Code) -> []Bool {
 }
 
 /// What one walk of a routine finds before its kinds are completed: the values never a block's address, the slots whose address is taken, and each call of a named routine with the value it defines.
-type FirstFacts = {
-  never:  []Bool,
-  pinned: IndexSet[SlotIndex],
-  calls:  [](ValueIndex, String),
-}
+type FirstFacts = { never: []Bool, pinned: IndexSet[SlotIndex], calls: [](ValueIndex, String) }
 
 /// `FirstFacts` of `code`. The values never a block's address: those `never_counted` makes but an aggregate's words; then the reads of a slot whose address is not taken and that is written only with such values (a slot starts holding 0), and a value seen as another type from one before it. A value is defined before it is used, its block's own or a parameter, so the slots written with a value not yet flagged are found in the walk that flags them.
 fn first_facts(code: Code) -> FirstFacts {
@@ -308,7 +304,8 @@ fn first_facts(code: Code) -> FirstFacts {
   for block_at in 0..block_count(code) {
     for at in instructions_of(code, block: block_at) {
       opcode := opcode_at(code, at)
-      if never_counted(opcode) && !is_aggregate_part(opcode)
+      if never_counted(opcode)
+        && !is_aggregate_part(opcode)
         && defines_at(code, at).value < never.len() {
         mut never.put(index: defines_at(code, at).value, item: true)
       }
@@ -319,7 +316,7 @@ fn first_facts(code: Code) -> FirstFacts {
           mut pinned.insert(SlotIndex(slot))
         },
         WriteSlotOpcode | SwapSlotOpcode => {
-          if !flagged(never, ValueIndex(second_of(code, at))) {
+          if !flagged(never, second_of(code, at)) {
             mut mixed.put(index: first_of(code, at), item: true)
           }
         },
@@ -335,7 +332,7 @@ fn first_facts(code: Code) -> FirstFacts {
       own := defines_at(code, at)
       is_plain := match opcode_at(code, at) {
         ReadSlotOpcode | SwapSlotOpcode => !mixed.item(first_of(code, at)),
-        SameOpcode => flagged(never, ValueIndex(first_of(code, at))),
+        SameOpcode => flagged(never, first_of(code, at)),
         _ => false,
       }
       if is_plain && own.value < never.len() {
