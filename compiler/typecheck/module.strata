@@ -2,7 +2,7 @@
 
 use syntax.tree.{Id, Definition, Modules}
 use syntax.written.{WrittenDefinition, WrittenExpression}
-use syntax.program.{WrittenPackage, Package, Problem}
+use syntax.program.{WrittenPackage, Package, PackageModule, Problem}
 use interning.table.{Table, Overlay}
 use typecheck.type_forms.TypeForm
 use typecheck.tree_writer.TreeWriter
@@ -29,6 +29,21 @@ pub type Checked = {
   pub definition: Definition,
   pub added:      Overlay[TypeForm],
   pub problems:   []Problem,
+}
+
+/// What the checker being built makes of a package: the definitions it checked, its problems, and the definitions it stopped at.
+pub type Attempt = {
+  pub modules:  []PackageModule,
+  pub problems: []Problem,
+  pub unbuilt:  []Unbuilt,
+}
+
+/// A definition holding something this checker does not check yet.
+pub type Unbuilt = { pub definition: Id, pub what: String }
+
+/// A package checked as far as this checker goes; `check_package` takes its place at the switch.
+pub fn attempted(written: WrittenPackage, dependencies: []Package) -> Attempt {
+  Attempt { modules: [], problems: [], unbuilt: [] }
 }
 
 /// Each definition of the package with its id, in the order ids are drawn.

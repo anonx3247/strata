@@ -1,0 +1,167 @@
+//! Runs the checker being built (`typecheck`) beside the one it replaces (`elaborate`) on one package, and says for each definition whether both store the same. It goes with the old one.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use strata.syntax.tree.{Id, Definition, Module, NodeKey}
+use strata.syntax.program.PackageModule
+use strata.syntax.dump.definition_lines
+use strata.syntax.walk.without_places
+use strata.package.current.{load_read, read_current}
+use strata.package.loading.problem_text
+use strata.command.line.{parse_options, load_around}
+use strata.typecheck.{Attempt, attempted}
+
+/// The tables of a module that name a node of one definition.
+fn texts_of(module: Module, definition: Id) -> [](NodeKey, String) {
+  mut found: [](NodeKey, String) = []
+  for (key, name) in module.local_names.items() {
+    if key.definition == definition {
+      mut found.push((key, name))
+    }
+  }
+  for (key, lines) in module.docs.items() {
+    if key.definition == definition {
+      mut found.push((key, "/// " + join(parts: lines, separator: "\n")))
+    }
+  }
+  for (key, lines) in module.comments.items() {
+    if key.definition == definition {
+      mut found.push((key, "// " + join(parts: lines, separator: "\n")))
+    }
+  }
+  found.sorted_by((left, right) -> if left.0.node == right.0.node {
+    left.1 < right.1
+  } else {
+    left.0.node < right.0.node
+  })
+}
+
+/// The first line where the old definition and the new one differ.
+fn first_difference(earlier, new: PackageModule, left, right: Definition) -> String {
+  names: Dict[Id, String] = Dict {}
+  before := definition_lines(names, path: earlier.path, module: earlier.module, definition: left)
+  after := definition_lines(names, path: earlier.path, module: new.module, definition: right)
+  for at in 0..before.len() {
+    if before.get(at) != after.get(at) {
+      return f"line {at}: {before.get(at) or ""} / {after.get(at) or "nothing"}"
+    }
+  }
+  "the same lines"
+}
+
+/// What one module's comparison found: the definitions, those the same, and a line for each that is not.
+type Compared = { all: usize, same: usize, lines: []String }
+
+/// Compares one module's definitions with those the new checker wrote.
+fn compared(earlier: PackageModule, attempt: Attempt) -> Compared {
+  path := join(parts: earlier.path.path, separator: ".")
+  news := [module for module in attempt.modules where module.path == earlier.path]
+  mut lines: []String = []
+  mut same: usize = 0
+  mut unbuilt: Dict[Id, String] = Dict {}
+  for one in attempt.unbuilt {
+    if !unbuilt.contains(one.definition) {
+      mut unbuilt.insert(key: one.definition, value: one.what)
+    }
+  }
+  new := news.get(0) or {
+    return Compared {
+      all: earlier.module.definitions.len(),
+      same: 0,
+      lines: [f"unbuilt {path}: module" for _definition in earlier.module.definitions],
+    }
+  }
+  mut found: Dict[Id, Definition] = Dict {}
+  for definition in without_places(module: new.module).definitions {
+    mut found.insert(key: definition.id, value: definition)
+  }
+  for definition in without_places(module: earlier.module).definitions {
+    name := f"{path}.{earlier.module.names.get(definition.id) or "impl"}#{definition.id.id}"
+    match (unbuilt.get(definition.id), found.get(definition.id)) {
+      (Some(what), _) => mut lines.push(f"unbuilt {name}: {what}"),
+      (None, None) => mut lines.push(f"missing {name}"),
+      (None, Some(other)) => if other == definition {
+        left := texts_of(module: earlier.module, definition: definition.id)
+        right := texts_of(module: new.module, definition: definition.id)
+        if left == right {
+          same += 1
+        } else {
+          mut place: usize = 0
+          while place < left.len() && left.get(place) == right.get(place)
+            decreases left.len() - place {
+            place += 1
+          }
+          (key, text) := left.get(place) or (NodeKey { definition: definition.id, node: 0 }, "")
+          mut lines.push(f"texts {name}: {key.node} {text}")
+        }
+      } else {
+        mut lines.push(
+          f"differs {name}: " + first_difference(earlier, new, left: definition, right: other),
+        )
+      },
+    }
+  }
+  if earlier.module.names != new.module.names {
+    mut lines.push(f"names {path}: {earlier.module.names.len()} / {new.module.names.len()}")
+  }
+  if earlier.module.imports != new.module.imports || earlier.module.doc != new.module.doc {
+    mut lines.push(f"imports {path}")
+  }
+  Compared { all: earlier.module.definitions.len(), same, lines }
+}
+
+fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  options := parse_options(process.arguments()) except {
+    console.print("usage: compare check FOLDER [--core FOLDER] [--std FOLDER]")
+    return 2
+  }
+  around := load_around(options, cap disk, cap process) except messages {
+    for message in messages {
+      console.print(message.text())
+    }
+    return 2
+  }
+  parsed := read_current(folder: options.folder, name: around.name, cap disk) except messages {
+    for message in messages {
+      console.print(message.text())
+    }
+    return 2
+  }
+  attempt := attempted(written: parsed.read.written, dependencies: around.packages)
+  mut all: usize = 0
+  mut same: usize = 0
+  match load_read(parsed, dependencies: around.packages) {
+    Ok(current) => {
+      for earlier in current.loaded.package.modules {
+        one := compared(earlier, attempt)
+        all += one.all
+        same += one.same
+        for line in one.lines {
+          console.print(line)
+        }
+      }
+      for problem in attempt.problems {
+        console.print("extra " + problem_text(source: parsed.source, problem).text())
+      }
+    },
+    Err(reports) => {
+      for report in reports {
+        if !attempt.problems.any(
+          problem -> problem_text(source: parsed.source, problem).text() == report.text(),
+        ) {
+          console.print("lost " + report.text())
+        }
+      }
+      for problem in attempt.problems {
+        line := problem_text(source: parsed.source, problem).text()
+        if !reports.any(report -> report.text() == line) {
+          console.print("extra " + line)
+        }
+      }
+      console.print(f"refused: {reports.len()} problems / {attempt.problems.len()}")
+    },
+  }
+  console.print(f"same {same} of {all}")
+  0
+}

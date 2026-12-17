@@ -1,0 +1,7 @@
+[package]
+name = "compare_checkers"
+core = "../../core"
+std = "../../std"
+
+[dependencies]
+strata = { path = "../../compiler" }
