@@ -70,7 +70,17 @@ pub fn kept_library(cap disk: Files, cap process: Process) -> Library ! ProofErr
   library := decision_library()!
   _ := disk.make_folder(folder)
   written := path + ".writing"
-  match disk.write_bytes(path: written, contents: library_bytes(library)) {
+  match disk.write_bytes(
+    path:     written,
+    contents: library_bytes(
+      library: Library {
+        ...library,
+        kept_proofs: Dict {},
+        kept_failures: Dict {},
+        kept_checks: [],
+      },
+    ),
+  ) {
     Ok(_) => {
       _ := disk.rename(from: written, to: path)
     },

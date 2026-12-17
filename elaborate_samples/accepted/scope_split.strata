@@ -1,0 +1,25 @@
+//! A variable split among a scope's tasks (SPEC.md 9.6): each `spawn` takes it `mut` whole.
+type World = { types: []Int, names: []Int, modules: []Int }
+
+fn settle_types(mut world: World)
+  modifies world.types {
+  world.types = [1]
+}
+
+fn walk_module(mut world: World, index: usize)
+  requires index < world.modules.len()
+  modifies world.modules[index] {
+  world.modules[index] = 2
+}
+
+fn settle(given: World) -> World {
+  mut world := given
+  count := world.modules.len()
+  scope {
+    spawn settle_types(mut world)
+    for index in 0..count {
+      spawn walk_module(mut world, index)
+    }
+  }
+  world
+}

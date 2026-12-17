@@ -104,6 +104,7 @@ use syntax.tree.{
   Alternatives,
   ListPattern,
   Requires,
+  Modifies,
   Ensures,
   Test,
   NodeKey,
@@ -111,6 +112,21 @@ use syntax.tree.{
   Mock,
 }
 use syntax.program.{Package, Problem}
+use stored.build_types.{
+  Types,
+  TypesOverlay,
+  TypeFacts,
+  types_of_packages,
+  types_overlay,
+  type_facts,
+  merge_types,
+  renumbered_type,
+  bindings_of,
+  concrete_of,
+  id_over,
+  type_over,
+}
+use interning.table.{NodeId, empty_table, no_facts}
 use storage.hashes.definitions_hash
 use bytes.sha256.hexadecimal
 use syntax.computed.computed_by
@@ -477,6 +493,8 @@ type Frame = {
   /// How many loops that may run without bound are around the code (SPEC.md 10.8), and the blocks made inside one, as ranges from the first to past the last.
   looped:        usize = 0,
   looped_blocks: []LoopedBlocks = [],
+  /// In a split task's body, until its call is lowered: the call checks that its callee's footprint parts hold each counted block once (SPEC.md 9.6).
+  split_walk: Bool = false,
   /// For a lambda run a bounded number of times each time its writer runs: the writer's routine.
   bounded_in: String? = None,
   /// Whether the routine is a spawned task's body, which runs in a task of its own under no allocator.
@@ -679,6 +697,93 @@ type Lowering = {
   class_requests: Dict[String, Instance] = Dict {},
   /// The kinds the instance being lowered asked for that `kinds` did not hold, in order: whether `earlier` held each.
   kind_lookups: []KindLookup = [],
+  /// The packages' types by id, frozen before the batches start.
+  types: Types = Types {
+    table: empty_table(),
+    bindings: empty_table(),
+    substituted: Dict {},
+    module_ids: [],
+  },
+  /// `type_facts` of `types`.
+  facts: TypeFacts = TypeFacts { bases: Dict {}, changes: no_facts(), compile_time: no_facts() },
+  /// `machine_type` of each concrete type by its id in `types`, from the batches merged so far in this attempt.
+  machine: Dict[NodeId, ValueType] = Dict {},
+  /// `kind_key_of` of each type read from the store, by its place, from the batches merged so far in this attempt.
+  kind_keys: Dict[u64, KindKey] = Dict {},
+  /// What the batch being lowered adds to `types`, kept from one of its instances to the next.
+  batch: BatchTypes = BatchTypes {
+    overlay: types_overlay(
+      types: Types {
+        table: empty_table(),
+        bindings: empty_table(),
+        substituted: Dict {},
+        module_ids: [],
+      },
+    ),
+    machine: Dict {},
+  },
+}
+
+/// What a batch works out by type id, kept across its instances: its overlay on the frozen types, and `machine_type` of each concrete type.
+type BatchTypes = {
+  overlay: TypesOverlay,
+  machine: Dict[NodeId, ValueType],
+  /// `kind_key_of` of each type read from the store, by its place.
+  kind_keys: Dict[u64, KindKey] = Dict {},
+}
+
+/// What `kind_of` looks a type's kind up by: none for a type whose values are plain words whatever it is, else the key and the type `find_kind` works the kind out of.
+type KindKey =
+  | PlainKey
+  | TypeKey { key: TypeIdentity, type_: Expression }
+
+/// The id of `l.bindings`, its binders in order.
+fn bindings_id(mut l: Lowering) -> NodeId {
+  types := l.types
+  binders := l.bindings.keys().sorted()
+  mut arguments: []NodeId = list_with_room(room: binders.len())
+  for binder in binders {
+    bound := l.bindings.get(binder) or unknown_type()
+    mut arguments.push(id_over(types, overlay: mut l.batch.overlay, type_: bound))
+  }
+  bindings_of(types, overlay: mut l.batch.overlay, binders, arguments)
+}
+
+/// `concrete` by id: the id of a type read in the definition being walked, under `bindings`.
+fn concrete_id(mut l: Lowering, type_: Expression?, bindings: NodeId) -> NodeId {
+  types := l.types
+  self_written := l.self_type
+  found := type_ or unknown_type()
+  if found.form is SelfType {
+    return id_over(types, overlay: mut l.batch.overlay, type_: self_written)
+  }
+  self_type: NodeId? = if self_written.form is Hole {
+    None
+  } else {
+    id_over(types, overlay: mut l.batch.overlay, type_: self_written)
+  }
+  read := id_over(types, overlay: mut l.batch.overlay, type_: found)
+  facts := l.facts
+  index := l.index
+  concrete_of(types, overlay: mut l.batch.overlay, facts, index, type_: read, bindings, self_type)
+}
+
+/// `machine_type` of a concrete type by its id, worked out once a batch.
+fn machine_type_of(mut l: Lowering, type_: NodeId) -> ValueType {
+  match l.machine.get(type_) {
+    Some(known) => {
+      return known
+    },
+    None => {},
+  }
+  match l.batch.machine.get(type_) {
+    Some(known) => known,
+    None => {
+      found := machine_type(l, type_: type_over(types: l.types, overlay: l.batch.overlay, type_))
+      mut l.batch.machine.insert(key: type_, value: found)
+      found
+    },
+  }
 }
 
 /// A kind `kind_of` looked for past the instance's own: whether the instances lowered before it had found it. An instance that finds one asks for less, so a replayed instance must see the same answers (`lowered_again`).
@@ -1331,23 +1436,46 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// The kind of the values of a type: plain for a machine integer, a sum of atoms and the empty tuple; counted for everything held in a block, with the routine that releases it. A type lowering could not find is plain: its values are only passed on.
 fn kind_of(mut l: Lowering, given: Expression) -> Kind {
-  match underlying_layout(l, type_: given) {
-    Some(under) => {
-      return kind_of(mut l, given: under)
-    },
-    None => {},
+  match kind_key_of(mut l, given) {
+    PlainKey => Plain,
+    TypeKey { key, type_ } => kind_by_key(mut l, key, type_),
   }
-  type_ := without_names(index: l.index, type_: given)
-  match type_.form {
-    Hole { .. } => {
-      return Plain
-    },
-    Local { .. } => {
-      return Plain
-    },
-    _ => {},
+}
+
+/// What `kind_of` looks `given`'s kind up by: through its underlying layout and the names of refinements at its top; kept by place for a type read from the store, whose place names one type.
+fn kind_key_of(mut l: Lowering, given: Expression) -> KindKey {
+  if given.place != 0 {
+    match l.kind_keys.get(given.place) {
+      Some(known) => {
+        return known
+      },
+      None => {},
+    }
+    match l.batch.kind_keys.get(given.place) {
+      Some(known) => {
+        return known
+      },
+      None => {},
+    }
   }
-  key := identity_of(type_)
+  found := match underlying_layout(l, type_: given) {
+    Some(under) => kind_key_of(mut l, given: under),
+    None => {
+      type_ := without_names(index: l.index, type_: given)
+      match type_.form {
+        Hole { .. } | Local { .. } => PlainKey,
+        _ => TypeKey { key: identity_of(type_), type_ },
+      }
+    },
+  }
+  if given.place != 0 {
+    mut l.batch.kind_keys.insert(key: given.place, value: found)
+  }
+  found
+}
+
+/// The kind of the values of `type_`, its key `key`: the instance's own, else the instances' before it, else worked out.
+fn kind_by_key(mut l: Lowering, key: TypeIdentity, type_: Expression) -> Kind {
   match l.kinds.get(key) {
     Some(found) => {
       return found
@@ -6139,6 +6267,9 @@ fn is_type_of_types(l: Lowering, type_: Expression) -> Bool {
 
 /// The type whose layout a `distinct` type's values take (SPEC.md 10.2): its underlying type, with its type arguments, when that is not a record or a sum the definition itself writes (whose layout is the definition's own); None for any other type.
 fn underlying_layout(l: Lowering, type_: Expression) -> Expression? {
+  if keeps_plain_layout(l, type_) {
+    return None
+  }
   plain := without_names(index: l.index, type_: concrete(l, type_: type_))
   key := head_key(plain)?
   if !is_wrapper(l, type_: plain) {
@@ -6148,6 +6279,19 @@ fn underlying_layout(l: Lowering, type_: Expression) -> Expression? {
   match unrefined(under).form {
     RecordType { .. } | SumType { .. } => None,
     _ => without_names(index: l.index, type_: concrete(l, type_: under)),
+  }
+}
+
+/// Whether `underlying_layout` gives None for `type_` whatever the bindings: `concrete` keeps its form and its head, which names no `distinct` type and no refinement.
+fn keeps_plain_layout(l: Lowering, type_: Expression) -> Bool {
+  match type_.form {
+    Global { key } => !l.index.refinement_names.contains(key) && !is_wrapper(l, type_),
+    TypeApplication { generic, .. } => match generic.form {
+      Global { key } => !l.index.refinement_names.contains(key) && !is_wrapper(l, type_),
+      _ => false,
+    },
+    TupleType { .. } | RecordType { .. } | FunctionType { .. } | SumType { .. } => true,
+    _ => false,
   }
 }
 
@@ -8059,7 +8203,22 @@ fn lower_closure(
   poll(mut l, f: mut inner)
   mut kinds: []Kind = []
   mut offset: usize = 4
+  split := if own_task {
+    split_binders(l, task: body)
+  } else {
+    []
+  }
+  inner.split_walk = split.len() > 0 && !l.left_out.contains(every_check())
   for binder in captured {
+    if split.contains(binder) {
+      mut kinds.push(Plain)
+      address := emit_load(b: mut inner.builder, gives: Word, address: 0, offset)
+      slot := kept(f: mut inner, value: address)
+      mut inner.variables.insert(key: binder, value: AddressVariable { slot })
+      mut inner.kinds.insert(key: binder, value: f.kinds.get(binder) or Plain)
+      offset += 1
+      continue
+    }
     kind := f.kinds.get(binder) or Plain
     lent := own_task && f.moved.contains(binder)
     match kind {
@@ -8175,7 +8334,9 @@ fn lower_closure(
   mut values := [address, release, copier]
   for binder in captured {
     match f.variables.get(binder) {
-      Some(variable) => {
+      Some(variable) => if split.contains(binder) {
+        mut values.push(variable_address(mut f, variable))
+      } else {
         read := read_variable(mut f, variable)
         if own_task && f.moved.contains(binder) {
           lent := emit_same(b: mut f.builder, gives: Word, value: read)
@@ -8201,6 +8362,34 @@ fn lower_closure(
     None => {},
   }
   make_block(mut l, mut f, tag: 0, values)
+}
+
+/// The variables a spawned call takes `mut` as whole arguments, split among its scope's tasks (SPEC.md 9.6): the task is given each one's address, and writes it where the spawner holds it.
+fn split_binders(l: Lowering, task: Expression) -> []usize {
+  mut found: []usize = []
+  match task.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      home := match entry_of(index: l.index, key: definition) {
+        Some(FunctionEntry { home }) => home,
+        _ => return found,
+      }
+      interface := interface_at(home) or { return found }
+      for parameter in interface.parameters {
+        if parameter.mode is Mutable {
+          for argument in arguments {
+            if Some(argument.parameter) == parameter.id {
+              match argument.value.form {
+                Local { binder } => mut found.push(binder),
+                _ => (),
+              }
+            }
+          }
+        }
+      }
+    },
+    _ => (),
+  }
+  found
 }
 
 /// The name of the routine that copies a value for another task, from its type's release routine: the runtime's for a block that holds no other value, a closure and a channel's end; a generated one for the type the release routine is of.
@@ -8865,14 +9054,14 @@ fn panicked_routine(mut _l: Lowering) -> String {
   core_routine(l: mut _l, name: "core:task.panicked", arguments: [unit])
 }
 
-/// A call of the runtime that starts a task in the scope whose handle is in `scope` (None: the innermost the running task has open): the task's handle. `result` is the type of the task's value; `stack` and `placement` are slots, or None for the program's stack and anywhere.
+/// A call of the runtime that starts a task in the scope whose handle is in `scope` (None: the innermost the running task has open): the task's handle. Its flag word: 1 supervised, 2 split (its heap goes to the spawner's at the scope's end, SPEC.md 9.6). `result` is the type of the task's value; `stack` and `placement` are slots, or None for the program's stack and anywhere.
 fn spawn_task(
   mut l: Lowering,
   mut f: Frame,
   scope_: SlotIndex?,
   closure: ValueIndex,
   result: Expression,
-  is_supervised: Bool,
+  is_supervised, is_split: Bool,
   stack, placement: SlotIndex?,
 ) -> ValueIndex {
   kind := kind_of(mut l, given: result)
@@ -8888,6 +9077,16 @@ fn spawn_task(
     routine := panicked_routine(mut l)
     on_panic = emit_function_address(b: mut f.builder, gives: Word, function: routine)
     flag = constant(b: mut f.builder, value: 1)
+  }
+  if is_split {
+    flag = constant(
+      b:     mut f.builder,
+      value: if is_supervised {
+        3
+      } else {
+        2
+      },
+    )
   }
   stack_ := match stack {
     Some(slot) => read_slot(mut f, slot),
@@ -8940,6 +9139,15 @@ fn lower_spawn(
     None => {},
   }
   result := type_arguments(concrete(l, type_: expression.type_)).get(0) or unknown_type()
+  split_node := l.next + size(ExpressionNode(task)) - 1
+  is_split := split_binders(l, task).len() > 0
+  if is_split && !l.left_out.contains(f"{l.function} split {split_node}") {
+    function := l.function
+    report(
+      mut l,
+      message: f"{function}: a task takes a variable of its scope `mut` (SPEC.md 9.6), and `strata verify` has not proven it apart from the scope's other tasks and within its footprint: split at word boundaries for items narrower than a byte, use a record type with `align N`, or a `Mutex`",
+    )
+  }
   closure := lower_closure(
     mut l,
     mut f,
@@ -8961,6 +9169,7 @@ fn lower_spawn(
     closure,
     result,
     is_supervised,
+    is_split,
     stack: stack_,
     placement,
   )
@@ -9169,6 +9378,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
         closure,
         result:        whole,
         is_supervised: arm.supervised_,
+        is_split:      false,
         stack:         None,
         placement:     None,
       )
@@ -11523,6 +11733,8 @@ fn lower_function_call(
       return skip_type(mut l, mut f, expression)
     },
   }
+  walks_split := f.split_walk
+  f.split_walk = false
   narrow_key := narrow_index(l, f, key, interface, arguments)
   type_arguments_given := call_type_arguments(
     l,
@@ -11708,6 +11920,20 @@ fn lower_function_call(
         views,
       },
     )
+  }
+  if walks_split {
+    mut walked := bound
+    for (at, place) in places.items() {
+      address := place_address(mut l, mut f, place)
+      slot := kept(mut f, value: address)
+      mut walked.insert(key: layout.parameters.get(at) or 0, value: AddressVariable { slot })
+    }
+    for (at, given) in lent.items() {
+      value := read_place(mut l, mut f, place: given)
+      slot := kept(mut f, value)
+      mut walked.insert(key: layout.parameters.get(at) or 0, value: SlotVariable { slot })
+    }
+    held_once_parts(mut l, mut f, home, interface, layout, bound: walked)
   }
   mut values: []ValueIndex = []
   position = 0
@@ -14798,6 +15024,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     parameters: machine_count(parameters: interface.parameters.len(), views: instance.views),
   )
   f.builder.result_kind = kind_read(mut l, type_: interface.result)
+  bindings := bindings_id(mut l)
   position = 0
   for parameter in interface.parameters {
     at := machine.get(position) or position
@@ -14805,11 +15032,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       set_parameter_type(b: mut f.builder, position: at, type_: Word)
       set_parameter_type(b: mut f.builder, position: at + 1, type_: Word)
     } else if !(parameter.mode is Mutable) {
-      set_parameter_type(
-        b:        mut f.builder,
-        position: at,
-        type_:    machine_type(l, type_: parameter.type_),
-      )
+      read := concrete_id(mut l, type_: parameter.type_, bindings)
+      set_parameter_type(b: mut f.builder, position: at, type_: machine_type_of(mut l, type_: read))
     }
     position += 1
   }
@@ -16413,7 +16637,7 @@ fn lower_pending(mut _l: Lowering) {
   mut merged_since: usize = 0
   scope {
     (finished, done) := batches_ended(capacity: Int(workers))
-    mut running: Dict[usize, Task[[]InstanceLowered]] = Dict {}
+    mut running: Dict[usize, Task[BatchLowered]] = Dict {}
     mut started: usize = 0
     while position < _l.pending.len() || running.len() > 0 || _l.class_requests.len() > 0 {
       while running.len() < workers && position < _l.pending.len() {
@@ -16449,10 +16673,12 @@ fn lower_pending(mut _l: Lowering) {
         Some(ended) => match running.get(ended) {
           Some(handle) => {
             mut running.remove(ended)
-            for lowered in taken_value(handle) {
+            ended_batch := taken_value(handle)
+            for lowered in ended_batch.instances {
               merge_lowered(l: mut _l, lowered)
               merged_since += 1
             }
+            merge_batch_types(l: mut _l, batch: ended_batch.types)
             if merged_since * 4 > _l.lowered_apart.len() + workers * 64 {
               context = lowering_context(mut _l)
               merged_since = 0
@@ -16514,15 +16740,33 @@ fn lowered_batch(
   batch: Arc[[]Instance],
   finished: Sender[usize],
   number: usize,
-) -> []InstanceLowered {
+) -> BatchLowered {
   mut results: []InstanceLowered = list_with_room(room: batch.len())
   mut position: usize = 0
+  mut carried := BatchTypes {
+    overlay: types_overlay(types: context.held().types),
+    machine: Dict {},
+  }
   for instance in batch.held() {
-    mut results.push(lower_apart(context: context.held(), position, instance))
+    mut results.push(lower_apart(context: context.held(), position, instance, mut carried))
     position += 1
   }
   _ := finished.send(number)
-  results
+  BatchLowered { instances: results, types: carried }
+}
+
+/// What a batch's task gives: each instance lowered, and what it worked out by type id.
+type BatchLowered = { instances: []InstanceLowered, types: BatchTypes }
+
+/// Adds what a batch worked out by type id to `l`'s: its overlay merged into `l.types`, its machine types renumbered.
+fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
+  renumbering := merge_types(types: mut l.types, overlay: batch.overlay)
+  for (type_, machine) in batch.machine.items() {
+    mut l.machine.insert(key: renumbered_type(renumbering, id: type_), value: machine)
+  }
+  for (place, found) in batch.kind_keys.items() {
+    mut l.kind_keys.insert(key: place, value: found)
+  }
 }
 
 /// Moves the kinds and release routines `_l` found into `earlier`.
@@ -16542,7 +16786,12 @@ fn fold_found(mut _l: Lowering) {
 }
 
 /// One instance lowered on its own from `context`: what it adds to the program.
-fn lower_apart(context: Lowering, position: usize, instance: Instance) -> InstanceLowered {
+fn lower_apart(
+  context: Lowering,
+  position: usize,
+  instance: Instance,
+  mut carried: BatchTypes,
+) -> InstanceLowered {
   match context.replayed.get(instance.name) {
     Some(done) => if !lowered_again(l: context, instance)
       && done.kind_lookups.all(
@@ -16552,8 +16801,9 @@ fn lower_apart(context: Lowering, position: usize, instance: Instance) -> Instan
     },
     None => {},
   }
-  mut l := context
+  mut l := Lowering { ...context, batch: carried }
   lower_instance(mut l, instance)
+  carried = l.batch
   InstanceLowered {
     name: instance.name,
     routines: l.routines,
@@ -16759,7 +17009,7 @@ fn lower_indexed(
     previous,
   )! {
     Lowered { program } => program,
-    Again { boxed: more_boxed, tagged: more_tagged, lowered } => lower_indexed(
+    Again { boxed: more_boxed, tagged: more_tagged, lowered, store } => lower_indexed(
       index,
       packages,
       packages_hash,
@@ -16770,18 +17020,32 @@ fn lower_indexed(
       boxed:  more_boxed,
       tagged: more_tagged,
       library,
-      previous: Replay { boxed, tagged, lowered },
+      previous: Replay { boxed, tagged, lowered, store },
     ),
   }
 }
 
 /// What an attempt that gave `Again` lowered, with the layouts it lowered with: the next attempt reuses each instance no newly tagged record reaches (`backend.lower.replay`).
-type Replay = { boxed: Set[String], tagged: Set[Id], lowered: Dict[String, InstanceLowered] }
+type Replay = {
+  boxed:   Set[String],
+  tagged:  Set[Id],
+  lowered: Dict[String, InstanceLowered],
+  /// The types by id every attempt so far added: kept, since a type's id does not hang on layouts.
+  store: TypeStore,
+}
+
+/// The program's types by id and their facts: made once a program, grown by each batch's overlay.
+type TypeStore = { types: Types, facts: TypeFacts }
 
 /// What one attempt at lowering gives: the program, or the layouts to lower again with, the attempt's state let go of.
 type LoweringAttempt =
   | Lowered { program: Program }
-  | Again { boxed: Set[String], tagged: Set[Id], lowered: Dict[String, InstanceLowered] }
+  | Again {
+    boxed:   Set[String],
+    tagged:  Set[Id],
+    lowered: Dict[String, InstanceLowered],
+    store:   TypeStore,
+  }
 
 /// One attempt of `lower_indexed` with the layouts `boxed` and `tagged`; its state is kept until the process exits when it gives the program (`kept_until_exit`), since freeing it would only cost time.
 fn lowering_attempt(
@@ -16870,6 +17134,10 @@ fn lowering_attempt(
       Some(facts) => set(facts.routines.keys()),
       None => Set {},
     },
+    store:      match previous {
+      Some(replay) => replay.store,
+      None => None,
+    },
   )
   match previous {
     Some(replay) => if replay.boxed == boxed {
@@ -16897,6 +17165,7 @@ fn lowering_attempt(
       boxed: boxed.union(l.confused),
       tagged: tagged.union(l.needs_tag),
       lowered: l.lowered_apart,
+      store: TypeStore { types: l.types, facts: l.facts },
     }
   }
   if l.problems.len() > 0 {
@@ -17244,6 +17513,7 @@ fn started_lowering(
   source: Module,
   definition: Id,
   library: Set[String],
+  store: TypeStore? = None,
 ) -> Lowering {
   mut l := Lowering {
     index,
@@ -17303,6 +17573,17 @@ fn started_lowering(
     }
   }
   l.stored_types = stored_types_of(packages)
+  made := match store {
+    Some(kept) => kept,
+    None => {
+      mut types := types_of_packages(packages: [])
+      facts := type_facts(mut types, index: l.index)
+      TypeStore { types, facts }
+    },
+  }
+  l.types = made.types
+  l.facts = made.facts
+  l.batch = BatchTypes { overlay: types_overlay(types: made.types), machine: Dict {} }
   l
 }
 
@@ -17639,6 +17920,72 @@ fn function_parameter_modes(l: Lowering, function: Expression) -> []ParameterMod
   match unrefined(concrete(l, type_: function.type_)).form {
     FunctionType { parameters, .. } => [parameter.mode for parameter in parameters],
     _ => [],
+  }
+}
+
+/// Checks at a split task's start that each part its callee's `modifies` clauses name, read with the call's arguments `bound`, holds each counted block once (SPEC.md 9.6): a walk of the part by its type's copy routine in `WALK_HELD_ONCE`. A part of a type with no counted block, and a range of items, are not walked.
+fn held_once_parts(
+  mut l: Lowering,
+  mut f: Frame,
+  home: Home,
+  interface: Interface,
+  layout: FunctionLayout,
+  bound: Dict[usize, Variable],
+) {
+  for (clause, clause_start) in interface.contracts.zip(layout.contracts) {
+    match clause.form {
+      Modifies { places } => {
+        mut start := clause_start
+        for place in places {
+          kind := kind_read(mut l, type_: place.type_)
+          match kind {
+            Counted { release } => if !is_range_place(l, place) {
+              part := lower_default(mut l, mut f, home, start, default: place, given: bound)
+              routine := copy_routine(mut l, release)
+              mode := constant(b: mut f.builder, value: 5)
+              record := foreign_call(mut l, mut f, symbol: "strata_walk_begin", arguments: [mode])
+              _ := emit_call_named(
+                b:         mut f.builder,
+                gives:     Word,
+                function:  routine,
+                arguments: [part],
+              )
+              failed := emit_load(b: mut f.builder, gives: Word, address: record, offset: 3)
+              _ := foreign_call(mut l, mut f, symbol: "strata_walk_end", arguments: [record])
+              zero := constant(b: mut f.builder, value: 0)
+              held_once := emit_compare(
+                b:          mut f.builder,
+                gives:      Bit,
+                comparison: Equal,
+                left:       failed,
+                right:      zero,
+              )
+              held_once_word := emit_bit_word(b: mut f.builder, gives: Word, value: held_once)
+              check(
+                mut l,
+                mut f,
+                value:   held_once_word,
+                message: "a split task's part holds a block another place holds too (SPEC.md 9.6)",
+              )
+            },
+            Plain | CountedBy { .. } => {},
+          }
+          start += size(ExpressionNode(place))
+        }
+      },
+      _ => {},
+    }
+  }
+}
+
+/// Whether a `modifies` place is a range of a list's items, `xs[a..b]`.
+fn is_range_place(l: Lowering, place: Expression) -> Bool {
+  match place.form {
+    Call { arguments, .. } => match arguments.get(1) {
+      Some(key) => ranged(l, expression: key.value),
+      None => false,
+    },
+    _ => false,
   }
 }
 

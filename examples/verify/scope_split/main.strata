@@ -1,0 +1,137 @@
+//! A variable split among a scope's tasks (SPEC.md 9.6): their footprints apart, each task within its own.
+
+pub type World = { pub types: []Int, pub names: []Int, pub flags: []Bool, pub modules: []Int }
+
+/// Changes the type table alone.
+fn settle_types(mut world: World)
+  modifies world.types {
+  world.types = [1]
+}
+
+/// Changes the name table alone.
+fn settle_names(mut world: World)
+  modifies world.names {
+  world.names = [2]
+}
+
+/// Changes one module.
+fn walk_module(mut world: World, index: usize)
+  requires index < world.modules.len()
+  modifies world.modules[index] {
+  world.modules[index] = 3
+  ()
+}
+
+/// Changes the modules from `start` up to `end`.
+fn walk_chunk(mut world: World, start, end: usize)
+  modifies world.modules[start..end] {}
+
+/// Sets one flag, a bit of a word shared with its neighbours.
+fn set_flag(mut world: World, index: usize)
+  requires index < world.flags.len()
+  modifies world.flags[index] {
+  world.flags[index] = true
+  ()
+}
+
+/// Changes one module, reading the type table beside it.
+fn walk_with_types(mut world: World, index: usize)
+  requires index < world.modules.len()
+  modifies world.modules[index] {
+  world.modules[index] = world.types.len().to_int()
+  ()
+}
+
+/// Proven: the two tables are apart.
+fn tables(given: World) -> World {
+  mut world := given
+  scope {
+    spawn settle_types(mut world)
+    spawn settle_names(mut world)
+    ()
+  }
+  world
+}
+
+/// Proven: one task per module, and the types beside them.
+fn modules(given: World) -> World {
+  mut world := given
+  count := world.modules.len()
+  scope {
+    spawn settle_types(mut world)
+    for index in 0..count {
+      spawn walk_module(mut world, index)
+    }
+  }
+  world
+}
+
+/// Proven: chunks of 8 modules a task, one after another.
+fn chunks(given: World, tasks: usize) -> World {
+  mut world := given
+  scope {
+    for task in 0..tasks {
+      spawn walk_chunk(mut world, start: 8 * task, end: 8 * task + 8)
+    }
+  }
+  world
+}
+
+/// Proven: flags 64 a task, a word each.
+fn flag_words(given: World, words: usize) -> World {
+  mut world := given
+  scope {
+    for word in 0..words {
+      spawn walk_flags(mut world, start: 64 * word, end: 64 * word + 64)
+    }
+  }
+  world
+}
+
+/// Changes the flags from `start` up to `end`.
+fn walk_flags(mut world: World, start, end: usize)
+  modifies world.flags[start..end] {}
+
+/// Not proven: two tasks write the same module.
+fn same_module(given: World) -> World {
+  mut world := given
+  scope {
+    spawn walk_module(mut world, index: 0)
+    spawn walk_module(mut world, index: 0)
+    ()
+  }
+  world
+}
+
+/// Not proven: chunks of 8 modules that overlap.
+fn overlapping_chunks(given: World, tasks: usize) -> World {
+  mut world := given
+  scope {
+    for task in 0..tasks {
+      spawn walk_chunk(mut world, start: 4 * task, end: 4 * task + 8)
+    }
+  }
+  world
+}
+
+/// Not proven: one flag a task, flags sharing words.
+fn flags(given: World, count: usize) -> World {
+  mut world := given
+  scope {
+    for index in 0..count {
+      spawn walk_flags(mut world, start: index, end: index + 1)
+    }
+  }
+  world
+}
+
+/// Not proven: a task reads the type table another writes.
+fn read_beside(given: World) -> World {
+  mut world := given
+  scope {
+    spawn settle_types(mut world)
+    spawn walk_with_types(mut world, index: 0)
+    ()
+  }
+  world
+}

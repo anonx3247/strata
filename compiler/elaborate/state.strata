@@ -89,6 +89,8 @@ pub type State = {
   pub pending_captures:  []PendingCapture = [], // the variables `owned(...)` takes: each is refused once another holder of its value is found (SPEC.md 10.7)
   pub pending_owned:     []PendingOwned = [],
   pub scope_moved:       []ScopeMoved = [],     // the variables an open `scope move` holds read-only (SPEC.md 9.6)
+  pub split_allowed:     []usize = [],          // the variables the spawn being checked takes `mut` as its call's whole argument (SPEC.md 9.6, "Split among a scope's tasks")
+  pub variable_uses:     []VariableUse = [],    // each use of a local variable in the open scopes, in order
   pub region_values:     []RegionValue = [],    // the variables bound to a frozen region's values, and the regions closed so far, each with where (SPEC.md 10.4)
   pub closed_regions:    []usize = [],
   pub region_reads:      []usize = [],          // the regions read so far, and the variables assigned or given as `mut`, for `region_parts_kept`
@@ -164,6 +166,9 @@ pub type PartGiven = {
 
 /// A variable `scope move` hands to a scope's tasks, read-only until the scope's end (SPEC.md 9.6).
 pub type ScopeMoved = { pub binder: usize, pub name: String }
+
+/// A use of a local variable: by a spawned call that takes it `mut` whole (`split`), or any other.
+pub type VariableUse = { pub binder: usize, pub name: String, pub position: usize, pub split: Bool }
 
 pub type OwnedLend = {
   pub callee:         Id,

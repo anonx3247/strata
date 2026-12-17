@@ -1,0 +1,29 @@
+//! A type function that makes the members of its sum.
+
+use std.io.Console
+
+/// A value of `T`, or none: its two members made here.
+type Maybe[T] = Sum {
+  members: [],
+  made: [
+    Member { name: "Nothing", kind: AtomKind },
+    Member {
+      name: "Just",
+      kind: RecordKind { fields: [Field { name: "value", type_: T, public: true }] },
+    },
+  ],
+}
+
+/// The value held, or `fallback`.
+fn value_or(maybe: Maybe[Int], fallback: Int) -> Int {
+  match maybe {
+    Nothing => fallback,
+    Just { value } => value,
+  }
+}
+
+fn main(cap console: Console) {
+  held: Maybe[Int] = Just { value: 3 }
+  empty: Maybe[Int] = Nothing
+  console.print(f"{value_or(maybe: held, fallback: 0)} {value_or(maybe: empty, fallback: 7)}")
+}

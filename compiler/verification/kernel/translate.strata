@@ -231,7 +231,7 @@ type InvariantLoop = {
 /// What has been translated so far: the library, and what each key became.
 pub type Translator = {
   pub library: Library,
-  index:       Index,
+  index:       Arc[Index],
   types:       Dict[String, TypeInfo],
   members:     Dict[String, MemberInfo],
   functions:   Dict[String, String],
@@ -466,7 +466,9 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
   }
   Translator {
     library,
-    index,
+    index: arc {
+      index
+    },
     types,
     members,
     functions: Dict {},
@@ -3868,7 +3870,7 @@ fn calls(node: Node, key: String, table: Modules) -> Bool {
 fn value(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! ProofError {
   end := f.next + size(ExpressionNode(e)).to_int()
   was := f.may_return
-  if was && is_push_call(t, e) {
+  if was && is_growth_call(t, e) {
     f.next = end
     return Name("trivial")
   }
@@ -4381,7 +4383,7 @@ fn changing_target(mut t: Translator, e: Expression) -> (Id, []Argument)? {
     ).len()
       > 0
       || memory_use(mut t, key: definition) == 2)
-      && !is_push(t, key: definition) {
+      && !is_growth(t, key: definition) {
       (definition, arguments)
     } else {
       None
@@ -5838,10 +5840,10 @@ fn is_nothing(_expression: Expression) -> Bool {
 /// A variable a statement changes: its binder's node, its name and its type.
 type Changed = { binder: Int, name: String, domain: NamedTerm }
 
-/// Whether `e` calls core's `push` on a list.
-fn is_push_call(t: Translator, e: Expression) -> Bool {
+/// Whether `e` calls core's `push` or `append` on a list.
+fn is_growth_call(t: Translator, e: Expression) -> Bool {
   match e.form {
-    Call { target: Static { definition, .. }, arguments } => is_push(t, key: definition)
+    Call { target: Static { definition, .. }, arguments } => is_growth(t, key: definition)
       && arguments.len() == 2,
     _ => false,
   }
@@ -5850,6 +5852,11 @@ fn is_push_call(t: Translator, e: Expression) -> Bool {
 /// Whether a key is core's `push` on a list.
 fn is_push(t: Translator, key: Id) -> Bool {
   Some(key) == core_key(index: t.index, name: "core:collections.List.push")
+}
+
+/// Whether a key is core's `push` or `append` on a list: a call that grows the list in place.
+fn is_growth(t: Translator, key: Id) -> Bool {
+  is_push(t, key) || Some(key) == core_key(index: t.index, name: "core:collections.List.append")
 }
 
 /// Whether a call is core's `Index.at` (`method` "at") or `Index.set` ("set") on a list.
@@ -6152,7 +6159,7 @@ fn changed_by(
     },
     Call { target, arguments } => match target {
       Static { definition, .. } => {
-        if is_push(t, key: definition) && arguments.len() == 2
+        if is_growth(t, key: definition) && arguments.len() == 2
           || is_list_put(mut t, f, key: definition, arguments)
           || dict_method(mut t, f, key: definition, arguments) == "insert" {
           note_changed(mut t, f, place: arguments[0].value, before, mut found)!
@@ -6462,17 +6469,17 @@ fn effect_inside(
           f.next = after
           return Ok([Entry { name: root.name, domain: root.domain, term, parts: None }])
         }
-        if !is_push(t, key: definition)
+        if !is_growth(t, key: definition)
           && (mutable_positions(t, key: definition).len() > 0
             || memory_use(mut t, key: definition) == 2) {
           (_, after, changed) := changing_call(mut t, mut f, definition, arguments, type_: e.type_)!
           return rebound(mut t, changed, term: after)
         }
-        if !is_push(t, key: definition) || arguments.len() != 2 {
+        if !is_growth(t, key: definition) || arguments.len() != 2 {
           if f.discards_result && quiet(mut t, f, e, start)! {
             return Ok([])
           }
-          return unsupported("a call in a statement's place that is no push onto a list")
+          return unsupported("a call in a statement's place that grows no list")
         }
         listed := arguments[0].value.type_
         items := type_arguments(mut t, frame: f, type_: listed)!
@@ -6481,17 +6488,15 @@ fn effect_inside(
         operands := values(mut t, mut f, arguments)!
         after := f.next
         f.next = at
-        appended := call(
-          function:  "List.append",
-          arguments: items
-            + [
-              operands[0],
-              call(
-                function:  "prepend",
-                arguments: items + [operands[1], call(function: "empty", arguments: items)],
-              ),
-            ],
-        )
+        added := if is_push(t, key: definition) {
+          call(
+            function:  "prepend",
+            arguments: items + [operands[1], call(function: "empty", arguments: items)],
+          )
+        } else {
+          operands[1]
+        }
+        appended := call(function: "List.append", arguments: items + [operands[0], added])
         term := updated_root(mut t, mut f, place: arguments[0].value, new: appended)!
         f.next = after
         Ok([Entry { name: root.name, domain: root.domain, term, parts: None }])
@@ -6499,7 +6504,7 @@ fn effect_inside(
       _ => if f.discards_result && quiet(mut t, f, e, start)! {
         Ok([])
       } else {
-        unsupported("a call in a statement's place that is no push onto a list")
+        unsupported("a call in a statement's place that grows no list")
       },
     },
     If { condition, then, otherwise } => {

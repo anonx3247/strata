@@ -2072,7 +2072,7 @@ pub let WALK_PATH: s64 = 36
 /// The words of a walk record's header.
 let WALK_WORDS_USED: s64 = 39
 
-/// How a walk goes: a copy into `WALK_PAGES`; a survey of a value that may go with its heap; a freezing survey (a value frozen in place); a compacting copy; a value sealed for `arc` in place.
+/// How a walk goes: a copy into `WALK_PAGES`; a survey of a value that may go with its heap; a freezing survey (a value frozen in place); a compacting copy; a value sealed for `arc` in place; a check that each block a split task's part holds is held once (SPEC.md 9.6).
 pub let WALK_COPY: s64 = 0
 
 pub let WALK_SURVEY: s64 = 1
@@ -2082,6 +2082,8 @@ pub let WALK_FREEZE: s64 = 2
 pub let WALK_COMPACT: s64 = 3
 
 pub let WALK_ARC_SEAL: s64 = 4
+
+pub let WALK_HELD_ONCE: s64 = 5
 
 /// Counts and marks of a header word, read as the C runtime writes them: the count in the high half; the size, depth and marks in the low.
 let COUNT_IMMORTAL: s64 = -1
@@ -2528,6 +2530,9 @@ pub fn strata_copy_start(value, routine: s64) -> s64 {
   if mode == WALK_ARC_SEAL {
     return arc_seal_step(record, value)
   }
+  if mode == WALK_HELD_ONCE {
+    return held_once_step(record, value)
+  }
   freeze_step(record, value, routine)
 }
 
@@ -2818,6 +2823,19 @@ fn arc_seal_step(record, value: s64) -> s64 {
 }
 
 /// A step of a survey (`WALK_SURVEY`): a block the value holds is counted once, and gone into; it must be counted by the running task, at the depth 0. A static or frozen block, or a never-counted block of another heap (a frozen region's part, `result_region_parts_stay`), is left as it is.
+/// A step of a held-once check (`WALK_HELD_ONCE`): a block counted plainly with other holders fails the walk, else it is gone into. A cell, an atomically counted block and a static or frozen one are counted apart from any task, and are left as they are.
+fn held_once_step(record, value: s64) -> s64 {
+  count := header_word(value) >> 32
+  if count == COUNT_CELL || is_arc_count(count) || count == COUNT_IMMORTAL {
+    return 0
+  }
+  if count != 1 {
+    put(address: record, offset: WALK_FAILED, value: 1)
+    return 0
+  }
+  value
+}
+
 fn survey_step(record, value: s64) -> s64 {
   header := header_word(value)
   count := header >> 32
