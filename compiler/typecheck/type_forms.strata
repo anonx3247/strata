@@ -1,7 +1,7 @@
 //! The types a checker computes with, each held once: a type is its number in a table, so equal types are equal numbers.
 
 use syntax.tree.{Id, ParameterMode}
-use interning.table.{NodeId, Parts, Table, holds_node, intern}
+use interning.table.{NodeId, NODES_BOUND, Parts, Table, holds_node, node_of, intern}
 
 /// A type over the numbers of its parts.
 pub type TypeForm =
@@ -63,13 +63,51 @@ fn changed(_parts: []NodeId, _change: (NodeId) -> NodeId) -> []NodeId {
 /// Whether a type holds a variable: what settling has to look into.
 pub fn is_open(table: Table[TypeForm], type_: NodeId) -> Bool
   requires holds_node(table, id: type_) {
-  ?open
+  match node_of(table, id: type_) {
+    OpenForm { .. } => true,
+    form => parts_of(form).any(part -> holds_node(table, id: part) && is_open(table, type_: part)),
+  }
+}
+
+/// The types directly inside a type.
+pub fn parts_of(_form: TypeForm) -> []NodeId {
+  match _form {
+    NamedForm { arguments, .. } => arguments,
+    RecordForm { fields, .. } => [field.type_ for field in fields],
+    TupleForm { elements } => elements,
+    SumForm { members } => members,
+    FunctionForm { parameters, result } => [parameter.type_ for parameter in parameters] + [result],
+    RefinedForm { base, .. } => [base],
+    GenericForm { .. } => [],
+    ValueForm { .. } => [],
+    AnyValueForm => [],
+    OpenForm { .. } => [],
+  }
 }
 
 /// `type_` with each type parameter replaced by the argument at its index.
 pub fn instantiated(mut table: Table[TypeForm], type_: NodeId, arguments: []NodeId) -> NodeId
   requires holds_node(table, id: type_) {
-  ?instantiated
+  form := node_of(table, id: type_)
+  match form {
+    GenericForm { index } => return arguments.get(index) or type_,
+    _ => (),
+  }
+  mut given: Dict[NodeId, NodeId] = Dict {}
+  mut same := true
+  for part in parts_of(form) {
+    if holds_node(table, id: part) {
+      replaced := instantiated(mut table, type_: part, arguments)
+      if replaced != part {
+        same = false
+        mut given.insert(key: part, value: replaced)
+      }
+    }
+  }
+  if same || table.nodes.len() >= NODES_BOUND {
+    return type_
+  }
+  intern(mut table, node: form.with_parts(change: part -> given.get(part) or part))
 }
 
 /// A type with no type parameter is the same number after `instantiated`.
