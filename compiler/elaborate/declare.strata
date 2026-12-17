@@ -2057,7 +2057,6 @@ fn impl_definition(mut state: State, written: WrittenDefinition, id: Id) -> Decl
               mut with_derive := generic
               mut with_derive.bounds.push(DeriveBound { contract_: used_contract.key })
               state.generics[index] = with_derive
-              ()
             },
             None => (),
           }

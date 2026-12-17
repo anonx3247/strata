@@ -736,7 +736,6 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       )
       if at < texts.len() {
         texts[at] = global
-        ()
       }
     }
   }
@@ -772,7 +771,6 @@ fn built(part: ModulePlan, context: LlvmContext, module: LlvmModule) {
       )
       if at < integers.len() {
         integers[at] = global
-        ()
       }
     }
   }
@@ -977,7 +975,6 @@ fn block_order(code: Code) -> []usize {
   if count > 0 {
     mut stack.push((0, 0))
     seen[0] = true
-    ()
   }
   while stack.len() > 0 {
     (block, next) := stack.last() or (0, 0)
@@ -1093,14 +1090,12 @@ fn body(
   for at in 0..function.parameters.len() {
     if at < values.len() {
       values[at] = parameter(function: made, index: Int(at))
-      ()
     }
   }
   mut value_types: []ValueType = filled_list(count: values.len(), item: Word)
   for (at, taken) in function.parameters.enumerate() {
     if at < value_types.len() && (taken == Wide || is_vector(taken)) {
       value_types[at] = taken
-      ()
     }
   }
   for block in 0..block_count(code) {
@@ -1109,7 +1104,6 @@ fn body(
       given := gives_at(code, at)
       if defined < value_types.len() && (given == Wide || is_vector(given)) {
         value_types[defined] = given
-        ()
       }
     }
   }
@@ -1513,14 +1507,12 @@ fn slots_in_memory(code: Code) -> SlotsInMemory {
           if slot.value < code.header.slots {
             escaped[slot.value] = true
             kept[slot.value] = true
-            ()
           }
         },
         ReadSlotOpcode => {
           slot := SlotIndex(first_of(code, at))
           if slot.value < code.header.slots && written.item(slot.value) != block_number {
             kept[slot.value] = true
-            ()
           }
         },
         SwapSlotOpcode => {
@@ -1528,17 +1520,14 @@ fn slots_in_memory(code: Code) -> SlotsInMemory {
           if slot.value < code.header.slots {
             if written.item(slot.value) != block_number {
               kept[slot.value] = true
-              ()
             }
             written[slot.value] = block_number
-            ()
           }
         },
         WriteSlotOpcode => {
           slot := SlotIndex(first_of(code, at))
           if slot.value < code.header.slots {
             written[slot.value] = block_number
-            ()
           }
         },
         _ => {},

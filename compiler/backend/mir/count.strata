@@ -892,7 +892,6 @@ fn given_on_every_path(
           mask = mask | (bit_of.get(parameter) or 0)
         }
         gives[at] = mask
-        ()
       },
       None => {},
     }
@@ -906,7 +905,6 @@ fn given_on_every_path(
             mask = mask | (bit_of.get(parameter) or 0)
           }
           gives[call.block] = mask
-          ()
         },
         None => {},
       }
@@ -1572,7 +1570,6 @@ pub fn reach_of(
   for seed in seeds {
     if seed.value.value < values.len() {
       values[seed.value.value] = values.item(seed.value.value) | seed.mask
-      ()
     }
   }
   mut slots: []u64 = filled_list(count: routine.slots, item: 0)
@@ -3052,12 +3049,10 @@ fn uses_from(keys: []usize, places: []Place) -> Uses {
   for key in keys {
     count := starts.item(key + 1) + 1
     starts[key + 1] = count
-    ()
   }
   for key in 1..starts.len() {
     total := starts.item(key) + starts.item(key - 1)
     starts[key] = total
-    ()
   }
   mut next := starts
   mut placed := filled_list(count: places.len(), item: Place { block: 0, index: 0 })
@@ -3107,7 +3102,6 @@ fn pair_index(code: Code) -> PairIndex {
       next := successor_at(code, block, position)
       count := predecessors.item(next) + 1
       predecessors[next] = count
-      ()
     }
   }
   PairIndex { predecessors, removed: Set {}, reached: Dict {}, avoiding: Dict {}, writes: None }
@@ -3201,7 +3195,6 @@ fn slot_writes(code: Code) -> []usize {
         }
         total := writes.item(slot) + added
         writes[slot] = total
-        ()
       }
     }
   }
