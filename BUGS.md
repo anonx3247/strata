@@ -4,6 +4,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Backend
 
+- [ ] **`strata fmt` drops a `ValueIndex(...)` conversion.** `strata fmt compiler` reprints `compiler/backend/mir/count.strata`, in `without_passed_along` (around line 3243), and changes what the code means. Before: `|| source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)`. After: `|| source_slots(code, block, at: index, value: first_of(code, at)).len() > 0)`. The file was in canonical form on main, so `fmt --check` does not report it.
+  Where: the printer (`strata fmt`), a conversion call written as an argument inside a condition that spans several lines. Source: z3-keep PR (#1847). Confidence: sure (seen with the compiler built from that branch, 2026-12-17).
+
 - [ ] **six range checks in `backend.mir.count` are refuted by `verify`.** `tools/refresh-proofs.sh compiler backend.mir.count` refutes these obligations. Each stays a check at run time, and none has failed in a build.
   - `impl#53.next_block` (`self.block += 1`, around line 1095), nodes 121 and 122, integer in range: refuted when the walker's `block` is 18446744073709551615 (`usize`'s maximum), so `+ 1` overflows.
   - `place_key` (`_place.block * 4294967296 + _place.index`), node 7, integer in range: refuted with `block = 4294967296, index = 0`, so the product overflows `usize`. Nodes 10 and 11: refuted with `block = 1, index = 18446744069414584320`, so the sum overflows. A place's block and index have no bound below 2^32.
