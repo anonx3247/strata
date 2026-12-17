@@ -237,6 +237,43 @@ fn note_all(
   ()
 }
 
+/// Whether `term`, or the value of a definition it names (and so on through their values), holds `part`: a constant `normalize` can bring into `term` only when it does.
+pub fn reaches(environment: Environment, term: Term, part: Term) -> Bool {
+  mut waiting := [term]
+  mut seen: Set[usize] = empty_set()
+  while waiting.len() > 0 {
+    current := mut waiting.pop() or { return false }
+    if current == part {
+      return true
+    }
+    match current {
+      Constant(id) => {
+        if !seen.contains(id) {
+          mut seen.insert(id)
+          match constant_value(environment, id) {
+            Ok(Some(value)) => mut waiting.push(value),
+            _ => {},
+          }
+        }
+      },
+      Pi { domain, body } => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+      },
+      Lambda { domain, body } => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+      },
+      Apply { function, argument } => {
+        mut waiting.push(function)
+        mut waiting.push(argument)
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
 /// The functions `simplify` never opens to decide a choice inside: division, known by the division identity and the remainder's bounds, and `Integer.evaluated_into`, known by `Integer.evaluated_into_gives`, which `simplified` rewrites with once the statement holds it. On literals they compute.
 fn kept_folded(library: Library) -> []Term {
   mut kept: []Term = []

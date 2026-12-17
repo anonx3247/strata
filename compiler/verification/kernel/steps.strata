@@ -79,6 +79,7 @@ use verification.kernel.rewrite.{
   wanted_heads,
   Wanted,
   with_foldings,
+  reaches,
   equality_sides,
   abstracted,
   lowered,
@@ -3689,6 +3690,9 @@ fn put_facts(library: Library, goal: Goal) -> [](Term, Term) {
   same_law := table.get("List.at_or_with_at_same") or { return [] }
   below_law := table.get("List.at_or_with_at_below") or { return [] }
   above_law := table.get("List.at_or_with_at_above") or { return [] }
+  if !reaches(environment: library.environment, term: goal.statement, part: with_at) {
+    return []
+  }
   read := normalize(
     environment: library.environment,
     term:        goal.statement,
