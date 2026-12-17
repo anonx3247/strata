@@ -9,6 +9,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   - `place_key` (`_place.block * 4294967296 + _place.index`), node 7, integer in range: refuted with `block = 4294967296, index = 0`, so the product overflows `usize`. Nodes 10 and 11: refuted with `block = 1, index = 18446744069414584320`, so the sum overflows. A place's block and index have no bound below 2^32.
   - `is_after` (`reached.item(place.block)`), node 13, index in range: refuted with `place = { block: 0, index: 21238 }`, `stop = { block: 2437, index: 8855 }` and `reached` empty. Nothing ties `reached`'s length to the place's block.
 
+- [ ] **a field of a list's element is not a place.** `mut records: []Inner = [...]` then `mut records[0].items.push(at)` (with `Inner = { items: []Int, count: Int }`) checks, then `build` stops with "backend: a place that is not a variable, a field or an element". `mut lists[1].push(at)` and `add(inner: mut records[0], at)` build.
+  Where: `backend.lower.place_word`, a `FieldAccess` whose record is an element of a list. Source: held-twice branch. Confidence: sure (main at ad1a958ce, 2026-12-17).
 - [ ] **a list literal of wide integers crashes LLVM.** `for shift in [0, 1, 5]` with `shift` used as a `u128`, or `values: []s128 = [0, 1, -1]`, stops `strata build` with "a memory fault" inside LLVM's `computeKnownBits`, with the seed of main too. The native backend builds it, but the loop sees other values than the literal's.
   Where: lowering of a list literal of wide elements. Source: native-self branch. Confidence: sure (seed of main, 2026-12-16).
 - [ ] **a comprehension over a range with a `u32` end gives an empty list.** `n: u32 = 5` then `items := [x for x in 0..n]` gives `items.len() == 0`. `for _ in 0..n { count += 1 }` counts 5, and with `m: u64 = 3`, `[x for x in 0..m]` has 3 items. Worked around in `backend.native` with `0..usize(n)`.
@@ -68,6 +70,8 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
+- [ ] **a row bound from a table of a field loop is freed twice.** In `core/flat.strata` `references`, `row := table.get(self.tables)[row_place]` (`table` a field of `Tables[T, Kept]` in a field loop) and then `f.get(row)` for each of the row's fields panics "a block is used after it was freed" in `strata$release<record(…List u32…, …List u32…)>` for a node of two `u32` fields. The same reads written without the binding, `f.get(table.get(self.tables)[row_place])`, work.
+  Where: lowering, counting of a value read through `Field.get` and an index and then bound. Source: store-flat (flat-references). Confidence: sure (examples/run/flat_references, main 1fc0fcb02, 2026-12-17).
 - [ ] **the accepted sample `duties` is refused.** `elaborate_samples/accepted/duties.strata` line 83: "`checksum` keeps its parameter `_buffer` (it stores, sends, returns or moves it): write `move other` to give `other` away", so `the_accepted_samples_elaborate` and `the_round_trip_laws_hold_for_the_accepted_samples` (`strata test compiler accepted --integration`) fail.
   Where: the keeps-its-parameter check in elaborate, or the sample. Source: front-end profiling. Confidence: sure (main 4221d79a6, 2026-12-17).
 - [ ] **the checker infers a type parameter from a field loop's own type.** In `flat.empty()`, `Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields }` was accepted: the value's expected type was the loop field's own type, and `no_rows[T]()` took `T` to be that field type, not the row type, with no error.
