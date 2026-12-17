@@ -6,6 +6,7 @@
 #           README.md says how to make one from nothing.
 #   stage 1 the seed builds compiler   -> target/stage1/strata
 #   stage 2 stage 1 builds it                    -> target/strata
+#   then stage 2 builds it again linked whole (`--whole`) -> target/strata
 #   The LLVM texts of the two stages must be the same bytes. When the seed is
 #   an older compiler they may differ; then stage 3 (stage 2 builds it) must
 #   give stage 2's text, else stage 4 (stage 3 builds it) must give stage 3's,
@@ -93,6 +94,13 @@ else
   echo "unstable: the native-built compiler gives other LLVM text than stage 2 ($target/native/again/strata.ll)"
   exit 1
 fi
+# The fixed point is of the module-by-module (dev) build; the compiler kept is
+# stage 2 built again linked whole (`--whole`): LLVM's passes over the whole
+# program, inlining across modules. target/strata.ll stays stage 2's text.
+mkdir -p "$target/whole"
+step "stage 2 builds itself linked whole" run "${STRATA_WHOLE_MB:-12000}" 900 "$target/strata" build "$source" \
+  --core "$root/core" --std "$root/std" --runtime "$root/runtime/runtime.c" --whole -o "$target/whole/strata"
+mv "$target/whole/strata" "$target/strata"
 # The shared seed serves every worktree, so a branch's build never replaces
 # it: only STRATA_UPDATE_SEED=1 does (run from main after a merge).
 if [ "${STRATA_UPDATE_SEED:-0}" = 1 ]; then

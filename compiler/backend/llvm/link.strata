@@ -306,7 +306,7 @@ fn linking_folder(_output: String) -> String {
   _output + ".linking"
 }
 
-/// The passes of a release build over the whole program, the runtime in it (SPEC.md 14.5, link-time optimisation): `always_on_passes`, then the unused dropped. No symbol is made internal: the runtime names a call by its routine's symbol (`dladdr`), which sees only global ones.
+/// The passes of a release build over the whole program, the runtime in it (SPEC.md 14.5, link-time optimisation): `always_on_passes`, LLVM's `default<O2>`, then the unused dropped. No symbol is made internal: the runtime names a call by its routine's symbol (`dladdr`), which sees only global ones.
 fn whole_program_passes() -> String {
   always_on_passes() + ",default<O2>,globaldce"
 }

@@ -568,6 +568,8 @@ type Command =
     debug: Bool,
     /// Verify first (Z3 too), link the program whole and drop what nothing reaches.
     release: Bool,
+    /// Link the program whole as `--release` does, LLVM's passes inlining across modules, without verifying first: the checks left out are those strata.proofs proves.
+    whole: Bool,
     /// Also write the LLVM IR as built, before LLVM's passes, beside the program.
     emit_llvm: Bool,
     /// Results as JSON, one object a line.
