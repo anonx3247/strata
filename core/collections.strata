@@ -104,20 +104,20 @@ fn payload_store[S](_value: S, _block, _start: s64) -> s64 {
   ?primitive
 }
 
-/// The value of a made sum whose member is the one at `_place` and whose words are in the list block at `_block`, from item `_start` on. The backend gives its code.
-fn payload_load[S](_place, _block, _start: s64) -> S {
+/// The value of a made sum whose member is the one at `_place` and whose words start at the address `_address`. The backend gives its code: a load for each word the widest member takes, of which those the reader uses are kept, so as many words from there on are readable (`PAYLOAD_ROOM`); those past the member's own hold anything.
+pub fn payload_at[S](_place, _address: s64) -> S {
   ?primitive
 }
 
-/// The value of a made sum in `_kept`, item `_index`, whose member is the one at `_place`. The backend gives its code.
-fn payload_kept[S](_place, _block, _index: s64) -> S {
+/// The address of the words after the tag of item `_index` of `_kept`. The backend gives its code.
+pub fn kept_address[S](_kept: []S, _index: s64) -> s64 {
   ?primitive
 }
 
-/// The most words a member of a sum held in place takes.
-let PAYLOAD_ROOM: s64 = 5
+/// The most words a member of a made sum held in place takes.
+let PAYLOAD_ROOM: s64 = 11
 
-/// Adds the first `width` words of `_value`'s member at the end of `_words`, with room after them for the words of any member (`payload_in_words` reads that many), and gives the place of the first.
+/// Adds the first `width` words of `_value`'s member at the end of `_words`, with room after them for the words of any member (`payload_at` reads that many), and gives the place of the first.
 pub fn add_payload[S](mut _words: []s64, _value: S, width: s64) -> s64 {
   start := count_of(_words)
   if !has_room(_words, total: start.wrapping_add(PAYLOAD_ROOM)) {
@@ -128,24 +128,24 @@ pub fn add_payload[S](mut _words: []s64, _value: S, width: s64) -> s64 {
   start
 }
 
-/// The value whose words `add_payload` put at `_start` of `_words`, its member the one at `_place`.
-pub fn payload_in_words[S](_place: s64, _words: []s64, _start: s64) -> S {
-  lent(payload_load(_place, word_of(_words), _start))
-}
+/// The items `push_ahead` and `make_readable` keep room for after a list's last: those of two words that `PAYLOAD_ROOM` words may reach.
+let READABLE: s64 = 6
 
-/// The item `_index` of `_kept`, its member the one at `_place`.
-pub fn payload_in_kept[S](_place: s64, _kept: []S, _index: s64) -> S {
-  lent(payload_kept(_place, word_of(_kept), _index))
-}
-
-/// Adds an item at the end of a list, with room far ahead (`make_room_ahead`).
+/// Adds an item at the end of a list, with room far ahead (`make_room_ahead`), and after it for `READABLE` more.
 pub fn push_ahead[T](mut _list: []T, _item: T) {
   count := count_of(_list)
-  if !has_room(_list, total: count.wrapping_add(1)) {
-    mut _list.make_room_ahead(added: 1)
+  if !has_room(_list, total: count.wrapping_add(READABLE + 1)) {
+    mut _list.make_room_ahead(added: READABLE + 1)
   }
   item_store(buffer: items_of(_list), index: count, value: _item)
   _ := runtime_store(address: word_of(_list), offset: 0, value: count.wrapping_add(1))
+}
+
+/// Makes the list's block its own, with room for `READABLE` items after its last.
+pub fn make_readable[T](mut _list: []T) {
+  if !has_room(_list, total: count_of(_list).wrapping_add(READABLE)) {
+    mut _list.make_room_ahead(added: READABLE)
+  }
 }
 
 /// Whether a list may grow to `total` items where it is: its block counted once, with room for them.
@@ -155,8 +155,21 @@ fn has_room[T](_list: []T, total: s64) -> Bool {
     && total <= runtime_load(address: word_of(_list), offset: 1)
 }
 
-/// The items from which `make_room_ahead` takes room far ahead.
-let AHEAD_FROM: s64 = 1024
+/// The bytes a list's block takes beside its items, rounded up: its count of holders, its length and its room.
+let BLOCK_HEADER: s64 = 32
+
+/// The first block size of at least `needed` bytes of those `make_room_ahead` takes: each four times the one before up to 8 KiB, then 256 times: such a block is mapped on its own, the system gives it a page of memory only once it is written, and takes it all back when it is freed.
+fn ahead_bytes(needed: s64) -> s64 {
+  mut bytes: s64 = 128
+  while bytes < needed {
+    bytes *= if bytes < 8192 {
+      4
+    } else {
+      256
+    }
+  }
+  bytes
+}
 
 /// Whether a _list's block may be changed where it is: one place holds it (`counted_once`, else the runtime's `held_once`) and the running task owns it.
 fn changeable[T](_list: []T) -> Bool {
@@ -223,15 +236,15 @@ pub fn packed_size[T](_buffer: Buffer[T]) -> s64 where 0 < it <= 16 {
   ?primitive
 }
 
-/// How many bits a list's buffer holds each item in (SPEC.md 10.2): `N` for a machine integer of `N` bits, `N` below 64; 64 times its words for a value the backend holds in place in several words (at most 8); else 64. The backend gives its code.
-pub fn item_bits[T](_buffer: Buffer[T]) -> s64 where 1 <= it <= 512 {
+/// How many bits a list's buffer holds each item in (SPEC.md 10.2): `N` for a machine integer of `N` bits, `N` below 64; 64 times its words for a value the backend holds in place in several words (at most 12); else 64. The backend gives its code.
+pub fn item_bits[T](_buffer: Buffer[T]) -> s64 where 1 <= it <= 768 {
   ?primitive
 }
 
 /// The words a buffer of `room` items of `width` bits takes, its two header words with them, and a word after the items when they don't lie on bytes: the backend reads such an item with one load of the eight bytes from the byte it starts in. A room of `MEMORY_BOUND` items or more gives `MEMORY_BOUND` words, more than an allocation can give.
 fn buffer_words(
   room: s64 where it >= 0 && it <= 9223372036854775805,
-  width: s64 where 1 <= it <= 512,
+  width: s64 where 1 <= it <= 768,
 ) -> s64 {
   if room >= MEMORY_BOUND {
     return MEMORY_BOUND
@@ -251,7 +264,7 @@ let TAPER_ROOM: s64 = 256
 fn tapered_room(
   count: s64 where it >= TAPER_ROOM,
   total: s64 where it >= 0 && it <= 4611686018427387903,
-  width: s64 where 1 <= it <= 512,
+  width: s64 where 1 <= it <= 768,
 ) -> s64 where it >= total {
   mut room := count
   while room < total
@@ -276,7 +289,7 @@ fn tapered_room(
 }
 
 /// The bytes that hold the first `count` items of `width` bits each: the last one cut through when it ends inside a byte. A count of `MEMORY_BOUND` or more, which no buffer holds, gives `MEMORY_BOUND`.
-fn item_bytes(count: s64 where it >= 0, width: s64 where 1 <= it <= 512) -> s64 where it >= 0 {
+fn item_bytes(count: s64 where it >= 0, width: s64 where 1 <= it <= 768) -> s64 where it >= 0 {
   if count >= MEMORY_BOUND {
     return MEMORY_BOUND
   }
@@ -778,15 +791,11 @@ impl[T] []T {
     }
     set_count(mut self, count + added)
   }
-  /// Makes the list's block its own, with room for `added` more items: four times its items while it is small, then sixty-four times, as the system gives a page of memory only once it is written: fewer blocks are left behind.
+  /// Makes the list's block its own, with room for `added` more items and far ahead: in a block of `ahead_bytes`, a size lists of any item share, so a block one leaves behind serves another.
   fn make_room_ahead(mut self, added: s64 where 0 <= it <= 16) {
-    count := count_of(self)
-    ahead := if count < AHEAD_FROM {
-      count * 4 + added
-    } else {
-      count * 64
-    }
-    mut self.make_room(total: ahead)
+    width := item_bits(items_of(self))
+    bytes := ahead_bytes(needed: (count_of(self) + added) * width / 8 + BLOCK_HEADER)
+    mut self.make_room(total: (bytes - BLOCK_HEADER) * 8 / width)
   }
   /// Makes the list's block its own, with room for `total` items: grown or copied when it is not.
   fn make_room(mut self, total: s64 where it >= 0 && it <= 4611686018427387903) {

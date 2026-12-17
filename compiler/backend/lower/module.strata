@@ -3595,6 +3595,11 @@ fn sum_limit() -> usize {
   6
 }
 
+/// The most words a made sum held in place takes, its tag word included: a tree's nodes (`flat.View`) are read in place, and only the words an arm uses are loaded.
+fn made_sum_limit() -> usize {
+  12
+}
+
 /// The sum a member or an atom is of, or a sum written in place listing only members of one sum, or the type itself.
 fn sum_of(l: Lowering, type_: Expression) -> Expression {
   match type_.form {
@@ -3918,7 +3923,7 @@ fn stored_words(mut l: Lowering, type_: Expression) -> usize {
   }
 }
 
-/// The words of each made sum whose members are all made, by the key of its first member (`made_words`): its tag and its widest member's fields, 0 when a member's fields can't be held so or it takes more than `sum_limit` words.
+/// The words of each made sum whose members are all made, by the key of its first member (`made_words`): its tag and its widest member's fields, 0 when a member's fields can't be held so or it takes more than `made_sum_limit` words.
 fn made_sum_words(mut l: Lowering) -> Dict[Id, usize] {
   mut found: Dict[Id, usize] = Dict {}
   for made_type in l.index.made.values() {
@@ -3949,7 +3954,7 @@ fn made_sum_words(mut l: Lowering) -> Dict[Id, usize] {
           }
           mut found.insert(
             key:   first.id,
-            value: if fits && !boxed && widest > 0 && widest + 1 <= sum_limit() {
+            value: if fits && !boxed && widest > 0 && widest + 1 <= made_sum_limit() {
               widest + 1
             } else {
               0
@@ -8877,29 +8882,24 @@ fn lower_payload(
       }
       emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
     },
-    _ => {
-      whole := name == "payload_kept"
-      address := item_start(
-        mut f,
-        block: second,
-        width: if whole {
-          held.max(1)
-        } else {
-          1
-        },
-        index: third,
-      )
+    "kept_address" => {
+      item := item_start(mut f, block: first, width: held.max(1), index: second)
       if held == 0 {
-        return emit_load(b: mut f.builder, gives: Word, address, offset: 0)
+        return item
       }
-      before: usize = if whole {
-        0
-      } else {
-        1
+      tag_bytes := constant(b: mut f.builder, value: 8)
+      operate(mut f, operator: WrappingAdd, left: item, right: tag_bytes)
+    },
+    _ => {
+      if held == 0 {
+        return emit_load(b: mut f.builder, gives: Word, address: second, offset: 0)
       }
-      mut parts := [member_tag_at(mut l, mut f, made_sum: plain, place: first)]
-      for at in 1..held {
-        mut parts.push(emit_load(b: mut f.builder, gives: Word, address, offset: at - before))
+      mut parts := [
+        member_tag_at(mut l, mut f, made_sum: plain, place: first),
+        emit_load(b: mut f.builder, gives: Word, address: second, offset: 0),
+      ]
+      for at in 2..held {
+        mut parts.push(emit_load(b: mut f.builder, gives: Word, address: second, offset: at - 1))
       }
       emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
     },
@@ -12116,10 +12116,10 @@ fn lower_call(
             )
           } else if ["member_shape", "payload_word", "payload_store"].contains(name) {
             lower_payload(mut l, mut f, name, made_sum: subject, values)
-          } else if name == "some_in_words" || name == "some_kept" {
+          } else if ["some_in_words", "some_kept", "kept_address"].contains(name) {
             made_sum := type_arguments(subject).get(0) or unknown_type()
             lower_payload(mut l, mut f, name, made_sum, values)
-          } else if ["payload_of_word", "payload_load", "payload_kept"].contains(name) {
+          } else if ["payload_of_word", "payload_at"].contains(name) {
             made_sum := concrete(mut l, type_: expression.type_)
             lower_payload(mut l, mut f, name, made_sum, values)
           } else if name == "packed_size" || name == "packed_load" || name == "packed_store" {

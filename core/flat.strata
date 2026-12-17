@@ -9,11 +9,12 @@ use collections.{
   payload_word,
   payload_of_word,
   add_payload,
-  payload_in_words,
-  payload_in_kept,
+  payload_at,
+  kept_address,
+  make_readable,
   push_ahead,
 }
-use runtime.{lent, word_of, value_of}
+use runtime.{lent, runtime_load, word_of, value_of}
 
 /// The types of `root`'s family (SPEC.md 12.13): `root`, and each record or sum it reaches through fields, members, list elements and options whose values may nest without bound. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
@@ -391,6 +392,9 @@ pub type Flat[T, Kept] = {
 /// A node (SPEC.md 12.13): `head` has its kind in bits 0 to 15 and the count of its words in `words` in bits 16 to 19, bits 62 and 63 set where its fields are not `payload` itself, and bit 61 too where the node is in `kept`. `payload` is its fields, when they take a word at most, else where they start in `words`, or the node's place in `kept`.
 pub type Node = { pub head: s64, pub payload: s64 }
 
+/// The bytes a node takes in `nodes`.
+let NODE_BYTES: s64 = 16
+
 /// The mark of a node whose fields are in `words`, and that of one in `kept`.
 let IN_WORDS: s64 = -4611686018427387904
 
@@ -400,7 +404,7 @@ let IN_KEPT: s64 = -2305843009213693952
 let KEPT_BIT: s64 = 2305843009213693952
 
 /// Stops the program for a node read past the end of a tree of `nodes`. `at` loads `nodes` beside the count for it, so one instruction loads both.
-fn read_past(nodes: []Node) {
+fn read_past(nodes: []Node) -> Never {
   if nodes.len() == 0 {
     panic("a node read in a tree with none")
   }
@@ -564,20 +568,24 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
     if word_of(key) >= self.count {
       read_past(nodes)
     }
-    node := nodes.loop_item(usize(key))
+    node := word_of(nodes).wrapping_add(word_of(key).wrapping_mul(NODE_BYTES))
+    head := runtime_load(address: node, offset: 2)
     if !(some_in_words(self.kept) || some_kept(self.kept)) {
-      return lent(payload_of_word(node.head, node.payload))
+      return lent(payload_of_word(head, runtime_load(address: node, offset: 3)))
     }
-    kind := kind_of(head: node.head)
-    if node.head >= 0 {
-      return lent(payload_of_word(kind, node.payload))
+    mut fields := node.wrapping_add(24)
+    if head < 0 {
+      place := runtime_load(address: node, offset: 3)
+      fields = if !some_kept(self.kept) || head & KEPT_BIT == 0 {
+        word_of(self.words).wrapping_add(16).wrapping_add(place.wrapping_mul(8))
+      } else {
+        kept_address(self.kept, place)
+      }
     }
-    if !some_kept(self.kept) || node.head & KEPT_BIT == 0 {
-      return lent(payload_in_words(kind, self.words, node.payload))
-    }
-    lent(payload_in_kept(kind, self.kept, node.payload))
+    kind_of(head) |> payload_at(fields) |> lent
   }
   fn set(mut self, key: u32, value: View[T, Kept]) {
+    make_readable(mut self.nodes)
     former := self.nodes[usize(key)]
     if former.head >= IN_KEPT && former.head < 0 && member_shape(value) == KEPT_PAYLOAD {
       place: usize = value_of(former.payload)
