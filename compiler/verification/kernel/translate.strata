@@ -231,7 +231,7 @@ type InvariantLoop = {
 /// What has been translated so far: the library, and what each key became.
 pub type Translator = {
   pub library: Library,
-  index:       Index,
+  index:       Arc[Index],
   types:       Dict[String, TypeInfo],
   members:     Dict[String, MemberInfo],
   functions:   Dict[String, String],
@@ -466,7 +466,9 @@ pub fn translator_from(_packages: []Package, library: Library) -> Translator {
   }
   Translator {
     library,
-    index,
+    index: arc {
+      index
+    },
     types,
     members,
     functions: Dict {},
