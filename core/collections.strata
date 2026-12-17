@@ -99,12 +99,12 @@ pub fn payload_of_word[S](_place, _word: s64) -> S {
   ?primitive
 }
 
-/// Writes the words after the tag of a made sum's value, as many as the widest member takes (at most `PAYLOAD_ROOM`), into the list block at `_block`, from item `_start` on. The backend gives its code.
+/// Writes the words after the tag of a made sum's value, as many as the widest member takes (at most `WORDS_AHEAD`), into the list block at `_block`, from item `_start` on. The backend gives its code.
 fn payload_store[S](_value: S, _block, _start: s64) -> s64 {
   ?primitive
 }
 
-/// The value of a made sum whose member is the one at `_place` and whose words start at the address `_address`. The backend gives its code: a load for each word the widest member takes, of which those the reader uses are kept, so as many words from there on are readable (`PAYLOAD_ROOM`); those past the member's own hold anything.
+/// The value of a made sum whose member is the one at `_place` and whose words start at the address `_address`. The backend gives its code: a load for each word the widest member takes, of which those the reader uses are kept, so as many words from there on are readable (`WORDS_AHEAD`); those past the member's own hold anything.
 pub fn payload_at[S](_place, _address: s64) -> S {
   ?primitive
 }
@@ -115,36 +115,41 @@ pub fn kept_address[S](_kept: []S, _index: s64) -> s64 {
 }
 
 /// The most words a member of a made sum held in place takes.
-let PAYLOAD_ROOM: s64 = 11
+pub let WORDS_AHEAD: s64 = 11
 
 /// Adds the first `width` words of `_value`'s member at the end of `_words`, with room after them for the words of any member (`payload_at` reads that many), and gives the place of the first.
 pub fn add_payload[S](mut _words: []s64, _value: S, width: s64) -> s64 {
   start := count_of(_words)
-  if !has_room(_words, total: start.wrapping_add(PAYLOAD_ROOM)) {
-    mut _words.make_room_ahead(added: PAYLOAD_ROOM)
+  if !has_room(_words, total: start.wrapping_add(WORDS_AHEAD)) {
+    mut _words.make_room_ahead(added: WORDS_AHEAD)
   }
   _ := payload_store(_value, word_of(_words), start)
   _ := runtime_store(address: word_of(_words), offset: 0, value: start.wrapping_add(width))
   start
 }
 
-/// The items `push_ahead` and `make_readable` keep room for after a list's last: those of two words that `PAYLOAD_ROOM` words may reach.
-let READABLE: s64 = 6
+/// The items `push_ahead` keeps room for after a list's last: those of two words that `WORDS_AHEAD` words may reach.
+pub let NODES_AHEAD: s64 = 6
 
-/// Adds an item at the end of a list, with room far ahead (`make_room_ahead`), and after it for `READABLE` more.
+/// Adds an item at the end of a list, with room far ahead (`make_room_ahead`), and after it for `NODES_AHEAD` more.
 pub fn push_ahead[T](mut _list: []T, _item: T) {
   count := count_of(_list)
-  if !has_room(_list, total: count.wrapping_add(READABLE + 1)) {
-    mut _list.make_room_ahead(added: READABLE + 1)
+  if !has_room(_list, total: count.wrapping_add(NODES_AHEAD + 1)) {
+    mut _list.make_room_ahead(added: NODES_AHEAD + 1)
   }
   item_store(buffer: items_of(_list), index: count, value: _item)
   _ := runtime_store(address: word_of(_list), offset: 0, value: count.wrapping_add(1))
 }
 
-/// Makes the list's block its own, with room for `READABLE` items after its last.
-pub fn make_readable[T](mut _list: []T) {
-  if !has_room(_list, total: count_of(_list).wrapping_add(READABLE)) {
-    mut _list.make_room_ahead(added: READABLE)
+/// `_list` with room for `ahead` items after its last, so that `payload_at` may read past it: as it is when its block has that room, whoever holds it, else in a block with it.
+pub fn readable[T](_list: []T, ahead: s64 where 0 <= it <= 16) -> []T {
+  if word_of(_list) == 0
+    || runtime_load(address: word_of(_list), offset: 1) >= count_of(_list).wrapping_add(ahead) {
+    _list
+  } else {
+    mut held := _list
+    mut held.make_room_ahead(added: ahead)
+    held
   }
 }
 

@@ -7,6 +7,35 @@ type Number =
   | Small(Int)
   | Large([]u8)
 
+/// A chain of words, its nodes plain words alone.
+type Chain =
+  | End
+  | Link { value: s64, next: Chain }
+  | Wide { a: s64, b: s64, c: s64, next: Chain }
+
+/// The sum of a chain's values.
+fn length(tree: Flat[Chain, Never], id: u32) -> s64 {
+  match tree[id] {
+    End => 0,
+    Link { value, next } => value + length(tree, id: next),
+    Wide { a, b, c, next } => a * b + c + length(tree, id: next),
+  }
+}
+
+/// A chain written as its lists of words and read back.
+fn read_back() -> String {
+  mut tree: Flat[Chain, Never] = empty()
+  mut last: u32 = mut tree.push(node: End)
+  for at in 0..700 {
+    last = mut tree.push(node: Link { value: at, next: last })
+    last = mut tree.push(node: Wide { a: 2, b: at, c: -1, next: last })
+  }
+  columns := tree.columns() or { return "some node is kept" }
+  mut again: Flat[Chain, Never] = of_columns(columns)
+  again[last] = End
+  f"{length(tree, id: last)} {length(tree: again, id: last)} {length(tree: again, id: last - 1)} {again.len()}"
+}
+
 /// An expression of numbers.
 type Formula =
   | Literal { place: u32, number: Number }
@@ -46,6 +75,7 @@ fn renamed(tree: Flat[Formula, Never], id: u32) -> String {
 }
 
 fn main(cap console: Console) {
+  console.print(read_back())
   mut tree: Flat[Formula, Never] = empty()
   small: u32 = mut tree.push(node: Literal { place: 3, number: Small(2 ** 80) })
   large: u32 = mut tree.push(node: Literal { place: 4, number: Large([1, 2, 3]) })

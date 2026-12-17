@@ -11,7 +11,9 @@ use collections.{
   add_payload,
   payload_at,
   kept_address,
-  make_readable,
+  readable,
+  NODES_AHEAD,
+  WORDS_AHEAD,
   push_ahead,
 }
 use runtime.{lent, runtime_load, word_of, value_of}
@@ -459,7 +461,28 @@ pub fn empty[T, Kept]() -> Flat[T, Kept] {
   Flat { count: 0, nodes: [], words: [], kept: [], children: [] }
 }
 
+/// A tree's lists that hold plain words alone, to write to a file and map back (`columns`, `of_columns`).
+pub type Columns = { pub nodes: []Node, pub words: []s64, pub children: []u32 }
+
+/// The tree `columns` were taken from, in the same layout of `T`'s kinds. A list with room after its items (`readable`) is kept as it is, a mapped one too; any other is copied.
+pub fn of_columns[T, Kept](columns: Columns) -> Flat[T, Kept] {
+  Flat {
+    count: word_of(columns.nodes.len()),
+    nodes: readable(columns.nodes, ahead: NODES_AHEAD),
+    words: readable(columns.words, ahead: WORDS_AHEAD),
+    kept: [],
+    children: columns.children,
+  }
+}
+
 impl[T, Kept] Flat[T, Kept] {
+  /// The tree's lists of plain words, none when a node is in `kept`.
+  pub fn columns(self) -> Columns? {
+    if self.kept.len() > 0 {
+      return None
+    }
+    Columns { nodes: self.nodes, words: self.words, children: self.children }
+  }
   /// How many nodes the tree holds.
   pub fn len(self) -> usize {
     value_of(self.count)
@@ -585,7 +608,6 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
     kind_of(head) |> payload_at(fields) |> lent
   }
   fn set(mut self, key: u32, value: View[T, Kept]) {
-    make_readable(mut self.nodes)
     former := self.nodes[usize(key)]
     if former.head >= IN_KEPT && former.head < 0 && member_shape(value) == KEPT_PAYLOAD {
       place: usize = value_of(former.payload)
@@ -597,6 +619,7 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
     } else {
       self.nodes[usize(key)] = mut self.placed(node: value)
     }
+    self.nodes = readable(self.nodes, ahead: NODES_AHEAD)
   }
 }
 
