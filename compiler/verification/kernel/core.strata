@@ -1223,17 +1223,13 @@ fn applied_type(
 
 /// `body`, under `depth` binders inside binders whose values are `values` (the outermost first), with each of those values put in: `instantiate` once per value, the innermost binder's last, in one walk.
 pub fn instantiate_all(body: Term, values: []Term, depth: usize) -> Term {
-  count := values.len()
-  if count == 0 {
-    return body
-  }
   match body {
     Variable(index) => if index < depth {
       body
-    } else if index < depth + count {
-      lift(term: values[count - 1 - (index - depth)], amount: depth, cutoff: 0)
+    } else if index - depth < values.len() {
+      lift(term: values[values.len() - 1 - (index - depth)], amount: depth, cutoff: 0)
     } else {
-      Variable(index - count)
+      Variable(index - values.len())
     },
     Pi { domain, body: inner } => Pi {
       domain: instantiate_all(body: domain, values, depth),
@@ -1250,6 +1246,81 @@ pub fn instantiate_all(body: Term, values: []Term, depth: usize) -> Term {
     _ => body,
   }
 }
+
+/// `instantiate_all` with one value, at the variable the value replaces: the value lifted over the `depth` binders.
+law instantiate_all_one_at(index: usize, value: Term, depth: usize)
+  requires index == depth
+  holds instantiate_all(body: Variable(index), values: [value], depth)
+    == lift(term: value, amount: depth, cutoff: 0)
+  by simplify
+
+/// `instantiate_all` with one value is `substituted`. The bounds keep every `depth + 1` of the walk, and the lift of `value`, in `usize`.
+law instantiate_all_one_substituted(body, value: Term, depth: usize)
+  requires depth.to_int() + node_count(term: body) < 18446744073709551616
+    && node_count(term: value) < 18446744073709551616
+  holds instantiate_all(body, values: [value], depth) == substituted(body, value, depth)
+  by {
+    match body {
+      Variable(index) => {
+        if index == depth {
+          calc {
+            instantiate_all(body: Variable(index), values: [value], depth)
+            == lift(term: value, amount: depth, cutoff: 0) by instantiate_all_one_at(
+              index,
+              value,
+              depth,
+            )
+            == shifted(term: value, amount: depth, cutoff: 0) by lift_is_shifted(
+              term:   value,
+              amount: depth,
+              cutoff: 0,
+            )
+            == substituted(body: Variable(index), value, depth) by simplify
+          }
+        } else {
+          if depth < index {
+            simplify
+          } else {
+            simplify
+          }
+        }
+      },
+      Pi { domain, body: body_ } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body_)
+        instantiate_all_one_substituted(body: domain, value, depth)
+        instantiate_all_one_substituted(body: body_, value, depth: depth + 1)
+        simplify
+      },
+      Lambda { domain, body: body_ } => {
+        node_count_positive(term: domain)
+        node_count_positive(term: body_)
+        instantiate_all_one_substituted(body: domain, value, depth)
+        instantiate_all_one_substituted(body: body_, value, depth: depth + 1)
+        simplify
+      },
+      Apply { function, argument } => {
+        node_count_positive(term: function)
+        node_count_positive(term: argument)
+        instantiate_all_one_substituted(body: function, value, depth)
+        instantiate_all_one_substituted(body: argument, value, depth)
+        simplify
+      },
+      _ => compute,
+    }
+  }
+
+/// `instantiate_all` with one value is `instantiate`.
+law instantiate_all_one(body, value: Term, depth: usize)
+  requires depth.to_int() + node_count(term: body) < 18446744073709551616
+    && node_count(term: value) < 18446744073709551616
+  holds instantiate_all(body, values: [value], depth) == instantiate(body, value, depth)
+  by {
+    instantiate_all_one_substituted(body, value, depth)
+    instantiate_changed_is_substituted(body, value, depth)
+    unfold instantiate
+    simplify
+  }
 
 /// The type of `term`, or why it has none.
 pub fn infer(
