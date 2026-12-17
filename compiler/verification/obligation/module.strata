@@ -25,6 +25,8 @@ pub type ObligationKind =
   | RequiresCanBeMet
   | EnsuresSaysSomething
   | LanesHold
+  | TasksApart { pub callee: String }
+  | TaskInFootprint { pub callee: String }
 
 /// The check a failed run stopped at, as far as the run says: an `assert` by its node, the `ensures` of a function, the refinement of its result (an `ensures` of the result alone is kept as one), or at a call's node the callee's `requires` or a refined parameter of it. `definition` is the key of the function the check is an obligation of.
 pub type FailedCheck =
@@ -124,6 +126,8 @@ pub fn kind_text(_kind: ObligationKind) -> String {
     RequiresCanBeMet => "requires can be met",
     EnsuresSaysSomething => "ensures says something",
     LanesHold => "lanes on hold",
+    TasksApart { callee } => f"tasks of {callee} apart",
+    TaskInFootprint { callee } => f"{callee} within its footprint",
   }
 }
 
@@ -182,6 +186,8 @@ pub fn kind_code(_kind: ObligationKind) -> (Int, String) {
     RequiresCanBeMet => (16, ""),
     EnsuresSaysSomething => (17, ""),
     LanesHold => (18, ""),
+    TasksApart { callee } => (19, callee),
+    TaskInFootprint { callee } => (20, callee),
   }
 }
 
@@ -225,6 +231,10 @@ pub fn kind_from(number: Int, named: String) -> ObligationKind? {
     EnsuresSaysSomething
   } else if number == 18 {
     LanesHold
+  } else if number == 19 {
+    TasksApart { callee: named }
+  } else if number == 20 {
+    TaskInFootprint { callee: named }
   } else {
     None
   }
