@@ -804,7 +804,11 @@ fn meets(mut state: State, declared: Type, bound: world.Bound, depth: Int) -> Bo
         }
         for place in state.world.impls_of.get(implemented) or [] {
           match state.world.impls.get(place) {
-            Some(implementation) => {
+            Some(implementation) => if !named_apart(
+              known:    state.world,
+              receiver: subject,
+              target:   implementation.target,
+            ) {
               at := types.mark(solver: mut state.solver)
               instantiation := fresh_in(solver: mut state.solver, count: implementation.generics)
               met := targets(
@@ -5336,7 +5340,11 @@ fn methods_of(mut state: State, receiver: Type, name: String, only: Id?) -> []Me
     for own in state.world.own_methods.get(name) or [] {
       match state.world.impls.get(own.implementation) {
         Some(implementation) => match state.world.functions.get(own.method) {
-          Some(info) => {
+          Some(info) => if !named_apart(
+            known:    state.world,
+            receiver: subject,
+            target:   implementation.target,
+          ) {
             at := types.mark(solver: mut state.solver)
             instantiation := fresh_in(solver: mut state.solver, count: info.generics)
             if targets(
