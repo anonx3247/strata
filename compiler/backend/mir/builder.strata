@@ -92,6 +92,7 @@ use backend.mir.{
   pushed_compare,
   pushed_overflows,
   pushed_float_rounded,
+  pushed_float_bits,
   pushed_float_function,
   pushed_bit_word,
   pushed_on_vectors,
@@ -500,7 +501,11 @@ pub fn emit_float_bits(
   format: Int,
   into_bits: Bool,
 ) -> ValueIndex {
-  emit(mut b, gives, operation: FloatBits { value, format, into_bits })
+  settled := gives
+  type_ := type_number(code: mut b.code, type_: settled)
+  made := started(mut b, type_)
+  pushed_float_bits(code: mut b.code, defines: made.value, gives: type_, value, format, into_bits)
+  made
 }
 
 /// Adds a `FloatFunction` giving `gives` to the open block; the value it defines.
