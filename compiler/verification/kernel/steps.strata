@@ -79,6 +79,7 @@ use verification.kernel.rewrite.{
   wanted_heads,
   Wanted,
   with_foldings,
+  reaches,
   equality_sides,
   abstracted,
   lowered,
@@ -1794,6 +1795,9 @@ fn dict_facts(library: Library, goal: Goal) -> [](Term, Term) {
   every_found := table.get("Dict.find_or_all") or { return [] }
   bool := table.get("Bool") or { return [] }
   truth := table.get("true") or { return [] }
+  if !reaches(environment: library.environment, term: goal.statement, part: find) {
+    return []
+  }
   read := normalize(
     environment: library.environment,
     term:        goal.statement,
@@ -1913,6 +1917,9 @@ fn filter_facts(library: Library, goal: Goal) -> [](Term, Term) {
   all_filter := table.get("List.all_filter") or { return [] }
   bool := table.get("Bool") or { return [] }
   truth := table.get("true") or { return [] }
+  if !reaches(environment: library.environment, term: goal.statement, part: filter) {
+    return []
+  }
   read := normalize(
     environment: library.environment,
     term:        goal.statement,
@@ -3689,6 +3696,9 @@ fn put_facts(library: Library, goal: Goal) -> [](Term, Term) {
   same_law := table.get("List.at_or_with_at_same") or { return [] }
   below_law := table.get("List.at_or_with_at_below") or { return [] }
   above_law := table.get("List.at_or_with_at_above") or { return [] }
+  if !reaches(environment: library.environment, term: goal.statement, part: with_at) {
+    return []
+  }
   read := normalize(
     environment: library.environment,
     term:        goal.statement,
