@@ -32,6 +32,9 @@ use backend.mir.{
   LessUnsigned,
   LessOrEqualUnsigned,
   Routine,
+  Cleanup,
+  CleanupDrop,
+  ValueType,
   BasicBlock,
   BlockParameter,
   Instruction,
@@ -113,13 +116,14 @@ fn small_routines(program: Program) -> Dict[String, Routine] {
   small
 }
 
-/// `routine` with each call of one of `small` replaced by the callee's blocks, once: the call's block ends by jumping to a copy of the callee, whose values and slots are numbered after the routine's and whose parameters read the call's arguments; each of its returns jumps to a new block that takes the returned value as the call's value and holds the rest of the call's block. A call with a landing pad, one followed in its block by a call with one, or one of the routine itself is left.
+/// `routine` with each call of one of `small` replaced by the callee's blocks, once: the call's block ends by jumping to a copy of the callee, whose values and slots are numbered after the routine's and whose parameters read the call's arguments; each of its returns jumps to a new block that takes the returned value as the call's value and holds the rest of the call's block. A call of the routine itself is left. A landing pad lets go only of values built in its call's block and slots that block touched (SPEC.md 9.2), so each block made from the call's block, the callee's copies with calls (which take the call's pad) and the rest, starts by naming again what its pads let go of from the blocks before (`carried`).
 pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
   mut blocks := routine.blocks
   mut kinds := routine.value_kinds
   mut slot_kinds := routine.slot_kinds
   mut slot_types := routine.slot_types
   mut slots := routine.slots
+  mut cleanups := routine.cleanups
   mut at: usize = 0
   mut changed := false
   while at < blocks.len() {
@@ -131,9 +135,7 @@ pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
         match instruction.operation {
           CallNamed { function, arguments } => match small.get(function) {
             Some(callee) => if function != routine.name
-              && routine.cleanups.get(instruction.defines) == None
-              && arguments.len() == callee.parameters.len()
-              && !pad_after(routine, block, position) {
+              && arguments.len() == callee.parameters.len() {
               split = Some(position)
             },
             None => {},
@@ -171,6 +173,22 @@ pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
           mut slot_types.insert(key: SlotIndex(slot.value + first_slot), value: held)
         }
         slots += callee.slots
+        mut defined: Dict[usize, ValueType] = Dict {}
+        for parameter in block.parameters {
+          mut defined.insert(key: parameter.value.value, value: parameter.gives)
+        }
+        mut touched: Set[usize] = Set {}
+        for earlier in block.instructions.take(call_at) {
+          mut defined.insert(key: earlier.defines.value, value: earlier.gives)
+          match earlier.operation {
+            ReadSlot(slot) => mut touched.insert(slot.value),
+            WriteSlot { slot, .. } => mut touched.insert(slot.value),
+            SwapSlot { slot, .. } => mut touched.insert(slot.value),
+            _ => {},
+          }
+        }
+        call_cleanup := cleanups.get(call.defines)
+        mut cleanups.remove(call.defines)
         value_of := (value: ValueIndex) -> callee_value(
           value,
           arguments,
@@ -191,20 +209,35 @@ pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
             ReturnNothing => [[]],
             _ => [],
           }
-          mut blocks.push(
-            BasicBlock {
-              instructions: [Instruction {
-                defines: value_of(value: copied.defines),
-                gives: copied.gives,
-                operation: slots_shifted(
-                  operation: shifted_operation(operation: copied.operation, shift: value_of),
-                  first:     first_slot,
-                ),
-              } for copied in inner.instructions],
-              end,
-              arguments: arguments_out,
+          mut instructions: []Instruction = [Instruction {
+            defines: value_of(value: copied.defines),
+            gives: copied.gives,
+            operation: slots_shifted(
+              operation: shifted_operation(operation: copied.operation, shift: value_of),
+              first:     first_slot,
+            ),
+          } for copied in inner.instructions]
+          match call_cleanup {
+            Some(cleanup) => if instructions.any(made -> is_call(operation: made.operation)) {
+              (prelude, moved) := carried(
+                needed: [cleanup],
+                defined,
+                touched,
+                mut kinds,
+                slot_kinds,
+                slot_types,
+              )
+              renamed := renamed_cleanup(cleanup, moved)
+              for made in instructions {
+                if is_call(operation: made.operation) {
+                  mut cleanups.insert(key: made.defines, value: renamed)
+                }
+              }
+              instructions = prelude + instructions
             },
-          )
+            None => {},
+          }
+          mut blocks.push(BasicBlock { instructions, end, arguments: arguments_out })
         }
         returns_value := callee.blocks.any(inner -> match inner.end {
           ReturnValue(_) => true,
@@ -220,6 +253,23 @@ pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
         }
         if !returns_value {
           mut rest.insert(index: 0, item: Instruction { ...call, operation: IntegerConstant(0) })
+        }
+        mut later: []Cleanup = []
+        for made in rest {
+          match cleanups.get(made.defines) {
+            Some(cleanup) => mut later.push(cleanup),
+            None => {},
+          }
+        }
+        if later.len() > 0 {
+          (prelude, moved) := carried(needed: later, defined, touched, mut kinds, slot_kinds, slot_types)
+          for made in rest {
+            match cleanups.get(made.defines) {
+              Some(cleanup) => mut cleanups.insert(key: made.defines, value: renamed_cleanup(cleanup, moved)),
+              None => {},
+            }
+          }
+          rest = prelude + rest
         }
         mut blocks.push(BasicBlock {
           instructions: rest,
@@ -247,19 +297,90 @@ pub fn inlined(routine: Routine, small: Dict[String, Routine]) -> Routine {
   if !changed {
     return routine
   }
-  Routine { ...routine, slots, blocks, value_kinds: kinds, slot_kinds, slot_types }
+  Routine { ...routine, slots, blocks, value_kinds: kinds, slot_kinds, slot_types, cleanups }
 }
 
-/// Whether an instruction after `position` in `block` has a landing pad: the instructions before the split would leave its block, where the pad finds what it lets go of.
-fn pad_after(routine: Routine, block: BasicBlock, position: usize) -> Bool {
-  mut index: usize = 0
-  for instruction in block.instructions {
-    if index > position && routine.cleanups.get(instruction.defines) != None {
-      return true
-    }
-    index += 1
+/// Whether `operation` is a call, which may unwind.
+fn is_call(operation: Operation) -> Bool {
+  match operation {
+    CallNamed { .. } => true,
+    CallAddress { .. } => true,
+    _ => false,
   }
-  false
+}
+
+/// The instructions that start a block made from part of another, naming there what the landing pads `needed` let go of from that block's earlier part: a `Same` of each value built there (`defined`, with its type) and a read of each slot touched there; with the new value of each value named again.
+fn carried(
+  needed: []Cleanup,
+  defined: Dict[usize, ValueType],
+  touched: Set[usize],
+  mut kinds: []Kind,
+  slot_kinds: []Kind,
+  slot_types: Dict[SlotIndex, ValueType],
+) -> ([]Instruction, Dict[usize, usize]) {
+  mut prelude: []Instruction = []
+  mut moved: Dict[usize, usize] = Dict {}
+  mut read: Set[usize] = Set {}
+  for cleanup in needed {
+    mut values: []usize = []
+    for drop in cleanup.dups + cleanup.drops {
+      mut values.push(drop.held)
+    }
+    for drop in cleanup.dups + cleanup.drops + cleanup.slots {
+      match drop.released_by {
+        Some(release) => mut values.push(release.value),
+        None => {},
+      }
+    }
+    for value in values {
+      match defined.get(value) {
+        Some(gives) => if moved.get(value) == None {
+          new := kinds.len()
+          kind := kinds.get(value) or Plain
+          mut kinds.push(kind)
+          mut prelude.push(Instruction { defines: ValueIndex(new), gives, operation: Same(ValueIndex(value)) })
+          mut moved.insert(key: value, value: new)
+        },
+        None => {},
+      }
+    }
+    for drop in cleanup.slots {
+      if touched.contains(drop.held) && !read.contains(drop.held) {
+        mut read.insert(drop.held)
+        new := kinds.len()
+        mut kinds.push(slot_kinds.get(drop.held) or Plain)
+        mut prelude.push(Instruction {
+          defines: ValueIndex(new),
+          gives: slot_types.get(SlotIndex(drop.held)) or Word,
+          operation: ReadSlot(SlotIndex(drop.held)),
+        })
+      }
+    }
+  }
+  (prelude, moved)
+}
+
+/// `cleanup` naming each value of `moved` by its new value.
+fn renamed_cleanup(cleanup: Cleanup, moved: Dict[usize, usize]) -> Cleanup {
+  renamed := (drop: CleanupDrop) -> CleanupDrop {
+    ...drop,
+    held: moved.get(drop.held) or drop.held,
+    released_by: match drop.released_by {
+      Some(release) => Some(ValueIndex(moved.get(release.value) or release.value)),
+      None => None,
+    },
+  }
+  Cleanup {
+    dups: [renamed(drop) for drop in cleanup.dups],
+    drops: [renamed(drop) for drop in cleanup.drops],
+    slots: [CleanupDrop {
+      ...drop,
+      released_by: match drop.released_by {
+        Some(release) => Some(ValueIndex(moved.get(release.value) or release.value)),
+        None => None,
+      },
+    } for drop in cleanup.slots],
+  }
 }
 
 /// The kind of a call's value.
