@@ -557,9 +557,9 @@ fn take_target(mut reader: PayloadReader, place: u64) -> Target ! TreeDecodeErro
     return Static { definition, written_as }
   }
   if place == 1 {
-    type_parameter := taken(mut reader)!
+    type_parameter := take_word(mut reader)!
     method := taken(mut reader)!
-    return Bound { type_parameter: node_index(type_parameter), method }
+    return Bound { type_parameter: node_index(Int(type_parameter)), method }
   }
   if place == 2 {
     return Dynamic { method: taken(mut reader)! }
