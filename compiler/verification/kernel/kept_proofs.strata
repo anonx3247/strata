@@ -5,7 +5,8 @@ use std.process.Process
 use syntax.codec.{TreeWriter, TreeReader, TreeDecode, TreeDecodeError, put_text, take_text}
 use bytes.sha256.{sha256, hexadecimal}
 use verification.kernel.core.{Term, Constant, Inductive, Constructor, Recursor, Pi, Lambda, Apply}
-use verification.kernel.names.{Library, KeptProof, show}
+use verification.kernel.names.{Library, KeptProof, KeptFailure, ProofError, show}
+use verification.prover_hash.prover_hash
 
 /// The first text of a kept proof's file, naming its layout.
 let PROOF_FORMAT: String = "strata kernel proof 2"
@@ -183,6 +184,110 @@ pub fn keep_new_proofs(found: Dict[String, KeptProof], cap disk: Files, cap proc
         },
         Err(_) => (),
       }
+    }
+  }
+}
+
+/// What a failed search is found by: the prover, how many constants the library holds (an oracle's answer adds one), and the law's `proof_key`.
+pub fn failure_key(library: Library, key: String) -> String {
+  f"{prover_hash()}\n{library.constant_names.len()}\n{key}"
+}
+
+/// `error` with the search `key` noted as failed, when no oracle's answer could change that.
+pub fn noted_failure(error: ProofError, key: String) -> ProofError {
+  if error.question is Some(_) {
+    return error
+  }
+  mut noted := error
+  mut noted.failed_searches.insert(
+    key,
+    value: KeptFailure { step: error.step, goal: error.goal, reason: error.reason },
+  )
+  noted
+}
+
+/// The text a kept failure's file starts with, naming its layout.
+let FAILURE_FORMAT: String = "strata kernel failure 1"
+
+/// Every failed search kept in the store under this prover, by `failure_key`.
+pub fn read_kept_failures(cap disk: Files, cap process: Process) -> Dict[String, KeptFailure] {
+  mut kept: Dict[String, KeptFailure] = Dict {}
+  folder := failures_folder(cap process) or { return kept }
+  files := disk.list(folder) except { return kept }
+  for file in files {
+    if !file.ends_with(".writing") {
+      match disk.read_bytes(folder + "/" + file) {
+        Ok(bytes) => match decoded_failure(bytes) {
+          Some(entry) => {
+            mut kept.insert(key: entry.0, value: entry.1)
+          },
+          None => (),
+        },
+        Err(_) => (),
+      }
+    }
+  }
+  kept
+}
+
+fn failures_folder(cap process: Process) -> String? {
+  home := process.variable("HOME")?
+  if process.variable("STRATA_STORE") == Some("off") {
+    return None
+  }
+  home + "/.cache/strata/store/failures-" + prover_hash()
+}
+
+fn decoded_failure(bytes: []u8) -> (String, KeptFailure)? {
+  mut reader := TreeReader {
+    bytes,
+    at: 0,
+    own_module: 0,
+    module_numbers: Dict {},
+    named_keys: Dict {},
+    types: [],
+  }
+  format := take_text(mut reader) except { return None }
+  if format != FAILURE_FORMAT {
+    return None
+  }
+  key := take_text(mut reader) except { return None }
+  failure := decoded_kept_failure(mut reader) except { return None }
+  if reader.at != bytes.len() {
+    return None
+  }
+  (key, failure)
+}
+
+fn decoded_kept_failure(mut reader: TreeReader) -> KeptFailure ! TreeDecodeError {
+  TreeDecode.decode(mut reader)
+}
+
+/// Keeps each failed search of `found` in the store.
+pub fn keep_new_failures(found: Dict[String, KeptFailure], cap disk: Files, cap process: Process) {
+  folder := failures_folder(cap process) or return
+  if found.len() == 0 {
+    return
+  }
+  _ := disk.make_folder(folder)
+  for (key, failure) in found {
+    path := folder + "/" + hexadecimal(sha256(key.bytes()))
+    mut writer := TreeWriter {
+      out: [],
+      own_module: 0,
+      module_paths: [],
+      key_names: Dict {},
+      types: Dict {},
+    }
+    put_text(mut writer, text: FAILURE_FORMAT)
+    put_text(mut writer, text: key)
+    failure.encode(mut writer)
+    written := path + ".writing"
+    match disk.write_bytes(path: written, contents: writer.out) {
+      Ok(_) => {
+        _ := disk.rename(from: written, to: path)
+      },
+      Err(_) => (),
     }
   }
 }

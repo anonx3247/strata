@@ -85,7 +85,7 @@ use verification.kernel.rewrite.{
 }
 use verification.kernel.linear_arithmetic.{linear, linear_over}
 use verification.kernel.oracle.{nonlinear_question, answer_name}
-use verification.kernel.kept_proofs.{proof_key, kept_form, restored}
+use verification.kernel.kept_proofs.{proof_key, kept_form, restored, failure_key, noted_failure}
 
 /// One line of a proof.
 pub type Step =
@@ -3420,6 +3420,15 @@ pub fn proven(
     },
     None => (),
   }
+  failed_at := failure_key(library, key)
+  match library.stored_failures.get(failed_at) {
+    Some(failure) => return ProofError {
+      step: failure.step,
+      goal: failure.goal,
+      reason: failure.reason,
+    },
+    None => (),
+  }
   reading := with_foldings(library, term: statement_) except error {
     return refused_goal(library, step: name, goal: whole, error)
   }
@@ -3428,7 +3437,12 @@ pub fn proven(
     goal:    whole,
     binders: binder_names(statement),
     steps,
-  ) except error { return ProofError { ...error, step: f"{name}: {error.step}" } }
+  ) except error {
+    return noted_failure(
+      error: ProofError { ...error, step: f"{name}: {error.step}" },
+      key:   failed_at,
+    )
+  }
   match proven_constant(environment: library.environment, statement: statement_, proof) {
     Ok(defined) => {
       mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
