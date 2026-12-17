@@ -117,4 +117,8 @@ pub fn max[T: Ord](_a, _b: T) -> T
 pub contract Index[K, V] {
   fn at(self, key: K) -> V
   fn set(mut self, key: K, value: V)
+  /// `self[key]` lent to a `mut` parameter, which `set` puts back (SPEC.md 6.11): a copy, unless the impl can take it out.
+  fn lend(mut self, key: K) -> V {
+    self[key]
+  }
 }

@@ -122,7 +122,7 @@ law in_signed_range_keeps_small(value: Int, wide: Bool)
   requires value >= -9223372036854775808 && value < 9223372036854775808
   holds in_signed_range(value, wide) == value
 
-/// The routines inlined at every call: core's word loads and stores, an array's `put_at`, and the steps of core.pages that each allocation and free runs. A table, while one module needs it.
+/// The routines inlined at every call: core's word loads and stores, an array's `put_at`, the steps of core.pages that each allocation and free runs, a list's `push` with its test for room (`roomy`), and a type's `strata$unique` test of a count. A table, while one module needs it.
 pub fn always_inlined(_name: String) -> Bool {
   routine := match _name.split("#").first() {
     Some(head) => head,
@@ -149,7 +149,11 @@ pub fn always_inlined(_name: String) -> Bool {
     "core:pages.allocate_in",
     "core:pages.free_from",
     "core:pages.slot_freed",
+    "core:collections.push",
+    "core:collections.roomy",
+    "core:runtime.counted_once",
   ].contains(routine)
+    || _name.starts_with("strata$unique<")
 }
 
 /// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; a word read out of a block held once is taken out of it, and gets a holder otherwise; a block never counted (count -1: static, frozen, an arena's) is left alone, but for an arena's or a block an arena placed (bit 25), marked held twice (bit 24 of its header, beside its depth in bits 16 to 23; the count is the 32-bit high half of the header word) so that it is never changed in place again; anything else (the last holder, a shared block, a freed block) is the runtime's or the type's release routine's.
