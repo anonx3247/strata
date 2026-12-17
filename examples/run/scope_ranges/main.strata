@@ -1,0 +1,85 @@
+//! Lists split among a scope's tasks by ranges and by items (SPEC.md 9.6), inside a record of a record: each task writes its items many times over, with no copy and no lock, and a list kept beside stays as it was.
+
+use std.io.Console
+
+type Tables = { counts: []Int, names: []String, label: String }
+
+type Module = { name: String, lines: []String, walked: Int }
+
+type World = { title: String, tables: Tables, modules: []Module }
+
+/// Counts up each item of one range.
+fn count_up(mut world: World, from, to: usize)
+  requires from <= to <= world.tables.counts.len()
+  modifies world.tables.counts[from..to] {
+  for at in from..to {
+    for step in 0..200 {
+      world.tables.counts[at] += step
+    }
+  }
+}
+
+/// Names the items of one chunk of 8.
+fn name_chunk(mut world: World, chunk: usize where it < 16)
+  requires world.tables.names.len() == 128
+  modifies world.tables.names[chunk * 8..chunk * 8 + 8] {
+  for pass in 0..50 {
+    for offset in 0..8 {
+      world.tables.names[chunk * 8 + offset] = f"item {pass}"
+    }
+  }
+}
+
+/// Walks one module, changing its fields.
+fn walk_module(mut world: World, index: usize)
+  requires index < world.modules.len()
+  modifies world.modules[index] {
+  for step in 0..100 {
+    world.modules[index].walked += step
+    world.modules[index].lines = [f"line {step}"]
+  }
+}
+
+fn main(cap console: Console) {
+  mut world := World {
+    title: "world",
+    tables: Tables {
+      counts: [0 for _ in 0..1024],
+      names: [f"name {at}" for at in 0..128],
+      label: "label",
+    },
+    modules: [Module { name: f"module {at}", lines: [], walked: 0 } for at in 0..32],
+  }
+  counts_before := world.tables.counts
+  scope {
+    for chunk in 0..16 {
+      spawn count_up(mut world, from: chunk * 64, to: chunk * 64 + 64)
+    }
+    for chunk in 0..16 {
+      spawn name_chunk(mut world, chunk)
+    }
+    for index in 0..32 {
+      spawn walk_module(mut world, index)
+    }
+  }
+  mut total := 0
+  for count in world.tables.counts {
+    total += count
+  }
+  mut before := 0
+  for count in counts_before {
+    before += count
+  }
+  mut bytes: usize = 0
+  for name in world.tables.names {
+    bytes += name.byte_len()
+  }
+  mut walked := 0
+  for module in world.modules {
+    walked += module.walked + module.lines.len().to_int()
+    bytes += module.name.byte_len()
+  }
+  console.print(
+    f"counts {total}, before {before}, names {bytes} bytes, walked {walked}, {world.title} {world.tables.label}",
+  )
+}

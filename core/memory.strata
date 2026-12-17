@@ -644,6 +644,14 @@ let THAWING_COPY: s64 = -4
 /// The third word of a heap's three that `strata_heap_copy` reads as sealing a value for `arc` in place (the C runtime's `ARC_SEAL`).
 let ARC_SEAL: s64 = -2
 
+/// The word at `address`, written only when `now` is not `before`, the word read there: a word other tasks read is not written when it stays the same (SPEC.md 9.6).
+fn word_changed(address, before, now: s64) -> s64 {
+  if now != before {
+    _ := runtime_store(address, offset: 0, value: now)
+  }
+  now
+}
+
 /// `_value` with every block it reaches counted atomically where it is (SPEC.md 10.5), held once more: what `arc { body }` gives. A block counted so already is not gone into; a frozen one is copied into the running thread's `arc` heap; a heap holding a block counted so gives its pages to an `arc` heap when it ends (`heap_end`).
 pub fn arc_sealed[T](_value: T) -> T {
   copy := copy_routine_of(_value)

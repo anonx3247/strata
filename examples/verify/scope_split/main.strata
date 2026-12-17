@@ -19,7 +19,6 @@ fn walk_module(mut world: World, index: usize)
   requires index < world.modules.len()
   modifies world.modules[index] {
   world.modules[index] = 3
-  ()
 }
 
 /// Changes the modules from `start` up to `end`.
@@ -31,7 +30,6 @@ fn set_flag(mut world: World, index: usize)
   requires index < world.flags.len()
   modifies world.flags[index] {
   world.flags[index] = true
-  ()
 }
 
 /// Changes one module, reading the type table beside it.
@@ -39,7 +37,6 @@ fn walk_with_types(mut world: World, index: usize)
   requires index < world.modules.len()
   modifies world.modules[index] {
   world.modules[index] = world.types.len().to_int()
-  ()
 }
 
 /// Proven: the two tables are apart.
@@ -132,6 +129,101 @@ fn read_beside(given: World) -> World {
     spawn settle_types(mut world)
     spawn walk_with_types(mut world, index: 0)
     ()
+  }
+  world
+}
+
+/// Writes each module from `start` up to `end`.
+fn fill_chunk(mut world: World, start, end: usize)
+  requires start <= end <= world.modules.len()
+  modifies world.modules[start..end] {
+  for at in start..end {
+    world.modules[at] = 1
+  }
+}
+
+/// Writes the 8 modules of a chunk by their offsets.
+fn fill_offsets(mut world: World, chunk: usize where it < 1000)
+  requires 8 * chunk + 8 <= world.modules.len()
+  modifies world.modules[8 * chunk..8 * chunk + 8] {
+  for offset in 0..8 {
+    world.modules[8 * chunk + offset] = 1
+  }
+}
+
+/// Writes one module past its chunk.
+fn fill_past(mut world: World, start, end: usize)
+  modifies world.modules[start..end] {
+  for at in start..=end {
+    world.modules[at] = 1
+  }
+}
+
+/// Reads a module at an index that changes as it runs.
+fn read_moving(mut world: World, start, end: usize)
+  modifies world.modules[start..end] {
+  mut at := start
+  at += 8
+  world.modules[start] = world.modules[at]
+}
+
+/// Writes its modules as one range, which makes the list anew.
+fn fill_whole(mut world: World, start, end: usize, made: []Int)
+  modifies world.modules[start..end] {
+  world.modules[start..end] = made
+}
+
+/// Proven: each task writes the items of its range.
+fn filled(given: World, tasks: usize) -> World {
+  mut world := given
+  scope {
+    for task in 0..tasks {
+      spawn fill_chunk(mut world, start: 8 * task, end: 8 * task + 8)
+    }
+  }
+  world
+}
+
+/// Proven: each task writes its range by offsets from its start.
+fn filled_by_offsets(given: World, tasks: usize) -> World {
+  mut world := given
+  scope {
+    for chunk in 0..tasks {
+      spawn fill_offsets(mut world, chunk)
+    }
+  }
+  world
+}
+
+/// Not proven: a task writes the item past its range.
+fn filled_past(given: World, tasks: usize) -> World {
+  mut world := given
+  scope {
+    for task in 0..tasks {
+      spawn fill_past(mut world, start: 8 * task, end: 8 * task + 8)
+    }
+  }
+  world
+}
+
+/// Not proven: a task reads an item at a variable that changed.
+fn filled_moving(given: World, tasks: usize) -> World {
+  mut world := given
+  scope {
+    for task in 0..tasks {
+      spawn read_moving(mut world, start: 8 * task, end: 8 * task + 8)
+    }
+  }
+  world
+}
+
+/// Not proven: a range written whole makes the list anew.
+fn filled_whole(given: World, tasks: usize) -> World {
+  mut world := given
+  scope {
+    for task in 0..tasks {
+      spawn fill_whole(mut world, start: 8 * task, end: 8 * task + 8, made: [])
+    }
   }
   world
 }

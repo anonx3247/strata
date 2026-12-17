@@ -1,0 +1,1 @@
+A split among a scope's tasks: the build refuses it until verify proves it (SPEC.md 9.6).

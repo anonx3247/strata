@@ -9405,7 +9405,7 @@ fn place_statements(
 ) -> []WrittenStatement {
   match place.form {
     WrittenBracket { base, items } => {
-      if base.form is (WrittenName { .. }) {
+      if !has_bracket(base) {
         return [written_assign(position, marked: true, place, value)]
       }
       match item_under_fields(base) {
