@@ -73,6 +73,7 @@ use verification.kernel.kept_proofs.{
   keep_new_failures,
 }
 use verification.kernel.translate.{
+  with_strings,
   Translator,
   translator_from,
   with_strings_of,
@@ -2289,7 +2290,7 @@ fn kept_translator(
     },
   }
   base = Some(library.copy())
-  translator_from(packages, library)
+  with_strings(t: translator_from(packages, library))
 }
 
 /// The kernel's answer to `ask` of `key` after the laws its proof calls, each in its own race, with the translator for the definitions after it and, when `timed`, the milliseconds at which the callees were ready. A law is tried first over only the members it names (`restricted_to`), so its callees' theorems serve it; over every member when that is not encoded.
