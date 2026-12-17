@@ -57,6 +57,26 @@ pub fn type_mentions(type_: Expression, keys: Set[Id]) -> Bool {
   false
 }
 
+/// The keys a type names at any depth.
+pub fn type_keys(type_: Expression) -> Set[Id] {
+  mut found: Set[Id] = Set {}
+  match type_.form {
+    Global { key } => {
+      mut found.insert(key)
+    },
+    _ => {},
+  }
+  for child in children(ExpressionNode(type_)) {
+    match child {
+      ExpressionNode(part) => {
+        mut found.insert_all(type_keys(type_: part))
+      },
+      _ => {},
+    }
+  }
+  found
+}
+
 /// The keys of the type definitions and sum members whose layout may hang on one of `changed`: those, and each that names one of them, at any depth.
 pub fn reaching(index: Index, changed: Set[Id]) -> Set[Id] {
   mut types: []TypeDefinitionKey = []
