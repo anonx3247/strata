@@ -5,7 +5,7 @@ use std.process.Process
 use syntax.codec.{TreeWriter, TreeReader, TreeDecode, TreeDecodeError, put_text, take_text}
 use bytes.sha256.{sha256, hexadecimal}
 use verification.kernel.core.{Term, Constant, Inductive, Constructor, Recursor, Pi, Lambda, Apply}
-use verification.kernel.names.{Library, KeptProof, KeptFailure, ProofError, show}
+use verification.kernel.names.{Library, KeptProof, KeptFailure, ProofError, goal_shown, show}
 use verification.prover_hash.prover_hash
 use verification.kernel.core_hash.core_hash
 
@@ -214,7 +214,7 @@ pub fn noted_failure(error: ProofError, key: String) -> ProofError {
   mut noted := error
   mut noted.failed_searches.insert(
     key,
-    value: KeptFailure { step: error.step, goal: error.goal, reason: error.reason },
+    value: KeptFailure { step: error.step, goal: goal_shown(error), reason: error.reason },
   )
   noted
 }
