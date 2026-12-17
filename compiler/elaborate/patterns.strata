@@ -52,6 +52,9 @@ pub fn uncovered(world_: World, core: CoreKeys, arms: []Shape, subject: Type) ->
   for arm in arms {
     mut rows.push([arm])
   }
+  if missed(world_, core, rows, vector: [ShapeAny], types: [subject], texts: false) is None {
+    return None
+  }
   match missed(world_, core, rows, vector: [ShapeAny], types: [subject]) {
     Some(found) => Some(found.get(0) or "_"),
     None => None,
@@ -60,13 +63,16 @@ pub fn uncovered(world_: World, core: CoreKeys, arms: []Shape, subject: Type) ->
 
 /// A list of values, one for each of `types`, that `vector` matches and no
 /// row does: None when the rows cover everything `vector` matches. Each row
-/// and `vector` have one shape for each type.
+/// and `vector` have one shape for each type. Without `texts` only whether it
+/// is None holds: a column that is a wildcard in `vector` and every row is left
+/// out, its value written `_`.
 pub fn missed(
   world_: World,
   core: CoreKeys,
   rows: [][]Shape,
   vector: []Shape,
   types: []Type,
+  texts: Bool = true,
 ) -> ([]String)? {
   subject := types.get(0) or {
     return if rows.len() == 0 {
@@ -85,10 +91,25 @@ pub fn missed(
   flat := expanded(rows)
   rest_types: []Type = types.drop(1)
   rest_vector: []Shape = vector.drop(1)
+  if !texts
+    && vector.get(0) or ShapeAny is ShapeAny
+    && flat.all(row -> row.get(0) or ShapeAny is ShapeAny) {
+    return match missed(
+      world_,
+      core,
+      rows:   [row.drop(1) for row in flat],
+      vector: rest_vector,
+      types:  rest_types,
+      texts,
+    ) {
+      Some(found) => ["_"] + found,
+      None => None,
+    }
+  }
   match vector.get(0) or ShapeAny {
     ShapeEither { options } => {
       for option in options {
-        match missed(world_, core, rows: flat, vector: [option] + rest_vector, types) {
+        match missed(world_, core, rows: flat, vector: [option] + rest_vector, types, texts) {
           Some(found) => return found,
           None => (),
         }
@@ -112,6 +133,7 @@ pub fn missed(
         parts,
         rest_vector,
         rest_types,
+        texts,
       )
     },
     ShapeNode { constructor, parts } => missed_under(
@@ -123,6 +145,7 @@ pub fn missed(
       parts,
       rest_vector,
       rest_types,
+      texts,
     ),
     ShapeAny => {
       mut heads: []Constructor = []
@@ -160,6 +183,7 @@ pub fn missed(
                 parts: wildcards(arity),
                 rest_vector,
                 rest_types,
+                texts,
               ) {
                 Some(found) => return found,
                 None => (),
@@ -174,7 +198,14 @@ pub fn missed(
               _ => (),
             }
           }
-          match missed(world_, core, rows: defaults, vector: rest_vector, types: rest_types) {
+          match missed(
+            world_,
+            core,
+            rows:   defaults,
+            vector: rest_vector,
+            types:  rest_types,
+            texts,
+          ) {
             Some(found) => {
               mut example := "_"
               for constructor in constructors {
@@ -199,7 +230,14 @@ pub fn missed(
               _ => (),
             }
           }
-          match missed(world_, core, rows: defaults, vector: rest_vector, types: rest_types) {
+          match missed(
+            world_,
+            core,
+            rows:   defaults,
+            vector: rest_vector,
+            types:  rest_types,
+            texts,
+          ) {
             Some(found) => ["_"] + found,
             None => None,
           }
@@ -299,6 +337,7 @@ fn missed_under(
   constructor: Constructor,
   parts, rest_vector: []Shape,
   rest_types: []Type,
+  texts: Bool,
 ) -> ([]String)? {
   declared := part_types(world_, core, subject, constructor)
   arity := declared.len()
@@ -313,6 +352,7 @@ fn missed_under(
     rows:   specialized(world_, subject, constructor, arity, rows),
     vector: given + rest_vector,
     types:  declared + rest_types,
+    texts,
   ) {
     Some(found) => Some(
       [constructor_text(world_, constructor, parts: found.take(arity))] + found.drop(arity),
@@ -557,7 +597,7 @@ pub fn reachable(
   for earlier in before {
     mut rows.push([earlier])
   }
-  missed(world_, core, rows, vector: [arm], types: [subject]) is Some(_)
+  missed(world_, core, rows, vector: [arm], types: [subject], texts: false) is Some(_)
 }
 
 /// Whether `arm` is a constructor's pattern (not a list's or a record's) that no arm of `before` can match the head of: none is a wildcard, an `Either`, or the same constructor's. Then `specialized` leaves no row and `missed` finds a value, so the arm is reachable.
