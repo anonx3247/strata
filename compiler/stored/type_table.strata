@@ -158,6 +158,17 @@ pub fn shallow_node(type_: Expression) -> ShallowNode {
   ShallowNode { node, parts }
 }
 
+/// The id of a type written as an expression, its parts first, each node added to `nodes` whether or not an equal one is there: no node is hashed, and equal types may have several ids.
+pub fn appended_type(mut nodes: []TypeNode, type_: Expression) -> NodeId {
+  shallow := shallow_node(type_)
+  mut ids: []NodeId = list_with_room(room: shallow.parts.len())
+  for part in shallow.parts {
+    mut ids.push(appended_type(mut nodes, type_: part))
+  }
+  mut nodes.push(shallow.node.with_parts(change: at -> ids.get(usize(at.value)) or at))
+  NodeId(u32(nodes.len() - 1) except 0)
+}
+
 /// The ids of `types`, in order.
 fn interned_all(mut table: Table[TypeNode], types: []Expression) -> []NodeId {
   mut ids: []NodeId = list_with_room(room: types.len())
