@@ -215,17 +215,8 @@ fn missing(name: String) -> ProofError {
   ProofError { step: "translate", goal: name, reason: f"a shared translation mentions `{name}`" }
 }
 
-/// `term` with its constants and inductive types renumbered by `numbers`, in blocks of its own: the terms kept are shared by every worker.
+/// `term` with its constants and inductive types renumbered by `numbers`.
 fn renumbered(term: Term, numbers: Renumbering) -> Term {
-  if numbers.constants.len() == 0 && numbers.inductives.len() == 0 {
-    term.copy()
-  } else {
-    rebuilt(term, numbers)
-  }
-}
-
-/// `term` built again with its constants and inductive types renumbered by `numbers`.
-fn rebuilt(term: Term, numbers: Renumbering) -> Term {
   match term {
     Constant(id) => Constant(numbers.constants.get(id) or id),
     Inductive(id) => Inductive(numbers.inductives.get(id) or id),
@@ -238,18 +229,18 @@ fn rebuilt(term: Term, numbers: Renumbering) -> Term {
       level,
     },
     Pi { domain, body } => Pi {
-      domain: rebuilt(term: domain, numbers),
-      body: rebuilt(term: body, numbers),
+      domain: renumbered(term: domain, numbers),
+      body: renumbered(term: body, numbers),
     },
     Lambda { domain, body } => Lambda {
-      domain: rebuilt(term: domain, numbers),
-      body: rebuilt(term: body, numbers),
+      domain: renumbered(term: domain, numbers),
+      body: renumbered(term: body, numbers),
     },
     Apply { function, argument } => Apply {
-      function: rebuilt(term: function, numbers),
-      argument: rebuilt(term: argument, numbers),
+      function: renumbered(term: function, numbers),
+      argument: renumbered(term: argument, numbers),
     },
-    _ => term.copy(),
+    _ => term,
   }
 }
 
@@ -307,6 +298,26 @@ pub fn take_kept(mut library: Library, kept: KeptAddition) -> () ! ProofError {
 /// Terms that mention nothing numbered otherwise stay as they are.
 law renumbered_by_none(term: Term)
   holds renumbered(term, numbers: Renumbering { constants: Dict {}, inductives: Dict {} }) == term
+  by {
+    match term {
+      Pi { domain, body } => {
+        renumbered_by_none(term: domain)
+        renumbered_by_none(term: body)
+        simplify
+      },
+      Lambda { domain, body } => {
+        renumbered_by_none(term: domain)
+        renumbered_by_none(term: body)
+        simplify
+      },
+      Apply { function, argument } => {
+        renumbered_by_none(term: function)
+        renumbered_by_none(term: argument)
+        simplify
+      },
+      _ => simplify,
+    }
+  }
 
 /// A definition taken in is the one `define` adds to the library it joins.
 law taken_definition_is_defined(library, larger: Library, name: String, statement, value: Term)
