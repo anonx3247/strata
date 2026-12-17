@@ -1,7 +1,7 @@
 //! Which instances a lowering attempt must lower again when the attempt before it tagged more records (`lower_indexed`): those whose definition or type arguments name a type whose layout may hang on a newly tagged record. The others are reused as the attempt before lowered them. Goes when whole-program tagging goes.
 
 use syntax.tree.{Expression, Id, Global}
-use syntax.walk.{Node, children, ExpressionNode, DefinitionNode}
+use syntax.walk.{Node, children, expressions_under, ExpressionNode, DefinitionNode}
 use stored.index.{Index, TypeEntry, MemberEntry}
 
 /// Whether a node, or one under it, names one of `keys` in its form or its type.
@@ -66,13 +66,8 @@ pub fn type_keys(type_: Expression) -> Set[Id] {
     },
     _ => {},
   }
-  for child in children(ExpressionNode(type_)) {
-    match child {
-      ExpressionNode(part) => {
-        mut found.insert_all(type_keys(type_: part))
-      },
-      _ => {},
-    }
+  for part in expressions_under(type_) {
+    mut found.insert_all(type_keys(type_: part))
   }
   found
 }

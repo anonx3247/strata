@@ -138,6 +138,8 @@ use syntax.walk.{
   Node,
   size,
   children,
+  expressions_under,
+  ArgumentNode,
   ClauseNode,
   ExpressionNode,
   PatternNode,
@@ -1009,6 +1011,11 @@ fn take(mut _l: Lowering) -> usize {
 
 fn skip(mut l: Lowering, node: Node) {
   l.next += size(node)
+}
+
+/// Passes over one node: a call's target, before its arguments, or the argument, field or generator whose parts were just passed.
+fn pass_node(mut l: Lowering) {
+  l.next += 1
 }
 
 /// Binds the type parameter `key` to `value` in `l.bindings`, keeping `l.binds_numbers`.
@@ -6580,8 +6587,13 @@ fn read_place(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex {
   typed_read(mut l, mut f, value: read, type_: place.type_)
 }
 
-/// Expressions lowered in order; their values, each usable in the block open afterwards. A place nothing after it can change is read last, lent (`read_late`).
-fn lower_operands(mut l: Lowering, mut f: Frame, expressions: []Expression) -> []ValueIndex {
+/// Expressions lowered in order; their values, each usable in the block open afterwards. A place nothing after it can change is read last, lent (`read_late`). Those from the position `held_from` on are each the value of an argument or a field, whose node is passed after it.
+fn lower_operands(
+  mut l: Lowering,
+  mut f: Frame,
+  expressions: []Expression,
+  held_from: usize? = None,
+) -> []ValueIndex {
   late := read_late(mut l, expressions)
   mut slots: []SlotIndex? = []
   mut position: usize = 0
@@ -6592,6 +6604,9 @@ fn lower_operands(mut l: Lowering, mut f: Frame, expressions: []Expression) -> [
     } else {
       value := lower_expression(mut l, mut f, expression)
       mut slots.push(Some(kept(mut f, value)))
+    }
+    if held_from is Some(from) && position >= from {
+      pass_node(mut l)
     }
     position += 1
   }
@@ -7373,12 +7388,9 @@ fn reads_compile_time(mut l: Lowering, expression: Expression) -> Bool {
   if compile_time_operand(mut l, expression) {
     return true
   }
-  for child in children(ExpressionNode(expression)) {
-    match child {
-      ExpressionNode(operand) => if compile_time_operand(mut l, expression: operand) {
-        return true
-      },
-      _ => {},
+  for operand in expressions_under(expression) {
+    if compile_time_operand(mut l, expression: operand) {
+      return true
     }
   }
   false
@@ -7393,12 +7405,9 @@ fn reads_compile_time_kept(mut l: Lowering, expression: Expression) -> Bool {
   if compile_time_operand_kept(mut l, expression) {
     return true
   }
-  for child in children(ExpressionNode(expression)) {
-    match child {
-      ExpressionNode(operand) => if compile_time_operand_kept(mut l, expression: operand) {
-        return true
-      },
-      _ => {},
+  for operand in expressions_under(expression) {
+    if compile_time_operand_kept(mut l, expression: operand) {
+      return true
     }
   }
   false
@@ -7577,6 +7586,7 @@ fn lower_known_match(
           expression: generator.iterable,
           what:       "the list of an arm comprehension",
         )
+        pass_node(mut l)
         arm_start := l.next
         items: []KnownValue = match listed {
           Some(found) => match items_known(index: l.index, value: found) {
@@ -7750,7 +7760,9 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
     Some(found) => found.value,
     None => return constant(b: mut f.builder, value: 0),
   }
+  pass_node(mut l)
   known := known_value(mut l, expression: field_argument, what: "the field `get` reads")
+  pass_node(mut l)
   name := match known {
     Some(value) => match value.form {
       RecordValue { fields } => match fields.get(0) {
@@ -7766,6 +7778,7 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
   }
   subject := concrete(mut l, type_: record.type_)
   base := lower_expression(mut l, mut f, expression: record)
+  pass_node(mut l)
   made_if_missing(mut l, type_: subject)
   match record_fields(index: l.index, source: l.source, type_: subject) {
     Some(fields) => {
@@ -7803,7 +7816,10 @@ fn lower_member_make(
     (Some(first), Some(second)) => (first.value, second.value),
     _ => return constant(b: mut f.builder, value: 0),
   }
+  pass_node(mut l)
   known := known_value(mut l, expression: member_argument, what: "the member `make` builds")
+  pass_node(mut l)
+  read_start := l.next
   name := member_name(known)
   made_sum := without_names(index: l.index, type_: concrete(mut l, type_: expression.type_))
   key := made_member_id(table: l.index.table, made: made_sum, name)
@@ -7847,7 +7863,9 @@ fn lower_member_make(
       return constant(b: mut f.builder, value: 0)
     },
   }
-  lower_expression(mut l, mut f, expression: built)
+  made := lower_expression(mut l, mut f, expression: built)
+  l.next = read_start + size(ExpressionNode(row)) + 1
+  made
 }
 
 /// `k.row_of(value)` (SPEC.md 6.7): the record of the fields of `value`'s member, the made member `k` describes, each read from `value` as that member.
@@ -7861,7 +7879,10 @@ fn lower_member_row(
     (Some(first), Some(second)) => (first.value, second.value),
     _ => return constant(b: mut f.builder, value: 0),
   }
+  pass_node(mut l)
   known := known_value(mut l, expression: member_argument, what: "the member `row_of` reads")
+  pass_node(mut l)
+  read_start := l.next
   name := member_name(known)
   made_sum := without_names(index: l.index, type_: concrete(mut l, type_: given.type_))
   key := made_member_id(table: l.index.table, made: made_sum, name)
@@ -7885,7 +7906,7 @@ fn lower_member_row(
       }
     }
   }
-  lower_expression(
+  made := lower_expression(
     mut l,
     mut f,
     expression: Expression {
@@ -7893,6 +7914,8 @@ fn lower_member_row(
       form: RecordLiteral { base: None, fields: values },
     },
   )
+  l.next = read_start + size(ExpressionNode(given)) + 1
+  made
 }
 
 /// The name a `Member` known while compiling holds: "" for none.
@@ -7923,7 +7946,9 @@ fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
     None => return constant(b: mut f.builder, value: 0),
   }
   made_sum := concrete(mut l, type_: given.type_)
+  pass_node(mut l)
   value := lower_expression(mut l, mut f, expression: given)
+  pass_node(mut l)
   tag := tag_in(mut l, mut f, value, type_: made_sum)
   members := match (made_value(index: l.index, type_: made_sum) or made_sum).form {
     SumType { members } => members,
@@ -8081,6 +8106,7 @@ fn lower_record_comprehension(
     expression: generator.iterable,
     what:       "the list of a field comprehension",
   )
+  pass_node(mut l)
   value_start := l.next
   items: []KnownValue = match listed {
     Some(found) => match items_known(index: l.index, value: found) {
@@ -10264,7 +10290,7 @@ fn lower_record(
   for field in given {
     mut expressions.push(field.value)
   }
-  operands := lower_operands(mut l, mut f, expressions)
+  operands := lower_operands(mut l, mut f, expressions, held_from: first)
   field_slots_found := record_slots(mut l, types)
   slots := slots_held(mut l, record, slots: field_slots_found)
   mut values: []ValueIndex = []
@@ -11217,8 +11243,10 @@ fn lower_narrow(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueI
     return untagged(mut f, value: whole)
   }
   mut slots: []SlotIndex = list_with_room(room: call.operands.len())
+  pass_node(mut l)
   for operand in call.operands {
     operand_word := lower_narrow(mut l, mut f, expression: operand)
+    pass_node(mut l)
     mut slots.push(kept(mut f, value: operand_word))
   }
   l.next = start + size(ExpressionNode(expression))
@@ -11256,7 +11284,9 @@ fn narrow_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIn
   second := call.operands.get(1)?
   _ := narrow_range(mut l, f, expression: first)?
   _ := narrow_range(mut l, f, expression: second)?
+  pass_node(mut l)
   first_word := lower_narrow(mut l, mut f, expression: first)
+  pass_node(mut l)
   left_slot := kept(mut f, value: first_word)
   right_word := lower_narrow(mut l, mut f, expression: second)
   left_word := read_slot(mut f, slot: left_slot)
@@ -11355,7 +11385,9 @@ fn machine_comparison(mut l: Lowering, mut f: Frame, expression: Expression) -> 
   }
   start := l.next
   own := start + size(ExpressionNode(expression)) - 1
+  pass_node(mut l)
   left_word := machine_word(mut l, mut f, operand: first)
+  pass_node(mut l)
   left_slot := kept(mut f, value: left_word)
   right_word := machine_word(mut l, mut f, operand: second)
   left_word_again := read_slot(mut f, slot: left_slot)
@@ -11398,6 +11430,7 @@ fn machine_word(mut l: Lowering, mut f: Frame, operand: Expression) -> ValueInde
   (_, inner) := machine_operand(mut l, expression: operand) or {
     return lower_expression(mut l, mut f, expression: operand)
   }
+  pass_node(mut l)
   value := lower_expression(mut l, mut f, expression: inner)
   l.next = start + size(ExpressionNode(operand))
   value
@@ -12230,8 +12263,10 @@ fn lower_count_operation(
   arguments: []Argument,
 ) -> ValueIndex {
   mut value := ValueIndex(0)
+  pass_node(mut l)
   for argument in arguments {
     value = lower_expression(mut l, mut f, expression: argument.value)
+    pass_node(mut l)
   }
   if (name == "retain" || name == "release") && value_type(b: f.builder, value) is Aggregate {
     held := match arguments.get(0) {
@@ -12309,12 +12344,14 @@ fn as_declared(
   emit_assemble(b: mut f.builder, gives: Aggregate { words: 2 }, parts: [value, zero])
 }
 
+/// A call's target, passed over, and its arguments, lowered in order.
 fn lower_arguments(mut l: Lowering, mut f: Frame, arguments: []Argument) -> []ValueIndex {
   mut expressions: []Expression = list_with_room(room: arguments.len())
   for argument in arguments {
     mut expressions.push(argument.value)
   }
-  lower_operands(mut l, mut f, expressions)
+  pass_node(mut l)
+  lower_operands(mut l, mut f, expressions, held_from: 0)
 }
 
 /// The name of the operation `definition` on `simd` vectors, a function of `simd` or an operator's method given a vector, when it has a form checked on the lanes on only (`add_on` for `add`, SPEC.md 12.13).
@@ -12437,8 +12474,10 @@ fn masked_call(
   vector := machine_type(mut l, type_: vector_type)
   mut kept_values: []SlotIndex = []
   mut kept_masks: []SlotIndex = []
+  pass_node(mut l)
   for argument in arguments {
     value := lower_expression(mut l, mut f, expression: argument.value)
+    pass_node(mut l)
     if f.lane_masks.get(value) is Some(known) {
       mut kept_masks.push(kept(mut f, value: known))
     }
@@ -12576,6 +12615,7 @@ fn lower_function_call(
       return skip_type(mut l, mut f, expression)
     },
   }
+  pass_node(mut l)
   walks_split := f.split_walk
   f.split_walk = false
   narrow_key := narrow_index(mut l, f, key, interface, arguments)
@@ -12704,6 +12744,7 @@ fn lower_function_call(
           )
           slot = Some(kept(mut f, value: held))
         }
+        pass_node(mut l)
       },
       None => match parameter.default {
         Some(default) => {
@@ -13053,6 +13094,7 @@ fn lower_generated_arms(
     expression: generator.iterable,
     what:       "the list of an arm comprehension",
   )
+  pass_node(mut l)
   arm_start := l.next
   arm_end: usize = arm_start
     + size(PatternNode(arm.pattern))
@@ -13236,6 +13278,7 @@ fn member_generated_arm(
     expression: generator.iterable,
     what:       "the list of an arm comprehension",
   )
+  pass_node(mut l)
   arm_start := l.next
   items: []KnownValue = match listed {
     Some(found) => match items_known(index: l.index, value: found) {
@@ -13739,6 +13782,7 @@ fn lower_field_patterns(
     slot_ := kept(mut f, value: held)
     note_subject(mut l, mut f, slot: slot_, type_: field_type)
     lower_pattern(mut l, mut f, slot: slot_, pattern: field.pattern, fail)
+    pass_node(mut l)
   }
 }
 
@@ -14395,6 +14439,7 @@ fn lower_for(
         lower_expression(mut l, mut f, expression: written.first)
       }
       first_end_slot = kept(mut f, value: first_end)
+      pass_node(mut l)
       last_end = if narrow_count {
         lower_narrow(mut l, mut f, expression: written.last)
       } else {
@@ -15048,7 +15093,7 @@ fn group_use(
         mut next := at
         for child in children(node) {
           passes := match child {
-            ExpressionNode(given) => match local_binder(given) {
+            ArgumentNode(given) => match local_binder(given.value) {
               Some(binder) => allowed.contains(binder),
               None => false,
             },
@@ -18789,6 +18834,7 @@ fn lower_method_arguments(
   if !any {
     return lower_arguments(mut l, mut f, arguments)
   }
+  pass_node(mut l)
   mut slots: []SlotIndex? = []
   position = 0
   for argument in arguments {
@@ -18799,6 +18845,7 @@ fn lower_method_arguments(
       value := lower_expression(mut l, mut f, expression: argument.value)
       mut slots.push(Some(kept(mut f, value)))
     }
+    pass_node(mut l)
     position += 1
   }
   mut values: []ValueIndex = []
@@ -18841,9 +18888,10 @@ fn lower_value_call_operands(
     for argument in arguments {
       mut expressions.push(argument.value)
     }
-    return lower_operands(mut l, mut f, expressions)
+    return lower_operands(mut l, mut f, expressions, held_from: 0)
   }
   closure := lower_expression(mut l, mut f, expression: function)
+  pass_node(mut l)
   mut slots: []SlotIndex? = [kept(mut f, value: closure)]
   position = 0
   for argument in arguments {
@@ -18854,6 +18902,7 @@ fn lower_value_call_operands(
       value := lower_expression(mut l, mut f, expression: argument.value)
       mut slots.push(Some(kept(mut f, value)))
     }
+    pass_node(mut l)
     position += 1
   }
   mut values: []ValueIndex = []

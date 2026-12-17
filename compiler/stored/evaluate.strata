@@ -833,7 +833,8 @@ fn run_generated_arm(
   written_members: []Id,
 ) -> Flow? {
   start := starts.get(0) or 0
-  listed := match evaluate(mut e, expression: generator.iterable, start: starts.get(1) or start) {
+  iterable_start := start + size(PatternNode(generator.pattern))
+  listed := match evaluate(mut e, expression: generator.iterable, start: iterable_start) {
     Gave(found) => found,
     other => return other,
   }
@@ -859,7 +860,7 @@ fn run_generated_arm(
       },
       Err(reason) => return Stopped(reason),
     }
-    match run_arm_from(mut e, arm, starts, first: 2, value) {
+    match run_arm_from(mut e, arm, starts, first: 1, value) {
       Some(flow) => return flow,
       None => {},
     }
@@ -1312,7 +1313,7 @@ fn call(
     ),
   }
   mut values: []Value = []
-  mut position: usize = 0
+  mut position: usize = 1
   for argument in arguments {
     match evaluate(mut e, expression: argument.value, start: starts.get(position) or 0) {
       Gave(found) => mut values.push(found),

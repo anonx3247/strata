@@ -3,7 +3,10 @@
 use syntax.tree.{
   Definition,
   Expression,
-  LawProof,
+  Static,
+  Bound,
+  Dynamic,
+  Value,
   Allocated,
   Alternatives,
   And,
@@ -108,6 +111,15 @@ use syntax.walk.{
   SelectArmNode,
   RaceArmNode,
   ClauseNode,
+  TargetNode,
+  ArgumentNode,
+  FieldValueNode,
+  ArmGeneratorNode,
+  FieldPatternNode,
+  CalcStepNode,
+  ModelDeclarationNode,
+  ModelValueNode,
+  LawProofNode,
   children,
   push_children,
 }
@@ -210,6 +222,18 @@ type NodeKind =
   | EnsuresKind
   | DecreasesKind
   | ModifiesKind
+  | StaticKind
+  | BoundKind
+  | DynamicKind
+  | ValueKind
+  | ArgumentKind
+  | FieldValueKind
+  | ArmGeneratorKind
+  | FieldPatternKind
+  | CalcStepKind
+  | ModelDeclarationKind
+  | ModelValueKind
+  | LawProofKind
 
 /// The kind of a node.
 pub fn kind_of(_node: Node) -> NodeKind {
@@ -319,6 +343,20 @@ pub fn kind_of(_node: Node) -> NodeKind {
       Decreases { .. } => DecreasesKind,
       Modifies { .. } => ModifiesKind,
     },
+    TargetNode(target) => match target {
+      Static { .. } => StaticKind,
+      Bound { .. } => BoundKind,
+      Dynamic { .. } => DynamicKind,
+      Value { .. } => ValueKind,
+    },
+    ArgumentNode(_) => ArgumentKind,
+    FieldValueNode(_) => FieldValueKind,
+    ArmGeneratorNode(_) => ArmGeneratorKind,
+    FieldPatternNode(_) => FieldPatternKind,
+    CalcStepNode(_) => CalcStepKind,
+    ModelDeclarationNode(_) => ModelDeclarationKind,
+    ModelValueNode(_) => ModelValueKind,
+    LawProofNode(_) => LawProofKind,
   }
 }
 
@@ -330,7 +368,7 @@ pub type FlatDefinition = {
   /// Node i's children are `children[child_starts[i]..child_starts[i + 1]]`; one more start than nodes.
   pub child_starts: []u32,
   pub children:     []u32,
-  /// Each node's parent's index plus 1, 0 for the definition's own node; a body's root has the node of the definition whose body it is.
+  /// Each node's parent's index plus 1, 0 for the definition's own node; a body's root has the node that holds it: a definition, or an impl's law proof.
   pub parents: []u32,
   /// Each node's type: its place among its module's types (`PackageModule.types`) plus 1, 0 for none or not placed yet.
   pub types: []u32 = [],
@@ -441,7 +479,7 @@ fn add_postorder(
   index
 }
 
-/// Appends a node's children to `pending`: a definition's `interface_children`, any other node's `children`.
+/// Appends a node's children to `pending`: a definition's `interface_children`, none of a law proof's, whose proof is a body, any other node's `children`.
 pub fn push_interface_children(node: Node, mut bodies: []Expression, mut pending: []Node) {
   match node {
     DefinitionNode(definition) => {
@@ -449,13 +487,16 @@ pub fn push_interface_children(node: Node, mut bodies: []Expression, mut pending
         mut pending.push(child)
       }
     },
+    LawProofNode(stated) => match stated.proof {
+      Some(expression) => mut bodies.push(expression),
+      None => (),
+    },
     _ => push_children(node, into: mut pending),
   }
 }
 
 /// A definition's children with each body left out, and those bodies in
-/// order. A body is a function's or a test's `body`, a law's proof, and an
-/// impl's proof of a law (SPEC.md 4.4).
+/// order: a function's or a test's `body`, a law's proof (SPEC.md 4.4).
 fn interface_children(definition: Definition, mut bodies: []Expression) -> []Node {
   match definition.form {
     Function { type_parameters, parameters, result, contracts, body, .. } => {
@@ -497,34 +538,6 @@ fn interface_children(definition: Definition, mut bodies: []Expression) -> []Nod
               requires_: required,
               holds_: held,
               proof: None,
-            },
-          },
-        ),
-      )
-    },
-    Impl { type_parameters, contract_: implemented, target, models, laws, derived_, for_derives, methods } => {
-      mut unproven: []LawProof = list_with_room(room: laws.len())
-      for stated in laws {
-        match stated.proof {
-          Some(expression) => mut bodies.push(expression),
-          None => (),
-        }
-        mut unproven.push(LawProof { law_: stated.law_, proof: None })
-      }
-      children(
-        DefinitionNode(
-          Definition {
-            id: definition.id,
-            public: definition.public,
-            form: Impl {
-              type_parameters,
-              contract_: implemented,
-              target,
-              models,
-              laws: unproven,
-              derived_,
-              for_derives,
-              methods,
             },
           },
         ),
