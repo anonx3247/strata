@@ -50,8 +50,12 @@ use backend.mir.{
   Retain,
   Release,
   encode,
-  routines_of,
   CountedBy,
+  Code,
+  decode,
+  block_count,
+  instruction_count_of,
+  value_count,
 }
 use backend.mir.model.{World, Ignored, run, agree}
 
@@ -60,24 +64,29 @@ pub let SHARED_SUFFIX: String = "$shared"
 
 /// A program in which each class of routines alike but for the names they hold (`shape_of`), of at least two routines and where sharing makes fewer instructions (`worth_sharing`), is one body (`shared_body`) and an instance per routine (`instance_of`). The body is made from a routine of the class named in `hot` when there is one, else from its first.
 pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
-  decoded := routines_of(program)
   mut routines: Set[String] = Set {}
-  for routine in decoded {
-    mut routines.insert(routine.name)
+  for code in program.functions {
+    mut routines.insert(code.header.name)
   }
+  code_sizes := [size_of(code) for code in program.functions]
   mut sizes: Dict[[]usize, usize] = Dict {}
-  for routine in decoded {
-    if may_share(routine) {
-      size := size_of(routine)
+  mut position: usize = 0
+  for code in program.functions {
+    if may_share(code) {
+      size := code_sizes.item(position)
       count := sizes.get(size) or 0
       mut sizes.insert(key: size, value: count + 1)
     }
+    position += 1
   }
+  mut decoded: Dict[usize, Routine] = Dict {}
   mut class_of_shape: Dict[Shape, usize] = Dict {}
   mut by_class: Dict[usize, []usize] = Dict {}
-  mut position: usize = 0
-  for routine in decoded {
-    if may_share(routine) && (sizes.get(size_of(routine)) or 0) > 1 {
+  position = 0
+  for code in program.functions {
+    if may_share(code) && (sizes.get(code_sizes.item(position)) or 0) > 1 {
+      routine := decode(code)
+      mut decoded.insert(key: position, value: routine)
       shape := shape_of(routine, routines)
       class := match class_of_shape.get(shape) {
         Some(found) => found,
@@ -100,7 +109,10 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
     if class.len() < 2 {
       continue
     }
-    mut chosen := [decoded[at] for at in class]
+    mut chosen: []Routine = []
+    for at in class {
+      mut chosen.push(decoded.get(at) or { return program })
+    }
     mut first: usize = 0
     mut at: usize = 0
     for routine in chosen {
@@ -142,29 +154,36 @@ pub fn bodies_shared(program: Program, hot: (String) -> Bool) -> Program {
   if bodies.len() == 0 {
     return program
   }
-  mut functions: []Routine = []
+  mut functions: []Code = []
   mut at: usize = 0
-  for routine in decoded {
-    mut functions.push(replaced.get(at) or routine)
+  for code in program.functions {
+    mut functions.push(match replaced.get(at) {
+      Some(routine) => encode(routine),
+      None => code,
+    })
     at += 1
   }
-  Program { ...program, functions: [encode(routine) for routine in functions + bodies] }
+  Program { ...program, functions: functions + [encode(routine: body) for body in bodies] }
 }
 
 /// The numbers two routines of one shape (`shape_of`) have alike: instructions, blocks, values, slots and parameters.
-fn size_of(routine: Routine) -> []usize {
+fn size_of(code: Code) -> []usize {
+  mut instructions: usize = 0
+  for block in 0..block_count(code) {
+    instructions += instruction_count_of(code, block)
+  }
   [
-    instruction_count(routine),
-    routine.blocks.len(),
-    routine.value_kinds.len(),
-    routine.slots,
-    routine.parameters.len(),
+    instructions,
+    block_count(code),
+    value_count(code),
+    code.header.slots,
+    code.header.parameters.len(),
   ]
 }
 
 /// Whether a routine may share a body (`shareable`) and is larger than `INLINED_SIZE`: a smaller one is left for LLVM to inline at its calls, which it does not do through a shared body.
-fn may_share(routine: Routine) -> Bool {
-  shareable(routine) && instruction_count(routine) > INLINED_SIZE
+fn may_share(code: Code) -> Bool {
+  shareable(routine: code.header) && size_of(code).item(0) > INLINED_SIZE
 }
 
 /// The most instructions a routine may have and still be kept out of a shared body, so that its calls may be inlined.
