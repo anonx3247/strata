@@ -984,25 +984,32 @@ fn made_request(
     return
   }
   kept := kept_changes(t, changes, base: translations.base) or return
-  if !rests_on_requests(t, changes: kept, own, through) {
-    return
+  rests_on := requests_rested_on(t, changes: kept, own, through) or return
+  mut read := restriction
+  for other in rests_on {
+    match t.answered.get(other) {
+      Some(known) => {
+        read = joined(first: read, second: known.restriction)
+      },
+      None => (),
+    }
   }
   mut kept_members_: [](Id, String) = []
-  for sum in restriction.sums {
+  for sum in read.sums {
     mut kept_members_.push((sum, kept_text(mut t, key: sum)))
   }
   translation: Arc[Translation] = arc {
     Translation {
       term,
       kept_members: kept_members_,
-      while_lemmas_skipped: if t.restriction.while_lemmas {
+      while_lemmas_skipped: if read.while_lemmas {
         t.while_lemmas_skipped
       } else {
         None
       },
       reads: t.reading,
-      through,
-      changes: kept,
+      through: rests_on + through,
+      changes: [KeptAsk(other) for other in rests_on] + kept,
     }
   }
   translations.cell.lock(mut made -> {
@@ -1065,13 +1072,38 @@ fn kept_changes(t: Translator, changes: []Change, base: CommonBase) -> ([]KeptCh
   kept
 }
 
-/// Whether every name `changes` mention is one of `own` or was made by a request reached from `through`: then another copy that makes those requests has it.
-fn rests_on_requests(
+/// The requests that made the names `changes` mention, other than `own` and those made by a request reached from `through`: none when a name was made by no request.
+fn requests_rested_on(
   t: Translator,
   changes: []KeptChange,
   own: Set[String],
   through: []Request,
-) -> Bool {
+) -> ([]Request)? {
+  mut reached := requests_reached(t, through)
+  mut found: []Request = []
+  for change in changes {
+    mentioned := match change {
+      KeptGrowth(addition) => addition.mentioned,
+      KeptPresent(addition) => addition.mentioned,
+      _ => continue,
+    }
+    for name in mentioned.constants.values() + mentioned.inductives.values() {
+      if !own.contains(name) {
+        maker := t.made_by.get(name)?
+        if !reached.contains(maker) {
+          mut found.push(maker)
+          for other in requests_reached(t, through: [maker]) {
+            mut reached.insert(other)
+          }
+        }
+      }
+    }
+  }
+  found
+}
+
+/// The requests `through`, and those they were answered through.
+fn requests_reached(t: Translator, through: []Request) -> Set[Request] {
   mut reached: Set[Request] = empty_set()
   mut waiting := through
   while waiting.len() > 0 {
@@ -1086,26 +1118,7 @@ fn rests_on_requests(
       }
     }
   }
-  changes.all(change -> match change {
-    KeptGrowth(addition) => mentions_made(t, addition, own, reached),
-    KeptPresent(addition) => mentions_made(t, addition, own, reached),
-    _ => true,
-  })
-}
-
-/// Whether every name `addition` mentions is one of `own` or was made by one of `reached`.
-fn mentions_made(
-  t: Translator,
-  addition: KeptAddition,
-  own: Set[String],
-  reached: Set[Request],
-) -> Bool {
-  (addition.mentioned.constants.values()
-    + addition.mentioned.inductives.values()).all(name -> own.contains(name)
-    || match t.made_by.get(name) {
-      Some(maker) => reached.contains(maker),
-      None => false,
-    })
+  reached
 }
 
 /// `t` with `translation`, made in another copy for `request`: each change in its order, the requests it made answered here, each addition checked by `kernel_core` in this library.
