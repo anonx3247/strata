@@ -702,7 +702,7 @@ type Lowering = {
   /// Changed whenever `bindings` or `self_type` change: what was read under one number holds while it stays.
   bindings_version: u64 = 0,
   /// `kind_read` of each type read from the stored trees, by its place, under the bindings numbered `read_kinds_version`.
-  read_kinds: Dict[u64, Kind] = Dict {},
+  read_kinds:         Dict[u64, Kind] = Dict {},
   read_kinds_version: u64 = 0,
   /// What sharing settled for each shape asked for (`shape_key`), by the shape.
   shapes: Dict[String, ShapeVerdict] = Dict {},
