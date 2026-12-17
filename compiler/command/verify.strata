@@ -9,7 +9,7 @@ use syntax.program.{Package, modules_of}
 use command.line as command_line
 use command.edit.json_text
 use stored.index.{Index, name_of, key_text}
-use verification.smt.solver.{find_solver, default_budget}
+use verification.smt.solver.{find_solver, default_budget, solver_version, answers_folder}
 use verification.kernel.oracle.with_answer
 use verification.smt.terms.{Terms, script, empty_terms}
 use verification.smt.facts.assertions_of
@@ -43,7 +43,8 @@ use verification.proof_cache.{
   CachedUnknown,
   empty_cache,
   entry_for,
-  prover_version,
+  deciders_now,
+  decider_of,
   read_cache,
   write_cache,
   rekeyed,
@@ -59,6 +60,7 @@ use verification.ladder.{
   kept_form,
   kernel_seconds,
   rung_number,
+  statement_hash,
 }
 use verification.kernel.names.Library
 use verification.kernel.stored_library.kept_library
@@ -343,6 +345,7 @@ fn end_facts(
   settings: Settings where it.budget > 0,
   roots: []String,
   workers: usize,
+  cap disk: Files,
   cap process: Process,
 ) -> Dict[String, EndFacts] {
   mut facts: Dict[String, EndFacts] = Dict {}
@@ -371,7 +374,7 @@ fn end_facts(
             Asked {
               stated: measured,
               terms: walk.logic.terms,
-              cache: empty_cache(prover_version()),
+              cache: empty_cache(),
               callees_end: true,
             },
           )
@@ -405,6 +408,7 @@ fn end_facts(
     settings: Settings { ...settings, replaying: false },
     asked,
     workers,
+    cap disk,
     cap process,
   )
   for at in 0..asked_keys.len() {
@@ -525,6 +529,7 @@ fn decide_queued(
   settings: Settings where it.budget > 0,
   asked: []Asked,
   workers: usize,
+  cap disk: Files,
   cap process: Process,
 ) -> [][]Line {
   count := asked.len()
@@ -532,7 +537,7 @@ fn decide_queued(
   if tasks < 2 {
     mut decided: [][]Line = []
     for item in asked {
-      mut decided.push(decided_one(settings, item, cap process))
+      mut decided.push(decided_one(settings, item, cap disk, cap process))
     }
     return decided
   }
@@ -555,6 +560,7 @@ fn decide_queued(
         asked:    shared_asked,
         taken,
         finished,
+        cap disk,
         cap process,
       )
     }
@@ -569,6 +575,7 @@ fn decided_from_queue(
   asked: Arc[[]Asked],
   taken: Receiver[usize],
   finished: Sender[Arc[RunDone[[]Line]]],
+  cap disk: Files,
   cap process: Process,
 ) {
   mut going := true
@@ -576,7 +583,7 @@ fn decided_from_queue(
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          lines := [decided_one(settings, item, cap process)]
+          lines := [decided_one(settings, item, cap disk, cap process)]
           _ := finished.send(arc {
             RunDone { run: at, results: lines }
           })
@@ -597,6 +604,7 @@ fn decided_from_queue(
 fn decided_one(
   settings: Settings where it.budget > 0,
   item: Asked,
+  cap disk: Files,
   cap process: Process,
 ) -> []Line {
   mut terms := item.terms
@@ -607,6 +615,7 @@ fn decided_one(
     mut cache,
     stated:      item.stated,
     callees_end: item.callees_end,
+    cap disk,
     cap process,
   )
 }
@@ -823,10 +832,16 @@ pub fn verify_packages(
       return 1
     }
   }
+  deciders := deciders_now(solver: solver_path, cap process)
   settings := Settings {
     solver: solver_path,
     budget: default_budget(),
-    prover: prover_version(),
+    deciders,
+    answers: answers_folder(
+      version: solver_version(solver: solver_path, cap process),
+      cap disk,
+      cap process,
+    ),
     only: options.rung,
     replaying,
   }
@@ -837,14 +852,9 @@ pub fn verify_packages(
     || !given.contains("--no-cache") && options.rung is None && !given.contains("--scripts")
   loaded := if replaying {
     ProofCache {
-      prover: prover_version(),
       verdicts: match certificate {
         Some(given_certificate) => rekeyed(
-          ProofCache {
-            prover: prover_version(),
-            verdicts: cached_verdicts(given_certificate),
-            definitions: [],
-          },
+          ProofCache { verdicts: cached_verdicts(given_certificate), definitions: [] },
           change: from_stable,
         ).verdicts,
         None => [],
@@ -852,9 +862,9 @@ pub fn verify_packages(
       definitions: [],
     }
   } else if keeps {
-    rekeyed(read_cache(folder, prover: prover_version(), cap disk), change: from_stable)
+    rekeyed(read_cache(folder, deciders, cap disk), change: from_stable)
   } else {
-    empty_cache(prover_version())
+    empty_cache()
   }
   mut kept_entries: Dict[String, []CachedVerdict] = Dict {}
   for entry in loaded.verdicts {
@@ -923,7 +933,7 @@ pub fn verify_packages(
       }
     }
   }
-  facts := end_facts(mut walk, settings, roots, workers, cap process)
+  facts := end_facts(mut walk, settings, roots, workers, cap disk, cap process)
   mut pending: []Pending = []
   for placed in placed_ones {
     name := shown_name(walk, placed)
@@ -982,7 +992,7 @@ pub fn verify_packages(
             kept: as_kept,
             stated: [],
             terms: empty_terms(),
-            cache: empty_cache(prover_version()),
+            cache: empty_cache(),
             callees_end,
             gaps: Dict {},
             soft: Dict {},
@@ -1055,11 +1065,7 @@ pub fn verify_packages(
     if newly_proven {
       walk_function(mut walk, placed)
     }
-    mut cache := ProofCache {
-      prover: prover_version(),
-      verdicts: kept_entries.get(own_key) or [],
-      definitions: [],
-    }
+    mut cache := ProofCache { verdicts: kept_entries.get(own_key) or [], definitions: [] }
     stated := walk.stated
     mut scripts: []String = []
     if given.contains("--scripts") {
@@ -1112,6 +1118,7 @@ pub fn verify_packages(
       callees_end: item.callees_end,
     } for item in pending],
     workers,
+    cap disk,
     cap process,
   )
   mut contracts_proven: Set[String] = Set {}
@@ -1418,6 +1425,9 @@ pub fn verify_packages(
                 core,
                 origins: origin_stamps(asked.obligation.facts)
                   + (kernel_reads.get(place.to_int()) or []),
+                statement: statement_hash(terms: walk.logic.terms, obligation: asked.obligation),
+                decider: decider_of(deciders, rung),
+                walker: deciders.walker,
               },
             )
           },
@@ -1442,6 +1452,7 @@ pub fn verify_packages(
             code_hash: walk.code,
             stamp: walk.stamp,
             depends,
+            walker: deciders.walker,
           },
         )
       }
@@ -2038,10 +2049,7 @@ fn saved_cache(
   }
   write_cache(
     folder,
-    cache: rekeyed(
-      ProofCache { prover: prover_version(), verdicts, definitions: kept },
-      change: to_stable,
-    ),
+    cache: rekeyed(ProofCache { verdicts, definitions: kept }, change: to_stable),
     cap disk,
   )
 }
@@ -2075,6 +2083,33 @@ fn kernel_kept(mut walk: Walk, line: Line, entry: CachedVerdict?) -> ([]OriginSt
   reads
 }
 
+/// The modules of the compiler a part of the prover is (SPEC.md 8.7): those under the first path, but those under one of the others.
+fn hashed_part(_part: String) -> ([]String, [][]String)? {
+  if _part == "prover" {
+    (["verification"], [["verification", "prover_hash"]])
+  } else if _part == "walker" {
+    (
+      ["verification"],
+      [
+        ["verification", "prover_hash"],
+        ["verification", "static"],
+        ["verification", "kernel"],
+        ["verification", "fuzz"],
+      ],
+    )
+  } else if _part == "static" {
+    Some((["verification", "static"], []))
+  } else if _part == "smt" {
+    Some((["verification", "smt"], []))
+  } else if _part == "kernel" {
+    (["verification", "kernel"], [["verification", "kernel", "core_hash"]])
+  } else if _part == "core" {
+    (["verification", "kernel", "core"], [["verification", "kernel", "core_hash"]])
+  } else {
+    None
+  }
+}
+
 /// `strata verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.
 pub fn command(
   options: command_line.Options,
@@ -2086,12 +2121,17 @@ pub fn command(
   loaded := command_line.load(options, cap disk, cap process) except messages {
     return command_line.report_problems(problems: messages, cap console)
   }
-  hashed: ([]String, []String)? = if options.flags.contains("--prover-hash") {
-    (["verification"], ["verification", "prover_hash"])
-  } else if options.flags.contains("--core-hash") {
-    Some((["verification", "kernel", "core"], []))
-  } else {
-    None
+  hashed := match options.values.get("--hash") {
+    Some(part) => match hashed_part(part) {
+      Some(found) => Some(found),
+      None => {
+        console.print_error(
+          f"strata verify: `--hash` takes prover, walker, static, smt, kernel or core, not `{part}`",
+        )
+        return 1
+      },
+    },
+    None => None,
   }
   match hashed {
     Some((within, leaving)) => {

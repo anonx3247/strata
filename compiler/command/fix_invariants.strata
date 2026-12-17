@@ -52,7 +52,7 @@ use package.loading.names_world
 use command.edit.{edit_under_lock, seed_of}
 use package.current.load_package
 use verification.smt.solver.{find_solver, default_budget}
-use verification.proof_cache.{prover_version, empty_cache}
+use verification.proof_cache.{deciders_now, empty_cache}
 use verification.ladder.Settings
 use verification.smt.verdict.Proven
 use verification.obligation.{InvariantOnEntry, InvariantAfterPass, is_vacuity_check}
@@ -613,9 +613,15 @@ fn is_invariant(_line: Line) -> Bool {
 }
 
 /// Each obligation of a function up the ladder, with no cache.
-fn decided(settings: Settings, mut walk: Walk, placed: Placed, cap process: Process) -> []Line {
+fn decided(
+  settings: Settings,
+  mut walk: Walk,
+  placed: Placed,
+  cap disk: Files,
+  cap process: Process,
+) -> []Line {
   walk_function(mut walk, placed)
-  mut cache := empty_cache(prover_version())
+  mut cache := empty_cache()
   stated := walk.stated
   verify_stated(
     settings,
@@ -623,6 +629,7 @@ fn decided(settings: Settings, mut walk: Walk, placed: Placed, cap process: Proc
     mut cache,
     stated,
     callees_end: true,
+    cap disk,
     cap process,
   )
 }
@@ -634,13 +641,14 @@ fn tried(
   functions: []Placed,
   skipped: Set[Int],
   candidates: []Int,
+  cap disk: Files,
   cap process: Process,
 ) -> (Int, []Int) {
   walk.skipped = skipped
   mut proven := 0
   mut failing: []Int = []
   for placed in functions {
-    for line in decided(settings, mut walk, placed, cap process) {
+    for line in decided(settings, mut walk, placed, cap disk, cap process) {
       if is_invariant(line) {
         if !is_proven(line)
           && candidates.contains(line.node.to_int())
@@ -684,6 +692,7 @@ fn search(
   top: Definition,
   selector: String,
   loops: []Loop,
+  cap disk: Files,
   cap process: Process,
 ) -> Search {
   chosen := [found.candidates for found in loops]
@@ -755,12 +764,28 @@ fn search(
   for node in candidates {
     mut every.insert(node)
   }
-  (before, _) := tried(settings, mut walk, functions, skipped: every, candidates, cap process)
+  (before, _) := tried(
+    settings,
+    mut walk,
+    functions,
+    skipped: every,
+    candidates,
+    cap disk,
+    cap process,
+  )
   mut skipped: Set[Int] = Set {}
   mut settled := false
   mut after := before
   while !settled {
-    (proven, failing) := tried(settings, mut walk, functions, skipped, candidates, cap process)
+    (proven, failing) := tried(
+      settings,
+      mut walk,
+      functions,
+      skipped,
+      candidates,
+      cap disk,
+      cap process,
+    )
     after = proven
     settled = failing.len() == 0
     for node in failing {
@@ -780,6 +805,7 @@ fn search(
         functions,
         skipped: without,
         candidates,
+        cap disk,
         cap process,
       )
       if proven >= after && failing.len() == 0 {
@@ -833,7 +859,8 @@ pub fn command(
   settings := Settings {
     solver: solver_path,
     budget: default_budget(),
-    prover: prover_version(),
+    deciders: deciders_now(solver: solver_path, cap process),
+    answers: None,
     only: None,
     replaying: false,
   }
@@ -862,7 +889,7 @@ pub fn command(
       }
       mut open := false
       for placed in looping(functions) {
-        for line in decided(settings, mut walk, placed, cap process) {
+        for line in decided(settings, mut walk, placed, cap disk, cap process) {
           if !is_proven(line) && !is_vacuity_check(line.kind) {
             open = true
           }
@@ -888,6 +915,7 @@ pub fn command(
         top,
         selector,
         loops,
+        cap disk,
         cap process,
       )
       if trace {

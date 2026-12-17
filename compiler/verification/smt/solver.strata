@@ -1,7 +1,8 @@
-//! Asks Z3: one process for each query, under a budget of resource units, with named assertions so an unsat core names the facts used.
+//! Asks Z3: one process for each query, under a budget of resource units, with named assertions so an unsat core names the facts used. Each answer is kept in the store under the sha256 of the query and z3's arguments, so the same query is not asked twice.
 
 use std.fs.Files
 use std.process.Process
+use bytes.sha256.{sha256, hexadecimal}
 use verification.smt.terms.{Terms, Assertion, Unknown, script, reached, standing_name}
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
@@ -324,16 +325,51 @@ pub fn unknown_names(terms: Terms, assertions: []Assertion) -> []String {
   names
 }
 
+/// The version z3 at `solver` prints (`z3 --version` gives `Z3 version 4.13.0 - 64 bit`), when it runs.
+pub fn solver_version(solver: String, cap process: Process) -> String? {
+  finished := process.run(program: solver, arguments: ["--version"], input: "") except {
+    return None
+  }
+  words := finished.output.trimmed().split(" ")
+  if finished.code != 0 || words.len() < 3 || words[0] != "Z3" {
+    return None
+  }
+  "z3 " + words[2]
+}
+
+/// The folder that keeps the answers of z3 of version `version`: `~/.cache/strata/store/z3-VERSION`, made when missing. None when `STRATA_STORE` is `off` or there is no home.
+pub fn answers_folder(version: String?, cap disk: Files, cap process: Process) -> String? {
+  if process.variable("STRATA_STORE") == Some("off") {
+    return None
+  }
+  home := process.variable("HOME")?
+  folder := home + "/.cache/strata/store/" + version?.replace(old_: " ", new: "-")
+  disk.make_folder(folder) except { return None }
+  folder
+}
+
 /// Asks the solver at `solver` whether the assertions can all hold, in a process of its own, within `budget` resource units. A model keeps the values of the unknowns only. When the solver gives up before the budget is spent, the query is asked once more with relevancy off, within what is left: with named assertions, z3's sequence theory can grow a length bound until it cancels before arithmetic finds a short conflict.
 pub fn ask(
   solver: String,
   terms: Terms,
   assertions: []Assertion,
   budget: u64 where it > 0,
+  answers: String?,
+  cap disk: Files,
   cap process: Process,
 ) -> SolverAnswer {
   text := query_text(terms, assertions)
-  first := asked_once(solver, terms, assertions, text, budget, options: [], cap process)
+  first := asked_once(
+    solver,
+    terms,
+    assertions,
+    text,
+    budget,
+    options: [],
+    answers,
+    cap disk,
+    cap process,
+  )
   match first {
     Undecided { units, .. } => if units < budget {
       match asked_once(
@@ -343,6 +379,8 @@ pub fn ask(
         text,
         budget:  budget - units,
         options: ["smt.relevancy=0"],
+        answers,
+        cap disk,
         cap process,
       ) {
         Unsatisfiable { core, units: more } => Unsatisfiable {
@@ -373,7 +411,7 @@ fn spent_in_both(first, second, budget: u64) -> u64
   }
 }
 
-/// One run of the solver at `solver` on the query `text`, within `budget` resource units, with the further command-line `options`.
+/// One run of the solver at `solver` on the query `text`, within `budget` resource units, with the further command-line `options`; its output read from the folder `answers` when it keeps the answer to this query and these arguments, and kept there when it is `sat`, `unsat` or `unknown`.
 fn asked_once(
   solver: String,
   terms: Terms,
@@ -381,35 +419,78 @@ fn asked_once(
   text: String,
   budget: u64 where it > 0,
   options: []String,
+  answers: String?,
+  cap disk: Files,
   cap process: Process,
 ) -> SolverAnswer {
-  match process.run(
-    program:   solver,
-    arguments: [
-      "-in",
-      "-smt2",
-      f"rlimit={budget}",
-      f"-T:{crash_guard_seconds()}",
-      f"-memory:{memory_limit()}",
-    ]
-      + options,
-    input:     text,
-  ) {
+  arguments := [
+    "-in",
+    "-smt2",
+    f"rlimit={budget}",
+    f"-T:{crash_guard_seconds()}",
+    f"-memory:{memory_limit()}",
+  ]
+    + options
+  kept_at := match answers {
+    Some(folder) => Some(folder + "/" + answer_key(arguments, text)),
+    None => None,
+  }
+  match kept_at {
+    Some(path) => match disk.read(path) {
+      Ok(output) => return answer_of(output, terms, assertions),
+      Err(_) => (),
+    },
+    None => (),
+  }
+  match process.run(program: solver, arguments, input: text) {
     Ok(finished) => {
       output := finished.output
       errors := finished.errors
       if output.trimmed() == "" {
         return Failed { message: "the solver printed nothing: " + errors }
       }
-      match read_answer(output) {
-        Satisfiable { model, units } => {
-          names := unknown_names(terms, assertions)
-          Satisfiable { model: model.filter(value -> names.contains(value.name)), units }
+      answer := answer_of(output, terms, assertions)
+      match kept_at {
+        Some(path) => if is_kept_answer(answer) {
+          writing := path + ".writing"
+          match disk.write(path: writing, text: output) {
+            Ok(_) => {
+              _ := disk.rename(from: writing, to: path)
+            },
+            Err(_) => (),
+          }
         },
-        other => other,
+        None => (),
       }
+      answer
     },
     Err(problem) => Failed { message: problem.message },
+  }
+}
+
+/// The name an answer is kept under: the sha256 of the arguments and the query, in hexadecimal.
+fn answer_key(arguments: []String, text: String) -> String {
+  join(parts: arguments + [text], separator: "\n").bytes() |> sha256 |> hexadecimal
+}
+
+/// Whether an answer is z3's own on the query, so the same query gets it again: `sat`, `unsat` or `unknown`, not a failure or a stop.
+fn is_kept_answer(answer: SolverAnswer) -> Bool {
+  match answer {
+    Unsatisfiable { .. } => true,
+    Satisfiable { .. } => true,
+    Undecided { .. } => true,
+    _ => false,
+  }
+}
+
+/// The answer z3's output gives, a model keeping the values of the assertions' unknowns only.
+fn answer_of(output: String, terms: Terms, assertions: []Assertion) -> SolverAnswer {
+  match read_answer(output) {
+    Satisfiable { model, units } => {
+      names := unknown_names(terms, assertions)
+      Satisfiable { model: model.filter(value -> names.contains(value.name)), units }
+    },
+    other => other,
   }
 }
 
