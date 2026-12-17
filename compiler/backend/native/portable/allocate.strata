@@ -12,7 +12,7 @@ use backend.native.portable.assembly.{
   GoTo,
   BranchIf,
   fits,
-  registers_read,
+  register_read,
   register_written,
 }
 
@@ -365,7 +365,13 @@ fn liveness(routine: AssemblyRoutine) -> Liveness {
         Copy { into, .. } => partner(register: into),
         _ => 0,
       }
-      for register in registers_read(instruction) {
+      mut place: usize = 0
+      while place < 3 {
+        register := match register_read(instruction, at: place) {
+          Some(read) => read,
+          None => break,
+        }
+        place += 1
         match register {
           Virtual(number) => {
             index := usize(number)
