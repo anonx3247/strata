@@ -62,7 +62,7 @@ use verification.ladder.{
   rung_number,
   statement_hash,
 }
-use verification.kernel.names.{Library, RunMemory}
+use verification.kernel.names.{Library, RunMemory, empty_library}
 use verification.kernel.stored_library.kept_library
 use verification.kernel.kept_proofs.{
   read_kept_proofs,
@@ -2500,21 +2500,27 @@ fn kept_translator(
       stored := read_kept_proofs(cap disk, cap process)
       failed := read_kept_failures(cap disk, cap process)
       checked := read_kept_checks(cap disk, cap process)
-      made := kept_library(cap disk, cap process)!
+      stored_proofs: Arc[Dict[String, []u8]] = arc {
+        stored
+      }
+      stored_checks: Arc[Set[String]] = arc {
+        checked
+      }
+      made := kept_library(
+        known: Library { ...empty_library(), stored_proofs, stored_checks },
+        cap disk,
+        cap process,
+      )!
       keep_new_proofs(found: made.kept_proofs, cap disk, cap process)
       keep_new_checks(found: made.kept_checks, cap disk, cap process)
       Library {
         ...made,
         kept_proofs: Dict {},
-        stored_proofs: arc {
-          stored
-        },
+        stored_proofs,
         stored_failures: arc {
           failed
         },
-        stored_checks: arc {
-          checked
-        },
+        stored_checks,
         kept_checks: [],
         run: RunMemory { proofs: mutex(Dict {}), checks: mutex(empty_set()) },
       }
