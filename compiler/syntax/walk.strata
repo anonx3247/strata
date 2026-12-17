@@ -1763,3 +1763,9 @@ pub fn without_places(module: Module) -> Module {
     ) for definition in module.definitions],
   }
 }
+
+/// `expression` with every `place` in it cleared.
+pub fn unplaced(expression: Expression) -> Expression {
+  cleared := PlacesCleared {}
+  cleared.expression(expression)
+}

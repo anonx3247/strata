@@ -1,0 +1,74 @@
+//! Items changed where they are by what reads the list they are in (SPEC.md 6.11): the value, the keys and the arguments see the list whole.
+
+use std.io.Console
+
+type Held = { grid: [][]s64, count: s64 }
+
+/// A record held in place as a list's item: taken out, all its words are.
+type Work = { ids: []usize, note: String?, names: []String, title: String }
+
+/// Adds a size to a row.
+fn grow(mut row: []usize, size: usize) {
+  mut row.push(size)
+}
+
+/// Half of an even number.
+fn half(_number: s64) -> s64 ! String {
+  if _number % 2 == 1 {
+    "odd"
+  } else {
+    _number / 2
+  }
+}
+
+/// Halves an item, or leaves with the rows as they were.
+fn halve(mut grid: [][]s64) -> () ! String {
+  grid[0][0] = half(grid[0][0])!
+  grid[1][0] = half(grid[1][0])!
+  ()
+}
+
+/// Adds a name to the work at a place, and gives its note.
+fn name_added(mut works: []Work, place: usize) -> String {
+  note := works[place].note or { return "" }
+  mut working := works[place]
+  mut working.names.push("added")
+  works[place] = working
+  note
+}
+
+fn main(cap console: Console) {
+  mut grid: [][]s64 = [[1, 2], [3, 4]]
+  grid[0][1] = grid[0][0] + 10
+  grid[0][0] += 5
+  grid[1][1] = match grid[1].get(1) {
+    Some(found) => found * 2,
+    None => 0,
+  }
+  console.print(f"{grid}")
+  mut held := Held { grid, count: 1 }
+  held.grid[0][1] = held.grid[0][0] + held.count
+  console.print(f"{held.grid}")
+  mut rows: [][]usize = [[1, 0], [3]]
+  rows[0][rows[0][1]] = 7
+  mut rows[0].push(rows[0].len())
+  grow(row: mut rows[1], size: rows[1].len() + rows.len())
+  rows[1] += rows[1]
+  console.print(f"{rows}")
+  mut even: [][]s64 = [[6], [7]]
+  kept := match halve(grid: mut even) {
+    Ok(_) => "halved",
+    Err(problem) => problem,
+  }
+  console.print(f"{kept} {even}")
+  mut works: []Work = [Work {
+    ids: [place],
+    note: f"note {place}",
+    names: ["first"],
+    title: f"title {place}",
+  } for place in [0, 1, 2]]
+  console.print(name_added(mut works, place: 1))
+  for work in works {
+    console.print(f"{work.ids} {work.note or ""} {work.names} {work.title}")
+  }
+}

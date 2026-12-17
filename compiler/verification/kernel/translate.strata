@@ -152,6 +152,8 @@ use verification.kernel.core.{
   DEFAULT_FUEL,
 }
 use verification.kernel.names.{
+  empty_library,
+  goal_shown,
   OracleQuestion,
   NamedTerm,
   Name,
@@ -403,7 +405,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
 
 /// The translator for some stored packages, core among them, starting from the base library.
 pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
-  translator_from(_packages, library: decision_library()!)
+  translator_from(_packages, library: decision_library(start: empty_library())!)
 }
 
 /// The translator for some stored packages, core among them, starting from `library`, the base library.
@@ -623,6 +625,11 @@ fn is_law(t: Translator, key: Id) -> Bool {
     Some(found) => found.1.form is Law { .. },
     None => false,
   }
+}
+
+/// The text of the key of the definition `key`, as `law_known` reads it.
+pub fn law_text(t: Translator, key: Id) -> String {
+  key_text(key, table: t.index.table)
 }
 
 /// Whether the law `key` was proven earlier in this run, so a proof that names it uses its theorem as made then.
@@ -1375,48 +1382,65 @@ fn references(t: Translator, type_: Expression, mut types: []Id, mut uses: [](St
   }
 }
 
-/// Every type the fields of `key`'s type reach, through any number of types.
-fn reached(t: Translator, key: Id) -> []Id {
+/// Every type the fields of `key`'s type reach, through any number of types, and the types each one's fields name directly.
+fn reached(t: Translator, key: Id) -> ([]Id, Dict[Id, []Id]) {
   mut found: []Id = []
-  mut texts: []String = []
+  mut seen: Set[Id] = Set {}
+  mut named: Dict[Id, []Id] = Dict {}
   mut waiting := [key]
   mut first := true
   while waiting.len() > 0 {
     next := mut waiting.pop() or key
-    text := key_text(next, table: t.index.table)
-    if first || !texts.contains(text) {
+    if first || !seen.contains(next) {
       if !first {
-        mut texts.push(text)
+        mut seen.insert(next)
         mut found.push(next)
       }
       first = false
       match plain_members(t, key: next) {
         Some(definition) => {
           mut uses: [](String, Id) = []
+          mut direct: []Id = []
           for field in field_types(definition.2) {
-            references(t, type_: field, types: mut waiting, mut uses)
+            references(t, type_: field, types: mut direct, mut uses)
           }
+          mut named.insert(key: next, value: direct)
+          waiting += direct
         },
         None => {},
       }
     }
   }
-  found
+  (found, named)
+}
+
+/// The types of `named` that reach `key` through the edges `named` lists: grown from `key` until a round adds none; each round but the last adds one at least, so `named`'s size bounds the rounds.
+fn reaching(named: Dict[Id, []Id], key: Id) -> Set[Id] {
+  mut back: Set[Id] = Set {}
+  mut back.insert(key)
+  for _ in 0..named.len() {
+    mut grown := false
+    for (from, direct) in named {
+      if !back.contains(from) && direct.any(next -> back.contains(next)) {
+        mut back.insert(from)
+        grown = true
+      }
+    }
+    if !grown {
+      return back
+    }
+  }
+  back
 }
 
 /// The types that must be made together with `key`'s: those it reaches that reach it back, itself first, and the containers that hold one of them inside another. A type that only holds itself directly is alone, with no containers.
 fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id)) {
-  own := key_text(key, table: t.index.table)
+  (found, edges) := reached(t, key)
+  back := reaching(named: edges, key)
   mut members := [key]
-  mut texts := [own]
-  for candidate in reached(t, key) {
-    text := key_text(candidate, table: t.index.table)
-    if !texts.contains(text)
-      && [key_text(back, table: t.index.table) for back in reached(t, key: candidate)].contains(
-        own,
-      ) {
+  for candidate in found {
+    if !members.contains(candidate) && back.contains(candidate) {
       mut members.push(candidate)
-      mut texts.push(text)
     }
   }
   mut uses: [](String, Id) = []
@@ -1431,7 +1455,7 @@ fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id)) {
         }
         for usage in held {
           special := special_key(container: usage.0, key: usage.1, table: t.index.table)
-          if texts.contains(key_text(usage.1, table: t.index.table)) && !seen.contains(special) {
+          if members.contains(usage.1) && !seen.contains(special) {
             mut seen.push(special)
             mut uses.push(usage)
           }
@@ -7127,7 +7151,7 @@ fn read_lemma(
       },
       Err(error) => {
         noted_failures(mut t, error)
-        mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+        mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {goal_shown(error)}")
       },
     }
     return None
@@ -7139,7 +7163,7 @@ fn read_lemma(
     },
     Err(error) => {
       noted_failures(mut t, error)
-      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {goal_shown(error)}")
       None
     },
   }
@@ -7148,7 +7172,7 @@ fn read_lemma(
 /// Notes the loop lemma `name` of `library`, with a lemma for each part of its conclusion, for the function being made.
 fn noted_lemma(mut t: Translator, library: Library, name: String, free_names: []String) {
   (larger, conclusions) := kernel_steps.with_conjunct_parts(library, name) except error {
-    mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+    mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {goal_shown(error)}")
     return
   }
   t.library = larger
@@ -7262,7 +7286,7 @@ fn read_while_lemma(
     Ok(library) => noted_lemma(mut t, library, name, free_names),
     Err(error) => {
       noted_failures(mut t, error)
-      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {goal_shown(error)}")
     },
   }
 }
@@ -9969,7 +9993,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
         noted_failures(mut t, error)
         t.read_when_refused = restricted.read_when_refused
         t.question = error.question
-        return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+        return FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
       },
     }
   }
@@ -9980,7 +10004,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
     } else {
       noted_failures(mut t, error)
       t.question = error.question
-      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
     },
   }
 }
@@ -10165,7 +10189,7 @@ pub fn prove_assert_with(mut t: Translator, key: Id, node: usize) -> Verdict {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
       t.question = error.question
-      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
     },
   }
 }
@@ -10514,7 +10538,7 @@ pub fn prove_invariant_with(mut t: Translator, key: Id, node: usize, on_entry: B
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
-      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
     },
   }
 }
@@ -10532,7 +10556,7 @@ pub fn prove_by_kernel(packages: []Package, key: Id) -> Verdict {
       prove_with(t: mut started, key)
     },
     Err(error) => {
-      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
     },
   }
 }

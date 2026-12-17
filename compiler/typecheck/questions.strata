@@ -1,0 +1,1353 @@
+//! What the checks ask about types where they stand: with the variables found so far and the type parameters in scope.
+
+use interning.table.{NodeId as TypeId}
+use syntax.computed.computed_by
+use syntax.tree.{
+  Bound as BoundTarget,
+  Dynamic,
+  Expression,
+  Id,
+  Large,
+  LiteralNumber,
+  Small,
+  Static,
+  Target,
+  Value,
+}
+use typecheck.builtin_keys.OperatorMethod
+use typecheck.meanings.{
+  AtomPayload,
+  Bound,
+  ConditionBound,
+  ContractBound,
+  ContractMeant,
+  DeriveBound,
+  DistinctShape,
+  FieldMeaning,
+  FunctionMeaning,
+  FunctionMeant,
+  ImplMeaning,
+  Meanings,
+  MemberBound,
+  MemberMeant,
+  MethodName,
+  PresentBound,
+  PrimitiveShape,
+  RecordBound,
+  RecordPayload,
+  RecordShape,
+  SumBound,
+  TuplePayload,
+  TupleShape,
+  TypeMeant,
+  WrapperPayload,
+  as_sum,
+  declaring_sum,
+  fields_of,
+  flattened_members,
+  function_meaning,
+  holds_function,
+  is_type_function,
+  meaning_of,
+  type_meaning,
+  under_capability,
+}
+use typecheck.relations.{
+  IntegerType,
+  derives,
+  fits,
+  fresh_types,
+  head,
+  head_form,
+  integer_type,
+  is_left_out,
+  mark,
+  reaches_contract,
+  resolve,
+  settled,
+  tried_fit,
+  tried_unify,
+  undo,
+  unify,
+  would_fit,
+  would_unify,
+}
+use typecheck.state.{
+  DeclaredHolding,
+  Held,
+  HeldByArguments,
+  Holding,
+  NotHeld,
+  State,
+  core_type,
+  plain_type,
+  show,
+}
+use typecheck.type_forms.{
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  TypeForm,
+  ValueForm,
+  all_instantiated,
+  form_of,
+  instantiated,
+  is_open,
+  is_settled,
+  named_type,
+  parts_of,
+  predicate_at,
+  type_for,
+}
+
+/// A contract a type implements, with the contract's type arguments after `Self`.
+pub type BoundContract = { pub contract_: Id, pub arguments: []TypeId }
+
+/// An impl's method that takes an operator's operands: the type it gives, and what unification finds when it is chosen.
+pub type ImplChoice = {
+  pub definition:    Id,
+  pub parameters:    []Id,
+  pub place:         usize,
+  pub result:        TypeId,
+  pub instantiation: []TypeId,
+}
+
+/// The form of a type as subtyping compares it.
+pub fn top(mut _state: State, type_: TypeId) -> TypeForm {
+  head_form(mut _state.solver, type_)
+}
+
+/// The key of a named type, and its arguments.
+pub fn named_head(mut _state: State, type_: TypeId) -> (Id, []TypeId)? {
+  match top(mut _state, type_) {
+    NamedForm { key, arguments } => (key, arguments),
+    _ => None,
+  }
+}
+
+/// Whether a type's head is the named type `key`.
+pub fn is_of(mut _state: State, type_: TypeId, key: Id) -> Bool {
+  match top(mut _state, type_) {
+    NamedForm { key: found, .. } => found == key,
+    _ => false,
+  }
+}
+
+/// A type with a definition's type arguments put in.
+pub fn with_arguments(mut _state: State, type_: TypeId, arguments: []TypeId) -> TypeId {
+  instantiated(mut _state.solver.types, type_, arguments)
+}
+
+/// The members of a sum, each sum among them replaced by its own: None for a type that is no sum.
+pub fn members_of(mut _state: State, type_: TypeId) -> ([]TypeId)? {
+  whole := head(mut _state.solver, type_)
+  meanings := _state.solver.meanings
+  flattened_members(mut _state.solver.types, meanings, type_: whole)
+}
+
+/// The fields a value of a type has, their types with its arguments in.
+pub fn fields_in(mut _state: State, type_: TypeId) -> ([]FieldMeaning)? {
+  whole := head(mut _state.solver, type_)
+  meanings := _state.solver.meanings
+  fields_of(mut _state.solver.types, meanings, type_: whole)
+}
+
+/// A member type as the sum that declares it, any other type as it is.
+pub fn wide_type(mut _state: State, type_: TypeId) -> TypeId {
+  whole := head(mut _state.solver, type_)
+  meanings := _state.solver.meanings
+  as_sum(mut _state.solver.types, meanings, type_: whole)
+}
+
+/// The elements of a tuple, of the named type of one or of the member holding one.
+pub fn tuple_types(mut _state: State, type_: TypeId) -> ([]TypeId)? {
+  match top(mut _state, type_) {
+    TupleForm { elements } => elements,
+    NamedForm { key, arguments } => match meaning_of(_state.solver.meanings, key) {
+      TypeMeant(meant) => match meant.shape {
+        TupleShape { elements } => all_instantiated(
+          mut _state.solver.types,
+          items: elements,
+          arguments,
+        ),
+        _ => None,
+      },
+      MemberMeant(member) => match member.payload {
+        TuplePayload { elements } => all_instantiated(
+          mut _state.solver.types,
+          items: elements,
+          arguments,
+        ),
+        _ => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// A type without its refinement, when it is one: what a binding with no written type takes (SPEC.md 6.4).
+pub fn unrefined_type(mut _state: State, type_: TypeId) -> TypeId {
+  found := resolve(_state.solver, type_)
+  match form_of(_state.solver.types, type_: found) {
+    RefinedForm { .. } => head(mut _state.solver, type_: found),
+    NamedForm { .. } => head(mut _state.solver, type_: found),
+    _ => type_,
+  }
+}
+
+/// Whether a type is `Never`.
+pub fn is_never(mut _state: State, type_: TypeId) -> Bool {
+  key := _state.core.never
+  is_of(mut _state, type_, key)
+}
+
+/// Whether a type is a literal's still to be found.
+pub fn is_open_literal(_state: State, type_: TypeId) -> Bool {
+  match form_of(_state.solver.types, type_: resolve(_state.solver, type_)) {
+    OpenForm { variable } => (_state.solver.integer.get(variable) or false)
+      || (_state.solver.decimal.get(variable) or false),
+    _ => false,
+  }
+}
+
+/// Whether a type is not known yet at all.
+pub fn is_unknown(_state: State, type_: TypeId) -> Bool {
+  form_of(_state.solver.types, type_: resolve(_state.solver, type_)) is OpenForm { .. }
+}
+
+/// Whether some part of `type_`, or itself, is one `asked` says yes to.
+fn any_part(
+  mut _state: State,
+  parts: []TypeId,
+  asked: (mut _state: State, part: TypeId) -> Bool,
+) -> Bool {
+  for part in parts {
+    if asked(mut _state, part) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether values of a type exist only while compiling (SPEC.md 6.7, 12.10): core's `Type`, `TypeView`, `Kind`, `Field` and `Key`, or a type that holds one.
+pub fn compile_time_only(mut _state: State, type_: TypeId) -> Bool {
+  core := _state.core
+  match top(mut _state, type_) {
+    NamedForm { key, arguments } => key == core.type_of_types
+      || key == core.type_view
+      || key == core.type_kind
+      || key == core.type_field
+      || key == core.record_kind
+      || key == core.sum_kind
+      || key == core.key_type
+      || any_part(
+        mut _state,
+        parts: arguments,
+        asked: (mut within, part) -> compile_time_only(mut within, type_: part),
+      ),
+    TupleForm { elements } => any_part(
+      mut _state,
+      parts: elements,
+      asked: (mut within, part) -> compile_time_only(mut within, type_: part),
+    ),
+    _ => false,
+  }
+}
+
+/// Whether a literal, negated or not, is a value of a machine integer type (SPEC.md 6.4).
+pub fn literal_fits(integer: IntegerType, value: LiteralNumber, negative: Bool) -> Bool {
+  number := literal_value(value)
+  if integer.signed {
+    if negative {
+      number <= 2 ** (integer.width - 1)
+    } else {
+      number < 2 ** (integer.width - 1)
+    }
+  } else if negative {
+    number == 0
+  } else {
+    number < 2 ** integer.width
+  }
+}
+
+/// The natural number a literal's digits write; a large one's bytes are least significant first.
+pub fn literal_value(value: LiteralNumber) -> Int {
+  match value {
+    Small(number) => number,
+    Large(bytes) => {
+      mut total := 0
+      for byte in bytes.reversed() {
+        total = total * 256 + Int(byte)
+      }
+      total
+    },
+  }
+}
+
+/// A literal as a message writes it.
+pub fn literal_text(value: LiteralNumber, negative: Bool) -> String {
+  sign := if negative {
+    "-"
+  } else {
+    ""
+  }
+  match value {
+    Small(number) => f"{sign}{number}",
+    Large(_) => f"{sign}(a number of 2^64 or more)",
+  }
+}
+
+/// The machine integer a type is.
+pub fn machine_integer(mut _state: State, type_: TypeId) -> IntegerType? {
+  whole := head(mut _state.solver, type_)
+  integer_type(_state.solver.types, core: _state.core, type_: whole)
+}
+
+/// Whether a type is a number's: a machine integer, a float, `Int` or `Real`.
+pub fn is_number(mut _state: State, type_: TypeId) -> Bool {
+  if machine_integer(mut _state, type_) is Some(_) {
+    return true
+  }
+  match top(mut _state, type_) {
+    NamedForm { key, .. } => key == _state.core.int
+      || key == _state.core.real
+      || _state.core.floats.contains(key),
+    _ => false,
+  }
+}
+
+/// Whether a type meets a bound, as far as is known: a type parameter by its own bounds, a type by an impl, and every type but a function for the contracts with a structural impl. A type not found yet is taken to meet it.
+pub fn meets(mut state: State, type_: TypeId, bound: Bound, depth: Int) -> Bool {
+  subject := head(mut state.solver, type_)
+  form := form_of(state.solver.types, type_: subject)
+  match bound {
+    ConditionBound { .. } => true,
+    PresentBound => !is_left_out(state.solver.types, core: state.core, type_: subject),
+    DeriveBound { contract_: wanted } => derives(
+      state.solver.types,
+      meanings:     state.solver.meanings,
+      type_:        subject,
+      contract_key: wanted,
+    ),
+    MemberBound { members } => is_one_member(mut state, subject, members),
+    SumBound => match form {
+      GenericForm { index } => generic_is_sum(state, index),
+      OpenForm { .. } => true,
+      _ => members_of(mut state, type_: subject) is Some(_),
+    },
+    RecordBound { type_: wanted, fields } => {
+      match form {
+        GenericForm { index } => if is_record_kind(state, type_: wanted) {
+          return generic_is_record(state, index)
+            && (fields is None || generic_fields_bound(state, index) == fields)
+        },
+        _ => (),
+      }
+      if !would_fit(mut state.solver, actual: subject, expected: wanted) {
+        return false
+      }
+      match fields {
+        Some(implemented) => {
+          field_bound := bound_named(mut state, key: implemented)
+          for field in fields_in(mut state, type_: subject) or [] {
+            if !meets(mut state, type_: field.type_, bound: field_bound, depth: depth + 1) {
+              return false
+            }
+          }
+          true
+        },
+        None => true,
+      }
+    },
+    ContractBound { contract_: implemented, .. } => meets_contract(
+      mut state,
+      subject,
+      form,
+      implemented,
+      depth,
+    ),
+  }
+}
+
+/// Whether a type, its form at hand, implements a contract, as far as is known.
+fn meets_contract(
+  mut state: State,
+  subject: TypeId,
+  form: TypeForm,
+  implemented: Id,
+  depth: Int,
+) -> Bool {
+  core := state.core
+  match form {
+    OpenForm { .. } => return true,
+    GenericForm { index } => return bound_contracts(mut state, index).any(
+      through -> through.contract_ == implemented,
+    ),
+    FunctionForm { .. } => return implemented == core.crosses,
+    _ => (),
+  }
+  if implemented == core.crosses {
+    return crosses_tasks(mut state, type_: subject)
+  }
+  if implemented == core.display_text.contract_ || implemented == core.debug_text.contract_ {
+    return true
+  }
+  if (implemented == core.equal.contract_ || implemented == core.hash.contract_)
+    && !value_holds_function(mut state, type_: subject)
+    && !holds_identity(mut state, type_: subject) {
+    return true
+  }
+  match form {
+    NamedForm { key, .. } => if key != implemented
+      && reaches_contract(state.solver.meanings, from: key, wanted: implemented)
+      || key == implemented {
+      return true
+    },
+    _ => (),
+  }
+  for place in impls_for(state, contract_key: implemented, form) {
+    implementation := state.solver.meanings.impls[place]
+    at := mark(mut state.solver)
+    instantiation := fresh_types(mut state.solver, count: implementation.generics)
+    target := with_arguments(mut state, type_: implementation.target, arguments: instantiation)
+    met := targets(mut state, receiver: subject, target)
+      && (depth > 2
+        || bounds_met(mut state, bounds: implementation.bounds, instantiation, depth: depth + 1))
+    undo(mut state.solver, to: at)
+    if met {
+      return true
+    }
+  }
+  false
+}
+
+/// The places of the impls of a contract a type of this form may be the target of, in order.
+pub fn impls_for(_state: State, contract_key: Id, form: TypeForm) -> []usize {
+  match _state.solver.meanings.impls_of.get(contract_key) {
+    Some(found) => match form {
+      NamedForm { key, .. } => match found.apart.get(key) {
+        Some(same) => merged(first: same, second: found.open),
+        None => found.open,
+      },
+      _ => found.all,
+    },
+    None => [],
+  }
+}
+
+/// Whether a type is one of a sum bound's members (SPEC.md 6.7): the member itself, never a sum of members. A type parameter is when each member of its own sum bound is one of them; a type still unknown may be.
+fn is_one_member(mut state: State, subject: TypeId, members: []TypeId) -> Bool {
+  match form_of(state.solver.types, type_: subject) {
+    OpenForm { .. } => true,
+    GenericForm { index } => {
+      for bound in bounds_at(state, index) {
+        match bound {
+          MemberBound { members: own } => {
+            mut every := true
+            for member in own {
+              every = every && is_one_member(mut state, subject: member, members)
+            }
+            if every {
+              return true
+            }
+          },
+          _ => (),
+        }
+      }
+      false
+    },
+    _ => {
+      for member in members {
+        if would_unify(mut state.solver, left: subject, right: member) {
+          return true
+        }
+      }
+      false
+    },
+  }
+}
+
+/// The bounds of the type parameter at `index`.
+pub fn bounds_at(_state: State, index: usize) -> []Bound {
+  match _state.generics.get(index) {
+    Some(generic) => generic.bounds,
+    None => [],
+  }
+}
+
+/// A sum bound's members as a message writes them: `s64 | f64`.
+pub fn members_shown(mut state: State, members: []TypeId) -> String {
+  mut parts: []String = list_with_room(room: members.len())
+  for member in members {
+    mut parts.push(show(mut state, type_: member))
+  }
+  join(parts, separator: " | ")
+}
+
+/// Whether `actual` fits `expected`, with what unification finds kept when it does; a member known while compiling fits where its sum does.
+pub fn fits_here(mut state: State, actual, expected: TypeId) -> Bool {
+  if actual == expected {
+    return true
+  }
+  match top(mut state, type_: actual) {
+    GenericForm { index } => match state.generics.get(index) {
+      Some(generic) => match generic.member_of {
+        Some(sum) => if fits_here(mut state, actual: sum, expected) {
+          return true
+        },
+        None => (),
+      },
+      None => (),
+    },
+    _ => (),
+  }
+  tried_fit(mut state.solver, actual, expected)
+}
+
+/// The contracts the type parameter at `index` is known to implement: those its bounds name, and those above them.
+pub fn bound_contracts(mut state: State, index: usize) -> []BoundContract {
+  mut found: []BoundContract = []
+  for bound in bounds_at(state, index) {
+    through := match bound {
+      ContractBound { contract_: implemented, arguments } => {
+        subject := type_for(mut state.solver.types, form: GenericForm { index })
+        contract_chain(mut state, start: implemented, subject, arguments)
+      },
+      MemberBound { members } => contracts_of_every_member(mut state, members),
+      _ => [],
+    }
+    for above in through {
+      if !found.any(earlier -> earlier.contract_ == above.contract_) {
+        mut found.push(above)
+      }
+    }
+  }
+  found
+}
+
+/// The contracts each of a sum bound's members implements: what a body over the bound may use, as it is checked for each member (SPEC.md 6.7).
+fn contracts_of_every_member(mut state: State, members: []TypeId) -> []BoundContract {
+  mut shared: []BoundContract = []
+  if members.len() == 0 {
+    return shared
+  }
+  for key in state.solver.meanings.contracts {
+    bound := ContractBound { contract_: key, arguments: [] }
+    mut every := true
+    for member in members {
+      every = every && meets(mut state, type_: member, bound, depth: 0)
+    }
+    if every {
+      mut shared.push(BoundContract { contract_: key, arguments: [] })
+    }
+  }
+  shared
+}
+
+/// A contract and the contracts above it, the contract first, each with the type arguments `subject` implements it with: `arguments` for the contract itself, and for a contract above another those the lower contract writes for it.
+pub fn contract_chain(
+  mut state: State,
+  start: Id,
+  subject: TypeId,
+  arguments: []TypeId,
+) -> []BoundContract {
+  mut chain := [BoundContract { contract_: start, arguments }]
+  mut place: usize = 0
+  while place < chain.len() {
+    current := chain[place]
+    match meaning_of(state.solver.meanings, key: current.contract_) {
+      ContractMeant(info) => {
+        own := [subject] + current.arguments
+        for parent in info.supercontracts {
+          if !chain.any(earlier -> earlier.contract_ == parent.contract_) {
+            above := all_instantiated(
+              mut state.solver.types,
+              items:     parent.arguments,
+              arguments: own,
+            )
+            mut chain.push(BoundContract { contract_: parent.contract_, arguments: above })
+          }
+        }
+      },
+      _ => (),
+    }
+    place += 1
+  }
+  chain
+}
+
+/// Whether a value of type `receiver` is one of the impl's target type, giving the impl's type parameters their types.
+pub fn targets(mut state: State, receiver, target: TypeId) -> Bool {
+  if tried_unify(mut state.solver, left: receiver, right: target) {
+    return true
+  }
+  wide := wide_type(mut state, type_: receiver)
+  unify(mut state.solver, left: wide, right: target)
+}
+
+/// Whether each type argument meets the bounds of its type parameter.
+pub fn bounds_met(
+  mut state: State,
+  bounds: [][]Bound,
+  instantiation: []TypeId,
+  depth: Int,
+) -> Bool {
+  for (index, of_parameter) in bounds.enumerate() {
+    argument := instantiation.get(index) or break
+    for bound in of_parameter {
+      if !meets(mut state, type_: argument, bound, depth) {
+        return false
+      }
+      match bound {
+        ConditionBound { condition, binders } => if !condition_allows(
+          mut state,
+          condition,
+          binders,
+          instantiation,
+        ) {
+          return false
+        },
+        _ => (),
+      }
+    }
+  }
+  true
+}
+
+/// Whether a `where` on value parameters can hold for an instantiation: false only when each value it reads is known and it computes to false.
+pub fn condition_allows(
+  mut state: State,
+  condition: Expression,
+  binders: []usize,
+  instantiation: []TypeId,
+) -> Bool {
+  mut bindings: []ValueBinding = []
+  for (place, binder) in binders.enumerate() {
+    argument := instantiation.get(place) or break
+    match top(mut state, type_: argument) {
+      ValueForm { value } => mut bindings.push(ValueBinding { binder, value }),
+      _ => (),
+    }
+  }
+  computed(state.solver.meanings, expression: condition, it_value: 0, bindings) != Some(0)
+}
+
+/// The value of each value parameter while a `where` is computed: the binder of its declaration and its integer.
+pub type ValueBinding = { pub binder: usize, pub value: Int }
+
+/// Whether `value` is a value of a value parameter's type: within its machine integer type's range, and meeting its refinement where that is computed. A refinement that can't be computed allows the value; a type that is no machine integer allows none.
+pub fn allows(mut state: State, type_: TypeId, value: Int) -> Bool {
+  match form_of(state.solver.types, type_) {
+    RefinedForm { base, predicate } => allows(mut state, type_: base, value)
+      && match predicate_at(state.solver.types, predicate) {
+        Some(checked) => computed(
+          state.solver.meanings,
+          expression: checked,
+          it_value:   value,
+          bindings:   [],
+        )
+          != Some(0),
+        None => true,
+      },
+    _ => match integer_type(state.solver.types, core: state.core, type_) {
+      Some(integer) => if integer.signed {
+        -2 ** (integer.width - 1) <= value < 2 ** (integer.width - 1)
+      } else {
+        0 <= value < 2 ** integer.width
+      },
+      None => false,
+    },
+  }
+}
+
+/// The integer an expression computes to, a truth value as 1 or 0, given `it` and the value parameters' values (`syntax.computed`). None for an expression it can't compute.
+pub fn computed(
+  _meanings: Meanings,
+  expression: Expression,
+  it_value: Int,
+  bindings: []ValueBinding,
+) -> Int? {
+  core := _meanings.core
+  meanings := _meanings
+  computed_by(
+    expression,
+    it_value,
+    value_of:   binder -> bound_value(bindings, binder),
+    atom_value: key -> if key == core.true_atom {
+      Some(1)
+    } else if key == core.false_atom {
+      Some(0)
+    } else {
+      None
+    },
+    method_of:  target -> method_name(meanings, target),
+  )
+}
+
+fn bound_value(_bindings: []ValueBinding, binder: usize) -> Int? {
+  for binding in _bindings {
+    if binding.binder == binder {
+      return binding.value
+    }
+  }
+  None
+}
+
+/// The name of the contract's method a call's target is written as.
+fn method_name(_meanings: Meanings, target: Target) -> String? {
+  key := match target {
+    Static { written_as: Some(method), .. } => method,
+    Static { definition, .. } => definition,
+    Dynamic { method } => method,
+    BoundTarget { method, .. } => method,
+    Value { .. } => return None,
+  }
+  match meaning_of(_meanings, key) {
+    FunctionMeant(info) => info.name,
+    _ => None,
+  }
+}
+
+/// The impls of a contract of core whose target is `target` and whose method takes the operands.
+pub fn impls_taking(
+  mut state: State,
+  method: OperatorMethod,
+  target: TypeId,
+  operands: []TypeId,
+) -> []ImplChoice {
+  own := resolve(state.solver, type_: target)
+  given := [resolve(state.solver, type_: operand) for operand in operands]
+  mut known := is_settled(state.solver.types, type_: own)
+  for operand in given {
+    known = known && is_settled(state.solver.types, type_: operand)
+  }
+  if !known {
+    return impls_tried(mut state, method, target, operands)
+  }
+  asked := (method.method, own, given)
+  match state.operator_choices.get(asked) {
+    Some(found) => return found,
+    None => (),
+  }
+  found := impls_tried(mut state, method, target: own, operands: given)
+  mut state.operator_choices.insert(key: asked, value: found)
+  found
+}
+
+/// Whether a type is a number type an `integer` or a decimal literal can have.
+fn literal_may_be(state: State, variable: usize, key: Id) -> Bool {
+  core := state.core
+  if state.solver.integer.get(variable) or false {
+    return key == core.signed_integer
+      || key == core.unsigned_integer
+      || key == core.usize
+      || key == core.int
+  }
+  if state.solver.decimal.get(variable) or false {
+    return key == core.real || core.floats.contains(key)
+  }
+  true
+}
+
+/// Whether a value of type `operand` may fit a parameter by the names of the two types alone: false only when no arguments make it fit.
+fn may_take(mut state: State, parameter, operand: TypeId) -> Bool {
+  wanted := match form_of(state.solver.types, type_: parameter) {
+    NamedForm { key, .. } => key,
+    _ => return true,
+  }
+  plain := match type_meaning(state.solver.meanings, key: wanted) {
+    Some(meant) => match meant.shape {
+      PrimitiveShape => true,
+      RecordShape { .. } => true,
+      TupleShape { .. } => true,
+      DistinctShape { .. } => true,
+      _ => false,
+    },
+    None => false,
+  }
+  if !plain {
+    return true
+  }
+  match top(mut state, type_: operand) {
+    NamedForm { key, .. } => key == wanted || key == state.core.never,
+    OpenForm { variable } => literal_may_be(state, variable, key: wanted),
+    GenericForm { .. } => true,
+    _ => false,
+  }
+}
+
+/// The impls of a method that take the operands, each tried.
+fn impls_tried(
+  mut state: State,
+  method: OperatorMethod,
+  target: TypeId,
+  operands: []TypeId,
+) -> []ImplChoice {
+  mut found: []ImplChoice = []
+  (name, has_self) := match meaning_of(state.solver.meanings, key: method.method) {
+    FunctionMeant(info) => (info.name, info.has_self),
+    _ => return found,
+  }
+  form := top(mut state, type_: target)
+  reaching := if operands.len() < 2 || has_self {
+    impls_for(state, contract_key: method.contract_, form)
+  } else {
+    match state.solver.meanings.impls_of.get(method.contract_) {
+      Some(every) => every.all,
+      None => [],
+    }
+  }
+  for place in reaching {
+    implementation := state.solver.meanings.impls[place]
+    own_method := method_named(implementation.methods, name) or continue
+    info := function_meaning(state.solver.meanings, key: own_method) or continue
+    if info.parameters.len() != operands.len() {
+      continue
+    }
+    mut may := true
+    for (parameter, operand) in info.parameters.zip(operands) {
+      may = may && may_take(mut state, parameter: parameter.type_, operand)
+    }
+    if !may {
+      continue
+    }
+    for backwards in [false, true] {
+      if backwards && operands.len() < 2 {
+        continue
+      }
+      at := mark(mut state.solver)
+      instantiation := fresh_types(mut state.solver, count: info.generics)
+      taken := if backwards {
+        takes_backwards(mut state, implementation, info, target, operands, instantiation)
+      } else {
+        takes_operands(mut state, implementation, info, target, operands, instantiation)
+      }
+      if taken && bounds_met(mut state, bounds: implementation.bounds, instantiation, depth: 0) {
+        result := with_arguments(mut state, type_: info.result, arguments: instantiation)
+        mut settled_arguments: []TypeId = list_with_room(room: instantiation.len())
+        for argument in instantiation {
+          mut settled_arguments.push(settled(mut state.solver, type_: argument))
+        }
+        mut found.push(
+          ImplChoice {
+            definition: own_method,
+            parameters: [parameter.key for parameter in info.parameters],
+            place,
+            result: settled(mut state.solver, type_: result),
+            instantiation: settled_arguments,
+          },
+        )
+      }
+      undo(mut state.solver, to: at)
+      if taken {
+        break
+      }
+    }
+  }
+  found
+}
+
+/// Whether an impl's method takes the operands, matched from the first on.
+pub fn takes_operands(
+  mut state: State,
+  implementation: ImplMeaning,
+  info: FunctionMeaning,
+  target: TypeId,
+  operands, instantiation: []TypeId,
+) -> Bool {
+  of_impl := with_arguments(mut state, type_: implementation.target, arguments: instantiation)
+  if !targets(mut state, receiver: target, target: of_impl) {
+    return false
+  }
+  for (parameter, operand) in info.parameters.zip(operands) {
+    wanted := with_arguments(mut state, type_: parameter.type_, arguments: instantiation)
+    if !fits(mut state.solver, actual: operand, expected: wanted) {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether an impl's method takes the operands, matched from the last on: what `1 + x` needs, where the first operand's type follows the second's.
+pub fn takes_backwards(
+  mut state: State,
+  implementation: ImplMeaning,
+  info: FunctionMeaning,
+  target: TypeId,
+  operands, instantiation: []TypeId,
+) -> Bool {
+  for (place, (parameter, operand)) in info.parameters.zip(operands).enumerate().reversed() {
+    written := if place == 0 && info.has_self {
+      implementation.target
+    } else {
+      parameter.type_
+    }
+    wanted := with_arguments(mut state, type_: written, arguments: instantiation)
+    if !fits(mut state.solver, actual: operand, expected: wanted) {
+      return false
+    }
+  }
+  true
+}
+
+/// Two increasing lists of places as one increasing list.
+fn merged(first, second: []usize) -> []usize {
+  if first.len() == 0 {
+    return second
+  }
+  if second.len() == 0 {
+    return first
+  }
+  mut out: []usize = list_with_room(room: first.len() + second.len())
+  mut at: usize = 0
+  for place in first {
+    while at < second.len() && second[at] < place {
+      mut out.push(second[at])
+      at += 1
+    }
+    mut out.push(place)
+  }
+  while at < second.len() {
+    mut out.push(second[at])
+    at += 1
+  }
+  out
+}
+
+/// The method of a name among some.
+pub fn method_named(_methods: []MethodName, name: String) -> Id? {
+  for method in _methods {
+    if method.name == name {
+      return method.key
+    }
+  }
+  None
+}
+
+/// The ids of a function's parameters.
+pub fn parameter_keys(_state: State, method: Id) -> []Id {
+  match meaning_of(_state.solver.meanings, key: method) {
+    FunctionMeant(info) => [parameter.key for parameter in info.parameters],
+    _ => [],
+  }
+}
+
+/// Gives `Never` to each type still to be found inside a type: for a place nothing reads, as what a law's `!` would return.
+pub fn close_unknowns(mut state: State, type_: TypeId) {
+  known := settled(mut state.solver, type_)
+  if !is_open(state.solver.types, type_: known) {
+    return
+  }
+  form := form_of(state.solver.types, type_: known)
+  match form {
+    OpenForm { .. } => {
+      never := core_type(mut state, chosen: core -> core.never)
+      _ := unify(mut state.solver, left: known, right: never)
+    },
+    _ => {
+      for part in parts_of(form) {
+        close_unknowns(mut state, type_: part)
+      }
+    },
+  }
+}
+
+/// Gives each literal's type still to be found inside a type the type a literal has with no expected type: `Int` for an integer, `Real` for a decimal (SPEC.md 6.4).
+pub fn default_literals(mut state: State, type_: TypeId) {
+  known := settled(mut state.solver, type_)
+  if !is_open(state.solver.types, type_: known) {
+    return
+  }
+  form := form_of(state.solver.types, type_: known)
+  match form {
+    OpenForm { variable } => if state.solver.integer.get(variable) or false {
+      right := core_type(mut state, chosen: core -> core.int)
+      _ := unify(mut state.solver, left: known, right)
+    } else if state.solver.decimal.get(variable) or false {
+      right := core_type(mut state, chosen: core -> core.real)
+      _ := unify(mut state.solver, left: known, right)
+    },
+    _ => {
+      for part in parts_of(form) {
+        default_literals(mut state, type_: part)
+      }
+    },
+  }
+}
+
+/// Whether a type parameter is bound by the kind `Record` (SPEC.md 6.7), so it meets that bound wherever it is passed, as `Patch[T]` in generic code. A field's type known while compiling is taken for a record: each unrolled pass is lowered with the field's own type, which lowering checks.
+pub fn generic_is_record(_state: State, index: usize) -> Bool {
+  match _state.generics.get(index) {
+    Some(generic) => generic.known && generic.name == "the field's type"
+      || generic.bounds.any(bound -> match bound {
+        RecordBound { type_, .. } => is_record_kind(_state, type_),
+        _ => false,
+      }),
+    None => false,
+  }
+}
+
+/// Whether a type parameter is bound by the kind `Sum` (SPEC.md 6.7).
+pub fn generic_is_sum(_state: State, index: usize) -> Bool {
+  bounds_at(_state, index).any(bound -> bound is SumBound)
+}
+
+/// Whether a record bound is the kind `Record` (SPEC.md 6.7), held as the open record with no field.
+pub fn is_record_kind(_state: State, type_: TypeId) -> Bool {
+  match form_of(_state.solver.types, type_) {
+    RecordForm { fields, open } => open && fields.len() == 0,
+    _ => false,
+  }
+}
+
+/// The field contract of the type parameter `index`'s `Record[C]` bound, if it has one.
+pub fn generic_fields_bound(_state: State, index: usize) -> Id? {
+  for bound in bounds_at(_state, index) {
+    match bound {
+      RecordBound { fields: Some(contract_), .. } => return contract_,
+      _ => (),
+    }
+  }
+  None
+}
+
+/// The bound a name written in `Record[C]` stands for: a contract's, or a sum's members (`MachineScalar`).
+pub fn bound_named(mut state: State, key: Id) -> Bound {
+  match meaning_of(state.solver.meanings, key) {
+    ContractMeant(_) => ContractBound { contract_: key, arguments: [] },
+    _ => {
+      sum := plain_type(mut state, key)
+      MemberBound { members: members_of(mut state, type_: sum) or [] }
+    },
+  }
+}
+
+/// Whether a type is a capability's (SPEC.md 6.9): a contract under core's `Capability`, a type that implements one, an `Option` or a `Result` of one, a structural record holding nothing but capabilities, or a type parameter bounded by such a contract.
+pub fn is_capability(mut state: State, type_: TypeId) -> Bool {
+  match top(mut state, type_) {
+    NamedForm { key, arguments } => if key == state.core.option || key == state.core.result {
+      any_capability(mut state, members: arguments)
+    } else {
+      match meaning_of(state.solver.meanings, key) {
+        TypeMeant(meant) => meant.capability,
+        ContractMeant(meant) => meant.capability,
+        _ => false,
+      }
+    },
+    RecordForm { fields, .. } => {
+      for field in fields {
+        if !is_capability(mut state, type_: field.type_) {
+          return false
+        }
+      }
+      fields.len() > 0
+    },
+    GenericForm { index } => {
+      for bound in bound_contracts(mut state, index) {
+        if under_capability(state.solver.meanings, key: bound.contract_) {
+          return true
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+/// Whether one of these types is a capability's.
+pub fn any_capability(mut state: State, members: []TypeId) -> Bool {
+  for member in members {
+    if is_capability(mut state, type_: member) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether a value of a type may cross tasks (SPEC.md 9.6): plain data (numbers, `Int` of any size included, `Bool`, `Vector`, `Mask`, records, tuples and sums of them), a function value (a lambda capturing what can't cross is refused where it is given to a task), a `Frozen`, an `Arc`, an `Owned`, an `Atomic`, a `Mutex`, a channel's end, a `Reply`, a task's handle, or a capability.
+pub fn crosses_tasks(mut state: State, type_: TypeId) -> Bool {
+  mut seen: []Id = []
+  crosses_seen(mut state, type_, mut seen)
+}
+
+/// `crosses_tasks`, with the named types being looked into around it: a type reached again within itself holds itself, so blocks.
+fn crosses_seen(mut state: State, type_: TypeId, mut seen: []Id) -> Bool {
+  if is_number(mut state, type_) || is_capability(mut state, type_) {
+    return true
+  }
+  core := state.core
+  match top(mut state, type_) {
+    NamedForm { key, .. } => {
+      if key == core.frozen_value
+        || key == core.arc_value
+        || key == core.owned
+        || key == core.atomic
+        || key == core.mutex
+        || key == core.sender
+        || key == core.receiver
+        || key == core.reply
+        || key == core.task
+        || key == core.bool
+        || key == core.vector
+        || key == core.mask {
+        return true
+      }
+      if key == core.list || key == core.array || seen.contains(key) {
+        return false
+      }
+      mut seen.push(key)
+      crossing := match contents_of(mut state, type_) {
+        Some(parts) => all_cross(mut state, parts, mut seen),
+        None => false,
+      }
+      _ := mut seen.pop()
+      crossing
+    },
+    RecordForm { fields, .. } => all_cross(
+      mut state,
+      parts: [field.type_ for field in fields],
+      mut seen,
+    ),
+    TupleForm { elements } => all_cross(mut state, parts: elements, mut seen),
+    SumForm { members } => all_cross(mut state, parts: members, mut seen),
+    FunctionForm { .. } => true,
+    GenericForm { index } => bound_contracts(mut state, index).any(
+      through -> through.contract_ == core.crosses,
+    ),
+    _ => false,
+  }
+}
+
+/// Whether each part crosses tasks.
+fn all_cross(mut state: State, parts: []TypeId, mut seen: []Id) -> Bool {
+  for part in parts {
+    if !crosses_seen(mut state, type_: part, mut seen) {
+      return false
+    }
+  }
+  true
+}
+
+/// The types a named type's value holds: its fields, its elements, its member's contents, or each member of a sum. None for a type the backend gives.
+fn contents_of(mut state: State, type_: TypeId) -> ([]TypeId)? {
+  (key, arguments) := named_head(mut state, type_)?
+  match meaning_of(state.solver.meanings, key) {
+    MemberMeant(member) => {
+      parts := match member.payload {
+        TuplePayload { elements } => elements,
+        WrapperPayload { inner } => [inner],
+        RecordPayload { fields } => [field.type_ for field in fields],
+        AtomPayload => [],
+      }
+      return all_instantiated(mut state.solver.types, items: parts, arguments)
+    },
+    _ => (),
+  }
+  match fields_in(mut state, type_) {
+    Some(fields) => return [field.type_ for field in fields],
+    None => (),
+  }
+  match tuple_types(mut state, type_) {
+    Some(elements) => return elements,
+    None => (),
+  }
+  members_of(mut state, type_)
+}
+
+/// Whether a type's values hold a function.
+pub fn value_holds_function(mut state: State, type_: TypeId) -> Bool {
+  whole := settled(mut state.solver, type_)
+  meanings := state.solver.meanings
+  holds_function(mut state.solver.types, meanings, type_: whole)
+}
+
+/// Whether a type holds a `Ref` or a `Weak` outside a `Mutex` (SPEC.md 10.6, 10.8): no `==`, no hash, and it doesn't cross tasks. One inside a `Mutex` stays in the `Mutex`'s heap.
+pub fn holds_identity(mut state: State, type_: TypeId) -> Bool {
+  core := state.core
+  holds_key(mut state, type_, keys: [core.reference, core.weak], opaque: [core.mutex])
+}
+
+/// Whether a type holds a value of one of the types with these keys: itself, a type argument, a field, an element or a member's contents; what the `opaque` types hold is left out.
+pub fn holds_key(mut state: State, type_: TypeId, keys: []Id, opaque: []Id = []) -> Bool {
+  mut asked: usize = 0
+  while asked < state.holdings.len()
+    && !(state.holdings[asked].keys == keys && state.holdings[asked].opaque == opaque) {
+    asked += 1
+  }
+  if asked == state.holdings.len() {
+    mut state.holdings.push(Holding { keys, opaque, declared: Dict {} })
+  }
+  held_by_asked(mut state, type_, asked)
+}
+
+/// Whether a type holds a key of the question at `asked`: in its arguments, or in what its definition declares.
+fn held_by_asked(mut state: State, type_: TypeId, asked: usize) -> Bool {
+  parts := match top(mut state, type_) {
+    NamedForm { key, arguments } => {
+      holding := state.holdings[asked]
+      if holding.keys.contains(key) {
+        return true
+      }
+      if holding.opaque.contains(key) {
+        return false
+      }
+      match declared_holding(mut state, key, arity: arguments.len(), asked) {
+        Held => return true,
+        NotHeld => arguments,
+        HeldByArguments => {
+          mut walk := HoldingWalk { seen: [], applied: false }
+          return key_held(mut state, type_, asked, mut walk)
+        },
+      }
+    },
+    RecordForm { fields, .. } => [field.type_ for field in fields],
+    TupleForm { elements } => elements,
+    SumForm { members } => members,
+    _ => return false,
+  }
+  for part in parts {
+    if held_by_asked(mut state, type_: part, asked) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether a definition's own declaration holds a key, whatever its arguments: worked out once for each definition and question.
+fn declared_holding(mut state: State, key: Id, arity, asked: usize) -> DeclaredHolding {
+  match state.holdings[asked].declared.get(key) {
+    Some(found) => return found,
+    None => (),
+  }
+  mut arguments: []TypeId = list_with_room(room: arity)
+  for index in 0..arity {
+    mut arguments.push(type_for(mut state.solver.types, form: GenericForm { index }))
+  }
+  whole := named_type(mut state.solver.types, key, arguments)
+  mut walk := HoldingWalk { seen: [], applied: false }
+  held := key_held(mut state, type_: whole, asked, mut walk)
+  found: DeclaredHolding = if held {
+    Held
+  } else if walk.applied {
+    HeldByArguments
+  } else {
+    NotHeld
+  }
+  if found is NotHeld {
+    for passed in walk.seen {
+      keep_declared(mut state, asked, key: passed, found)
+    }
+  }
+  keep_declared(mut state, asked, key, found)
+  found
+}
+
+fn keep_declared(mut state: State, asked: usize, key: Id, found: DeclaredHolding) {
+  mut holding := state.holdings[asked]
+  mut holding.declared.insert(key, value: found)
+  state.holdings[asked] = holding
+}
+
+/// The definitions a search for a key passed, and whether it met a type function applied to a type parameter, which holds what its argument makes it hold.
+type HoldingWalk = { seen: []Id, applied: Bool }
+
+/// Searches a type and all it holds for a key of the question at `asked`, each definition's contents once.
+fn key_held(mut state: State, type_: TypeId, asked: usize, mut walk: HoldingWalk) -> Bool {
+  found := top(mut state, type_)
+  parts := match found {
+    NamedForm { key, arguments } => {
+      holding := state.holdings[asked]
+      if holding.keys.contains(key) {
+        return true
+      }
+      if holding.opaque.contains(key) {
+        return false
+      }
+      if walk.seen.contains(key) {
+        arguments
+      } else {
+        mut walk.seen.push(key)
+        walk.applied = walk.applied || is_type_function(state.solver.meanings, key)
+        arguments + (contents_of(mut state, type_) or [])
+      }
+    },
+    RecordForm { fields, .. } => [field.type_ for field in fields],
+    TupleForm { elements } => elements,
+    SumForm { members } => members,
+    _ => return false,
+  }
+  for part in parts {
+    if key_held(mut state, type_: part, asked, mut walk) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether a type has an impl of a contract that takes no arguments.
+pub fn implements_contract(mut state: State, type_: TypeId, contract_: Id) -> Bool {
+  meets(mut state, type_, bound: ContractBound { contract_, arguments: [] }, depth: 0)
+}
+
+/// Whether a value of a type carries the duty to close it (SPEC.md 9.3, 10.3), worked out once for a type with no variable and no type parameter.
+pub fn has_duty(mut state: State, type_: TypeId) -> Bool {
+  found := resolve(state.solver, type_)
+  if !is_settled(state.solver.types, type_: found) {
+    return carries_duty(mut state, type_: found)
+  }
+  at := usize(found.value)
+  known := state.duties.get(at) or 0
+  if known != 0 {
+    return known == 2
+  }
+  duty := carries_duty(mut state, type_: found)
+  while state.duties.len() <= at {
+    mut state.duties.push(0)
+  }
+  state.duties[at] = if duty {
+    2
+  } else {
+    1
+  }
+  duty
+}
+
+/// Whether a type carries a duty: it holds a `Sender`, or it implements `Resource` or `Allocator`. A `Reply` and a `Mutex` carry none, nor does what holds a `Sender` only inside one.
+fn carries_duty(mut state: State, type_: TypeId) -> Bool {
+  core := state.core
+  named: Bool = match top(mut state, type_) {
+    NamedForm { key, .. } => {
+      if key == core.reply || key == core.mutex {
+        return false
+      }
+      true
+    },
+    _ => false,
+  }
+  holds_key(mut state, type_, keys: [core.sender], opaque: [core.reply, core.mutex])
+    || named
+      && (implements_contract(mut state, type_, contract_: core.resource_close.contract_)
+        || implements_contract(mut state, type_, contract_: core.allocator_close.contract_))
+}
+
+/// Whether a type is a wrapper that reads through to its `T`: `Owned`, `Frozen` or `Arc` (SPEC.md 10.4, 10.5, 10.7).
+pub fn reads_through(mut state: State, type_: TypeId) -> Bool {
+  core := state.core
+  match top(mut state, type_) {
+    NamedForm { key, .. } => key == core.owned || key == core.frozen_value || key == core.arc_value,
+    _ => false,
+  }
+}
+
+/// The sum that declares a type as its member.
+pub fn sum_declaring(mut _state: State, type_: TypeId) -> TypeId? {
+  meanings := _state.solver.meanings
+  found := head(mut _state.solver, type_)
+  declaring_sum(mut _state.solver.types, meanings, type_: found)
+}

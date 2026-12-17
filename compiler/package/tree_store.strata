@@ -20,7 +20,7 @@ use bytes.word_hash.{word_hash, take_text as hash_text, take_bytes, take_hash, f
 use bytes.sha256.hexadecimal
 use storage.codec_run.{RunNames, run_names, encoded_module, decoded_module_types, path_text}
 use parallel.spread.spread
-use elaborate.unused_members
+use typecheck.unused.unused_members
 
 /// Where the store is, and the hash of the compiler file that reads and writes it.
 pub type Store = { pub folder: String, pub compiler: []u8 }

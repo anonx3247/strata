@@ -1,0 +1,60 @@
+//! Lists of records held in place: each item in the record's words, its counted words counted (SPEC.md 10.2).
+
+use std.io.Console
+
+type Person = { name: String, age: s64, town: String }
+
+type Flags = { small: u8, on: Bool, label: String, wide: u32 }
+
+type Group = { people: []Person, title: String }
+
+fn person(at: s64) -> Person {
+  Person { name: f"p{at}", age: at, town: "here" }
+}
+
+fn people(count: s64) -> []Person {
+  mut made: []Person = []
+  for at in 0..count {
+    mut made.push(person(at))
+  }
+  made
+}
+
+fn main(cap console: Console) {
+  mut first := people(count: 20)
+  mut second := first
+  second[3] = person(at: 100)
+  last := mut second.pop()
+  console.print(f"{first[3].name} {second[3].name} {second.len()} {last is Some(_)}")
+  mut even: []String = []
+  for each in first {
+    if each.age % 2 == 0 {
+      mut even.push(each.name)
+    }
+  }
+  console.print(f"{even}")
+  older := first.filter(each -> each.age > 15).map(each -> each.town + each.name)
+  console.print(f"{older} {first.any(each -> each.name == "p7")}")
+  mut flags: []Flags = []
+  for at in 0..10 {
+    mut flags.push(Flags { small: 7, on: at % 2 == 0, label: f"f{at}", wide: 9 })
+  }
+  for (at, each) in flags.enumerate() {
+    if at < 3 {
+      console.print(f"{each.small} {each.on} {each.label} {each.wide}")
+    }
+  }
+  groups := [Group { people: first.slice(from: 0, to: 3), title: "a" }, Group { people: [], title: "b" }]
+  console.print(f"{groups[0].people[2].name} {groups.len()}")
+  joined := first + second
+  console.print(f"{joined.len()} {joined[25].name}")
+  console.print(f"{first == first} {first.contains(person(at: 4))} {first == second}")
+  match first {
+    [one, two, ..] => console.print(f"{one.name} {two.name}"),
+    _ => {},
+  }
+  mut taken := first
+  mut taken.insert(index: 0, item: person(at: 50))
+  mut taken.remove(1)
+  console.print(f"{taken[0].name} {taken[1].name} {taken.len()} {first.len()}")
+}

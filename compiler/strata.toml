@@ -7,6 +7,10 @@ std = "../std"
 # Code at -O1 for these functions alone (the most of a cold `build compiler`'s time in a profile), the others at -O0
 hot_functions = "hot_functions.txt"
 
+# The C library calls the prover's kept solver processes make (verification/smt/solver_process.strata)
+[foreign]
+solver_system = { c = "solver_system.h" }
+
 # LLVM, run in process (backend/llvm/in_process.strata): Homebrew's libLLVM, whose build compiles twice as fast as its static libraries
 [native]
 link = [

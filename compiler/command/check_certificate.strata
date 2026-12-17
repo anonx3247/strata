@@ -1,6 +1,7 @@
 //! `strata check-certificate FOLDER NAME.certificate` (SPEC.md 8.8): the program in FOLDER built again with `--release`, leaving out the checks the certificate proves; its SHA-256, the compiler's version and hash and the definitions' code hashes compared with the certificate's; each proof replayed by its rung, a dependency's on that dependency's code. Each difference and each proof that does not replay is reported.
 
 use std.io.Console
+use solver_system.SolverSystem
 use std.fs.Files
 use std.process.Process
 use std.time.Clock
@@ -78,6 +79,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   path := options.extras.get(0) or {
@@ -153,6 +155,7 @@ pub fn command(
         cap console,
         cap disk,
         cap process,
+        cap system,
         cap clock,
       )
     }

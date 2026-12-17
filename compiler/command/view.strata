@@ -47,7 +47,7 @@ use storage.files.package_name
 use storage.store.module_file
 use package.ranges.definition_starts
 use syntax.lex.is_word_byte
-use elaborate.purity.sealed_functions
+use typecheck.purity.sealed_functions
 
 /// What a view prints, and its exit code.
 pub type Shown = { pub lines: []String, pub code: Int }

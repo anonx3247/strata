@@ -213,7 +213,7 @@ use print.sugar_readers.{
   operator_sign,
   named_key,
 }
-use elaborate.world.{
+use print.world.{
   Type,
   TypeNamed,
   TypeGeneric,
@@ -228,9 +228,9 @@ use elaborate.world.{
   substitute,
   fields_of,
 }
-use elaborate.types.{empty_solver, fits_without_change, as_sum}
-use elaborate.builtin_keys.is_number
-use elaborate.value_arguments.is_value_type
+use print.types.{empty_solver, fits_without_change, as_sum}
+use print.types.is_number
+use print.types.is_value_type
 
 /// Where an expression stands, for what its place changes in how it is
 /// written.
@@ -2520,6 +2520,22 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           } else {
             ""
           }
+          if local_name(site, index: start) != None {
+            match read(site, part: value_part, chained: false) {
+              LentIndexed { base, keys } => return Sequence(
+                [
+                  Words(mark + name + " := "),
+                  postfix_base(site, part: base, place: around),
+                  listed(
+                    opening: "[",
+                    items:   [expression(site, part: key, place: inside(around)) for key in keys],
+                    closing: "]",
+                  ),
+                ],
+              ),
+              _ => (),
+            }
+          }
           if binding_type_left_out(site, pattern, part: value_part) {
             Sequence(
               [Words(mark + name + " := "), expression(site, part: value_part, place: around)],
@@ -3663,8 +3679,25 @@ fn taken_match_form(site: Site, part: Placed, around: Place) -> Document? {
   }
 }
 
+/// The values a nested assignment works out before it takes an item out: those the first statements bind to nameless variables that don't change.
+fn values_ahead(site: Site, statements: []Statement, starts: []usize) -> []Placed {
+  mut ahead: []Placed = []
+  for (statement, start) in statements.zip(starts) {
+    match statement {
+      Bind { pattern: { form: Binding { mutable }, .. }, value } => if mutable
+        || local_name(site, index: start) != None {
+        return ahead
+      } else {
+        mut ahead.push(placed(written: value, start: start + 1))
+      },
+      _ => return ahead,
+    }
+  }
+  ahead
+}
+
 fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document? {
-  site := without_types(typed_site)
+  untyped := without_types(typed_site)
   match part.written.form {
     Block { statements, result } => {
       if !is_unit(result) || statements.len() == 0 {
@@ -3676,9 +3709,22 @@ fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document?
         mut starts.push(next)
         next += statement_size(statement)
       }
-      place_read := read_place(site, statements, starts, index: 0, around)?
-      if place_read.steps == 0 {
+      ahead := values_ahead(site: untyped, statements, starts)
+      mut site := untyped
+      for each in ahead {
+        text := flat_text(site, part: each, place: around)
+        site = writing_as(site, binder: each.start - 1, text)
+      }
+      read_first := read_place(site, statements, starts, index: ahead.len(), around)?
+      if read_first.steps == 0 {
         return None
+      }
+      place_read := match read_first.value.written.form {
+        Local { binder } => match [each for each in ahead where each.start == binder + 1] {
+          [bound] => PlaceRead { ...read_first, value: bound },
+          _ => read_first,
+        },
+        _ => read_first,
       }
       match read(site, part: place_read.value, chained: false) {
         Infix { symbol, left, right, .. } => if flat_text(site, part: left, place: around)

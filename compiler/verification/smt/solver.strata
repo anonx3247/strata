@@ -1,9 +1,11 @@
-//! Asks Z3: the queries of a definition in one process, each from a fresh state, under a budget of resource units, with named assertions so an unsat core names the facts used. Each answer is kept in the store under the sha256 of the query and z3's arguments, so the same query is not asked twice.
+//! Asks Z3: a worker's queries in one kept process, each from a fresh state, under a budget of resource units, with named assertions so an unsat core names the facts used. Each answer is kept in the store under the sha256 of the query and z3's arguments, so the same query is not asked twice.
 
 use std.fs.Files
 use std.process.Process
 use bytes.sha256.{sha256, hexadecimal}
 use verification.smt.terms.{Terms, Assertion, Unknown, script, reached, standing_name}
+use verification.smt.solver_process.{SolverProcess, asked_kept}
+use solver_system.SolverSystem
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
 pub fn default_budget() -> u64 where it > 0 {
@@ -403,103 +405,55 @@ fn retried(
   }
 }
 
-/// The line the solver prints after each query of a batch.
-fn query_end() -> String {
-  "strata-query-end"
-}
-
-/// The text of a batch: each query, then the end line, then `(reset)`, which brings the solver back to its starting state, its count of units included.
-pub fn batch_text(queries: []String) -> String {
-  mut text := ""
-  for query in queries {
-    text += query + f"(echo \"{query_end()}\")\n(reset)\n"
-  }
-  text
-}
-
-/// The output of each query of a batch, from the solver's whole output: the pieces before each end line. A query whose end line is missing has none.
-pub fn batch_outputs(output: String) -> []String {
-  pieces := (output + "\n").split(query_end() + "\n")
-  [pieces[at] for at in 0..pieces.len() - min(pieces.len(), 1)]
-}
-
-/// Asks the solver each query in `queries`, the assertions of one each, as `ask` does, in one process. A query whose answer the batch lacks, or whose run failed or ran out of time, is asked again in a process of its own, so each answer is the one `ask` gives: `(reset)` leaves nothing of the queries before.
+/// Asks the solver each query in `queries`, the assertions of one each, as `ask` does, in the kept process `kept` (started when none runs). A query whose answer the kept process doesn't give, or whose run failed or ran out of time, is asked again in a process of its own, so each answer is the one `ask` gives: `(reset)` leaves nothing of the queries before.
 pub fn ask_together(
   solver: String,
   terms: Terms,
   queries: [][]Assertion,
   budget: u64 where it > 0,
   answers: String?,
+  mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> []SolverAnswer
   ensures it.len() == queries.len() {
-  texts := [query_text(terms, assertions) for assertions in queries]
   arguments := first_arguments(budget)
-  mut kept_outputs: []String? = []
-  mut missing: []usize = []
-  for at in 0..queries.len() {
-    output := kept_output(answers, arguments, text: texts[at], cap disk)
-    if output is None {
-      mut missing.push(at)
-    }
-    mut kept_outputs.push(output)
-  }
-  if missing.len() < 2 {
-    mut alone: []SolverAnswer = []
-    for at in 0..queries.len() {
-      mut alone.push(match kept_outputs[at] {
-        Some(output) => finished_answer(
-          solver,
-          terms,
-          assertions: queries[at],
-          text:       texts[at],
-          output,
-          budget,
-          answers,
-          cap disk,
-          cap process,
-        ),
-        None => ask(solver, terms, assertions: queries[at], budget, answers, cap disk, cap process),
-      })
-    }
-    return alone
-  }
-  outputs := match process.run(
-    program: solver,
-    arguments,
-    input: batch_text(queries: [texts[at] for at in missing]),
-  ) {
-    Ok(finished) => batch_outputs(output: finished.output),
-    Err(_) => [],
-  }
-  for place in 0..missing.len() {
-    match outputs.get(place) {
-      Some(output) => {
-        at := missing[place]
-        if is_kept_answer(answer: read_answer(output)) {
-          keep_output(answers, arguments, text: texts[at], output, cap disk)
-          kept_outputs[at] = Some(output)
-        }
-      },
-      None => (),
-    }
-  }
   mut decided: []SolverAnswer = []
-  for at in 0..queries.len() {
-    mut decided.push(match kept_outputs[at] {
-      Some(output) => finished_answer(
+  for at in 0..queries.len()
+    invariant decided.len() == at {
+    assertions := queries[at]
+    text := query_text(terms, assertions)
+    mut output := kept_output(answers, arguments, text, cap disk)
+    if output is None {
+      match asked_kept(
+        mut kept,
+        solver,
+        arguments: kept_arguments(budget),
+        query:     text,
+        seconds:   crash_guard_seconds(),
+        cap system,
+      ) {
+        Some(given) => if is_kept_answer(answer: read_answer(given)) {
+          keep_output(answers, arguments, text, output: given, cap disk)
+          output = Some(given)
+        },
+        None => (),
+      }
+    }
+    mut decided.push(match output {
+      Some(given) => finished_answer(
         solver,
         terms,
-        assertions: queries[at],
-        text:       texts[at],
-        output,
+        assertions,
+        text,
+        output: given,
         budget,
         answers,
         cap disk,
         cap process,
       ),
-      None => ask(solver, terms, assertions: queries[at], budget, answers, cap disk, cap process),
+      None => ask(solver, terms, assertions, budget, answers, cap disk, cap process),
     })
   }
   decided
@@ -532,6 +486,11 @@ fn finished_answer(
     ),
     _ => first,
   }
+}
+
+/// z3's arguments for a kept process whose queries each run within `budget`: those of a first run but the time guard, which `asked_kept` keeps for each query.
+fn kept_arguments(budget: u64) -> []String {
+  ["-in", "-smt2", f"rlimit={budget}", f"-memory:{memory_limit()}"]
 }
 
 /// z3's arguments for a query's first run within `budget`.

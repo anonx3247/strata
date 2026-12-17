@@ -1,0 +1,86 @@
+//! The members of private sums that nothing uses (R4, SPEC.md 6.1).
+
+use syntax.number.nodes_at
+use syntax.program.Package
+use syntax.tree
+use syntax.tree.{Construct, Definition, Global, Id, NamedPattern, TypeDefinition}
+use syntax.walk.{ExpressionNode, PatternNode}
+
+/// R4 (SPEC.md 6.1): the types and atoms a private sum declares that nothing
+/// in the package uses, one line each, `module: `Blue`, a member of `Colour`,
+/// …`. A warning for `check` and a build, an error for a release build: the
+/// caller decides which.
+pub fn unused_members(stored: Package) -> []String {
+  mut unused: Set[Id] = Set {}
+  for module in stored.modules {
+    for definition in module.module.definitions {
+      for id in private_members(definition) {
+        mut unused.insert(id)
+      }
+    }
+  }
+  if unused.len() == 0 {
+    return []
+  }
+  for module in stored.modules {
+    for (place, definition) in module.module.definitions.enumerate() {
+      if unused.len() == 0 {
+        return []
+      }
+      for node in nodes_at(flats: module.flats, place, definition) {
+        match node {
+          ExpressionNode(expression) => match expression.form {
+            Global { key } => mut unused.remove(key),
+            Construct { named, .. } => mut unused.remove(named),
+            _ => (),
+          },
+          PatternNode(pattern) => match pattern.form {
+            NamedPattern { named, .. } => mut unused.remove(named),
+            _ => (),
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  mut lines: []String = []
+  for module in stored.modules {
+    place := join(parts: module.path.path, separator: ".")
+    for definition in module.module.definitions {
+      sum := module.module.names.get(definition.id) or "?"
+      for id in private_members(definition) {
+        if unused.contains(id) {
+          name := module.module.names.get(id) or "?"
+          mut lines.push(
+            f"{place}: `{name}`, a member of `{sum}`, is used nowhere (R4, SPEC.md 6.1)",
+          )
+        }
+      }
+    }
+  }
+  lines
+}
+
+/// The types and atoms a private sum declares: none for any other definition.
+fn private_members(definition: Definition) -> []Id {
+  if definition.public {
+    return []
+  }
+  match definition.form {
+    TypeDefinition { value, .. } => match value.form {
+      tree.SumType { members } => {
+        mut ids: []Id = []
+        for member in members {
+          match member.form {
+            tree.Named { id, .. } => mut ids.push(id),
+            tree.Atom { id } => mut ids.push(id),
+            _ => (),
+          }
+        }
+        ids
+      },
+      _ => [],
+    },
+    _ => [],
+  }
+}

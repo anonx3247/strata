@@ -2,6 +2,7 @@
 //! An integration test of `strata test --integration` (it needs z3): `strata verify` itself is run on example packages by `tools/kernel-check.sh`.
 
 use std.io.Console
+use solver_system.SolverSystem
 use std.fs.Files
 use std.process.Process
 use verification.smt.terms.{
@@ -883,6 +884,7 @@ fn verify_story(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) {
   console.print("verify: each obligation up the ladder, its verdict with its rung, the counts")
   mut store := empty_terms()
@@ -901,6 +903,7 @@ fn verify_story(
       callees_end: true,
       cap disk,
       cap process,
+      cap system,
     ) {
       mut lines.push(line)
     }
@@ -936,6 +939,7 @@ integration test the_provers_parts_pass_on_sample_terms(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) {
   mut failed := 0
   options := read_options([]) except problem {
@@ -973,7 +977,7 @@ integration test the_provers_parts_pass_on_sample_terms(
   cache_story(mut failed, settings, cap console, cap disk, cap process)
   static_beside_solver(mut failed, settings, cap console, cap disk, cap process)
   one_rung_alone(mut failed, settings, cap console, cap disk, cap process)
-  verify_story(mut failed, settings, options, cap console, cap disk, cap process)
+  verify_story(mut failed, settings, options, cap console, cap disk, cap process, cap system)
   console.print(if failed == 0 {
     "all checks passed"
   } else {

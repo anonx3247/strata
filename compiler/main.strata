@@ -3,6 +3,7 @@
 //! its own; this one reads the command line and calls it.
 
 use std.io.Console
+use solver_system.SolverSystem
 use std.fs.Files
 use std.process.Process
 use std.term.Terminal
@@ -46,6 +47,7 @@ fn main(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap terminal: Terminal,
   cap clock: Clock,
 ) -> Int {
@@ -79,24 +81,26 @@ fn main(
     "bind-c" => bind_c.command(options, cap console, cap disk, cap process),
     "holes" => holes.command(options, cap console, cap disk, cap process),
     "edit" => edit.command(options, cap console, cap disk, cap process),
-    "fix" => fix.command(options, cap console, cap disk, cap process),
+    "fix" => fix.command(options, cap console, cap disk, cap process, cap system),
     "fmt" => fmt.command(options, cap console, cap disk, cap process),
     "build" | "run" | "dump" | "precompile" => build.command(
       options,
       cap console,
       cap disk,
       cap process,
+      cap system,
       cap clock,
     ),
     "c" => c.command(options, cap console, cap disk, cap process),
     "test" => test_.command(options, cap console, cap disk, cap process),
     "test-run" => test_.run_one(options, cap console, cap disk),
-    "verify" => verify.command(options, cap console, cap disk, cap process, cap clock),
+    "verify" => verify.command(options, cap console, cap disk, cap process, cap system, cap clock),
     "check-certificate" => check_certificate.command(
       options,
       cap console,
       cap disk,
       cap process,
+      cap system,
       cap clock,
     ),
     "merge-file" | "setup-git" => merge.command(options, cap console, cap disk, cap process),

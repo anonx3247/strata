@@ -86,6 +86,11 @@ use backend.mir.{
 }
 use backend.native.portable.assembly.{
   AssemblyRoutine,
+  FastPath,
+  CountUp,
+  CountDown,
+  LoadWord,
+  StoreWord,
   SymbolTable,
   Register,
   Virtual,
@@ -147,6 +152,22 @@ pub fn selected(
   Ok(made) => fits(routine: made.routine),
   Err(_) => true,
 } {
+  mut table := symbols
+  match selected_in(routine, symbols: mut table, constants) {
+    Ok(made) => Selected { routine: made, symbols: table },
+    Err(reason) => reason,
+  }
+}
+
+/// The abstract assembly of `routine`, the symbols it names added to `symbols` in place; or why the native backend does not select it yet (it is then built by LLVM).
+pub fn selected_in(
+  routine: Routine,
+  mut symbols: SymbolTable,
+  constants: PartConstants,
+) -> (AssemblyRoutine ! String) where match it {
+  Ok(made) => fits(routine: made),
+  Err(_) => true,
+} {
   reason := unsupported_reason(routine)
   if reason != "" {
     return reason
@@ -186,6 +207,7 @@ pub fn selected(
     known_words: [],
     known_registers: [],
   }
+  symbols = SymbolTable { names: [], numbers: Dict {}, defined: Set {} }
   mut blocks: []Block = []
   positions := argument_positions(shapes: [shape_of(taken) for taken in routine.parameters])
   for at in 0..routine.parameters.len() {
@@ -201,21 +223,24 @@ pub fn selected(
   }
   for slot in 0..routine.slots {
     if !cell_of_slot.contains(slot) && is_counted(slot_kind(routine, slot: slot)) {
-      for word in slot_words(state, slot: slot) {
-        mut state.instructions.push(Constant { into: word, value: 0 })
+      words := slot_span(state, slot: slot)
+      for at in 0..words.count {
+        mut state.instructions.push(Constant { into: Virtual(words.first + at), value: 0 })
       }
     }
   }
   mut blocks.push(Block { instructions: state.instructions, end: GoTo(1) })
   kept := slots_kept(routine)
+  mut here := Marks { stamps: [0 for _ in 0..routine.value_kinds.len()], now: 0 }
+  mut touched := Marks { stamps: [0 for _ in 0..routine.slots], now: 0 }
   mut pads: []Block = []
   first_pad := u32(routine.blocks.len() + 1) except 0
   for block in routine.blocks {
     state.instructions = []
     state.known_words = []
     state.known_registers = []
-    mut here: Set[usize] = Set {}
-    mut touched: Set[usize] = Set {}
+    here.now += 1
+    touched.now += 1
     for instruction in block.instructions {
       start := state.instructions.len()
       problem := selected_instruction(
@@ -225,6 +250,7 @@ pub fn selected(
         operation: instruction.operation,
       )
       if problem != "" {
+        symbols = state.symbols
         return problem
       }
       match routine.cleanups.get(instruction.defines) {
@@ -246,11 +272,11 @@ pub fn selected(
         },
         None => {},
       }
-      mut here.insert(instruction.defines.value)
+      mark(marks: mut here, at: instruction.defines.value)
       match instruction.operation {
-        ReadSlot(slot) => mut touched.insert(slot.value),
-        WriteSlot { slot, .. } => mut touched.insert(slot.value),
-        SwapSlot { slot, .. } => mut touched.insert(slot.value),
+        ReadSlot(slot) => mark(marks: mut touched, at: slot.value),
+        WriteSlot { slot, .. } => mark(marks: mut touched, at: slot.value),
+        SwapSlot { slot, .. } => mark(marks: mut touched, at: slot.value),
         _ => {},
       }
     }
@@ -276,15 +302,14 @@ pub fn selected(
     mut blocks.push(Block { instructions: state.instructions, end })
   }
   blocks += pads
-  Selected {
-    routine: AssemblyRoutine {
-      symbol: symbol_number(table: mut state.symbols, name: symbol_name(routine.name)),
-      parameters: u32(routine.parameters.len()) except 0,
-      blocks,
-      registers: state.next,
-      cells,
-    },
-    symbols: state.symbols,
+  symbol := symbol_number(table: mut state.symbols, name: symbol_name(routine.name))
+  symbols = state.symbols
+  AssemblyRoutine {
+    symbol,
+    parameters: u32(routine.parameters.len()) except 0,
+    blocks,
+    registers: state.next,
+    cells,
   }
 }
 
@@ -427,11 +452,38 @@ fn escaped_slots(routine: Routine) -> Set[usize] {
   escaped
 }
 
+/// Consecutive virtual registers: `count` of them from `first` on.
+type Words = { first: u32, count: u32 }
+
+/// The register of word `at` of `words`, or `otherwise` past its end.
+fn word_at(words: Words, at: usize, otherwise: Register) -> Register {
+  if at < usize(words.count) {
+    Virtual(words.first + (u32(at) except 0))
+  } else {
+    otherwise
+  }
+}
+
+/// The registers of `words`, low first.
+fn registers_of(words: Words) -> []Register {
+  mut registers: []Register = list_with_room(room: usize(words.count))
+  for at in 0..words.count {
+    mut registers.push(Virtual(words.first + at))
+  }
+  registers
+}
+
+/// The registers of a value's words.
+fn value_span(state: SelectionState, value: ValueIndex) -> Words {
+  Words {
+    first: state.value_bases.get(value.value) or 0,
+    count: words_of(state.value_types.get(value.value) or Nothing),
+  }
+}
+
 /// The registers of a value's words, low first.
 fn value_words(state: SelectionState, value: ValueIndex) -> []Register {
-  base := state.value_bases.get(value.value) or 0
-  width := words_of(state.value_types.get(value.value) or Nothing)
-  [Virtual(number) for number in consecutive(from: base, count: width)]
+  registers_of(words: value_span(state, value))
 }
 
 /// The register of a value's first word: a word or a bit's only one.
@@ -444,11 +496,12 @@ fn value_width(state: SelectionState, value: ValueIndex) -> u32 {
   words_of(state.value_types.get(value.value) or Nothing)
 }
 
-/// The registers of the words of a slot whose address is not taken, low first.
-fn slot_words(state: SelectionState, slot: SlotIndex) -> []Register {
-  base := state.slot_bases.get(slot.value) or 0
-  width := state.slot_widths.get(slot.value) or 1
-  [Virtual(number) for number in consecutive(from: base, count: width)]
+/// The registers of the words of a slot whose address is not taken.
+fn slot_span(state: SelectionState, slot: SlotIndex) -> Words {
+  Words {
+    first: state.slot_bases.get(slot.value) or 0,
+    count: state.slot_widths.get(slot.value) or 1,
+  }
 }
 
 /// A virtual register no instruction has written yet.
@@ -512,9 +565,11 @@ fn masked(mut state: SelectionState, register: Register) {
 }
 
 /// Copies the words `from` into the words `into`, in order.
-fn copied_words(mut state: SelectionState, into, from: []Register) {
-  for (target, source) in into.zip(from) {
-    mut state.instructions.push(Copy { into: target, from: source })
+fn copied_words(mut state: SelectionState, into, from: Words) {
+  for at in 0..into.count.min(from.count) {
+    mut state.instructions.push(
+      Copy { into: Virtual(into.first + at), from: Virtual(from.first + at) },
+    )
   }
 }
 
@@ -540,7 +595,7 @@ fn call(
   } else {
     u32(into.len()) except 0
   }
-  mut state.instructions.push(Call { callee, arguments: count, results, pad: None })
+  mut state.instructions.push(Call { callee, arguments: count, results, pad: None, fast: None })
   mut position: u32 = 0
   for register in into.take(usize(results)) {
     mut state.instructions.push(Copy { into: register, from: Returned(position) })
@@ -574,6 +629,39 @@ fn call_named(
     },
     gives,
   )
+}
+
+/// A call of the count operation `name` on `arguments` that makes the change `change` in line where it can.
+fn counted_call(mut state: SelectionState, name: String, arguments: []Register, change: FastPath) {
+  call_named(mut state, name, arguments, into: None, gives: Nothing)
+  with_fast_path(mut state, path: change)
+}
+
+/// The last call, doing its work in line by `path` where it can.
+fn with_fast_path(mut state: SelectionState, path: FastPath) {
+  mut at := state.instructions.len()
+  while at > 0 {
+    at -= 1
+    match state.instructions.get(at) {
+      Some(Call { callee, arguments: count, results, pad, .. }) => {
+        state.instructions[at] = Call { callee, arguments: count, results, pad, fast: path }
+        return
+      },
+      _ => {},
+    }
+  }
+}
+
+/// The work core's word accesses with a checked offset do (`pages.get`, `pages.put`, `runtime.runtime_load`, `runtime.runtime_store`), by the function's name.
+fn fast_path_of(function: String) -> FastPath? {
+  if function.starts_with("core:pages.get#") || function.starts_with("core:runtime.runtime_load#") {
+    return LoadWord
+  }
+  if function.starts_with("core:pages.put#")
+    || function.starts_with("core:runtime.runtime_store#") {
+    return StoreWord
+  }
+  None
 }
 
 /// The address `offset` words after `base`, in a fresh register.
@@ -663,15 +751,19 @@ fn selected_instruction(
   operation: Operation,
 ) -> String {
   into := value_register(state, value: defines)
-  targets := value_words(state, value: defines)
+  targets := value_span(state, value: defines)
   match operation {
     IntegerConstant(value) => if gives == Wide {
       span := 18446744073709551616
       whole := (value % (span * span) + span * span) % (span * span)
       low := in_signed_range(value: whole % span, wide: false)
       high := in_signed_range(value: whole / span, wide: false)
-      mut state.instructions.push(Constant { into: targets.get(0) or into, value: low })
-      mut state.instructions.push(Constant { into: targets.get(1) or into, value: high })
+      mut state.instructions.push(
+        Constant { into: word_at(words: targets, at: 0, otherwise: into), value: low },
+      )
+      mut state.instructions.push(
+        Constant { into: word_at(words: targets, at: 1, otherwise: into), value: high },
+      )
     } else {
       word := in_signed_range(value, wide: false)
       mut state.instructions.push(Constant { into, value: word })
@@ -682,8 +774,10 @@ fn selected_instruction(
     },
     Extend { value, signed } => {
       low := value_register(state, value)
-      mut state.instructions.push(Copy { into: targets.get(0) or into, from: low })
-      high := targets.get(1) or into
+      mut state.instructions.push(
+        Copy { into: word_at(words: targets, at: 0, otherwise: into), from: low },
+      )
+      high := word_at(words: targets, at: 1, otherwise: into)
       if signed {
         shift := constant_register(mut state, value: 63)
         mut state.instructions.push(
@@ -698,30 +792,33 @@ fn selected_instruction(
       mut state.instructions.push(Copy { into, from: low })
     },
     Assemble(values) => {
-      mut words: []Register = []
+      mut at: u32 = 0
       for value in values {
-        words += value_words(state, value)
+        words := value_span(state, value)
+        copied_words(
+          mut state,
+          into: Words { first: targets.first + at, count: targets.count.max(at) - at },
+          from: words,
+        )
+        at += words.count
       }
-      copied_words(mut state, into: targets, from: words)
     },
     ExtractWord { aggregate, word } => {
-      source := value_words(state, value: aggregate).get(word) or into
+      source := word_at(words: value_span(state, value: aggregate), at: word, otherwise: into)
       mut state.instructions.push(Copy { into, from: source })
     },
     InsertWord { aggregate, word, value } => {
-      sources := value_words(state, value: aggregate)
+      sources := value_span(state, value: aggregate)
       replaced := value_register(state, value)
-      mut at: usize = 0
-      for (target, source) in targets.zip(sources) {
+      for at in 0..usize(targets.count.min(sources.count)) {
         mut state.instructions.push(Copy {
-          into: target,
+          into: word_at(words: targets, at, otherwise: into),
           from: if at == word {
             replaced
           } else {
-            source
+            word_at(words: sources, at, otherwise: into)
           },
         })
-        at += 1
       }
     },
     TextAddress(text) => match state.constants.texts.get(text) {
@@ -745,7 +842,7 @@ fn selected_instruction(
           operator,
           left:  left_words,
           right: right_words,
-          into:  targets,
+          into:  registers_of(words: targets),
         )
       }
       left_word := value_register(state, value: left)
@@ -815,13 +912,18 @@ fn selected_instruction(
         return "a load of a 16-bit float"
       }
       base := value_register(state, value: address)
-      if targets.len() > 1 && width != Whole {
+      if targets.count > 1 && width != Whole {
         return "a load of more than a word that is not whole"
       }
-      mut at := offset
-      for target in targets {
-        mut state.instructions.push(LoadFrom { into: target, base, offset: at, width })
-        at += 1
+      for at in 0..usize(targets.count) {
+        mut state.instructions.push(
+          LoadFrom {
+            into: word_at(words: targets, at, otherwise: into),
+            base,
+            offset: offset + at,
+            width,
+          },
+        )
       }
     },
     Store { address, offset, value, width } => {
@@ -841,12 +943,24 @@ fn selected_instruction(
     },
     Replace { address, offset, value } => {
       base := value_register(state, value: address)
-      words := value_words(state, value)
-      mut at := offset
-      for (target, word) in targets.zip(words) {
-        mut state.instructions.push(LoadFrom { into: target, base, offset: at, width: Whole })
-        mut state.instructions.push(StoreTo { from: word, base, offset: at, width: Whole })
-        at += 1
+      words := value_span(state, value)
+      for at in 0..usize(targets.count.min(words.count)) {
+        mut state.instructions.push(
+          LoadFrom {
+            into: word_at(words: targets, at, otherwise: into),
+            base,
+            offset: offset + at,
+            width: Whole,
+          },
+        )
+        mut state.instructions.push(
+          StoreTo {
+            from: word_at(words, at, otherwise: into),
+            base,
+            offset: offset + at,
+            width: Whole,
+          },
+        )
       }
     },
     PartAddress { block, offset } => {
@@ -858,12 +972,12 @@ fn selected_instruction(
     },
     ReadSlot(slot) => read_slot(mut state, into: targets, slot),
     WriteSlot { slot, value } => {
-      words := value_words(state, value)
+      words := value_span(state, value)
       write_slot(mut state, slot, words)
     },
     SwapSlot { slot, value } => {
       read_slot(mut state, into: targets, slot)
-      words := value_words(state, value)
+      words := value_span(state, value)
       write_slot(mut state, slot, words)
     },
     SlotAddress(slot) => match state.cell_of_slot.get(slot.value) {
@@ -871,15 +985,15 @@ fn selected_instruction(
       None => return "the address of a slot with no cell",
     },
     Same(value) => {
-      words := value_words(state, value)
+      words := value_span(state, value)
       copied_words(mut state, into: targets, from: words)
     },
     Take(value) => {
-      words := value_words(state, value)
+      words := value_span(state, value)
       copied_words(mut state, into: targets, from: words)
     },
     Move(value) => {
-      words := value_words(state, value)
+      words := value_span(state, value)
       copied_words(mut state, into: targets, from: words)
     },
     Unique { value, copy } => {
@@ -905,22 +1019,40 @@ fn selected_instruction(
         shapes := [shape_of(
           state.value_types.get(argument.value) or Word,
         ) for argument in arguments]
-        call(mut state, callee: Direct(symbol), arguments: words, shapes, into: targets, gives)
+        call(
+          mut state,
+          callee:    Direct(symbol),
+          arguments: words,
+          shapes,
+          into: registers_of(words: targets),
+          gives,
+        )
+        match fast_path_of(function) {
+          Some(path) => with_fast_path(mut state, path),
+          None => {},
+        }
       }
     },
     CallAddress { address, arguments } => {
       target := value_register(state, value: address)
       words := [value_words(state, value: argument) for argument in arguments]
       shapes := [shape_of(state.value_types.get(argument.value) or Word) for argument in arguments]
-      call(mut state, callee: Indirect(target), arguments: words, shapes, into: targets, gives)
+      call(
+        mut state,
+        callee:    Indirect(target),
+        arguments: words,
+        shapes,
+        into: registers_of(words: targets),
+        gives,
+      )
     },
     Dup(value) => {
       held := value_register(state, value)
-      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+      counted_call(mut state, name: "strata.dup", arguments: [held], change: CountUp)
     },
     Retain(value) => {
       held := value_register(state, value)
-      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+      counted_call(mut state, name: "strata.dup", arguments: [held], change: CountUp)
     },
     TakeOut { value, block, offset } => {
       position := constant_register(mut state, value: Int(offset))
@@ -945,13 +1077,7 @@ fn selected_instruction(
     DropBy { value, release } => {
       held := value_register(state, value)
       routine := value_register(state, value: release)
-      call_named(
-        mut state,
-        name:      "strata.drop",
-        arguments: [held, routine],
-        into:      None,
-        gives:     Nothing,
-      )
+      counted_call(mut state, name: "strata.drop", arguments: [held, routine], change: CountDown)
     },
     _ => return "an operation on vectors",
   }
@@ -963,53 +1089,70 @@ fn dropped(mut state: SelectionState, value: Register, release: String) {
   routine := fresh(mut state)
   symbol := symbol_number(table: mut state.symbols, name: symbol_name(release))
   mut state.instructions.push(SymbolAddress { into: routine, symbol, addend: 0 })
-  call_named(
-    mut state,
-    name:      "strata.drop",
-    arguments: [value, routine],
-    into:      None,
-    gives:     Nothing,
-  )
+  counted_call(mut state, name: "strata.drop", arguments: [value, routine], change: CountDown)
 }
 
 /// The words of a slot into `into`: its registers, or its cell's words.
-fn read_slot(mut state: SelectionState, into: []Register, slot: SlotIndex) {
+fn read_slot(mut state: SelectionState, into: Words, slot: SlotIndex) {
   match state.cell_of_slot.get(slot.value) {
     Some(cell) => {
       address := fresh(mut state)
       mut state.instructions.push(CellAddress { into: address, cell })
-      mut at: usize = 0
-      for target in into {
+      for at in 0..into.count {
         mut state.instructions.push(
-          LoadFrom { into: target, base: address, offset: at, width: Whole },
+          LoadFrom {
+            into: Virtual(into.first + at),
+            base: address,
+            offset: usize(at),
+            width: Whole,
+          },
         )
-        at += 1
       }
     },
     None => {
-      words := slot_words(state, slot)
+      words := slot_span(state, slot)
       copied_words(mut state, into, from: words)
     },
   }
 }
 
 /// Writes the words `words` to a slot: its registers, or its cell's words.
-fn write_slot(mut state: SelectionState, slot: SlotIndex, words: []Register) {
+fn write_slot(mut state: SelectionState, slot: SlotIndex, words: Words) {
   match state.cell_of_slot.get(slot.value) {
     Some(cell) => {
       address := fresh(mut state)
       mut state.instructions.push(CellAddress { into: address, cell })
-      mut at: usize = 0
-      for word in words {
-        mut state.instructions.push(StoreTo { from: word, base: address, offset: at, width: Whole })
-        at += 1
+      for at in 0..words.count {
+        mut state.instructions.push(
+          StoreTo {
+            from: Virtual(words.first + at),
+            base: address,
+            offset: usize(at),
+            width: Whole,
+          },
+        )
       }
     },
     None => {
-      targets := slot_words(state, slot)
+      targets := slot_span(state, slot)
       copied_words(mut state, into: targets, from: words)
     },
   }
+}
+
+/// Numbers marked in the current round: those whose stamp is `now`.
+type Marks = { stamps: []u32, now: u32 }
+
+/// Marks `at` in the current round.
+fn mark(mut marks: Marks, at: usize) {
+  if at < marks.stamps.len() {
+    marks.stamps[at] = marks.now
+  }
+}
+
+/// Whether `at` is marked in the current round.
+fn marked(marks: Marks, at: usize) -> Bool {
+  marks.now > 0 && marks.stamps.get(at) == Some(marks.now)
 }
 
 /// Gives the last call of `instructions` from `from` on the landing pad `pad`; false when there is none (the operation was taken in line).
@@ -1018,8 +1161,8 @@ fn with_pad(mut instructions: []Instruction, from: usize, pad: u32) -> Bool {
   while at > from {
     at -= 1
     match instructions.get(at) {
-      Some(Call { callee, arguments, results, .. }) => {
-        instructions[at] = Call { callee, arguments, results, pad: pad }
+      Some(Call { callee, arguments, results, fast, .. }) => {
+        instructions[at] = Call { callee, arguments, results, pad: pad, fast }
         return true
       },
       _ => {},
@@ -1049,29 +1192,30 @@ fn slots_kept(routine: Routine) -> Set[usize] {
   kept
 }
 
-/// The instructions of a landing pad: the exception from `%ret0`; a holder given for each of the cleanup's `dups` and one let go of for each of its `drops` (values built before the call in its block, `here`, or parameters) and `slots`, of the word a holder names; then unwinding goes on with the exception.
+/// The instructions of a landing pad: the exception from `%ret0`; a holder given for each of the cleanup's `dups` and one let go of for each of its `drops` (values built before the call in its block, marked in `here`, or parameters) and `slots`, of the word a holder names; then unwinding goes on with the exception.
 fn selected_landing_pad(
   mut state: SelectionState,
   routine: Routine,
   cleanup: Cleanup,
-  here, touched, kept: Set[usize],
+  here, touched: Marks,
+  kept: Set[usize],
 ) {
   exception := fresh(mut state)
   mut state.instructions.push(Copy { into: exception, from: Returned(0) })
   parameters := routine.parameters.len()
   for holder in cleanup.dups {
-    if here.contains(holder.held) || holder.held < parameters {
+    if marked(marks: here, at: holder.held) || holder.held < parameters {
       words := value_words(state, value: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
-      call_named(mut state, name: "strata.dup", arguments: [held], into: None, gives: Nothing)
+      counted_call(mut state, name: "strata.dup", arguments: [held], change: CountUp)
     }
   }
   for holder in cleanup.drops {
-    if here.contains(holder.held) || holder.held < parameters {
+    if marked(marks: here, at: holder.held) || holder.held < parameters {
       words := value_words(state, value: holder.held)
       held := words.get(holder.word or 0) or Virtual(0)
       match holder.released_by {
-        Some(release_value) => if here.contains(release_value.value)
+        Some(release_value) => if marked(marks: here, at: release_value.value)
           || release_value.value < parameters {
           routine_word := value_register(state, value: release_value)
           call_named(
@@ -1087,16 +1231,14 @@ fn selected_landing_pad(
     }
   }
   for holder in cleanup.slots {
-    if kept.contains(holder.held) || touched.contains(holder.held) {
+    if kept.contains(holder.held) || marked(marks: touched, at: holder.held) {
       width := state.slot_widths.get(holder.held) or 1
-      mut words: []Register = []
-      for _ in 0..usize(width) {
-        mut words.push(fresh(mut state))
-      }
+      words := Words { first: state.next, count: width }
+      state.next += width
       read_slot(mut state, into: words, slot: holder.held)
-      held := words.get(holder.word or 0) or Virtual(0)
+      held := word_at(words, at: holder.word or 0, otherwise: Virtual(0))
       match holder.released_by {
-        Some(release_value) => if here.contains(release_value.value)
+        Some(release_value) => if marked(marks: here, at: release_value.value)
           || release_value.value < parameters {
           routine_word := value_register(state, value: release_value)
           call_named(

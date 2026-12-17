@@ -1,0 +1,395 @@
+//! Operators (SPEC.md 6.4): each a call of its contract's method, the impl found from the operands.
+
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Argument,
+  Bound as BoundTarget,
+  Call,
+  ExpressionForm,
+  Id,
+  NO_MODULE,
+  Static,
+  Target,
+}
+use syntax.written.WrittenArgument
+use typecheck.builtin_keys.OperatorMethod
+use typecheck.calls.coerce
+use typecheck.expressions.infer_all
+use typecheck.meanings.{FunctionMeaning, function_meaning, name_of}
+use typecheck.methods.{ByContract, MethodChoice, is_plain_number, method_arguments}
+use typecheck.names.no_key
+use typecheck.questions.{
+  BoundContract,
+  ImplChoice,
+  bound_contracts,
+  bounds_met,
+  compile_time_only,
+  holds_identity,
+  impls_taking,
+  is_never,
+  is_open_literal,
+  parameter_keys,
+  takes_backwards,
+  takes_operands,
+  top,
+  value_holds_function,
+  with_arguments,
+}
+use typecheck.relations.{commit, fresh_types, joined, mark, settled, undo, unify}
+use typecheck.state.{
+  DeferredOperator,
+  State,
+  Typed,
+  boolean,
+  core_type,
+  failed,
+  make,
+  refuse,
+  show,
+  unit,
+}
+use typecheck.type_forms.{GenericForm, is_open}
+
+/// What an operator's contract method is for operands of these types: the method a type parameter's bound gives, one impl's, one found once the literals' types are, core's structural equality, or a refusal's reason.
+pub type OperatorFound =
+  | OperatorOfBound { binder: usize, through: BoundContract }
+  | OperatorOfImpl(ImplChoice)
+  | OperatorLater
+  | OperatorStructural
+  | OperatorRefused { message: String }
+
+/// Finds the method of an operator for operands of these types, the solver left as it was.
+pub fn operator_found(
+  mut state: State,
+  method: OperatorMethod,
+  operands: []TypeId,
+) -> OperatorFound {
+  first := operands.get(0) or unit(mut state)
+  match top(mut state, type_: first) {
+    GenericForm { index } => {
+      for through in bound_contracts(mut state, index) {
+        if through.contract_ == method.contract_ {
+          return OperatorOfBound { binder: state.generics[index].binder, through }
+        }
+      }
+      contract_name := name_of(state.solver.meanings, key: method.contract_) or "?"
+      return OperatorRefused {
+        message: f"`{show(mut state, type_: first)}` is a type parameter: this operator needs the bound `{contract_name}` on it",
+      }
+    },
+    _ => (),
+  }
+  mut choices := impls_taking(mut state, method, target: first, operands)
+  if choices.len() == 1 {
+    return OperatorOfImpl(choices[0])
+  }
+  if operands.all(operand -> is_open_literal(state, type_: operand)) {
+    return OperatorLater
+  }
+  if choices.len() > 1 {
+    choices = preferred_choices(mut state, choices, operands)
+    if choices.len() == 1 {
+      return OperatorOfImpl(choices[0])
+    }
+  }
+  if choices.len() > 1 {
+    contract_name := name_of(state.solver.meanings, key: method.contract_) or "?"
+    return OperatorRefused {
+      message: f"several impls of `{contract_name}` take these operands: write a literal's type, `(3: s64)`",
+    }
+  }
+  if method.contract_ == state.core.equal.contract_ {
+    return structural_equality(mut state, operands)
+  }
+  contract_name := name_of(state.solver.meanings, key: method.contract_) or "?"
+  mut shown: []String = list_with_room(room: operands.len())
+  for operand in operands {
+    mut shown.push(f"`{show(mut state, type_: operand)}`")
+  }
+  OperatorRefused {
+    message: f"no impl of `{contract_name}` takes {join(parts: shown, separator: " and ")}",
+  }
+}
+
+/// Of several impls that take operands with literals among them, those that give each literal `Int` or `Real`; else those that give every operand one type.
+pub fn preferred_choices(
+  mut state: State,
+  choices: []ImplChoice,
+  operands: []TypeId,
+) -> []ImplChoice {
+  mut plain: []ImplChoice = []
+  mut alike: []ImplChoice = []
+  for choice in choices {
+    literals := [operand for operand in operands where is_open_literal(state, type_: operand)]
+    at := mark(mut state.solver)
+    _ := take_impl(mut state, choice, operands)
+    mut is_plain := true
+    for operand in literals {
+      is_plain = is_plain && is_plain_number(mut state, type_: operand)
+    }
+    own := settled(mut state.solver, type_: operands[0])
+    mut same := true
+    for operand in operands {
+      same = same && settled(mut state.solver, type_: operand) == own
+    }
+    undo(mut state.solver, to: at)
+    if is_plain {
+      mut plain.push(choice)
+    }
+    if same {
+      mut alike.push(choice)
+    }
+  }
+  if plain.len() == 1 {
+    plain
+  } else if alike.len() == 1 {
+    alike
+  } else {
+    choices
+  }
+}
+
+/// Core's structural `==` for operands no impl takes (SPEC.md 6.6), refused for functions, for handles, and for two types.
+pub fn structural_equality(mut state: State, operands: []TypeId) -> OperatorFound {
+  (first, second) := (operands[0], operands.get(1) or operands[0])
+  if value_holds_function(mut state, type_: first)
+    || value_holds_function(mut state, type_: second) {
+    return OperatorRefused {
+      message: f"`==` compares no functions, and `{show(mut state, type_: first)}` holds one",
+    }
+  }
+  if holds_identity(mut state, type_: first) || holds_identity(mut state, type_: second) {
+    return OperatorRefused {
+      message: f"`{show(mut state, type_: first)}` holds a `Ref` or a `Weak`, which has no `==`: `same(a, b)` says whether two handles share one value",
+    }
+  }
+  at := mark(mut state.solver)
+  share := joined(mut state.solver, left: first, right: second) is Some(_)
+  undo(mut state.solver, to: at)
+  if share {
+    OperatorStructural
+  } else {
+    OperatorRefused {
+      message: f"`==` compares two values of one type, and these are `{show(mut state, type_: first)}` and `{show(mut state, type_: second)}`",
+    }
+  }
+}
+
+/// Keeps in the solver what choosing an impl's method says of its operands, and gives the method's result.
+pub fn take_impl(mut state: State, choice: ImplChoice, operands: []TypeId) -> TypeId {
+  implementation := state.solver.meanings.impls[choice.place]
+  info := function_meaning(state.solver.meanings, key: choice.definition) or {
+    return choice.result
+  }
+  instantiation := fresh_types(mut state.solver, count: info.generics)
+  target := operands.get(0) or choice.result
+  at := mark(mut state.solver)
+  if takes_operands(mut state, implementation, info, target, operands, instantiation) {
+    commit(mut state.solver)
+  } else {
+    undo(mut state.solver, to: at)
+    _ := takes_backwards(mut state, implementation, info, target, operands, instantiation)
+  }
+  _ := bounds_met(mut state, bounds: implementation.bounds, instantiation, depth: 0)
+  with_arguments(mut state, type_: info.result, arguments: instantiation)
+}
+
+/// The type an operator gives for operands of these types, the solver left as it was: None when it is not known, or no method takes them.
+pub fn operator_result(mut state: State, method: OperatorMethod, operands: []TypeId) -> TypeId? {
+  found := operator_found(mut state, method, operands)
+  at := mark(mut state.solver)
+  result: TypeId? = match found {
+    OperatorOfBound { through, .. } => {
+      (info, instantiation) := bound_method(mut state, method, through, subject: operands[0])
+      with_arguments(mut state, type_: info?.result, arguments: instantiation)
+    },
+    OperatorOfImpl(choice) => take_impl(mut state, choice, operands),
+    _ => None,
+  }
+  given := match result {
+    Some(type_) => Some(settled(mut state.solver, type_)),
+    None => None,
+  }
+  undo(mut state.solver, to: at)
+  if is_open(state.solver.types, type_: given?) {
+    None
+  } else {
+    given
+  }
+}
+
+/// Whether an operator's method takes operands of these types.
+pub fn takes_operator(mut state: State, method: OperatorMethod, operands: []TypeId) -> Bool {
+  found := operator_found(mut state, method, operands)
+  found is OperatorOfBound { .. } || found is OperatorOfImpl(_)
+}
+
+/// A contract's method and its type arguments for a type known to implement the contract.
+pub fn bound_method(
+  mut state: State,
+  method: OperatorMethod,
+  through: BoundContract,
+  subject: TypeId,
+) -> (FunctionMeaning?, []TypeId) {
+  info := function_meaning(state.solver.meanings, key: method.method) or { return (None, []) }
+  choice := MethodChoice {
+    info,
+    target: Static { definition: method.method, written_as: None },
+    reached: ByContract(through),
+  }
+  (Some(info), method_arguments(mut state, choice, receiver: subject))
+}
+
+/// A call of an operator's contract method on operands already checked. The impl is the one whose target and parameters take the operands; `==` with no impl is core's structural equality, stored as the contract's own method. When every operand is an integer literal of a type not known yet, the impl is found when the definition is closed.
+pub fn operator_call(
+  mut state: State,
+  position: usize,
+  method: OperatorMethod,
+  operands: []Typed,
+) -> Typed {
+  types := [operand.type_ for operand in operands]
+  for type_ in types {
+    if is_never(mut state, type_) {
+      return failed(mut state, position)
+    }
+  }
+  match operator_found(mut state, method, operands: types) {
+    OperatorRefused { message } => refuse(mut state, position, message),
+    OperatorOfImpl(choice) => {
+      result := take_impl(mut state, choice, operands: types)
+      call_of(
+        mut state,
+        position,
+        target:     Static { definition: choice.definition, written_as: method.method },
+        parameters: choice.parameters,
+        operands,
+        result,
+      )
+    },
+    OperatorStructural => {
+      _ := joined(mut state.solver, left: types[0], right: types[1])
+      result := boolean(mut state)
+      parameters_here := parameter_keys(state, method: method.method)
+      call_of(
+        mut state,
+        position,
+        target:     Static { definition: method.method, written_as: method.method },
+        parameters: parameters_here,
+        operands,
+        result,
+      )
+    },
+    OperatorLater => later_operator(mut state, position, method, operands),
+    OperatorOfBound { binder, through } => {
+      (found, instantiation) := bound_method(mut state, method, through, subject: types[0])
+      info := found or { return refuse(mut state, position, message: "this operator is not known") }
+      mut arguments: []Argument = list_with_room(room: operands.len())
+      for (parameter, operand) in info.parameters.zip(operands) {
+        expected := with_arguments(mut state, type_: parameter.type_, arguments: instantiation)
+        value := coerce(mut state, typed: operand, expected, position)
+        mut arguments.push(Argument { parameter: parameter.key, value })
+      }
+      result := with_arguments(mut state, type_: info.result, arguments: instantiation)
+      target := BoundTarget { type_parameter: binder, method: method.method }
+      form: ExpressionForm = Call { target, arguments }
+      Typed { expression: make(mut state, position, type_: result, form), type_: result }
+    },
+  }
+}
+
+/// An operator on literals alone: a call whose impl is put in once their type is found.
+pub fn later_operator(
+  mut state: State,
+  position: usize,
+  method: OperatorMethod,
+  operands: []Typed,
+) -> Typed {
+  first := operands[0].type_
+  for other in operands.drop(1) {
+    _ := unify(mut state.solver, left: first, right: other.type_)
+  }
+  compares := method.contract_ == state.core.equal.contract_
+    || method.contract_ == state.core.less.contract_
+  result := if compares {
+    boolean(mut state)
+  } else {
+    first
+  }
+  node := state.next_node
+  mut state.deferred.push(
+    DeferredOperator { node, position, method, operand: first, operands: operands.len() },
+  )
+  target_here := Static {
+    definition: Id { module_id: NO_MODULE, id: wrap_u32(state.deferred.len().to_int()) },
+    written_as: method.method,
+  }
+  call_of(mut state, position, target: target_here, parameters: [], operands, result)
+}
+
+/// A call of `target` on operands already checked, each for the parameter in its place.
+pub fn call_of(
+  mut state: State,
+  position: usize,
+  target: Target,
+  parameters: []Id,
+  operands: []Typed,
+  result: TypeId,
+) -> Typed {
+  mut arguments: []Argument = list_with_room(room: operands.len())
+  for (index, operand) in operands.enumerate() {
+    parameter := parameters.get(index) or no_key()
+    mut arguments.push(Argument { parameter, value: operand.expression })
+  }
+  Typed {
+    expression: make(mut state, position, type_: result, form: Call { target, arguments }),
+    type_: result,
+  }
+}
+
+/// `Display.text(value)`: the type's impl of `Display`, or with none core's structural one, stored as the contract's own method.
+pub fn display(mut state: State, position: usize, arguments: []WrittenArgument) -> Typed {
+  method := state.core.display_text
+  operands := infer_all(mut state, arguments)
+  if operands.len() != 1 {
+    return refuse(mut state, position, message: "`Display.text` takes one value")
+  }
+  subject := operands[0].type_
+  if compile_time_only(mut state, type_: subject) {
+    return refuse(
+      mut state,
+      position,
+      message: "a `Type`, `Field`, `Kind` or `Key` is a value only while compiling (SPEC.md 6.7): it can't be printed; print what it folds to, such as `t.name`",
+    )
+  }
+  if top(mut state, type_: subject) is (GenericForm { .. }) {
+    return operator_call(mut state, position, method, operands)
+  }
+  choices := impls_taking(mut state, method, target: subject, operands: [subject])
+  (definition, parameters) := if choices.len() == 1 {
+    _ := take_impl(mut state, choice: choices[0], operands: [subject])
+    (choices[0].definition, choices[0].parameters)
+  } else {
+    (method.method, parameter_keys(state, method: method.method))
+  }
+  text := core_type(mut state, chosen: core -> core.string)
+  call_of(
+    mut state,
+    position,
+    target: Static { definition, written_as: method.method },
+    parameters,
+    operands,
+    result: text,
+  )
+}
+
+/// Keeps in the solver what choosing a conversion to `target` says, and gives the conversion's result.
+pub fn take_conversion(mut state: State, choice: ImplChoice, target, operand: TypeId) -> TypeId {
+  implementation := state.solver.meanings.impls[choice.place]
+  info := function_meaning(state.solver.meanings, key: choice.definition) or {
+    return choice.result
+  }
+  instantiation := fresh_types(mut state.solver, count: info.generics)
+  operands := [operand]
+  _ := takes_operands(mut state, implementation, info, target, operands, instantiation)
+  with_arguments(mut state, type_: info.result, arguments: instantiation)
+}

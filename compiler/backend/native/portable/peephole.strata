@@ -207,7 +207,7 @@ fn without_dead_writes(routine: AssemblyRoutine) -> AssemblyRoutine {
   }
   mut blocks: []Block = []
   for block in routine.blocks {
-    mut kept: []Instruction = []
+    mut dead_positions: []usize = []
     mut at := block.instructions.len()
     while at > 0 {
       at -= 1
@@ -219,11 +219,27 @@ fn without_dead_writes(routine: AssemblyRoutine) -> AssemblyRoutine {
         }
       if dead {
         counted_reads(mut reads, instruction, change: 0)
-      } else {
-        mut kept.push(instruction)
+        mut dead_positions.push(at)
       }
     }
-    mut blocks.push(Block { instructions: kept.reversed(), end: block.end })
+    if dead_positions.len() == 0 {
+      mut blocks.push(block)
+    } else {
+      mut kept: []Instruction = list_with_room(
+        room: block.instructions.len() - dead_positions.len(),
+      )
+      mut next_dead := dead_positions.len()
+      mut position: usize = 0
+      for instruction in block.instructions {
+        if next_dead > 0 && dead_positions.get(next_dead - 1) == Some(position) {
+          next_dead -= 1
+        } else {
+          mut kept.push(instruction)
+        }
+        position += 1
+      }
+      mut blocks.push(Block { instructions: kept, end: block.end })
+    }
   }
   AssemblyRoutine { ...routine, blocks }
 }

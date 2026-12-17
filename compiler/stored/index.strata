@@ -116,6 +116,8 @@ pub type Index = {
   pub derives: Set[String] = Set {},
   /// The keys of the types that name a refinement of another type, which `without_names` replaces by what they refine (`refinement_name`).
   pub refinement_names: Set[Id] = Set {},
+  /// The keys of the `distinct` types (SPEC.md 10.2).
+  pub distinct_names: Set[Id] = Set {},
   /// The tag the next member a type function makes takes (SPEC.md 6.7): one past every tag given.
   pub next_tag: Int = 2,
 }
@@ -573,6 +575,15 @@ pub fn build_index(_packages: []Package) -> Index {
   for (key, entry) in index.entries.items() {
     if refinement_name(entry) {
       mut index.refinement_names.insert(key)
+    }
+    match entry {
+      TypeEntry { definition, .. } => match definition.form {
+        TypeDefinition { distinct_: is_distinct, .. } => if is_distinct {
+          mut index.distinct_names.insert(key)
+        },
+        _ => {},
+      },
+      _ => {},
     }
   }
   index.next_tag = tags.next

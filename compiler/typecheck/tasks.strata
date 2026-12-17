@@ -1,0 +1,972 @@
+//! Scopes, tasks and what may cross them (SPEC.md 9).
+
+use syntax.walk
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Allocated,
+  Await,
+  Bound as BoundTarget,
+  Call,
+  Dynamic,
+  Expression,
+  Global,
+  Id,
+  Lambda,
+  Mutable,
+  Race,
+  RaceArm,
+  Return,
+  Scope,
+  Select,
+  SelectArm,
+  Spawn,
+  Statement,
+  Static,
+  Target,
+}
+use syntax.written.{
+  MarkedMutable,
+  WrittenApply,
+  WrittenArgument,
+  WrittenBind,
+  WrittenDecimal,
+  WrittenExpression,
+  WrittenInteger,
+  WrittenMember,
+  WrittenName,
+  WrittenRaceArm,
+  WrittenSelectArm,
+  WrittenStatement,
+  WrittenText,
+}
+use typecheck.branches.branch_type
+use typecheck.calls.coerce
+use typecheck.expressions.{check, infer}
+use typecheck.following.{
+  LambdaGiven,
+  Lent,
+  Linear,
+  LockBody,
+  PendingCapture,
+  RegionTask,
+  ScopeMoved,
+  VariableUse,
+}
+use typecheck.given_up.{hold_task_copies, is_owned}
+use typecheck.matched.pattern_node
+use typecheck.meanings.{FunctionMeaning, ParameterMeaning, contract_meaning, function_meaning}
+use typecheck.questions.{crosses_tasks, holds_identity, holds_key, implements_contract, is_never}
+use typecheck.relations.{head, head_form, tried_unify}
+use typecheck.rewritten.{
+  MOVED_IN,
+  ending_in_a_statement,
+  written_binding,
+  written_name,
+  written_statement,
+}
+use typecheck.state.{
+  State,
+  Typed,
+  Variable,
+  count_node,
+  failed,
+  find_local,
+  leave_scope,
+  make,
+  never,
+  plain_type,
+  refuse,
+  report,
+  show,
+  variable,
+}
+use typecheck.statements.statement_node
+use typecheck.type_forms.{NamedForm, OpenForm, RecordForm, TupleForm, form_of, type_for}
+
+/// `scope { body }` (SPEC.md 9.1): the body's value, once every task spawned in it has ended. A task's handle can't leave it.
+pub fn scope_block(
+  mut state: State,
+  position: usize,
+  body: WrittenExpression,
+  moved: []WrittenExpression,
+  expected: TypeId?,
+) -> Typed {
+  outer_moved := state.scope_moved
+  mut moved_values: []Expression = []
+  for each in moved {
+    match each.form {
+      WrittenName { name } => match find_local(state, name) {
+        Some(binding) => {
+          if binding.capability || is_owned(mut state, type_: binding.type_) {
+            report(
+              mut state,
+              position: each.position,
+              message:  f"`{name}` can't be moved into a scope: `scope move` hands plain values; a capability or an `Owned` is given to a task as it is (SPEC.md 9.6)",
+            )
+          }
+          mut moved_values.push(infer(mut state, written: each, expected: None).expression)
+          mut state.scope_moved.push(ScopeMoved { binder: binding.binder, name })
+        },
+        None => report(mut state, position: each.position, message: f"no variable `{name}` here"),
+      },
+      _ => report(
+        mut state,
+        position: each.position,
+        message:  "`scope move` names variables: `scope move a, b { … }` (SPEC.md 9.6)",
+      ),
+    }
+  }
+  state.scopes += 1
+  uses_before := state.variable_uses.len()
+  typed := infer(mut state, written: ending_in_a_statement(body), expected)
+  refuse_split_uses(mut state, from: uses_before)
+  if state.scopes == 1 {
+    state.variable_uses = []
+  }
+  value := match expected {
+    Some(wanted) => coerce(mut state, typed, expected: wanted, position: body.position),
+    None => typed.expression,
+  }
+  type_ := expected or typed.type_
+  state.region_tasks = [held for held in state.region_tasks where held.scopes < state.scopes]
+  state.scopes -= 1
+  state.scope_moved = outer_moved
+  mut still_lent: []Lent = []
+  for entry in state.lent {
+    if entry.scopes <= state.scopes {
+      mut still_lent.push(entry)
+    }
+  }
+  state.lent = still_lent
+  key_here := state.core.task
+  if type_holds(mut state, type_, key: key_here) {
+    report(
+      mut state,
+      position,
+      message: "a task's handle can't leave its scope: this scope's value holds a `Task`",
+    )
+  }
+  Typed {
+    expression: make(mut state, position, type_, form: Scope { body: value, moved: moved_values }),
+    type_,
+  }
+}
+
+/// The body of a task (SPEC.md 9.1): a body of its own, which `return`, `!` and `?` end with a value and no `break` leaves.
+pub fn task_body(mut state: State, task: WrittenExpression) -> Typed {
+  saved_result := state.result
+  saved_loops := state.loops
+  returned := variable(mut state)
+  saved_around := state.loops_around_task
+  state.result = Some(returned)
+  state.loops_around_task = state.loops
+  state.loops = 0
+  state.task_depth += 1
+  saved_task := state.current_task
+  state.task_serial += 1
+  state.current_task = state.task_serial
+  hold_task_copies(mut state)
+  given := infer(mut state, written: task, expected: None)
+  mut outside: []Linear = []
+  for entry in state.linear {
+    if entry.copy_in != state.current_task {
+      mut outside.push(entry)
+    }
+  }
+  state.linear = outside
+  state.current_task = saved_task
+  typed := if tried_unify(mut state.solver, left: returned, right: given.type_) {
+    given
+  } else {
+    Typed {
+      expression: coerce(mut state, typed: given, expected: returned, position: task.position),
+      type_: returned,
+    }
+  }
+  state.task_depth -= 1
+  state.loops_around_task = saved_around
+  state.result = saved_result
+  state.loops = saved_loops
+  typed
+}
+
+/// The variables of the scope around a spawned call that it takes `mut` as whole arguments, `spawn f(mut x, …)` (SPEC.md 9.6, "Split among a scope's tasks"): each is given to the task in place, once.
+pub fn split_arguments(mut state: State, task: WrittenExpression) -> []usize {
+  mut found: []usize = []
+  match task.form {
+    WrittenApply { arguments, .. } => {
+      for argument in arguments {
+        if argument.mark == MarkedMutable {
+          match argument.value.form {
+            WrittenName { name } => match find_local(state, name) {
+              Some(binding) => if binding.mutable && binding.task == state.task_depth {
+                mut found.push(binding.binder)
+              },
+              None => (),
+            },
+            _ => (),
+          }
+        }
+      }
+    },
+    _ => (),
+  }
+  found
+}
+
+/// Refuses each use, from the `from`th on, of a variable some spawned call of the scope took `mut` whole: the scope's tasks hold it until the scope's end (SPEC.md 9.6, "Split among a scope's tasks").
+pub fn refuse_split_uses(mut state: State, from: usize) {
+  mut split: []usize = []
+  for each_use in state.variable_uses.drop(from) {
+    if each_use.split && !split.contains(each_use.binder) {
+      mut split.push(each_use.binder)
+    }
+  }
+  for each_use in state.variable_uses.drop(from) {
+    if !each_use.split && split.contains(each_use.binder) {
+      report(
+        mut state,
+        position: each_use.position,
+        message:  f"`{each_use.name}` is split among this scope's tasks (a `spawn` takes it `mut`): nothing else in the scope may use it until the scope's end (SPEC.md 9.6)",
+      )
+    }
+  }
+}
+
+/// Whether a variable is moved into an open scope (`scope move`, SPEC.md 9.6): read-only, and read by its tasks in place.
+pub fn moved_into_scope(mut state: State, binder: usize) -> Bool {
+  state.scope_moved.any(held -> held.binder == binder)
+}
+
+/// Refuses a change to a variable moved into an open scope (SPEC.md 9.6), `how` the change.
+pub fn refuse_moved_change(mut state: State, position: usize, binding: Variable, how: String) {
+  if state.scopes > 0 && !state.split_allowed.contains(binding.binder) {
+    mut state.variable_uses.push(
+      VariableUse { binder: binding.binder, name: binding.name, position, split: false },
+    )
+  }
+  if moved_into_scope(mut state, binder: binding.binder) {
+    report(
+      mut state,
+      position,
+      message: f"`{binding.name}` is moved into this scope (`scope move`): it is read-only until the scope's end, so it can't be {how} (SPEC.md 9.6)",
+    )
+  }
+}
+
+/// A variable a task's body uses from outside it (SPEC.md 9.1, 9.6, 10.4): never a `mut` one, never a task's handle. One moved into an open scope is read where it is (`scope move`).
+pub fn captured_by_task(mut state: State, position: usize, binding: Variable) {
+  if moved_into_scope(mut state, binder: binding.binder) {
+    return
+  }
+  if binding.mutable {
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, which is `mut`: bind its value to a name first",
+    )
+  }
+  key_here := state.core.task
+  if type_holds(mut state, type_: binding.type_, key: key_here) {
+    report(
+      mut state,
+      position,
+      message: f"a task's handle can't be captured by another task: `{binding.name}` holds a `Task`",
+    )
+  }
+  captured_type := head(mut state.solver, type_: binding.type_)
+  allocator_contract := state.core.allocator_close.contract_
+  if form_of(state.solver.types, type_: captured_type) is (NamedForm { .. })
+    && implements_contract(mut state, type_: captured_type, contract_: allocator_contract) {
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, an allocator: its memory is its task's (SPEC.md 10.3)",
+    )
+  }
+  if holds_identity(mut state, type_: binding.type_) {
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, which holds a `Ref` or a `Weak`: they are one task's (SPEC.md 10.6); state several tasks change is an actor's, a `Mutex`'s or an `Atomic`'s",
+    )
+  } else if binding.name.starts_with(MOVED_IN) {} else if state.holding_names.contains(
+    binding.binder,
+  ) {
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, a lambda that captures a value that can't cross tasks: {NOT_CROSSING}",
+    )
+  } else if form_of(state.solver.types, type_: captured_type) is (OpenForm { .. }) {
+    mut state.pending_captures.push(
+      PendingCapture { position, name: binding.name, type_: binding.type_ },
+    )
+  } else if !crosses_tasks(mut state, type_: binding.type_) {
+    shown := show(mut state, type_: binding.type_)
+    report(
+      mut state,
+      position,
+      message: f"a task can't capture `{binding.name}`, a `{shown}`: {NOT_CROSSING}",
+    )
+  }
+}
+
+/// A `spawn` or a `race` with the binds of the arguments its spawner evaluates (`moved_arguments`).
+pub fn with_given(typed: Typed, given: []Statement) -> Typed {
+  if given.len() == 0 {
+    return typed
+  }
+  form := match typed.expression.form {
+    Spawn { supervised_, stack, on, task, .. } => Spawn { given, supervised_, stack, on, task },
+    Race { arms, .. } => Race { given, arms },
+    other => other,
+  }
+  Typed { ...typed, expression: Expression { ...typed.expression, form } }
+}
+
+/// A spawned call's arguments evaluated by the spawner (SPEC.md 9.6): `x.copy()`, or a call given only what crosses tasks, is a fresh value nothing else holds, bound before the `spawn` to a name no program can write and moved into the task. None when the task is no call or has no such argument.
+pub fn moved_arguments(mut state: State, task: WrittenExpression) -> MovedArguments? {
+  (function, arguments) := match task.form {
+    WrittenApply { function, arguments } => (function, arguments),
+    _ => return None,
+  }
+  mut statements: []WrittenStatement = []
+  mut given: []WrittenArgument = []
+  for argument in arguments {
+    if is_fresh(mut state, value: argument.value) {
+      name := f"{MOVED_IN}{state.moved_serial}"
+      state.moved_serial += 1
+      mut statements.push(
+        written_statement(
+          position: argument.position,
+          form:     WrittenBind {
+            pattern: written_binding(position: argument.position, given: name, mutable: false),
+            value: argument.value,
+          },
+        ),
+      )
+      mut given.push(
+        WrittenArgument {
+          ...argument,
+          value: written_name(position: argument.position, given: name),
+        },
+      )
+    } else {
+      mut given.push(argument)
+    }
+  }
+  if statements.len() == 0 {
+    return None
+  }
+  MovedArguments {
+    statements,
+    task: WrittenExpression { ...task, form: WrittenApply { function, arguments: given } },
+  }
+}
+
+/// A spawned call's moved arguments bound before it, and the call reading them.
+pub type MovedArguments = { pub statements: []WrittenStatement, pub task: WrittenExpression }
+
+/// Whether an expression gives a fresh value nothing else holds: `x.copy()`, or a call given only literals and variables whose values cross tasks.
+pub fn is_fresh(mut state: State, value: WrittenExpression) -> Bool {
+  match value.form {
+    WrittenApply { function, arguments } => match function.form {
+      WrittenMember { name, .. } => if name == "copy" && arguments.len() == 0 {
+        true
+      } else {
+        fresh_arguments(mut state, arguments)
+      },
+      _ => fresh_arguments(mut state, arguments),
+    },
+    _ => false,
+  }
+}
+
+/// Whether a call's arguments are each a literal or a variable whose value crosses tasks.
+pub fn fresh_arguments(mut state: State, arguments: []WrittenArgument) -> Bool {
+  for argument in arguments {
+    match argument.value.form {
+      WrittenInteger { .. } => (),
+      WrittenDecimal { .. } => (),
+      WrittenText { .. } => (),
+      WrittenName { name } => match find_local(state, name) {
+        Some(found) => if !crosses_tasks(mut state, type_: found.type_) {
+          return false
+        },
+        None => return false,
+      },
+      _ => return false,
+    }
+  }
+  true
+}
+
+/// A lambda that captures a value that can't cross tasks, given to a call's parameter: refused once the callee is known to give that parameter to a task (`LambdaGiven`); a callee not known by its key gives nothing here.
+pub fn lambda_given(
+  mut state: State,
+  position: usize,
+  info: FunctionMeaning,
+  target: Target,
+  parameter: ParameterMeaning,
+) {
+  match target {
+    Static { definition, .. } => mut state.lambda_givens.push(
+      LambdaGiven {
+        callee: definition,
+        parameter: parameter.key,
+        position,
+        callee_name: info.name,
+        parameter_name: parameter.name,
+      },
+    ),
+    _ => (),
+  }
+}
+
+/// `spawn task`, `supervised spawn task` (SPEC.md 9.1): its arguments that are moved bound first, then the task started.
+pub fn spawn_expression(
+  mut state: State,
+  position: usize,
+  supervised_: Bool,
+  stack, on: WrittenExpression?,
+  task: WrittenExpression,
+) -> Typed {
+  match moved_arguments(mut state, task) {
+    Some(hoisted) => {
+      mark := state.locals.len()
+      mut given: []Statement = list_with_room(room: hoisted.statements.len())
+      for statement in hoisted.statements {
+        mut given.push(statement_node(mut state, written: statement))
+      }
+      typed := spawned(
+        mut state,
+        position,
+        is_supervised: supervised_,
+        stack,
+        on,
+        task: hoisted.task,
+      )
+      leave_scope(mut state, count: mark)
+      with_given(typed, given)
+    },
+    None => spawned(mut state, position, is_supervised: supervised_, stack, on, task),
+  }
+}
+
+/// A task given a frozen region's value or a part of one (an `arc` value holding frozen blocks among them) is the region's until the `scope` it runs in ends: each region the spawn read is noted with the depth of that `scope` (SPEC.md 10.4, 10.5).
+pub fn region_captured(mut state: State, reads_before: usize) {
+  for region in state.region_reads.drop(reads_before) {
+    mut state.region_tasks.push(RegionTask { region, scopes: state.scopes })
+  }
+}
+
+/// `spawn e`, `supervised spawn(stack: s, on: p) e` (SPEC.md 9.1, 9.2): the task's handle, a `Task[T]`, or a `Task[Result[T, Panic]]` for a supervised one.
+pub fn spawned(
+  mut state: State,
+  position: usize,
+  is_supervised: Bool,
+  stack, on: WrittenExpression?,
+  task: WrittenExpression,
+) -> Typed {
+  if state.scopes == 0 {
+    report(
+      mut state,
+      position,
+      message: "`spawn` is written inside a `scope` block of the same function, so that the task ends before the call does",
+    )
+  }
+  match state.arenas.last() {
+    Some(innermost) => if state.scopes == innermost.scopes {
+      report(
+        mut state,
+        position,
+        message: "a task spawned in an arena ends inside it: spawn it in a `scope` written inside the arena (SPEC.md 10.3)",
+      )
+    },
+    None => (),
+  }
+  if state.lambda_depth > 0 && state.scopes == state.lambda_scopes {
+    state.lambda_spawns = true
+  }
+  key_here_3 := state.core.bytes
+  size_type := plain_type(mut state, key: key_here_3)
+  key_here_2 := state.core.placement
+  place_type := plain_type(mut state, key: key_here_2)
+  stack_ := match stack {
+    Some(size) => Some(check(mut state, written: size, expected: size_type)),
+    None => None,
+  }
+  on_ := match on {
+    Some(place) => Some(check(mut state, written: place, expected: place_type)),
+    None => None,
+  }
+  outer_allowed := state.split_allowed
+  state.split_allowed = split_arguments(mut state, task)
+  body := task_body(mut state, task)
+  state.split_allowed = outer_allowed
+  if holds_identity(mut state, type_: body.type_) {
+    message_7 := f"a task's value can't hold a `Ref` or a `Weak`, and this one is a `{show(mut state, type_: body.type_)}`: they are one task's (SPEC.md 10.6)"
+    report(mut state, position, message: message_7)
+  }
+  result := if is_supervised {
+    form_here_2 := NamedForm {
+      key: state.core.result,
+      arguments: [
+        body.type_,
+        {
+          key_here := state.core.panic_type
+          plain_type(mut state, key: key_here)
+        },
+      ],
+    }
+    type_for(mut state.solver.types, form: form_here_2)
+  } else {
+    body.type_
+  }
+  form_here := NamedForm { key: state.core.task, arguments: [result] }
+  type_ := type_for(mut state.solver.types, form: form_here)
+  Typed {
+    expression: make(
+      mut state,
+      position,
+      type_,
+      form: Spawn { supervised_: is_supervised, stack: stack_, on: on_, task: body.expression },
+    ),
+    type_,
+  }
+}
+
+/// What `await` gives for a value of a type: a task's value, and for a tuple or a list of handles the tuple or list of theirs.
+pub fn await_type(mut state: State, type_: TypeId) -> TypeId? {
+  match head_form(mut state.solver, type_) {
+    NamedForm { key, arguments } => {
+      if key == state.core.task {
+        return arguments.get(0)
+      }
+      if key == state.core.list {
+        inner := await_type(mut state, type_: arguments.get(0)?)?
+        return type_for(mut state.solver.types, form: NamedForm { key, arguments: [inner] })
+      }
+      None
+    },
+    TupleForm { elements } => {
+      mut values: []TypeId = list_with_room(room: elements.len())
+      for element in elements {
+        mut values.push(await_type(mut state, type_: element)?)
+      }
+      if values.len() == 0 {
+        None
+      } else {
+        type_for(mut state.solver.types, form: TupleForm { elements: values })
+      }
+    },
+    _ => None,
+  }
+}
+
+/// `await h` (SPEC.md 9.1).
+pub fn awaited(mut state: State, position: usize, tasks: WrittenExpression) -> Typed {
+  typed := infer(mut state, written: tasks, expected: None)
+  if is_never(mut state, type_: typed.type_) {
+    return failed(mut state, position)
+  }
+  shown := show(mut state, type_: typed.type_)
+  type_ := await_type(mut state, type_: typed.type_) or {
+    return refuse(
+      mut state,
+      position,
+      message: f"`await` waits for a task, or a tuple or a list of tasks, and this is a `{shown}`",
+    )
+  }
+  Typed {
+    expression: make(mut state, position, type_, form: Await { tasks: typed.expression }),
+    type_,
+  }
+}
+
+/// The value an arm's body gives, checked against the type expected or joined with the arms before.
+pub fn arm_value(mut state: State, body: WrittenExpression, expected, so_far: TypeId?) -> Typed {
+  body_ := infer(mut state, written: body, expected)
+  match expected {
+    Some(wanted) => Typed {
+      expression: coerce(mut state, typed: body_, expected: wanted, position: body.position),
+      type_: wanted,
+    },
+    None => match so_far {
+      Some(earlier) => Typed {
+        expression: body_.expression,
+        type_: branch_type(mut state, position: body.position, first: earlier, second: body_.type_),
+      },
+      None => body_,
+    },
+  }
+}
+
+/// `select { operation as binding => body, … }` (SPEC.md 9.4): a `recv` arm binds the `Option[T]`, a `send` arm must bind its `Result[(), NoReceiver]`, a clock's `after` arm binds nothing.
+pub fn selected(
+  mut state: State,
+  position: usize,
+  arms: []WrittenSelectArm,
+  expected: TypeId?,
+) -> Typed {
+  mut stored: []SelectArm = []
+  mut type_ := expected
+  for arm in arms {
+    mark := state.locals.len()
+    operation := infer(mut state, written: arm.operation, expected: None)
+    is_deadline := match head_form(mut state.solver, type_: operation.type_) {
+      NamedForm { key, .. } => key == state.core.deadline,
+      _ => false,
+    }
+    is_send := match head_form(mut state.solver, type_: operation.type_) {
+      NamedForm { key, arguments } => key == state.core.result
+        && match arguments.get(1) {
+          Some(error) => match head_form(mut state.solver, type_: error) {
+            NamedForm { key: error_key, .. } => error_key == state.core.no_receiver,
+            _ => false,
+          },
+          None => false,
+        },
+      _ => false,
+    }
+    is_receive := match head_form(mut state.solver, type_: operation.type_) {
+      NamedForm { key, .. } => key == state.core.option,
+      _ => false,
+    }
+    if !is_deadline && !is_send && !is_receive && !is_never(mut state, type_: operation.type_) {
+      shown := show(mut state, type_: operation.type_)
+      report(
+        mut state,
+        position: arm.position,
+        message:  f"a `select` arm is a `recv`, a `send` or a clock's `after`, and this gives a `{shown}`",
+      )
+    }
+    if is_deadline && arm.binding is Some(_) {
+      report(mut state, position: arm.position, message: "a clock's `after` binds nothing")
+    }
+    if is_send && arm.binding is None {
+      report(
+        mut state,
+        position: arm.position,
+        message:  "a `send` arm binds what the send gave: `… as sent => …`",
+      )
+    }
+    binding := match arm.binding {
+      Some(pattern) => Some(
+        pattern_node(mut state, written: pattern, expected: operation.type_, binds: true).pattern,
+      ),
+      None => None,
+    }
+    body := arm_value(mut state, body: arm.body, expected, so_far: type_)
+    type_ = Some(body.type_)
+    mut stored.push(SelectArm { operation: operation.expression, binding, body: body.expression })
+    _ := count_node(mut state)
+    leave_scope(mut state, count: mark)
+  }
+  whole := type_ or never(mut state)
+  Typed {
+    expression: make(mut state, position, type_: whole, form: Select { arms: stored }),
+    type_: whole,
+  }
+}
+
+/// `race { task as binding => body, … }` (SPEC.md 9.5): each arm's operation runs as a task; a supervised arm binds a `Result[T, Panic]`, a clock's `after` arm binds nothing.
+pub fn raced(
+  mut state: State,
+  position: usize,
+  arms: []WrittenRaceArm,
+  expected: TypeId?,
+) -> Typed {
+  mut stored: []RaceArm = []
+  mut type_ := expected
+  for arm in arms {
+    mark := state.locals.len()
+    task := task_body(mut state, task: arm.task)
+    is_deadline := match head_form(mut state.solver, type_: task.type_) {
+      NamedForm { key, .. } => key == state.core.deadline,
+      _ => false,
+    }
+    if is_deadline && arm.binding is Some(_) {
+      report(mut state, position: arm.position, message: "a clock's `after` binds nothing")
+    }
+    bound := if arm.supervised_ {
+      form_here := NamedForm {
+        key: state.core.result,
+        arguments: [
+          task.type_,
+          {
+            key_here := state.core.panic_type
+            plain_type(mut state, key: key_here)
+          },
+        ],
+      }
+      type_for(mut state.solver.types, form: form_here)
+    } else {
+      task.type_
+    }
+    binding := match arm.binding {
+      Some(pattern) => Some(
+        pattern_node(mut state, written: pattern, expected: bound, binds: true).pattern,
+      ),
+      None => None,
+    }
+    body := arm_value(mut state, body: arm.body, expected, so_far: type_)
+    type_ = Some(body.type_)
+    mut stored.push(
+      RaceArm {
+        supervised_: arm.supervised_,
+        task: task.expression,
+        binding,
+        body: body.expression,
+      },
+    )
+    _ := count_node(mut state)
+    leave_scope(mut state, count: mark)
+  }
+  whole := type_ or never(mut state)
+  Typed {
+    expression: make(mut state, position, type_: whole, form: Race { arms: stored }),
+    type_: whole,
+  }
+}
+
+/// A `send` on a channel's end or a `Reply` whose values hold a `Ref` or a `Weak` is refused: they are one task's (SPEC.md 10.6); so is one whose values can't cross tasks (SPEC.md 9.6).
+pub fn sent_identity(mut state: State, position: usize, receiver: TypeId) {
+  match head_form(mut state.solver, type_: receiver) {
+    TupleForm { elements } => {
+      for element in elements {
+        sent_identity(mut state, position, receiver: element)
+      }
+    },
+    NamedForm { key, arguments } => if (key == state.core.sender || key == state.core.reply)
+      && any_holds_identity(mut state, items: arguments) {
+      message_8 := f"a `{show(mut state, type_: receiver)}` sends values holding a `Ref` or a `Weak`, which can't cross tasks (SPEC.md 10.6)"
+      report(mut state, position, message: message_8)
+    } else if key == state.core.sender || key == state.core.reply {
+      for argument in arguments {
+        if !crosses_tasks(mut state, type_: argument) {
+          message_10 := f"a `{show(mut state, type_: receiver)}` sends a `{show(mut state, type_: argument)}` to another task: {NOT_CROSSING}; an `Owned[T]` moves with `move x`"
+          report(mut state, position, message: message_10)
+        }
+      }
+    },
+    _ => (),
+  }
+}
+
+/// SPEC.md 9.1: a lambda bound to a name that spawns into the scope around it can't leave that scope, as a handle can't. Its name is only called or given to a call; a lambda that calls it spawns into that scope too; a task can't capture it.
+pub fn spawning_name_used(mut state: State, position: usize, binding: Variable, called: Bool) {
+  if !state.spawning_names.contains(binding.binder) {
+    return
+  }
+  if binding.task < state.task_depth {
+    report(
+      mut state,
+      position,
+      message: f"a lambda that spawns into the scope around it can't be captured by a task: `{binding.name}` spawns",
+    )
+  } else if !called {
+    report(
+      mut state,
+      position,
+      message: f"a lambda that spawns into the scope around it can't leave that scope: `{binding.name}` is only called or given to a call",
+    )
+  } else if binding.depth < state.lambda_depth {
+    state.lambda_spawns = true
+  }
+}
+
+/// A task's handle can't be stored in a value made outside its scope (SPEC.md 9.1): a variable bound outside the innermost `scope` block that holds a `Task` is not changed inside it.
+pub fn stored_outside(mut state: State, position: usize, binding: Variable) {
+  key_here := state.core.task
+  if binding.scopes < state.scopes && type_holds(mut state, type_: binding.type_, key: key_here) {
+    report(
+      mut state,
+      position,
+      message: f"a task's handle can't be stored outside its scope: `{binding.name}` holds a `Task` and was made outside this `scope`",
+    )
+  }
+}
+
+/// Whether a capability changes state of its own (SPEC.md 6.9): one of the methods of its contract, or of a capability contract its type implements, takes `mut self`.
+pub fn changes_own_state(mut state: State, type_: TypeId) -> Bool {
+  match head_form(mut state.solver, type_) {
+    NamedForm { key, arguments } => {
+      if key == state.core.option || key == state.core.result {
+        return any_changes_own_state(mut state, items: arguments)
+      }
+      mut contracts := [key]
+      for implementation in state.solver.meanings.impls {
+        match implementation.contract_ {
+          Some(implemented) => match form_of(state.solver.types, type_: implementation.target) {
+            NamedForm { key: target_key, .. } => if target_key == key
+              && !contracts.contains(implemented) {
+              mut contracts.push(implemented)
+            },
+            _ => (),
+          },
+          None => (),
+        }
+      }
+      mut place: usize = 0
+      while place < contracts.len() {
+        current := contracts.get(place) or key
+        match contract_meaning(state.solver.meanings, key: current) {
+          Some(info) => {
+            for method in info.methods {
+              match function_meaning(state.solver.meanings, key: method.key) {
+                Some(function) => match function.parameters.get(0) {
+                  Some(first) => if first.mode == Mutable {
+                    return true
+                  },
+                  None => (),
+                },
+                None => (),
+              }
+            }
+            for parent in info.supercontracts {
+              if !contracts.contains(parent.contract_) {
+                mut contracts.push(parent.contract_)
+              }
+            }
+          },
+          None => (),
+        }
+        place += 1
+      }
+      false
+    },
+    RecordForm { fields, .. } => any_changes_own_state(
+      mut state,
+      items: [field.type_ for field in fields],
+    ),
+    _ => false,
+  }
+}
+
+/// A use of a capability (SPEC.md 6.9, capabilities and tasks): one that changes state of its own is lent to the first task of a scope that uses it, and nothing else uses it until that scope ends.
+pub fn capability_used(mut state: State, position: usize, binding: Variable) {
+  if !changes_own_state(mut state, type_: binding.type_) {
+    return
+  }
+  for entry in state.lent {
+    if entry.binder == binding.binder {
+      if entry.task != state.current_task {
+        report(
+          mut state,
+          position,
+          message: f"`{binding.name}` is lent to a task: a capability that changes state of its own is used by one task at a time, here until the task's scope ends (until the task is awaited: not built yet)",
+        )
+      }
+      return
+    }
+  }
+  if binding.task < state.task_depth {
+    mut state.lent.push(
+      Lent { binder: binding.binder, task: state.current_task, scopes: state.scopes },
+    )
+  }
+}
+
+/// A `Mutex`'s `lock` call (SPEC.md 10.8): its body can't `await`, `spawn`, `select`, `race` or jump out (`return`, `?`, `!`), each refused here; the functions it calls are kept (`LockBody`), to be refused once one is known to wait on another task.
+pub fn lock_body_checked(mut state: State, position: usize, call: Expression) {
+  arguments := match call.form {
+    Call { arguments, .. } => arguments,
+    _ => return,
+  }
+  for argument in arguments {
+    match argument.value.form {
+      Lambda { body, .. } => {
+        mut found: []String = []
+        mut calls: []Id = []
+        lock_body_scan(node: walk.ExpressionNode(body), inside_lambda: false, mut found, mut calls)
+        for what in found {
+          report(
+            mut state,
+            position,
+            message: f"a `Mutex`'s `lock` body can't {what}: a task never waits, nor leaves, while it holds a lock (SPEC.md 10.8); do it before or after the `lock`",
+          )
+        }
+        mut state.lock_bodies.push(
+          LockBody { position, calls, form: "a `Mutex`'s `lock` body", section: "10.8" },
+        )
+      },
+      _ => (),
+    }
+  }
+}
+
+/// What a `lock` body does that it can't, each once, and the functions it calls or names; a `return` inside a lambda of its own leaves that lambda only.
+pub fn lock_body_scan(node: walk.Node, inside_lambda: Bool, mut found: []String, mut calls: []Id) {
+  mut inner_lambda := inside_lambda
+  match node {
+    walk.ExpressionNode(expression) => {
+      what := match expression.form {
+        Await { .. } => "`await`",
+        Spawn { .. } => "`spawn`",
+        Select { .. } => "`select`",
+        Race { .. } => "`race`",
+        Allocated { .. } => "open an allocator's block",
+        Return { .. } => if inside_lambda {
+          ""
+        } else {
+          "jump out (`return`, `?`, `!`)"
+        },
+        Lambda { .. } => {
+          inner_lambda = true
+          ""
+        },
+        Call { target, .. } => {
+          match target {
+            Static { definition, .. } => mut calls.push(definition),
+            BoundTarget { method, .. } => mut calls.push(method),
+            Dynamic { method } => mut calls.push(method),
+            _ => (),
+          }
+          ""
+        },
+        Global { key } => {
+          mut calls.push(key)
+          ""
+        },
+        _ => "",
+      }
+      if what != "" && !found.contains(what) {
+        mut found.push(what)
+      }
+    },
+    _ => (),
+  }
+  for child in walk.children(node) {
+    lock_body_scan(node: child, inside_lambda: inner_lambda, mut found, mut calls)
+  }
+}
+
+/// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.
+pub fn type_holds(mut state: State, type_: TypeId, key: Id) -> Bool {
+  holds_key(mut state, type_, keys: [key])
+}
+
+/// The fixes an error names for a value that can't cross tasks (SPEC.md 9.6).
+pub let NOT_CROSSING: String = "a value holding blocks never crosses tasks implicitly; give a `.copy()`, freeze it (`Frozen[T]`), build it with `arc { … }` (`Arc[T]`), put it behind a `Mutex`, or keep it in an actor (SPEC.md 9.6)"
+
+/// Whether holds identity is true of one of `items`.
+pub fn any_holds_identity(mut state: State, items: []TypeId) -> Bool {
+  for item in items {
+    if holds_identity(mut state, type_: item) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether changes own state is true of one of `items`.
+pub fn any_changes_own_state(mut state: State, items: []TypeId) -> Bool {
+  for item in items {
+    if changes_own_state(mut state, type_: item) {
+      return true
+    }
+  }
+  false
+}

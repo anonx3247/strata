@@ -20,7 +20,9 @@ use runtime.{
   runtime_text_compare,
   runtime_text_find,
   runtime_utf8_fault,
+  runtime_counted_once,
 }
+use pages.{is_foreign, block_words}
 use numbers.{int_word, int_of, int_decimal_groups}
 use allocator.arena
 use collections.{list_of_bytes, store_list_bytes, append_bytes_at, allocate_beside}
@@ -320,6 +322,37 @@ pub fn append_text(mut bytes: []u8, text: String)
 }
 
 impl String {
+  /// Writes `_text` after the bytes: in this text's own block when one place holds it and the block has room past them (`block_words`), else in a new block with room for twice the bytes, so a text grown a piece at a time is copied only as often as its length doubles.
+  pub fn append(mut self, _text: String) {
+    added := length_of(_text)
+    if added == 0 {
+      return
+    }
+    length := length_of(self)
+    total := length + added
+    block := word_of(self)
+    if block > 16
+      && runtime_counted_once(block)
+      && !is_foreign(block)
+      && block_words(block) >= 2 + (total + 7) / 8 {
+      _ := runtime_copy_bytes(
+        to:    runtime_text_address(block) + length,
+        from:  bytes_of(_text),
+        count: added,
+      )
+      _ := runtime_store(address: block, offset: 1, value: total)
+      return
+    }
+    grown := runtime_text_new(total * 2)
+    _ := runtime_store(address: grown, offset: 1, value: total)
+    _ := runtime_copy_bytes(to: runtime_text_address(grown), from: bytes_of(self), count: length)
+    _ := runtime_copy_bytes(
+      to:    runtime_text_address(grown) + length,
+      from:  bytes_of(_text),
+      count: added,
+    )
+    self = owned_of(grown)
+  }
   /// The length in bytes.
   pub fn byte_len(self) -> usize {
     value_of(length_of(self))
@@ -508,8 +541,15 @@ fn shifted(text: String, low: s64 where 0 <= it, high: s64 where it <= 255, shif
 }
 
 impl Add for String {
+  /// `self` with `other`'s bytes after its own: in `self`'s block when one place holds it and it has room (`append`).
   fn add(self, other: String) -> String {
-    joined_pair(first: self, second: other)
+    mut made := self
+    if word_of(other) == word_of(made) {
+      mut made.append(joined_pair(first: other, second: ""))
+    } else {
+      mut made.append(other)
+    }
+    made
   }
 }
 
