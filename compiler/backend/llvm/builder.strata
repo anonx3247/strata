@@ -105,6 +105,7 @@ use backend.mir.{
   ExtractWordOpcode,
   FloatFunctionOpcode,
   FloatRoundedOpcode,
+  FloatBitsOpcode,
   FunctionAddressOpcode,
   GlobalAddressOpcode,
   InsertWordOpcode,
@@ -2355,6 +2356,58 @@ fn instruction_value(place: Place, values: []LlvmValue, code: Code, at: usize) -
           target: types.double,
         ),
       )
+    },
+    FloatBitsOpcode => {
+      value := ValueIndex(first_of(code, at))
+      format := constant_at(code, number: detail_of(code, at))
+      into_bits := second_of(code, at) == 1
+      narrow := float_type(context: types.context, width: format)
+      held_bits := integer_type(
+        context: types.context,
+        width:   if format == 32 {
+          32
+        } else {
+          16
+        },
+      )
+      if into_bits {
+        cast(
+          builder,
+          opcode: number(LLVMZEXT),
+          value:  cast(
+            builder,
+            opcode: number(LLVMBITCAST),
+            value:  cast(
+              builder,
+              opcode: number(LLVMFPTRUNC),
+              value:  as_double(place, value: operand(place, values, index: value)),
+              target: narrow,
+            ),
+            target: held_bits,
+          ),
+          target: types.word,
+        )
+      } else {
+        as_word(
+          place,
+          value: cast(
+            builder,
+            opcode: number(LLVMFPEXT),
+            value:  cast(
+              builder,
+              opcode: number(LLVMBITCAST),
+              value:  cast(
+                builder,
+                opcode: number(LLVMTRUNC),
+                value:  operand(place, values, index: value),
+                target: held_bits,
+              ),
+              target: narrow,
+            ),
+            target: types.double,
+          ),
+        )
+      }
     },
     FloatFunctionOpcode => {
       value := ValueIndex(first_of(code, at))

@@ -123,6 +123,9 @@ pub fn left_out(core: CoreKeys) -> Type {
 
 /// `declared` with the trailing arguments left out of each optional value parameter dropped, as they are written (SPEC.md 6.7): `Array[s64, None]` is `Array[s64]`.
 pub fn without_left_out(world: World, core: CoreKeys, declared: Type) -> Type {
+  if !has_left_out(world, core, declared) {
+    return declared
+  }
   match declared {
     TypeNamed { key, arguments } => {
       parameter_types := match world.types.get(key) {
@@ -157,3 +160,35 @@ pub fn is_left_out(core: CoreKeys, declared: Type) -> Bool {
     _ => false,
   }
 }
+
+/// Whether `without_left_out` changes `declared`: some named type in it ends with a left-out argument past those its type requires.
+fn has_left_out(world: World, core: CoreKeys, declared: Type) -> Bool {
+  match declared {
+    TypeNamed { key, arguments } => {
+      if arguments.any(argument -> has_left_out(world, core, declared: argument)) {
+        return true
+      }
+      match arguments.last() {
+        Some(last) => is_left_out(core, declared: last)
+          && arguments.len()
+            > required_arguments(
+              core,
+              parameter_types: match world.types.get(key) {
+                Some(info) => info.parameter_types,
+                None => [],
+              },
+            ),
+        None => false,
+      }
+    },
+    TypeTuple { elements } => elements.any(element -> has_left_out(world, core, declared: element)),
+    TypeSum { members } => members.any(member -> has_left_out(world, core, declared: member)),
+    TypeRefined { base, .. } => has_left_out(world, core, declared: base),
+    _ => false,
+  }
+}
+
+/// `without_left_out` gives back a type it would not change.
+law left_out_unchanged(world: World, core: CoreKeys, declared: Type)
+  requires !has_left_out(world, core, declared)
+  holds without_left_out(world, core, declared) == declared
