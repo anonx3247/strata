@@ -2165,7 +2165,7 @@ fn lower_item(
 
 /// A machine integer type a record holds at its own size (SPEC.md 10.2): narrower than a word, packed with others, or wider, in two words.
 fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return own_size_kind(l, type_: under)
     },
@@ -2636,7 +2636,7 @@ fn word_wrapper_of(l: Lowering, member: Id, payload: Expression) -> Wrapper {
 
 /// Whether every value of a type is the address of a block: a text, and a named record or tuple of at least one field, `distinct` or not, but a list or a buffer, whose word 0 holds no items. A record or tuple written in place is a member's own fields, never a payload of its own.
 fn always_block(l: Lowering, type_: Expression) -> Bool {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return always_block(l, type_: under)
     },
@@ -2690,7 +2690,7 @@ fn held_inline(l: Lowering, type_: Expression, depth: usize) -> Bool {
 
 /// `inline_words` for a type as lowering sees it, looking at most `inline_depth` records deep.
 fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <= inline_limit() {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return held_words(l, type_: under, depth)
     },
@@ -2851,7 +2851,7 @@ fn fill_tables(mut l: Lowering) {
 
 /// How many counted words a record held in place holds, its records held in place included, looking at most `inline_depth` records deep.
 fn counted_held(l: Lowering, type_: Expression, depth: usize) -> usize {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return counted_held(l, type_: under, depth)
     },
@@ -2884,7 +2884,7 @@ fn counted_limit() -> usize {
 
 /// Whether a value of a type is one word that may be the address of a counted block, which a record held in place can hold: a text, an `Int`, a list, a record or tuple held in a block, a sum, a function. Not a channel's end, whose count is the runtime's, nor a type parameter.
 fn counted_word(l: Lowering, type_: Expression) -> Bool {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return counted_word(l, type_: under)
     },
@@ -2949,7 +2949,7 @@ fn held_record_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// The counted words of a record held in place, by their positions among its words, and the release routine of each.
 fn aggregate_words(mut l: Lowering, type_: Expression) -> []CountedWord {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return aggregate_words(mut l, type_: under)
     },
@@ -3187,7 +3187,7 @@ fn lower_inline_array_function(
 
 /// `own_size_kind` of a field's type as its record gives it, its type parameters already replaced: the bindings of the definition being walked don't apply to it.
 fn declared_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return declared_size_kind(l, type_: under)
     },
@@ -3208,7 +3208,7 @@ fn inline_depth() -> usize {
 
 /// Whether a value of a type is one word that holds no block: a machine integer, a float, a sum of atoms, or a record held inline.
 fn plain_scalar(l: Lowering, type_: Expression, depth: usize) -> Bool {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return plain_scalar(l, type_: under, depth)
     },
@@ -3228,7 +3228,7 @@ fn plain_scalar(l: Lowering, type_: Expression, depth: usize) -> Bool {
 
 /// Whether `Some` of a type can be held as the payload itself (`AsPayload`): a named sum, not `distinct`, not of atoms only, not an option, whose members are each written in it as a member or an atom (no union of another type, no type parameter), none of them `None` or `Some`. The answer reads the sum's definition alone, not its type arguments, so a member written as a type, which names its sum without them, is held as the sum is.
 fn payload_in_word(l: Lowering, type_: Expression) -> Bool {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return payload_in_word(l, type_: under)
     },
@@ -3282,7 +3282,7 @@ fn payload_layout_key(l: Lowering, payload: Expression) -> String {
 
 /// Whether a type is a named sum whose members are all atoms: its values are their tags.
 fn atoms_only(l: Lowering, type_: Expression) -> Bool {
-  match underlying_layout(l, type_: type_) {
+  match underlying_layout(l, type_) {
     Some(under) => {
       return atoms_only(l, type_: under)
     },
@@ -5963,7 +5963,7 @@ fn is_type_of_types(l: Lowering, type_: Expression) -> Bool {
 
 /// The type whose layout a `distinct` type's values take (SPEC.md 10.2): its underlying type, with its type arguments, when that is not a record or a sum the definition itself writes (whose layout is the definition's own); None for any other type.
 fn underlying_layout(l: Lowering, type_: Expression) -> Expression? {
-  plain := without_names(index: l.index, type_: concrete(l, type_))
+  plain := without_names(index: l.index, type_: concrete(l, type_: type_))
   key := head_key(plain)?
   if !is_wrapper(l, type_: plain) {
     return None
@@ -15070,21 +15070,19 @@ fn member_shapes(l: Lowering, type_: Expression, mut found: []MemberShape) {
               },
               _ => {},
             }
-            mut found.push(
-              MemberShape {
-                atom: false,
-                tag,
-                payload: payload_type(index: l.index, type_, key),
-                held: if underlying_layout(l, type_) is Some(_) {
-                  AsPayload
-                } else {
-                  InBlock
-                },
-                name: name_of(index: l.index, key),
-                fields: record_fields(index: l.index, source: l.source, type_) or [],
-                whole: type_,
+            mut found.push(MemberShape {
+              atom: false,
+              tag,
+              payload: payload_type(index: l.index, type_, key),
+              held: if underlying_layout(l, type_) is Some(_) {
+                AsPayload
+              } else {
+                InBlock
               },
-            )
+              name: name_of(index: l.index, key),
+              fields: record_fields(index: l.index, source: l.source, type_) or [],
+              whole: type_,
+            })
           },
           _ => {},
         },
