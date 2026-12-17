@@ -1683,6 +1683,13 @@ fn asks_for_block(l: Lowering, f: Frame, key: Id) -> Bool {
   ].contains(name_of(index: l.index, key))
 }
 
+/// Whether a call to `key` from the routine being lowered ends the process: core's `runtime_exit`, called from outside `core.runtime`. With `notes_allocations` the report is printed before it.
+fn ends_the_process(l: Lowering, f: Frame, key: Id) -> Bool {
+  !f.builder.name.starts_with("core:runtime.")
+    && in_core_module(index: l.index, key, module: "runtime")
+    && name_of(index: l.index, key) == "runtime_exit"
+}
+
 /// With `notes_allocations`, notes one block more made at this site: the routine being lowered and `made`, what the block is (core's `strata_site_allocated`).
 fn noted_allocation(mut l: Lowering, mut f: Frame, made: String) {
   if l.notes_allocations {
@@ -10182,6 +10189,8 @@ fn lower_call(
     Static { definition, .. } => if l.notes_allocations && asks_for_block(l, f, key: definition) {
       made := name_of(index: l.index, key: definition)
       noted_allocation(mut l, mut f, made)
+    } else if l.notes_allocations && ends_the_process(l, f, key: definition) {
+      _ := foreign_call(mut l, mut f, symbol: "strata_allocations_report", arguments: [])
     },
     _ => {},
   }
