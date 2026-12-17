@@ -152,9 +152,16 @@ fn read_once(socket: s32, mut output: String, cap system: SolverSystem) -> Bool 
   }
 }
 
-/// Sends `text` to the socket, reading what the solver prints meanwhile into `output`; false when it can't.
-fn sent(socket: s32, text: String, mut output: String, cap system: SolverSystem) -> Bool {
+/// Sends `text` to the socket, reading what the solver prints meanwhile into `output`; false when it can't, or when it has waited `milliseconds` for room.
+fn sent(
+  socket: s32,
+  text: String,
+  mut output: String,
+  milliseconds: s32,
+  cap system: SolverSystem,
+) -> Bool {
   mut rest := text
+  mut waited: s64 = 0
   while rest.byte_len() > 0 {
     count := system.send(socket, bytes: rest, length: u64(rest.byte_len()), flags: DO_NOT_WAIT)
     if count > 0 {
@@ -164,7 +171,11 @@ fn sent(socket: s32, text: String, mut output: String, cap system: SolverSystem)
         && !read_once(socket, mut output, cap system) {
         return false
       }
+      if waited >= s64(milliseconds) {
+        return false
+      }
       _ := ready(socket, events: WRITABLE, milliseconds: DRAIN_WAIT, cap system)
+      waited += s64(DRAIN_WAIT)
     }
   }
   true
@@ -196,7 +207,7 @@ pub fn asked_kept(
   waited := s32(seconds * 1000) except 2147483647
   mut output := ""
   end := query_end() + "\n"
-  if !sent(socket, text: kept_query_text(query), mut output, cap system) {
+  if !sent(socket, text: kept_query_text(query), mut output, milliseconds: waited, cap system) {
     stop(mut kept, cap system)
     return None
   }

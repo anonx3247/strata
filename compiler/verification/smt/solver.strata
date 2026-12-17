@@ -420,7 +420,9 @@ pub fn ask_together(
   ensures it.len() == queries.len() {
   arguments := first_arguments(budget)
   mut decided: []SolverAnswer = []
-  for assertions in queries {
+  for at in 0..queries.len()
+    invariant decided.len() == at {
+    assertions := queries[at]
     text := query_text(terms, assertions)
     mut output := kept_output(answers, arguments, text, cap disk)
     if output is None {
