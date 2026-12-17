@@ -87,6 +87,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Printer
 
+- [ ] **`strata fmt` drops a `ValueIndex(...)` conversion.** `strata fmt compiler` reprints `compiler/backend/mir/count.strata`, in `without_passed_along` (around line 3243), and changes what the code means. Before: `|| source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)`. After: `|| source_slots(code, block, at: index, value: first_of(code, at)).len() > 0)`. The file was in canonical form on main, so `fmt --check` does not report it.
+  Where: the printer (`strata fmt`), a conversion call written as an argument inside a condition that spans several lines. Source: z3-keep PR (#1847). Confidence: sure (seen with the compiler built from that branch, 2026-12-17).
+
 - [ ] **`fmt` flips a binding's type back and forth.** In `compiler/verification/obligation/walk.strata` (`lane_at`, `mask_at`), `value := match … { … }`, whose arms give `smt_terms.TermId` in some places and `Int` in others, reprints as `value: Int = match …`; that reprints back as `value := match …`, so `fmt --check` never passes. Writing `value: smt_terms.TermId = match …` is stable (done in #1505). Seen once the printer changes of #1464 (a `KnownType` counted as unnamed) met #1495's code.
   Where: the printer's choice of when to write a binding's type (compiler printer, known types of `match` with arms of an alias and its base). Confidence: sure (reproduced with #1505's stage 1, 2026-12-14).
 

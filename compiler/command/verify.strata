@@ -152,6 +152,8 @@ use verification.certificate.{Certificate, cached_verdicts, not_replayed}
 use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
 use elaborate.purity.sealed_functions
 use storage.files.{task_stack, linked_libraries}
+use verification.smt.solver_process.{SolverProcess, Stopped, stop}
+use solver_system.SolverSystem
 use parallel.spread.{run_queue, runs_done, RunDone, results_in_order}
 
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
@@ -353,6 +355,7 @@ fn end_facts(
   workers: usize,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> EndWalks {
   mut facts: Dict[String, EndFacts] = Dict {}
   mut seen: Set[String] = Set {}
@@ -430,6 +433,7 @@ fn end_facts(
     workers,
     cap disk,
     cap process,
+    cap system,
   )
   for at in 0..asked_keys.len() {
     key := asked_keys.get(at) or continue
@@ -554,13 +558,14 @@ fn workers_of(_arguments: []String) -> usize ! String {
 /// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it.
 type Asked = { stated: []Stated, terms: Terms, cache: ProofCache, callees_end: Bool }
 
-/// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next part from a queue as they come free (each solver query is its own process). A definition's obligations are cut into parts of at most `PART_LENGTH`, each decided on its own copy of the definition's store of terms, the longest definitions' parts first: one slow definition holds up no other, and its parts go at once. Its lines are joined and given its end (`with_the_end`) once all are in.
+/// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next part from a queue as they come free (each with a solver process kept for all it decides). A definition's obligations are cut into parts of at most `PART_LENGTH`, each decided on its own copy of the definition's store of terms, the longest definitions' parts first: one slow definition holds up no other, and its parts go at once. Its lines are joined and given its end (`with_the_end`) once all are in.
 fn decide_queued(
   settings: Settings where it.budget > 0,
   asked: []Asked,
   workers: usize,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> [][]Line {
   mut parts: []Asked = []
   mut owner: []usize = []
@@ -588,9 +593,13 @@ fn decide_queued(
   tasks := min(workers, count)
   mut decided_parts: [][]Line = []
   if tasks < 2 {
+    mut kept := Stopped
     for item in parts {
-      mut decided_parts.push(decided_part(settings, item, cap disk, cap process))
+      mut decided_parts.push(
+        decided_part(settings, item, mut kept, cap disk, cap process, cap system),
+      )
     }
+    stop(mut kept, cap system)
   } else {
     shared_parts: Arc[[]Asked] = arc {
       parts
@@ -613,6 +622,7 @@ fn decide_queued(
           finished,
           cap disk,
           cap process,
+          cap system,
         )
       }
       finished.close()
@@ -652,13 +662,15 @@ fn decided_from_queue(
   finished: Sender[Arc[RunDone[[]Line]]],
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) {
+  mut kept := Stopped
   mut going := true
   while going {
     match taken.recv() {
       Some(at) => match asked.get(at) {
         Some(item) => {
-          lines := [decided_part(settings, item, cap disk, cap process)]
+          lines := [decided_part(settings, item, mut kept, cap disk, cap process, cap system)]
           _ := finished.send(arc {
             RunDone { run: at, results: lines }
           })
@@ -672,19 +684,31 @@ fn decided_from_queue(
       },
     }
   }
+  stop(mut kept, cap system)
   finished.close()
 }
 
-/// The lines a part of one definition's obligations reach up the ladder, before its end is known.
+/// The lines a part of one definition's obligations reach up the ladder, before its end is known, the solver's queries asked of the worker's kept process `kept`.
 fn decided_part(
   settings: Settings where it.budget > 0,
   item: Asked,
+  mut kept: SolverProcess,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> []Line {
   mut terms := item.terms
   mut cache := item.cache
-  decided_lines(settings, mut terms, mut cache, stated: item.stated, cap disk, cap process)
+  decided_lines(
+    settings,
+    mut terms,
+    mut cache,
+    stated: item.stated,
+    mut kept,
+    cap disk,
+    cap process,
+    cap system,
+  )
 }
 
 /// The definitions in an order where each law comes before every definition that calls it; otherwise in their own order.
@@ -876,6 +900,7 @@ pub fn verify_packages(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   given := with_rung_names(arguments)
@@ -1002,7 +1027,7 @@ pub fn verify_packages(
       }
     }
   }
-  end_walks := end_facts(mut walk, settings, roots, workers, cap disk, cap process)
+  end_walks := end_facts(mut walk, settings, roots, workers, cap disk, cap process, cap system)
   facts := end_walks.facts
   mut pending: []Pending = []
   mut to_walk: []usize = []
@@ -1271,6 +1296,7 @@ pub fn verify_packages(
     workers,
     cap disk,
     cap process,
+    cap system,
   )
   mut contracts_proven: Set[String] = Set {}
   mut laws_proven: Set[String] = Set {}
@@ -2764,6 +2790,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
   cap clock: Clock,
 ) -> Int {
   loaded := command_line.load(options, cap disk, cap process) except messages {
@@ -2808,6 +2835,7 @@ pub fn command(
     cap console,
     cap disk,
     cap process,
+    cap system,
     cap clock,
   )
 }

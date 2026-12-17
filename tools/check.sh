@@ -84,7 +84,7 @@ in_form() {
   rm -rf "$out" && mkdir -p "$out" || return 1
   for package in core std compiler; do
     mkdir "$out/$package" || return 1
-    (cd "$root/$package" && find . -name '*.strata' -not -path '*/.*/*' | cpio -pdm --quiet "$out/$package") || return 1
+    (cd "$root/$package" && find . \( -name '*.strata' -o -name '*.h' \) -not -path '*/.*/*' | cpio -pdm --quiet "$out/$package") || return 1
     [ ! -f "$root/$package/strata.toml" ] || cp "$root/$package/strata.toml" "$out/$package/" || return 1
     run "$cap" 900 "$next" fmt "$out/$package" --check --core "$out/core" --std "$out/std" || { echo "run: strata fmt $package"; return 1; }
   done

@@ -96,10 +96,10 @@
 //   - A run counts its tasks that are not in a counted wait (`Run.busy`), under its lock, at a park and
 //     an unpark only. At 0 the virtual clock moves, or the deadlock is reported.
 //   - A task gives its heap back (`heap_end`) before it is marked done under the run's lock (`task_end`).
-//   - A task's value is copied at its end, unless the value is all its heap holds (`heap_is_value`): then the
-//     heap's memory is the message (`heap_handed`), with no copy, and the awaiter's heap takes it in (`adopt`).
-//     A heap whose pages are mostly free is compacted instead: the value is copied into fresh pages as it is
-//     surveyed (`heap_compacted`), and the heap's memory goes back at the task's end.
+//   - A task releases its captures before its value is taken (`task_main`). Then the heap's memory is the message
+//     (`heap_handed`), with no copy and no walk, unless something but the value may hold its blocks (`heap_is_value`),
+//     and the awaiter's heap takes it in (`adopt`). A heap whose pages are mostly free is compacted first: the value
+//     is copied into fresh pages (`heap_compacted`), and the heap's memory goes back at the task's end.
 //   - A helper thread marks its call done and unparks the task under the task's carrier's lock.
 // ---------------------------------------------------------------------------
 
@@ -1311,27 +1311,19 @@ word strata_copy_closure(word value) {
 
 // ---- a task's value given with its heap (SPEC.md 10.5) ----
 
-// Whether `value` is all `heap` holds: its copy routine `copy`, run to copy nothing, reaches only blocks this heap
-// counts at the depth 0 (or static and frozen ones), no channel's end and no `Owned`, and as many blocks and words
-// as the heap has live. Then nothing but the value holds a block of the heap, and the heap may go with it: the survey's
-// walk record is left in `*survey` for `heap_handed`, which ends it.
-static int heap_is_value(Heap *heap, word value, word copy, word *survey) {
-  if (heap->aside_count || heap->depth != 0) return 0;
-  word record = strata_walk_begin(WALK_SURVEY);
-  ((word (*)(word))copy)(value);
-  strata_survey_undone(record);
-  if (WALK(record, WALK_FAILED) || WALK(record, WALK_BLOCKS) != TALLY(heap, LIVE_BLOCKS) || WALK(record, WALK_WORDS) != TALLY(heap, LIVE_WORDS)) {
-    strata_walk_end(record);
-    return 0;
-  }
-  *survey = record;
-  return 1;
+// Whether the heap of `task`, which has released its captures and runs no code of its own from here, may go with
+// its value: nothing is put aside, no arena is open and the task holds no channel's end (an end is closed at its
+// task's end). A block the value does not hold is then one no task holds but through an `arc` (its pages go to an
+// `arc` heap when the awaiter's heap ends, as they would at this one's: `HEAP_HOLDS_ARC` goes with them), and a block
+// another task frees goes to its page's remote list, whoever holds the page.
+static int heap_is_value(Task *task) {
+  Heap *heap = task->heap;
+  return !heap->aside_count && heap->depth == 0 && task->ends.after == &task->ends;
 }
 
 // Takes a heap's pages into a message, which its live blocks and words are counted in; the heap is left with new,
-// empty pages. The survey `record` (`heap_is_value`) ends.
-static void heap_handed(Heap *heap, Message *message, word record) {
-  strata_walk_end(record);
+// empty pages.
+static void heap_handed(Heap *heap, Message *message) {
   Now *n = now();
   message->blocks = (size_t)TALLY(heap, LIVE_BLOCKS);
   message->words = message->moved = (size_t)TALLY(heap, LIVE_WORDS);
@@ -1341,7 +1333,7 @@ static void heap_handed(Heap *heap, Message *message, word record) {
   message->handed = 1;
 }
 
-// Whether `value` is all `heap` holds, as `heap_is_value` says, found by copying it with its type's routine `copy`
+// Whether `value` is all `heap` holds, found by copying it with its type's routine `copy`
 // into a fresh heap of pages, with no free slot between its blocks (core.pages' `WALK_COMPACT`): then the copy is the
 // message, its pages given away as a heap's are, and the heap holds nothing live from here (its pages go back to the
 // pool when it ends). Else the heap is as it was.
@@ -1415,21 +1407,21 @@ static Message message_of(word value, word copy, const char *what, int takes_own
 }
 
 // The value a task ends with, as the message its awaiter takes, the task holding it no more: the task's heap itself
-// when the value is all the heap holds (compacted first when the heap is mostly free blocks), else a copy.
+// when it may go with the value (compacted first when the heap is mostly free blocks), else a copy.
 static Message task_value_message(Task *me, word value) {
   Now *n = now();
-  int movable = me->result_copy && n->heap == me->heap && !listing_leaks;
-  word survey;
+  int movable = me->result_copy && n->heap == me->heap && !listing_leaks && heap_is_value(me);
   if (movable && !poisoning && heap_worth_compacting(me->heap)) {
     Message message;
     if (heap_compacted(me->heap, value, me->result_copy, &message)) {
       if (copies_on) copy_note("the end of a task", me->result_copy, message.words * 8, 0);
       return message;
     }
-  } else if (movable && heap_is_value(me->heap, value, me->result_copy, &survey)) {
+  }
+  if (movable) {
     Message message = {0};
     message.root = value;
-    heap_handed(me->heap, &message, survey);
+    heap_handed(me->heap, &message);
     if (copies_on) copy_note("the end of a task", me->result_copy, 0, message.words * 8);
     return message;
   }
