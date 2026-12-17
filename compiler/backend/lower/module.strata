@@ -2740,6 +2740,12 @@ fn held_inline(l: Lowering, type_: Expression, depth: usize) -> Bool {
   held_words(l, type_, depth) > 0
 }
 
+/// Whether `key` is one of core's records that lowering may hold in place as a program's record: the runtime reads none of them as a block.
+fn held_core_record(l: Lowering, key: Id) -> Bool {
+  key_module(index: l.index, key).path == ["collections"]
+    && ["Range", "RangeInclusive", "RangeTo", "RangeFrom"].contains(name_of(index: l.index, key))
+}
+
 /// `inline_words` for a type as lowering sees it, looking at most `inline_depth` records deep.
 fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <= inline_limit() {
   match underlying_layout(l, type_) {
@@ -2769,7 +2775,7 @@ fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <=
       return 0
     },
   }
-  in_core := key_module(index: l.index, key).package == "core"
+  in_core := key_module(index: l.index, key).package == "core" && !held_core_record(l, key)
   if in_core && !l.tagged.contains(key) {
     return inline_array_length(l, type_)
   }
@@ -13363,13 +13369,13 @@ fn lower_for(
     first := if ends is Some(_) {
       read_slot(mut f, slot: first_end_slot)
     } else {
-      emit_load(b: mut f.builder, gives: Word, address: whole, offset: 1)
+      range_end(mut l, mut f, range: whole, type_: subject, position: 0)
     }
     _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: first)
     last := if ends is Some(_) {
       last_end
     } else {
-      emit_load(b: mut f.builder, gives: Word, address: whole, offset: 2)
+      range_end(mut l, mut f, range: whole, type_: subject, position: 1)
     }
     if same_key(
       left:  head_of,
@@ -13608,6 +13614,19 @@ fn range_ends(l: Lowering, iterable: Expression) -> RangeEnds? {
     },
     _ => None,
   }
+}
+
+/// The end at `position` (0 for the start, 1 for the other) of a range value of `type_`, held in place or in a block.
+fn range_end(
+  mut l: Lowering,
+  mut f: Frame,
+  range: ValueIndex,
+  type_: Expression,
+  position: usize,
+) -> ValueIndex {
+  fields := record_fields(index: l.index, source: l.source, type_) or []
+  slots := slots_held(l, record: type_, slots: slots_of_fields(l, fields))
+  load_slot(mut f, address: range, slot: slots.get(position) or whole_slot(position + 1))
 }
 
 /// The first and last ends of a range literal, in the order written.
