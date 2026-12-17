@@ -1266,6 +1266,7 @@ pub fn verify_packages(
       continue
     }
     walk.logic.terms = item.terms
+    walk.logic.sorts = Dict {}
     walk.gaps = item.gaps
     walk.soft = item.soft
     walk.depends = item.depends
@@ -1304,6 +1305,7 @@ pub fn verify_packages(
     }
   }
   walk.logic.terms = saved_terms
+  walk.logic.sorts = Dict {}
   walk.gaps = saved_gaps
   walk.soft = saved_soft
   walk.depends = saved_depends
@@ -1404,6 +1406,7 @@ pub fn verify_packages(
     started := item.started
     walked := item.walked
     walk.logic.terms = item.terms
+    walk.logic.sorts = Dict {}
     walk.range_claims = Dict {}
     walk.gaps = item.gaps
     walk.soft = item.soft

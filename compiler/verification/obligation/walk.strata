@@ -9172,6 +9172,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.yes = boolean(terms: mut fresh_terms, value: true)
   walk.no = boolean(terms: mut fresh_terms, value: false)
   walk.logic.terms = fresh_terms
+  walk.logic.sorts = Dict {}
   walk.range_claims = Dict {}
   walk.read_once = Dict {}
   walk.atoms = Dict {}
