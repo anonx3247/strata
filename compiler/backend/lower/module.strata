@@ -333,7 +333,7 @@ use backend.mir.count.counted_program
 use backend.mir.under.{UNDER_BEGIN, UNDER_END}
 use backend.mir.library.{LibraryFacts, library_externs}
 use backend.lower.debug_texts.{debug_key, debug_texts}
-use backend.lower.replay.{reaching, reached_definitions, type_mentions}
+use backend.lower.replay.{reaching, reached_definitions, type_mentions, type_keys}
 use backend.lower.narrow.{
   IntRange,
   NARROW_LOW,
@@ -672,6 +672,8 @@ type Lowering = {
   boxed: Set[String],
   /// The payload types found so far whose `Some` was held as the pointer itself in a sum beside another member whose values are blocks: lowering runs again with them boxed.
   confused: Set[String],
+  /// The keys each of `confused` names, by its key: a next attempt lowers again only what reaches them (`backend.lower.replay`).
+  confused_keys: Dict[String, Set[Id]] = Dict {},
   /// The locals of the routine being lowered whose values are known while compiling, by their binders: its parameters of types that exist only while compiling, and what is bound from them.
   known: Dict[usize, KnownValue] = Dict {},
   /// The record definitions, by key, whose values are blocks that hold their tag: a sum or a contract value of the program holds them, and reads the tag.
@@ -975,17 +977,18 @@ type Earlier = { kinds: Dict[TypeIdentity, Kind], released: Dict[String, Express
 /// What lowering one instance on its own adds to the program, merged in the instances' order (`merge_lowered`): its routines, with its texts and integers numbered from 0; the C functions it calls and the instances it asks for, in the order it first does; what it found.
 type InstanceLowered = {
   /// The instance's name.
-  name:      String,
-  routines:  []Code,
-  texts:     []String,
-  integers:  []Int,
-  foreign:   []ForeignFunction,
-  pending:   []Instance,
-  problems:  []Problem,
-  kinds:     Dict[TypeIdentity, Kind],
-  released:  Dict[String, Expression],
-  confused:  Set[String],
-  needs_tag: Set[Id],
+  name:          String,
+  routines:      []Code,
+  texts:         []String,
+  integers:      []Int,
+  foreign:       []ForeignFunction,
+  pending:       []Instance,
+  problems:      []Problem,
+  kinds:         Dict[TypeIdentity, Kind],
+  released:      Dict[String, Expression],
+  confused:      Set[String],
+  confused_keys: Dict[String, Set[Id]] = Dict {},
+  needs_tag:     Set[Id],
   /// What `takes_view` found while lowering it.
   view_found:   []ViewFound,
   kind_lookups: []KindLookup,
@@ -1250,12 +1253,9 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
       None => {},
     }
     if shape.held is InPair && shapes.len() > 2 {
-      mut l.confused.insert(
-        type_key(
-          without_names(index: l.index, type_: shape.payload or unknown_type()),
-          table: l.index.table,
-        ),
-      )
+      payload := without_names(index: l.index, type_: shape.payload or unknown_type())
+      payload_key := type_key(payload, table: l.index.table)
+      note_confused(mut l, payload: payload_key, types: [payload])
     }
   }
   match pointer_member(mut l, shapes) {
@@ -1315,11 +1315,14 @@ fn pointer_member(mut l: Lowering, shapes: []MemberShape) -> MemberShape? {
   match found {
     Some(shape) => if others > 0 || shape.held is AsPayload && atoms > 1 {
       payload := without_names(index: l.index, type_: shape.payload or unknown_type())
-      mut l.confused.insert(if shape.held is AsPayload {
-        payload_layout_key(l, payload)
+      if shape.held is AsPayload {
+        payload_key := payload_layout_key(l, payload)
+        owner := atom_owner(l, type_: payload) or payload
+        note_confused(mut l, payload: payload_key, types: [payload, owner])
       } else {
-        type_key(payload, table: l.index.table)
-      })
+        payload_key := type_key(payload, table: l.index.table)
+        note_confused(mut l, payload: payload_key, types: [payload])
+      }
       None
     } else {
       shape
@@ -3836,17 +3839,24 @@ fn atoms_only(mut l: Lowering, type_: Expression) -> Bool {
   }
 }
 
+/// Notes a payload, by its key `payload`, whose `Some` a next attempt holds in a block, and the keys `types` name, which a next attempt lowers again what reaches.
+fn note_confused(mut l: Lowering, payload: String, types: []Expression) {
+  mut l.confused.insert(payload)
+  mut keys: Set[Id] = l.confused_keys.get(payload) or { Set {} }
+  for type_ in types {
+    mut keys.insert_all(type_keys(type_))
+  }
+  mut l.confused_keys.insert(key: payload, value: keys)
+}
+
 /// Notes a record held inline whose tag a sum or a contract value reads: lowering runs again with it in a block (`tagged`).
 fn note_tagged(mut l: Lowering, type_: Expression) {
   plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
   match pair_option(mut l, type_: plain) {
     Some(payload) => {
-      mut l.confused.insert(
-        type_key(
-          without_names(index: l.index, type_: concrete(mut l, type_: payload)),
-          table: l.index.table,
-        ),
-      )
+      plain_payload := without_names(index: l.index, type_: concrete(mut l, type_: payload))
+      payload_key := type_key(plain_payload, table: l.index.table)
+      note_confused(mut l, payload: payload_key, types: [plain_payload])
       return
     },
     None => {},
@@ -3856,7 +3866,8 @@ fn note_tagged(mut l: Lowering, type_: Expression) {
     None => false,
   }
     && inline_array_length(mut l, type_: plain) > 0 {
-    mut l.confused.insert(type_key(plain, table: l.index.table))
+    plain_key := type_key(plain, table: l.index.table)
+    note_confused(mut l, payload: plain_key, types: [plain])
     return
   }
   if inline_record(mut l, type_) {
@@ -17672,6 +17683,7 @@ fn lower_apart(
     kinds: l.kinds,
     released: l.released,
     confused: l.confused,
+    confused_keys: l.confused_keys,
     needs_tag: l.needs_tag,
     view_found: l.view_found,
     kind_lookups: l.kind_lookups,
@@ -17717,6 +17729,9 @@ fn merge_lowered(mut l: Lowering, lowered: InstanceLowered) {
     }
   }
   mut l.confused.insert_all(lowered.confused)
+  for (payload, keys) in lowered.confused_keys.items() {
+    mut l.confused_keys.insert(key: payload, value: keys)
+  }
   mut l.needs_tag.insert_all(lowered.needs_tag)
   for found in lowered.view_found {
     mut l.view_takers.insert(key: found.key, value: found.taken)
@@ -17866,7 +17881,7 @@ fn lower_indexed(
     previous,
   )! {
     Lowered { program } => program,
-    Again { boxed: more_boxed, tagged: more_tagged, lowered, store } => lower_indexed(
+    Again { boxed: more_boxed, tagged: more_tagged, lowered, store, confused_keys } => lower_indexed(
       index,
       packages,
       packages_hash,
@@ -17877,7 +17892,7 @@ fn lower_indexed(
       boxed:  more_boxed,
       tagged: more_tagged,
       library,
-      previous: Replay { boxed, tagged, lowered, store },
+      previous: Replay { boxed, tagged, lowered, store, confused_keys },
     ),
   }
 }
@@ -17889,19 +17904,35 @@ type Replay = {
   lowered: Dict[String, InstanceLowered],
   /// The types by id every attempt so far added: kept, since a type's id does not hang on layouts.
   store: TypeStore,
+  /// The keys each payload boxed since names (`Lowering.confused_keys`).
+  confused_keys: Dict[String, Set[Id]],
 }
 
 /// The program's types by id and their facts: made once a program, grown by each batch's overlay.
 type TypeStore = { types: Types, facts: TypeFacts }
 
+/// The keys whose layout changed since the attempt `replay` tells of, lowered with `boxed` and `tagged`: the records newly tagged and those each newly boxed payload names. None when some newly boxed payload names none.
+fn changed_keys(replay: Replay, boxed: Set[String], tagged: Set[Id]) -> Set[Id]? {
+  mut changed := tagged.difference(replay.tagged)
+  for payload in boxed.difference(replay.boxed).to_list() {
+    keys: Set[Id] = replay.confused_keys.get(payload) or { Set {} }
+    if keys.len() == 0 {
+      return None
+    }
+    mut changed.insert_all(keys)
+  }
+  changed
+}
+
 /// What one attempt at lowering gives: the program, or the layouts to lower again with, the attempt's state let go of.
 type LoweringAttempt =
   | Lowered { program: Program }
   | Again {
-    boxed:   Set[String],
-    tagged:  Set[Id],
-    lowered: Dict[String, InstanceLowered],
-    store:   TypeStore,
+    boxed:         Set[String],
+    tagged:        Set[Id],
+    lowered:       Dict[String, InstanceLowered],
+    store:         TypeStore,
+    confused_keys: Dict[String, Set[Id]],
   }
 
 /// One attempt of `lower_indexed` with the layouts `boxed` and `tagged`; its state is kept until the process exits when it gives the program (`kept_until_exit`), since freeing it would only cost time.
@@ -17997,10 +18028,13 @@ fn lowering_attempt(
     },
   )
   match previous {
-    Some(replay) => if replay.boxed == boxed {
-      l.replay_types = reaching(index: l.index, changed: tagged.difference(replay.tagged))
-      l.replay_definitions = reached_definitions(index: l.index, reached: l.replay_types)
-      l.replayed = replay.lowered
+    Some(replay) => match changed_keys(replay, boxed, tagged) {
+      Some(changed) => {
+        l.replay_types = reaching(index: l.index, changed)
+        l.replay_definitions = reached_definitions(index: l.index, reached: l.replay_types)
+        l.replayed = replay.lowered
+      },
+      None => {},
     },
     None => {},
   }
@@ -18023,6 +18057,7 @@ fn lowering_attempt(
       tagged: tagged.union(l.needs_tag),
       lowered: l.lowered_apart,
       store: TypeStore { types: l.types, facts: l.facts },
+      confused_keys: l.confused_keys,
     }
   }
   if l.problems.len() > 0 {
