@@ -1,19 +1,6 @@
 //! Calls (SPEC.md 2.6, 5.3, 6.6): what a written call runs, each argument checked against its parameter, and a value taken where another type is expected.
 
 use syntax.walk
-use elaborate.world.{
-  ConstantEntry,
-  ContractEntry,
-  Entry,
-  FunctionEntry,
-  LawEntry,
-  MemberEntry,
-  TestEntry,
-  TypeEntry,
-  module_text,
-  no_key,
-  structural_key,
-}
 use interning.table.{NodeId as TypeId}
 use syntax.tree.{
   Argument,
@@ -83,6 +70,19 @@ use typecheck.memory.{
   region_part_given,
 }
 use typecheck.methods.{chosen_by_expected, method_call, methods_of, static_call}
+use typecheck.names.{
+  ConstantEntry,
+  ContractEntry,
+  Entry,
+  FunctionEntry,
+  LawEntry,
+  MemberEntry,
+  TestEntry,
+  TypeEntry,
+  module_text,
+  no_key,
+  structural_key,
+}
 use typecheck.operators.{call_of, display, take_conversion}
 use typecheck.questions.{
   fields_in,

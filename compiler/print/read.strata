@@ -1,117 +1,108 @@
-//! Reads stored modules into the world: the names of a module, and what each of its definitions is.
+//! The names and the definitions of a stored module, read into a `World`.
 
 use syntax.tree
-use syntax.tree.numbered_path
+use syntax.walk
+use print.world.{
+  AtomPayload,
+  Bound,
+  ConditionBound,
+  ConstantInfo,
+  ConstantStorage,
+  ContractBound,
+  ContractInfo,
+  ContractMethod,
+  DeriveBound,
+  DistinctShape,
+  FieldInfo,
+  FreeFunction,
+  FunctionHome,
+  FunctionInfo,
+  FunctionParameter,
+  FunctionShape,
+  GlobalStorage,
+  ImplInfo,
+  ImplMethod,
+  MemberBound,
+  MemberInfo,
+  MethodName,
+  ModelInfo,
+  MutableGlobalStorage,
+  ParameterInfo,
+  Payload,
+  PresentBound,
+  PrimitiveShape,
+  RecordBound,
+  RecordField,
+  RecordPayload,
+  RecordShape,
+  RefinementShape,
+  SumBound,
+  SumShape,
+  Supercontract,
+  TuplePayload,
+  TupleShape,
+  Type,
+  TypeAnyValue,
+  TypeFunction,
+  TypeGeneric,
+  TypeInfo,
+  TypeNamed,
+  TypeRecord,
+  TypeRefined,
+  TypeShape,
+  TypeSum,
+  TypeTuple,
+  TypeValue,
+  World,
+  WrapperPayload,
+  generic_arguments,
+}
+use stored.types.structural_id
+use syntax.number.{nodes, type_parameter_indices}
 use syntax.tree.{
+  AnyValue,
+  Atom,
   Block,
-  RecordLiteral,
+  Conflict,
+  Constant,
   Construct,
+  Contract,
+  Definition,
+  Expression,
+  Extern,
+  Field,
+  Function,
+  FunctionType,
+  Global,
+  GlobalVariable,
+  Hole,
+  Id,
   If,
+  Impl,
+  Integer,
+  KnownType,
+  Large,
+  Law,
+  Local,
   Match,
   Module,
   ModulePath,
-  Id,
-  Definition,
-  Function,
-  Extern,
-  TypeDefinition,
-  Contract,
-  Impl,
-  Test,
-  Conflict,
-  Constant,
-  GlobalVariable,
-  Law,
-  Expression,
-  Global,
-  KnownType,
-  Local,
-  SelfType,
-  Integer,
-  Small,
-  Large,
-  RecordType,
-  TupleType,
   Named,
-  Atom,
-  SumType,
-  FunctionType,
-  Refinement,
-  TypeApplication,
-  Hole,
-  AnyValue,
   Parameter,
-  Field,
+  RecordLiteral,
+  RecordType,
+  Refinement,
+  SelfType,
+  Small,
+  SumType,
+  Test,
+  TupleType,
+  TypeApplication,
+  TypeDefinition,
   TypeParameter,
+  numbered_path,
 }
-use stored.types.structural_id
-use elaborate.world.{
-  no_key,
-  World,
-  Type,
-  TypeNamed,
-  TypeRecord,
-  TypeTuple,
-  TypeSum,
-  TypeFunction,
-  TypeRefined,
-  TypeGeneric,
-  TypeValue,
-  TypeAnyValue,
-  RecordField,
-  FunctionParameter,
-  Entry,
-  EntryKind,
-  TypeEntry,
-  MemberEntry,
-  FunctionEntry,
-  ContractEntry,
-  ConstantEntry,
-  TestEntry,
-  LawEntry,
-  TypeInfo,
-  TypeShape,
-  PrimitiveShape,
-  RecordShape,
-  TupleShape,
-  SumShape,
-  RefinementShape,
-  FunctionShape,
-  DistinctShape,
-  FieldInfo,
-  MemberInfo,
-  Payload,
-  AtomPayload,
-  RecordPayload,
-  TuplePayload,
-  WrapperPayload,
-  ParameterInfo,
-  FunctionInfo,
-  FunctionHome,
-  FreeFunction,
-  ContractMethod,
-  ImplMethod,
-  ContractInfo,
-  Supercontract,
-  MethodName,
-  ImplInfo,
-  ConstantInfo,
-  ConstantStorage,
-  GlobalStorage,
-  MutableGlobalStorage,
-  generic_arguments,
-  Bound,
-  ContractBound,
-  RecordBound,
-  SumBound,
-  MemberBound,
-  ConditionBound,
-  PresentBound,
-  DeriveBound,
-  ModelInfo,
-}
-use syntax.walk
-use syntax.number.{nodes, type_parameter_indices}
+use typecheck.names.{entries_of, no_key}
 
 /// What reading a type needs: its module, the module's names, the node index
 /// of each type parameter in scope, and what `Self` is.
@@ -151,57 +142,6 @@ pub fn read_names(mut world: World, path: ModulePath, module: Module) {
   for id in module.names.keys() {
     mut world.names.insert(key: id, value: module.names.get(id) or "")
   }
-}
-
-/// The entry of each name a module defines: its definitions and the types and
-/// atoms its sums declare.
-pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
-  mut entries: Dict[String, Entry] = Dict {}
-  for definition in module.definitions {
-    key := definition.id
-    name := module.names.get(definition.id) or ""
-    kind: EntryKind? = match definition.form {
-      Function { .. } => FunctionEntry,
-      Extern { .. } => FunctionEntry,
-      TypeDefinition { value, .. } => {
-        match value.form {
-          SumType { members } => {
-            for member in members {
-              declared := match member.form {
-                Named { id, .. } => Some(id),
-                Atom { id } => Some(id),
-                _ => None,
-              }
-              match declared {
-                Some(id) => mut entries.insert(
-                  key:   module.names.get(id) or "",
-                  value: Entry { key: id, public: definition.public, kind: MemberEntry },
-                ),
-                None => (),
-              }
-            }
-          },
-          _ => (),
-        }
-        TypeEntry
-      },
-      Contract { .. } => ContractEntry,
-      Impl { .. } => None,
-      Test { .. } => TestEntry,
-      Conflict { .. } => None,
-      Constant { .. } => ConstantEntry,
-      GlobalVariable { .. } => ConstantEntry,
-      Law { .. } => LawEntry,
-    }
-    match kind {
-      Some(known) => mut entries.insert(
-        key:   name,
-        value: Entry { key, public: definition.public, kind: known },
-      ),
-      None => (),
-    }
-  }
-  entries
 }
 
 /// Puts what each definition of a module is in the world, in place of what

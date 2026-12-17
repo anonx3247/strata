@@ -1,0 +1,319 @@
+//! Names: what a name of a module refers to, the forms names take, and the ids derived from them.
+
+use stored.types.structural_id
+use syntax.sugar.integer_spelling
+use syntax.tree.{
+  Atom,
+  Conflict,
+  Constant,
+  Contract,
+  Extern,
+  Function,
+  GlobalVariable,
+  Id,
+  Impl,
+  Law,
+  Module,
+  ModulePath,
+  NO_MODULE,
+  Named,
+  SumType,
+  Test,
+  TypeDefinition,
+}
+
+/// What a name of a module refers to.
+pub type Entry = { pub key: Id, pub public: Bool, pub kind: EntryKind }
+
+pub type EntryKind =
+  | TypeEntry
+  | MemberEntry
+  | FunctionEntry
+  | ContractEntry
+  | ConstantEntry
+  | TestEntry
+  | LawEntry
+
+/// The key that stands for nothing: no module has it.
+pub fn no_key() -> Id {
+  Id { module_id: NO_MODULE, id: 1 }
+}
+
+/// The key of a structural record's field or a function type's parameter:
+/// core's module and the id derived from the name alone, the same in every
+/// module (SPEC.md 3.4).
+pub fn structural_key(_name: String) -> Id {
+  structural_id(_name)
+}
+
+/// The names table with a derived name under its id, or the other name
+/// already there: two names of one derived id are not both used in a module
+/// (SPEC.md 3.4).
+pub fn with_derived_name(
+  _names: Dict[Id, String],
+  id: Id,
+  name: String,
+) -> Dict[Id, String] ! String
+  ensures match it {
+    Ok(table) => table.get(id) == Some(name),
+    Err(other) => other != name && _names.get(id) == Some(other),
+  } {
+  match _names.get(id) {
+    Some(known) => if known == name {
+      _names
+    } else {
+      known
+    },
+    None => {
+      mut table := _names
+      mut table.insert(key: id, value: name)
+      table
+    },
+  }
+}
+
+/// SPEC.md 3.4: of two different names with one derived id, a module's names
+/// take the first and refuse the second.
+law names_of_one_derived_id_are_refused(
+  names: Dict[Id, String],
+  id: Id,
+  first, second: String,
+  table: Dict[Id, String],
+)
+  requires first != second && with_derived_name(names, id, name: first) == Ok(table)
+  holds with_derived_name(table, id, name: second) == Err(first)
+
+/// A module's path as text: `shop.billing.invoice`.
+pub fn module_text(_path: ModulePath) -> String {
+  join(parts: [_path.package] + _path.path, separator: ".")
+}
+
+/// Whether a path is a module, or a prefix of one: a folder that holds
+/// modules.
+pub fn module_or_prefix(known: []ModulePath, path: ModulePath) -> Bool {
+  if known.contains(path) {
+    return true
+  }
+  for module in known {
+    if module.package == path.package
+      && module.path.len() > path.path.len()
+      && module.path.take(path.path.len()) == path.path {
+      return true
+    }
+  }
+  false
+}
+
+/// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.
+pub type ModuleScope = {
+  pub path:       ModulePath,
+  pub own:        Dict[String, Entry],
+  pub imported:   Dict[String, ImportedEntry],
+  pub aliases:    Dict[String, ModuleAlias],
+  pub prelude:    Dict[String, Entry],
+  pub law_:       []usize,
+  pub used_names: []String = [],              // the names brought in by imports that were used
+  pub reached:    [](ModulePath, usize) = [], // the modules a name before a `.` reached, each with where it was written
+}
+
+/// A name an import brings in, and the import it came from.
+pub type ImportedEntry = { pub entry: Entry, pub source: usize }
+
+/// A module an import names, and the import it came from; `source` is None for
+/// a module of core, which needs no import.
+pub type ModuleAlias = { pub module: ModulePath, pub source: usize? }
+
+/// Whether a name was written in the text: a binder a sugar introduces starts
+/// with a digit, which no written name does.
+pub fn is_written_name(_name: String) -> Bool {
+  if _name.byte_len() == 0 {
+    return false
+  }
+  first := Int(_name.byte_at(0))
+  !(first >= 48 && first <= 57)
+}
+
+/// SPEC.md 5.6: `[a-z_][a-z0-9_]*`.
+pub fn is_snake_case(_name: String) -> Bool {
+  if _name.byte_len() == 0 {
+    return false
+  }
+  mut index: usize = 0
+  while index < _name.byte_len() {
+    byte := Int(_name.byte_at(index))
+    if !(is_lower(byte) || byte == 95 || index > 0 && is_digit_byte(byte)) {
+      return false
+    }
+    index += 1
+  }
+  true
+}
+
+fn is_lower(_byte: Int) -> Bool {
+  _byte >= 97 && _byte <= 122
+}
+
+fn is_digit_byte(_byte: Int) -> Bool {
+  _byte >= 48 && _byte <= 57
+}
+
+/// SPEC.md 5.6: `[A-Z][A-Z0-9_]*`.
+pub fn is_capital_snake_case(_name: String) -> Bool {
+  if _name.byte_len() == 0 || !is_upper(Int(_name.byte_at(0))) {
+    return false
+  }
+  for byte in _name.bytes() {
+    if !(is_upper(Int(byte)) || byte == 95 || is_digit_byte(Int(byte))) {
+      return false
+    }
+  }
+  true
+}
+
+/// The `snake_case` name closest to a name.
+pub fn to_snake_case(_name: String) -> String {
+  mut text := ""
+  mut index: usize = 0
+  while index < _name.byte_len() {
+    byte := Int(_name.byte_at(index))
+    if is_upper(byte) {
+      if index > 0 {
+        text += "_"
+      }
+      text += String.from_code_point(byte + 32) or ""
+    } else if is_lower(byte) || is_digit_byte(byte) || byte == 95 {
+      text += String.from_code_point(byte) or ""
+    }
+    index += 1
+  }
+  if text == "" {
+    "name"
+  } else {
+    text
+  }
+}
+
+fn is_upper(_byte: Int) -> Bool {
+  _byte >= 65 && _byte <= 90
+}
+
+/// The names of SPEC.md 1.3's built-in types and core's collections:
+/// `Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`,
+/// `Option`, `Result`, `s1` to `s128`, `u1` to `u128`, `f16`, `f32`, `f64`,
+/// `bf16`.
+pub fn is_built_in_type_name(_name: String) -> Bool {
+  if [
+    "Int",
+    "Natural",
+    "Real",
+    "Bool",
+    "String",
+    "List",
+    "Dict",
+    "Set",
+    "Option",
+    "Result",
+    "f16",
+    "f32",
+    "f64",
+    "bf16",
+  ].contains(_name) {
+    return true
+  }
+  integer_spelling(_name) is Some(_)
+}
+
+/// SPEC.md 5.6: `[A-Z][A-Za-z0-9]*`.
+pub fn is_upper_camel(_name: String) -> Bool {
+  if _name.byte_len() == 0 {
+    return false
+  }
+  mut index: usize = 0
+  while index < _name.byte_len() {
+    byte := Int(_name.byte_at(index))
+    if index == 0 && !is_upper(byte) {
+      return false
+    }
+    if !(is_lower(byte) || is_upper(byte) || is_digit_byte(byte)) {
+      return false
+    }
+    index += 1
+  }
+  true
+}
+
+/// The `UpperCamel` name closest to a name.
+pub fn to_upper_camel(_name: String) -> String {
+  mut text := ""
+  mut raise := true
+  mut index: usize = 0
+  while index < _name.byte_len() {
+    byte := Int(_name.byte_at(index))
+    if byte == 95 {
+      raise = true
+    } else if is_lower(byte) && raise {
+      text += String.from_code_point(byte - 32) or ""
+      raise = false
+    } else if is_lower(byte) || is_upper(byte) || is_digit_byte(byte) && text != "" {
+      text += String.from_code_point(byte) or ""
+      raise = false
+    }
+    index += 1
+  }
+  if text == "" {
+    "Name"
+  } else {
+    text
+  }
+}
+
+/// The entry of each name a module defines: its definitions and the types and
+/// atoms its sums declare.
+pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
+  mut entries: Dict[String, Entry] = Dict {}
+  for definition in module.definitions {
+    key := definition.id
+    name := module.names.get(definition.id) or ""
+    kind: EntryKind? = match definition.form {
+      Function { .. } => FunctionEntry,
+      Extern { .. } => FunctionEntry,
+      TypeDefinition { value, .. } => {
+        match value.form {
+          SumType { members } => {
+            for member in members {
+              declared := match member.form {
+                Named { id, .. } => Some(id),
+                Atom { id } => Some(id),
+                _ => None,
+              }
+              match declared {
+                Some(id) => mut entries.insert(
+                  key:   module.names.get(id) or "",
+                  value: Entry { key: id, public: definition.public, kind: MemberEntry },
+                ),
+                None => (),
+              }
+            }
+          },
+          _ => (),
+        }
+        TypeEntry
+      },
+      Contract { .. } => ContractEntry,
+      Impl { .. } => None,
+      Test { .. } => TestEntry,
+      Conflict { .. } => None,
+      Constant { .. } => ConstantEntry,
+      GlobalVariable { .. } => ConstantEntry,
+      Law { .. } => LawEntry,
+    }
+    match kind {
+      Some(known) => mut entries.insert(
+        key:   name,
+        value: Entry { key, public: definition.public, kind: known },
+      ),
+      None => (),
+    }
+  }
+  entries
+}

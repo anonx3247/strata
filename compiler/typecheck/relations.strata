@@ -1,8 +1,8 @@
 //! Subtyping and unification (SPEC.md 6.2, 6.4) over interned types.
 
-use elaborate.builtin_keys.CoreKeys
 use interning.table.{NodeId as TypeId}
 use syntax.tree.{Contravariant, Covariant, Id, Invariant, Mutable, Variance}
+use typecheck.builtin_keys.CoreKeys
 use typecheck.making.made_application
 use typecheck.meanings.{
   Bound,
@@ -988,3 +988,64 @@ pub fn settled_form(mut _solver: Solver, type_: TypeId) -> TypeForm {
 pub fn resolved_form(_solver: Solver, type_: TypeId) -> TypeForm {
   form_of(_solver.types, type_: resolve(_solver, type_))
 }
+
+/// What a solver knows of its variables: each one's binding, and whether it is an integer's or a decimal's.
+type Known = { bindings: []TypeId?, integer: []Bool, decimal: []Bool, cyclic: Bool }
+
+fn known(_solver: Solver) -> Known {
+  Known {
+    bindings: _solver.bindings,
+    integer: _solver.integer,
+    decimal: _solver.decimal,
+    cyclic: _solver.cyclic,
+  }
+}
+
+/// Undoing to a mark gives back what the solver knew at the mark.
+law undo_restores(solver: Solver, variable: usize, bound: TypeId, integer: Bool)
+  holds {
+    mut changed := solver
+    at := mark(mut changed)
+    _ := fresh(mut changed, integer)
+    _ := bind(mut changed, variable, bound)
+    set_cyclic(mut changed, value: true)
+    undo(mut changed, to: at)
+    known(changed) == known(solver)
+  }
+
+/// A type fits itself (SPEC.md 6.12).
+law subtype_reflexive(solver: Solver, type_: TypeId)
+  holds {
+    mut trial := solver
+    fits(mut trial, actual: type_, expected: type_)
+  }
+
+/// `fits` is transitive on types with no variable (SPEC.md 6.12).
+law subtype_transitive(solver: Solver, low, middle, high: TypeId)
+  requires !is_open(solver.types, type_: low)
+    && !is_open(solver.types, type_: middle)
+    && !is_open(solver.types, type_: high)
+  holds {
+    mut trial := solver
+    fits(mut trial, actual: low, expected: middle)
+      && fits(mut trial, actual: middle, expected: high)
+      ==> fits(mut trial, actual: low, expected: high)
+  }
+
+/// A unifier unifies: two types `unify` says yes to settle to the same type, sums apart, which are equal as sets of members.
+law unifier_unifies(solver: Solver, left, right: TypeId)
+  holds {
+    mut after := solver
+    sum := flattened_members(mut after.types, meanings: solver.meanings, type_: left) is Some(_)
+    !sum && unify(mut after, left, right)
+      ==> settled(mut after, type_: left) == settled(mut after, type_: right)
+  }
+
+/// A variable never unifies with a type that holds it.
+law occurs_check(solver: Solver, variable: usize, type_: TypeId)
+  requires occurs(solver, variable, type_)
+  holds {
+    mut trial := solver
+    own := type_for(mut trial.types, form: OpenForm { variable })
+    resolve(trial, type_) != own ==> !unify(mut trial, left: own, right: type_)
+  }

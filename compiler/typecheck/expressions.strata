@@ -1,6 +1,5 @@
 //! Expressions (SPEC.md 6.4 to 6.11): each written expression becomes its stored node once, in its final form, checked against the type its place expects or inferred from its parts.
 
-use elaborate.builtin_keys.{operator_method, range_literal}
 use interning.table.{NodeId as TypeId}
 use syntax.tree.{
   Break,
@@ -90,6 +89,7 @@ use syntax.written.{
   WrittenWherePredicate,
 }
 use typecheck.branches.{branch_type, conditional, logic, matching}
+use typecheck.builtin_keys.{operator_method, range_literal}
 use typecheck.calls.{apply, coerce}
 use typecheck.following.VariableUse
 use typecheck.given_up.{duties_at_return, moved, owned_copied, used_linear}

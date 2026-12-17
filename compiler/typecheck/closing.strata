@@ -1,14 +1,83 @@
 //! A definition closed: once all of it is checked, what was left for later is decided, and the nodes whose type was not known when they were made get it.
 
-use interning.table.NodeId as TypeId
-use syntax.tree.{Argument, Arm, Bound as BoundTarget, Call, Clause, Definition, Expression, ExpressionForm, Field, Id, KnownType, Local, NO_MODULE, NodeIndex, NodeKey, Parameter, Pattern, RaceArm, SelectArm, Statement, Static, TypeParameter, node_index}
-use syntax.walk.{Rewrite, map_arm, map_clause, map_definition, map_expression, map_field, map_parameter, map_pattern, map_race_arm, map_select_arm, map_statement, map_type_parameter, unplaced}
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Argument,
+  Arm,
+  Bound as BoundTarget,
+  Call,
+  Clause,
+  Definition,
+  Expression,
+  ExpressionForm,
+  Field,
+  Id,
+  KnownType,
+  Local,
+  NO_MODULE,
+  NodeIndex,
+  NodeKey,
+  Parameter,
+  Pattern,
+  RaceArm,
+  SelectArm,
+  Statement,
+  Static,
+  TypeParameter,
+  node_index,
+}
+use syntax.walk.{
+  Rewrite,
+  map_arm,
+  map_clause,
+  map_definition,
+  map_expression,
+  map_field,
+  map_parameter,
+  map_pattern,
+  map_race_arm,
+  map_select_arm,
+  map_statement,
+  map_type_parameter,
+  unplaced,
+}
 use typecheck.lambdas.synthesized
-use typecheck.meanings.{ConditionBound, ContractBound, DeriveBound, MemberBound, PresentBound, RecordBound, SumBound, name_of}
+use typecheck.meanings.{
+  ConditionBound,
+  ContractBound,
+  DeriveBound,
+  MemberBound,
+  PresentBound,
+  RecordBound,
+  SumBound,
+  name_of,
+}
 use typecheck.memory.owned_contents
-use typecheck.questions.{ImplChoice, condition_allows, crosses_tasks, default_literals, impls_taking, is_record_kind, literal_fits, literal_text, machine_integer, meets, members_shown, parameter_keys}
+use typecheck.questions.{
+  ImplChoice,
+  condition_allows,
+  crosses_tasks,
+  default_literals,
+  impls_taking,
+  is_record_kind,
+  literal_fits,
+  literal_text,
+  machine_integer,
+  meets,
+  members_shown,
+  parameter_keys,
+}
 use typecheck.relations.settled
-use typecheck.state.{DeferredOperator, Obligation, State, has_predicate, marked_type, report, show, stored_node_type}
+use typecheck.state.{
+  DeferredOperator,
+  Obligation,
+  State,
+  has_predicate,
+  marked_type,
+  report,
+  show,
+  stored_node_type,
+}
 use typecheck.tasks.{NOT_CROSSING, sent_identity}
 use typecheck.type_forms.{is_open, keep_predicate, predicate_at}
 
@@ -355,7 +424,7 @@ fn later_writing(mut state: State) -> LaterWriting {
 impl LaterWriting {
   /// The number of a node once the types before it are written.
   fn place(self, _node: NodeIndex) -> NodeIndex {
-    mut node: usize = _node
+    mut node := _node
     for (at, extra) in self.added {
       if at < _node {
         node += extra
@@ -389,7 +458,7 @@ impl Rewrite for LaterWriting {
       None => (),
     }
     below := map_expression(expression: _expression, change: self)
-    form: ExpressionForm = match below.form {
+    form := match below.form {
       Local { binder } => Local { binder: self.place(binder) },
       KnownType { binder } => KnownType { binder: self.place(binder) },
       Call { target: BoundTarget { type_parameter, method }, arguments } => Call {
@@ -467,7 +536,7 @@ impl ParameterNumbering {
 impl Rewrite for ParameterNumbering {
   fn expression(self, _expression: Expression) -> Expression {
     below := map_expression(expression: _expression, change: self)
-    form: ExpressionForm = match below.form {
+    form := match below.form {
       Local { binder } => Local { binder: self.place(binder) },
       KnownType { binder } => KnownType { binder: self.place(binder) },
       Call { target: BoundTarget { type_parameter, method }, arguments } => Call {

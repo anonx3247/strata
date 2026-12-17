@@ -1,7 +1,5 @@
 //! Operators (SPEC.md 6.4): each a call of its contract's method, the impl found from the operands.
 
-use elaborate.builtin_keys.OperatorMethod
-use elaborate.world.no_key
 use interning.table.{NodeId as TypeId}
 use syntax.tree.{
   Argument,
@@ -14,10 +12,12 @@ use syntax.tree.{
   Target,
 }
 use syntax.written.WrittenArgument
+use typecheck.builtin_keys.OperatorMethod
 use typecheck.calls.coerce
 use typecheck.expressions.infer_all
 use typecheck.meanings.{FunctionMeaning, function_meaning, name_of}
 use typecheck.methods.{ByContract, MethodChoice, is_plain_number, method_arguments}
+use typecheck.names.no_key
 use typecheck.questions.{
   BoundContract,
   ImplChoice,

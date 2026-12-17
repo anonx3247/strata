@@ -1,20 +1,98 @@
 //! Names as values, fields, and types read as values (SPEC.md 6.4, 6.7).
 
-use elaborate.world.{ConstantEntry, ContractEntry, Entry, FunctionEntry, LawEntry, MemberEntry, TestEntry, TypeEntry, module_text, structural_key}
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use stored.types.structural_id
 use syntax.tree.{Expression, FieldAccess, Global, Id, Local, Plain, TypeApplication}
 use syntax.written.{WrittenBracket, WrittenExpression, WrittenMember, WrittenName}
 use typecheck.calls.place_root
 use typecheck.expressions.{check, infer, law_value}
-use typecheck.meanings.{AtomPayload, ConditionBound, ConstantMeaning, ConstantStorage, ContractBound, DeriveBound, DistinctShape, FieldMeaning, FunctionMeaning, MemberBound, MemberMeaning, ModelMeaning, MutableGlobalStorage, PresentBound, RecordBound, RecordPayload, SumBound, SumShape, TuplePayload, WrapperPayload, constant_meaning, contract_meaning, function_meaning, member_meaning, module_of, name_of, type_meaning}
-use typecheck.questions.{bound_contracts, fields_in, is_never, is_of, meets, members_of, method_named, reads_through, with_arguments}
+use typecheck.meanings.{
+  AtomPayload,
+  ConditionBound,
+  ConstantMeaning,
+  ConstantStorage,
+  ContractBound,
+  DeriveBound,
+  DistinctShape,
+  FieldMeaning,
+  FunctionMeaning,
+  MemberBound,
+  MemberMeaning,
+  ModelMeaning,
+  MutableGlobalStorage,
+  PresentBound,
+  RecordBound,
+  RecordPayload,
+  SumBound,
+  SumShape,
+  TuplePayload,
+  WrapperPayload,
+  constant_meaning,
+  contract_meaning,
+  function_meaning,
+  member_meaning,
+  module_of,
+  name_of,
+  type_meaning,
+}
+use typecheck.names.{
+  ConstantEntry,
+  ContractEntry,
+  Entry,
+  FunctionEntry,
+  LawEntry,
+  MemberEntry,
+  TestEntry,
+  TypeEntry,
+  module_text,
+  structural_key,
+}
+use typecheck.questions.{
+  bound_contracts,
+  fields_in,
+  is_never,
+  is_of,
+  meets,
+  members_of,
+  method_named,
+  reads_through,
+  with_arguments,
+}
 use typecheck.relations.{fresh_types, head, head_form, settled}
 use typecheck.rewritten.written_form
-use typecheck.state.{State, Typed, failed, find_global, find_in_module, find_local, kind_type, make, plain_type, refuse, remember_derived, remember_structural, report, show}
+use typecheck.state.{
+  State,
+  Typed,
+  failed,
+  find_global,
+  find_in_module,
+  find_local,
+  kind_type,
+  make,
+  plain_type,
+  refuse,
+  remember_derived,
+  remember_structural,
+  report,
+  show,
+}
 use typecheck.stored_types.required_arguments
-use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, ParameterForm, RecordForm, form_of, type_for}
-use typecheck.written_types.{apply_type_function, generics_of, module_written, type_entry, type_node}
+use typecheck.type_forms.{
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  ParameterForm,
+  RecordForm,
+  form_of,
+  type_for,
+}
+use typecheck.written_types.{
+  apply_type_function,
+  generics_of,
+  module_written,
+  type_entry,
+  type_node,
+}
 
 /// Whether the type expected is core's `Type`, so a sum's member written there is read as a type (SPEC.md 6.7).
 pub fn expects_type(mut state: State, expected: TypeId?) -> Bool {

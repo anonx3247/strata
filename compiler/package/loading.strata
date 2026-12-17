@@ -24,7 +24,7 @@ use syntax.token.Token
 use syntax.lex.{lex, line_column}
 use parse.parse_module
 use syntax.written.WrittenModule
-use elaborate.elaborate_package
+use typecheck.packages.check_package
 use storage.renumber.{kept_ids, renumbered}
 use storage.store.PackageFiles
 use parallel.spread.spread
@@ -216,9 +216,9 @@ pub fn elaborate_among(
     return Package { name: written.name, modules: [] }
   }
   if stored.len() == 0 {
-    return elaborate_package(written, dependencies, numbering)
+    return check_package(written, dependencies, numbering)
   }
-  elaborate_package(
+  check_package(
     written,
     dependencies: dependencies + [Package { name: written.name, modules: stored }],
     numbering,

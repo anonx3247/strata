@@ -1,44 +1,44 @@
 //! The stored expression of a type.
 
+use interning.table.{NodeId as TypeId}
 use syntax.tree.{
+  AnyValue,
   Expression,
   ExpressionForm,
+  Field,
+  FunctionType,
   Global,
+  Hole,
+  Integer,
   KnownType,
   Local,
-  SelfType,
-  RecordType,
-  TupleType,
-  SumType,
-  FunctionType,
-  TypeApplication,
-  Hole,
-  AnyValue,
-  Field,
   Parameter,
-  Integer,
-  Small,
+  RecordType,
   Refinement,
+  SelfType,
+  Small,
+  SumType,
+  TupleType,
+  TypeApplication,
 }
-use interning.table.{NodeId as TypeId}
-use elaborate.builtin_keys.CoreKeys
+use typecheck.builtin_keys.CoreKeys
+use typecheck.meanings.{Meanings, TypeMeant, meaning_of}
+use typecheck.relations.{arithmetic_value, is_arithmetic, is_left_out}
 use typecheck.type_forms.{
-  Types,
-  NamedForm,
-  RecordForm,
-  TupleForm,
-  SumForm,
-  FunctionForm,
-  RefinedForm,
-  GenericForm,
-  ValueForm,
   AnyValueForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
   OpenForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  Types,
+  ValueForm,
   form_of,
   predicate_at,
 }
-use typecheck.meanings.{Meanings, TypeMeant, meaning_of}
-use typecheck.relations.{arithmetic_value, is_arithmetic, is_left_out}
 
 /// A type parameter of the definition a type is stored for: its node, and whether it stands for a type known while compiling (`KnownType`).
 pub type StoredBinder = { pub binder: usize, pub known: Bool }

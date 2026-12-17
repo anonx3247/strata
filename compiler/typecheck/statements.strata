@@ -1,8 +1,6 @@
 //! Blocks, statements and assignments (SPEC.md 2.7, 2.8).
 
 use syntax.tree
-use elaborate.builtin_keys.operator_method
-use elaborate.world.{FunctionEntry, MemberEntry, no_key}
 use interning.table.{NodeId as TypeId}
 use syntax.tree.{
   Assert,
@@ -67,12 +65,14 @@ use syntax.written.{
   WrittenWitness,
 }
 use typecheck.branches.{condition, logic, require_unit}
+use typecheck.builtin_keys.operator_method
 use typecheck.calls.{coerce, place_root}
 use typecheck.expressions.{check, index_key, infer}
 use typecheck.given_up.{duties_met, hold_linear, hold_replies, loop_closed, loop_duty, owned_copied}
 use typecheck.matched.pattern_node
 use typecheck.meanings.{ConstantMeaning, MutableGlobalStorage}
 use typecheck.memory.{arc_bound, arena_writes, region_parts_kept, region_valued}
+use typecheck.names.{FunctionEntry, MemberEntry, no_key}
 use typecheck.operators.{operator_call, operator_result}
 use typecheck.questions.{
   bound_contracts,

@@ -1,17 +1,85 @@
 //! What a check carries through a module: its names, the tables it fills, and for the definition at hand its variables in scope, its type variables and its nodes. Every node of the stored tree is made here, at its final number.
 
-use elaborate.builtin_keys.{CoreKeys, OperatorMethod}
-use elaborate.state.{ModuleScope, is_built_in_type_name, is_capital_snake_case, is_snake_case, is_upper_camel, is_written_name, to_snake_case, to_upper_camel}
-use elaborate.world.{Entry, with_derived_name}
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use stored.types.structural_id
 use syntax.program.Problem
-use syntax.tree.{Arm, Atom, Block, Bound as BoundTarget, Call, Construct, Dynamic, Expression, ExpressionForm, FieldAccess, Global, Hole, Id, If, LiteralNumber, Match, ModulePath, NO_MODULE, NamedPattern, NodeKey, Pattern, PatternForm, RecordLiteral, RecordPattern, Static, type_key_of_place}
-use typecheck.following.{ArcBound, ArcGiven, Fact, LambdaGiven, Lent, Linear, LockBody, OpenArena, OwnedLend, OwnedTake, PartGiven, PendingCapture, PendingOwned, PendingSend, RegionTask, RegionValue, ScopeMoved, VariableUse}
+use syntax.tree.{
+  Arm,
+  Atom,
+  Block,
+  Bound as BoundTarget,
+  Call,
+  Construct,
+  Dynamic,
+  Expression,
+  ExpressionForm,
+  FieldAccess,
+  Global,
+  Hole,
+  Id,
+  If,
+  LiteralNumber,
+  Match,
+  ModulePath,
+  NO_MODULE,
+  NamedPattern,
+  NodeKey,
+  Pattern,
+  PatternForm,
+  RecordLiteral,
+  RecordPattern,
+  Static,
+  type_key_of_place,
+}
+use typecheck.builtin_keys.{CoreKeys, OperatorMethod}
+use typecheck.following.{
+  ArcBound,
+  ArcGiven,
+  Fact,
+  LambdaGiven,
+  Lent,
+  Linear,
+  LockBody,
+  OpenArena,
+  OwnedLend,
+  OwnedTake,
+  PartGiven,
+  PendingCapture,
+  PendingOwned,
+  PendingSend,
+  RegionTask,
+  RegionValue,
+  ScopeMoved,
+  VariableUse,
+}
 use typecheck.meanings.{Bound, ImplMeaning, Meaning, Meanings, module_of}
+use typecheck.names.{
+  Entry,
+  ModuleScope,
+  is_built_in_type_name,
+  is_capital_snake_case,
+  is_snake_case,
+  is_upper_camel,
+  is_written_name,
+  to_snake_case,
+  to_upper_camel,
+  with_derived_name,
+}
 use typecheck.relations.{Solver, forget_variables, fresh, settled, solver_over}
 use typecheck.stored_types.{Binders, StoredBinder, stored_type}
-use typecheck.type_forms.{FunctionForm, NamedForm, RecordForm, RefinedForm, TupleForm, Types, form_of, holds_of, named_type, parts_of, type_for}
+use typecheck.type_forms.{
+  FunctionForm,
+  NamedForm,
+  RecordForm,
+  RefinedForm,
+  TupleForm,
+  Types,
+  form_of,
+  holds_of,
+  named_type,
+  parts_of,
+  type_for,
+}
 use typecheck.type_texts.type_text
 
 pub type State = {
@@ -45,32 +113,32 @@ pub type State = {
   /// The types the module's nodes have, by place.
   pub placed_types: []Expression,
   /// The place of each with a type parameter or a predicate.
-  pub type_places: Dict[Expression, u64],
-  pub stored_closed:     []Expression?,            // each closed type's stored expression, by its number
-  pub stored_here:       Dict[TypeId, Expression], // the others', for the definition at hand
-  pub generics:          []Generic,
-  pub self_generic:      Bool,
-  pub self_type:         TypeId?,
-  pub in_contract:       Id?,
-  pub locals:            []Variable,
-  pub lambda_depth:      Int,
-  pub loops:             usize,
-  pub result:            TypeId?,
-  pub it_type:           TypeId?,
-  pub result_names:      []String,
-  pub in_clause:         Bool,
-  pub in_test:           Bool,
+  pub type_places:   Dict[Expression, u64],
+  pub stored_closed: []Expression?,            // each closed type's stored expression, by its number
+  pub stored_here:   Dict[TypeId, Expression], // the others', for the definition at hand
+  pub generics:      []Generic,
+  pub self_generic:  Bool,
+  pub self_type:     TypeId?,
+  pub in_contract:   Id?,
+  pub locals:        []Variable,
+  pub lambda_depth:  Int,
+  pub loops:         usize,
+  pub result:        TypeId?,
+  pub it_type:       TypeId?,
+  pub result_names:  []String,
+  pub in_clause:     Bool,
+  pub in_test:       Bool,
   /// True in an impl of a capability contract for a concrete type, the one place `assumed` is written.
   pub capability_code: Bool,
   /// True where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node.
   pub self_as_it: Bool,
   /// True while a `cap` parameter's type is read: a contract may be named there.
-  pub capability_type:   Bool,
-  pub literals:          []PendingLiteral,
-  pub obligations:       []Obligation,
-  pub deferred:          []DeferredOperator,
+  pub capability_type: Bool,
+  pub literals:        []PendingLiteral,
+  pub obligations:     []Obligation,
+  pub deferred:        []DeferredOperator,
   /// The places of written types only later code decides.
-  pub later_types: []OpenNode,
+  pub later_types:       []OpenNode,
   pub sends:             []PendingSend,
   pub exit_facts:        []Fact,
   pub used_capabilities: []usize,

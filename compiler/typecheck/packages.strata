@@ -1,19 +1,55 @@
 //! A package checked: its dependencies read, its modules opened, what each definition stands for, then each interface and each body written once.
 
 use syntax.walk
-use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
-use elaborate.read.entries_of
-use elaborate.world.{ContractInfo, MethodName as WorldMethodName, empty_world}
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use parallel.spread.spread
 use stored.index.build_index
 use syntax.program.{Package, PackageModule, Problem, WrittenPackage, numbers_for}
-use syntax.tree.{Bound as BoundTarget, Call, Contract, Definition, Expression, Global, Id, Module, ModulePath, Modules, Static, TypeDefinition, numbered_path, path_of}
+use syntax.tree.{
+  Bound as BoundTarget,
+  Call,
+  Contract,
+  Definition,
+  Expression,
+  Global,
+  Id,
+  Module,
+  ModulePath,
+  Modules,
+  Static,
+  TypeDefinition,
+  numbered_path,
+  path_of,
+}
 use typecheck.arrangement.{ModuleLinks, arrangement_problems, folder_cycles, import_order}
 use typecheck.bodies.{test_definition, with_bodies}
+use typecheck.builtin_keys.{CoreKeys, CoreNames, find_builtin_keys}
 use typecheck.constants.constant_problems
 use typecheck.interfaces.{Interface, condition_bounds, has_conditions, interfaces, signatures}
-use typecheck.meanings.{Bound, ContractMethod, FreeFunction, FunctionMeaning, FunctionMeant, FunctionShape, ImplMeaning, ImplMethod, Meaning, Meanings, MemberMeant, TypeMeaning, TypeMeant, contract_meaning, index_meanings, keep_meaning, keep_name, meaning_of, name_of, no_meanings, type_meaning}
+use typecheck.meanings.{
+  Bound,
+  ContractMethod,
+  FreeFunction,
+  FunctionMeaning,
+  FunctionMeant,
+  FunctionShape,
+  ImplMeaning,
+  ImplMethod,
+  Meaning,
+  Meanings,
+  MemberMeant,
+  TypeMeaning,
+  TypeMeant,
+  contract_meaning,
+  index_meanings,
+  keep_meaning,
+  keep_name,
+  meaning_of,
+  name_of,
+  no_meanings,
+  type_meaning,
+}
+use typecheck.names.entries_of
 use typecheck.opening.{Opened, opened_modules}
 use typecheck.reading.{keep_derive, read_module, read_names}
 use typecheck.relations.Solver
@@ -43,6 +79,9 @@ pub fn check_package(
   refuse_builders: Bool = true,
   numbering: Modules? = None,
 ) -> Package ! []Problem {
+  if written.modules.len() == 0 {
+    return Package { name: written.name, modules: [] }
+  }
   known := what_is_known(written, dependencies, numbering)
   mut problems := known.problems
   mut modules: []ModuleWork = spread(context: known, items: known.opened, work: with_interfaces)
@@ -163,13 +202,10 @@ fn module_links(meanings: Meanings, module: CheckedModule) -> ModuleLinks {
   }
 }
 
-/// Reads the dependencies, opens the modules, and works out what every definition stands for.
-fn what_is_known(written: WrittenPackage, dependencies: []Package, numbering: Modules?) -> Known {
+/// What the stored definitions of the dependencies stand for.
+pub fn dependencies_known(dependencies: []Package, table: Modules) -> (Types, Meanings) {
   mut types := no_types()
-  mut meanings := no_meanings(
-    table: numbers_for(written, dependencies, given: numbering),
-    core:  stored_core_keys(dependencies),
-  )
+  mut meanings := no_meanings(table, core: stored_core_keys(dependencies))
   for dependency in dependencies {
     for placed in dependency.modules {
       read_names(mut meanings, placed)
@@ -180,6 +216,17 @@ fn what_is_known(written: WrittenPackage, dependencies: []Package, numbering: Mo
       read_module(mut types, mut meanings, placed)
     }
   }
+  (types, meanings)
+}
+
+/// Reads the dependencies, opens the modules, and works out what every definition stands for.
+fn what_is_known(written: WrittenPackage, dependencies: []Package, numbering: Modules?) -> Known {
+  (types_read, meanings_read) := dependencies_known(
+    dependencies,
+    table: numbers_for(written, dependencies, given: numbering),
+  )
+  mut types := types_read
+  mut meanings := meanings_read
   known := meanings.modules
     + [module.path for module in written.modules where !meanings.modules.contains(module.path)]
   mut problems := arrangement_problems(written, before: meanings.modules)
@@ -282,65 +329,38 @@ fn position_of(opened: []Opened, id: Id) -> (ModulePath, usize) {
 
 /// Core's keys among the meanings, with the methods of core's contracts.
 fn core_keys(meanings: Meanings) -> CoreKeys {
-  mut world := empty_world()
-  world.module_names = meanings.module_names
+  mut methods: Dict[Id, [](String, Id)] = Dict {}
   for key in meanings.contracts {
-    match contract_meaning(meanings, key) {
-      Some(info) => mut world.contracts.insert(
-        key,
-        value: named_contract(key, methods: [(method.name, method.key) for method in info.methods]),
-      ),
-      None => (),
-    }
+    info := contract_meaning(meanings, key) or continue
+    mut methods.insert(key, value: [(method.name, method.key) for method in info.methods])
   }
-  find_builtin_keys(world)
+  find_builtin_keys(CoreNames { modules: meanings.module_names, methods })
 }
 
 /// Core's keys among the dependencies, read before what their definitions stand for.
 fn stored_core_keys(dependencies: []Package) -> CoreKeys {
-  mut world := empty_world()
+  mut names := CoreNames { modules: Dict {}, methods: Dict {} }
   for dependency in dependencies {
     if dependency.name != "core" {
       continue
     }
     for placed in dependency.modules {
-      mut world.module_names.insert(
+      mut names.modules.insert(
         key:   placed.path,
         value: entries_of(path: placed.path, module: placed.module),
       )
       for definition in placed.module.definitions {
         match definition.form {
-          Contract { methods, .. } => mut world.contracts.insert(
+          Contract { methods, .. } => mut names.methods.insert(
             key:   definition.id,
-            value: named_contract(
-              key:     definition.id,
-              methods: [(
-                placed.module.names.get(method.id) or "",
-                method.id,
-              ) for method in methods],
-            ),
+            value: [(placed.module.names.get(method.id) or "", method.id) for method in methods],
           ),
           _ => (),
         }
       }
     }
   }
-  find_builtin_keys(world)
-}
-
-/// A contract as `find_builtin_keys` reads one: its methods' names.
-fn named_contract(key: Id, methods: [](String, Id)) -> ContractInfo {
-  ContractInfo {
-    key,
-    name: "",
-    public: true,
-    generics: 1,
-    defaults: [],
-    supercontracts: [],
-    methods: [WorldMethodName { name, key: method } for (name, method) in methods],
-    laws: [],
-    models: [],
-  }
+  find_builtin_keys(names)
 }
 
 /// The conditions on value parameters checked, ahead of the interfaces that use what they bound.
@@ -484,9 +504,9 @@ fn type_functions_ready(
     for (key, value) in values {
       info := type_meaning(working.state.solver.meanings, key) or continue
       keep_meaning(
-        _meanings: mut working.state.solver.meanings,
+        mut working.state.solver.meanings,
         key,
-        meaning:  TypeMeant(TypeMeaning { ...info, shape: FunctionShape { value: Some(value) } }),
+        meaning: TypeMeant(TypeMeaning { ...info, shape: FunctionShape { value: value } }),
       )
     }
     applications := working.state.applications

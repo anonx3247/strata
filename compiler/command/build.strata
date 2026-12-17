@@ -34,7 +34,7 @@ use command.line.{
   home_path,
 }
 use command.edit.{say_problems, json_text}
-use elaborate.unused_members
+use typecheck.unused.unused_members
 use storage.files.{
   task_stack,
   linked_libraries,

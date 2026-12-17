@@ -33,10 +33,10 @@ use syntax.walk.{
   size,
 }
 use syntax.number.{nodes, own_index, parents}
-use elaborate.state.{is_snake_case, is_upper_camel}
+use typecheck.names.{is_snake_case, is_upper_camel}
 use storage.renumber.is_derived
 use storage.nodes.own_keys
-use elaborate.elaborate_package
+use typecheck.packages.check_package
 
 /// What the checks look up in every package: the key of core's `Type`, each
 /// function's parameter ids in order, and each record's field ids in order.
@@ -55,7 +55,7 @@ pub fn stores(
   member: PackageModule,
   definition: Definition,
 ) -> Bool {
-  elaborate_package(written, dependencies) == Ok(stored)
+  check_package(written, dependencies) == Ok(stored)
     && stored.modules.contains(member)
     && member.module.definitions.contains(definition)
 }
@@ -154,7 +154,7 @@ law ids_unique(
   member: PackageModule,
   first, second: Declaration,
 )
-  requires elaborate_package(written, dependencies) == Ok(stored)
+  requires check_package(written, dependencies) == Ok(stored)
     && stored.modules.contains(member)
     && !has_conflicts(member.module)
     && declarations(member.module).contains(first)
@@ -171,7 +171,7 @@ law every_id_named(
   member: PackageModule,
   declared: Declaration,
 )
-  requires elaborate_package(written, dependencies) == Ok(stored)
+  requires check_package(written, dependencies) == Ok(stored)
     && stored.modules.contains(member)
     && declarations(member.module).contains(declared)
     && !is_impl(module: member.module, id: declared.id)
@@ -459,7 +459,7 @@ law names_follow_conventions(
   declared: Declaration,
   name: String,
 )
-  requires elaborate_package(written, dependencies) == Ok(stored)
+  requires check_package(written, dependencies) == Ok(stored)
     && stored.modules.contains(member)
     && declarations(member.module).contains(declared)
     && member.module.names.get(declared.id) == Some(name)
@@ -588,7 +588,7 @@ pub fn reaches(edges: []FolderEdge, from, to: []String) -> Bool {
 /// SPEC.md 5.9 `no_cycles`: the folders of a stored package form a graph
 /// without cycles.
 law no_cycles(written: WrittenPackage, dependencies: []Package, stored: Package, folder: []String)
-  requires elaborate_package(written, dependencies) == Ok(stored)
+  requires check_package(written, dependencies) == Ok(stored)
   holds !reaches(edges: folder_dependencies(written, stored), from: folder, to: folder)
 
 /// Whether a function has a body.
@@ -703,7 +703,7 @@ law every_binder_named(
   member: PackageModule,
   key: NodeKey,
 )
-  requires elaborate_package(written, dependencies) == Ok(stored)
+  requires check_package(written, dependencies) == Ok(stored)
     && stored.modules.contains(member)
     && (binds_without_id(module: member.module, key) && !made_by_sugar(module: member.module, key)
       || is_hole(module: member.module, key))
@@ -791,7 +791,7 @@ law one_impl(
   arguments: []Expression,
   target: Expression,
 )
-  requires elaborate_package(written, dependencies) == Ok(stored)
+  requires check_package(written, dependencies) == Ok(stored)
   holds impls_for(packages: dependencies + [stored], contract_, arguments, target).len() <= 1
 
 /// The definitions a stored call may run (SPEC.md 6.6).
@@ -870,7 +870,7 @@ law sum_members_disjoint(
 /// Whether what `elaborate` gives for a package keeps the laws: true when it
 /// gives problems, since nothing is stored then.
 pub fn elaborated_keeps_laws(written: WrittenPackage, dependencies: []Package) -> Bool {
-  match elaborate_package(written, dependencies) {
+  match check_package(written, dependencies) {
     Ok(stored) => violations(dependencies, stored).len() == 0,
     Err(_) => true,
   }

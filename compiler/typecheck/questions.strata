@@ -1,6 +1,5 @@
 //! What the checks ask about types where they stand: with the variables found so far and the type parameters in scope.
 
-use elaborate.builtin_keys.OperatorMethod
 use interning.table.{NodeId as TypeId}
 use syntax.computed.computed_by
 use syntax.tree.{
@@ -15,6 +14,7 @@ use syntax.tree.{
   Target,
   Value,
 }
+use typecheck.builtin_keys.OperatorMethod
 use typecheck.meanings.{
   AtomPayload,
   Bound,

@@ -1,7 +1,6 @@
 //! Records and the members and fields known while compiling (SPEC.md 6.6).
 
 use syntax.walk
-use elaborate.world.{module_text, structural_key}
 use interning.table.{NodeId as TypeId}
 use syntax.tree.{
   Block,
@@ -47,6 +46,7 @@ use typecheck.meanings.{
   type_meaning,
 }
 use typecheck.methods.{method_arguments, methods_of}
+use typecheck.names.{module_text, structural_key}
 use typecheck.questions.{bound_contracts, bound_named, fields_in, is_never}
 use typecheck.relations.{fresh_types, head, head_form, settled, tried_unify}
 use typecheck.state.{

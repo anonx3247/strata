@@ -1,19 +1,147 @@
 //! Written types (SPEC.md 6): each read for the type it stands for, with its node written where the stored tree holds one.
 
-use elaborate.builtin_keys.{CoreKeys, type_arithmetic_contract}
-use elaborate.world.{ContractEntry, Entry, FunctionEntry, MemberEntry, TypeEntry, module_or_prefix}
-use interning.table.NodeId as TypeId
-use syntax.tree.{AnyValue, Expression, ExpressionForm, Field, FunctionType, Global, Hole, Id, Integer, Large, Local, ModulePath, Parameter, RecordType, Refinement, SelfType, Small, SumType, TupleType, TypeApplication, numbered_path}
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  AnyValue,
+  Expression,
+  ExpressionForm,
+  Field,
+  FunctionType,
+  Global,
+  Hole,
+  Id,
+  Integer,
+  Large,
+  Local,
+  ModulePath,
+  Parameter,
+  RecordType,
+  Refinement,
+  SelfType,
+  Small,
+  SumType,
+  TupleType,
+  TypeApplication,
+  numbered_path,
+}
 use syntax.walk.unplaced
-use syntax.written.{CoreArray, CoreBoth, CoreCompare, CoreConcat, CoreConstant, CoreDict, CoreDisplayText, CoreEither, CoreEqual, CoreErr, CoreFalse, CoreGreater, CoreGreaterOrEqual, CoreItem, CoreLess, CoreLessOrEqual, CoreList, CoreNegated, CoreNone, CoreOk, CoreOpaque, CoreOperandIt, CoreOption, CoreRange, CoreRangeFrom, CoreRangeInclusive, CoreRangeTo, CoreResult, CoreSet, CoreSigned, CoreSome, CoreTrue, CoreUnsigned, CoreWhere, WrittenBracket, WrittenCore, WrittenDeclared, WrittenExpression, WrittenField, WrittenFunctionType, WrittenInteger, WrittenMember, WrittenName, WrittenOperator, WrittenParameter, WrittenRecordType, WrittenRefinement, WrittenSelfType, WrittenSumType, WrittenTupleType}
+use syntax.written.{
+  CoreArray,
+  CoreBoth,
+  CoreCompare,
+  CoreConcat,
+  CoreConstant,
+  CoreDict,
+  CoreDisplayText,
+  CoreEither,
+  CoreEqual,
+  CoreErr,
+  CoreFalse,
+  CoreGreater,
+  CoreGreaterOrEqual,
+  CoreItem,
+  CoreLess,
+  CoreLessOrEqual,
+  CoreList,
+  CoreNegated,
+  CoreNone,
+  CoreOk,
+  CoreOpaque,
+  CoreOperandIt,
+  CoreOption,
+  CoreRange,
+  CoreRangeFrom,
+  CoreRangeInclusive,
+  CoreRangeTo,
+  CoreResult,
+  CoreSet,
+  CoreSigned,
+  CoreSome,
+  CoreTrue,
+  CoreUnsigned,
+  CoreWhere,
+  WrittenBracket,
+  WrittenCore,
+  WrittenDeclared,
+  WrittenExpression,
+  WrittenField,
+  WrittenFunctionType,
+  WrittenInteger,
+  WrittenMember,
+  WrittenName,
+  WrittenOperator,
+  WrittenParameter,
+  WrittenRecordType,
+  WrittenRefinement,
+  WrittenSelfType,
+  WrittenSumType,
+  WrittenTupleType,
+}
+use typecheck.builtin_keys.{CoreKeys, type_arithmetic_contract}
 use typecheck.expressions.check
 use typecheck.making.made_application
-use typecheck.meanings.{Bound, FunctionShape, MemberMeant, TypeMeant, contract_meaning, function_meaning, meaning_of, name_of, type_meaning}
+use typecheck.meanings.{
+  Bound,
+  FunctionShape,
+  MemberMeant,
+  TypeMeant,
+  contract_meaning,
+  function_meaning,
+  meaning_of,
+  name_of,
+  type_meaning,
+}
+use typecheck.names.{ContractEntry, Entry, FunctionEntry, MemberEntry, TypeEntry, module_or_prefix}
 use typecheck.questions.{allows, holds_identity, value_holds_function}
 use typecheck.relations.{arithmetic_value, is_arithmetic}
-use typecheck.state.{Obligation, State, Typed, boolean, core_type, count_node, failed, find_global, find_in_module, find_local, find_module, is_key, kind_type, leave_scope, make, not_built, plain_type, refuse, remember_structural, report, require_snake_case, show}
+use typecheck.state.{
+  Obligation,
+  State,
+  Typed,
+  boolean,
+  core_type,
+  count_node,
+  failed,
+  find_global,
+  find_in_module,
+  find_local,
+  find_module,
+  is_key,
+  kind_type,
+  leave_scope,
+  make,
+  not_built,
+  plain_type,
+  refuse,
+  remember_structural,
+  report,
+  require_snake_case,
+  show,
+}
 use typecheck.stored_types.{optional_value_type, required_arguments}
-use typecheck.type_forms.{AnyValueForm, FieldForm, FunctionForm, GenericForm, NamedForm, OpenForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, TypeForm, Types, ValueForm, form_of, holds_of, keep_predicate, named_type, new_predicate, parts_of, type_for}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FieldForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  ParameterForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  TypeForm,
+  Types,
+  ValueForm,
+  form_of,
+  holds_of,
+  keep_predicate,
+  named_type,
+  new_predicate,
+  parts_of,
+  type_for,
+}
 
 /// The entry a written type name refers to.
 pub fn type_entry(mut state: State, written: WrittenExpression) -> Entry? {
@@ -396,11 +524,7 @@ fn refined_type(mut state: State, position: usize, base, predicate: WrittenExpre
   if saved_scratch {
     state.next_node = saved_node
   }
-  keep_predicate(
-    mut state.solver.types,
-    predicate: place,
-    checked: unplaced(expression: condition),
-  )
+  keep_predicate(mut state.solver.types, predicate: place, checked: unplaced(expression: condition))
   if state.open_nodes.len() + state.deferred.len() > open_before {
     mut state.open_predicates.push(place)
   }

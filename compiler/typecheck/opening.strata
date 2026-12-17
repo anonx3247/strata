@@ -1,27 +1,5 @@
 //! Modules opened (SPEC.md 5.2, 5.3): each definition and each type a sum declares gets its id, then each import its module, in one reading of every module.
 
-use elaborate.state.{
-  ImportedEntry,
-  ModuleAlias,
-  ModuleScope,
-  is_snake_case,
-  is_upper_camel,
-  to_snake_case,
-  to_upper_camel,
-}
-use elaborate.world.{
-  ConstantEntry,
-  ContractEntry,
-  Entry,
-  EntryKind,
-  FunctionEntry,
-  LawEntry,
-  MemberEntry,
-  TestEntry,
-  TypeEntry,
-  module_or_prefix,
-  module_text,
-}
 use syntax.program.{Problem, WrittenPackage, WrittenPackageModule}
 use syntax.tree.{
   Id,
@@ -56,6 +34,26 @@ use syntax.written.{
   WrittenTypeDefinition,
 }
 use typecheck.meanings.{Meanings, keep_name}
+use typecheck.names.{
+  ConstantEntry,
+  ContractEntry,
+  Entry,
+  EntryKind,
+  FunctionEntry,
+  ImportedEntry,
+  LawEntry,
+  MemberEntry,
+  ModuleAlias,
+  ModuleScope,
+  TestEntry,
+  TypeEntry,
+  is_snake_case,
+  is_upper_camel,
+  module_or_prefix,
+  module_text,
+  to_snake_case,
+  to_upper_camel,
+}
 
 /// A module with its ids drawn: its definitions with those its derives ask for, each one's id, and what its names refer to.
 pub type Opened = {

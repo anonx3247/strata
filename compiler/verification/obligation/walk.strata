@@ -77,8 +77,8 @@ use syntax.tree.{
 }
 use syntax.tree
 use syntax.program.Package
-use elaborate.purity.pure_functions_and_ref_writers
-use elaborate.world.structural_key
+use typecheck.purity.pure_functions_and_ref_writers
+use typecheck.names.structural_key
 use syntax.walk.{
   size,
   children,

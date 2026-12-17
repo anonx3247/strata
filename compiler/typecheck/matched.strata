@@ -1,7 +1,5 @@
 //! Patterns (SPEC.md 2.5): each stored with the type of what it matches, and what it covers.
 
-use elaborate.state.is_written_name
-use elaborate.world.{ConstantEntry, MemberEntry, TypeEntry, module_text, no_key}
 use interning.table.{NodeId as TypeId}
 use syntax.sugar.{integer_spelling, name_or_integer}
 use syntax.tree.{
@@ -63,6 +61,7 @@ use typecheck.meanings.{
   module_of,
   name_of,
 }
+use typecheck.names.{ConstantEntry, MemberEntry, TypeEntry, is_written_name, module_text, no_key}
 use typecheck.questions.{
   fields_in,
   fits_here,

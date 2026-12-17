@@ -1,10 +1,10 @@
 //! What each name a check can see stands for: for each module a table by id, read the same way from a dependency's stored interface and from the package's own.
 
-use elaborate.builtin_keys.CoreKeys
-use elaborate.world.{Entry, no_key}
 use interning.table.{NodeId as TypeId}
 use stored.index.Index
 use syntax.tree.{Expression, Id, ModulePath, Modules, ParameterMode, Variance, path_of}
+use typecheck.builtin_keys.CoreKeys
+use typecheck.names.{Entry, no_key}
 use typecheck.type_forms.{
   FunctionForm,
   GenericForm,

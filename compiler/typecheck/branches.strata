@@ -1,6 +1,5 @@
 //! Conditions, `if` and `match` (SPEC.md 6.5), and what each branch knows of the variables tested.
 
-use elaborate.world.{ConstantEntry, MemberEntry, TypeEntry}
 use interning.table.{NodeId as TypeId}
 use syntax.tree.{
   And,
@@ -69,6 +68,7 @@ use typecheck.matched.{
   shape_of_type,
 }
 use typecheck.meanings.{MemberBound, TuplePayload, WrapperPayload, member_meaning}
+use typecheck.names.{ConstantEntry, MemberEntry, TypeEntry}
 use typecheck.questions.{
   fields_in,
   fits_here,

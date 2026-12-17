@@ -213,7 +213,7 @@ use print.sugar_readers.{
   operator_sign,
   named_key,
 }
-use elaborate.world.{
+use print.world.{
   Type,
   TypeNamed,
   TypeGeneric,
@@ -228,9 +228,9 @@ use elaborate.world.{
   substitute,
   fields_of,
 }
-use elaborate.types.{empty_solver, fits_without_change, as_sum}
-use elaborate.builtin_keys.is_number
-use elaborate.value_arguments.is_value_type
+use print.types.{empty_solver, fits_without_change, as_sum}
+use print.types.is_number
+use print.types.is_value_type
 
 /// Where an expression stands, for what its place changes in how it is
 /// written.

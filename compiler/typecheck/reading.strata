@@ -1,15 +1,119 @@
 //! Reads stored interfaces into `Meanings`: the names of a dependency's module, and what each of its definitions is.
 
-use elaborate.read.entries_of
-use elaborate.world.no_key
-use interning.table.NodeId as TypeId
+use interning.table.{NodeId as TypeId}
 use stored.types.structural_id
 use syntax.number.nodes
 use syntax.program.PackageModule
-use syntax.tree.{AnyValue, Atom, Block, Constant, Construct, Contract, Definition, Expression, Extern, Field, Function, FunctionType, Global, GlobalVariable, Hole, Id, If, Impl, Integer, KnownType, Law, Local, Match, ModulePath, Named, Parameter, RecordLiteral, RecordType, Refinement, SelfType, Small, SumType, TupleType, TypeApplication, TypeDefinition, TypeParameter}
+use syntax.tree.{
+  AnyValue,
+  Atom,
+  Block,
+  Constant,
+  Construct,
+  Contract,
+  Definition,
+  Expression,
+  Extern,
+  Field,
+  Function,
+  FunctionType,
+  Global,
+  GlobalVariable,
+  Hole,
+  Id,
+  If,
+  Impl,
+  Integer,
+  KnownType,
+  Law,
+  Local,
+  Match,
+  ModulePath,
+  Named,
+  Parameter,
+  RecordLiteral,
+  RecordType,
+  Refinement,
+  SelfType,
+  Small,
+  SumType,
+  TupleType,
+  TypeApplication,
+  TypeDefinition,
+  TypeParameter,
+}
 use syntax.walk.{TypeParameterNode, unplaced}
-use typecheck.meanings.{AtomPayload, Bound, ConditionBound, ConstantMeaning, ConstantMeant, ConstantStorage, ContractBound, ContractMeaning, ContractMeant, ContractMethod, DeriveBound, DistinctShape, FieldMeaning, FreeFunction, FunctionHome, FunctionMeaning, FunctionMeant, FunctionShape, GlobalStorage, ImplMeaning, ImplMethod, Meanings, MemberBound, MemberMeaning, MemberMeant, MethodName, ModelMeaning, MutableGlobalStorage, ParameterMeaning, Payload, PresentBound, PrimitiveShape, RecordBound, RecordPayload, RecordShape, RefinementShape, Shape, SumBound, SumShape, Supercontract, TuplePayload, TupleShape, TypeMeaning, TypeMeant, WrapperPayload, generic_arguments, keep_meaning, keep_name, name_of}
-use typecheck.type_forms.{AnyValueForm, FieldForm, FunctionForm, GenericForm, NamedForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, Types, ValueForm, form_of, keep_predicate, named_type, new_predicate, type_for}
+use typecheck.meanings.{
+  AtomPayload,
+  Bound,
+  ConditionBound,
+  ConstantMeaning,
+  ConstantMeant,
+  ConstantStorage,
+  ContractBound,
+  ContractMeaning,
+  ContractMeant,
+  ContractMethod,
+  DeriveBound,
+  DistinctShape,
+  FieldMeaning,
+  FreeFunction,
+  FunctionHome,
+  FunctionMeaning,
+  FunctionMeant,
+  FunctionShape,
+  GlobalStorage,
+  ImplMeaning,
+  ImplMethod,
+  Meanings,
+  MemberBound,
+  MemberMeaning,
+  MemberMeant,
+  MethodName,
+  ModelMeaning,
+  MutableGlobalStorage,
+  ParameterMeaning,
+  Payload,
+  PresentBound,
+  PrimitiveShape,
+  RecordBound,
+  RecordPayload,
+  RecordShape,
+  RefinementShape,
+  Shape,
+  SumBound,
+  SumShape,
+  Supercontract,
+  TuplePayload,
+  TupleShape,
+  TypeMeaning,
+  TypeMeant,
+  WrapperPayload,
+  generic_arguments,
+  keep_meaning,
+  keep_name,
+  name_of,
+}
+use typecheck.names.{entries_of, no_key}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FieldForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  ParameterForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  Types,
+  ValueForm,
+  form_of,
+  keep_predicate,
+  named_type,
+  new_predicate,
+  type_for,
+}
 
 /// What reading a stored type needs: the node index of each type parameter in scope, every type parameter of the definition with its index, and what `Self` is.
 type Scope = { binders: []usize, self_type: TypeId?, all: [](usize, TypeParameter) }
@@ -338,7 +442,7 @@ fn read_shape(
       _ => RefinementShape { base: stored_type(mut _types, meanings, within, expression: refined) },
     },
     Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. } => FunctionShape {
-      value: Some(value),
+      value: value,
     },
     _ => {
       base := stored_type(mut _types, meanings, within, expression: value)

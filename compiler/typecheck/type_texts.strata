@@ -1,25 +1,25 @@
 //! A type as a message writes it.
 
-use syntax.sugar.{IntegerSpelling, integer_spelled}
-use syntax.tree.{Id, Plain, Mutable, Capability}
 use interning.table.{NodeId as TypeId}
-use elaborate.builtin_keys.CoreKeys
-use typecheck.type_forms.{
-  Types,
-  NamedForm,
-  RecordForm,
-  TupleForm,
-  SumForm,
-  FunctionForm,
-  RefinedForm,
-  GenericForm,
-  ValueForm,
-  AnyValueForm,
-  OpenForm,
-  form_of,
-}
+use syntax.sugar.{IntegerSpelling, integer_spelled}
+use syntax.tree.{Capability, Id, Mutable, Plain}
+use typecheck.builtin_keys.CoreKeys
 use typecheck.meanings.{Meanings, name_of}
 use typecheck.relations.{arithmetic_value, is_arithmetic}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  Types,
+  ValueForm,
+  form_of,
+}
 
 /// A type's text; `generics` names the type parameters in scope.
 pub fn type_text(types: Types, meanings: Meanings, generics: []String, type_: TypeId) -> String {
