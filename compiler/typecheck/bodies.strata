@@ -59,6 +59,7 @@ fn checked_body(mut state: State, job: BodyJob) -> Expression {
   state.self_type = job.self_type
   state.in_contract = job.in_contract
   state.locals = job.locals
+  state.stored_here = Dict {}
   state.linear = []
   hold_replies(mut state, locals_before: 0)
   hold_parameters(mut state)

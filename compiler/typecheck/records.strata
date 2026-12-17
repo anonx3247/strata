@@ -377,6 +377,7 @@ pub fn known_type_parameter(
   match found {
     Some(at) => {
       state.generics = changed
+      state.stored_here = Dict {}
       type_for(mut state.solver.types, form: GenericForm { index: at })
     },
     None => {

@@ -52,6 +52,16 @@ fn first_difference(earlier, new: PackageModule, left, right: Definition) -> Str
   hidden_difference(left: walk.DefinitionNode(left), right: walk.DefinitionNode(right), around: "") or "the same lines"
 }
 
+/// A node as a difference names it.
+fn shown(node: walk.Node) -> String {
+  match node {
+    walk.ExpressionNode(expression) => expression_text(names: Dict {}, expression) + " " + type_text(names: Dict {}, declared: expression),
+    walk.ParameterNode(parameter) => f"a parameter {parameter.id.debug()}",
+    walk.FieldNode(field) => f"a field {field.id.debug()}",
+    _ => "a part",
+  }
+}
+
 /// Where two trees with the same lines differ: inside a type, its predicates too.
 fn hidden_difference(left, right: walk.Node, around: String) -> String? {
   match (left, right) {
@@ -86,7 +96,7 @@ fn hidden_difference(left, right: walk.Node, around: String) -> String? {
   }
   for (one, other) in ours.zip(theirs) {
     if one != other {
-      return hidden_difference(left: one, right: other, around) or f"{around}: a part differs"
+      return hidden_difference(left: one, right: other, around) or f"{around}: {shown(one)} / {shown(other)}"
     }
   }
   None

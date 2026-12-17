@@ -3,7 +3,7 @@
 use interning.table.NodeId as TypeId
 use syntax.tree.{Argument, Arm, Call, Clause, Definition, Expression, ExpressionForm, Field, Id, NO_MODULE, Parameter, Pattern, RaceArm, SelectArm, Statement, Static, TypeParameter}
 use syntax.walk.{Rewrite, map_arm, map_clause, map_definition, map_expression, map_field, map_parameter, map_pattern, map_race_arm, map_select_arm, map_statement, map_type_parameter}
-use typecheck.meanings.{ConditionBound, ContractBound, DeriveBound, MemberBound, PresentBound, RecordBound, SumBound, name_of}
+use typecheck.meanings.{Bound, ConditionBound, ContractBound, DeriveBound, MemberBound, PresentBound, RecordBound, SumBound, name_of}
 use typecheck.memory.owned_contents
 use typecheck.questions.{ImplChoice, condition_allows, crosses_tasks, default_literals, impls_taking, is_record_kind, literal_fits, literal_text, machine_integer, meets, members_shown, parameter_keys}
 use typecheck.relations.settled
@@ -306,4 +306,20 @@ fn closed_target(closing: Closing, form: ExpressionForm) -> ExpressionForm {
     },
     _ => form,
   }
+}
+
+/// Bounds with each node left open in their conditions given its type.
+pub fn closed_conditions(mut state: State, bounds: [][]Bound) -> [][]Bound {
+  finish_checks(mut state)
+  if state.open_nodes.len() == 0 && state.deferred.len() == 0 {
+    return bounds
+  }
+  closing := closing_of(mut state)
+  [[match bound {
+    ConditionBound { condition, binders } => ConditionBound {
+      condition: closing.expression(condition),
+      binders,
+    },
+    _ => bound,
+  } for bound in of_parameter] for of_parameter in bounds]
 }
