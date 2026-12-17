@@ -1,6 +1,6 @@
 //! Landing pads of a counted routine (SPEC.md 9.2, unwinding): for each call that may unwind, the holders its frame lets go of when the call does.
 
-use backend.mir.slot_flow.{grouped, copy_row, empty_rows, row_slots}
+use backend.mir.slot_flow.{Grouped, grouped, copy_row, empty_rows, row_slots}
 use backend.mir.{
   Program,
   Operation,
@@ -97,12 +97,13 @@ pub fn program_unwinds(program: Program) -> Unwinds {
   foreign := set([function.name for function in program.externs])
   stopping := foreign_named(program, symbols: stopping_symbols())
   cancelling := stopping.difference(foreign_named(program, symbols: panicking_symbols()))
+  (calm, uncancelled) := calm_routines(program, foreign, stopping, cancelling)
   Unwinds {
     foreign,
     stopping,
     cancelling,
-    calm: calm_routines(program, foreign, stopping),
-    uncancelled: calm_routines(program, foreign, stopping: cancelling),
+    calm,
+    uncancelled,
     reached_by_supervised: supervised_reach(program),
   }
 }
@@ -201,8 +202,11 @@ pub fn may_unwind_at(code: Code, at: usize, foreign, stopping, calm: Set[String]
   }
 }
 
-/// The routines of `program` that never stop the running task: the largest set of them none of whose calls may unwind (`may_unwind`) when the set is `calm`. A routine not in the program (a library's) or reached through an address may stop.
-pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[String] {
+/// The routines of `program` that never stop the running task, with `stopping` and with `cancelling` as the foreign functions that stop it, from one walk of the program: each the largest set of them none of whose calls may unwind (`may_unwind`) when the set is `calm`. A routine not in the program (a library's) or reached through an address may stop.
+pub fn calm_routines(
+  program: Program,
+  foreign, stopping, cancelling: Set[String],
+) -> (Set[String], Set[String]) {
   count := program.functions.len()
   mut position_of: Dict[String, usize] = Dict {}
   mut index: usize = 0
@@ -212,8 +216,10 @@ pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[St
   }
   all := set([routine.header.name for routine in program.functions])
   mut stops := filled_list(count, item: false)
+  mut cancels := filled_list(count, item: false)
   mut edges: [](usize, usize) = []
   mut pending: []usize = []
+  mut cancel_pending: []usize = []
   index = 0
   for routine in program.functions {
     for block_at in 0..block_count(code: routine) {
@@ -221,6 +227,11 @@ pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[St
         if !stops.item(index) && may_unwind_at(code: routine, at, foreign, stopping, calm: all) {
           stops[index] = true
           mut pending.push(index)
+        }
+        if !cancels.item(index)
+          && may_unwind_at(code: routine, at, foreign, stopping: cancelling, calm: all) {
+          cancels[index] = true
+          mut cancel_pending.push(index)
         }
         if opcode_at(code: routine, at) == CallNamedOpcode {
           match position_of.get(name_at(code: routine, number: first_of(code: routine, at))) {
@@ -235,25 +246,35 @@ pub fn calm_routines(program: Program, foreign, stopping: Set[String]) -> Set[St
     index += 1
   }
   callers := grouped(count, pairs: edges)
-  while pending.len() > 0 {
-    callee := mut pending.pop() or break
-    for at in callers.starts.item(callee)..callers.starts.item(callee + 1) {
-      caller := callers.items.item(at)
-      if !stops.item(caller) {
-        stops[caller] = true
-        mut pending.push(caller)
-      }
-    }
-  }
+  spread_to_callers(callers, marks: mut stops, mut pending)
+  spread_to_callers(callers, marks: mut cancels, pending: mut cancel_pending)
   mut calm: Set[String] = Set {}
+  mut uncancelled: Set[String] = Set {}
   index = 0
   for routine in program.functions {
     if !stops.item(index) {
       mut calm.insert(routine.header.name)
     }
+    if !cancels.item(index) {
+      mut uncancelled.insert(routine.header.name)
+    }
     index += 1
   }
-  calm
+  (calm, uncancelled)
+}
+
+/// Marks each caller, through any number of calls, of a routine in `pending`.
+fn spread_to_callers(callers: Grouped, mut marks: []Bool, mut pending: []usize) {
+  while pending.len() > 0 {
+    callee := mut pending.pop() or break
+    for at in callers.starts.item(callee)..callers.starts.item(callee + 1) {
+      caller := callers.items.item(at)
+      if !marks.item(caller) {
+        marks[caller] = true
+        mut pending.push(caller)
+      }
+    }
+  }
 }
 
 /// The holders a cleanup drops of one value or slot `held` of kind `kind`: itself, or each counted word of an aggregate of a kind `parts` names.
