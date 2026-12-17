@@ -1803,7 +1803,7 @@ type Patch[T: Record] = Record {
 - Two `mut` arguments of one call can't overlap, and a `mut` argument can't overlap another argument of the call: `f(mut xs[i], len(xs))` is an error; bind `n := len(xs)` first.
 - No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
 - **Mutability belongs to the variable**. A `mut` variable reaches everything it holds: its fields, its elements, their fields. There is no `mut` inside a type (`List[mut T]`) or a comprehension. Fields that must never change are kept so by the type's API, not by a mark.
-- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument refers to the list, changed by the callee, and set back with `Index.set` after the call.
+- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument refers to the list, changed by the callee, and set back with `Index.set` after the call. The key is worked out once, before the call, and so are the keys and the value of an assignment inside an element (`xs[f()] += v`, `grid[r][c] = v`): nothing reads the list while the element is out of it.
 - `Ref[T]` and `Weak[T]` are section 10's, and so is `Owned[T]` (section 10.7), whose moves are written `move x` and checked by the same path analysis as section 9.3's duty to close.
 
 ### 6.12 Laws
@@ -2174,7 +2174,7 @@ A verdict "proven" rests on:
 - the contracts of core's runtime externs (`core.runtime`), and of any extern a proof relies on;
 - the `assumed` contracts of capability code (section 8.1);
 - the compiler, for compiling what was proven;
-- the store, for the kernel's base library (user, 2026-12-16): the library every kernel proof starts from (counting, division, places, natural counts, lists) is checked by `kernel_core` once per prover hash and kept in `~/.cache/strata/store` as `kernel-library-HASH`. A later run with the same prover hash reads it back without checking it again, so a verdict rests on the store's file being the one an earlier run of this prover wrote. `STRATA_STORE=off` checks it each run.
+- the store, for the kernel's base library (user, 2026-12-16): the library every kernel proof starts from (counting, division, places, natural counts, lists) is checked by `kernel_core` once per kernel hash and core hash and kept in `~/.cache/strata/store` as `kernel-library-KERNEL-CORE`. A later run with the same kernel and core reads it back without checking it again, so a verdict rests on the store's file being the one an earlier run of this kernel wrote. A rebuild starts from the proofs and checks kept in the store, so only lemmas whose proofs are missing are searched again. `STRATA_STORE=off` checks it each run.
 
 Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges' join, the soundness of each operation on them) are proven by the kernel alone, `verify --rung kernel`, with written proofs. So its soundness rests on `kernel_core`, never on itself or on Z3. In the model its laws are stated over (user, 2026-12-12), a world reads the variable named `""`, the one that stands for zero, as 0 always (`value_in`, `agrees`), so no law needs a premise that a world gives it 0.
 

@@ -102,6 +102,63 @@ pub type ImplEntry = {
   pub for_derives: Bool = false,
 }
 
+/// The keys of the types, members and contracts of core the compiler reads by name; None for one the program's core does not declare.
+pub type CoreKeys = {
+  pub allocator:       Id? = None,
+  pub array:           Id? = None,
+  pub atomic_heap:     Id? = None,
+  pub brain_float16:   Id? = None,
+  pub bool:            Id? = None,
+  pub buffer:          Id? = None,
+  pub chunk:           Id? = None,
+  pub chunks:          Id? = None,
+  pub cstring:         Id? = None,
+  pub deadline:        Id? = None,
+  pub debug:           Id? = None,
+  pub dict:            Id? = None,
+  pub display:         Id? = None,
+  pub eq:              Id? = None,
+  pub err_member:      Id? = None,
+  pub float16:         Id? = None,
+  pub float32:         Id? = None,
+  pub float64:         Id? = None,
+  pub false_atom:      Id? = None,
+  pub field_type:      Id? = None,
+  pub freezing_heap:   Id? = None,
+  pub frozen_region:   Id? = None,
+  pub hash:            Id? = None,
+  pub int:             Id? = None,
+  pub list:            Id? = None,
+  pub mask:            Id? = None,
+  pub member:          Id? = None,
+  pub mutex_token:     Id? = None,
+  pub never:           Id? = None,
+  pub none_atom:       Id? = None,
+  pub option:          Id? = None,
+  pub ord:             Id? = None,
+  pub out_of_range:    Id? = None,
+  pub own_heap:        Id? = None,
+  pub owned:           Id? = None,
+  pub panic:           Id? = None,
+  pub ptr:             Id? = None,
+  pub range:           Id? = None,
+  pub range_inclusive: Id? = None,
+  pub real:            Id? = None,
+  pub receiver:        Id? = None,
+  pub ref:             Id? = None,
+  pub resource:        Id? = None,
+  pub result:          Id? = None,
+  pub sealed_heap:     Id? = None,
+  pub set_type:        Id? = None,
+  pub some_member:     Id? = None,
+  pub string:          Id? = None,
+  pub sum:             Id? = None,
+  pub task_type:       Id? = None,
+  pub true_atom:       Id? = None,
+  pub type_type:       Id? = None,
+  pub vector:          Id? = None,
+}
+
 pub type Index = {
   /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
   pub table:   Modules,
@@ -112,6 +169,8 @@ pub type Index = {
   pub impls: Dict[Id, []ImplEntry],
   /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a contract's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
   pub named: Dict[String, Id],
+  /// The keys of core's names, as `named` gives them.
+  pub core: CoreKeys = CoreKeys {},
   /// The name each key was declared with.
   pub names: Dict[Id, String],
   /// The packages whose capabilities the runtime gives `main`: std, and each foreign library's binding (SPEC.md 6.9, 11.2).
@@ -593,6 +652,7 @@ pub fn build_index(_packages: []Package) -> Index {
     }
   }
   index.next_tag = tags.next
+  index.core = core_keys(named: index.named)
   index
 }
 
@@ -661,6 +721,65 @@ noalloc fn plain_base(_type: Expression) -> Expression {
   match _type.form {
     Refinement { base, .. } => plain_base(base),
     _ => _type,
+  }
+}
+
+/// The keys `named` gives core's names.
+fn core_keys(named: Dict[String, Id]) -> CoreKeys {
+  CoreKeys {
+    allocator: named.get("core:allocator.Allocator"),
+    array: named.get("core:collections.Array"),
+    atomic_heap: named.get("core:allocator.AtomicHeap"),
+    brain_float16: named.get("core:numbers.bf16"),
+    bool: named.get("core:types.Bool"),
+    buffer: named.get("core:collections.Buffer"),
+    chunk: named.get("core:simd.Chunk"),
+    chunks: named.get("core:simd.Chunks"),
+    cstring: named.get("core:foreign.CString"),
+    deadline: named.get("core:channel.Deadline"),
+    debug: named.get("core:text.Debug"),
+    dict: named.get("core:collections.Dict"),
+    display: named.get("core:text.Display"),
+    eq: named.get("core:ops.Eq"),
+    err_member: named.get("core:types.Err"),
+    float16: named.get("core:numbers.f16"),
+    float32: named.get("core:numbers.f32"),
+    float64: named.get("core:numbers.f64"),
+    false_atom: named.get("core:types.False"),
+    field_type: named.get("core:types.Field"),
+    freezing_heap: named.get("core:allocator.FreezingHeap"),
+    frozen_region: named.get("core:memory.FrozenRegion"),
+    hash: named.get("core:numbers.Hash"),
+    int: named.get("core:numbers.Int"),
+    list: named.get("core:collections.List"),
+    mask: named.get("core:simd.Mask"),
+    member: named.get("core:types.Member"),
+    mutex_token: named.get("core:memory.MutexToken"),
+    never: named.get("core:types.Never"),
+    none_atom: named.get("core:types.None"),
+    option: named.get("core:types.Option"),
+    ord: named.get("core:ops.Ord"),
+    out_of_range: named.get("core:numbers.OutOfRange"),
+    own_heap: named.get("core:allocator.OwnHeap"),
+    owned: named.get("core:memory.Owned"),
+    panic: named.get("core:errors.panic"),
+    ptr: named.get("core:foreign.Ptr"),
+    range: named.get("core:collections.Range"),
+    range_inclusive: named.get("core:collections.RangeInclusive"),
+    real: named.get("core:numbers.Real"),
+    receiver: named.get("core:channel.Receiver"),
+    ref: named.get("core:memory.Ref"),
+    resource: named.get("core:resource.Resource"),
+    result: named.get("core:types.Result"),
+    sealed_heap: named.get("core:allocator.SealedHeap"),
+    set_type: named.get("core:collections.Set"),
+    some_member: named.get("core:types.Some"),
+    string: named.get("core:text.String"),
+    sum: named.get("core:types.Sum"),
+    task_type: named.get("core:task.Task"),
+    true_atom: named.get("core:types.True"),
+    type_type: named.get("core:types.Type"),
+    vector: named.get("core:simd.Vector"),
   }
 }
 

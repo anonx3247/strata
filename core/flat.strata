@@ -199,6 +199,95 @@ pub fn stored_type(type_: Type, family: []Type) -> Type {
   }
 }
 
+/// How a field of a node kind holds family ids: one id, an id that may be absent, or a list of them.
+pub type ReferenceShape =
+  | OneReference
+  | OptionalReference
+  | ListReference
+
+/// The fields of `kind` that hold family ids in the shape `shape`, each with its stored type.
+pub fn reference_fields(kind: Type, family: []Type, shape: ReferenceShape) -> []Field {
+  reference_fields_from(
+    fields: fields_in_family(kind, types: family),
+    at:     0,
+    family,
+    shape,
+    found: [],
+  )
+}
+
+/// `found` and the fields of `fields` from its place `at` on that hold family ids in the shape `shape`.
+fn reference_fields_from(
+  fields: []Field,
+  at: usize,
+  family: []Type,
+  shape: ReferenceShape,
+  found: []Field,
+) -> []Field {
+  match fields.get(at) {
+    Some(f) => reference_fields_from(
+      fields,
+      at: at + 1,
+      family,
+      shape,
+      found: if in_family(type_: f.type_, family) && shape_of(type_: f.type_) == shape {
+        [
+          found,
+          [Field { name: f.name, type_: stored_type(type_: f.type_, family), public: true }],
+        ].flat_map(part -> part)
+      } else {
+        found
+      },
+    ),
+    None => found,
+  }
+}
+
+/// How a field of a family type holds its ids.
+fn shape_of(type_: Type) -> ReferenceShape {
+  if type_.name == "Option" {
+    OptionalReference
+  } else if type_.name == "List" {
+    ListReference
+  } else {
+    OneReference
+  }
+}
+
+/// A stored field read as the family ids it holds (SPEC.md 12.13): an id, an id plus 1, or a range of children.
+pub contract StoredReference {
+  /// The ids the field holds, `children` the tree's list of children ids.
+  fn referenced(self, children: []u32) -> []u32
+}
+
+impl StoredReference for u32 {
+  fn referenced(self, children: []u32) -> []u32 {
+    [self]
+  }
+}
+
+impl StoredReference for Children {
+  fn referenced(self, children: []u32) -> []u32 {
+    start := self.start.to_int()
+    [children[at] for at in start..start + self.count.to_int()]
+  }
+}
+
+/// The fields of the node kind `K` that hold one family id.
+pub type IdReferences[T, K, Kept] = Record {
+  fields: reference_fields(kind: K, family: family(root: T, kept: Kept), shape: OneReference),
+}
+
+/// The fields of the node kind `K` that hold a family id plus 1, 0 for none.
+pub type OptionalReferences[T, K, Kept] = Record {
+  fields: reference_fields(kind: K, family: family(root: T, kept: Kept), shape: OptionalReference),
+}
+
+/// The fields of the node kind `K` that hold a range of `children`.
+pub type ListReferences[T, K, Kept] = Record {
+  fields: reference_fields(kind: K, family: family(root: T, kept: Kept), shape: ListReference),
+}
+
 /// A row of the node kind `K`'s table: its fields (`node_fields`), each as `stored_type` stores it.
 pub type Row[T, K, Kept] = Record { fields: stored_fields(kind: K, root: T, kept: Kept) }
 
@@ -297,6 +386,66 @@ impl[T, Kept] Flat[T, Kept] {
       mut self.children.push(id)
     }
     Children { start, count: u32(ids.len()) except 0 }
+  }
+  /// The family ids node `id`'s row holds: its fields of one id, then the ids its optional fields hold, then each id of its list fields' ranges.
+  pub fn references(self, id: u32) -> []u32 {
+    kind := self.kinds[usize(id)].to_int()
+    row_place := usize(self.rows[usize(id)])
+    mut found: []u32 = []
+    mut place := 0
+    for k in node_kinds(root: T, kept: Kept) {
+      if place == kind {
+        for table in Tables[T, Kept].fields {
+          if table.name == k.name {
+            for f in IdReferences[T, k, Kept].fields {
+              mut found.append(
+                f.get(table.get(self.tables)[row_place]).referenced(children: self.children),
+              )
+            }
+            for f in OptionalReferences[T, k, Kept].fields {
+              for held in f.get(table.get(self.tables)[row_place]).referenced(
+                children: self.children,
+              ) {
+                if held > 0 {
+                  mut found.push(held - 1)
+                }
+              }
+            }
+            for f in ListReferences[T, k, Kept].fields {
+              mut found.append(
+                f.get(table.get(self.tables)[row_place]).referenced(children: self.children),
+              )
+            }
+          }
+        }
+      }
+      place += 1
+    }
+    found
+  }
+  /// The first node of node `id`'s subtree: in a tree pushed children first, the subtree is the ids from it up to `id`.
+  pub fn first_descendant(self, id: u32) -> u32 {
+    mut at := id
+    mut lowest := self.references(id: at).fold(
+      start:   at,
+      combine: (low, other) -> if other < low {
+        other
+      } else {
+        low
+      },
+    )
+    while lowest < at {
+      at = lowest
+      lowest = self.references(id: at).fold(
+        start:   at,
+        combine: (low, other) -> if other < low {
+          other
+        } else {
+          low
+        },
+      )
+    }
+    at
   }
   /// The ids a list field's range holds.
   pub fn children_of(self, range: Children) -> []u32 {

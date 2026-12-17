@@ -193,6 +193,9 @@ pub fn is_closed(type_: Expression) -> Bool {
   match type_.form {
     Local { .. } => false,
     Hole { .. } => false,
+    Global { .. } => true,
+    TypeApplication { generic, arguments } => is_closed(type_: generic)
+      && arguments.all(argument -> is_closed(type_: argument)),
     _ => children(ExpressionNode(type_)).all(child -> match child {
       ExpressionNode(inner) => is_closed(type_: inner),
       _ => true,

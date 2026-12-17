@@ -134,7 +134,7 @@ pub fn goal_name() -> String {
 /// The assertions of a query: each fact once under its name, then the goal negated.
 pub fn assertions_of(mut terms: Terms, facts: []Fact, goal: TermId) -> []Assertion ! TermError {
   mut assertions: []Assertion = []
-  mut names: []String = []
+  mut names: Set[String] = Set {}
   for fact in facts {
     if !has_term(terms, id: fact.term) {
       return NoSuchTerm { id: fact.term }
@@ -144,7 +144,7 @@ pub fn assertions_of(mut terms: Terms, facts: []Fact, goal: TermId) -> []Asserti
       return NotASymbol { name }
     }
     if !names.contains(name) {
-      mut names.push(name)
+      mut names.insert(name)
       mut assertions.push(Assertion { name, term: fact.term })
     }
   }
@@ -154,7 +154,7 @@ pub fn assertions_of(mut terms: Terms, facts: []Fact, goal: TermId) -> []Asserti
     }
     name := fact_name(terms, fact: Fact { origin: prefix_item_origin(), stamp: "", term: instance })
     if !names.contains(name) {
-      mut names.push(name)
+      mut names.insert(name)
       mut assertions.push(Assertion { name, term: instance })
     }
   }

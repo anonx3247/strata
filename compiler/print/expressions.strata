@@ -267,8 +267,8 @@ pub type FieldLine = { pub written: Document, pub lined: Bool }
 type LaterFields = { fields: []Field, start: usize }
 
 /// A place read back from the statements it is assigned through, as its
-/// text, and the value assigned.
-type PlaceRead = { place: String, value: Placed, steps: Int }
+/// text, the value assigned, and whether its keys are `steady_keys`.
+type PlaceRead = { place: String, value: Placed, steady: Bool }
 
 /// An operand looser than its place takes is written in parentheses
 /// (SPEC.md section 2.5).
@@ -765,12 +765,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       }
       Sequence([base, Words(f".{index}")])
     },
-    Block { .. } => element_argument_form(site, part, place) or block_form(
-      site,
-      part,
-      place,
-      lined: true,
-    ),
+    Block { .. } => element_argument_form(site, part, place) or {
+      bound_keys_call(site, part, place) or block_form(site, part, place, lined: true)
+    },
     If { condition, then, otherwise } => if_form(site, part, place, condition, then, otherwise),
     Match { subject, name, arms } => {
       mut head: []Document = [
@@ -2697,12 +2694,8 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
               + keys_text(site: plain, keys: set.keys, around)
               + "]"
             match read(site: plain, part: set.value, chained: false) {
-              Infix { symbol, left, right, .. } => if flat_text(
-                site:  plain,
-                part:  left,
-                place: around,
-              )
-                == place_text
+              Infix { symbol, left, right, .. } => if steady_keys(site: plain, keys: set.keys)
+                && flat_text(site: plain, part: left, place: around) == place_text
                 && !site.settings.types
                 && (symbol == "+"
                   || symbol == "-"
@@ -2744,6 +2737,10 @@ fn bare_statement(site: Site, statement: Statement, start: usize, place: Place) 
           None => (),
         }
         match nested_place_form(typed_site: site, part, around) {
+          Some(written) => return written,
+          None => (),
+        }
+        match bound_keys_form(site, part, around) {
           Some(written) => return written,
           None => (),
         }
@@ -3611,12 +3608,12 @@ fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
             return None
           }
           heads := halves.item(0).split("mut ")
-          if heads.len() != 2 || heads.item(0) != "" {
+          if heads.len() < 2 || heads.item(0) != "" {
             return None
           }
           Sequence(
             [
-              Words(heads.item(1) + " += "),
+              Words(join(parts: heads.drop(1), separator: "mut ") + " += "),
               expression(site, part: placed(written: more, start: start + 1), place: around),
             ],
           )
@@ -3634,7 +3631,8 @@ fn printed_as_assignment(site: Site, part: Placed, around: Place) -> Bool {
     && (read_index_set(site, part) != None
       || appended_form(site, part, around) != None
       || taken_match_form(site, part, around) != None
-      || nested_place_form(typed_site: site, part, around) != None)
+      || nested_place_form(typed_site: site, part, around) != None
+      || bound_keys_form(site, part, around) != None)
 }
 
 /// `xs[k] = match xs[k] { … }` read back from the block that takes the item out with `Index.lend` and matches it.
@@ -3680,10 +3678,20 @@ fn taken_match_form(site: Site, part: Placed, around: Place) -> Document? {
 }
 
 fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document? {
-  site := without_types(typed_site)
   match part.written.form {
     Block { statements, result } => {
-      if !is_unit(result) || statements.len() == 0 {
+      if !is_unit(result) {
+        return None
+      }
+      (through, count) := match with_leading_values(
+        site: typed_site,
+        statements,
+        start: part.start,
+      ) {
+        Some((found, given, _)) => (found, given),
+        None => (typed_site, 0),
+      }
+      if statements.len() < count + 3 {
         return None
       }
       mut starts: []usize = []
@@ -3692,170 +3700,214 @@ fn nested_place_form(typed_site: Site, part: Placed, around: Place) -> Document?
         mut starts.push(next)
         next += statement_size(statement)
       }
-      place_read := read_place(site, statements, starts, index: 0, around)?
-      if place_read.steps == 0 {
-        return None
+      site := without_types(through)
+      place_read := read_place(
+        site,
+        statements,
+        starts,
+        first: count,
+        end:   statements.len(),
+        around,
+      )?
+      value := match place_read.value.written.form {
+        Local { binder } => match through.inlined.get(binder) {
+          Some(given) => placed(written: given.value, start: given.start),
+          None => place_read.value,
+        },
+        _ => place_read.value,
       }
-      match read(site, part: place_read.value, chained: false) {
-        Infix { symbol, left, right, .. } => if flat_text(site, part: left, place: around)
-          == place_read.place
+      match read(site, part: value, chained: false) {
+        Infix { symbol, left, right, .. } => if place_read.steady
+          && flat_text(site, part: left, place: around) == place_read.place
           && !typed_site.settings.types
           && (symbol == "+" || symbol == "-" || symbol == "*" || symbol == "/" || symbol == "%") {
           return Sequence(
             [
               Words(place_read.place + " " + symbol + "= "),
-              expression(site: typed_site, part: right, place: around),
+              expression(site: through, part: right, place: around),
             ],
           )
         },
         _ => (),
       }
       Sequence(
-        [
-          Words(place_read.place + " = "),
-          expression(site: typed_site, part: place_read.value, place: around),
-        ],
+        [Words(place_read.place + " = "), expression(site: through, part: value, place: around)],
       )
     },
     _ => None,
   }
 }
 
-/// The place the statements from `index` on assign, and the value: the
-/// statements a nested place is stored as (SPEC.md section 2.8), read from
-/// the inside out. A copy of a place under a binder no program named, an
-/// element set in it, then the copy assigned back to that place.
+/// The place the statements from `first` up to `end` assign, and the value: the statements a nested place is stored as (SPEC.md 2.8). An element taken out under a binder no program named, the assignment inside it, then the element set back.
 fn read_place(
   site: Site,
   statements: []Statement,
   starts: []usize,
-  index: usize,
+  first, end: usize,
   around: Place,
 ) -> PlaceRead? {
-  statement := statements.get(index)?
-  start := starts.get(index) or 0
-  is_last := index + 1 == statements.len()
-  match statement {
-    Bind { pattern, value: copied } => {
-      match pattern.form {
-        Binding { .. } => if local_name(site, index: start) != None {
-          return None
-        },
-        _ => return None,
-      }
-      set := match statements.get(index + 1) {
-        Some(Evaluate { value: setting }) => read_index_set(
-          site,
-          part: placed(written: setting, start: starts.get(index + 1) or 0),
-        )?,
-        _ => return None,
-      }
-      if root_binder(set.base.written) != Some(start) {
-        return None
-      }
-      outer := read_place(site, statements, starts, index: index + 2, around)?
-      copied_text := lent_place_text(
-        site,
-        part:  placed(written: copied, start: start + 1),
-        place: around,
-      )
-      match outer.value.written.form {
-        Local { binder } => if binder != start || outer.place != copied_text {
-          return None
-        },
-        _ => return None,
-      }
-      through_updates(
-        site,
-        read_: PlaceRead {
-          place: flat_text(
-            site:  writing_as(site, binder: start, text: copied_text),
-            part:  set.base,
-            place: around,
-          )
-            + "["
-            + keys_text(site, keys: set.keys, around)
-            + "]",
+  if first >= end {
+    return None
+  }
+  statement := statements.get(first)?
+  start := starts.get(first) or 0
+  if first + 1 == end {
+    return match statement {
+      Evaluate { value: setting } => {
+        set := read_index_set(site, part: placed(written: setting, start))?
+        PlaceRead {
+          place: set_place_text(site, set, around),
           value: set.value,
-          steps: outer.steps + 1,
-        },
-        around,
-      )
-    },
-    Evaluate { value: setting } => {
-      if !is_last {
-        return None
-      }
-      set := read_index_set(site, part: placed(written: setting, start))?
-      through_updates(
-        site,
-        read_: PlaceRead {
-          place: flat_text(site, part: set.base, place: around)
-            + "["
-            + keys_text(site, keys: set.keys, around)
-            + "]",
-          value: set.value,
-          steps: 0,
-        },
-        around,
-      )
-    },
-    Assign { place: target, value } => {
-      if !is_last {
-        return None
-      }
-      through_updates(
-        site,
-        read_: PlaceRead {
-          place: flat_text(site, part: placed(written: target, start), place: around),
-          value: placed(written: value, start: start + expression_size(target)),
-          steps: 0,
-        },
-        around,
-      )
-    },
-    _ => None,
-  }
-}
-
-/// The binder a chain of field reads starts from, `b` of `b.f.g`.
-fn root_binder(_expression: Expression) -> usize? {
-  match _expression.form {
-    Local { binder } => binder,
-    FieldAccess { record, .. } => root_binder(record),
-    _ => None,
-  }
-}
-
-/// A place and the value it is given, with each record update of the place
-/// itself read as an assignment to the field: `p = { ...p, f: v }` is
-/// `p.f = v`.
-fn through_updates(site: Site, read_: PlaceRead, around: Place) -> PlaceRead {
-  record := match read_.value.written.form {
-    Construct { value, .. } => value,
-    _ => read_.value.written,
-  }
-  match record.form {
-    RecordLiteral { base, fields } => match (base, fields.get(0)) {
-      (Some(spread), Some(field)) => {
-        if fields.len() != 1
-          || flat_text(site, part: placed(written: spread, start: read_.value.start), place: around)
-            != read_.place {
-          return read_
+          steady: steady_keys(site, keys: set.keys),
         }
-        through_updates(
-          site,
-          read_: PlaceRead {
-            place: read_.place + "." + name_of_key(site, key: field.field),
-            value: placed(written: field.value, start: read_.value.start + expression_size(spread)),
-            steps: read_.steps + 1,
-          },
-          around,
-        )
       },
-      _ => read_,
+      Assign { place: target, value } => PlaceRead {
+        place: flat_text(site, part: placed(written: target, start), place: around),
+        value: placed(written: value, start: start + expression_size(target)),
+        steady: true,
+      },
+      _ => None,
+    }
+  }
+  taken := match statement {
+    Bind { pattern, value } => if changeable_binder(pattern)
+      && local_name(site, index: start) == None {
+      value
+    } else {
+      return None
     },
-    _ => read_,
+    _ => return None,
+  }
+  back := match statements.get(end - 1) {
+    Some(Evaluate { value: setting }) => read_index_set(
+      site,
+      part: placed(written: setting, start: starts.get(end - 1) or 0),
+    )?,
+    _ => return None,
+  }
+  match back.value.written.form {
+    Local { binder } => if binder != start {
+      return None
+    },
+    _ => return None,
+  }
+  taken_text := lent_place_text(site, part: placed(written: taken, start: start + 1), place: around)
+  if taken_text != set_place_text(site, set: back, around) {
+    return None
+  }
+  inner := read_place(
+    site: writing_as(site, binder: start, text: taken_text),
+    statements,
+    starts,
+    first: first + 1,
+    end:   end - 1,
+    around,
+  )?
+  if !inner.place.starts_with(taken_text) {
+    return None
+  }
+  PlaceRead { ...inner, steady: inner.steady && steady_keys(site, keys: back.keys) }
+}
+
+/// Whether a pattern is one `mut` variable.
+fn changeable_binder(_pattern: Pattern) -> Bool {
+  match _pattern.form {
+    Binding { mutable } => mutable,
+    _ => false,
+  }
+}
+
+/// The text of the place an `Index.set` sets.
+fn set_place_text(site: Site, set: sugar_readers.IndexSet, around: Place) -> String {
+  flat_text(site, part: set.base, place: around)
+    + "["
+    + keys_text(site, keys: set.keys, around)
+    + "]"
+}
+
+/// Whether the keys of a place are names, literals, fields and operators on them, or were bound before the place was read: `place = place + v` is then written `place += v`, which works each key out once.
+fn steady_keys(site: Site, keys: []Placed) -> Bool {
+  keys.all(key -> steady_key(site, key))
+}
+
+fn steady_key(site: Site, key: Placed) -> Bool {
+  match key.written.form {
+    Local { .. } | Integer { .. } | Text { .. } => true,
+    FieldAccess { record, .. } => steady_key(site, key: placed(written: record, start: key.start)),
+    _ => match read(site, part: key, chained: false) {
+      Infix { left, right, .. } => steady_key(site, key: left) && steady_key(site, key: right),
+      PrefixSign { value, .. } => steady_key(site, key: value),
+      _ => false,
+    },
+  }
+}
+
+/// A block's leading nameless bindings no program can change: the keys and the value a place or a call was given, worked out once before it. The site that prints each as its value, how many there are, and the index past them; None when the block has none.
+fn with_leading_values(site: Site, statements: []Statement, start: usize) -> (Site, usize, usize)? {
+  mut given: []Statement = []
+  mut next := start
+  for statement in statements {
+    match statement {
+      Bind { pattern, .. } => if !(pattern.form is Binding { .. })
+        || changeable_binder(pattern)
+        || local_name(site, index: next) != None {
+        break
+      },
+      _ => break,
+    }
+    mut given.push(statement)
+    next += statement_size(statement)
+  }
+  if given.len() == 0 {
+    return None
+  }
+  (through, after) := with_inlined(site, given, start)
+  (through, given.len(), after)
+}
+
+/// `xs[f()] += v`: the assignment a block that binds its keys first is the stored form of.
+fn bound_keys_form(site: Site, part: Placed, around: Place) -> Document? {
+  match part.written.form {
+    Block { statements, result } => {
+      if !is_unit(result) {
+        return None
+      }
+      (through, count, after) := with_leading_values(site, statements, start: part.start)?
+      if statements.len() != count + 1 {
+        return None
+      }
+      last := statements.get(count)?
+      match last {
+        Evaluate { value } => if !printed_as_assignment(
+          site: through,
+          part: placed(written: value, start: after),
+          around,
+        ) {
+          return None
+        },
+        Assign { .. } => (),
+        _ => return None,
+      }
+      statement_form(site: through, statement: last, start: after, place: around)
+    },
+    _ => None,
+  }
+}
+
+/// `mut xs[f()].push(v)`: the call a block that binds the lent place's keys first is the stored form of.
+fn bound_keys_call(site: Site, part: Placed, place: Place) -> Document? {
+  if site.settings.core {
+    return None
+  }
+  match part.written.form {
+    Block { statements, result } => {
+      (through, count, after) := with_leading_values(site, statements, start: part.start)?
+      if statements.len() != count {
+        return None
+      }
+      element_argument_form(site: through, part: placed(written: result, start: after), place)
+    },
+    _ => None,
   }
 }
 
