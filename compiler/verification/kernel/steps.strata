@@ -1,6 +1,7 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
 
 use verification.kernel.core.{
+  Environment,
   Term,
   Variable,
   Pi,
@@ -3337,19 +3338,43 @@ fn chained(
   }
 }
 
-/// The proof `computed` gives first for the closed `goal`, its two sides' reflexivity, when they are equal by evaluation; none otherwise. Needs no foldings.
-fn by_conversion(library: Library, goal: Goal) -> Term? {
-  environment := library.environment
-  reduced := weak_head(environment, term: goal.statement, fuel: DEFAULT_FUEL) except { return None }
+/// The reflexivity of the two sides of the closed `goal` reduced at the head: the proof `computed` gives first, when the core accepts it.
+fn reflexive_candidate(library: Library, goal: Goal) -> Term? {
+  reduced := weak_head(
+    environment: library.environment,
+    term:        goal.statement,
+    fuel:        DEFAULT_FUEL,
+  ) except { return None }
   sides := equality_sides(reduced)?
-  same := convertible(environment, left: sides.1, right: sides.2, fuel: DEFAULT_FUEL) except {
-    return None
+  apply(function: Reflexive(0), arguments: [sides.0, sides.1])
+}
+
+/// The library with the law `name` the core accepted as `defined`, its check and proof (keyed `key`) kept for the run and the store.
+fn law_kept(
+  library: Library,
+  name, key: String,
+  proof: Term,
+  defined: (Environment, usize, Theorem, String?),
+) -> (Library, Theorem) {
+  mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
+  match defined.3 {
+    Some(checked) => {
+      remember_check(library, key: checked)
+      mut larger.kept_checks.push(checked)
+    },
+    None => (),
   }
-  if same {
-    apply(function: Reflexive(0), arguments: [sides.0, sides.1])
-  } else {
-    None
+  match kept_form(library, proof) {
+    Some(kept) => {
+      match library.run {
+        Some(run) => run.proofs.lock(mut proofs -> mut proofs.insert(key, value: kept)),
+        None => (),
+      }
+      mut larger.kept_proofs.insert(key, value: kept)
+    },
+    None => (),
   }
+  (larger, defined.2)
 }
 
 /// The proof of the law keyed `key` kept in the store, else found earlier in this run.
@@ -3433,30 +3458,36 @@ pub fn proven(
     },
     None => (),
   }
-  quick := if binder_names(statement).len() == 0 && steps.len() > 0 && steps[0] is Decide(Compute) {
-    by_conversion(library, goal: whole)
-  } else {
-    None
+  if binder_names(statement).len() == 0 && steps.len() > 0 && steps[0] is Decide(Compute) {
+    match reflexive_candidate(library, goal: whole) {
+      Some(candidate) => match proven_constant_checked_before(
+        environment: library.environment,
+        statement:   statement_,
+        proof:       candidate,
+        checked:     checks_known(library),
+      ) {
+        Ok(defined) => {
+          return law_kept(library, name, key, proof: candidate, defined)
+        },
+        Err(_) => (),
+      },
+      None => (),
+    }
   }
-  proof := match quick {
-    Some(found) => found,
-    None => {
-      read := with_foldings(library, term: statement_) except error {
-        return refused_goal(library, step: name, goal: whole, error)
-      }
-      reading := Library { ...read, normal_forms: NormalForms { cell: mutex(Dict {}) } }
-      introduced(
-        library: reading,
-        goal:    whole,
-        binders: binder_names(statement),
-        steps,
-      ) except error {
-        return noted_failure(
-          error: ProofError { ...error, step: f"{name}: {error.step}" },
-          key:   failed_at,
-        )
-      }
-    },
+  read := with_foldings(library, term: statement_) except error {
+    return refused_goal(library, step: name, goal: whole, error)
+  }
+  reading := Library { ...read, normal_forms: NormalForms { cell: mutex(Dict {}) } }
+  proof := introduced(
+    library: reading,
+    goal:    whole,
+    binders: binder_names(statement),
+    steps,
+  ) except error {
+    return noted_failure(
+      error: ProofError { ...error, step: f"{name}: {error.step}" },
+      key:   failed_at,
+    )
   }
   match proven_constant_checked_before(
     environment: library.environment,
@@ -3464,27 +3495,7 @@ pub fn proven(
     proof,
     checked: checks_known(library),
   ) {
-    Ok(defined) => {
-      mut larger := with_defined(library, name, environment: defined.0, id: defined.1)
-      match defined.3 {
-        Some(checked) => {
-          remember_check(library, key: checked)
-          mut larger.kept_checks.push(checked)
-        },
-        None => (),
-      }
-      match kept_form(library, proof) {
-        Some(kept) => {
-          match library.run {
-            Some(run) => run.proofs.lock(mut proofs -> mut proofs.insert(key, value: kept)),
-            None => (),
-          }
-          mut larger.kept_proofs.insert(key, value: kept)
-        },
-        None => (),
-      }
-      (larger, defined.2)
-    },
+    Ok(defined) => law_kept(library, name, key, proof, defined),
     Err(error) => refused_goal(library, step: f"the kernel's check of {name}", goal: whole, error),
   }
 }
