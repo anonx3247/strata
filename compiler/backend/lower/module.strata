@@ -741,6 +741,8 @@ type BatchTypes = {
   machine: Dict[NodeId, ValueType],
   /// `kind_key_of` of each type read from the store, by its place.
   kind_keys: Dict[u64, KindKey] = Dict {},
+  /// `field_place`'s slots of each concrete record type, by its identity and the module reading it.
+  field_slots: Dict[(TypeIdentity, ModulePath), []FieldSlot] = Dict {},
 }
 
 /// What `kind_of` looks a type's kind up by: none for a type whose values are plain words whatever it is, else the key and the type `find_kind` works the kind out of.
@@ -6385,7 +6387,15 @@ fn field_place(mut l: Lowering, record: Expression, field: Id) -> FieldSlot {
   whole := FieldSlot { word: 1, bit: 0, width: 64, signed: false }
   match record_fields(index: l.index, source: l.source, type_: subject) {
     Some(fields) => {
-      slots := slots_held(l, record: subject, slots: slots_of_fields(l, fields))
+      key := (identity_of(subject), l.module)
+      slots := match l.batch.field_slots.get(key) {
+        Some(known) => known,
+        None => {
+          found := slots_held(l, record: subject, slots: slots_of_fields(l, fields))
+          mut l.batch.field_slots.insert(key, value: found)
+          found
+        },
+      }
       mut position: usize = 0
       for field_ in fields {
         if field_.id == field {
