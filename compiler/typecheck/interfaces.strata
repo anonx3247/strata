@@ -3,16 +3,16 @@
 use elaborate.world.{ContractEntry, MemberEntry, TypeEntry}
 use interning.table.NodeId as TypeId
 use stored.types.structural_id
-use syntax.tree.{Atom, C, Call, Capability, Clause, ClauseForm, Constant, Contract, Decreases, Definition, DefinitionForm, Ensures, Expression, ExpressionForm, Extern, Field, FieldAccess, Function, Global, GlobalVariable, Hole, Id, Impl, Invariant, Law, LawProof, Local, ModelDeclaration, ModelValue, Modifies, Mutable, Named, Parameter, Plain, RecordType, Refinement, Requires, SelfType, Static, SumType, Test, Tuple, TupleType, TypeApplication, TypeDefinition, TypeParameter, numbered_path}
+use syntax.tree.{Atom, C, Call, Capability, Clause, ClauseForm, Constant, Contract, Decreases, Definition, DefinitionForm, Ensures, Expression, ExpressionForm, Extern, Field, FieldAccess, Function, Global, GlobalVariable, Hole, Id, Impl, Invariant, Law, LawProof, Local, ModelDeclaration, ModelValue, Modifies, Mutable, Named, Parameter, Plain, RecordType, Refinement, Requires, SelfType, Static, SumType, Test, Tuple, TupleType, TypeApplication, TypeDefinition, TypeParameter, node_index, numbered_path}
 use syntax.walk.{ExpressionNode, size}
-use syntax.written.{WrittenBlock, WrittenBracket, WrittenClause, WrittenConstant, WrittenContract, WrittenDeclared, WrittenDecreases, WrittenDefinition, WrittenEnsures, WrittenExpression, WrittenExtern, WrittenField, WrittenFunction, WrittenGlobal, WrittenHole, WrittenIf, WrittenImpl, WrittenInteger, WrittenLambda, WrittenLaw, WrittenLawProof, WrittenMatch, WrittenMember, WrittenModelValue, WrittenModifies, WrittenName, WrittenOperator, WrittenParameter, WrittenRecord, WrittenRecordType, WrittenRefinement, WrittenRequires, WrittenSumType, WrittenTest, WrittenTupleType, WrittenTypeDefinition, WrittenTypeParameter, is_value_parameter_name}
-use typecheck.closing.{closed_conditions, closed_definition}
+use syntax.written.{WrittenBlock, WrittenBracket, WrittenClause, WrittenConstant, WrittenContract, WrittenDeclared, WrittenDecreases, WrittenDefinition, WrittenEnsures, WrittenExpression, WrittenExtern, WrittenField, WrittenFunction, WrittenGlobal, WrittenHole, WrittenIf, WrittenImpl, WrittenLambda, WrittenLaw, WrittenLawProof, WrittenMatch, WrittenMember, WrittenModelValue, WrittenModifies, WrittenName, WrittenParameter, WrittenRecord, WrittenRecordType, WrittenRefinement, WrittenRequires, WrittenSumType, WrittenTest, WrittenTupleType, WrittenTypeDefinition, WrittenTypeParameter, is_value_parameter_name}
+use typecheck.closing.{ParameterNumbering, UNNUMBERED, closed_definition, closed_expressions}
 use typecheck.expressions.{check, footprint_place, infer}
 use typecheck.meanings.{AtomPayload, Bound, ConditionBound, ConstantMeaning, ConstantMeant, ConstantStorage, ContractBound, ContractMeaning, ContractMeant, ContractMethod, DeriveBound, DistinctShape, FieldMeaning, FreeFunction, FunctionHome, FunctionMeaning, FunctionMeant, FunctionShape, GlobalStorage, ImplMeaning, ImplMethod, MemberBound, MemberMeaning, MemberMeant, MethodName, ModelMeaning, MutableGlobalStorage, ParameterMeaning, Payload, PresentBound, PrimitiveShape, RecordBound, RecordPayload, RecordShape, RefinementShape, Shape, Storage, SumBound, SumShape, Supercontract, TuplePayload, TupleShape, TypeMeaning, TypeMeant, WrapperPayload, contract_meaning, function_meaning, generic_arguments, meaning_of, module_of, name_of, under_capability}
 use typecheck.opening.Opened
 use typecheck.questions.{close_unknowns, compile_time_only, fields_in, is_capability, machine_integer, members_of, method_named, named_head, top}
 use typecheck.relations.{derives, head, implements, mark, undo, would_unify}
-use typecheck.state.{Generic, State, Typed, Variable, begin_definition, bind_local, boolean, core_type, count_node, document, draw_id, find_global, find_in_module, find_local, find_module, is_key, kind_type, leave_scope, make, name_node, not_built, package_of, report, require_constant_case, require_no_leading_underscore, require_snake_case, require_upper_camel, show, unbuilt, unit, variable}
+use typecheck.state.{Generic, State, Typed, Variable, begin_definition, bind_local, boolean, core_type, count_node, document, draw_id, find_global, find_in_module, find_local, find_module, is_key, kind_type, leave_scope, make, name_node, not_built, package_of, report, require_constant_case, require_no_leading_underscore, require_snake_case, require_upper_camel, show, unit, variable}
 use typecheck.type_forms.{FunctionForm, GenericForm, NamedForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, form_of, instantiated, named_type, type_for}
 use typecheck.written_types.type_node
 
@@ -84,10 +84,7 @@ pub fn has_conditions(_written: WrittenDefinition) -> Bool {
 pub fn condition_bounds(mut state: State, written: WrittenDefinition, id: Id) -> [][]Bound {
   begin_definition(mut state, id)
   read := read_type_parameters(mut state, written: type_parameters_of(written), defaults: false)
-  found := [[
-    bound for bound in parameter.bounds where bound is ConditionBound { .. }
-  ] for parameter in read]
-  closed_conditions(mut state, bounds: found)
+  [[bound for bound in parameter.bounds where bound is ConditionBound { .. }] for parameter in read]
 }
 
 /// Each definition's interface, stored: None for a test, which has no interface.
@@ -96,10 +93,6 @@ pub fn interfaces(mut state: State, opened: Opened) -> []Interface? {
   mut made: []Interface? = list_with_room(room: opened.ids.len())
   for (written, id) in opened.definitions.zip(opened.ids) {
     mut made.push(definition_interface(mut state, written, id))
-    if state.unbuilt.len() > 0 {
-      waiting := state.unbuilt
-      mut state.interface_unbuilt.insert(key: id, value: waiting)
-    }
   }
   made
 }
@@ -856,27 +849,29 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> ReadTyp
     },
   }
   conditions: []WrittenExpression = parameter.bounds.drop(1)
-  before := state.next_node
   scope_before := state.scratch
   at := state.generics.len()
   mut generic := Generic {
     name: parameter.name,
-    binder: before,
+    binder: UNNUMBERED,
     bounds: [],
     value_type: typed.type_,
   }
   mut state.generics.push(generic)
   mut nodes: []Expression = []
   if conditions.len() > 0 && !state.signatures_only {
-    generic.binder = before + conditions_size(mut state, conditions)
-    state.generics[at] = generic
     truth := boolean(mut state)
     for condition in conditions {
       mut nodes.push(check(mut state, written: condition, expected: truth))
     }
   }
   state.scratch = scope_before
+  if nodes.len() > 0 {
+    nodes = closed_expressions(mut state, expressions: nodes)
+  }
   generic.binder = count_node(mut state)
+  numbering := ParameterNumbering { binder: node_index(generic.binder.to_int()) }
+  nodes = [numbering.expression(node) for node in nodes]
   binders: []usize = [earlier.binder for earlier in state.generics.take(at)] + [generic.binder]
   mut bounds: []Bound = []
   for condition in nodes {
@@ -894,38 +889,6 @@ fn value_parameter(mut state: State, parameter: WrittenTypeParameter) -> ReadTyp
     bounds,
     type_: typed.type_,
     default: None,
-  }
-}
-
-/// How many nodes the conditions of a value parameter take: the parameter's own node comes after them and they name it.
-fn conditions_size(mut state: State, conditions: []WrittenExpression) -> usize {
-  mut counted: usize = 0
-  for condition in conditions {
-    counted += written_size(mut state, written: condition)
-  }
-  counted
-}
-
-/// The nodes a condition of a value parameter takes: literals, names, operators and their operands.
-fn written_size(mut state: State, written: WrittenExpression) -> usize {
-  match written.form {
-    WrittenOperator { operands, .. } => {
-      mut counted: usize = 1
-      for operand in operands {
-        counted += written_size(mut state, written: operand)
-      }
-      counted
-    },
-    WrittenName { .. } => 1,
-    WrittenInteger { .. } => 1,
-    _ => {
-      _ := unbuilt(
-        mut state,
-        position: written.position,
-        what:     "this condition on a value parameter",
-      )
-      1
-    },
   }
 }
 

@@ -4,7 +4,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use strata.syntax.tree.{Id, Definition, Module, NodeKey}
-use strata.syntax.program.{Package, PackageModule}
+use strata.syntax.program.{Package, PackageModule, Problem, WrittenPackage}
 use strata.elaborate.elaborate_package
 use strata.laws.elaborate.{Source, sources_in, sources_under, problem_lines, written_package}
 use strata.syntax.dump.{definition_lines, expression_text, type_text}
@@ -13,8 +13,7 @@ use strata.syntax.walk.without_places
 use strata.package.current.{load_read, read_current}
 use strata.package.loading.problem_text
 use strata.command.line.{parse_options, load_around}
-use strata.typecheck.Attempt
-use strata.typecheck.packages.attempted
+use strata.typecheck.packages.check_package
 
 /// The tables of a module that name a node of one definition.
 fn texts_of(module: Module, definition: Id) -> [](NodeKey, String) {
@@ -108,22 +107,16 @@ fn hidden_difference(left, right: walk.Node, around: String) -> String? {
 type Compared = { all: usize, same: usize, lines: []String }
 
 /// Compares one module's definitions with those the new checker wrote.
-fn compared(earlier: PackageModule, attempt: Attempt) -> Compared {
+fn compared(earlier: PackageModule, checked: []PackageModule) -> Compared {
   path := join(parts: earlier.path.path, separator: ".")
-  news := [module for module in attempt.modules where module.path == earlier.path]
+  news := [module for module in checked where module.path == earlier.path]
   mut lines: []String = []
   mut same: usize = 0
-  mut unbuilt: Dict[Id, String] = Dict {}
-  for one in attempt.unbuilt {
-    if !unbuilt.contains(one.definition) {
-      mut unbuilt.insert(key: one.definition, value: one.what)
-    }
-  }
   new := news.get(0) or {
     return Compared {
       all: earlier.module.definitions.len(),
       same: 0,
-      lines: [f"unbuilt {path}: module" for _definition in earlier.module.definitions],
+      lines: [f"missing {path}: module" for _definition in earlier.module.definitions],
     }
   }
   mut found: Dict[Id, Definition] = Dict {}
@@ -132,10 +125,9 @@ fn compared(earlier: PackageModule, attempt: Attempt) -> Compared {
   }
   for definition in without_places(module: earlier.module).definitions {
     name := f"{path}.{earlier.module.names.get(definition.id) or "impl"}#{definition.id.id}"
-    match (unbuilt.get(definition.id), found.get(definition.id)) {
-      (Some(what), _) => mut lines.push(f"unbuilt {name}: {what}"),
-      (None, None) => mut lines.push(f"missing {name}"),
-      (None, Some(other)) => if other == definition {
+    match found.get(definition.id) {
+      None => mut lines.push(f"missing {name}"),
+      Some(other) => if other == definition {
         left := texts_of(module: earlier.module, definition: definition.id)
         right := texts_of(module: new.module, definition: definition.id)
         if left == right {
@@ -165,6 +157,14 @@ fn compared(earlier: PackageModule, attempt: Attempt) -> Compared {
   Compared { all: earlier.module.definitions.len(), same, lines }
 }
 
+/// What the new checker gives: the modules, or the problems.
+fn attempted(written: WrittenPackage, dependencies: []Package) -> ([]PackageModule, []Problem) {
+  match check_package(written, dependencies) {
+    Ok(package) => (package.modules, []),
+    Err(problems) => ([], problems),
+  }
+}
+
 /// The packages a folder of samples holds, by name: each file alone, and each folder's files together.
 fn samples_of(folder: String, cap disk: Files) -> [](String, []Source) {
   mut samples: [](String, []Source) = []
@@ -189,13 +189,13 @@ fn compare_samples(folder: String, dependencies: []Package, cap console: Console
       same += 1
       continue
     }
-    attempt := attempted(written, dependencies)
-    found := problem_lines(name: "sample", sources, problems: attempt.problems)
+    (checked, problems_found) := attempted(written, dependencies)
+    found := problem_lines(name: "sample", sources, problems: problems_found)
     mut lines: []String = []
     match elaborate_package(written, dependencies) {
       Ok(earlier) => {
         for module in earlier.modules {
-          lines += compared(earlier: module, attempt).lines
+          lines += compared(earlier: module, checked).lines
         }
         lines += ["extra " + line for line in found]
       },
@@ -231,8 +231,9 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
     }
     return 2
   }
-  if options.folder.contains("samples") {
-    compare_samples(folder: options.folder, dependencies: around.packages, cap console, cap disk)
+  samples := process.variable("COMPARE_SAMPLES") or ""
+  if samples != "" {
+    compare_samples(folder: samples, dependencies: around.packages, cap console, cap disk)
     return 0
   }
   parsed := read_current(folder: options.folder, name: around.name, cap disk) except messages {
@@ -241,38 +242,38 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
     }
     return 2
   }
-  attempt := attempted(written: parsed.read.written, dependencies: around.packages)
+  (checked, problems_found) := attempted(written: parsed.read.written, dependencies: around.packages)
   mut all: usize = 0
   mut same: usize = 0
   match load_read(parsed, dependencies: around.packages) {
     Ok(current) => {
       for earlier in current.loaded.package.modules {
-        one := compared(earlier, attempt)
+        one := compared(earlier, checked)
         all += one.all
         same += one.same
         for line in one.lines {
           console.print(line)
         }
       }
-      for problem in attempt.problems {
+      for problem in problems_found {
         console.print("extra " + problem_text(source: parsed.source, problem).text())
       }
     },
     Err(reports) => {
       for report in reports {
-        if !attempt.problems.any(
+        if !problems_found.any(
           problem -> problem_text(source: parsed.source, problem).text() == report.text(),
         ) {
           console.print("lost " + report.text())
         }
       }
-      for problem in attempt.problems {
+      for problem in problems_found {
         line := problem_text(source: parsed.source, problem).text()
         if !reports.any(report -> report.text() == line) {
           console.print("extra " + line)
         }
       }
-      console.print(f"refused: {reports.len()} problems / {attempt.problems.len()}")
+      console.print(f"refused: {reports.len()} problems / {problems_found.len()}")
     },
   }
   console.print(f"same {same} of {all}")

@@ -9,9 +9,9 @@ use parallel.spread.spread
 use stored.index.build_index
 use syntax.program.{Package, PackageModule, Problem, WrittenPackage, numbers_for}
 use syntax.tree.{Bound as BoundTarget, Call, Contract, Definition, Expression, Global, Id, Module, ModulePath, Modules, Static, TypeDefinition, numbered_path, path_of}
-use typecheck.{Attempt, Unbuilt}
 use typecheck.arrangement.{ModuleLinks, arrangement_problems, folder_cycles, import_order}
 use typecheck.bodies.{test_definition, with_bodies}
+use typecheck.constants.constant_problems
 use typecheck.interfaces.{Interface, condition_bounds, has_conditions, interfaces, signatures}
 use typecheck.meanings.{Bound, ContractMethod, FreeFunction, FunctionMeaning, FunctionMeant, FunctionShape, ImplMeaning, ImplMethod, Meaning, Meanings, MemberMeant, TypeMeaning, TypeMeant, contract_meaning, index_meanings, keep_meaning, keep_name, meaning_of, name_of, no_meanings, type_meaning}
 use typecheck.opening.{Opened, opened_modules}
@@ -36,13 +36,13 @@ type Known = {
   problems: []Problem,
 }
 
-/// A package checked as far as this checker goes.
-pub fn attempted(
+/// A package's stored form, or every problem found in it.
+pub fn check_package(
   written: WrittenPackage,
   dependencies: []Package,
   refuse_builders: Bool = true,
   numbering: Modules? = None,
-) -> Attempt {
+) -> Package ! []Problem {
   known := what_is_known(written, dependencies, numbering)
   mut problems := known.problems
   mut modules: []ModuleWork = spread(context: known, items: known.opened, work: with_interfaces)
@@ -54,12 +54,11 @@ pub fn attempted(
   }
   early := type_functions_ready(mut modules, written, dependencies)
   checked: []CheckedModule = spread(context: early, items: modules, work: with_definitions)
-  mut missing: []Unbuilt = []
   for module in checked {
     problems += module.opened.problems + module.state.problems
-    missing += module.state.unbuilt_definitions
   }
-  solver := Solver { ...modules[0].state.solver, types }
+  first := modules.get(0) or { return Package { name: written.name, modules: [] } }
+  solver := Solver { ...first.state.solver, types }
   problems += kept_lends(known: solver, dependencies, package_name: written.name, modules: checked)
   problems += lock_waits(known: solver, dependencies, package_name: written.name, modules: checked)
   mut comparing := solver
@@ -74,7 +73,14 @@ pub fn attempted(
       }
     }
   }
-  Attempt { modules: stored, problems, unbuilt: missing }
+  if problems.len() > 0 {
+    return problems
+  }
+  refused := constant_problems(written, modules: stored, dependencies)
+  if refused.len() > 0 {
+    return refused
+  }
+  Package { name: written.name, modules: stored }
 }
 
 /// A module's bodies checked, those of `early` already done.
@@ -95,15 +101,13 @@ fn with_definitions(
       None => test_definition(mut state, written, id),
     }
     mut definitions.push(definition)
-    for what in state.unbuilt + (state.interface_unbuilt.get(id) or []) {
-      mut state.unbuilt_definitions.push(Unbuilt { definition: id, what })
-    }
   }
   unused_imports(mut state, opened: module.opened)
   placed := PackageModule {
     path: module.opened.path,
     module_id: module.opened.module_id,
     module: stored_module(module: ModuleWork { ...module, state }, definitions),
+    types: state.placed_types,
   }
   CheckedModule { placed, opened: module.opened, state }
 }

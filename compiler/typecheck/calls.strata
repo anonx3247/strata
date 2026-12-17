@@ -778,6 +778,7 @@ pub fn call_function(
 /// field is a type parameter that accepts it (R2, with R3 inside). Else the
 /// mismatch is reported.
 pub fn coerce(mut state: State, typed: Typed, expected: TypeId, position: usize) -> Expression {
+  state.solver.cyclic = false
   if fits_here(mut state, actual: typed.type_, expected) {
     return typed.expression
   }

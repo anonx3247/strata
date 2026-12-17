@@ -2,9 +2,9 @@
 
 use interning.table.NodeId as TypeId
 use syntax.tree.{Argument, Arm, Bound as BoundTarget, Call, Clause, Definition, Expression, ExpressionForm, Field, Id, KnownType, Local, NO_MODULE, NodeIndex, NodeKey, Parameter, Pattern, RaceArm, SelectArm, Statement, Static, TypeParameter, node_index}
-use syntax.walk.{Rewrite, map_arm, map_clause, map_definition, map_expression, map_field, map_parameter, map_pattern, map_race_arm, map_select_arm, map_statement, map_type_parameter}
+use syntax.walk.{Rewrite, map_arm, map_clause, map_definition, map_expression, map_field, map_parameter, map_pattern, map_race_arm, map_select_arm, map_statement, map_type_parameter, unplaced}
 use typecheck.lambdas.synthesized
-use typecheck.meanings.{Bound, ConditionBound, ContractBound, DeriveBound, MemberBound, PresentBound, RecordBound, SumBound, name_of}
+use typecheck.meanings.{ConditionBound, ContractBound, DeriveBound, MemberBound, PresentBound, RecordBound, SumBound, name_of}
 use typecheck.memory.owned_contents
 use typecheck.questions.{ImplChoice, condition_allows, crosses_tasks, default_literals, impls_taking, is_record_kind, literal_fits, literal_text, machine_integer, meets, members_shown, parameter_keys}
 use typecheck.relations.settled
@@ -168,7 +168,7 @@ fn close_predicates(
     keep_predicate(
       mut state.solver.types,
       predicate,
-      checked: closing.expression(checked),
+      checked: unplaced(expression: closing.expression(checked)),
     )
   }
   stored
@@ -433,23 +433,80 @@ impl Rewrite for LaterWriting {
   }
 }
 
-/// Bounds with each node left open in their conditions given its type.
-pub fn closed_conditions(mut state: State, bounds: [][]Bound) -> [][]Bound {
+/// Expressions with each node left open given its type.
+pub fn closed_expressions(mut state: State, expressions: []Expression) -> []Expression {
   finish_checks(mut state)
   if nothing_open(state) {
-    return bounds
+    return expressions
   }
   closing := closing_of(mut state)
-  [[closed_bound(closing, bound) for bound in of_parameter] for of_parameter in bounds]
+  [closing.expression(expression) for expression in expressions]
 }
 
-/// A bound with its condition's open nodes given their types.
-fn closed_bound(closing: Closing, bound: Bound) -> Bound {
-  match bound {
-    ConditionBound { condition, binders } => ConditionBound {
-      condition: closing.expression(condition),
-      binders,
-    },
-    _ => bound,
+/// The binder of a value parameter while its own conditions are checked, its node coming after theirs.
+pub let UNNUMBERED: usize = 4294967295
+
+/// The number a value parameter's node got, for its conditions.
+pub type ParameterNumbering = { pub binder: NodeIndex }
+
+impl ParameterNumbering {
+  /// `node`, or the parameter's number when it stands for it.
+  fn place(self, _node: NodeIndex) -> NodeIndex {
+    if _node == UNNUMBERED {
+      self.binder
+    } else {
+      _node
+    }
+  }
+  fn typed(self, _type: Expression?) -> Expression? {
+    written := _type?
+    self.expression(written)
+  }
+}
+
+impl Rewrite for ParameterNumbering {
+  fn expression(self, _expression: Expression) -> Expression {
+    below := map_expression(expression: _expression, change: self)
+    form: ExpressionForm = match below.form {
+      Local { binder } => Local { binder: self.place(binder) },
+      KnownType { binder } => KnownType { binder: self.place(binder) },
+      Call { target: BoundTarget { type_parameter, method }, arguments } => Call {
+        target: BoundTarget { type_parameter: self.place(type_parameter), method },
+        arguments,
+      },
+      _ => below.form,
+    }
+    Expression { type_: self.typed(below.type_), form }
+  }
+  fn pattern(self, _pattern: Pattern) -> Pattern {
+    below := map_pattern(pattern: _pattern, change: self)
+    Pattern { type_: self.typed(below.type_), form: below.form }
+  }
+  fn definition(self, _definition: Definition) -> Definition {
+    map_definition(definition: _definition, change: self)
+  }
+  fn statement(self, _statement: Statement) -> Statement {
+    map_statement(statement: _statement, change: self)
+  }
+  fn parameter(self, _parameter: Parameter) -> Parameter {
+    map_parameter(parameter: _parameter, change: self)
+  }
+  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
+    map_type_parameter(type_parameter: _type_parameter, change: self)
+  }
+  fn field(self, _field: Field) -> Field {
+    map_field(field: _field, change: self)
+  }
+  fn arm(self, _arm: Arm) -> Arm {
+    map_arm(arm: _arm, change: self)
+  }
+  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
+    map_select_arm(select_arm: _select_arm, change: self)
+  }
+  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
+    map_race_arm(race_arm: _race_arm, change: self)
+  }
+  fn clause(self, _clause: Clause) -> Clause {
+    map_clause(clause: _clause, change: self)
   }
 }

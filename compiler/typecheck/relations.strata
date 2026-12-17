@@ -344,7 +344,9 @@ pub fn tried_fit(mut _solver: Solver, actual, expected: TypeId) -> Bool {
     commit(mut _solver)
     true
   } else {
+    contains_itself := _solver.cyclic
     undo(mut _solver, to: at)
+    _solver.cyclic = contains_itself
     false
   }
 }

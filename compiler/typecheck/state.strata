@@ -6,8 +6,7 @@ use elaborate.world.{Entry, with_derived_name}
 use interning.table.NodeId as TypeId
 use stored.types.structural_id
 use syntax.program.Problem
-use syntax.tree.{Arm, Atom, Block, Bound as BoundTarget, Call, Construct, Dynamic, Expression, ExpressionForm, FieldAccess, Global, Hole, Id, If, LiteralNumber, Match, ModulePath, NO_MODULE, NamedPattern, NodeKey, Pattern, PatternForm, RecordLiteral, RecordPattern, Static}
-use typecheck.Unbuilt
+use syntax.tree.{Arm, Atom, Block, Bound as BoundTarget, Call, Construct, Dynamic, Expression, ExpressionForm, FieldAccess, Global, Hole, Id, If, LiteralNumber, Match, ModulePath, NO_MODULE, NamedPattern, NodeKey, Pattern, PatternForm, RecordLiteral, RecordPattern, Static, type_key_of_place}
 use typecheck.following.{ArcBound, ArcGiven, Fact, LambdaGiven, Lent, Linear, LockBody, OpenArena, OwnedLend, OwnedTake, PartGiven, PendingCapture, PendingOwned, PendingSend, RegionTask, RegionValue, ScopeMoved, VariableUse}
 use typecheck.meanings.{Bound, ImplMeaning, Meaning, Meanings, module_of}
 use typecheck.relations.{Solver, forget_variables, fresh, settled, solver_over}
@@ -21,8 +20,6 @@ pub type State = {
   pub module_scope: ModuleScope,
   pub module_id:    u32,
   pub problems:     []Problem,
-  /// What this checker does not check yet, in the definition at hand.
-  pub unbuilt: []String,
   /// While signatures are collected: types are read for what they stand for, and no expression is checked.
   pub signatures_only: Bool,
   /// While a type is read only for what it stands for: no node, name or comment is kept.
@@ -42,11 +39,13 @@ pub type State = {
   pub found_derives:   [](TypeId, Id),
   /// The predicates of the module's refinements checked in the definitions before this one, by their places.
   pub filled_predicates: [](usize, Expression),
-  /// What the interfaces hold that is not checked yet, by definition.
-  pub interface_unbuilt: Dict[Id, []String],
   pub definition:        Id,
   pub next_node:         usize,
   pub open_nodes:        []OpenNode,
+  /// The types the module's nodes have, by place.
+  pub placed_types: []Expression,
+  /// The place of each with a type parameter or a predicate.
+  pub type_places: Dict[Expression, u64],
   pub stored_closed:     []Expression?,            // each closed type's stored expression, by its number
   pub stored_here:       Dict[TypeId, Expression], // the others', for the definition at hand
   pub generics:          []Generic,
@@ -108,8 +107,6 @@ pub type State = {
   pub applications: [](usize, TypeId),
   /// The predicates checked in this definition with nodes still open in them.
   pub open_predicates: []usize,
-  /// The definitions not checked whole yet.
-  pub unbuilt_definitions: []Unbuilt,
   /// The modules of the keys the definitions refer to.
   pub referenced:      []u32,
   pub written_binders: []usize,
@@ -196,7 +193,6 @@ pub fn state_for(
     module_scope,
     module_id,
     problems: [],
-    unbuilt: [],
     signatures_only: false,
     scratch: false,
     next_id: 1,
@@ -211,10 +207,11 @@ pub fn state_for(
     found_contracts: [],
     found_derives: [],
     filled_predicates: [],
-    interface_unbuilt: Dict {},
     definition: Id { module_id, id: 1 },
     next_node: 0,
     open_nodes: [],
+    placed_types: [],
+    type_places: Dict {},
     stored_closed: [],
     stored_here: Dict {},
     generics: [],
@@ -270,7 +267,6 @@ pub fn state_for(
     region_reads: [],
     applications: [],
     open_predicates: [],
-    unbuilt_definitions: [],
     referenced: [],
     written_binders: [],
     region_tasks: [],
@@ -296,7 +292,6 @@ pub fn keep_filled(mut _state: State) {
 pub fn begin_definition(mut _state: State, id: Id) {
   keep_filled(mut _state)
   forget_variables(mut _state.solver)
-  _state.unbuilt = []
   _state.definition = id
   _state.next_node = 0
   _state.open_nodes = []
@@ -367,14 +362,6 @@ pub fn report(mut _state: State, position: usize, message: String) {
 /// Reports something the language has and the compiler does not build yet.
 pub fn not_built(mut _state: State, position: usize, what: String) {
   report(mut _state, position, message: f"{what}: not built yet")
-}
-
-/// Notes something this checker does not check yet, and gives what stands for it.
-pub fn unbuilt(mut _state: State, position: usize, what: String) -> Typed {
-  if !_state.signatures_only {
-    mut _state.unbuilt.push(what)
-  }
-  failed(mut _state, position)
 }
 
 /// What stands for a refused expression: a hole of type `Never`.
@@ -544,12 +531,13 @@ pub fn stored_node_type(mut _state: State, position: usize, type_: TypeId) -> Ex
   if held.structural {
     remember_names(mut _state, position, type_)
   }
-  stored := stored_type(
+  unplaced := stored_type(
     types:    _state.solver.types,
     meanings: _state.solver.meanings,
     binders:  binders_of(_state),
     type_,
   )
+  stored := placed_type(mut _state, stored: unplaced, shared: !closed)
   if closed {
     while _state.stored_closed.len() <= at {
       mut _state.stored_closed.push(None)
@@ -570,6 +558,23 @@ pub fn binders_of(_state: State) -> Binders {
     } for generic in _state.generics],
     self_generic: _state.self_generic,
   }
+}
+
+/// A type with its place among the module's types, taken the first time it is stored. A `shared` one may be there already, stored for another definition's type parameters.
+fn placed_type(mut _state: State, stored: Expression, shared: Bool) -> Expression {
+  if shared {
+    match _state.type_places.get(stored) {
+      Some(place) => return Expression { ...stored, place },
+      None => (),
+    }
+  }
+  place := type_key_of_place(module: _state.module_id, place: _state.placed_types.len())
+  if shared {
+    mut _state.type_places.insert(key: stored, value: place)
+  }
+  placed := Expression { ...stored, place }
+  mut _state.placed_types.push(placed)
+  placed
 }
 
 /// Puts in the module's names the name of each structural field and function type's parameter of a type (SPEC.md 3.4).
