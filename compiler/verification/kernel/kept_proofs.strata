@@ -201,9 +201,9 @@ pub fn keep_new_proofs(found: Dict[String, KeptProof], cap disk: Files, cap proc
   }
 }
 
-/// What a failed search is found by: the prover, how many constants the library holds (an oracle's answer adds one), and the law's `proof_key`.
-pub fn failure_key(library: Library, key: String) -> String {
-  f"{prover_hash()}\n{library.constant_names.len()}\n{key}"
+/// What a failed search is found by: the prover, how many constants the library holds (an oracle's answer adds one), the hash of the proof's `steps`, and the law's `proof_key`.
+pub fn failure_key(library: Library, key, steps: String) -> String {
+  f"{prover_hash()}\n{library.constant_names.len()}\n{steps}\n{key}"
 }
 
 /// `error` with the search `key` noted as failed, when no oracle's answer could change that.
