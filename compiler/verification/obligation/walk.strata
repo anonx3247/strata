@@ -4608,7 +4608,6 @@ fn settle_as_proven(mut walk: Walk, at: Int) {
         obligation: Obligation { ...walk.stated[at].obligation, goal: walk.yes },
       }
       walk.stated[at] = binder_16
-      ()
     }
     {
       binder_42 := Stated {
@@ -4616,12 +4615,10 @@ fn settle_as_proven(mut walk: Walk, at: Int) {
         obligation: Obligation { ...walk.stated[at].obligation, facts: [] },
       }
       walk.stated[at] = binder_42
-      ()
     }
     {
       binder_67 := Stated { ...walk.stated[at], blocked: None }
       walk.stated[at] = binder_67
-      ()
     }
     mut walk.soft.remove(at)
   }

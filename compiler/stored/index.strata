@@ -787,7 +787,6 @@ pub fn conversion_for(index: Index, written: String, source, result: Expression)
     match integer_name(index, type_: source) {
       Some(spelled) => {
         named[1] = spelled
-        ()
       },
       None => (),
     }
@@ -804,7 +803,6 @@ pub fn conversion_for(index: Index, written: String, source, result: Expression)
     match integer_name(index, type_: target) {
       Some(spelled) => {
         named[2] = spelled
-        ()
       },
       None => (),
     }

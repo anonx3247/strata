@@ -5055,7 +5055,6 @@ fn value_inside(mut t: Translator, mut f: Frame, e: Expression) -> NamedTerm ! P
                 for position in 0..constructor.fields.len() {
                   if constructor.fields[position] == wanted {
                     parts[position] = inward(constructor, position: position.to_int(), term: one)
-                    ()
                   }
                 }
               }
@@ -7968,7 +7967,6 @@ fn bound_field(
         Some(place) => if place < shape.names.len() {
           shape.names[place] = name
           shape.nodes[place] = f.next
-          ()
         },
         None => (),
       }
@@ -8172,7 +8170,6 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
             match place {
               Some(at) => {
                 parts[at] = one
-                ()
               },
               None => (),
             }
@@ -8183,7 +8180,6 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
             one := read_pattern(mut t, mut f, pattern: elements[index])!
             if index < parts.len() {
               parts[index] = one
-              ()
             }
           }
         },
@@ -8191,7 +8187,6 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
           one := read_pattern(mut t, mut f, pattern: inner)!
           if parts.len() > 0 {
             parts[0] = one
-            ()
           }
         },
       }
@@ -8207,7 +8202,6 @@ fn read_pattern_inside(mut t: Translator, mut f: Frame, pattern: Pattern) -> Tes
         match place {
           Some(at) => {
             parts[at] = one
-            ()
           },
           None => (),
         }
