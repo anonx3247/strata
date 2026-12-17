@@ -1030,7 +1030,7 @@ derived impl[T: Sum] FlatEncode for T {
           },
           BuiltinKind => self.put_field(mut writer),
           AtomKind => (),
-          WrapperKind => (),
+          WrapperKind { .. } => (),
         }
       } for (i, m) in T.members.enumerate(),
     }
@@ -1051,7 +1051,7 @@ derived impl[T: Sum] FlatDecode for T {
     match place {
       i => match m.kind {
         AtomKind => m,
-        WrapperKind => m(FlatDecode.take_field(mut reader)!),
+        WrapperKind { .. } => m(FlatDecode.take_field(mut reader)!),
         RecordKind { fields } => m { f: FlatDecode.take_field(mut reader)! for f in fields },
         BuiltinKind => FlatDecode.take_field(mut reader)!,
       } for (i, m) in T.members.enumerate(),
@@ -1163,7 +1163,7 @@ derived impl[T: Sum] Numbered for T {
     match usize(_number) {
       i => match m.kind {
         AtomKind => m,
-        WrapperKind => return Err(UnknownPlace),
+        WrapperKind { .. } => return Err(UnknownPlace),
         RecordKind { .. } => return Err(UnknownPlace),
         BuiltinKind => return Err(UnknownPlace),
       } for (i, m) in T.members.enumerate(),

@@ -1106,9 +1106,14 @@ pub fn made_shape_and_members(world: World, function: Id, arguments: []Type) -> 
       made_in := TypeNamed { key: function, arguments }
       mut infos: []MemberInfo = []
       for member in made_members {
-        payload := match member.fields {
-          Some(fields) => RecordPayload { fields: field_infos(fields)! },
-          None => AtomPayload,
+        payload := match (member.payload, member.fields) {
+          (Some(inner), _) => WrapperPayload {
+            inner: closed_type(inner) or {
+              return "a member made by a type function wraps a type that is not known"
+            },
+          },
+          (None, Some(fields)) => RecordPayload { fields: field_infos(fields)! },
+          (None, None) => AtomPayload,
         }
         mut infos.push(
           MemberInfo {

@@ -1,0 +1,23 @@
+//! A family sum with positional members.
+
+use std.io.Console
+
+/// A term.
+type Term =
+  | Sort(usize)
+  | Constant(usize)
+  | Apply { function: Term, argument: Term }
+
+fn main(cap console: Console) {
+  mut tree: Flat[Term, Never] = flat.empty()
+  s := mut tree.push(node: Sort(3))
+  c := mut tree.push(node: Constant(4))
+  a := mut tree.push(node: Apply { function: s, argument: c })
+  match tree[a] {
+    Apply { function, argument } => match (tree[function], tree[argument]) {
+      (Sort(n), Constant(m)) => console.print(f"{n} {m}"),
+      _ => console.print("other"),
+    },
+    _ => console.print("not apply"),
+  }
+}

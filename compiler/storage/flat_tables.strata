@@ -289,15 +289,22 @@ pub fn put_flat[T](tree: Flat[T, Never], mut writer: ColumnWriter) {
 }
 
 /// Adds a node kind's table, column by column.
-fn put_table[R: Record](rows: ROA[[]R], mut writer: ColumnWriter) {
+fn put_table[R: Record](rows: []R, mut writer: ColumnWriter) {
   for column in R.fields {
-    column.get(rows).put_column(writer: mut writer)
+    [column.get(row) for row in rows].put_column(writer: mut writer)
   }
 }
 
 /// The next node kind's table, of `count` rows, of the type of `empty`, a table with no row.
-fn take_table[R: Record](empty: ROA[[]R], mut reader: ColumnReader, count: usize) -> ROA[[]R] {
-  ROA[[]R] { column: column.get(empty).take_column(reader: mut reader, count) for column in R.fields }
+fn take_table[R: Record](empty: []R, mut reader: ColumnReader, count: usize) -> []R {
+  columns := ROA[[]R] { column: [column.get(row) for row in empty].take_column(
+    reader: mut reader,
+    count,
+  ) for column in R.fields }
+  if reader.failed != None {
+    return []
+  }
+  [columns[index] for index in 0..count]
 }
 
 /// The next definition's tree; each node's row is its place among the nodes of its kind before it.
