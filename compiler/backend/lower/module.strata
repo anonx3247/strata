@@ -14583,12 +14583,7 @@ fn lower_for(
 }
 
 /// A call of core's `any` or `all` on a list with a lambda of one parameter written at the call (`inlinable_test`), lowered as a loop over the list: the lambda's body is lowered in place, its parameter bound to each item, and the loop stops at the first item that decides the answer. None for any other call, which lowers nothing.
-fn lower_list_test(
-  mut l: Lowering,
-  mut f: Frame,
-  key: Id,
-  arguments: []Argument,
-) -> ValueIndex? {
+fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument) -> ValueIndex? {
   if arguments.len() != 2 || !in_core_module(index: l.index, key, module: "collections") {
     return None
   }
@@ -14600,12 +14595,18 @@ fn lower_list_test(
     Lambda { parameters, body } => (parameters, body),
     _ => return None,
   }
-  if parameters.len() != 1 || parameters.item(0).mode is Mutable || parameters.item(0).mode is Capability || !inlinable_test(node: ExpressionNode(body)) {
+  if parameters.len() != 1
+    || parameters.item(0).mode is Mutable
+    || parameters.item(0).mode is Capability
+    || !inlinable_test(node: ExpressionNode(body)) {
     return None
   }
   parameter := parameters.item(0)
   subject := concrete(mut l, type_: arguments.item(0).value.type_)
-  if !same_key(left: head_key(subject), right: core_key(index: l.index, name: "core:collections.List")) {
+  if !same_key(
+    left:  head_key(subject),
+    right: core_key(index: l.index, name: "core:collections.List"),
+  ) {
     return None
   }
   element := type_arguments(subject)
@@ -14618,6 +14619,7 @@ fn lower_list_test(
   }
   binder := take(mut l)
   kind := kind_read(mut l, type_: parameter.type_)
+  note_captured(mut l, f, body)
   length := core_routine(mut l, name: "core:collections.List.len", arguments: element)
   item := core_routine(mut l, name: "core:collections.List.loop_item", arguments: element)
   zero := constant(b: mut f.builder, value: 0)
@@ -14626,11 +14628,14 @@ fn lower_list_test(
   count := emit_call_named(b: mut f.builder, gives: Word, function: length, arguments: [listed])
   limit := kept(mut f, value: count)
   wanted_all := name == "all"
-  start_answer := constant(b: mut f.builder, value: if wanted_all {
-    1
-  } else {
-    0
-  })
+  start_answer := constant(
+    b:     mut f.builder,
+    value: if wanted_all {
+      1
+    } else {
+      0
+    },
+  )
   answer := kept(mut f, value: start_answer)
   first_looped := f.builder.blocks
   f.looped += 1
@@ -14657,8 +14662,7 @@ fn lower_list_test(
   )
   position := read_slot(mut f, slot: counter)
   held := read_slot(mut f, slot: source)
-  item_type := concrete(mut l, type_: parameter.type_)
-  item_machine := machine_type(mut l, type_: item_type)
+  item_machine := machine_read(mut l, type_: parameter.type_)
   lent_item := emit_call_named(
     b:         mut f.builder,
     gives:     item_machine,
@@ -14684,11 +14688,14 @@ fn lower_list_test(
     },
     next: decided,
   )
-  flipped := constant(b: mut f.builder, value: if wanted_all {
-    0
-  } else {
-    1
-  })
+  flipped := constant(
+    b:     mut f.builder,
+    value: if wanted_all {
+      0
+    } else {
+      1
+    },
+  )
   _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: answer, value: flipped)
   end_block(b: mut f.builder, end: Jump(after), next: advance)
   before := read_slot(mut f, slot: counter)
@@ -14705,15 +14712,30 @@ fn lower_list_test(
   f.looped -= 1
   mut f.looped_blocks.push(LoopedBlocks { first: first_looped, past: f.builder.blocks })
   _ := take(mut l)
-  Some(read_slot(mut f, slot: answer))
+  read_slot(mut f, slot: answer)
+}
+
+/// Notes the records `body` reads from variables around it as a closure's captures are noted (`boxes_aggregate`), so a lambda lowered in place settles on the layouts its closure would.
+fn note_captured(mut l: Lowering, f: Frame, body: Expression) {
+  mut used: []usize = []
+  collect_locals(node: ExpressionNode(body), found: mut used)
+  for binder in used {
+    if f.variables.contains(binder) {
+      match f.kinds.get(binder) or Plain {
+        Counted { release } => {
+          _ := boxes_aggregate(mut l, release)
+        },
+        Plain | CountedBy { .. } => {},
+      }
+    }
+  }
 }
 
 /// Whether a lambda's body may be lowered in place of a call of it: it returns from nowhere, breaks or continues no loop, assigns nothing, starts or waits on no task, and holds no lambda or scope of its own.
 fn inlinable_test(node: Node) -> Bool {
   match node {
     ExpressionNode(expression) => match expression.form {
-      Return { .. } | Break { .. } | Continue | Spawn { .. } | Await { .. } | Select { .. }
-        | Race { .. } | Scope { .. } | Allocated { .. } | Move { .. } | Lambda { .. } => return false,
+      Return { .. } | Break { .. } | Continue | Spawn { .. } | Await { .. } | Select { .. } | Race { .. } | Scope { .. } | Allocated { .. } | Move { .. } | Lambda { .. } => return false,
       _ => (),
     },
     StatementNode(statement) => match statement {
