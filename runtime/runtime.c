@@ -423,7 +423,7 @@ word strata_site_show(word site);
 #define PLACED (1u << 25)
 // A block of a frozen region (its count is IMMORTAL, as a static block's is).
 #define FROZEN (1u << 26)
-// A block a survey went into (`heap_is_value`, tasks.c), marked only while the survey runs.
+// A block a survey went into (`frozen_in_place`, tasks.c), marked only while the survey runs.
 #define SURVEYED (1u << 27)
 // Bit 28 is kept for blocks freed through an allocator's own free.
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
