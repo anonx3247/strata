@@ -1,0 +1,24 @@
+//! A tree held flat: each node's references and the first node of its subtree.
+
+use std.io.Console
+
+/// A tree of numbers and words.
+type Tree =
+  | Leaf { value: Int }
+  | Word { text: String, count: u32 }
+  | Pair { left: Tree, right: Tree? }
+  | Many { items: []Tree }
+
+fn main(cap console: Console) {
+  mut tree: Flat[Tree, Never] = flat.empty()
+  one := mut tree.push(node: Leaf { value: 1 })
+  word := mut tree.push(node: Word { text: "two", count: 2 })
+  pair := mut tree.push(node: Pair { left: one, right: word + 1 })
+  three := mut tree.push(node: Leaf { value: 3 })
+  alone := mut tree.push(node: Pair { left: three, right: 0 })
+  items := mut tree.push_children(ids: [pair, alone])
+  root := mut tree.push(node: Many { items })
+  for id in [one, word, pair, alone, root] {
+    console.print(f"{id}: {tree.references(id)} from {tree.first_descendant(id)}")
+  }
+}
