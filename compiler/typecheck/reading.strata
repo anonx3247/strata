@@ -43,7 +43,7 @@ use syntax.number.nodes
 use syntax.walk.TypeParameterNode
 use interning.table.{NodeId as TypeId}
 use stored.types.structural_id
-use elaborate.world.{no_key}
+use elaborate.world.no_key
 use elaborate.read.entries_of
 use typecheck.type_forms.{
   Types,
@@ -117,11 +117,7 @@ use typecheck.meanings.{
 }
 
 /// What reading a stored type needs: the node index of each type parameter in scope, every type parameter of the definition with its index, and what `Self` is.
-type Scope = {
-  binders:   []usize,
-  self_type: TypeId?,
-  all:       [](usize, TypeParameter),
-}
+type Scope = { binders: []usize, self_type: TypeId?, all: [](usize, TypeParameter) }
 
 /// Puts a module's names among the meanings.
 pub fn read_names(mut _meanings: Meanings, placed: PackageModule) {
@@ -205,13 +201,15 @@ fn read_definition(
     },
     Contract { type_parameters, supercontracts, models, laws, methods, .. } => {
       generics := type_parameters.len()
-      own_binders := within.binders.take(generics)
+      own_binders: []usize = within.binders.take(generics)
       self_type := type_for(mut _types, form: GenericForm { index: 0 })
-      context := Scope { ...within, binders: own_binders, self_type: Some(self_type) }
+      context := Scope { ...within, binders: own_binders, self_type: self_type }
       mut defaults: []TypeId? = []
       for parameter in type_parameters {
         mut defaults.push(match parameter.default {
-          Some(default) => Some(stored_type(mut _types, meanings, within: context, expression: default)),
+          Some(default) => Some(
+            stored_type(mut _types, meanings, within: context, expression: default),
+          ),
           None => None,
         })
       }
@@ -224,11 +222,13 @@ fn read_definition(
       }
       mut read_models: []ModelMeaning = []
       for model in models {
-        mut read_models.push(ModelMeaning {
-          name: name_of(meanings, key: model.id) or "",
-          key: model.id,
-          type_: stored_type(mut _types, meanings, within: context, expression: model.type_),
-        })
+        mut read_models.push(
+          ModelMeaning {
+            name: name_of(meanings, key: model.id) or "",
+            key: model.id,
+            type_: stored_type(mut _types, meanings, within: context, expression: model.type_),
+          },
+        )
       }
       mut start := generics
       mut read_laws: []MethodName = []
@@ -241,7 +241,7 @@ fn read_definition(
           read_function(
             mut _types,
             mut meanings,
-            within:      Scope { ...context, binders },
+            within:     Scope { ...context, binders },
             definition: stated,
             home:       FreeFunction,
           ),
@@ -255,7 +255,7 @@ fn read_definition(
           read_function(
             mut _types,
             mut meanings,
-            within:      Scope { ...context, binders },
+            within:     Scope { ...context, binders },
             definition: method,
             home:       ContractMethod { contract_: key },
           ),
@@ -282,10 +282,10 @@ fn read_definition(
     },
     Impl { type_parameters, contract_: implemented, target, methods, derived_, for_derives, .. } => {
       generics := type_parameters.len()
-      own_binders := within.binders.take(generics)
+      own_binders: []usize = within.binders.take(generics)
       outer := Scope { ...within, binders: own_binders }
       target_type := stored_type(mut _types, meanings, within: outer, expression: target)
-      context := Scope { ...outer, self_type: Some(target_type) }
+      context := Scope { ...outer, self_type: target_type }
       applied := match implemented {
         Some(found) => contract_applied(mut _types, meanings, within: context, applied: found),
         None => None,
@@ -307,14 +307,14 @@ fn read_definition(
           read_function(
             mut _types,
             mut meanings,
-            within:      Scope { ...context, binders },
+            within:     Scope { ...context, binders },
             definition: method,
             home:       ImplMethod { implementation: key },
           ),
         )
       }
       mut bounds := bounds_of(mut _types, meanings, within: outer)
-      contract_key: Id? = match applied {
+      contract_key := match applied {
         Some(found) => Some(found.contract_),
         None => None,
       }
@@ -356,17 +356,19 @@ fn read_definition(
       keep_meaning(
         mut meanings,
         key,
-        meaning: ConstantMeant(ConstantMeaning {
-          key,
-          name,
-          public,
-          type_,
-          storage: if mutable_ {
-            MutableGlobalStorage
-          } else {
-            GlobalStorage
+        meaning: ConstantMeant(
+          ConstantMeaning {
+            key,
+            name,
+            public,
+            type_,
+            storage: if mutable_ {
+              MutableGlobalStorage
+            } else {
+              GlobalStorage
+            },
           },
-        }),
+        ),
       )
     },
     _ => (),
@@ -411,7 +413,7 @@ fn read_shape(
       for member in members {
         match member.form {
           Named { id, inner } => {
-            payload: Payload = match inner.form {
+            payload := match inner.form {
               RecordType { fields, .. } => RecordPayload {
                 fields: stored_fields(mut _types, meanings, within, fields),
               },
@@ -438,9 +440,7 @@ fn read_shape(
       RecordType { fields, .. } => RecordShape {
         fields: stored_fields(mut _types, meanings, within, fields),
       },
-      _ => RefinementShape {
-        base: stored_type(mut _types, meanings, within, expression: refined),
-      },
+      _ => RefinementShape { base: stored_type(mut _types, meanings, within, expression: refined) },
     },
     Block { .. } | RecordLiteral { .. } | Construct { .. } | If { .. } | Match { .. } => FunctionShape,
     _ => {
@@ -700,7 +700,9 @@ fn bounds_of(mut _types: Types, meanings: Meanings, within: Scope) -> [][]Bound 
       for bound in parameter.bounds {
         match bound.form {
           SumType { members } => mut bounds.push(
-            MemberBound { members: stored_types(mut _types, meanings, within, expressions: members) },
+            MemberBound {
+              members: stored_types(mut _types, meanings, within, expressions: members),
+            },
           ),
           RecordType { .. } => mut bounds.push(
             RecordBound { type_: stored_type(mut _types, meanings, within, expression: bound) },
@@ -725,9 +727,7 @@ fn bounds_of(mut _types: Types, meanings: Meanings, within: Scope) -> [][]Bound 
                 ContractBound { contract_: found.contract_, arguments: found.arguments },
               )
             },
-            None => mut bounds.push(
-              ConditionBound { condition: bound, binders: within.binders },
-            ),
+            None => mut bounds.push(ConditionBound { condition: bound, binders: within.binders }),
           },
         }
       }

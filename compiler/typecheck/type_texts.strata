@@ -35,7 +35,8 @@ pub fn type_text(types: Types, meanings: Meanings, generics: []String, type_: Ty
                 None => f"{first} {symbol_of(core, key)} {second}",
               }
             },
-            _ => if may_be_value(types, core, type_: left) && may_be_value(types, core, type_: right) {
+            _ => if may_be_value(types, core, type_: left)
+              && may_be_value(types, core, type_: right) {
               first_text := operand_text(types, meanings, generics, type_: left)
               second_text := operand_text(types, meanings, generics, type_: right)
               return f"{first_text} {symbol_of(core, key)} {second_text}"
@@ -67,9 +68,7 @@ pub fn type_text(types: Types, meanings: Meanings, generics: []String, type_: Ty
     RecordForm { fields, open } => {
       mut parts: []String = list_with_room(room: fields.len() + 1)
       for field in fields {
-        mut parts.push(
-          f"{field.name}: {type_text(types, meanings, generics, type_: field.type_)}",
-        )
+        mut parts.push(f"{field.name}: {type_text(types, meanings, generics, type_: field.type_)}")
       }
       if open {
         mut parts.push("..")

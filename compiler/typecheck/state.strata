@@ -1,38 +1,49 @@
 //! What a check carries through a module: its names, the tables it fills, and for the definition at hand its variables in scope, its type variables and its nodes. Every node of the stored tree is made here, at its final number.
 
-use syntax.tree.{
-  Id,
-  NodeKey,
-  NO_MODULE,
-  Expression,
-  ExpressionForm,
-  Hole,
-  Atom,
-  Pattern,
-  PatternForm,
-  LiteralNumber,
-  ModulePath,
-}
-use syntax.program.Problem
-use interning.table.{NodeId as TypeId}
-use stored.types.structural_id
-use elaborate.world.{Entry, with_derived_name}
 use elaborate.builtin_keys.{CoreKeys, OperatorMethod}
 use elaborate.state.{
   ModuleScope,
-  is_snake_case,
-  to_snake_case,
-  is_upper_camel,
-  to_upper_camel,
-  is_capital_snake_case,
   is_built_in_type_name,
+  is_capital_snake_case,
+  is_snake_case,
+  is_upper_camel,
   is_written_name,
+  to_snake_case,
+  to_upper_camel,
 }
-use typecheck.type_forms.{Types, NamedForm, TupleForm, form_of, holds_of, named_type, type_for}
-use typecheck.type_forms.{RecordForm, FunctionForm, parts_of}
-use typecheck.meanings.{Meanings, Meaning, ImplMeaning, Bound, module_of}
-use typecheck.relations.{Solver, solver_over, forget_variables, fresh, settled}
+use elaborate.world.{Entry, with_derived_name}
+use interning.table.{NodeId as TypeId}
+use stored.types.structural_id
+use syntax.program.Problem
+use syntax.tree.{
+  Atom,
+  Expression,
+  ExpressionForm,
+  Global,
+  Hole,
+  Id,
+  LiteralNumber,
+  ModulePath,
+  NO_MODULE,
+  NodeKey,
+  Pattern,
+  PatternForm,
+}
+use typecheck.meanings.{Bound, ImplMeaning, Meaning, Meanings, module_of}
+use typecheck.relations.{Solver, forget_variables, fresh, settled, solver_over}
 use typecheck.stored_types.{Binders, StoredBinder, stored_type}
+use typecheck.type_forms.{
+  FunctionForm,
+  NamedForm,
+  RecordForm,
+  TupleForm,
+  Types,
+  form_of,
+  holds_of,
+  named_type,
+  parts_of,
+  type_for,
+}
 use typecheck.type_texts.type_text
 
 pub type State = {
@@ -56,25 +67,31 @@ pub type State = {
   /// The place of the predicate of each refinement written in the module's interfaces, by its position.
   pub predicate_places: Dict[usize, usize],
   /// What the definition at hand stands for, found while its interface is read.
-  pub found:         [](Id, Meaning),
-  pub found_impls:   []ImplMeaning,
-  pub definition:    Id,
-  pub next_node:     usize,
-  pub open_nodes:    []OpenNode,
-  pub stored_closed: []Expression?, // each closed type's stored expression, by its number
-  pub stored_here:   Dict[TypeId, Expression], // the others', for the definition at hand
-  pub generics:      []Generic,
-  pub self_generic:  Bool,
-  pub self_type:     TypeId?,
-  pub in_contract:   Id?,
-  pub locals:        []Variable,
-  pub lambda_depth:  Int,
-  pub loops:         usize,
-  pub result:        TypeId?,
-  pub it_type:       TypeId?,
-  pub result_names:  []String,
-  pub in_clause:     Bool,
-  pub in_test:       Bool,
+  pub found:           [](Id, Meaning),
+  pub found_impls:     []ImplMeaning,
+  pub found_contracts: []Id,
+  pub found_derives:   [](TypeId, Id),
+  /// The predicates of the module's refinements checked in the definitions before this one, by their places.
+  pub filled_predicates: [](usize, Expression),
+  /// What the interfaces hold that is not checked yet, by definition.
+  pub interface_unbuilt: Dict[Id, []String],
+  pub definition:        Id,
+  pub next_node:         usize,
+  pub open_nodes:        []OpenNode,
+  pub stored_closed:     []Expression?,            // each closed type's stored expression, by its number
+  pub stored_here:       Dict[TypeId, Expression], // the others', for the definition at hand
+  pub generics:          []Generic,
+  pub self_generic:      Bool,
+  pub self_type:         TypeId?,
+  pub in_contract:       Id?,
+  pub locals:            []Variable,
+  pub lambda_depth:      Int,
+  pub loops:             usize,
+  pub result:            TypeId?,
+  pub it_type:           TypeId?,
+  pub result_names:      []String,
+  pub in_clause:         Bool,
+  pub in_test:           Bool,
   /// True in an impl of a capability contract for a concrete type, the one place `assumed` is written.
   pub capability_code: Bool,
   /// True where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node.
@@ -168,6 +185,10 @@ pub fn state_for(
     predicate_places: Dict {},
     found: [],
     found_impls: [],
+    found_contracts: [],
+    found_derives: [],
+    filled_predicates: [],
+    interface_unbuilt: Dict {},
     definition: Id { module_id, id: 1 },
     next_node: 0,
     open_nodes: [],
@@ -194,8 +215,17 @@ pub fn state_for(
   }
 }
 
+/// Puts the predicates checked in the definition at hand with those of the definitions before it.
+pub fn keep_filled(mut _state: State) {
+  for (place, checked) in _state.solver.types.filled.items() {
+    mut _state.filled_predicates.push((place, checked))
+  }
+  _state.solver.types.filled = Dict {}
+}
+
 /// Starts a definition: no node, no local, no type variable yet.
 pub fn begin_definition(mut _state: State, id: Id) {
+  keep_filled(mut _state)
   forget_variables(mut _state.solver)
   _state.unbuilt = []
   _state.definition = id
@@ -263,7 +293,7 @@ pub fn plain_type(mut _state: State, key: Id) -> TypeId {
 
 /// The type with no argument whose key `chosen` gives.
 pub fn core_type(mut _state: State, chosen: (core: CoreKeys) -> Id) -> TypeId {
-  key := chosen(core: _state.core)
+  key: Id = chosen(core: _state.core)
   plain_type(mut _state, key)
 }
 
@@ -288,14 +318,16 @@ pub fn variable(mut _state: State) -> TypeId {
 }
 
 /// Makes an expression node of a type.
-pub fn make(
-  mut _state: State,
-  position: usize,
-  type_: TypeId,
-  form: ExpressionForm,
-) -> Expression {
-  if _state.scratch {
+pub fn make(mut _state: State, position: usize, type_: TypeId, form: ExpressionForm) -> Expression {
+  if _state.scratch || _state.signatures_only {
     return Expression { type_: None, form: Hole { choices: [] } }
+  }
+  match form {
+    Global { key } => if key == _state.core.type_of_types {
+      _state.next_node += 1
+      return Expression { type_: None, form }
+    },
+    _ => (),
   }
   typed := node_type(mut _state, position, type_)
   _state.next_node += 1
@@ -318,7 +350,7 @@ pub fn make_pattern(
 /// The number of a node that holds no type, as it is made.
 pub fn count_node(mut _state: State) -> usize {
   node := _state.next_node
-  if !_state.scratch {
+  if !_state.scratch && !_state.signatures_only {
     _state.next_node += 1
   }
   node
@@ -398,7 +430,10 @@ pub fn stored_node_type(mut _state: State, position: usize, type_: TypeId) -> Ex
 /// The type parameters in scope as stored types name them.
 pub fn binders_of(_state: State) -> Binders {
   Binders {
-    all: [StoredBinder { binder: generic.binder, known: generic.known } for generic in _state.generics],
+    all: [StoredBinder {
+      binder: generic.binder,
+      known: generic.known,
+    } for generic in _state.generics],
     self_generic: _state.self_generic,
   }
 }
@@ -463,7 +498,7 @@ pub fn draw_id(mut _state: State, name: String) -> Id {
 
 /// Records the name of a node: a binder with no id, or a hole.
 pub fn name_node(mut _state: State, node: usize, name: String) {
-  if !_state.scratch && node < 4294967296 {
+  if !_state.scratch && !_state.signatures_only && node < 4294967296 {
     key := NodeKey { definition: _state.definition, node }
     mut _state.local_names.insert(key, value: name)
   }
@@ -471,7 +506,7 @@ pub fn name_node(mut _state: State, node: usize, name: String) {
 
 /// Records the `///` lines and the `//` lines of a node.
 pub fn document(mut _state: State, node: usize, doc, comments: []String) {
-  if _state.scratch || node >= 4294967296 {
+  if _state.scratch || _state.signatures_only || node >= 4294967296 {
     return
   }
   key := NodeKey { definition: _state.definition, node }
@@ -517,16 +552,7 @@ pub fn bind_local(
   }
   depth := _state.lambda_depth
   mut _state.locals.push(
-    Variable {
-      name,
-      binder,
-      type_,
-      original: type_,
-      mutable,
-      capability,
-      depth,
-      narrowing: false,
-    },
+    Variable { name, binder, type_, original: type_, mutable, capability, depth, narrowing: false },
   )
 }
 
@@ -635,9 +661,12 @@ pub fn require_not_built_in(mut _state: State, position: usize, what, name: Stri
 /// Reports a type, contract, member or type parameter whose name isn't in `UpperCamel`. Core alone may declare a lowercase type: its machine types.
 pub fn require_upper_camel(mut _state: State, position: usize, what, name: String) {
   require_not_built_in(mut _state, position, what, name)
-  if !is_upper_camel(name)
-    && !(_state.module_scope.path.package == "core" && is_snake_case(name)) {
-    report(mut _state, position, message: f"{what} is named in UpperCamel: `{to_upper_camel(name)}`")
+  if !is_upper_camel(name) && !(_state.module_scope.path.package == "core" && is_snake_case(name)) {
+    report(
+      mut _state,
+      position,
+      message: f"{what} is named in UpperCamel: `{to_upper_camel(name)}`",
+    )
   }
 }
 

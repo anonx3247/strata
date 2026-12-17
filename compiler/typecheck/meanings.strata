@@ -1,14 +1,6 @@
 //! What each name a check can see stands for: for each module a table by id, read the same way from a dependency's stored interface and from the package's own.
 
-use syntax.tree.{
-  Id,
-  ModulePath,
-  Modules,
-  Expression,
-  ParameterMode,
-  Variance,
-  path_of,
-}
+use syntax.tree.{Id, ModulePath, Modules, Expression, ParameterMode, Variance, path_of}
 use interning.table.{NodeId as TypeId}
 use elaborate.world.{Entry, no_key}
 use elaborate.builtin_keys.CoreKeys
@@ -34,8 +26,10 @@ pub type Meanings = {
   /// The build's module numbers (SPEC.md 3.1): the path of a key's module.
   pub table:        Modules,
   pub module_names: Dict[ModulePath, Dict[String, Entry]],
-  /// What each module's ids stand for, by the module's number.
-  pub by_module: []ModuleMeanings,
+  /// What each id stands for, by its module's number, then its own less one.
+  pub meant: [][]Meaning,
+  /// Each id's name, by the same two numbers.
+  pub names_of: [][]String,
   /// The names of structural fields and function types' parameters, by the ids made from them.
   pub structural_names: Dict[Id, String],
   pub contracts:        []Id,
@@ -47,9 +41,6 @@ pub type Meanings = {
   pub derives: Dict[Id, []Id],
   pub core:    CoreKeys,
 }
-
-/// One module's ids, each at its number less one: its name and what it stands for.
-pub type ModuleMeanings = { pub names: []String, pub meanings: []Meaning }
 
 /// A contract's impls: those whose target has an apart head (`apart_head`), by that head, and the others.
 pub type ImplsOf = { pub all: []usize, pub apart: Dict[Id, []usize], pub open: []usize }
@@ -227,7 +218,8 @@ pub fn no_meanings(table: Modules, core: CoreKeys) -> Meanings {
     modules: [],
     table,
     module_names: Dict {},
-    by_module: [ModuleMeanings { names: [], meanings: [] } for _path in table.paths],
+    meant: [[] for _path in table.paths],
+    names_of: [[] for _path in table.paths],
     structural_names: Dict {},
     contracts: [],
     impls: [],
@@ -242,46 +234,46 @@ pub fn no_meanings(table: Modules, core: CoreKeys) -> Meanings {
 /// What an id stands for.
 pub fn meaning_of(_meanings: Meanings, key: Id) -> Meaning {
   module := usize(key.module_id)
-  if module >= _meanings.by_module.len() || key.id == 0 {
+  if module >= _meanings.meant.len() || key.id == 0 {
     return NoMeaning
   }
-  _meanings.by_module[module].meanings.get(usize(key.id - 1)) or NoMeaning
+  _meanings.meant[module].get(usize(key.id - 1)) or NoMeaning
 }
 
 /// Keeps what an id stands for.
 pub fn keep_meaning(mut _meanings: Meanings, key: Id, meaning: Meaning) {
   module := usize(key.module_id)
-  if module >= _meanings.by_module.len() || key.id == 0 {
+  if module >= _meanings.meant.len() || key.id == 0 {
     return
   }
   at := usize(key.id - 1)
-  while _meanings.by_module[module].meanings.len() <= at {
-    mut _meanings.by_module[module].meanings.push(NoMeaning)
+  while _meanings.meant[module].len() <= at {
+    mut _meanings.meant[module].push(NoMeaning)
   }
-  _meanings.by_module[module].meanings[at] = meaning
+  _meanings.meant[module][at] = meaning
 }
 
 /// Keeps an id's name.
 pub fn keep_name(mut _meanings: Meanings, key: Id, name: String) {
   module := usize(key.module_id)
-  if module >= _meanings.by_module.len() || key.id == 0 {
+  if module >= _meanings.meant.len() || key.id == 0 {
     mut _meanings.structural_names.insert(key, value: name)
     return
   }
   at := usize(key.id - 1)
-  while _meanings.by_module[module].names.len() <= at {
-    mut _meanings.by_module[module].names.push("")
+  while _meanings.names_of[module].len() <= at {
+    mut _meanings.names_of[module].push("")
   }
-  _meanings.by_module[module].names[at] = name
+  _meanings.names_of[module][at] = name
 }
 
 /// An id's name, when it has one.
 pub fn name_of(_meanings: Meanings, key: Id) -> String? {
   module := usize(key.module_id)
-  if module >= _meanings.by_module.len() || key.id == 0 {
+  if module >= _meanings.meant.len() || key.id == 0 {
     return _meanings.structural_names.get(key)
   }
-  name := _meanings.by_module[module].names.get(usize(key.id - 1))?
+  name := _meanings.names_of[module].get(usize(key.id - 1))?
   if name == "" {
     None
   } else {
@@ -400,7 +392,7 @@ fn flattened_named(mut _types: Types, meanings: Meanings, key: Id, inside: []Id)
   mut flat: []TypeId = []
   for member in members {
     plain := unrefined(mut _types, meanings, type_: member)
-    inner: ([]TypeId)? = match form_of(_types, type_: plain) {
+    inner := match form_of(_types, type_: plain) {
       NamedForm { key: named, arguments } => if inside.contains(named) {
         None
       } else {
@@ -548,10 +540,10 @@ pub fn under_capability(_meanings: Meanings, key: Id) -> Bool {
 /// Builds the tables that find methods and impls by name and by contract, and what is worked out once for each type and contract: whether it is a capability's, and whether it holds a function.
 pub fn index_meanings(mut _types: Types, mut meanings: Meanings) {
   mut sums: []Id = []
-  for module in meanings.by_module {
-    for meaning in module.meanings {
+  for module in meanings.meant {
+    for meaning in module {
       match meaning {
-        TypeMeant(meant) => if (meant.shape is SumShape { .. }) {
+        TypeMeant(meant) => if meant.shape is (SumShape { .. }) {
           mut sums.push(meant.key)
         },
         _ => (),
@@ -589,7 +581,7 @@ fn index_impls(_types: Types, mut meanings: Meanings) {
         mut found := mut of_contract.swap(
           key:   implemented,
           value: ImplsOf { all: [], apart: Dict {}, open: [] },
-        ) or { ImplsOf { all: [], apart: Dict {}, open: [] } }
+        ) or ImplsOf { all: [], apart: Dict {}, open: [] }
         mut found.all.push(position)
         match apart_head(_types, meanings, target: implementation.target) {
           Some(head) => {
@@ -616,20 +608,24 @@ fn index_impls(_types: Types, mut meanings: Meanings) {
 
 /// Reads each bound that names a sum as the sum's members: a stored bound names a contract and a sum alike (SPEC.md 6.7).
 fn settle_member_bounds(mut _types: Types, mut meanings: Meanings) {
-  for module in 0..meanings.by_module.len() {
-    for at in 0..meanings.by_module[module].meanings.len() {
-      match meanings.by_module[module].meanings[at] {
+  for module in 0..meanings.meant.len() {
+    for at in 0..meanings.meant[module].len() {
+      match meanings.meant[module][at] {
         TypeMeant(meant) => if names_a_sum(meanings, bounds: meant.bounds) {
-          meanings.by_module[module].meanings[at] = TypeMeant(TypeMeaning {
-            ...meant,
-            bounds: member_bounds(mut _types, meanings, bounds: meant.bounds),
-          })
+          meanings.meant[module][at] = TypeMeant(
+            TypeMeaning {
+              ...meant,
+              bounds: member_bounds(mut _types, meanings, bounds: meant.bounds),
+            },
+          )
         },
         FunctionMeant(meant) => if names_a_sum(meanings, bounds: meant.bounds) {
-          meanings.by_module[module].meanings[at] = FunctionMeant(FunctionMeaning {
-            ...meant,
-            bounds: member_bounds(mut _types, meanings, bounds: meant.bounds),
-          })
+          meanings.meant[module][at] = FunctionMeant(
+            FunctionMeaning {
+              ...meant,
+              bounds: member_bounds(mut _types, meanings, bounds: meant.bounds),
+            },
+          )
         },
         _ => (),
       }
@@ -723,15 +719,13 @@ fn mark_capabilities(_types: Types, mut meanings: Meanings) {
       }
     }
   }
-  for module in 0..meanings.by_module.len() {
-    for at in 0..meanings.by_module[module].meanings.len() {
-      match meanings.by_module[module].meanings[at] {
+  for module in 0..meanings.meant.len() {
+    for at in 0..meanings.meant[module].len() {
+      match meanings.meant[module][at] {
         TypeMeant(meant) => {
           is_one := capable.contains(meant.key) || is_handle(_types, meanings, shape: meant.shape)
           if is_one != meant.capability {
-            meanings.by_module[module].meanings[at] = TypeMeant(
-              TypeMeaning { ...meant, capability: is_one },
-            )
+            meanings.meant[module][at] = TypeMeant(TypeMeaning { ...meant, capability: is_one })
           }
         },
         _ => (),
@@ -757,9 +751,9 @@ fn mark_function_holders(mut _types: Types, mut meanings: Meanings) {
   mut holders: Set[Id] = Set {}
   mut waiting: []Id = []
   mut naming: Dict[Id, []Id] = Dict {}
-  for module in 0..meanings.by_module.len() {
-    for at in 0..meanings.by_module[module].meanings.len() {
-      key := match meanings.by_module[module].meanings[at] {
+  for module in 0..meanings.meant.len() {
+    for at in 0..meanings.meant[module].len() {
+      key := match meanings.meant[module][at] {
         TypeMeant(meant) => meant.key,
         MemberMeant(member) => member.key,
         _ => continue,

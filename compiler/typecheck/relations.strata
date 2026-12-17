@@ -67,7 +67,16 @@ type Change =
 
 /// A solver with no variable over these types.
 pub fn solver_over(_types: Types, meanings: Meanings) -> Solver {
-  Solver { types: _types, meanings, bindings: [], integer: [], decimal: [], cyclic: false, log: [], open: 0 }
+  Solver {
+    types: _types,
+    meanings,
+    bindings: [],
+    integer: [],
+    decimal: [],
+    cyclic: false,
+    log: [],
+    open: 0,
+  }
 }
 
 /// Forgets every variable: a definition's bodies start with none.
@@ -250,7 +259,7 @@ fn known_value(_solver: Solver, type_: TypeId) -> Int? {
     NamedForm { key, arguments } => match arguments {
       [first, second] => if is_arithmetic(core: _solver.meanings.core, key) {
         arithmetic_value(
-          core:  _solver.meanings.core,
+          core: _solver.meanings.core,
           key,
           left:  known_value(_solver, type_: first)?,
           right: known_value(_solver, type_: second)?,
@@ -276,17 +285,17 @@ pub fn is_arithmetic(core: CoreKeys, key: Id) -> Bool {
 /// `left op right` for `key`, one of `is_arithmetic`'s; None for a quotient or remainder by zero.
 pub fn arithmetic_value(core: CoreKeys, key: Id, left, right: Int) -> Int? {
   if key == core.add.contract_ {
-    Some(left + right)
+    left + right
   } else if key == core.subtract.contract_ {
-    Some(left - right)
+    left - right
   } else if key == core.multiply.contract_ {
-    Some(left * right)
+    left * right
   } else if right == 0 {
     None
   } else if key == core.divide.contract_ {
-    Some(left / right)
+    left / right
   } else {
-    Some(left % right)
+    left % right
   }
 }
 
@@ -400,12 +409,7 @@ pub fn fits(mut _solver: Solver, actual, expected: TypeId) -> Bool {
   match (given_form, wanted_form) {
     (NamedForm { key, arguments }, NamedForm { key: wanted_key, arguments: wanted_arguments }) => if key
       == wanted_key {
-      return fits_arguments(
-        mut _solver,
-        key,
-        given:  arguments,
-        wanted: wanted_arguments,
-      )
+      return fits_arguments(mut _solver, key, given: arguments, wanted: wanted_arguments)
     },
     _ => (),
   }
@@ -543,11 +547,7 @@ pub fn widened(mut _solver: Solver, type_: TypeId) -> TypeId {
 }
 
 /// The type arguments of one generic type, compared by the variance of each parameter (SPEC.md 6.2 rule 6).
-fn fits_arguments(
-  mut _solver: Solver,
-  key: Id,
-  given, wanted: []TypeId,
-) -> Bool {
+fn fits_arguments(mut _solver: Solver, key: Id, given, wanted: []TypeId) -> Bool {
   if given == wanted {
     return true
   }
@@ -620,8 +620,7 @@ pub fn unify(mut _solver: Solver, left, right: TypeId) -> Bool {
         return false
       }
       for (field, other) in fields.zip(others) {
-        if field.name != other.name
-          || !unify(mut _solver, left: field.type_, right: other.type_) {
+        if field.name != other.name || !unify(mut _solver, left: field.type_, right: other.type_) {
           return false
         }
       }
@@ -696,11 +695,7 @@ pub fn is_left_out(_types: Types, core: CoreKeys, type_: TypeId) -> Bool {
 }
 
 /// Whether an impl's type arguments are ones it takes beyond unifying (SPEC.md 6.6, 6.7).
-pub fn instance_allowed(
-  mut _solver: Solver,
-  bounds: [][]Bound,
-  arguments: []TypeId,
-) -> Bool {
+pub fn instance_allowed(mut _solver: Solver, bounds: [][]Bound, arguments: []TypeId) -> Bool {
   for (of_parameter, argument) in bounds.zip(arguments) {
     for bound in of_parameter {
       if !bound_allows(mut _solver, bound, argument) {
@@ -720,7 +715,12 @@ fn bound_allows(mut _solver: Solver, bound: Bound, argument: TypeId) -> Bool {
     },
     DeriveBound { contract_: derived_contract } => {
       found := head(mut _solver, type_: argument)
-      derives(_solver.types, meanings: _solver.meanings, type_: found, contract_key: derived_contract)
+      derives(
+        _solver.types,
+        meanings:     _solver.meanings,
+        type_:        found,
+        contract_key: derived_contract,
+      )
     },
     RecordBound { .. } => of_kind(mut _solver, argument, sum: false),
     SumBound => of_kind(mut _solver, argument, sum: true),
@@ -784,14 +784,9 @@ fn fits_plain(mut _solver: Solver, given, wanted: TypeId) -> Bool {
       (OpenForm { variable }, _) => bind(mut _solver, variable, bound: wanted),
       (NamedForm { key, arguments }, NamedForm { key: wanted_key, arguments: wanted_arguments }) => {
         if key == wanted_key {
-          return fits_arguments(
-            mut _solver,
-            key,
-            given:  arguments,
-            wanted: wanted_arguments,
-          )
+          return fits_arguments(mut _solver, key, given: arguments, wanted: wanted_arguments)
         }
-        (meaning_of(_solver.meanings, key: wanted_key) is ContractMeant(_))
+        meaning_of(_solver.meanings, key: wanted_key) is ContractMeant(_)
           && implements(mut _solver, given, wanted: wanted_key, wanted_arguments)
       },
       (NamedForm { .. }, RecordForm { fields, open }) => open
@@ -833,10 +828,7 @@ fn fits_plain(mut _solver: Solver, given, wanted: TypeId) -> Bool {
 }
 
 /// Whether a parameter takes another: the same mode, a `mut` one of the same type, any other of a supertype.
-fn parameter_fits(
-  mut _solver: Solver,
-  given, wanted: ParameterForm,
-) -> Bool {
+fn parameter_fits(mut _solver: Solver, given, wanted: ParameterForm) -> Bool {
   if given.mode != wanted.mode {
     false
   } else if given.mode == Mutable {
@@ -862,20 +854,8 @@ pub fn implements(
   impls := _solver.meanings.impls_of.get(wanted) or { return false }
   for place in impls.all {
     implementation := _solver.meanings.impls[place]
-    if impl_fits(
-      mut _solver,
-      given,
-      implementation,
-      wanted_arguments,
-      widened: false,
-    )
-      || impl_fits(
-        mut _solver,
-        given,
-        implementation,
-        wanted_arguments,
-        widened: true,
-      ) {
+    if impl_fits(mut _solver, given, implementation, wanted_arguments, widened: false)
+      || impl_fits(mut _solver, given, implementation, wanted_arguments, widened: true) {
       return true
     }
   }
@@ -931,11 +911,7 @@ fn impl_fits(
   }
   at := mark(mut _solver)
   instantiation := fresh_types(mut _solver, count: implementation.generics)
-  target := instantiated(
-    mut _solver.types,
-    type_:     implementation.target,
-    arguments: instantiation,
-  )
+  target := instantiated(mut _solver.types, type_: implementation.target, arguments: instantiation)
   mut met := unify(mut _solver, left: taken, right: target)
   if met {
     for (argument, other) in implementation.arguments.zip(wanted_arguments) {
@@ -945,12 +921,7 @@ fn impl_fits(
       }
     }
   }
-  if met
-    && instance_allowed(
-      mut _solver,
-      bounds:    implementation.bounds,
-      arguments: instantiation,
-    ) {
+  if met && instance_allowed(mut _solver, bounds: implementation.bounds, arguments: instantiation) {
     commit(mut _solver)
     true
   } else {

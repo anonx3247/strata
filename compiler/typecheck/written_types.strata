@@ -2,16 +2,145 @@
 
 use elaborate.builtin_keys.{CoreKeys, type_arithmetic_contract}
 use elaborate.world.{ContractEntry, Entry, FunctionEntry, MemberEntry, TypeEntry, module_or_prefix}
-use interning.table.NodeId as TypeId
-use syntax.tree.{AnyValue, Expression, ExpressionForm, Field, FunctionType, Global, Hole, Id, Integer, Large, Local, ModulePath, Parameter, RecordType, Refinement, SelfType, Small, SumType, TupleType, TypeApplication, numbered_path}
-use syntax.written.{CoreArray, CoreBoth, CoreCompare, CoreConcat, CoreConstant, CoreDict, CoreDisplayText, CoreEither, CoreEqual, CoreErr, CoreFalse, CoreGreater, CoreGreaterOrEqual, CoreItem, CoreLess, CoreLessOrEqual, CoreList, CoreNegated, CoreNone, CoreOk, CoreOpaque, CoreOperandIt, CoreOption, CoreRange, CoreRangeFrom, CoreRangeInclusive, CoreRangeTo, CoreResult, CoreSet, CoreSigned, CoreSome, CoreTrue, CoreUnsigned, CoreWhere, WrittenBracket, WrittenCore, WrittenDeclared, WrittenExpression, WrittenField, WrittenFunctionType, WrittenInteger, WrittenMember, WrittenName, WrittenOperator, WrittenParameter, WrittenRecordType, WrittenRefinement, WrittenSelfType, WrittenSumType, WrittenTupleType}
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  AnyValue,
+  Expression,
+  ExpressionForm,
+  Field,
+  FunctionType,
+  Global,
+  Hole,
+  Id,
+  Integer,
+  Large,
+  Local,
+  ModulePath,
+  Parameter,
+  RecordType,
+  Refinement,
+  SelfType,
+  Small,
+  SumType,
+  TupleType,
+  TypeApplication,
+  numbered_path,
+}
+use syntax.written.{
+  CoreArray,
+  CoreBoth,
+  CoreCompare,
+  CoreConcat,
+  CoreConstant,
+  CoreDict,
+  CoreDisplayText,
+  CoreEither,
+  CoreEqual,
+  CoreErr,
+  CoreFalse,
+  CoreGreater,
+  CoreGreaterOrEqual,
+  CoreItem,
+  CoreLess,
+  CoreLessOrEqual,
+  CoreList,
+  CoreNegated,
+  CoreNone,
+  CoreOk,
+  CoreOpaque,
+  CoreOperandIt,
+  CoreOption,
+  CoreRange,
+  CoreRangeFrom,
+  CoreRangeInclusive,
+  CoreRangeTo,
+  CoreResult,
+  CoreSet,
+  CoreSigned,
+  CoreSome,
+  CoreTrue,
+  CoreUnsigned,
+  CoreWhere,
+  WrittenBracket,
+  WrittenCore,
+  WrittenDeclared,
+  WrittenExpression,
+  WrittenField,
+  WrittenFunctionType,
+  WrittenInteger,
+  WrittenMember,
+  WrittenName,
+  WrittenOperator,
+  WrittenParameter,
+  WrittenRecordType,
+  WrittenRefinement,
+  WrittenSelfType,
+  WrittenSumType,
+  WrittenTupleType,
+}
 use typecheck.expressions.check
-use typecheck.meanings.{Bound, FunctionShape, MemberMeant, TypeMeant, contract_meaning, function_meaning, meaning_of, name_of, type_meaning}
+use typecheck.meanings.{
+  Bound,
+  FunctionShape,
+  MemberMeant,
+  TypeMeant,
+  contract_meaning,
+  function_meaning,
+  meaning_of,
+  name_of,
+  type_meaning,
+}
 use typecheck.questions.{allows, holds_identity, value_holds_function}
 use typecheck.relations.{arithmetic_value, is_arithmetic}
-use typecheck.state.{Obligation, State, Typed, boolean, core_type, count_node, failed, find_global, find_in_module, find_local, find_module, is_key, kind_type, leave_scope, make, not_built, plain_type, refuse, remember_structural, report, require_snake_case, show, unbuilt}
+use typecheck.state.{
+  Obligation,
+  State,
+  Typed,
+  boolean,
+  core_type,
+  count_node,
+  failed,
+  find_global,
+  find_in_module,
+  find_local,
+  find_module,
+  is_key,
+  kind_type,
+  leave_scope,
+  make,
+  not_built,
+  plain_type,
+  refuse,
+  remember_structural,
+  report,
+  require_snake_case,
+  show,
+  unbuilt,
+}
 use typecheck.stored_types.{optional_value_type, required_arguments}
-use typecheck.type_forms.{AnyValueForm, FieldForm, FunctionForm, GenericForm, NamedForm, OpenForm, ParameterForm, RecordForm, RefinedForm, SumForm, TupleForm, TypeForm, Types, ValueForm, form_of, holds_of, keep_predicate, named_type, new_predicate, parts_of, type_for}
+use typecheck.type_forms.{
+  AnyValueForm,
+  FieldForm,
+  FunctionForm,
+  GenericForm,
+  NamedForm,
+  OpenForm,
+  ParameterForm,
+  RecordForm,
+  RefinedForm,
+  SumForm,
+  TupleForm,
+  TypeForm,
+  Types,
+  ValueForm,
+  form_of,
+  holds_of,
+  keep_predicate,
+  named_type,
+  new_predicate,
+  parts_of,
+  type_for,
+}
 
 /// The entry a written type name refers to.
 pub fn type_entry(mut state: State, written: WrittenExpression) -> Entry? {
@@ -86,11 +215,7 @@ pub fn core_entry(_core: CoreKeys, item: CoreItem) -> Entry {
     CoreTrue => Entry { key: _core.true_atom, public: true, kind: MemberEntry },
     CoreFalse => Entry { key: _core.false_atom, public: true, kind: MemberEntry },
     CoreConcat => Entry { key: _core.concat, public: true, kind: FunctionEntry },
-    CoreDisplayText => Entry {
-      key: _core.display_text.method,
-      public: true,
-      kind: FunctionEntry,
-    },
+    CoreDisplayText => Entry { key: _core.display_text.method, public: true, kind: FunctionEntry },
     CoreDict => Entry { key: _core.dict_function, public: true, kind: FunctionEntry },
     CoreSet => Entry { key: _core.set_function, public: true, kind: FunctionEntry },
     CoreOption => Entry { key: _core.option, public: true, kind: TypeEntry },
@@ -98,11 +223,7 @@ pub fn core_entry(_core: CoreKeys, item: CoreItem) -> Entry {
     CoreArray => Entry { key: _core.array, public: true, kind: TypeEntry },
     CoreResult => Entry { key: _core.result, public: true, kind: TypeEntry },
     CoreRange => Entry { key: _core.range_type, public: true, kind: TypeEntry },
-    CoreRangeInclusive => Entry {
-      key: _core.range_inclusive_type,
-      public: true,
-      kind: TypeEntry,
-    },
+    CoreRangeInclusive => Entry { key: _core.range_inclusive_type, public: true, kind: TypeEntry },
     CoreRangeTo => Entry { key: _core.range_to_type, public: true, kind: TypeEntry },
     CoreRangeFrom => Entry { key: _core.range_from_type, public: true, kind: TypeEntry },
     CoreSigned => Entry { key: _core.signed_integer, public: true, kind: TypeEntry },
@@ -153,12 +274,7 @@ fn value_node(mut state: State, position: usize, form: ExpressionForm) -> Expres
 }
 
 /// A type with its node, from its form and its node's form.
-fn typed_node(
-  mut state: State,
-  position: usize,
-  form: ExpressionForm,
-  meant: TypeForm,
-) -> Typed {
+fn typed_node(mut state: State, position: usize, form: ExpressionForm, meant: TypeForm) -> Typed {
   expression := kind_node(mut state, position, form)
   Typed { expression, type_: type_for(mut state.solver.types, form: meant) }
 }
@@ -184,10 +300,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
     WrittenCore { .. } => applied_type(mut state, written, items: []),
     WrittenBracket { base, items } => applied_type(mut state, written: base, items),
     WrittenSelfType => match state.self_type {
-      Some(type_) => Typed {
-        expression: kind_node(mut state, position, form: SelfType),
-        type_,
-      },
+      Some(type_) => Typed { expression: kind_node(mut state, position, form: SelfType), type_ },
       None => refuse(
         mut state,
         position,
@@ -258,12 +371,7 @@ fn type_nodes(mut state: State, written: []WrittenExpression) -> ([]Expression, 
 }
 
 /// A structural record type, its fields in their names' order.
-fn record_type(
-  mut state: State,
-  position: usize,
-  fields: []WrittenField,
-  open: Bool,
-) -> Typed {
+fn record_type(mut state: State, position: usize, fields: []WrittenField, open: Bool) -> Typed {
   mut nodes: []Field = list_with_room(room: fields.len())
   mut types: []FieldForm = list_with_room(room: fields.len())
   for field in fields.sorted_by((one, other) -> one.name.compare(other.name) < 0) {
@@ -277,11 +385,7 @@ fn record_type(
     require_snake_case(mut state, position: field.position, what: "a field", name: field.name)
     typed := type_node(mut state, written: field.type_)
     if field.default is Some(_) {
-      not_built(
-        mut state,
-        position: field.position,
-        what:     "a default in a structural record type",
-      )
+      not_built(mut state, position: field.position, what: "a default in a structural record type")
     }
     id := remember_structural(mut state, position: field.position, name: field.name)
     mut nodes.push(Field { id, public: true, type_: typed.expression, default: None })
@@ -328,7 +432,7 @@ fn sum_type(
       },
       _ => type_node(mut state, written: member),
     }
-    if (form_of(state.solver.types, type_: typed.type_) is GenericForm { .. }) {
+    if form_of(state.solver.types, type_: typed.type_) is (GenericForm { .. }) {
       report(
         mut state,
         position: member.position,
@@ -551,11 +655,7 @@ pub fn applied_type(
   mut nodes: []Expression = list_with_room(room: items.len())
   mut arguments: []TypeId = list_with_room(room: items.len())
   for (place, item) in items.enumerate() {
-    typed := value_argument(
-      mut state,
-      written:        item,
-      parameter_type: parameter_types.get(place),
-    )
+    typed := value_argument(mut state, written: item, parameter_type: parameter_types.get(place))
     mut nodes.push(typed.expression)
     mut arguments.push(typed.type_)
   }
@@ -610,20 +710,11 @@ fn refuse_unhashed(mut state: State, position: usize, key: Id, hashed: TypeId) {
   }
   name := name_of(state.solver.meanings, key) or "?"
   shown := show(mut state, type_: hashed)
-  report(
-    mut state,
-    position,
-    message: f"a `{name}`'s keys are hashed, and `{shown}` {reason}",
-  )
+  report(mut state, position, message: f"a `{name}`'s keys are hashed, and `{shown}` {reason}")
 }
 
 /// When `function` is a type function and its arguments are known types, the shape it makes for them (SPEC.md 6.7).
-pub fn apply_type_function(
-  mut state: State,
-  position: usize,
-  function: Id,
-  arguments: []TypeId,
-) {
+pub fn apply_type_function(mut state: State, position: usize, function: Id, arguments: []TypeId) {
   match type_meaning(state.solver.meanings, key: function) {
     Some(info) => if info.shape == FunctionShape {
       _ := unbuilt(mut state, position, what: f"a type function applied to {arguments.len()}")
@@ -640,9 +731,7 @@ pub fn value_argument(
 ) -> Typed {
   position := written.position
   expected_type := match parameter_type {
-    Some(type_) => Some(
-      optional_value_type(state.solver.types, core: state.core, type_) or type_,
-    ),
+    Some(type_) => Some(optional_value_type(state.solver.types, core: state.core, type_) or type_),
     None => None,
   }
   value_parameter := match expected_type {

@@ -1,0 +1,341 @@
+//! A package checked: its dependencies read, its modules opened, what each definition stands for, then each interface and each body written once.
+
+use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
+use elaborate.read.entries_of
+use elaborate.world.{ContractInfo, MethodName as WorldMethodName, empty_world}
+use syntax.program.{Package, PackageModule, Problem, WrittenPackage, numbers_for}
+use syntax.tree.{Contract, Definition, Id, Module, ModulePath}
+use typecheck.{Attempt, Unbuilt}
+use typecheck.bodies.{test_definition, with_bodies}
+use typecheck.interfaces.{Interface, condition_bounds, has_conditions, interfaces, signatures}
+use typecheck.meanings.{
+  Bound,
+  FunctionMeaning,
+  FunctionMeant,
+  ImplMeaning,
+  Meanings,
+  TypeMeaning,
+  TypeMeant,
+  contract_meaning,
+  index_meanings,
+  keep_meaning,
+  keep_name,
+  meaning_of,
+  name_of,
+  no_meanings,
+}
+use typecheck.opening.{Opened, opened_modules}
+use typecheck.reading.{keep_derive, read_module, read_names}
+use typecheck.state.{State, keep_filled, state_for}
+use typecheck.type_forms.{Types, all_shared, no_types}
+use typecheck.variances.{break_cycles, find_variances}
+
+/// A module on its way through the check: its names, what checking it carries, and its interfaces.
+type ModuleWork = { opened: Opened, state: State, interfaces: []Interface? }
+
+/// What every module of a package is checked against.
+type Known = {
+  types:    Types,
+  meanings: Meanings,
+  opened:   []Opened,
+  /// The place of each refinement's predicate by its position, for each module.
+  places:   []Dict[usize, usize],
+  problems: []Problem,
+}
+
+/// A package checked as far as this checker goes.
+pub fn attempted(written: WrittenPackage, dependencies: []Package) -> Attempt {
+  known := what_is_known(written, dependencies)
+  mut problems := known.problems
+  mut modules: []ModuleWork = []
+  for (at, opened) in known.opened.enumerate() {
+    mut modules.push(with_interfaces(known, opened, places: known.places[at]))
+  }
+  types := with_predicates(types: known.types, modules)
+  mut stored: []PackageModule = []
+  mut missing: []Unbuilt = []
+  for module in modules {
+    problems += module.opened.problems
+    mut state := module.state
+    state.solver.types.shared_predicates = types.shared_predicates
+    mut definitions: []Definition = []
+    for (at, written_definition) in module.opened.definitions.enumerate() {
+      id := module.opened.ids[at]
+      definition := match module.interfaces[at] {
+        Some(found) => with_bodies(mut state, interface: found),
+        None => test_definition(mut state, written: written_definition, id),
+      }
+      mut definitions.push(definition)
+      for what in state.unbuilt + (state.interface_unbuilt.get(id) or []) {
+        mut missing.push(Unbuilt { definition: id, what })
+      }
+    }
+    problems += state.problems
+    mut stored.push(
+      PackageModule {
+        path: module.opened.path,
+        module_id: module.opened.module_id,
+        module: Module {
+          doc: module.opened.doc,
+          imports: module.opened.imports,
+          definitions,
+          names: state.names,
+          local_names: state.local_names,
+          docs: state.docs,
+          comments: state.comments,
+        },
+      },
+    )
+  }
+  Attempt { modules: stored, problems, unbuilt: missing }
+}
+
+/// Reads the dependencies, opens the modules, and works out what every definition stands for.
+fn what_is_known(written: WrittenPackage, dependencies: []Package) -> Known {
+  mut types := no_types()
+  mut meanings := no_meanings(
+    table: numbers_for(written, dependencies, given: None),
+    core:  stored_core_keys(dependencies),
+  )
+  for dependency in dependencies {
+    for placed in dependency.modules {
+      read_names(mut meanings, placed)
+    }
+  }
+  for dependency in dependencies {
+    for placed in dependency.modules {
+      read_module(mut types, mut meanings, placed)
+    }
+  }
+  known := meanings.modules
+    + [module.path for module in written.modules where !meanings.modules.contains(module.path)]
+  opened := opened_modules(mut meanings, written, known)
+  if written.name == "core" {
+    meanings.core = core_keys(meanings)
+  }
+  mut gathering := state_for(
+    types,
+    meanings,
+    module_scope: opened[0].module_scope,
+    module_id:    opened[0].module_id,
+  )
+  mut places: []Dict[usize, usize] = []
+  mut keys: []Id = []
+  for module in opened {
+    enter_module(mut gathering, opened: module, places: Dict {})
+    signatures(mut gathering, opened: module)
+    mut places.push(gathering.predicate_places)
+    for (id, name) in gathering.names.items() {
+      keep_name(mut meanings, key: id, name)
+    }
+    keys += module.ids
+  }
+  types = gathering.solver.types
+  for (key, meaning) in gathering.found {
+    keep_meaning(mut meanings, key, meaning)
+  }
+  meanings.impls += gathering.found_impls
+  meanings.contracts += gathering.found_contracts
+  for (target, contract_key) in gathering.found_derives {
+    keep_derive(types, mut meanings, target, contract_key)
+  }
+  if written.name == "core" {
+    meanings.core = core_keys(meanings)
+  }
+  mut problems: []Problem = []
+  for (key, chain) in break_cycles(mut types, mut meanings, keys) {
+    mut problems.push(cycle_problem(meanings, opened, key, chain))
+  }
+  index_meanings(mut types, mut meanings)
+  find_variances(types, mut meanings, keys)
+  types = all_shared(types)
+  mut complete := Known { types, meanings, opened, places, problems }
+  fill_conditions(known: mut complete)
+  complete
+}
+
+/// Sets a state at the start of a module.
+fn enter_module(mut _state: State, opened: Opened, places: Dict[usize, usize]) {
+  _state.module_scope = opened.module_scope
+  _state.module_id = opened.module_id
+  _state.names = opened.names
+  _state.member_owner = opened.member_owner
+  _state.predicate_places = places
+}
+
+/// The refusal of a type that names itself, naming the chain.
+fn cycle_problem(meanings: Meanings, opened: []Opened, key: Id, chain: []Id) -> Problem {
+  names := [name_of(meanings, key: each) or "?" for each in chain + [key]]
+  (module, position) := position_of(opened, id: key)
+  Problem {
+    module,
+    position,
+    message: f"the type `{names.first() or "?"}` names itself: {join(parts: names, separator: " = ")}",
+  }
+}
+
+/// The module and the position of a definition of the package.
+fn position_of(opened: []Opened, id: Id) -> (ModulePath, usize) {
+  for module in opened {
+    if module.module_id == id.module_id {
+      for (written, found) in module.definitions.zip(module.ids) {
+        if found == id {
+          return (module.path, written.position)
+        }
+      }
+      return (module.path, 0)
+    }
+  }
+  (opened[0].path, 0)
+}
+
+/// Core's keys among the meanings, with the methods of core's contracts.
+fn core_keys(meanings: Meanings) -> CoreKeys {
+  mut world := empty_world()
+  world.module_names = meanings.module_names
+  for key in meanings.contracts {
+    match contract_meaning(meanings, key) {
+      Some(info) => mut world.contracts.insert(
+        key,
+        value: named_contract(key, methods: [(method.name, method.key) for method in info.methods]),
+      ),
+      None => (),
+    }
+  }
+  find_builtin_keys(world)
+}
+
+/// Core's keys among the dependencies, read before what their definitions stand for.
+fn stored_core_keys(dependencies: []Package) -> CoreKeys {
+  mut world := empty_world()
+  for dependency in dependencies {
+    if dependency.name != "core" {
+      continue
+    }
+    for placed in dependency.modules {
+      mut world.module_names.insert(
+        key:   placed.path,
+        value: entries_of(path: placed.path, module: placed.module),
+      )
+      for definition in placed.module.definitions {
+        match definition.form {
+          Contract { methods, .. } => mut world.contracts.insert(
+            key:   definition.id,
+            value: named_contract(
+              key:     definition.id,
+              methods: [(
+                placed.module.names.get(method.id) or "",
+                method.id,
+              ) for method in methods],
+            ),
+          ),
+          _ => (),
+        }
+      }
+    }
+  }
+  find_builtin_keys(world)
+}
+
+/// A contract as `find_builtin_keys` reads one: its methods' names.
+fn named_contract(key: Id, methods: [](String, Id)) -> ContractInfo {
+  ContractInfo {
+    key,
+    name: "",
+    public: true,
+    generics: 1,
+    defaults: [],
+    supercontracts: [],
+    methods: [WorldMethodName { name, key: method } for (name, method) in methods],
+    laws: [],
+    models: [],
+  }
+}
+
+/// The conditions on value parameters checked, ahead of the interfaces that use what they bound.
+fn fill_conditions(mut known: Known) {
+  for (at, opened) in known.opened.enumerate() {
+    if !opened.definitions.any(written -> has_conditions(written)) {
+      continue
+    }
+    mut state := state_for(
+      types:        known.types,
+      meanings:     known.meanings,
+      module_scope: opened.module_scope,
+      module_id:    opened.module_id,
+    )
+    enter_module(mut state, opened, places: known.places[at])
+    for (written, id) in opened.definitions.zip(opened.ids) {
+      if has_conditions(written) {
+        bounds := condition_bounds(mut state, written, id)
+        keep_bounds(meanings: mut known.meanings, id, bounds)
+      }
+    }
+    for (place, checked) in state.solver.types.filled.items() {
+      known.types.shared_predicates[place] = Some(checked)
+    }
+  }
+}
+
+/// Puts the conditions of a definition's value parameters among its bounds, and among those of an impl's methods.
+fn keep_bounds(mut meanings: Meanings, id: Id, bounds: [][]Bound) {
+  match meaning_of(meanings, key: id) {
+    TypeMeant(info) => keep_meaning(
+      mut meanings,
+      key:     id,
+      meaning: TypeMeant(
+        TypeMeaning { ...info, bounds: with_conditions(own: info.bounds, conditions: bounds) },
+      ),
+    ),
+    FunctionMeant(info) => keep_meaning(
+      mut meanings,
+      key:     id,
+      meaning: FunctionMeant(
+        FunctionMeaning { ...info, bounds: with_conditions(own: info.bounds, conditions: bounds) },
+      ),
+    ),
+    _ => (),
+  }
+  for place in 0..meanings.impls.len() {
+    implementation := meanings.impls[place]
+    if implementation.key == id {
+      meanings.impls[place] = ImplMeaning {
+        ...implementation,
+        bounds: with_conditions(own: implementation.bounds, conditions: bounds),
+      }
+      for method in implementation.methods {
+        keep_bounds(mut meanings, id: method.key, bounds)
+      }
+    }
+  }
+}
+
+/// Each type parameter's bounds with the conditions found for it after them.
+fn with_conditions(own, conditions: [][]Bound) -> [][]Bound {
+  [bounds + (conditions.get(at) or []) for (at, bounds) in own.enumerate()]
+}
+
+/// A module's interfaces checked and stored.
+fn with_interfaces(known: Known, opened: Opened, places: Dict[usize, usize]) -> ModuleWork {
+  mut state := state_for(
+    types:        known.types,
+    meanings:     known.meanings,
+    module_scope: opened.module_scope,
+    module_id:    opened.module_id,
+  )
+  enter_module(mut state, opened, places)
+  made := interfaces(mut state, opened)
+  keep_filled(mut state)
+  ModuleWork { opened, state, interfaces: made }
+}
+
+/// The types with the predicates each module checked in their places.
+fn with_predicates(types: Types, modules: []ModuleWork) -> Types {
+  mut filled := types
+  for module in modules {
+    for (place, checked) in module.state.filled_predicates {
+      filled.shared_predicates[place] = Some(checked)
+    }
+  }
+  filled
+}

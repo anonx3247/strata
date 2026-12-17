@@ -1,0 +1,306 @@
+//! A definition closed: once all of it is checked, what was left for later is decided, and the nodes whose type was not known when they were made get it.
+
+use interning.table.{NodeId as TypeId}
+use syntax.tree.{
+  Argument,
+  Arm,
+  Call,
+  Clause,
+  Definition,
+  Expression,
+  ExpressionForm,
+  Field,
+  Id,
+  NO_MODULE,
+  Parameter,
+  Pattern,
+  RaceArm,
+  SelectArm,
+  Statement,
+  Static,
+  TypeParameter,
+}
+use syntax.walk.{
+  Rewrite,
+  map_arm,
+  map_clause,
+  map_definition,
+  map_expression,
+  map_field,
+  map_parameter,
+  map_pattern,
+  map_race_arm,
+  map_select_arm,
+  map_statement,
+  map_type_parameter,
+}
+use typecheck.meanings.{
+  ConditionBound,
+  ContractBound,
+  DeriveBound,
+  MemberBound,
+  PresentBound,
+  RecordBound,
+  SumBound,
+  name_of,
+}
+use typecheck.questions.{
+  ImplChoice,
+  condition_allows,
+  default_literals,
+  impls_taking,
+  is_record_kind,
+  literal_fits,
+  literal_text,
+  machine_integer,
+  meets,
+  members_shown,
+  parameter_keys,
+}
+use typecheck.relations.settled
+use typecheck.state.{
+  DeferredOperator,
+  Obligation,
+  State,
+  marked_type,
+  report,
+  show,
+  stored_node_type,
+}
+use typecheck.type_forms.is_open
+
+/// A definition with each node left open given its type.
+pub fn closed_definition(mut state: State, definition: Definition) -> Definition {
+  if state.signatures_only {
+    return definition
+  }
+  finish_checks(mut state)
+  if state.open_nodes.len() == 0 && state.deferred.len() == 0 {
+    return definition
+  }
+  closing := closing_of(mut state)
+  closing.definition(definition)
+}
+
+/// A body with each node left open given its type.
+pub fn closed_expression(mut state: State, expression: Expression) -> Expression {
+  finish_checks(mut state)
+  if state.open_nodes.len() == 0 && state.deferred.len() == 0 {
+    return expression
+  }
+  closing := closing_of(mut state)
+  closing.expression(expression)
+}
+
+/// Decides what waited for the definition's types: literals' types, bounds, and operators over literals.
+fn finish_checks(mut state: State) {
+  for literal in state.literals {
+    default_literals(mut state, type_: literal.type_)
+    match machine_integer(mut state, type_: literal.type_) {
+      Some(integer) => if !literal_fits(integer, value: literal.value, negative: literal.negative) {
+        shown := show(mut state, type_: literal.type_)
+        report(
+          mut state,
+          position: literal.position,
+          message:  f"`{literal_text(value: literal.value, negative: literal.negative)}` does not fit `{shown}`",
+        )
+      },
+      None => (),
+    }
+  }
+  for open in state.open_nodes {
+    default_literals(mut state, type_: open.type_)
+  }
+  for obligation in state.obligations {
+    meet(mut state, obligation)
+  }
+  state.literals = []
+  state.obligations = []
+}
+
+/// Reports a type argument that does not meet its bound.
+fn meet(mut state: State, obligation: Obligation) {
+  match obligation.bound {
+    ConditionBound { condition, binders } => if !condition_allows(
+      mut state,
+      condition,
+      binders,
+      instantiation: obligation.instantiation,
+    ) {
+      report(
+        mut state,
+        position: obligation.position,
+        message:  f"`{obligation.callee}` is called with values its `where` refuses",
+      )
+    },
+    _ => (),
+  }
+  if meets(mut state, type_: obligation.type_, bound: obligation.bound, depth: 0) {
+    return
+  }
+  meanings := state.solver.meanings
+  wanted := match obligation.bound {
+    ContractBound { contract_, .. } => name_of(meanings, key: contract_) or "?",
+    RecordBound { type_, .. } => if is_record_kind(state, type_) {
+      "Record"
+    } else {
+      show(mut state, type_)
+    },
+    SumBound => "Sum",
+    MemberBound { members } => members_shown(mut state, members),
+    ConditionBound { .. } => "its `where`",
+    PresentBound => "a value given",
+    DeriveBound { contract_ } => f"`derive {name_of(meanings, key: contract_) or "?"}`",
+  }
+  shown := show(mut state, type_: obligation.type_)
+  report(
+    mut state,
+    position: obligation.position,
+    message:  f"`{obligation.callee}` needs a type that meets `{wanted}`, and `{shown}` does not",
+  )
+}
+
+/// What replaces each open node's mark: the stored expression of its type; and each deferred operator's impl.
+type Closing = { stored: Dict[u32, Expression], targets: []ImplChoice? }
+
+/// The types and impls found for what was left open.
+fn closing_of(mut state: State) -> Closing {
+  mut stored: Dict[u32, Expression] = Dict {}
+  mut unknown := false
+  for open in state.open_nodes {
+    if !stored.contains(open.type_.value) {
+      found := settled(mut state.solver, type_: open.type_)
+      if is_open(state.solver.types, type_: found) && !unknown {
+        unknown = true
+        report(
+          mut state,
+          position: open.position,
+          message:  "write the type here: it could not be inferred",
+        )
+      }
+      expression := stored_node_type(mut state, position: open.position, type_: found)
+      mut stored.insert(key: open.type_.value, value: expression)
+    }
+  }
+  mut targets: []ImplChoice? = list_with_room(room: state.deferred.len())
+  for waiting in state.deferred {
+    mut targets.push(deferred_choice(mut state, waiting))
+  }
+  state.open_nodes = []
+  state.deferred = []
+  Closing { stored, targets }
+}
+
+/// The impl of an operator whose operands' type was found later.
+fn deferred_choice(mut state: State, waiting: DeferredOperator) -> ImplChoice? {
+  operand := settled(mut state.solver, type_: waiting.operand)
+  if is_open(state.solver.types, type_: operand) {
+    return None
+  }
+  choices := impls_taking(
+    mut state,
+    method:   waiting.method,
+    target:   operand,
+    operands: [operand for _at in 0..waiting.operands],
+  )
+  match choices {
+    [only] => only,
+    [] => if waiting.method.contract_ == state.core.equal.contract_ {
+      ImplChoice {
+        definition: waiting.method.method,
+        parameters: parameter_keys(state, method: waiting.method.method),
+        place: 0,
+        result: operand,
+        instantiation: [],
+      }
+    } else {
+      no_impl(mut state, waiting, operand)
+    },
+    _ => no_impl(mut state, waiting, operand),
+  }
+}
+
+fn no_impl(mut state: State, waiting: DeferredOperator, operand: TypeId) -> ImplChoice? {
+  name := name_of(state.solver.meanings, key: waiting.method.contract_) or "?"
+  shown := show(mut state, type_: operand)
+  report(mut state, position: waiting.position, message: f"no one impl of `{name}` takes `{shown}`")
+  None
+}
+
+/// The place among the deferred operators a mark stands for.
+fn deferred_place(_key: Id) -> usize? {
+  if _key.module_id == NO_MODULE && _key.id > 0 {
+    usize(_key.id - 1)
+  } else {
+    None
+  }
+}
+
+impl Rewrite for Closing {
+  fn definition(self, _definition: Definition) -> Definition {
+    map_definition(definition: _definition, change: self)
+  }
+  fn expression(self, _expression: Expression) -> Expression {
+    below := map_expression(expression: _expression, change: self)
+    Expression {
+      type_: closed_type(closing: self, typed: below.type_),
+      form: closed_target(closing: self, form: below.form),
+    }
+  }
+  fn pattern(self, _pattern: Pattern) -> Pattern {
+    below := map_pattern(pattern: _pattern, change: self)
+    Pattern { type_: closed_type(closing: self, typed: below.type_), form: below.form }
+  }
+  fn statement(self, _statement: Statement) -> Statement {
+    map_statement(statement: _statement, change: self)
+  }
+  fn parameter(self, _parameter: Parameter) -> Parameter {
+    map_parameter(parameter: _parameter, change: self)
+  }
+  fn type_parameter(self, _type_parameter: TypeParameter) -> TypeParameter {
+    map_type_parameter(type_parameter: _type_parameter, change: self)
+  }
+  fn field(self, _field: Field) -> Field {
+    map_field(field: _field, change: self)
+  }
+  fn arm(self, _arm: Arm) -> Arm {
+    map_arm(arm: _arm, change: self)
+  }
+  fn select_arm(self, _select_arm: SelectArm) -> SelectArm {
+    map_select_arm(select_arm: _select_arm, change: self)
+  }
+  fn race_arm(self, _race_arm: RaceArm) -> RaceArm {
+    map_race_arm(race_arm: _race_arm, change: self)
+  }
+  fn clause(self, _clause: Clause) -> Clause {
+    map_clause(clause: _clause, change: self)
+  }
+}
+
+/// A node's type, an open node's mark replaced.
+fn closed_type(closing: Closing, typed: Expression?) -> Expression? {
+  found := typed?
+  match marked_type(found) {
+    Some(type_) => closing.stored.get(type_.value) or Some(found),
+    None => found,
+  }
+}
+
+/// A call with its deferred operator's impl put in.
+fn closed_target(closing: Closing, form: ExpressionForm) -> ExpressionForm {
+  match form {
+    Call { target: Static { definition, written_as }, arguments } => {
+      place := deferred_place(definition) or { return form }
+      chosen := match closing.targets.get(place) {
+        Some(Some(found)) => found,
+        _ => return form,
+      }
+      mut filled: []Argument = list_with_room(room: arguments.len())
+      for (argument, parameter) in arguments.zip(chosen.parameters) {
+        mut filled.push(Argument { parameter, value: argument.value })
+      }
+      Call { target: Static { definition: chosen.definition, written_as }, arguments: filled }
+    },
+    _ => form,
+  }
+}

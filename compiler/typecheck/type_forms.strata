@@ -109,8 +109,7 @@ pub fn no_types() -> Types {
 }
 
 /// The types with everything added so far shared, for bodies to add to apart.
-pub fn all_shared(_types: Types) -> Types
-  requires _types.shared.nodes.len() == 0 {
+pub fn all_shared(_types: Types where it.shared.nodes.len() == 0) -> Types {
   Types {
     shared: _types.own,
     shared_holds: _types.own_holds,
@@ -158,7 +157,7 @@ pub fn type_for(mut _types: Types, form: TypeForm) -> NodeId {
   shared := _types.shared.nodes.len()
   before := _types.own.nodes.len()
   if before >= NODES_BOUND {
-    return NodeId(0)
+    return 0
   }
   local := intern(table: mut _types.own, node: form)
   if _types.own.nodes.len() > before {
@@ -228,7 +227,7 @@ pub fn with_changed_parts(
       mut same := true
       mut changed_arguments: []NodeId = list_with_room(room: arguments.len())
       for argument in arguments {
-        next := change(mut _types, part: argument)
+        next: NodeId = change(mut _types, part: argument)
         same = same && next == argument
         mut changed_arguments.push(next)
       }
@@ -242,7 +241,7 @@ pub fn with_changed_parts(
       mut given: Dict[NodeId, NodeId] = Dict {}
       mut same := true
       for part in parts_of(form) {
-        next := change(mut _types, part)
+        next: NodeId = change(mut _types, part)
         if next != part {
           same = false
           mut given.insert(key: part, value: next)

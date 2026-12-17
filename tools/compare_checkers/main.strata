@@ -10,7 +10,8 @@ use strata.syntax.walk.without_places
 use strata.package.current.{load_read, read_current}
 use strata.package.loading.problem_text
 use strata.command.line.{parse_options, load_around}
-use strata.typecheck.{Attempt, attempted}
+use strata.typecheck.Attempt
+use strata.typecheck.packages.attempted
 
 /// The tables of a module that name a node of one definition.
 fn texts_of(module: Module, definition: Id) -> [](NodeKey, String) {

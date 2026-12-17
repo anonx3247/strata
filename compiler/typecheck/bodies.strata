@@ -1,0 +1,167 @@
+//! Bodies: each checked once, its nodes after its definition's interface's.
+
+use syntax.tree.{
+  Contract,
+  Definition,
+  DefinitionForm,
+  Expression,
+  Function,
+  Id,
+  Impl,
+  Law,
+  LawProof,
+  Test,
+}
+use syntax.written.{WrittenDefinition, WrittenTest}
+use typecheck.closing.{closed_definition, closed_expression}
+use typecheck.expressions.{check, infer}
+use typecheck.interfaces.{
+  BodyJob,
+  BodyPlace,
+  Interface,
+  LawBody,
+  MethodBody,
+  OwnBody,
+  OwnProof,
+  parameter_nodes,
+}
+use typecheck.meanings.ParameterMeaning
+use typecheck.state.{
+  State,
+  begin_definition,
+  count_node,
+  document,
+  failed,
+  require_no_leading_underscore,
+  require_snake_case,
+  unit,
+}
+
+/// The definition with each of its bodies checked, in the order of the functions that have them.
+pub fn with_bodies(mut state: State, interface: Interface) -> Definition {
+  begin_definition(mut state, id: interface.definition.id)
+  state.next_node = interface.nodes
+  mut definition := interface.definition
+  for job in interface.jobs {
+    body := checked_body(mut state, job)
+    definition = with_body(definition, place: job.place, body)
+  }
+  definition
+}
+
+/// One body, against its function's result.
+fn checked_body(mut state: State, job: BodyJob) -> Expression {
+  state.generics = job.generics
+  state.self_generic = job.self_generic
+  state.self_type = job.self_type
+  state.in_contract = job.in_contract
+  state.locals = job.locals
+  state.result = Some(job.result)
+  state.lambda_depth = 0
+  state.loops = 0
+  state.in_clause = match job.place {
+    OwnProof => true,
+    LawBody { .. } => true,
+    _ => false,
+  }
+  body := match job.place {
+    LawBody { .. } => infer(mut state, written: job.body, expected: job.result).expression,
+    OwnProof => infer(mut state, written: job.body, expected: job.result).expression,
+    _ => check(mut state, written: job.body, expected: job.result),
+  }
+  closed_expression(mut state, expression: body)
+}
+
+/// A test, checked whole.
+pub fn test_definition(mut state: State, written: WrittenDefinition, id: Id) -> Definition {
+  begin_definition(mut state, id)
+  form: DefinitionForm = match written.form {
+    WrittenTest { integration_, parameters, body } => {
+      require_snake_case(mut state, position: written.position, what: "a test", name: written.name)
+      require_no_leading_underscore(
+        mut state,
+        position: written.position,
+        what:     "a test",
+        name:     written.name,
+      )
+      mut meant: []ParameterMeaning = []
+      stored := parameter_nodes(mut state, written: parameters, mut meant)
+      node := count_node(mut state)
+      document(mut state, node, doc: written.doc, comments: written.comments)
+      nothing := unit(mut state)
+      state.result = Some(nothing)
+      state.in_test = true
+      checked := check(mut state, written: body, expected: nothing)
+      Test { integration_, parameters: stored, body: checked }
+    },
+    _ => Test {
+      integration_: false,
+      parameters: [],
+      body: failed(mut state, position: written.position).expression,
+    },
+  }
+  closed_definition(mut state, definition: Definition { id, public: written.public, form })
+}
+
+/// A definition with one of its bodies put in.
+fn with_body(definition: Definition, place: BodyPlace, body: Expression) -> Definition {
+  form := match definition.form {
+    Function { type_parameters, parameters, result, contracts, noalloc_, .. } => Function {
+      type_parameters,
+      parameters,
+      result,
+      contracts,
+      body: body,
+      noalloc_,
+    },
+    Law { type_parameters, parameters, requires_, holds_, .. } => Law {
+      type_parameters,
+      parameters,
+      requires_,
+      holds_,
+      proof: body,
+    },
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => Contract {
+      type_parameters,
+      supercontracts,
+      models,
+      contracts,
+      laws,
+      methods: with_method_body(methods, place, body),
+    },
+    Impl { type_parameters, contract_, target, models, laws, derived_, for_derives, methods } => Impl {
+      type_parameters,
+      contract_,
+      target,
+      models,
+      laws: with_proof(laws, place, body),
+      derived_,
+      for_derives,
+      methods: with_method_body(methods, place, body),
+    },
+    other => other,
+  }
+  Definition { ...definition, form }
+}
+
+fn with_method_body(methods: []Definition, place: BodyPlace, body: Expression) -> []Definition {
+  mut changed := methods
+  match place {
+    MethodBody { method } => {
+      changed[method] = with_body(definition: changed[method], place: OwnBody, body)
+    },
+    _ => (),
+  }
+  changed
+}
+
+fn with_proof(laws: []LawProof, place: BodyPlace, body: Expression) -> []LawProof {
+  mut changed := laws
+  match place {
+    LawBody { law_ } => {
+      changed[law_] = LawProof { law_: changed[law_].law_, proof: body }
+    },
+    _ => (),
+  }
+  changed
+}

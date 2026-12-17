@@ -156,13 +156,16 @@ pub fn stored_type(
       type_node_of(core, form: SelfType)
     } else {
       match binders.all.get(index) {
-        Some(found) => type_node_of(core, form: if found.binder >= 4294967296 {
-          Hole { choices: [] }
-        } else if found.known {
-          KnownType { binder: found.binder }
-        } else {
-          Local { binder: found.binder }
-        }),
+        Some(found) => type_node_of(
+          core,
+          form: if found.binder >= 4294967296 {
+            Hole { choices: [] }
+          } else if found.known {
+            KnownType { binder: found.binder }
+          } else {
+            Local { binder: found.binder }
+          },
+        ),
         None => type_node_of(core, form: Hole { choices: [] }),
       }
     },
@@ -222,8 +225,7 @@ fn without_left_out(types: Types, meanings: Meanings, type_: TypeId) -> usize {
         ),
         _ => 0,
       }
-      while kept > required
-        && is_left_out(types, core: meanings.core, type_: arguments[kept - 1]) {
+      while kept > required && is_left_out(types, core: meanings.core, type_: arguments[kept - 1]) {
         kept -= 1
       }
       kept

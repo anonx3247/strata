@@ -1,10 +1,60 @@
 //! Modules opened (SPEC.md 5.2, 5.3): each definition and each type a sum declares gets its id, then each import its module, in one reading of every module.
 
-use elaborate.state.{ImportedEntry, ModuleAlias, ModuleScope, is_snake_case, is_upper_camel, to_snake_case, to_upper_camel}
-use elaborate.world.{ConstantEntry, ContractEntry, Entry, EntryKind, FunctionEntry, LawEntry, MemberEntry, TestEntry, TypeEntry, module_or_prefix, module_text}
+use elaborate.state.{
+  ImportedEntry,
+  ModuleAlias,
+  ModuleScope,
+  is_snake_case,
+  is_upper_camel,
+  to_snake_case,
+  to_upper_camel,
+}
+use elaborate.world.{
+  ConstantEntry,
+  ContractEntry,
+  Entry,
+  EntryKind,
+  FunctionEntry,
+  LawEntry,
+  MemberEntry,
+  TestEntry,
+  TypeEntry,
+  module_or_prefix,
+  module_text,
+}
 use syntax.program.{Problem, WrittenPackage, WrittenPackageModule}
-use syntax.tree.{Id, Import, ImportedDefinition, ImportedModule, ImportedName, ModulePath, Names, WholeModule, number_of, numbered_path}
-use syntax.written.{WrittenBracket, WrittenConstant, WrittenContract, WrittenDeclared, WrittenDefinition, WrittenDefinitionForm, WrittenExpression, WrittenExtern, WrittenFunction, WrittenGlobal, WrittenImpl, WrittenImport, WrittenLaw, WrittenModule, WrittenName, WrittenSumType, WrittenTest, WrittenTypeDefinition}
+use syntax.tree.{
+  Id,
+  Import,
+  ImportedDefinition,
+  ImportedModule,
+  ImportedName,
+  ModulePath,
+  Names,
+  WholeModule,
+  number_of,
+  numbered_path,
+}
+use syntax.written.{
+  WrittenBracket,
+  WrittenConstant,
+  WrittenContract,
+  WrittenDeclared,
+  WrittenDefinition,
+  WrittenDefinitionForm,
+  WrittenExpression,
+  WrittenExtern,
+  WrittenFunction,
+  WrittenGlobal,
+  WrittenImpl,
+  WrittenImport,
+  WrittenLaw,
+  WrittenModule,
+  WrittenName,
+  WrittenSumType,
+  WrittenTest,
+  WrittenTypeDefinition,
+}
 use typecheck.meanings.{Meanings, keep_name}
 
 /// A module with its ids drawn: its definitions with those its derives ask for, each one's id, and what its names refer to.
@@ -49,11 +99,7 @@ pub fn opened_modules(
 }
 
 /// The names a module's imports bring in, as written: what a sum's member can't declare again.
-fn names_brought(
-  known: []ModulePath,
-  package: String,
-  imports: []WrittenImport,
-) -> Set[String] {
+fn names_brought(known: []ModulePath, package: String, imports: []WrittenImport) -> Set[String] {
   mut brought: Set[String] = Set {}
   for written in imports {
     match written.names {
@@ -352,12 +398,7 @@ fn with_imports(
   Opened {
     ...opened,
     imports,
-    module_scope: ModuleScope {
-      ...opened.module_scope,
-      imported,
-      aliases: every_alias,
-      prelude,
-    },
+    module_scope: ModuleScope { ...opened.module_scope, imported, aliases: every_alias, prelude },
     problems,
   }
 }
@@ -534,7 +575,10 @@ fn pages_module() -> ModulePath {
 /// Core's names as a module sees them bare: every `pub` name of core's
 /// modules but `runtime` and the module itself (SPEC.md 5.3), and each of
 /// those modules under its own name.
-pub fn prelude_of(meanings: Meanings, path: ModulePath) -> (Dict[String, Entry], Dict[String, ModuleAlias]) {
+pub fn prelude_of(
+  meanings: Meanings,
+  path: ModulePath,
+) -> (Dict[String, Entry], Dict[String, ModuleAlias]) {
   mut names: Dict[String, Entry] = Dict {}
   mut aliases: Dict[String, ModuleAlias] = Dict {}
   for module in meanings.modules {
