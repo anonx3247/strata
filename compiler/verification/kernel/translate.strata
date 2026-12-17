@@ -882,7 +882,7 @@ fn provided(mut t: Translator, request: Request) -> NamedTerm ! ProofError {
   }
   attempt := match fitting {
     Some(found) => {
-      translation := found.held()
+      translation := found.held().copy()
       t.taking_in = true
       taken := taken_in(mut t, request, translation)
       t.taking_in = outer_taking_in
@@ -998,19 +998,20 @@ fn made_request(
   for sum in read.sums {
     mut kept_members_.push((sum, kept_text(mut t, key: sum)))
   }
+  made_ := Translation {
+    term,
+    kept_members: kept_members_,
+    while_lemmas_skipped: if read.while_lemmas {
+      t.while_lemmas_skipped
+    } else {
+      None
+    },
+    reads: t.reading,
+    through: rests_on + through,
+    changes: [KeptAsk(other) for other in rests_on] + kept,
+  }.copy()
   translation: Arc[Translation] = arc {
-    Translation {
-      term,
-      kept_members: kept_members_,
-      while_lemmas_skipped: if read.while_lemmas {
-        t.while_lemmas_skipped
-      } else {
-        None
-      },
-      reads: t.reading,
-      through: rests_on + through,
-      changes: [KeptAsk(other) for other in rests_on] + kept,
-    }
+    made_
   }
   translations.cell.lock(mut made -> {
     before := made.get(shared_key) or []
