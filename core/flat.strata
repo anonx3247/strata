@@ -1,6 +1,5 @@
 //! `Flat[T, Kept]` (SPEC.md 12.13): a tree of a recursive type held as columns, one table per node kind, with no box per node; `View[T, Kept]`, a node read from it.
 
-use simd.{ROA, no_rows}
 
 /// The types of `root`'s recursive family (SPEC.md 12.13): `root`, and each record or sum its fields, members, list elements and options name that reaches `root` back. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
@@ -228,9 +227,9 @@ pub type Rows[T, Kept] = Record {
   )],
 }
 
-/// The table of each node kind of `T`'s family, named after the kind: a growing `ROA` of its rows, in the order they were pushed.
+/// The table of each node kind of `T`'s family, named after the kind: a list of its rows, each held in place in the list, in the order they were pushed.
 pub type Tables[T, Kept] = Record {
-  fields: [Field { name: f.name, type_: ROA[List[f.type_]], public: true } for f in Rows[
+  fields: [Field { name: f.name, type_: List[f.type_], public: true } for f in Rows[
     T,
     Kept,
   ].fields],
@@ -253,7 +252,7 @@ pub fn empty[T, Kept]() -> Flat[T, Kept] {
     kinds: [],
     rows: [],
     children: [],
-    tables: Tables[T, Kept] { r: no_rows() for r in Rows[T, Kept].fields },
+    tables: Tables[T, Kept] { r: [] for r in Rows[T, Kept].fields },
   }
 }
 
@@ -275,7 +274,7 @@ impl[T, Kept] Flat[T, Kept] {
           if f.name == k.name {
             mut rows := f.take(mut self.tables)
             mut self.rows.push(u32(rows.len()) except 0)
-            mut rows.push(row: k.row_of(node))
+            mut rows.push(k.row_of(node))
             f.set(mut self.tables, rows)
           }
         }
@@ -301,14 +300,14 @@ impl[T, Kept] Flat[T, Kept] {
 }
 
 /// `rows` with `row` added last.
-fn pushed[R: Record](rows: ROA[[]R], row: R) -> ROA[[]R] {
+fn pushed[R](rows: []R, row: R) -> []R {
   mut grown := rows
   mut grown.push(row)
   grown
 }
 
 /// `rows` with the row `place` replaced by `row`.
-fn replaced[R: Record](rows: ROA[[]R], place: u32, row: R) -> ROA[[]R] {
+fn replaced[R](rows: []R, place: u32, row: R) -> []R {
   mut changed := rows
   changed[usize(place)] = row
   changed

@@ -7,7 +7,6 @@ use syntax.tree.{
   NodeIndex,
   Modules,
   NO_MODULE,
-  STRUCTURAL_MODULE,
   Extern,
   Function,
   Module,
@@ -7820,7 +7819,7 @@ fn lower_field_change(
     },
     None => "",
   }
-  subject := concrete(l, type_: record.type_)
+  subject := concrete(mut l, type_: record.type_)
   made_if_missing(mut l, type_: subject)
   named := match record_fields(index: l.index, source: l.source, type_: subject) {
     Some(fields) => fields.find(field_ -> field_.name == name),
@@ -10495,16 +10494,9 @@ fn build_construct(
       RecordLiteral { base, fields: given } => {
         mut declared: []Id = []
         mut types: []Expression = list_with_room(room: fields.len())
-        if fields.all(field -> field.id.module_id == STRUCTURAL_MODULE) {
-          for field in record_fields(index: l.index, source: l.source, type_: payload) or [] {
-            mut declared.push(field.id)
-            mut types.push(field.declared)
-          }
-        } else {
-          for field in fields {
-            mut declared.push(field.id)
-            mut types.push(field.type_)
-          }
+        for field in fields {
+          mut declared.push(field.id)
+          mut types.push(field.type_)
         }
         mut owner: Home? = None
         match entry_of(index: l.index, key: named) {
@@ -10785,7 +10777,7 @@ fn lower_call(
             && match arguments.get(0) {
               Some(first) => is_core(
                 l,
-                type_: concrete(l, type_: first.value.type_),
+                type_: concrete(mut l, type_: first.value.type_),
                 name:  "core:types.Field",
               ),
               None => false,

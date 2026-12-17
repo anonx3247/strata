@@ -392,21 +392,14 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
             _ => None,
           },
           MemberEntry { module, owner, inner, .. } => match inner.form {
-            RecordType { fields, .. } => {
-              found := fields_of(
-                names:    names_of(index, module),
-                bindings: bindings_of(
-                  nodes:     type_definition_parameters(owner),
-                  arguments: type_arguments(type_),
-                ),
-                fields,
-              )
-              if fields.any(field -> field.id.module_id == STRUCTURAL_MODULE) {
-                by_id(found)
-              } else {
-                found
-              }
-            },
+            RecordType { fields, .. } => fields_of(
+              names:    names_of(index, module),
+              bindings: bindings_of(
+                nodes:     type_definition_parameters(owner),
+                arguments: type_arguments(type_),
+              ),
+              fields,
+            ),
             _ => None,
           },
           _ => None,
