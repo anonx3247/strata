@@ -3337,6 +3337,8 @@ fn held_inline(mut l: Lowering, type_: Expression, depth: usize) -> Bool {
 fn held_core_record(l: Lowering, key: Id) -> Bool {
   key_module(index: l.index, key).path == ["collections"]
     && ["Range", "RangeInclusive", "RangeTo", "RangeFrom"].contains(name_of(index: l.index, key))
+    || key_module(index: l.index, key).path == ["flat"]
+      && name_of(index: l.index, key) == "Node"
 }
 
 /// `inline_words` for a type as lowering sees it, looking at most `inline_depth` records deep.
@@ -3806,7 +3808,8 @@ fn sum_count_routine(release: String, held: usize, groups: []TaggedParts, more: 
           }
         }
       }
-      end_block(mut b, end: Jump(after), next: after)
+      done := constant(mut b, value: 0)
+      end_block(mut b, end: ReturnValue(done), next: after)
     }
   }
   zero := constant(mut b, value: 0)
@@ -8798,6 +8801,194 @@ fn member_name(known: KnownValue?) -> String {
   }
 }
 
+/// The code of a primitive over the words of a made sum's value (SPEC.md 12.13; core's `member_shape` and the functions after it).
+fn lower_payload(
+  mut l: Lowering,
+  mut f: Frame,
+  name: String,
+  made_sum: Expression,
+  values: []ValueIndex,
+) -> ValueIndex {
+  plain := without_names(index: l.index, type_: concrete(mut l, type_: made_sum))
+  held := sum_in_place(l, type_: plain)
+  shapes := payload_shapes(mut l, made_sum: plain, held)
+  first := values.get(0) or ValueIndex(0)
+  second := values.get(1) or ValueIndex(0)
+  third := values.get(2) or ValueIndex(0)
+  match name {
+    "some_in_words" => constant(
+      b:     mut f.builder,
+      value: if shapes.any(shape -> shape != ONE_SHAPE && shape != KEPT_SHAPE) {
+        1
+      } else {
+        0
+      },
+    ),
+    "some_kept" => constant(
+      b:     mut f.builder,
+      value: if shapes.contains(KEPT_SHAPE) {
+        1
+      } else {
+        0
+      },
+    ),
+    "member_shape" => {
+      alike := shapes.get(0) or KEPT_SHAPE
+      if shapes.all(shape -> shape == alike) {
+        return constant(b: mut f.builder, value: alike)
+      }
+      characters := [String.from_code_point(shape) or "" for shape in shapes]
+      table := text_address(mut l, mut f, text: join(parts: characters, separator: ""))
+      first_tag := constant(b: mut f.builder, value: first_member_tag(mut l, made_sum: plain))
+      tag := emit_extract_word(b: mut f.builder, gives: Word, aggregate: first, word: 0)
+      place := operate(mut f, operator: WrappingSubtract, left: tag, right: first_tag)
+      header := constant(b: mut f.builder, value: 16)
+      start := operate(mut f, operator: WrappingAdd, left: table, right: header)
+      address := operate(mut f, operator: WrappingAdd, left: start, right: place)
+      emit_load(
+        b:     mut f.builder,
+        gives: Word,
+        address,
+        offset: 0,
+        width:  Narrow { size: 8, signed: false },
+      )
+    },
+    "payload_word" => if held == 0 {
+      constant(b: mut f.builder, value: 0)
+    } else {
+      emit_extract_word(b: mut f.builder, gives: Word, aggregate: first, word: 1)
+    },
+    "payload_store" => {
+      address := item_start(mut f, block: second, width: 1, index: third)
+      for at in 1..held {
+        word := emit_extract_word(b: mut f.builder, gives: Word, aggregate: first, word: at)
+        _ := emit_store(
+          b:       mut f.builder,
+          gives:   Nothing,
+          address,
+          offset:  at - 1,
+          value:   word,
+        )
+      }
+      constant(b: mut f.builder, value: 0)
+    },
+    "payload_of_word" => if held == 0 {
+      constant(b: mut f.builder, value: 0)
+    } else {
+      mut parts := [member_tag_at(mut l, mut f, made_sum: plain, place: first), second]
+      for _ in 2..held {
+        mut parts.push(constant(b: mut f.builder, value: 0))
+      }
+      emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
+    },
+    _ => {
+      whole := name == "payload_kept"
+      address := item_start(
+        mut f,
+        block: second,
+        width: if whole {
+          held.max(1)
+        } else {
+          1
+        },
+        index: third,
+      )
+      if held == 0 {
+        return emit_load(b: mut f.builder, gives: Word, address, offset: 0)
+      }
+      before: usize = if whole {
+        0
+      } else {
+        1
+      }
+      mut parts := [member_tag_at(mut l, mut f, made_sum: plain, place: first)]
+      for at in 1..held {
+        mut parts.push(
+          emit_load(b: mut f.builder, gives: Word, address, offset: at - before),
+        )
+      }
+      emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
+    },
+  }
+}
+
+/// The address of item `index` of a list block whose items take `width` words.
+fn item_start(mut f: Frame, block: ValueIndex, width: usize, index: ValueIndex) -> ValueIndex {
+  header := constant(b: mut f.builder, value: 16)
+  bytes := constant(b: mut f.builder, value: 8 * width)
+  bytes_in := operate(mut f, operator: WrappingMultiply, left: index, right: bytes)
+  items := operate(mut f, operator: WrappingAdd, left: block, right: header)
+  operate(mut f, operator: WrappingAdd, left: items, right: bytes_in)
+}
+
+/// The tag of the member at `place` among a made sum's members.
+fn member_tag_at(
+  mut l: Lowering,
+  mut f: Frame,
+  made_sum: Expression,
+  place: ValueIndex,
+) -> ValueIndex {
+  first_tag := constant(b: mut f.builder, value: first_member_tag(mut l, made_sum))
+  operate(mut f, operator: WrappingAdd, left: place, right: first_tag)
+}
+
+/// The shape of a member of at most one plain word, and that of one that holds a counted value (core's `member_shape`).
+let ONE_SHAPE: Int = 49
+
+let KEPT_SHAPE: Int = 112
+
+/// The tag of a made sum's first member: its members' tags follow it one by one.
+fn first_member_tag(mut l: Lowering, made_sum: Expression) -> Int {
+  tags := made_member_tags(l, made_sum)
+  first := tags.get(0) or 0
+  if !(0..tags.len()).all(place -> tags[place] == first + place.to_int()) {
+    shown := type_key(made_sum, table: l.index.table)
+    report(mut l, message: f"the tags of the members of {shown} do not follow one another")
+  }
+  first
+}
+
+/// The tag of each member of a made sum, in order.
+fn made_member_tags(l: Lowering, made_sum: Expression) -> []Int {
+  match (made_value(index: l.index, type_: made_sum) or made_sum).form {
+    SumType { members } => members.flat_map(member -> tags_of(index: l.index, type_: member)),
+    _ => [],
+  }
+}
+
+/// The shape of each member of a made sum held in `held` words (core's `member_shape`).
+fn payload_shapes(mut l: Lowering, made_sum: Expression, held: usize) -> []Int {
+  made := match l.index.made.get(identity_of(made_sum)) {
+    Some(MadeSum { made, .. }) => made,
+    _ => [],
+  }
+  if held == 0 {
+    return [KEPT_SHAPE for _ in made]
+  }
+  groups := parts_of(mut l, subject: made_sum) or []
+  tags := made_member_tags(l, made_sum)
+  mut shapes: []Int = []
+  mut at: usize = 0
+  for member in made {
+    tag := tags.get(at) or 0
+    types := [field.type_ for field in member.fields or []]
+    words := match member.payload {
+      Some(payload) => stored_words(mut l, type_: payload),
+      None => slot_words(record_slots(mut l, types)),
+    }
+    counted := groups.any(group -> group.tag == tag && group.parts.len() > 0)
+    mut shapes.push(
+      if counted {
+        KEPT_SHAPE
+      } else {
+        ONE_SHAPE - 1 + words.max(1).to_int()
+      },
+    )
+    at += 1
+  }
+  shapes
+}
+
 /// `member_of(value)` (SPEC.md 6.7): the place of the value's member among its made sum's members, from its tag.
 fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> ValueIndex {
   given := match arguments.get(0) {
@@ -11922,6 +12113,14 @@ fn lower_call(
               item: type_arguments(subject).get(0) or unknown_type(),
               values,
             )
+          } else if ["member_shape", "payload_word", "payload_store"].contains(name) {
+            lower_payload(mut l, mut f, name, made_sum: subject, values)
+          } else if name == "some_in_words" || name == "some_kept" {
+            made_sum := type_arguments(subject).get(0) or unknown_type()
+            lower_payload(mut l, mut f, name, made_sum, values)
+          } else if ["payload_of_word", "payload_load", "payload_kept"].contains(name) {
+            made_sum := concrete(mut l, type_: expression.type_)
+            lower_payload(mut l, mut f, name, made_sum, values)
           } else if name == "packed_size" || name == "packed_load" || name == "packed_store" {
             lower_packed(
               mut l,

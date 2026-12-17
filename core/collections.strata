@@ -68,6 +68,96 @@ fn store_count(_block, _total: s64) {
   _ := runtime_store(address: _block, offset: 0, value: _total)
 }
 
+/// What the member of a made sum's value holds (SPEC.md 12.13): `ONE_PAYLOAD` where its fields are plain words, at most one; above it where they are more, their count in the low four bits; `KEPT_PAYLOAD` where the member holds a counted value, or the sum is not held in place. The backend gives its code: one load from a table of the members, or a constant where all are alike.
+pub fn member_shape[S](_value: S) -> s64 where 0 <= it < 128 {
+  ?primitive
+}
+
+/// The shape of a member of at most one plain word.
+pub let ONE_PAYLOAD: s64 = 49
+
+/// The shape of a member whose fields are not plain words.
+pub let KEPT_PAYLOAD: s64 = 112
+
+/// Whether some member of the made sum `S` has fields that are plain words, more than one. The backend gives its code, a constant.
+pub fn some_in_words[S](_kept: []S) -> Bool {
+  ?primitive
+}
+
+/// Whether some member of the made sum `S` has the shape `KEPT_PAYLOAD`. The backend gives its code, a constant.
+pub fn some_kept[S](_kept: []S) -> Bool {
+  ?primitive
+}
+
+/// The first word after the tag of a made sum's value. The backend gives its code.
+pub fn payload_word[S](_value: S) -> s64 {
+  ?primitive
+}
+
+/// The value of a made sum whose member is the one at `_place`, a member of one plain word, `_word`, or none. The backend gives its code.
+pub fn payload_of_word[S](_place, _word: s64) -> S {
+  ?primitive
+}
+
+/// Writes the words after the tag of a made sum's value, as many as the widest member takes (at most `PAYLOAD_ROOM`), into the list block at `_block`, from item `_start` on. The backend gives its code.
+fn payload_store[S](_value: S, _block, _start: s64) -> s64 {
+  ?primitive
+}
+
+/// The value of a made sum whose member is the one at `_place` and whose words are in the list block at `_block`, from item `_start` on. The backend gives its code.
+fn payload_load[S](_place, _block, _start: s64) -> S {
+  ?primitive
+}
+
+/// The value of a made sum in `_kept`, item `_index`, whose member is the one at `_place`. The backend gives its code.
+fn payload_kept[S](_place, _block, _index: s64) -> S {
+  ?primitive
+}
+
+/// The most words a member of a sum held in place takes.
+let PAYLOAD_ROOM: s64 = 5
+
+/// Adds the first `width` words of `_value`'s member at the end of `_words`, with room after them for the words of any member (`payload_in_words` reads that many), and gives the place of the first.
+pub fn add_payload[S](mut _words: []s64, _value: S, width: s64) -> s64 {
+  start := count_of(_words)
+  if !has_room(_words, total: start.wrapping_add(PAYLOAD_ROOM)) {
+    mut _words.make_room_ahead(added: PAYLOAD_ROOM)
+  }
+  _ := payload_store(_value, word_of(_words), start)
+  _ := runtime_store(address: word_of(_words), offset: 0, value: start.wrapping_add(width))
+  start
+}
+
+/// The value whose words `add_payload` put at `_start` of `_words`, its member the one at `_place`.
+pub fn payload_in_words[S](_place: s64, _words: []s64, _start: s64) -> S {
+  payload_load(_place, word_of(_words), _start)
+}
+
+/// The item `_index` of `_kept`, its member the one at `_place`.
+pub fn payload_in_kept[S](_place: s64, _kept: []S, _index: s64) -> S {
+  lent(payload_kept(_place, word_of(_kept), _index))
+}
+
+/// Adds an item at the end of a list, with room far ahead (`make_room_ahead`).
+pub fn push_ahead[T](mut _list: []T, _item: T) {
+  count := count_of(_list)
+  if !has_room(_list, total: count.wrapping_add(1)) {
+    mut _list.make_room_ahead(added: 1)
+  }
+  item_store(buffer: items_of(_list), index: count, value: _item)
+  _ := runtime_store(address: word_of(_list), offset: 0, value: count.wrapping_add(1))
+}
+
+/// Whether a list may grow to `total` items where it is: its block counted once, with room for them.
+fn has_room[T](_list: []T, total: s64) -> Bool {
+  word_of(_list) != 0
+    && counted_once(word_of(_list))
+    && total <= runtime_load(address: word_of(_list), offset: 1)
+}
+
+/// The items from which `make_room_ahead` takes room far ahead.
+let AHEAD_FROM: s64 = 1024
+
 /// Whether a _list's block may be changed where it is: one place holds it (`counted_once`, else the runtime's `held_once`) and the running task owns it.
 fn changeable[T](_list: []T) -> Bool {
   word_of(_list) != 0 && (counted_once(word_of(_list)) || held_once(_list))
@@ -687,6 +777,16 @@ impl[T] []T {
       }
     }
     set_count(mut self, count + added)
+  }
+  /// Makes the list's block its own, with room for `added` more items: twice its items while it is small, then eight times, as the system gives a page of memory only once it is written: fewer blocks are left behind.
+  fn make_room_ahead(mut self, added: s64 where 0 <= it <= 16) {
+    count := count_of(self)
+    ahead := if count < AHEAD_FROM {
+      count + added
+    } else {
+      count * 8
+    }
+    mut self.make_room(total: ahead)
   }
   /// Makes the list's block its own, with room for `total` items: grown or copied when it is not.
   fn make_room(mut self, total: s64 where it >= 0 && it <= 4611686018427387903) {

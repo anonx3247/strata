@@ -151,6 +151,13 @@ pub fn always_inlined(_name: String) -> Bool {
     "core:pages.slot_freed",
     "core:collections.push",
     "core:collections.roomy",
+    "core:collections.has_room",
+    "core:collections.add_payload",
+    "core:collections.push_ahead",
+    "core:collections.payload_in_words",
+    "core:collections.payload_in_kept",
+    "core:flat.at",
+    "core:flat.placed",
     "core:runtime.counted_once",
   ].contains(routine)
     || _name.starts_with("strata$unique<")

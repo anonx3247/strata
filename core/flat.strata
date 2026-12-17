@@ -1,4 +1,19 @@
-//! `Flat[T, Kept]` (SPEC.md 12.13): a tree of a recursive type held as one table of rows per node kind, with no box per node; `View[T, Kept]`, a node read from it.
+//! `Flat[T, Kept]` (SPEC.md 12.13): a tree of a recursive type held as a few flat lists, with no box per node; `View[T, Kept]`, a node read from it.
+
+use collections.{
+  member_shape,
+  ONE_PAYLOAD,
+  KEPT_PAYLOAD,
+  some_in_words,
+  some_kept,
+  payload_word,
+  payload_of_word,
+  add_payload,
+  payload_in_words,
+  payload_in_kept,
+  push_ahead,
+}
+use runtime.{word_of, value_of}
 
 /// The types of `root`'s family (SPEC.md 12.13): `root`, and each record or sum it reaches through fields, members, list elements and options whose values may nest without bound. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
@@ -364,15 +379,28 @@ pub fn stored_fields(kind, root, kept: Type) -> []Field {
   } for f in node_fields(kind, root, kept)]
 }
 
-/// A tree of `T` values as tables of rows (SPEC.md 12.13): node `i` is the row `rows[i]` of the table of its kind, `kinds[i]`, or, for a kind with no field, its kind alone (`rows[i]` 0); `children` holds the ids list fields name.
+/// A tree of `T` values (SPEC.md 12.13): node `i` is `nodes[i]`; `words` holds the fields of the nodes of several plain words, as `View` holds them; `kept` holds whole the nodes whose kind holds a counted value; `children` holds the ids list fields name.
 pub type Flat[T, Kept] = {
-  pub kinds:    []u8,
-  pub rows:     []u32,
+  pub nodes:    []Node,
+  pub words:    []s64,
+  pub kept:     []View[T, Kept],
   pub children: []u32,
-  pub tables:   Tables[T, Kept],
 }
 
-/// A record with one field per node kind of `T`'s family that has fields, named after the kind, of the kind's `Row`: what `Tables` makes a table of.
+/// A node (SPEC.md 12.13): `head` has its kind in bits 0 to 15 and the count of its words in `words` in bits 16 to 19, bit 63 set where its fields are not `payload` itself, and bit 62 too where the node is in `kept`. `payload` is its fields, when they take a word at most, else where they start in `words`, or the node's place in `kept`.
+pub type Node = { pub head: s64, pub payload: s64 }
+
+/// The mark of a node whose fields are in `words`, and that of one in `kept`.
+let IN_WORDS: s64 = -9223372036854775808
+
+let IN_KEPT: s64 = -4611686018427387904
+
+/// A head's node kind.
+fn kind_of(head: s64) -> s64 {
+  head & 65535
+}
+
+/// A record with one field per node kind of `T`'s family that has fields, named after the kind, of the kind's `Row`.
 pub type Rows[T, Kept] = Record {
   fields: [Field { name: k.name, type_: Row[T, k, Kept], public: true } for k in node_kinds(
     root: T,
@@ -380,9 +408,14 @@ pub type Rows[T, Kept] = Record {
   ) where node_fields(kind: k, root: T, kept: Kept).len() != 0],
 }
 
-/// The table of each node kind of `T`'s family that has fields, named after the kind: a list of its rows, each held in place in the list, in the order they were pushed.
-pub type Tables[T, Kept] = Record {
+/// A record with one list of rows per node kind of `T`'s family that has fields, named after the kind.
+type Tables[T, Kept] = Record {
   fields: [Field { name: f.name, type_: List[f.type_], public: true } for f in Rows[T, Kept].fields],
+}
+
+/// `_row`, of the type `_rows` holds.
+fn typed_as[R](_rows: []R, _row: R) -> R {
+  _row
 }
 
 /// A node of a `Flat[T, Kept]` (SPEC.md 12.13): one made member per node kind, with the kind's name and its row's fields, a family field read as an id.
@@ -408,38 +441,42 @@ fn view_kind(kind: Type, row: []Field) -> MemberKind {
 /// A tree with no node: `T` and `Kept` from the type expected, `(flat.empty(): Flat[Expression, Type])`.
 pub fn empty[T, Kept]() -> Flat[T, Kept] {
   Flat {
-    kinds: [],
-    rows: [],
+    nodes: [],
+    words: [],
+    kept: [],
     children: [],
-    tables: Tables[T, Kept] { r: [] for r in Rows[T, Kept].fields },
   }
 }
 
 impl[T, Kept] Flat[T, Kept] {
   /// How many nodes the tree holds.
   pub fn len(self) -> usize {
-    self.kinds.len()
+    self.nodes.len()
   }
   /// Appends `node`, its children ids already given, and gives its id: the nodes before it keep theirs.
   pub fn push(mut self, node: View[T, Kept]) -> u32
     requires self.len() < 4294967295
-    ensures it.to_int() == old self.len().to_int() && self.len() == old self.len() + 1 {
-    id := u32(self.kinds.len()) except 0
-    kind := member_of(node)
-    mut self.kinds.push(u8(kind) except 0)
-    mut place: usize = 0
-    for table in Tables[T, Kept].fields {
-      if place == kind {
-        mut rows := table.take(mut self.tables)
-        mut self.rows.push(u32(rows.len()) except 0)
-        mut rows.push(Member { name: table.name, kind: AtomKind }.row_of(node))
-        table.set(mut self.tables, rows)
-        return id
-      }
-      place += 1
+    ensures word_of(it) == word_of(old self.len()) && self.len() == old self.len() + 1 {
+    id := self.nodes.len()
+    placed := mut self.placed(node)
+    push_ahead(mut self.nodes, placed)
+    value_of(word_of(id))
+  }
+  /// `node` as `nodes` holds it, its fields added to `words` or to `kept` when they take more than a word.
+  fn placed(mut self, node: View[T, Kept]) -> Node {
+    shape := member_shape(node)
+    kind := word_of(member_of(node))
+    if shape == ONE_PAYLOAD {
+      Node { head: kind, payload: payload_word(node) }
+    } else if shape == KEPT_PAYLOAD {
+      place := word_of(self.kept.len())
+      push_ahead(mut self.kept, node)
+      Node { head: kind | IN_KEPT, payload: place }
+    } else {
+      width := shape & 15
+      start := add_payload(mut self.words, node, width)
+      Node { head: kind | width << 16 | IN_WORDS, payload: start }
     }
-    mut self.rows.push(0)
-    id
   }
   /// Appends `ids` to `children` and gives their range, for a list field of a node to push.
   pub fn push_children(mut self, ids: []u32) -> Children {
@@ -451,15 +488,16 @@ impl[T, Kept] Flat[T, Kept] {
   }
   /// The family ids node `id`'s row holds: its fields of one id, then the ids its optional fields hold, then each id of its list fields' ranges.
   pub fn references(self, id: u32) -> []u32 {
-    kind := self.kinds[usize(id)].to_int()
-    row_place := usize(self.rows[usize(id)])
+    kind := kind_of(head: self.nodes[usize(id)].head)
+    node := self[id]
+    none := Tables[T, Kept] { r: [] for r in Rows[T, Kept].fields }
     mut found: []u32 = []
-    mut place := 0
+    mut place: s64 = 0
     for k in node_kinds(root: T, kept: Kept) {
       if place == kind {
         for table in Tables[T, Kept].fields {
           if table.name == k.name {
-            row := table.get(self.tables)[row_place]
+            row := typed_as(table.get(none), Member { name: k.name, kind: AtomKind }.row_of(node))
             for f in IdReferences[T, k, Kept].fields {
               mut found.append(f.get(row).referenced(children: self.children))
             }
@@ -511,68 +549,32 @@ impl[T, Kept] Flat[T, Kept] {
   }
 }
 
-/// `rows` with `row` added last.
-fn pushed[R](rows: []R, row: R) -> []R {
-  mut grown := rows
-  mut grown.push(row)
-  grown
-}
-
-/// `rows` with the row `place` replaced by `row`.
-fn replaced[R](rows: []R, place: u32, row: R) -> []R {
-  mut changed := rows
-  changed[usize(place)] = row
-  changed
-}
-
-/// `tree[i]`, the node `i` read as a `View`, and `tree[i] = view`, node `i` rewritten in place where its table is held once (SPEC.md 12.13).
+/// `tree[i]`, the node `i` read as a `View`, and `tree[i] = view`, node `i` rewritten where its fields are when they take no more room than before, else at the end (SPEC.md 12.13).
 impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
   fn at(self, key: u32) -> View[T, Kept] {
-    kind := usize(self.kinds[usize(key)])
-    row := self.rows[usize(key)]
-    mut place: usize = 0
-    for table in Tables[T, Kept].fields {
-      if place == kind {
-        read := table.get(self.tables)[usize(row)]
-        return Member { name: table.name, kind: AtomKind }.make(read)
-      }
-      place += 1
+    node := self.nodes[usize(key)]
+    kind := kind_of(head: node.head)
+    if !(some_in_words(self.kept) || some_kept(self.kept)) || node.head >= 0 {
+      payload_of_word(kind, node.payload)
+    } else if !some_kept(self.kept) || node.head < IN_KEPT {
+      payload_in_words(kind, self.words, node.payload)
+    } else {
+      payload_in_kept(kind, self.kept, node.payload)
     }
-    for k in atom_members(root: T, kept: Kept) {
-      if place == kind {
-        return k.make(())
-      }
-      place += 1
-    }
-    panic("a node whose kind is no member of the view")
   }
   fn set(mut self, key: u32, value: View[T, Kept]) {
-    kind := member_of(value)
-    same_kind := self.kinds[usize(key)].to_int() == kind.to_int()
-    self.kinds[usize(key)] = u8(kind) except 0
-    mut place: usize = 0
-    for table in Tables[T, Kept].fields {
-      if place == kind {
-        rows := table.take(mut self.tables)
-        row := Member { name: table.name, kind: AtomKind }.row_of(value)
-        if same_kind {
-          changed := replaced(rows, place: self.rows[usize(key)], row)
-          table.set(mut self.tables, changed)
-        } else {
-          self.rows[usize(key)] = u32(rows.len()) except 0
-          table.set(mut self.tables, pushed(rows, row))
-        }
-        return
+    former := self.nodes[usize(key)]
+    if former.head >= IN_KEPT && former.head < 0 && member_shape(value) == KEPT_PAYLOAD {
+      place: usize = value_of(former.payload)
+      self.kept[place] = value
+      self.nodes[usize(key)] = Node {
+        head: word_of(member_of(value)) | IN_KEPT,
+        payload: former.payload,
       }
-      place += 1
+    } else {
+      self.nodes[usize(key)] = mut self.placed(node: value)
     }
-    self.rows[usize(key)] = 0
   }
-}
-
-/// The members of `View[T, Kept]` with no field, which come last.
-fn atom_members(root, kept: Type) -> []Member {
-  view_members(root, kept).filter(k -> k.kind is AtomKind)
 }
 
 /// A node pushed reads back as it was pushed.
