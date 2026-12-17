@@ -17627,6 +17627,14 @@ type MemberShape = {
 }
 
 fn member_shapes(mut l: Lowering, type_: Expression, mut found: []MemberShape) {
+  made_if_missing(mut l, type_)
+  match made_value(index: l.index, type_) {
+    Some(written) => if written.form is SumType { .. } {
+      member_shapes(mut l, type_: written, mut found)
+      return
+    },
+    None => {},
+  }
   match type_.form {
     SumType { members } => {
       for member in members {

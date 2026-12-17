@@ -392,7 +392,7 @@ pub type Flat[T, Kept] = {
 pub type Node = { pub head: s64, pub payload: s64 }
 
 /// The mark of a node whose fields are in `words`, and that of one in `kept`.
-let IN_WORDS: s64 = -9223372036854775808
+let IN_WORDS: s64 = -9223372036854775807 - 1
 
 let IN_KEPT: s64 = -4611686018427387904
 
