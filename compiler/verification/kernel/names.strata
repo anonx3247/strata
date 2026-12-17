@@ -67,6 +67,8 @@ use verification.kernel.core.{
   ConstructorDeclaration,
   empty_environment,
   define,
+  check_key,
+  proven_constant_checked_before,
   declare,
   admit,
   add_inductives,
@@ -724,13 +726,46 @@ pub fn grow(mut library: Library, name: String, environment: Environment, id: us
   mut library.additions.made.push(AddedConstant(id))
 }
 
+/// `define`, without checking again what this run checked before (`proven_constant_checked_before`).
+pub fn checked_definition(
+  library: Library,
+  statement, value: Term,
+) -> (Environment, usize) ! KernelError {
+  run := library.run or { return define(environment: library.environment, statement, value) }
+  key := check_key(environment: library.environment, statement, proof: value)
+  if run.checks.lock(mut checks -> checks.contains(key)) {
+    mut checked: Set[String] = empty_set()
+    mut checked.insert(key)
+    defined := proven_constant_checked_before(
+      environment: library.environment,
+      statement,
+      proof: value,
+      checked,
+    )!
+    return (defined.0, defined.1)
+  }
+  defined := define(environment: library.environment, statement, value)!
+  run.checks.lock(mut checks -> mut checks.insert(key))
+  defined
+}
+
+/// A definition this run checked before is the one `define` gives.
+law checked_definition_is_define(
+  library: Library,
+  statement, value: Term,
+  larger: Environment,
+  id: usize,
+)
+  requires define(environment: library.environment, statement, value) == Ok((larger, id))
+  holds checked_definition(library, statement, value) == Ok((larger, id))
+
 /// The library with a new constant `name` of the type `statement` and the value `value`, checked by `define`.
 pub fn with_constant(
   library: Library,
   name: String,
   statement, value: Term,
 ) -> Library ! ProofError {
-  match define(environment: library.environment, statement, value) {
+  match checked_definition(library, statement, value) {
     Ok(defined) => with_defined(library, name, environment: defined.0, id: defined.1),
     Err(error) => refused(
       library,

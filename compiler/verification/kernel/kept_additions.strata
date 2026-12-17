@@ -26,6 +26,7 @@ use verification.kernel.names.{
   Addition,
   AddedConstant,
   AddedGroup,
+  checked_definition,
   grow,
   refused,
   with_resolved_group,
@@ -261,10 +262,10 @@ pub fn take_kept(mut library: Library, kept: KeptAddition) -> () ! ProofError {
   numbers := renumbering(library, mentioned: kept.mentioned, own_first, own_count)!
   match kept.added {
     KeptDefinition { name, statement, value } => {
-      defined := define(
-        environment: library.environment,
-        statement:   renumbered(term: statement, numbers),
-        value:       renumbered(term: value, numbers),
+      defined := checked_definition(
+        library,
+        statement: renumbered(term: statement, numbers),
+        value:     renumbered(term: value, numbers),
       ) except error { return refused(library, step: f"define {name}", goal: "", error) }
       grow(mut library, name: name.copy(), environment: defined.0, id: defined.1)
     },
