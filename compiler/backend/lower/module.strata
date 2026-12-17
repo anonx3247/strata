@@ -380,6 +380,7 @@ use stored.made.{
   applies_type_function,
 }
 use stored.index.{
+  MadeRecord,
   key_module,
   Index,
   ImplEntry,
@@ -1497,6 +1498,9 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
     None => {
       return Plain
     },
+  }
+  if l.index.made.get(identity_of(type_)) is Some(MadeRecord(_)) && inline_record(mut l, type_) {
+    return held_record_kind(mut l, type_)
   }
   match entry_of(index: l.index, key) {
     Some(entry) => match entry {
@@ -3213,7 +3217,7 @@ fn held_inline(mut l: Lowering, type_: Expression, depth: usize) -> Bool {
   held_words(mut l, type_, depth) > 0
 }
 
-/// Whether `key` is one of core's records that lowering may hold in place as a program's record: the runtime reads none of them as a block.
+/// Whether `key` is one of core's records that lowering may hold in place as a program's record: the runtime reads none of them as a block. A record a type function makes of plain scalars alone (Flat's `Row`) is held in place too.
 fn held_core_record(l: Lowering, key: Id) -> Bool {
   key_module(index: l.index, key).path == ["collections"]
     && ["Range", "RangeInclusive", "RangeTo", "RangeFrom"].contains(name_of(index: l.index, key))
@@ -3252,27 +3256,38 @@ fn held_words(
       return 0
     },
   }
-  in_core := key_module(index: l.index, key).package == "core" && !held_core_record(l, key)
+  made_record := l.index.made.get(identity_of(type_)) is Some(MadeRecord(_))
+  in_core := key_module(index: l.index, key).package == "core"
+    && !held_core_record(l, key)
+    && !made_record
   if in_core && !l.tagged.contains(key) {
     return inline_array_length(mut l, type_)
   }
   if l.tagged.contains(key) || in_core {
     return 0
   }
-  match entry_of(index: l.index, key) {
-    Some(TypeEntry { definition, .. }) => match definition.form {
-      TypeDefinition { value, align, .. } => {
-        if align is Some(_) || !(unrefined(value).form is RecordType { .. }) {
+  if made_record {
+    for field in record_fields(index: l.index, source: l.source, type_) or [] {
+      if !plain_scalar(mut l, type_: field.declared, depth) {
+        return 0
+      }
+    }
+  } else {
+    match entry_of(index: l.index, key) {
+      Some(TypeEntry { definition, .. }) => match definition.form {
+        TypeDefinition { value, align, .. } => {
+          if align is Some(_) || !(unrefined(value).form is RecordType { .. }) {
+            return 0
+          }
+        },
+        _ => {
           return 0
-        }
+        },
       },
       _ => {
         return 0
       },
-    },
-    _ => {
-      return 0
-    },
+    }
   }
   fields := match record_fields(index: l.index, source: l.source, type_) {
     Some(found) => found,
@@ -12955,7 +12970,31 @@ fn lower_function_call(
     _ := foreign_call(mut l, mut f, symbol: "strata_site_note", arguments: [site])
   }
   written_at := l.next
-  result := emit_call_named(b: mut f.builder, gives: Word, function: entered, arguments: values)
+  result := match inline_list_item(mut l, key, home, given: type_arguments_given) {
+    Some(item) => {
+      list := values.get(0) or ValueIndex(0)
+      index := values.get(1) or ValueIndex(0)
+      if entered == routine {
+        count_routine := core_routine(mut l, name: "core:collections.block_count", arguments: [])
+        count := emit_call_named(
+          b:         mut f.builder,
+          gives:     Word,
+          function:  count_routine,
+          arguments: [list],
+        )
+        within := emit_compare(
+          b:          mut f.builder,
+          gives:      Bit,
+          comparison: LessUnsigned,
+          left:       index,
+          right:      count,
+        )
+        check(mut l, mut f, value: within, message: "a list read past its end")
+      }
+      lower_item(mut l, mut f, name: "item_load", item, values: [list, index])
+    },
+    None => emit_call_named(b: mut f.builder, gives: Word, function: entered, arguments: values),
+  }
   f.last_values = values
   for held in alive {
     _ := read_slot(mut f, slot: held)
@@ -12987,6 +13026,34 @@ fn lower_function_call(
     check_wheres_kept(mut l, mut f, place, node: written_at)
   }
   read_slot(mut f, slot: saved)
+}
+
+/// The item type of a call of core's `[]T` `Index.at` whose key is a machine integer of at most a word and whose items hold no counted word (plain words, or records of them held in place): read in place, a bounds check and a load, with no call. None for any other call.
+fn inline_list_item(mut l: Lowering, key: Id, home: Home, given: []Expression) -> Expression? {
+  if module_text(home.module) != "core:collections" || name_of(index: l.index, key) != "at" {
+    return None
+  }
+  target := match home.top.form {
+    Impl { target, .. } => target,
+    _ => return None,
+  }
+  if !is_core(l, type_: target, name: "core:collections.List") {
+    return None
+  }
+  index_type := given.get(0)?
+  item := given.get(1)?
+  plain := without_names(index: l.index, type_: concrete(mut l, type_: index_type))
+  width := integer_kind(integer_name(index: l.index, type_: plain)?)?.width
+  if width > 64 {
+    return None
+  }
+  plain_item := kind_of(mut l, given: item) == Plain
+  if plain_item
+    || inline_record(mut l, type_: item) && counted_held(mut l, type_: item, depth: 0) == 0 {
+    item
+  } else {
+    None
+  }
 }
 
 fn lower_match(
