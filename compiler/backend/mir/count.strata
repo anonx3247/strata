@@ -1465,9 +1465,11 @@ fn lent_slots(
       }
     }
   }
-  mut borrowed: []Bool = filled_list(count: value_count(code), item: false)
+  mut borrowed := filled_list(count: value_count(code), item: false)
   for value in 0..code.header.parameters.len() {
-    if value < borrowed.len() && !kept.contains(ValueIndex(value)) && values.contains(ValueIndex(value)) {
+    if value < borrowed.len()
+      && !kept.contains(ValueIndex(value))
+      && values.contains(ValueIndex(value)) {
       mut borrowed.put(index: value, item: true)
     }
   }
