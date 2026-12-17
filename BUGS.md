@@ -168,7 +168,3 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 - `tools/check.sh` "sample laws through verify": `returned_atoms.key_one_is_a_word` comes out unknown when the whole folder is verified (430 proven, 10 refuted, 6 unknown on main), but is proven when verified alone. Something in verifying the folder together (context or budget sharing) loses it.
 
 - [ ] **verify: a law that unfolds one `let` runs out of budget; `get(...) or {}` on a missing key is not encoded.** `counted_keeping(kept: {}) == counted_from(complete_kinds(kept: {}), …)` (only a `let` unfolded) hits the 2M budget; "an absent key gives the empty set from `get(k) or {}`" is "not encoded". Blocks `reused_facts_count_alike` and `prepared_keeps_nothing` (compiler/backend/mir/count.strata, #1711). Where: verification encoder (let unfolding, Dict get with default). Source: #1711. Confidence: sure (2026-12-16).
-
-## A binding inside an `if` branch in a field loop has no slot
-
-In a generic function, a `for f in R.fields` loop whose body binds a variable inside an `if` branch (`if c { x := f.take(mut r) ... }`) fails in the backend: "the variable bound at node N has no slot". Binding before the `if` works (core/flat.strata `set` does that).

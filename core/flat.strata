@@ -347,18 +347,14 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
         for f in Tables[T, Kept].fields {
           if f.name == k.name {
             rows := f.take(mut self.tables)
-            at_row := if same_kind {
-              self.rows[usize(key)]
+            if same_kind {
+              changed := replaced(rows, place: self.rows[usize(key)], row: k.row_of(value))
+              f.set(mut self.tables, changed)
             } else {
-              u32(rows.len()) except 0
+              self.rows[usize(key)] = u32(rows.len()) except 0
+              grown := pushed(rows, row: k.row_of(value))
+              f.set(mut self.tables, grown)
             }
-            self.rows[usize(key)] = at_row
-            changed := if same_kind {
-              replaced(rows, place: at_row, row: k.row_of(value))
-            } else {
-              pushed(rows, row: k.row_of(value))
-            }
-            f.set(mut self.tables, changed)
           }
         }
         self.kinds[usize(key)] = u8(place) except 0

@@ -7889,7 +7889,7 @@ fn lower_member_make(
         },
       },
     }
-    return lower_expression(mut l, mut f, expression: construct)
+    return lower_unnumbered(mut l, mut f, expression: construct, given: row)
   }
   built := match entry_of(index: l.index, key) {
     Some(AtomEntry { .. }) => Expression { type_: expression.type_, form: Global { key } },
@@ -7931,7 +7931,7 @@ fn lower_member_make(
       return constant(b: mut f.builder, value: 0)
     },
   }
-  lower_expression(mut l, mut f, expression: built)
+  lower_unnumbered(mut l, mut f, expression: built, given: row)
 }
 
 /// `k.row_of(value)` (SPEC.md 6.7): the record of the fields of `value`'s member, the made member `k` describes, each read from `value` as that member.
@@ -7975,14 +7975,24 @@ fn lower_member_row(
       }
     }
   }
-  lower_expression(
+  lower_unnumbered(
     mut l,
     mut f,
     expression: Expression {
       type_: expression.type_,
       form: RecordLiteral { base: None, fields: values },
     },
+    given,
   )
+}
+
+/// Lowers `expression`, built here with no nodes of its own, which reads `given` (an argument with its nodes) once or more: the nodes counted are `given`'s, once.
+fn lower_unnumbered(mut l: Lowering, mut f: Frame, expression, given: Expression) -> ValueIndex {
+  start := l.next
+  value := lower_expression(mut l, mut f, expression)
+  l.next = start
+  skip(mut l, node: ExpressionNode(given))
+  value
 }
 
 /// `k.row_of(value)` for a made wrapper member `key`: the row record of one field, the payload `value` wraps.
