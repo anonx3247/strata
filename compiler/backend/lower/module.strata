@@ -1024,7 +1024,7 @@ fn lowered_again(l: Lowering, instance: Instance) -> Bool {
   }
 }
 
-/// Whether a generated routine's subject may read a layout a newly tagged record changed: it names the record, or is a contract, whose routine calls that of each type implementing it, and one of those names it.
+/// Whether the layout of a generated routine's subject may have changed: it names one of `replay_types`, or is a contract a type that names one implements, whose value the routine takes as the type its tag says.
 fn subject_reached(l: Lowering, subject: Expression) -> Bool {
   if type_mentions(type_: subject, keys: l.replay_types) {
     return true
