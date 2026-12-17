@@ -1,6 +1,7 @@
-//! Plain values forwarded within a block, before counting: a read of a plain slot whose value the block already wrote or read stands for that value, each plain word constant is made once per block, and a write of a plain slot nothing reads is left out. A slot whose address is taken keeps all its reads and writes.
+//! Plain values forwarded within a block, before counting, for the native backend, which keeps the loads and constants it is given (LLVM drops the repeated ones itself): a read of a plain slot whose value the block already wrote or read stands for that value, each plain word constant is made once per block, and a write of a plain slot nothing reads is left out. A slot whose address is taken keeps all its reads and writes.
 
 use backend.mir.{
+  Program,
   Code,
   ValueIndex,
   UnmarkedValue,
@@ -58,40 +59,32 @@ pub fn plain_slots_forwarded(code: Code) -> Code {
     return code
   }
   mut forwarded := code
-  mut type_of: []usize = [NO_TYPE for _ in 0..values]
-  mut position: usize = 0
-  for parameter in code.header.parameters {
-    if position < values {
-      type_of[position] = type_number(code: mut forwarded, type_: parameter)
-    }
-    position += 1
-  }
-  for block in 0..block_count(code) {
-    for at in instructions_of(code, block) {
-      defined := defines_at(code, at).value
-      if defined < values {
-        type_of[defined] = gives_number(code, at)
-      }
-    }
-  }
+  mut type_of: []usize = []
   mut forward: []usize = []
-  mut removed: Set[usize] = Set {}
+  mut removed: []Bool = []
   mut known_value: []usize = [0 for _ in 0..slots]
   mut known_block: []usize = [0 for _ in 0..slots]
+  mut constants: Dict[Int, (usize, usize)] = Dict {}
   for block in 0..block_count(code) {
-    mut constants: Dict[Int, usize] = Dict {}
     for at in instructions_of(code, block) {
       opcode := opcode_at(code, at)
-      defined := defines_at(code, at).value
       if opcode == ReadSlotOpcode {
         slot := first_of(code, at)
         if slot < slots && plain.item(slot) {
-          if known_block.item(slot) == block + 1
+          defined := defines_at(code, at).value
+          known := known_value.item(slot)
+          mut same := known_block.item(slot) == block + 1
             && forwardable(code, values, value: defined)
-            && type_of.item(known_value.item(slot)) == gives_number(code, at)
-            && kind_of_value(code, value: known_value.item(slot)) == 0 {
-            forward_to(mut forward, values, from: defined, to: known_value.item(slot))
-            mut removed.insert(at)
+            && kind_of_value(code, value: known) == 0
+          if same {
+            if type_of.len() == 0 {
+              type_of = types_of_values(code: mut forwarded, values)
+            }
+            same = type_of.item(known) == gives_number(code, at)
+          }
+          if same {
+            forward_to(mut forward, values, from: defined, to: known)
+            remove(mut removed, code, at)
           } else {
             known_value[slot] = defined
             known_block[slot] = block + 1
@@ -103,16 +96,17 @@ pub fn plain_slots_forwarded(code: Code) -> Code {
           known_value[slot] = forwarded_value(forward, value: second_of(code, at))
           known_block[slot] = block + 1
         }
-      } else if opcode == IntegerConstantOpcode
-        && gives_number(code, at) == 0
-        && forwardable(code, values, value: defined) {
-        constant := constant_at(code, number: first_of(code, at))
-        match constants.get(constant) {
-          Some(first) => {
+      } else if opcode == IntegerConstantOpcode && gives_number(code, at) == 0 {
+        defined := defines_at(code, at).value
+        if forwardable(code, values, value: defined) {
+          constant := constant_at(code, number: first_of(code, at))
+          (made_in, first) := constants.get(constant) or (block_count(code), 0)
+          if made_in == block {
             forward_to(mut forward, values, from: defined, to: first)
-            mut removed.insert(at)
-          },
-          None => mut constants.insert(key: constant, value: defined),
+            remove(mut removed, code, at)
+          } else {
+            mut constants.insert(key: constant, value: (block, defined))
+          }
         }
       }
     }
@@ -140,7 +134,7 @@ pub fn plain_slots_forwarded(code: Code) -> Code {
   for block in 0..block_count(code) {
     for at in instructions_of(code, block) {
       opcode := opcode_at(code, at)
-      if (opcode == ReadSlotOpcode || opcode == SwapSlotOpcode) && !removed.contains(at) {
+      if (opcode == ReadSlotOpcode || opcode == SwapSlotOpcode) && !is_removed(removed, at) {
         slot := first_of(code, at)
         if slot < slots {
           reads[slot] = reads.item(slot) + 1
@@ -153,7 +147,7 @@ pub fn plain_slots_forwarded(code: Code) -> Code {
       if opcode_at(code, at) == WriteSlotOpcode {
         slot := first_of(code, at)
         if slot < slots && plain.item(slot) && reads.item(slot) == 0 {
-          mut removed.insert(at)
+          remove(mut removed, code, at)
         }
       }
     }
@@ -163,10 +157,10 @@ pub fn plain_slots_forwarded(code: Code) -> Code {
   }
   for block in 0..block_count(code) {
     range := instructions_of(code, block)
-    if range.any(at -> removed.contains(at)) {
+    if range.any(at -> is_removed(removed, at)) {
       start := forwarded.opcodes.len()
       for at in range {
-        if !removed.contains(at) {
+        if !is_removed(removed, at) {
           repeated_instruction(code: mut forwarded, at)
         }
       }
@@ -200,4 +194,45 @@ fn forward_to(mut forward: []usize, values: usize, from, to: usize) {
     forward = [value for value in 0..values]
   }
   forward[from] = to
+}
+
+/// The type number of each value, by its index: `NO_TYPE` for one nothing defines.
+fn types_of_values(mut code: Code, values: usize) -> []usize {
+  mut type_of: []usize = [NO_TYPE for _ in 0..values]
+  mut position: usize = 0
+  for parameter in code.header.parameters {
+    if position < values {
+      type_of[position] = type_number(mut code, type_: parameter)
+    }
+    position += 1
+  }
+  for block in 0..block_count(code) {
+    for at in instructions_of(code, block) {
+      defined := defines_at(code, at).value
+      if defined < values {
+        type_of[defined] = gives_number(code, at)
+      }
+    }
+  }
+  type_of
+}
+
+/// Marks instruction `at` as left out, the list made the first time.
+fn remove(mut removed: []Bool, code: Code, at: usize) {
+  if removed.len() == 0 {
+    removed = [false for _ in 0..code.opcodes.len()]
+  }
+  removed[at] = true
+}
+
+/// Whether instruction `at` is left out.
+fn is_removed(removed: []Bool, at: usize) -> Bool {
+  removed.get(at) or false
+}
+
+/// A program with the plain values of each routine forwarded (`plain_slots_forwarded`).
+pub fn program_forwarded(program: Program) -> Program {
+  mut forwarded := program
+  forwarded.functions = [plain_slots_forwarded(code) for code in program.functions]
+  forwarded
 }
