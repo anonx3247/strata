@@ -68,8 +68,6 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
-- [ ] **a row bound from a table of a field loop is freed twice.** In `core/flat.strata` `references`, `row := table.get(self.tables)[row_place]` (`table` a field of `Tables[T, Kept]` in a field loop) and then `f.get(row)` for each of the row's fields panics "a block is used after it was freed" in `strata$release<record(…List u32…, …List u32…)>` for a node of two `u32` fields. The same reads written without the binding, `f.get(table.get(self.tables)[row_place])`, work.
-  Where: lowering, counting of a value read through `Field.get` and an index and then bound. Source: store-flat (flat-references). Confidence: sure (examples/run/flat_references, main 1fc0fcb02, 2026-12-17).
 - [ ] **the accepted sample `duties` is refused.** `elaborate_samples/accepted/duties.strata` line 83: "`checksum` keeps its parameter `_buffer` (it stores, sends, returns or moves it): write `move other` to give `other` away", so `the_accepted_samples_elaborate` and `the_round_trip_laws_hold_for_the_accepted_samples` (`strata test compiler accepted --integration`) fail.
   Where: the keeps-its-parameter check in elaborate, or the sample. Source: front-end profiling. Confidence: sure (main 4221d79a6, 2026-12-17).
 - [ ] **the checker infers a type parameter from a field loop's own type.** In `flat.empty()`, `Tables[T, Kept] { f: no_rows() for f in Tables[T, Kept].fields }` was accepted: the value's expected type was the loop field's own type, and `no_rows[T]()` took `T` to be that field type, not the row type, with no error.

@@ -336,18 +336,25 @@ fn names_of(index: Index, module: ModulePath) -> Dict[Id, String] {
   }
 }
 
+/// `fields`, each that its module gives no name with the name the index has for it: a structural or a made field's.
+fn named_fields(index: Index, fields: []RecordField) -> []RecordField {
+  [RecordField {
+    ...field,
+    name: if field.name == "" {
+      index.names.get(field.id) or ""
+    } else {
+      field.name
+    },
+  } for field in fields]
+}
+
 /// The fields of the record a type's values are, in the order their block holds them: by id for a structural or a made record (`by_id`), so that a made record read as a structural one is laid out the same wherever its names are unknown. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
 pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]RecordField)? {
   match type_.form {
     Refinement { base, .. } => record_fields(index, source, type_: base),
-    RecordType { fields, .. } => by_id([RecordField {
-      ...field,
-      name: if field.name == "" {
-        index.names.get(field.id) or ""
-      } else {
-        field.name
-      },
-    } for field in fields_of(names: source.names, bindings: Dict {}, fields)]),
+    RecordType { fields, .. } => by_id(
+      named_fields(index, fields: fields_of(names: source.names, bindings: Dict {}, fields)),
+    ),
     _ => match head_key(type_) {
       Some(key) => match entry_of(index, key) {
         Some(entry) => match entry {
@@ -393,7 +400,7 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
           },
           MemberEntry { module, owner, inner, .. } => match inner.form {
             RecordType { fields, .. } => {
-              found := fields_of(
+              read := fields_of(
                 names:    names_of(index, module),
                 bindings: bindings_of(
                   nodes:     type_definition_parameters(owner),
@@ -401,6 +408,7 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
                 ),
                 fields,
               )
+              found := named_fields(index, fields: read)
               if fields.all(field -> field.id.module_id == STRUCTURAL_MODULE) {
                 by_id(found)
               } else {
