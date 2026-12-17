@@ -84,6 +84,23 @@ pub type End =
   | GoTo(u32)
   /// To `then` when `condition` is not 0, else to `otherwise`.
   | BranchIf { pub condition: Register, pub then: u32, pub otherwise: u32 }
+  /// To `then` when `left` `comparison` `right` holds (an integer comparison), else to `otherwise`.
+  | BranchCompared {
+    pub comparison: Comparison,
+    pub left:       Register,
+    pub right:      Register,
+    pub then:       u32,
+    pub otherwise:  u32,
+  }
+  /// To `then` when `left` `operator` `right` leaves the words of its sign (`signed`), else to `otherwise`.
+  | BranchOverflows {
+    pub operator:  OverflowOperator,
+    pub signed:    Bool,
+    pub left:      Register,
+    pub right:     Register,
+    pub then:      u32,
+    pub otherwise: u32,
+  }
   /// Returns `%ret0` … `%ret(results - 1)`.
   | Return { pub results: u32 }
   /// Stops the program: a block no path should reach.
@@ -260,6 +277,18 @@ pub fn fits(routine: AssemblyRoutine) -> Bool {
       BranchIf { condition, then, otherwise } => if usize(then) >= count
         || usize(otherwise) >= count
         || !register_in(routine, register: condition) {
+        return false
+      },
+      BranchOverflows { left, right, then, otherwise, .. } => if usize(then) >= count
+        || usize(otherwise) >= count
+        || !register_in(routine, register: left)
+        || !register_in(routine, register: right) {
+        return false
+      },
+      BranchCompared { left, right, then, otherwise, .. } => if usize(then) >= count
+        || usize(otherwise) >= count
+        || !register_in(routine, register: left)
+        || !register_in(routine, register: right) {
         return false
       },
       _ => {},
