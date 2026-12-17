@@ -1032,16 +1032,13 @@ impl[I: Integer, T] Index[Range[I], []T] for []T {
 }
 
 impl[T] Add for []T {
+  /// `self` with `other`'s items after its own: in `self`'s block when one place holds it and it has room (`append`), so `xs + ys` given an `xs` nothing else holds copies only `ys`.
   fn add(self, other: []T) -> []T {
-    if count_of(other) == 0 {
-      return self
-    }
-    if count_of(self) == 0 {
-      return other
-    }
-    mut made := copied(list: self, count: count_of(self), room: count_of(self) + count_of(other))
-    for item in other {
-      mut made.push(item)
+    mut made := self
+    if word_of(other) == word_of(made) {
+      mut made.append(copied(list: other, count: count_of(other), room: count_of(other)))
+    } else {
+      mut made.append(other)
     }
     made
   }

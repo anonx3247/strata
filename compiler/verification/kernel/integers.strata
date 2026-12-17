@@ -700,9 +700,9 @@ fn implies_type() -> NamedTerm {
   ForAll { name: "_", domain: integer(), body: Name("Type") }
 }
 
-/// The base library with the integer lemmas: the library every proof starts from.
-pub fn full_library() -> Library ! ProofError {
-  base := base_library()!
+/// The base library grown from `start` with the integer lemmas: the library every proof starts from.
+pub fn full_library(start: Library) -> Library ! ProofError {
+  base := base_library(start)!
   ring := with_ring_lemmas(base)!
   normal := with_normal_form_lemmas(ring)!
   order := with_order_lemmas(normal)!

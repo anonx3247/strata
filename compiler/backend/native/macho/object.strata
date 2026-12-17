@@ -280,6 +280,11 @@ fn words(mut out: []u8, values: []u64, width: usize) {
     append_little_endian(bytes: mut out, values)
     return
   }
+  if width == 4 {
+    narrow := [u32(value % 4294967296) except 0 for value in values]
+    append_little_endian(bytes: mut out, values: narrow)
+    return
+  }
   for value in values {
     mut rest := value
     for _ in 0..width {
