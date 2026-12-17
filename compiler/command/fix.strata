@@ -4,6 +4,7 @@
 //! for. Canonical form is `fmt`'s.
 
 use std.io.Console
+use solver_system.SolverSystem
 use std.fs.Files
 use std.process.Process
 use package.current.load_current
@@ -21,6 +22,7 @@ pub fn command(
   cap console: Console,
   cap disk: Files,
   cap process: Process,
+  cap system: SolverSystem,
 ) -> Int {
   around := load_around(options, cap disk, cap process) except messages {
     return report_problems(problems: messages, cap console)
@@ -64,7 +66,7 @@ pub fn command(
     ) except left { return report_problems(problems: left, cap console) }
   }
   if options.flags.contains("--invariants") {
-    return fix_invariants.command(options, cap console, cap disk, cap process)
+    return fix_invariants.command(options, cap console, cap disk, cap process, cap system)
   }
   0
 }

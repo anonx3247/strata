@@ -1283,40 +1283,47 @@ fn complete_kinds(results: Dict[String, Kind], kept: Set[ValueIndex], code: Code
     }
   }
   mut slots: KindTable[SlotIndex] = kind_table(count: code.header.slots)
-  edges := kind_edges(code, never)
+  mut edges := kind_edges(code, never)
   values_end := value_count(code)
   mut changed := true
   while changed {
     changed = false
+    mut open: []usize = list_with_room(room: edges.len())
     mut position: usize = 0
     while position < edges.len() {
       from := edges.item(position)
       to := edges.item(position + 1)
       position += 2
-      has_from := if from < values_end {
-        values.contains(ValueIndex(from))
-      } else {
-        slots.contains(SlotIndex(from - values_end))
-      }
       has_to := if to < values_end {
         values.contains(ValueIndex(to))
       } else {
         slots.contains(SlotIndex(to - values_end))
       }
-      if has_from && !has_to {
-        kind := if from < values_end {
-          values.kind(ValueIndex(from))
+      if !has_to {
+        has_from := if from < values_end {
+          values.contains(ValueIndex(from))
         } else {
-          slots.kind(SlotIndex(from - values_end))
+          slots.contains(SlotIndex(from - values_end))
         }
-        if to < values_end {
-          mut values.insert(key: ValueIndex(to), value: kind)
+        if has_from {
+          kind := if from < values_end {
+            values.kind(ValueIndex(from))
+          } else {
+            slots.kind(SlotIndex(from - values_end))
+          }
+          if to < values_end {
+            mut values.insert(key: ValueIndex(to), value: kind)
+          } else {
+            mut slots.insert(key: SlotIndex(to - values_end), value: kind)
+          }
+          changed = true
         } else {
-          mut slots.insert(key: SlotIndex(to - values_end), value: kind)
+          mut open.push(from)
+          mut open.push(to)
         }
-        changed = true
       }
     }
+    edges = open
   }
   mut lent := lent_slots(kept, results, values, slots, never, code)
   pinned := first.pinned
@@ -1440,6 +1447,9 @@ fn lent_slots(
   mut lent: []Bool = list_with_room(room: code.header.slots)
   for slot in 0..code.header.slots {
     mut lent.push(!refused.item(slot))
+  }
+  if !lent.contains(true) {
+    return index_set()
   }
   for block_at in 0..block_count(code) {
     for at in instructions_of(code, block: block_at) {
@@ -1861,28 +1871,33 @@ noalloc fn is_plain_word(_opcode: Opcode) -> Bool {
 }
 
 /// The positions in a block of each read of a followed slot whose next use in the block writes the slot over, so the value read is the slot's last.
-fn overwritten_after_reads(facts: Facts, code: Code, block: usize) -> Set[Int] {
+fn overwritten_after_reads(
+  facts: Facts,
+  code: Code,
+  block: usize,
+  mut written_next: BlockNumbers[SlotIndex],
+  mut overwritten: []usize,
+) {
   places := instructions_of(code, block)
-  mut overwritten: Set[Int] = Set {}
-  mut written_next: Set[SlotIndex] = Set {}
+  mut written_next.next_block()
+  stamp := block + 1
   mut at := places.end
   while at > places.start {
     at -= 1
     slot := SlotIndex(first_of(code, at))
     match opcode_at(code, at) {
       ReadSlotOpcode => if followed(facts, slot) {
-        if written_next.contains(slot) {
-          mut overwritten.insert((at - places.start).to_int())
+        if written_next.number(slot, otherwise: 0) == 1 {
+          put_grown(mut overwritten, at: at - places.start, item: stamp)
         }
-        mut written_next.remove(slot)
+        mut written_next.set(key: slot, number: 0)
       },
-      WriteSlotOpcode => mut written_next.insert(slot),
-      SwapSlotOpcode => mut written_next.remove(slot),
-      SlotAddressOpcode => mut written_next.remove(slot),
+      WriteSlotOpcode => mut written_next.set(key: slot, number: 1),
+      SwapSlotOpcode => mut written_next.set(key: slot, number: 0),
+      SlotAddressOpcode => mut written_next.set(key: slot, number: 0),
       _ => {},
     }
   }
-  overwritten
 }
 
 /// Whether the pass follows a slot's value from block to block: a counted slot that is not lent and whose address is not taken.
@@ -1905,6 +1920,9 @@ type SlotFlow = { starts: SlotRows, afters: SlotRows }
 fn slot_flow(facts: Facts, code: Code) -> SlotFlow {
   count := block_count(code)
   slots := code.header.slots
+  if !(0..slots).any(slot -> followed(facts, slot: slot)) {
+    return SlotFlow { starts: empty_rows(count, slots), afters: empty_rows(count, slots) }
+  }
   targets := block_successors(code)
   mut reads := empty_rows(count, slots)
   mut writes := empty_rows(count, slots)
@@ -2231,6 +2249,8 @@ fn counted_block(
   mut r: Rewrite,
   mut last, reads: BlockNumbers[SlotIndex],
   mut uses: BlockNumbers[ValueIndex],
+  mut written_next: BlockNumbers[SlotIndex],
+  mut overwritten: []usize,
 ) {
   mut last.next_block()
   mut reads.next_block()
@@ -2276,7 +2296,8 @@ fn counted_block(
     }
     position += 1
   }
-  overwritten := overwritten_after_reads(facts, code, block)
+  overwritten_after_reads(facts, code, block, mut written_next, mut overwritten)
+  block_start := instructions_of(code, block).start
   returns := ending_at(code, block) == ReturnValueEnding
     || ending_at(code, block) == ReturnNothingEnding
   lent_reads := if calls_keeping(keeping, code, block) {
@@ -2299,7 +2320,7 @@ fn counted_block(
         if followed(facts, slot)
           && has_slot(held, row: 0, slot: slot.value)
           && reads.number(slot, otherwise: 0) == 1
-          && (overwritten.contains(position)
+          && (stamped(stamps: overwritten, at: at - block_start, block: block + 1)
             || !has_slot(after, row: block, slot: slot.value)
               && last.number(slot, otherwise: -1) == position) {
           zero := add(mut r, gives: Word, operation: IntegerConstant(0))
@@ -2708,6 +2729,8 @@ fn counted_code(facts: Facts, code: Code, keeping: Dict[String, Set[ValueIndex]]
   mut last: BlockNumbers[SlotIndex] = block_numbers(count: slots)
   mut reads: BlockNumbers[SlotIndex] = block_numbers(count: slots)
   mut uses: BlockNumbers[ValueIndex] = block_numbers(count: value_count(code))
+  mut written_next: BlockNumbers[SlotIndex] = block_numbers(count: slots)
+  mut overwritten: []usize = []
   mut held := empty_rows(count: 1, slots)
   for block in 0..count {
     start := r.code.opcodes.len()
@@ -2724,6 +2747,8 @@ fn counted_code(facts: Facts, code: Code, keeping: Dict[String, Set[ValueIndex]]
       mut last,
       mut reads,
       mut uses,
+      mut written_next,
+      mut overwritten,
     )
     if code.header.uncounted.contains(block) {
       without_counts(code: mut r.code, start)
