@@ -6,7 +6,7 @@ use std.process.Process
 use syntax.tree.{Id, Module, Function, Impl, Contract, TypeDefinition, Law, Test}
 use syntax.walk.DefinitionNode
 use syntax.places.placed_flat_module
-use syntax.flat_payload.{PayloadWriter, with_payloads, unflattened}
+use syntax.flat_payload.{PayloadWriter, with_payloads, with_tables, unflattened}
 use syntax.codec.{
   TreeDecodeError,
   EndOfBytes,
@@ -40,7 +40,9 @@ fn round_trip(names: RunNames, position: usize, placed: PackageModule) -> (usize
 pub fn difference(names: RunNames, placed: PackageModule) -> String {
   bytes := encoded_module(names, placed)
   read := without_places(
-    module: decoded_module(names, module_id: placed.module_id, bytes) except { return "not read" },
+    module: decoded_module(names, module_id: placed.module_id, bytes) except problem {
+      return "not read: " + problem_text(problem)
+    },
   )
   before := without_places(module: placed.module)
   if read.imports != before.imports {
@@ -110,7 +112,7 @@ fn flat_difference(context: (), position: usize, placed: PackageModule) -> Strin
   )
   mut writer := PayloadWriter {}
   for (at, flat) in flats.enumerate() {
-    written := with_payloads(flat, mut writer)
+    written := with_tables(flat: with_payloads(flat, mut writer), writer)
     name := match module.definitions.get(at) {
       Some(definition) => (module.names.get(definition.id) or "?")
         + " "
@@ -133,7 +135,25 @@ fn flat_difference(context: (), position: usize, placed: PackageModule) -> Strin
         module: Module { ...module, definitions: [back] },
       )
         != without_places(module: Module { ...module, definitions: [original] }) {
-        return f"{path_text(path: placed.path)} {name}: read back different"
+        dump_names: Dict[Id, String] = Dict {}
+        lines := definition_lines(
+          names: dump_names,
+          path:  placed.path,
+          module,
+          definition: original,
+        )
+        lines_back := definition_lines(
+          names: dump_names,
+          path:  placed.path,
+          module,
+          definition: back,
+        )
+        for line in 0..lines.len() {
+          if lines.get(line) != lines_back.get(line) {
+            return f"{path_text(path: placed.path)} {name}: {lines.get(line) or ""} / {lines_back.get(line) or ""}"
+          }
+        }
+        return f"{path_text(path: placed.path)} {name}: read back different, same lines"
       },
       _ => return f"{path_text(path: placed.path)} {name}: no own node",
     }

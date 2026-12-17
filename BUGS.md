@@ -65,6 +65,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
 
 ## Elaborate
 
+- [ ] **`usize(f()!)` gives a wrong value.** With `fn counted(mut counter: Counter) -> u64 ! String` returning `Ok(1)`, `count := usize(counted(mut counter)!)` gives 481036468504 and `f` runs once. Binding first (`number := counted(mut counter)!` then `usize(number)`) gives 1. In `storage.flat_part` this misread the part's header numbers.
+  Where: elaboration or lowering of `!` inside a conversion call. Source: store-flat. Confidence: sure (a 20-line program, compiler built from 4ab6f6e02 plus store-flat, 2026-12-17).
+
 - [ ] **a list literal filtered into a `[]u8` result does not check.** `fn chosen(saved: []u8) -> []u8 { [19, 21].filter(first -> saved.contains(first)) }` fails `strata check` with "internal: `chosen` was given 23 node indices and has 25 nodes". A loop that pushes into a `mut pairs: []u8` checks.
   Where: elaboration of a lambda over an untyped list literal whose type comes from the result. Source: native-hello PR (#1687). Confidence: sure (shared seed, 2026-12-16).
 - [ ] **globals: the checks SPEC.md 2.3 names are partly built.** Built: parse, print, `main` assigning any global, a `global mut`'s module assigning it, other assignments refused, a `global mut` named in a `spawn` body refused, reads and writes in a one-word cell, start values before `main`, a global allocator (`tensor.device { … }`). Not built: that `main` assigns each global with no start value before a call that may read it, and only once (an unset global reads as the word 0); a start value reading another global; a `global mut` reached by another module through `cap` (section 6.9) or by a function a task calls (section 10.4), and its rules in arenas and freezing (10.4, 10.11); globals wider than a word (refused at build); start values under `strata test` (its entry runs none); the MIR model (`backend.mir.model`) stops at a global's cell.
@@ -81,6 +84,9 @@ Bugs in the current compiler, core, std and runtime; remove an entry in the PR t
   Where: compiler elaborate, node numbering of a lambda in a law's `holds`. Source: front-range PR. Confidence: sure.
 
 ## Printer
+
+- [ ] **the printer drops a binding's written type.** `value: usize = tried()!`, where `fn tried[T: Made]() -> T ! String` and the next line uses `Int(value)`, is reprinted by `strata fmt` as `value := tried()!`. The reprint checks but now picks `T = Int`, so the program means something else. In `syntax.flat_payload`, `type_parameter: usize = taken(mut reader)!` became `:=` and read a variable-size `Int` where a word was written.
+  Where: the printer (a binding's annotation whose type is the value's inferred type). Source: store-flat. Confidence: sure (reproduced with `strata fmt` on a small package, 2026-12-17).
 
 - [ ] **`fmt` flips a binding's type back and forth.** In `compiler/verification/obligation/walk.strata` (`lane_at`, `mask_at`), `value := match … { … }`, whose arms give `smt_terms.TermId` in some places and `Int` in others, reprints as `value: Int = match …`; that reprints back as `value := match …`, so `fmt --check` never passes. Writing `value: smt_terms.TermId = match …` is stable (done in #1505). Seen once the printer changes of #1464 (a `KnownType` counted as unnamed) met #1495's code.
   Where: the printer's choice of when to write a binding's type (compiler printer, known types of `match` with arms of an alias and its base). Confidence: sure (reproduced with #1505's stage 1, 2026-12-14).

@@ -32,7 +32,7 @@ use package.tree_store.{
   Store,
   files_hash,
   package_key,
-  entry_path,
+  mapped_entry,
   stored_package,
   decoded_package,
   all_decoded,
@@ -379,7 +379,7 @@ pub fn load_parsed_stored(
 ) -> Loaded ! []Report {
   hash := parsed.files_hash or files_hash(store, files: parsed.files)
   match package_key(files_hash: hash, dependencies) {
-    Some(key) => match disk.read_bytes(entry_path(store, files_hash: hash)) {
+    Some(key) => match mapped_entry(store, files_hash: hash, cap disk) {
       Ok(bytes) => match stored_package(
         bytes,
         name: parsed.files.name,

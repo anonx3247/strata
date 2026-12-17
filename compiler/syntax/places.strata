@@ -42,6 +42,24 @@ pub fn placed_flat_module(
   module: Module,
   flats: []FlatDefinition,
 ) -> (Module, []Expression, []FlatDefinition) {
+  (placed, given_flats) := flat_types(module_id, module, flats)
+  given := PlacesGiven { places: placed.places }
+  (
+    Module {
+      ...module,
+      definitions: [map_definition(definition, change: given) for definition in module.definitions],
+    },
+    placed.types,
+    given_flats,
+  )
+}
+
+/// The places `placed_flat_module` gives, and its flat forms, without placing the module's tree.
+pub fn flat_types(
+  module_id: u32,
+  module: Module,
+  flats: []FlatDefinition,
+) -> (PlacedTypes, []FlatDefinition) {
   mut placed := PlacedTypes { types: [], places: Dict {} }
   mut given_flats: []FlatDefinition = list_with_room(room: module.definitions.len())
   for (at, definition) in module.definitions.enumerate() {
@@ -58,15 +76,7 @@ pub fn placed_flat_module(
     flat.types = types
     mut given_flats.push(flat)
   }
-  given := PlacesGiven { places: placed.places }
-  (
-    Module {
-      ...module,
-      definitions: [map_definition(definition, change: given) for definition in module.definitions],
-    },
-    placed.types,
-    given_flats,
-  )
+  (placed, given_flats)
 }
 
 /// Gives `type_` a place when it has none yet, and gives its place plus 1 as `FlatDefinition.types` holds it; 0 for none.
