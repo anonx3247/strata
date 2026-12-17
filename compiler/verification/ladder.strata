@@ -361,7 +361,8 @@ pub fn prepared(
   mut cache: ProofCache,
   obligation: Obligation,
 ) -> Prepared {
-  if settings.replaying || !has_term(terms, id: obligation.goal)
+  if settings.replaying
+    || !has_term(terms, id: obligation.goal)
     || !obligation.facts.all(fact -> has_term(terms, id: fact.term)) {
     return Alone
   }

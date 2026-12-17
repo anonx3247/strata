@@ -442,7 +442,7 @@ pub fn ask_together(
       Some(output) => read_answer(output),
       None => Failed { message: "" },
     }
-    answer := match first {
+    answer: SolverAnswer = match first {
       Satisfiable { model, units } => {
         names := unknown_names(terms, assertions)
         Satisfiable { model: model.filter(value -> names.contains(value.name)), units }
