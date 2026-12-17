@@ -22,7 +22,7 @@ use syntax.tree.{
   Hole,
 }
 use stored.identity.same_type
-use interning.table.{Table, Parts, NodeId, NODES_BOUND, intern, holds_node, node_of}
+use interning.table.{Table, Overlay, Parts, NodeId, NODES_BOUND, intern, overlay_on, node_over}
 
 /// A function type's parameter, its type by id.
 pub type ParameterPart = {
@@ -78,56 +78,84 @@ impl Parts for TypeNode {
 
 /// The id of a type written as an expression, its parts interned first.
 pub fn intern_type(mut table: Table[TypeNode], type_: Expression) -> NodeId {
-  node: TypeNode = match type_.form {
-    Global { key } => NamedNode { key },
-    TypeApplication { generic, arguments } => AppliedNode {
-      generic: intern_type(mut table, type_: generic),
-      arguments: interned_all(mut table, types: arguments),
-    },
-    TupleType { elements } => TupleNode { elements: interned_all(mut table, types: elements) },
-    SumType { members } => SumNode { members: interned_all(mut table, types: members) },
-    FunctionType { parameters, result } => {
-      mut parts: []ParameterPart = list_with_room(room: parameters.len())
-      for parameter in parameters {
-        mut parts.push(
-          ParameterPart {
-            id: parameter.id,
-            type_: intern_type(mut table, type_: parameter.type_),
-            mode: parameter.mode,
-            default: parameter.default,
-          },
-        )
-      }
-      FunctionNode { parameters: parts, result: intern_type(mut table, type_: result) }
-    },
-    RecordType { fields, open } => {
-      mut parts: []FieldPart = list_with_room(room: fields.len())
-      for field in fields {
-        mut parts.push(
-          FieldPart {
-            id: field.id,
-            public: field.public,
-            type_: intern_type(mut table, type_: field.type_),
-            default: field.default,
-          },
-        )
-      }
-      RecordNode { fields: parts, open }
-    },
-    Local { binder } => ParameterNode { binder },
-    KnownType { binder } => KnownNode { binder },
-    SelfType => SelfNode,
-    Refinement { base, predicate } => RefinedNode {
-      base: intern_type(mut table, type_: base),
-      predicate,
-    },
-    Named { id, inner } => NamedRefinementNode { id, inner: intern_type(mut table, type_: inner) },
-    form => WholeNode { form },
-  }
+  shallow := shallow_node(type_)
+  ids := interned_all(mut table, types: shallow.parts)
+  node := shallow.node.with_parts(change: at -> ids.get(usize(at.value)) or at)
   if table.nodes.len() >= NODES_BOUND {
     return 0
   }
   intern(mut table, node)
+}
+
+/// A type's node with each part numbered by its position in `parts`, and those parts.
+pub type ShallowNode = { pub node: TypeNode, pub parts: []Expression }
+
+/// The node of `type_` before its parts are interned: part `i` of `parts` stands as id `i`.
+pub fn shallow_node(type_: Expression) -> ShallowNode {
+  mut parts: []Expression = []
+  node: TypeNode = match type_.form {
+    Global { key } => NamedNode { key },
+    TypeApplication { generic, arguments } => {
+      mut parts.push(generic)
+      mut parts.append(arguments)
+      AppliedNode {
+        generic: 0,
+        arguments: [NodeId(u32(at + 1) except 0) for at in 0..arguments.len()],
+      }
+    },
+    TupleType { elements } => {
+      mut parts.append(elements)
+      TupleNode { elements: [NodeId(u32(at) except 0) for at in 0..elements.len()] }
+    },
+    SumType { members } => {
+      mut parts.append(members)
+      SumNode { members: [NodeId(u32(at) except 0) for at in 0..members.len()] }
+    },
+    FunctionType { parameters, result } => {
+      mut parameter_parts: []ParameterPart = list_with_room(room: parameters.len())
+      for parameter in parameters {
+        mut parameter_parts.push(
+          ParameterPart {
+            id: parameter.id,
+            type_: NodeId(u32(parts.len()) except 0),
+            mode: parameter.mode,
+            default: parameter.default,
+          },
+        )
+        mut parts.push(parameter.type_)
+      }
+      mut parts.push(result)
+      FunctionNode { parameters: parameter_parts, result: NodeId(u32(parts.len() - 1) except 0) }
+    },
+    RecordType { fields, open } => {
+      mut field_parts: []FieldPart = list_with_room(room: fields.len())
+      for field in fields {
+        mut field_parts.push(
+          FieldPart {
+            id: field.id,
+            public: field.public,
+            type_: NodeId(u32(parts.len()) except 0),
+            default: field.default,
+          },
+        )
+        mut parts.push(field.type_)
+      }
+      RecordNode { fields: field_parts, open }
+    },
+    Local { binder } => ParameterNode { binder },
+    KnownType { binder } => KnownNode { binder },
+    SelfType => SelfNode,
+    Refinement { base, predicate } => {
+      mut parts.push(base)
+      RefinedNode { base: 0, predicate }
+    },
+    Named { id, inner } => {
+      mut parts.push(inner)
+      NamedRefinementNode { id, inner: 0 }
+    },
+    form => WholeNode { form },
+  }
+  ShallowNode { node, parts }
 }
 
 /// The ids of `types`, in order.
@@ -140,35 +168,38 @@ fn interned_all(mut table: Table[TypeNode], types: []Expression) -> []NodeId {
 }
 
 /// The type `id` numbers, as an expression; an id the table lacks, or a part not numbered below its type (`intern_type` numbers parts first), gives a hole.
-pub fn expression_of(table: Table[TypeNode], id: NodeId) -> Expression
+pub fn expression_of(table: Table[TypeNode], id: NodeId) -> Expression {
+  expression_over(base: table, overlay: overlay_on(base: table), id)
+}
+
+/// `expression_of` for an id a task sees through its overlay on `base`.
+pub fn expression_over(base: Table[TypeNode], overlay: Overlay[TypeNode], id: NodeId) -> Expression
   decreases id.value {
-  if !holds_node(table, id) {
-    return unknown_part()
-  }
-  form := match node_of(table, id) {
+  node := node_over(base, overlay, id) or { return unknown_part() }
+  form := match node {
     NamedNode { key } => Global { key },
     AppliedNode { generic, arguments } => TypeApplication {
       generic: if generic.value < id.value {
-        expression_of(table, id: generic)
+        expression_over(base, overlay, id: generic)
       } else {
         unknown_part()
       },
       arguments: [if argument.value < id.value {
-        expression_of(table, id: argument)
+        expression_over(base, overlay, id: argument)
       } else {
         unknown_part()
       } for argument in arguments],
     },
     TupleNode { elements } => TupleType {
       elements: [if element.value < id.value {
-        expression_of(table, id: element)
+        expression_over(base, overlay, id: element)
       } else {
         unknown_part()
       } for element in elements],
     },
     SumNode { members } => SumType {
       members: [if member.value < id.value {
-        expression_of(table, id: member)
+        expression_over(base, overlay, id: member)
       } else {
         unknown_part()
       } for member in members],
@@ -177,7 +208,7 @@ pub fn expression_of(table: Table[TypeNode], id: NodeId) -> Expression
       parameters: [Parameter {
         id: part.id,
         type_: if part.type_.value < id.value {
-          expression_of(table, id: part.type_)
+          expression_over(base, overlay, id: part.type_)
         } else {
           unknown_part()
         },
@@ -185,7 +216,7 @@ pub fn expression_of(table: Table[TypeNode], id: NodeId) -> Expression
         default: part.default,
       } for part in parameters],
       result: if result.value < id.value {
-        expression_of(table, id: result)
+        expression_over(base, overlay, id: result)
       } else {
         unknown_part()
       },
@@ -195,7 +226,7 @@ pub fn expression_of(table: Table[TypeNode], id: NodeId) -> Expression
         id: part.id,
         public: part.public,
         type_: if part.type_.value < id.value {
-          expression_of(table, id: part.type_)
+          expression_over(base, overlay, id: part.type_)
         } else {
           unknown_part()
         },
@@ -206,9 +237,9 @@ pub fn expression_of(table: Table[TypeNode], id: NodeId) -> Expression
     ParameterNode { binder } => Local { binder },
     KnownNode { binder } => KnownType { binder },
     SelfNode => SelfType,
-    RefinedNode { base, predicate } => Refinement {
-      base: if base.value < id.value {
-        expression_of(table, id: base)
+    RefinedNode { base: refined, predicate } => Refinement {
+      base: if refined.value < id.value {
+        expression_over(base, overlay, id: refined)
       } else {
         unknown_part()
       },
@@ -217,7 +248,7 @@ pub fn expression_of(table: Table[TypeNode], id: NodeId) -> Expression
     NamedRefinementNode { id: named, inner } => Named {
       id: named,
       inner: if inner.value < id.value {
-        expression_of(table, id: inner)
+        expression_over(base, overlay, id: inner)
       } else {
         unknown_part()
       },

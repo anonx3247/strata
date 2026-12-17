@@ -17,7 +17,6 @@ use backend.mir.{
   well_formed,
   first_misfit,
   Code,
-  encode,
   decode,
 }
 use backend.lower.{
@@ -28,7 +27,7 @@ use backend.lower.{
   library_mismatch,
   every_check,
 }
-use backend.mir.count.{counted_program, library_misuse, finished_routine}
+use backend.mir.count.{counted_program, library_misuse, finished_code}
 use backend.mir.tail_calls.self_tail_calls_looped
 use backend.mir.lent.{lent_copies, values_counting_moved}
 use backend.mir.library.{
@@ -845,7 +844,7 @@ fn finished_routines(program: Program) -> Program {
 
 /// One routine of `finished_routines`.
 fn finished_at(parts: Dict[String, []CountedWord], position: usize, code: Code) -> Code {
-  encode(routine: finished_routine(parts, routine: decode(code)))
+  finished_code(parts, code)
 }
 
 /// The routines of core's page allocator, and every routine they call, run with no allocation: no count operation, no call through an address, and no call of a foreign function but the words-only ones of `allocator_foreign`. A problem's message, or `None`.
