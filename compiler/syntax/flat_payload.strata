@@ -157,7 +157,7 @@ pub fn close_node(mut writer: PayloadWriter) {
   mut words := writer.words
   writer.words = []
   for at in patches {
-    words[at] = words[at] + fixed
+    words[at] += fixed
     ()
   }
   mut words.append(tail)
