@@ -46,3 +46,27 @@ Instructions, G (phase alone):
 | load, the rest | 0.03 | 0.10 | 0.75 |
 | index | 4.01 | 7.98 | 20.75 |
 Slope of the package's elaboration 200 -> 800: 243 K instructions per line.
+
+## In-place item changes decided in one check (#1824, #1831, #1841)
+
+Still needed for list items (#1859 handles only fields and `+`, in count, with no elaboration rewrite).
+Proposed as one rule by the performance session: a read of `xs[k]` whose value only flows back to `xs[k]` takes the item out with `Index.lend`, if `k` reads only immutable names and literals and nothing between reads `xs` or returns, breaks or continues.
+Compared with the old code (elaborate/infer.strata) and the sample `items_changed_in_place.strata`:
+
+- #1841 `mut v := xs[k] … xs[k] = v`: the rule is exactly its condition (`fixed_key`, `reads_or_leaves` between, not counting the write-back). `written_back_elsewhere` and `written_back_after_reading` are its near misses.
+- #1831 `xs[k] = match xs[k] { … }`: looser on `k`: any names, `mut` ones too (`plain_key`), since the write's key is read before the arms run. The arms may not name `xs`, return, break or continue, as in the rule.
+- #1824 `xs[k] = xs[k] + more`: looser twice: `k` as in #1831, and `more` may read `xs`, because it is bound before the item is taken. Only for a list of lists.
+
+So the rule alone would copy where the old checker lends in the last two. The old conditions are kept, all three read from the written statements before anything is checked (`typecheck/statements.strata` `written_back`, `changes_around`; `typecheck/rewritten.strata` `names_or_leaves`), so nothing is checked twice. A variable can't take a name in scope, so the names alone say what is read.
+Possible difference, to be looked for by the comparison: the old test ran on checked nodes.
+
+## Decisions
+
+- Interfaces are read by one walk in two modes (`state.signatures_only`): step 1 notes what each definition stands for (types only, no nodes or problems), step 2 writes the nodes. Ids replay because `next_id` restarts.
+- Then bodies, each once (`bodies.strata`, `BodyJob`), in their module's state, nodes numbered as they are made.
+- A node whose type is not known yet gets a mark (`Atom{NO_MODULE, type+1}`) and an `OpenNode`; `closing.strata` fills marks at the definition's end, only when there are any. An operator on literals alone is a `DeferredOperator`, its call's target a mark too.
+- Predicates are held by place (`Types`), gathered after step 2 (`with_predicates`).
+- Trial checks gone: an `except` that leaves errors is decided from the patterns (`arms_for`, `shape_written`); `mut a[i]` by asking for the impl (`takes_operator`); an element's expected type by `operator_result`; a method of a literal by its arguments, checked once before the choice (`literal_methods`).
+- Not written calls `unbuilt`, which the comparison counts.
+- Leaf rules and messages are carried over from the old code; the form of the passes is not.
+- Comparison: `tools/compare_checkers`, `compare check core|std|compiler --core core --std std`. With interfaces alone: core 169 of 1618, std 277 of 619.
