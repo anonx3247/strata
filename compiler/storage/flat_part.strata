@@ -212,46 +212,49 @@ pub fn flat_part(
   }
   Module { ...placed.module, definitions: [] }.encode(writer: mut header)
   put_number(writer: mut header, value: u64(flats.len()))
-  mut arrays: []u8 = []
+  mut whole := TreeWriter { ...header, out: [], by_place: false }
+  put_key_table(writer: mut whole, keys: header.keys_written)
+  put_bytes(writer: mut whole, bytes: header.out)
+  mut part: []u8 = list_with_room(
+    room: whole.out.len() + 16 + COLUMN_WORDS * 8 + words.len() * 4 + kinds.len() * 12,
+  )
+  put_word_bytes(out: mut part, word: u64(whole.out.len()))
+  mut part.append(whole.out)
+  pad_to_word(out: mut part)
+  table_at := part.len()
+  for _ in 0..COLUMN_WORDS {
+    put_word_bytes(out: mut part, word: 0)
+  }
   mut offsets: []u64 = []
   mut narrow: u64 = 0
-  mut offsets.push(put_u8_block(out: mut arrays, items: kinds))
+  mut offsets.push(put_u8_block(out: mut part, items: kinds))
   for (index, column) in [child_starts, children, node_types, payload_starts].enumerate() {
-    (offset, is_narrow) := put_column(out: mut arrays, items: column)
+    (offset, is_narrow) := put_column(out: mut part, items: column)
     mut offsets.push(offset)
     if is_narrow {
       narrow = narrow | 1 << u64(index)
     }
   }
-  (word_offset, word_width) := put_word_column(out: mut arrays, items: words)
+  (word_offset, word_width) := put_word_column(out: mut part, items: words)
   mut offsets.push(word_offset)
   narrow = narrow | word_width << 4
-  mut offsets.push(put_u8_block(out: mut arrays, items: payloads.texts))
-  mut offsets.push(put_u32_block(out: mut arrays, items: table))
-  mut offsets.push(put_u32_block(out: mut arrays, items: kept_parents))
-  mut offsets.push(put_u64_block(out: mut arrays, items: payloads.long_words))
-  mut whole := TreeWriter { ...header, out: [], by_place: false }
-  put_key_table(writer: mut whole, keys: header.keys_written)
-  put_bytes(writer: mut whole, bytes: header.out)
-  codec_length := u64(whole.out.len())
-  mut part: []u8 = []
-  put_word_bytes(out: mut part, word: codec_length)
-  mut part.append(whole.out)
-  pad_to_word(out: mut part)
-  start := u64(part.len()) + u64(COLUMN_WORDS) * 8
-  for offset in offsets {
-    put_word_bytes(
-      out:  mut part,
-      word: if offset == 0 {
-        0
-      } else {
-        offset + start
-      },
-    )
+  mut offsets.push(put_u8_block(out: mut part, items: payloads.texts))
+  mut offsets.push(put_u32_block(out: mut part, items: table))
+  mut offsets.push(put_u32_block(out: mut part, items: kept_parents))
+  mut offsets.push(put_u64_block(out: mut part, items: payloads.long_words))
+  mut offsets.push(narrow)
+  for (index, offset) in offsets.enumerate() {
+    set_word_bytes(bytes: mut part, at: table_at + index * 8, word: offset)
   }
-  put_word_bytes(out: mut part, word: narrow)
-  mut part.append(arrays)
   part
+}
+
+/// Writes a word over the 8 bytes at `at`, the lowest first.
+fn set_word_bytes(mut bytes: []u8, at: usize, word: u64) {
+  for shift in 0..8 {
+    bytes[at + shift] = u8(word >> u64(shift) * 8 & 255) except 0
+    ()
+  }
 }
 
 /// Whether elaboration already gave the module its types by place and each definition's flat form with their places.
