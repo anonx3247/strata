@@ -1,22 +1,19 @@
 //! `Flat[T, Kept]` (SPEC.md 12.13): a tree of a recursive type held as one table of rows per node kind, with no box per node; `View[T, Kept]`, a node read from it.
 
-/// The types of `root`'s recursive family (SPEC.md 12.13): `root`, and each record or sum its fields, members, list elements and options name that reaches `root` back. A member of the sum `kept` is never one.
+/// The types of `root`'s family (SPEC.md 12.13): `root`, and each record or sum it reaches through fields, members, list elements and options whose values may nest without bound. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
   reached := reached_from(pending: [root], at: 0, reached: [], kept)
-  back := reaching(candidates: reached, back: [root])
-  reached.filter(t -> holds_type(types: back, type_: t))
+  nesting := nesting_types(types: reached)
+  reached.filter(t -> t.name == root.name || holds_type(types: nesting, type_: t))
 }
 
-/// `back` and each of `candidates` that names one of `back` in a part, until none is added: the types that reach `back`'s first back.
-fn reaching(candidates, back: []Type) -> []Type {
-  added := candidates.filter(
-    t -> !holds_type(types: back, type_: t)
-      && parts_of(type_: t).any(part -> mentions(part, types: back)),
-  )
-  if added.len() == 0 {
-    back
+/// The types of `types` that name one of them in a part, and so on without end: those that reach a recursive type, or are one.
+fn nesting_types(types: []Type) -> []Type {
+  left := types.filter(t -> parts_of(type_: t).any(part -> mentions(part, types)))
+  if left.len() == types.len() {
+    types
   } else {
-    reaching(candidates, back: joined(first: back, second: added))
+    nesting_types(types: left)
   }
 }
 
