@@ -14716,13 +14716,13 @@ fn lower_for(
   end_block(b: mut f.builder, end: Jump(head), next: after)
 }
 
-/// A call of core's `any` or `all` on a list with a lambda of one parameter written at the call (`inlinable_test`), lowered as a loop over the list: the lambda's body is lowered in place, its parameter bound to each item, and the loop stops at the first item that decides the answer. None for any other call, which lowers nothing.
+/// A call of core's `any`, `all` or `find` on a list with a lambda of one parameter written at the call (`inlinable_test`), lowered as a loop over the list: the lambda's body is lowered in place, its parameter bound to each item, and the loop stops at the first item that decides the answer. None for any other call, which lowers nothing.
 fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument) -> ValueIndex? {
   if arguments.len() != 2 || !in_core_module(index: l.index, key, module: "collections") {
     return None
   }
   name := name_of(index: l.index, key)
-  if name != "any" && name != "all" {
+  if name != "any" && name != "all" && name != "find" {
     return None
   }
   (parameters, body) := match arguments.item(1).value.form {
@@ -14762,21 +14762,15 @@ fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument
   count := emit_call_named(b: mut f.builder, gives: Word, function: length, arguments: [listed])
   limit := kept(mut f, value: count)
   wanted_all := name == "all"
-  start_answer := constant(
-    b:     mut f.builder,
-    value: if wanted_all {
-      1
-    } else {
-      0
-    },
-  )
-  answer := kept(mut f, value: start_answer)
+  answer := new_slot(mut f.builder)
+  option := core_type(l, name: "core:types.Option", arguments: element)
   first_looped := f.builder.blocks
   f.looped += 1
   head := new_block(mut f.builder)
   inside := new_block(mut f.builder)
   decided := new_block(mut f.builder)
   advance := new_block(mut f.builder)
+  exhausted := new_block(mut f.builder)
   after := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump(head), next: head)
   poll(mut l, mut f)
@@ -14791,7 +14785,7 @@ fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument
   )
   end_block(
     b:    mut f.builder,
-    end:  Branch { condition: more, then: inside, otherwise: after },
+    end:  Branch { condition: more, then: inside, otherwise: exhausted },
     next: inside,
   )
   position := read_slot(mut f, slot: counter)
@@ -14822,15 +14816,19 @@ fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument
     },
     next: decided,
   )
-  flipped := constant(
-    b:     mut f.builder,
-    value: if wanted_all {
-      0
-    } else {
-      1
-    },
-  )
-  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: answer, value: flipped)
+  answered := if name == "find" {
+    found_item(mut l, mut f, binder, item: parameter.type_, option)
+  } else {
+    constant(
+      b:     mut f.builder,
+      value: if wanted_all {
+        0
+      } else {
+        1
+      },
+    )
+  }
+  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: answer, value: answered)
   end_block(b: mut f.builder, end: Jump(after), next: advance)
   before := read_slot(mut f, slot: counter)
   one := constant(b: mut f.builder, value: 1)
@@ -14842,11 +14840,52 @@ fn lower_list_test(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument
     right:    one,
   )
   _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
-  end_block(b: mut f.builder, end: Jump(head), next: after)
+  end_block(b: mut f.builder, end: Jump(head), next: exhausted)
+  unanswered := if name == "find" {
+    none := core_tag(mut l, name: "core:types.None")
+    nothing := atom_of(mut l, mut f, tag: none, type_: option)
+    typed(mut l, mut f, value: nothing, type_: option)
+  } else {
+    constant(
+      b:     mut f.builder,
+      value: if wanted_all {
+        1
+      } else {
+        0
+      },
+    )
+  }
+  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: answer, value: unanswered)
+  end_block(b: mut f.builder, end: Jump(after), next: after)
   f.looped -= 1
   mut f.looped_blocks.push(LoopedBlocks { first: first_looped, past: f.builder.blocks })
   _ := take(mut l)
   read_slot(mut f, slot: answer)
+}
+
+/// `Some` of the item the variable `binder` holds, of the type `option`, as `Some(item)` written there is lowered.
+fn found_item(
+  mut l: Lowering,
+  mut f: Frame,
+  binder: usize,
+  item: Expression?,
+  option: Expression,
+) -> ValueIndex {
+  some := core_key(index: l.index, name: "core:types.Some") or {
+    report(mut l, message: "core has no `Some`")
+    return constant(b: mut f.builder, value: 0)
+  }
+  following := l.next
+  value := Expression { type_: item, form: Local { binder } }
+  built := build_construct(
+    mut l,
+    mut f,
+    expression: Expression { type_: option, form: Construct { named: some, value } },
+    named:      some,
+    value,
+  )
+  l.next = following
+  typed(mut l, mut f, value: built, type_: option)
 }
 
 /// Notes the records `body` reads from variables around it as a closure's captures are noted (`boxes_aggregate`), so a lambda lowered in place settles on the layouts its closure would.
