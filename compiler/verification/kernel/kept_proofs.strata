@@ -106,24 +106,36 @@ fn proofs_folder(cap process: Process) -> String? {
   home + "/.cache/strata/store/proofs"
 }
 
-/// The file the proof kept for `key` is in.
-fn proof_file(folder, key: String) -> String {
-  folder + "/" + hexadecimal(sha256(key.bytes()))
+/// The name of the file the proof kept for `key` is in.
+fn proof_file_name(key: String) -> String {
+  key.bytes() |> sha256 |> hexadecimal
 }
 
-/// Every proof kept in the store, by key.
-pub fn read_kept_proofs(cap disk: Files, cap process: Process) -> Dict[String, KeptProof] {
-  mut kept: Dict[String, KeptProof] = Dict {}
+/// The file the proof kept for `key` is in.
+fn proof_file(folder, key: String) -> String {
+  folder + "/" + proof_file_name(key)
+}
+
+/// The proof kept for `key` among `library.stored_proofs`, read from its file.
+pub fn stored_proof(library: Library, key: String) -> KeptProof? {
+  bytes := library.stored_proofs.get(proof_file_name(key))?
+  (stored_key, proof) := decoded(bytes)?
+  if stored_key != key {
+    return None
+  }
+  proof
+}
+
+/// The file of every proof kept in the store, unread, by file name.
+pub fn read_kept_proofs(cap disk: Files, cap process: Process) -> Dict[String, []u8] {
+  mut kept: Dict[String, []u8] = Dict {}
   folder := proofs_folder(cap process) or { return kept }
   files := disk.list(folder) except { return kept }
   for file in files {
     if !file.ends_with(".writing") {
       match disk.read_bytes(folder + "/" + file) {
-        Ok(bytes) => match decoded(bytes) {
-          Some(entry) => {
-            mut kept.insert(key: entry.0, value: entry.1)
-          },
-          None => (),
+        Ok(bytes) => {
+          mut kept.insert(key: file, value: bytes)
         },
         Err(_) => (),
       }
