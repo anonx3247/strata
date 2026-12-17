@@ -442,7 +442,7 @@ use stored.types.{
   type_arguments,
   record_fields,
   FieldSlot,
-  pack_slots,
+  pack_aligned_slots,
   slot_words,
   payload_type,
   tags_of,
@@ -2026,6 +2026,10 @@ fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
   if kind_of(mut l, given: type_) is Counted {
     return PackedElement { width: Whole, bytes: 8 }
   }
+  match aligned_kind(l, type_) {
+    Some(kind) => return packed_integer(kind),
+    None => {},
+  }
   plain := without_names(index: l.index, type_: concrete(l, type_: type_))
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
     Some(kind) => packed_integer(kind),
@@ -2117,6 +2121,22 @@ fn by_shift(held: ListItem) -> Bool {
 
 /// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in a byte; an option held in place as a pair (`pair_option`) in two words; any other value in its word.
 fn list_item(mut l: Lowering, item: Expression) -> ListItem {
+  match aligned_kind(l, type_: item) {
+    Some(kind) => {
+      return if kind.width == 8 || kind.width == 16 || kind.width == 32 {
+        ListItem {
+          width: Narrow { size: kind.width, signed: kind.signed == 1 },
+          bit_width: kind.width,
+          signed: kind.signed == 1,
+        }
+      } else if kind.width >= 64 {
+        ListItem { width: Whole, bit_width: 64, signed: false }
+      } else {
+        ListItem { width: Whole, bit_width: kind.width, signed: kind.signed == 1 }
+      }
+    },
+    None => {},
+  }
   match underlying_layout(l, type_: item) {
     Some(under) => {
       return list_item(mut l, item: under)
@@ -2348,6 +2368,10 @@ fn lower_item(
 
 /// A machine integer type a record holds at its own size (SPEC.md 10.2): narrower than a word, packed with others, or wider, in two words.
 fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
+  match aligned_kind(l, type_) {
+    Some(kind) => return narrow_kind(kind),
+    None => {},
+  }
   match underlying_layout(l, type_) {
     Some(under) => {
       return own_size_kind(l, type_: under)
@@ -2374,6 +2398,67 @@ fn own_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
     return None
   }
   kind
+}
+
+/// A kind as a record's field holds it: None for a whole word.
+fn narrow_kind(_kind: IntegerKind) -> IntegerKind? {
+  if _kind.width == 64 {
+    None
+  } else {
+    _kind
+  }
+}
+
+/// The bytes a value of a type that is no record lies on, written `align N` after its definition, `N` at most a word (SPEC.md 10.2): 0 for one that asks for none.
+fn scalar_alignment(l: Lowering, type_: Expression) -> usize {
+  bytes := alignment_of(l, type_)
+  if bytes > 8 {
+    0
+  } else {
+    bytes
+  }
+}
+
+/// The integer kind the values of a type that asks for `align N` of at most a word are held as in a record, a list or an array (SPEC.md 10.2): a machine integer's or a `Bool`'s (1 bit) widened to `N` bytes, any other value a whole word (64 bits). None for a type that asks for none.
+fn aligned_kind(l: Lowering, type_: Expression) -> IntegerKind? {
+  bytes := scalar_alignment(l, type_)
+  if bytes == 0 {
+    return None
+  }
+  base := underlying_layout(l, type_) or type_
+  plain := without_names(index: l.index, type_: concrete(l, type_: base))
+  natural := match integer_kind(integer_name(index: l.index, type_: plain) or "") {
+    Some(kind) => kind,
+    None => if held_as_bool(l, type_: plain) {
+      IntegerKind { width: 1, signed: 0 }
+    } else {
+      return IntegerKind { width: 64, signed: 0 }
+    },
+  }
+  width := if natural.width > bytes * 8 {
+    natural.width
+  } else {
+    bytes * 8
+  }
+  if width >= 64 {
+    return IntegerKind { width: 64, signed: natural.signed }
+  }
+  IntegerKind { width, signed: natural.signed }
+}
+
+/// The alignment in bits a field of a type starts on (`pack_aligned_slots`): its held width when its type asks for `align`, else 1.
+fn field_alignment_bits(l: Lowering, type_: Expression, kind: IntegerKind?) -> usize {
+  if scalar_alignment(l, type_) == 0 {
+    return 1
+  }
+  match kind {
+    Some(held) => if held.width == 8 || held.width == 16 || held.width == 32 {
+      held.width
+    } else {
+      1
+    },
+    None => 1,
+  }
 }
 
 /// The slots of a tuple's elements, from the block's word 1 on: each in whole words, as many as its machine type takes.
@@ -2424,12 +2509,15 @@ fn element_slot(l: Lowering, tuple: Expression, position: usize) -> FieldSlot {
 /// The slots of a record's fields, by their types in the order the record declares them.
 fn record_slots(l: Lowering, types: []Expression) -> []FieldSlot {
   mut kinds: []IntegerKind? = list_with_room(room: types.len())
+  mut alignments: []usize = list_with_room(room: types.len())
   for type_ in types {
-    mut kinds.push(own_size_kind(l, type_))
+    kind := own_size_kind(l, type_)
+    mut kinds.push(kind)
+    mut alignments.push(field_alignment_bits(l, type_, kind))
   }
   mut slots: []FieldSlot = []
   mut position: usize = 0
-  for slot in pack_slots(kinds) {
+  for slot in pack_aligned_slots(kinds, alignments) {
     mut held := slot
     held.aggregate = match types.get(position) {
       Some(type_) => in_several_words(l, type_),
@@ -2929,7 +3017,9 @@ fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <=
     },
   }
   mut kinds: []IntegerKind? = []
+  mut alignments: []usize = []
   for field in fields {
+    mut alignments.push(1)
     if !plain_scalar(l, type_: field.declared, depth) && !counted_word(l, type_: field.declared) {
       return 0
     }
@@ -2956,9 +3046,14 @@ fn held_words(l: Lowering, type_: Expression, depth: usize) -> usize where it <=
         None => {},
       }
       mut kinds.push(field_kind)
+      last := alignments.len() - 1
+      mut alignments.put(
+        index: last,
+        item:  field_alignment_bits(l, type_: field.declared, kind: field_kind),
+      )
     }
   }
-  words := slot_words(pack_slots(kinds))
+  words := slot_words(pack_aligned_slots(kinds, alignments))
   if fields.len() == 0
     || words > inline_limit()
     || counted_held(l, type_, depth) > counted_limit() {
@@ -3370,6 +3465,10 @@ fn lower_inline_array_function(
 
 /// `own_size_kind` of a field's type as its record gives it, its type parameters already replaced: the bindings of the definition being walked don't apply to it.
 fn declared_size_kind(l: Lowering, type_: Expression) -> IntegerKind? {
+  match aligned_kind(l, type_) {
+    Some(kind) => return narrow_kind(kind),
+    None => {},
+  }
   match underlying_layout(l, type_) {
     Some(under) => {
       return declared_size_kind(l, type_: under)
