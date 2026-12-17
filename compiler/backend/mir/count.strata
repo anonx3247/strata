@@ -502,6 +502,14 @@ pub fn same_work(before, after: Routine) -> Bool {
   true
 }
 
+/// Whether a call's result is a holder its callee gives, by the callee's result kind (`result_kinds`): counted by a release named or by one its caller passes (`CountedBy`).
+fn gives_holder(kind: Kind?) -> Bool {
+  match kind {
+    Some(Counted { .. }) | Some(CountedBy { .. }) => true,
+    _ => false,
+  }
+}
+
 /// The kind of the result of each routine of a program whose result is counted, by the routine's name.
 pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
   mut kinds: Dict[String, Kind] = Dict {}
@@ -1615,7 +1623,7 @@ pub fn reach_of(
           Assemble(parts) => masks_of(masks: values, values: parts),
           InsertWord { aggregate, value, .. } => mask_at(masks: values, at: aggregate.value)
             | mask_at(masks: values, at: value.value),
-          CallNamed { function, arguments } => if results.get(function) is Some(Counted { .. }) {
+          CallNamed { function, arguments } => if gives_holder(kind: results.get(function)) {
             0
           } else {
             masks_of(masks: values, values: arguments)
@@ -2488,7 +2496,7 @@ fn counted_block(
           None => {},
         }
         repeated_instruction(code: mut r.code, at)
-        if facts.results.get(function) is Some(Counted { .. }) {
+        if gives_holder(kind: facts.results.get(function)) {
           hold(facts, mut r, value: own)
         }
       },
@@ -2637,9 +2645,9 @@ fn block_reads(results: Dict[String, Kind], code: Code, block: usize) -> BlockRe
         }
       },
       LoadOpcode | ExtractWordOpcode | SameOpcode | MoveOpcode => [first_of(code, at)],
-      CallNamedOpcode => if results.get(
-        name_at(code, number: first_of(code, at)),
-      ) is Some(Counted { .. }) {
+      CallNamedOpcode => if gives_holder(
+        kind: results.get(name_at(code, number: first_of(code, at))),
+      ) {
         []
       } else {
         values_read_at(code, at)
