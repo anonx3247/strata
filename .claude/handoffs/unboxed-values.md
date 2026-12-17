@@ -142,3 +142,8 @@ Agreed with the lowering agent a06964246eda712aa: records keep one definition-on
 5. Box at the place instead of `needs_tag` (agreement); Dict/Set items of several words.
 6. Item 3 (recursive fields) and Type/TypeIdentity.
 Tools: scratch scripts in scratchpad/sw (`loop.sh`, `bis.sh` bisects in-place sums by position, `meas.sh BIN OUT`); `STRATA_POISON=1` finds count bugs (it found the `copied` retain one).
+
+### Update (later the same evening, commit after e677297b0)
+- `Option[S]` of a sum held in place is now S's words (`AsPayload` over aggregates): `None` is its own tag in word 0 with zero words (`atom_of`, `as_declared`), `sum_tag` reads word 0; `sum_in_place` of `Option[S]`/`Some[S]` (also a written `Some[S] | None`, `option_payload`) is S's width, only when S itself is a program sum in `sum_words` (an option of an option stays a block). `sum_kind` takes the in-place kind only for keys in `sum_words`, so `Option[S]` gets S's kind through `pointer_member`. Test: scratchpad/ub2/t5.
+- Measured again: base 196.9M blocks / 394.0G instructions; branch 215.3M / 424.8G. The `Some` blocks are gone; what is left is more lowering work: every site of the walk/lowering grows 10-20% (`walk.node` ExpressionNode +0.9M, `copied` +0.7M, `replay.type_mentions` 1.4M new, `alignment_of` Ok 1.3M new): sums noted by Dict/Set items and task copies (`needs_tag`) cost restarts/replays. So the next step is item 5 first: box at the place, no `needs_tag` for sums (or decide before lowering which sums a Dict/Set/copy holds), then measure again before anything else.
+- Scratch tools moved to scratchpad/ub2 (sw was deleted by someone): `loop.sh [1]` (seed->stage1[->stage2 check-mir]), `meas.sh BIN OUT`, base built from the branch with `fill_sum_words` off.

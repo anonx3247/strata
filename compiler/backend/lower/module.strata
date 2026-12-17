@@ -1263,8 +1263,11 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
       )
     }
   }
-  if sum_in_place(l, type_) > 0 {
-    owner := sum_of(l, type_)
+  owner := sum_of(l, type_)
+  if match head_key(owner) {
+    Some(key) => l.sum_words.contains(key),
+    None => false,
+  } {
     return in_place_sum_kind(mut l, owner)
   }
   match pointer_member(mut l, shapes) {
@@ -1351,7 +1354,12 @@ fn sum_tag(mut l: Lowering, mut f: Frame, value: ValueIndex, shapes: []MemberSha
   match pointer_member(mut l, shapes) {
     Some(shape) => {
       if shape.held is AsPayload {
-        return payload_tag(mut f, value, none: none_tag(l), own: shape.tag)
+        word := if sum_in_place(l, type_: shape.payload or unknown_type()) > 0 {
+          emit_extract_word(b: mut f.builder, gives: Word, aggregate: value, word: 0)
+        } else {
+          value
+        }
+        return payload_tag(mut f, value: word, none: none_tag(l), own: shape.tag)
       }
       limit := constant(b: mut f.builder, value: tag_limit())
       small := emit_compare(
@@ -3175,6 +3183,13 @@ fn word_wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper 
     return InWord { signed: false }
   }
   if same_key(left: member, right: core_key(index: l.index, name: "core:types.Some")) {
+    if match head_key(sum_of(l, type_: payload_sum)) {
+      Some(key) => l.sum_words.contains(key),
+      None => false,
+    }
+      && !l.boxed.contains(payload_layout_key(l, payload: concrete_payload)) {
+      return AsPayload
+    }
     if payload_in_word(mut l, type_: payload_sum)
       && !l.boxed.contains(payload_layout_key(l, payload: concrete_payload)) {
       return AsPayload
@@ -3510,7 +3525,39 @@ fn sum_in_place(l: Lowering, type_: Expression) -> usize {
       return 0
     },
   }
-  l.sum_words.get(key) or 0
+  match l.sum_words.get(key) {
+    Some(words) => words,
+    None => if in_core_module(index: l.index, key, module: "types")
+      && ["Option", "Some"].contains(name_of(index: l.index, key)) {
+      match option_payload(type_) {
+        Some(payload) => match head_key(sum_of(l, type_: payload)) {
+          Some(payload_key) => l.sum_words.get(payload_key) or 0,
+          None => 0,
+        },
+        None => 0,
+      }
+    } else {
+      0
+    },
+  }
+}
+
+/// The payload of an option type: its argument, or that of the `Some` a written sum lists.
+fn option_payload(type_: Expression) -> Expression? {
+  match type_.form {
+    SumType { members } => {
+      for member in members {
+        match type_arguments(member).get(0) {
+          Some(payload) => {
+            return payload
+          },
+          None => {},
+        }
+      }
+      None
+    },
+    _ => type_arguments(type_).get(0),
+  }
 }
 
 /// A member of a sum held in place, built in its `held` words: its tag, then `values` in order, each in as many words as it takes, then zero words.
@@ -12685,6 +12732,19 @@ fn as_declared(
   value: ValueIndex,
   declared: Expression,
 ) -> ValueIndex {
+  if value_type(b: f.builder, value) == Word && is_word_constant(b: f.builder, value) {
+    held := sum_in_place(
+      l,
+      type_: without_names(index: l.index, type_: concrete(mut l, type_: declared)),
+    )
+    if held > 0 {
+      mut parts: []ValueIndex = [value]
+      while parts.len() < held {
+        mut parts.push(constant(b: mut f.builder, value: 0))
+      }
+      return emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
+    }
+  }
   if value_type(b: f.builder, value) != Word
     || !is_word_constant(b: f.builder, value)
     || pair_option(mut l, type_: declared) is None {
