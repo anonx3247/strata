@@ -2119,7 +2119,7 @@ fn apply_type_function(mut state: State, position: usize, function: Id, argument
     return
   }
   name := state.world.names.get(function) or "?"
-  match made_shape_and_members(world: state.world, function, arguments) {
+  match made_shape_and_members(world: mut state.world, function, arguments) {
     Ok(made) => {
       for member in made.members {
         mut state.world.members.insert(key: member.key, value: member)

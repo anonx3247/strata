@@ -185,9 +185,18 @@ type Evaluation = {
   bool_key:  Id?,
   /// The type arguments of the instance being lowered, by the nodes of its type parameters: a type parameter read as a value is its argument.
   types: Dict[usize, Expression] = Dict {},
-  /// The types type functions made so far, by the applied type's key: each is made once however often it is read.
-  made: Dict[TypeIdentity, MadeType] = Dict {},
+  /// The types made and read so far.
+  evaluated: Evaluated = Evaluated {},
 }
+
+/// What evaluations over one index found, kept from one to the next: the types type functions made, by the applied type, and what each read of a type gave.
+pub type Evaluated = {
+  pub made:  Dict[TypeIdentity, MadeType] = Dict {},
+  pub reads: Dict[TypeRead, Value] = Dict {},
+}
+
+/// A read of a type as a key: the type, and the field of `TypeView` read.
+pub type TypeRead = { type_: TypeIdentity, field: Id }
 
 /// The most steps an evaluation takes before it is `TooLong`.
 pub fn step_limit() -> Int where it == 50000000 {
@@ -267,7 +276,7 @@ fn new_evaluation(index: Index) -> Evaluation {
     true_key: core_key(index, name: "core:types.True"),
     false_key: core_key(index, name: "core:types.False"),
     bool_key: core_key(index, name: "core:types.Bool"),
-    made: index.made_on_the_way,
+    evaluated: Evaluated { made: index.made_on_the_way },
   }
 }
 
@@ -1934,8 +1943,21 @@ law literal_evaluates(index: Index, value: Value)
 law same_reflexive(value: Value)
   holds same(left: value, right: value)
 
-/// A field of `TypeView` read on a type (SPEC.md 6.7): its `name`, `parameters`, `kind`, or `fields`.
+/// A field of `TypeView` read on a type, taken from the reads before it or worked out and kept (`type_read_afresh`).
 fn type_read(mut e: Evaluation, read: Expression, field: Id) -> Flow {
+  key := TypeRead { type_: identity_of(read), field }
+  if e.evaluated.reads.get(key) is Some(known) {
+    return Gave(known)
+  }
+  flow := type_read_afresh(mut e, read, field)
+  if flow is Gave(given) {
+    mut e.evaluated.reads.insert(key, value: given)
+  }
+  flow
+}
+
+/// A field of `TypeView` read on a type (SPEC.md 6.7): its `name`, `parameters`, `kind`, or `fields`.
+fn type_read_afresh(mut e: Evaluation, read: Expression, field: Id) -> Flow {
   if declared_name_of(e, key: field) == "key" {
     return match type_key_value(e, type_: read) {
       Ok(given) => Gave(given),
@@ -2033,10 +2055,10 @@ fn made_type_read(
     Global { key } => key,
     _ => return Stopped(NotYet { what: "a read of a type applied to arguments" }),
   }
-  mut made_so_far := e.made
-  e.made = Dict {}
-  found := made_type_once(index: e.index, function, arguments, made: mut made_so_far)
-  e.made = made_so_far
+  mut evaluated := e.evaluated
+  e.evaluated = Evaluated {}
+  found := made_type_once(index: e.index, function, arguments, mut evaluated)
+  e.evaluated = evaluated
   value := match found {
     Ok(MadeRecord(made)) => Expression {
       type_: None,
@@ -2057,11 +2079,7 @@ fn made_type_read(
           + [Expression { type_: None, form: Global { key: member.id } } for member in made_members],
       },
     },
-    Err(_) => return Stopped(
-      NotYet {
-        what: "a read of a type applied to arguments that are not types a type function takes",
-      },
-    ),
+    Err(reason) => return Stopped(reason),
   }
   key_field := view_key_field(e) except reason { return Stopped(reason) }
   doc_field := view_field(e, name: "doc") except reason { return Stopped(reason) }
@@ -2411,28 +2429,22 @@ fn is_type_function(index: Index, key: Id) -> Bool {
   }
 }
 
-/// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`.
-pub fn made_type(index: Index, function: Id, arguments: []Expression) -> MadeType ! Unevaluated {
-  mut made: Dict[TypeIdentity, MadeType] = Dict {}
-  made_type_after(index, function, arguments, mut made)
-}
-
-/// `made_type`, taken from the types the index or `made` holds, else made and kept in `made`, as are the types its evaluation reads.
+/// The type the type function `function` makes for `arguments` (SPEC.md 6.7): its value evaluated with each type parameter bound to its argument, read as a `Record` or a `Sum`. It is taken from the types the index or `evaluated` holds, else made and kept in `evaluated`, as are the types its evaluation reads.
 pub fn made_type_once(
   index: Index,
   function: Id,
   arguments: []Expression,
-  mut made: Dict[TypeIdentity, MadeType],
+  mut evaluated: Evaluated,
 ) -> MadeType ! Unevaluated {
   key := identity_of(applied_expression(function, arguments))
   if index.made.get(key) is Some(known) {
     return known
   }
-  if made.get(key) is Some(known) {
+  if evaluated.made.get(key) is Some(known) {
     return known
   }
-  type_ := made_type_after(index, function, arguments, mut made)!
-  mut made.insert(key, value: type_)
+  type_ := made_type_after(index, function, arguments, mut evaluated)!
+  mut evaluated.made.insert(key, value: type_)
   type_
 }
 
@@ -2446,12 +2458,12 @@ fn applied_expression(function: Id, arguments: []Expression) -> Expression {
   }
 }
 
-/// `made_type`, the types its evaluation reads taken from `made` and added to it.
+/// `made_type_once`, made whether or not it was made before.
 fn made_type_after(
   index: Index,
   function: Id,
   arguments: []Expression,
-  mut made: Dict[TypeIdentity, MadeType],
+  mut evaluated: Evaluated,
 ) -> MadeType ! Unevaluated {
   definition := match entry_of(index, key: function) {
     Some(entry) => match entry {
@@ -2483,11 +2495,11 @@ fn made_type_after(
     }
     place += 1
   }
-  e.made = made
-  made = Dict {}
+  e.evaluated = evaluated
+  evaluated = Evaluated {}
   flow := evaluate(mut e, expression: value, start: type_value_start(definition))
-  made = e.made
-  e.made = Dict {}
+  evaluated = e.evaluated
+  e.evaluated = Evaluated {}
   given := match flow {
     Gave(found) => found,
     Returned(found) => found,
