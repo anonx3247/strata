@@ -22,6 +22,10 @@ pub type World = {
   pub own_methods:      Dict[String, []OwnMethod],
   pub contract_methods: Dict[String, []ContractMethodName],
   pub impls_of:         Dict[Id, []usize],
+  /// For each contract: its impls whose target has an apart head (`apart_head`), by that head's key.
+  pub impls_apart: Dict[Id, Dict[Id, []usize]] = Dict {},
+  /// For each contract: its impls whose target has no apart head.
+  pub impls_open: Dict[Id, []usize] = Dict {},
   /// For each named type looked into: whether its values hold a function, its type arguments left out (`holds_function_within`).
   pub function_holders: Dict[Id, Bool],
   /// For each named type looked into: the named types its values hold, its type arguments left out (`held_keys_within`).
@@ -633,6 +637,8 @@ pub fn index_methods(mut _world: World) {
   settle_member_bounds(mut _world)
   mut own: Dict[String, []OwnMethod] = Dict {}
   mut of_contract: Dict[Id, []usize] = Dict {}
+  mut apart: Dict[Id, Dict[Id, []usize]] = Dict {}
+  mut open: Dict[Id, []usize] = Dict {}
   mut position: usize = 0
   for implementation in _world.impls {
     match implementation.contract_ {
@@ -640,6 +646,22 @@ pub fn index_methods(mut _world: World) {
         mut known := mut of_contract.swap(key: implemented, value: []) or []
         mut known.push(position)
         mut of_contract.insert(key: implemented, value: known)
+        match apart_head(world: _world, target: implementation.target) {
+          Some(head) => {
+            mut by_head: Dict[Id, []usize] = mut apart.swap(key: implemented, value: Dict {}) or {
+              Dict {}
+            }
+            mut of_head := mut by_head.swap(key: head, value: []) or []
+            mut of_head.push(position)
+            mut by_head.insert(key: head, value: of_head)
+            mut apart.insert(key: implemented, value: by_head)
+          },
+          None => {
+            mut unnamed := mut open.swap(key: implemented, value: []) or []
+            mut unnamed.push(position)
+            mut open.insert(key: implemented, value: unnamed)
+          },
+        }
       },
       None => {
         for method in implementation.methods {
@@ -661,7 +683,23 @@ pub fn index_methods(mut _world: World) {
   }
   _world.own_methods = own
   _world.impls_of = of_contract
+  _world.impls_apart = apart
+  _world.impls_open = open
   _world.contract_methods = by_name
+}
+
+/// The key of a target type that no other named type fits or widens to: a named record, tuple, primitive or distinct type (no sum, refinement, type function or contract).
+pub fn apart_head(world: World, target: Type) -> Id? {
+  match target {
+    TypeNamed { key, .. } => match world.types.get(key) {
+      Some(info) => match info.shape {
+        RecordShape { .. } | TupleShape { .. } | PrimitiveShape | DistinctShape { .. } => key,
+        _ => None,
+      },
+      None => None,
+    },
+    _ => None,
+  }
 }
 
 /// A bound that names a sum is read as a contract's name (the stored tree has a `Global` either way): each becomes a `MemberBound` of the sum's flattened members once the world holds every type (SPEC.md 6.7).

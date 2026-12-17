@@ -183,6 +183,60 @@ pub fn allocating_routines(program: Program) -> Dict[String, Allocation] {
   allocating
 }
 
+/// `allocating_routines` of the routines the instances of `noalloc` functions reach by calls, found from those instances only: a routine's entry depends on its callees alone.
+fn allocating_from_marked(program: Program) -> Dict[String, Allocation] {
+  mut positions: Dict[String, usize] = Dict {}
+  mut routines: Set[String] = Set {}
+  mut position: usize = 0
+  for code in program.functions {
+    mut positions.insert(key: code.header.name, value: position)
+    mut routines.insert(code.header.name)
+    position += 1
+  }
+  mut reached: Set[String] = Set {}
+  mut pending: []String = []
+  for code in program.functions {
+    if is_marked(name: code.header.name, marked: program.noalloc_marked) {
+      mut reached.insert(code.header.name)
+      mut pending.push(code.header.name)
+    }
+  }
+  mut callers: Dict[String, []String] = Dict {}
+  mut allocating: Dict[String, Allocation] = Dict {}
+  mut waiting: []String = []
+  while pending.len() > 0 {
+    name := mut pending.pop() or break
+    at := positions.get(name) or continue
+    reach := routine_reach(code: program.functions.item(at), routines)
+    for callee in reach.callees {
+      mut listed := mut callers.swap(key: callee, value: []) or []
+      mut listed.push(name)
+      mut callers.insert(key: callee, value: listed)
+      if !reached.contains(callee) {
+        mut reached.insert(callee)
+        mut pending.push(callee)
+      }
+    }
+    match reach.own {
+      Some(what) => {
+        mut allocating.insert(key: name, value: OwnInstruction { what })
+        mut waiting.push(name)
+      },
+      None => {},
+    }
+  }
+  while waiting.len() > 0 {
+    callee := mut waiting.pop() or break
+    for caller in callers.get(callee) or [] {
+      if !allocating.contains(caller) {
+        mut allocating.insert(key: caller, value: Through { callee })
+        mut waiting.push(caller)
+      }
+    }
+  }
+  allocating
+}
+
 /// The routines of a program that make no block (SPEC.md 10.10's inference): every routine not in `allocating_routines`.
 pub fn noalloc_routines(program: Program) -> Set[String] {
   allocating := allocating_routines(program)
@@ -228,7 +282,7 @@ pub fn noalloc_problems(program: Program) -> []String {
   if program.noalloc_marked.len() == 0 {
     return []
   }
-  allocating := allocating_routines(program)
+  allocating := allocating_from_marked(program)
   mut problems: []String = []
   for code in program.functions {
     routine := code.header

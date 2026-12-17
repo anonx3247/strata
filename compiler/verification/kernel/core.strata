@@ -1482,15 +1482,88 @@ fn key_from(environment: Environment, terms: String) -> String {
   hexadecimal(sha256(writer.out))
 }
 
-/// The hash of `terms` and of the number and digest of each constant and inductive type they name.
+/// The hash of `terms`, written in one walk that also notes the number and digest of each constant and inductive type they name, written after them.
 fn terms_digest(environment: Environment, terms: []Term) -> String {
   mut writer := digest_writer()
   put_number(mut writer, value: u64(terms.len()))
-  for term in terms {
-    term.encode(mut writer)
+  mut references := digest_writer()
+  mut constants: Set[usize] = empty_set()
+  mut inductives: Set[usize] = empty_set()
+  mut waiting := terms.reversed()
+  while waiting.len() > 0 {
+    term := mut waiting.pop() or break
+    inductive: usize? = match term {
+      Sort(level) => {
+        put_numbers(mut writer, numbers: [0, u64(level)])
+        None
+      },
+      Variable(index) => {
+        put_numbers(mut writer, numbers: [1, u64(index)])
+        None
+      },
+      Pi { domain, body } => {
+        put_number(mut writer, value: 2)
+        mut waiting.push(body)
+        mut waiting.push(domain)
+        None
+      },
+      Lambda { domain, body } => {
+        put_number(mut writer, value: 3)
+        mut waiting.push(body)
+        mut waiting.push(domain)
+        None
+      },
+      Apply { function, argument } => {
+        put_number(mut writer, value: 4)
+        mut waiting.push(argument)
+        mut waiting.push(function)
+        None
+      },
+      Constant(id) => {
+        put_numbers(mut writer, numbers: [5, u64(id)])
+        if !constants.contains(id) && id < environment.constants.len() {
+          mut constants.insert(id)
+          put_numbers(writer: mut references, numbers: [0, u64(id)])
+          put_text(writer: mut references, text: environment.constants[id].digest)
+        }
+        None
+      },
+      Inductive(id) => {
+        put_numbers(mut writer, numbers: [6, u64(id)])
+        id
+      },
+      Constructor { inductive, index } => {
+        put_numbers(mut writer, numbers: [7, u64(inductive), u64(index)])
+        inductive
+      },
+      Recursor { inductive, level } => {
+        put_numbers(mut writer, numbers: [8, u64(inductive), u64(level)])
+        inductive
+      },
+      _ => {
+        put_number(mut writer, value: 9)
+        term.encode(mut writer)
+        None
+      },
+    }
+    match inductive {
+      Some(id) => if !inductives.contains(id) && id < environment.inductives.len() {
+        mut inductives.insert(id)
+        put_numbers(writer: mut references, numbers: [1, u64(id)])
+        put_text(writer: mut references, text: environment.inductives[id].digest)
+      },
+      None => {},
+    }
   }
-  put_references(environment, terms, below: environment.inductives.len(), mut writer)
+  writer.out += references.out
   hexadecimal(sha256(writer.out))
+}
+
+/// Writes each of `numbers`.
+fn put_numbers(mut writer: TreeWriter, numbers: []u64) {
+  for number in numbers {
+    put_number(mut writer, value: number)
+  }
 }
 
 fn digest_writer() -> TreeWriter {
