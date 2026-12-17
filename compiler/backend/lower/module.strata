@@ -10978,7 +10978,14 @@ fn lower_call(
               unchecked: l.left_out.contains(every_check()),
             ) {
               Some(made) => made,
-              None => lower_primitive(mut l, mut f, name, values),
+              None => match result_machine {
+                Aggregate { words } => if name == "value_of" {
+                  first_word_of(mut f, words, word: values.get(0) or ValueIndex(0))
+                } else {
+                  lower_primitive(mut l, mut f, name, values)
+                },
+                _ => lower_primitive(mut l, mut f, name, values),
+              },
             }
           }
         },
@@ -12003,6 +12010,16 @@ fn lower_jit_call(mut l: Lowering, mut f: Frame, key: Id, arguments: []Argument)
 fn jit_module(path: ModulePath) -> Bool {
   path.package == "strata" && path.path == ["backend", "llvm", "jit"]
     || path.package == "core" && path.path == ["allocator"]
+}
+
+/// `value_of` a word at a type held in `words` words: the word, then zeros, so the value of 0 (an item taken out of its list, `taken_out`) holds nothing in any word.
+fn first_word_of(mut f: Frame, words: usize, word: ValueIndex) -> ValueIndex {
+  zero := constant(b: mut f.builder, value: 0)
+  mut parts := [word]
+  for _ in 1..words {
+    mut parts.push(zero)
+  }
+  emit_assemble(b: mut f.builder, gives: Aggregate { words }, parts)
 }
 
 /// The code of a primitive of core: a word seen as another type, or an integer operation as inline code or a call of core.
