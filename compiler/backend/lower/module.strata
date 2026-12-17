@@ -7713,6 +7713,67 @@ fn lower_member_make(
   lower_expression(mut l, mut f, expression: built)
 }
 
+/// `k.row_of(value)` (SPEC.md 6.7): the record of the fields of `value`'s member, the made member `k` describes, each read from `value` as that member.
+fn lower_member_row(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  arguments: []Argument,
+) -> ValueIndex {
+  (member_argument, given) := match (arguments.get(0), arguments.get(1)) {
+    (Some(first), Some(second)) => (first.value, second.value),
+    _ => return constant(b: mut f.builder, value: 0),
+  }
+  known := known_value(mut l, expression: member_argument, what: "the member `row_of` reads")
+  mut name := ""
+  match known {
+    Some(value) => match value.form {
+      RecordValue { fields } => {
+        for read in fields {
+          match read.value.form {
+            TextValue(text_) => {
+              name = text_
+            },
+            _ => (),
+          }
+        }
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  made_sum := without_names(index: l.index, type_: concrete(l, type_: given.type_))
+  key := made_member_id(table: l.index.table, made: made_sum, name)
+  member_type := Expression { type_: None, form: Global { key } }
+  as_member := Expression { type_: member_type, form: given.form }
+  member_fields := record_fields(index: l.index, source: l.source, type_: member_type) or []
+  row_type := concrete(l, type_: expression.type_)
+  mut values: []FieldValue = []
+  for field_ in record_fields(index: l.index, source: l.source, type_: row_type) or [] {
+    for read in member_fields {
+      if read.name == field_.name || read.id == field_.id {
+        mut values.push(
+          FieldValue {
+            field: field_.id,
+            value: Expression {
+              type_: read.declared,
+              form: FieldAccess { record: as_member, field: read.id },
+            },
+          },
+        )
+      }
+    }
+  }
+  lower_expression(
+    mut l,
+    mut f,
+    expression: Expression {
+      type_: expression.type_,
+      form: RecordLiteral { base: None, fields: values },
+    },
+  )
+}
+
 /// `member_of(value)` (SPEC.md 6.7): the place of the value's member among its made sum's members, from its tag.
 fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> ValueIndex {
   given := match arguments.get(0) {
@@ -10470,6 +10531,17 @@ fn lower_call(
               None => false,
             } {
             return lower_member_make(mut l, mut f, expression, arguments)
+          }
+          if written.ends_with("row_of")
+            && match arguments.get(0) {
+              Some(first) => is_core(
+                l,
+                type_: concrete(l, type_: first.value.type_),
+                name:  "core:types.Member",
+              ),
+              None => false,
+            } {
+            return lower_member_row(mut l, mut f, expression, arguments)
           }
           if written == "member_of" {
             return lower_member_of(mut l, mut f, arguments)
