@@ -369,7 +369,7 @@ use stored.evaluate.{
   literal as literal_of,
 }
 use syntax.bounds.Bounds
-use stored.made.{with_made_types, made_from, open_applications_in}
+use stored.made.{with_made_types, made_from, open_applications_in, Unmade, is_closed}
 use stored.index.{
   key_module,
   Index,
@@ -7622,6 +7622,7 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
   }
   subject := concrete(l, type_: record.type_)
   base := lower_expression(mut l, mut f, expression: record)
+  made_if_missing(mut l, type_: subject)
   match record_fields(index: l.index, source: l.source, type_: subject) {
     Some(fields) => {
       for field_ in fields {
@@ -7636,7 +7637,11 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
     None => (),
   }
   key_table := l.index.table
-  report(mut l, message: f"`get` reads no field `{name}` of {type_key(subject, table: key_table)}")
+  held := match record_fields(index: l.index, source: l.source, type_: subject) {
+    Some(fields) => join(parts: [field_.name for field_ in fields], separator: ", "),
+    None => "no fields known",
+  }
+  report(mut l, message: f"`get` reads no field `{name}` of {type_key(subject, table: key_table)}, which has: {held}")
   base
 }
 
@@ -7910,6 +7915,7 @@ fn lower_record_comprehension(
     None => [],
   }
   record := concrete(l, type_: expression.type_)
+  made_if_missing(mut l, type_: record)
   (fields, tag) := built_record_fields(l, record) or {
     report(mut l, message: "a field comprehension builds a type that is not a record")
     l.next = value_start + size(ExpressionNode(value))
@@ -8037,6 +8043,7 @@ fn lower_unrolled_for(
       Ok(Some(locals)) => {
         l.known = locals
         bind_known_types(mut l, locals)
+        make_applied_types_in(mut l, node: ExpressionNode(body))
       },
       _ => report(mut l, message: "an unrolled `for`'s pattern does not take an item"),
     }
@@ -12833,6 +12840,7 @@ fn lower_generated_arms(
       Ok(Some(locals)) => {
         l.known = locals
         bind_known_types(mut l, locals)
+        make_applied_types_in(mut l, node: ExpressionNode(arm.body))
       },
       _ => report(mut l, message: "an arm comprehension's pattern does not take an item"),
     }
@@ -15051,16 +15059,47 @@ fn in_place_write(l: Lowering, f: Frame, key: Id, arguments: []Argument) -> InPl
 
 /// Makes the types the type functions applied in an instance's definition make for its type arguments (`ROA[[..]T]` with `T` known), where they were not made yet: those over type parameters are known only per instance.
 fn make_applied_types(mut l: Lowering, instance: Instance) {
+  make_applied_types_in(mut l, node: DefinitionNode(instance.home.top))
+}
+
+/// Makes the types that type functions applied under a node make with the instance's bindings, reporting those that can't be made; an application still open (inside an unrolled loop, say) waits for more bindings.
+fn make_applied_types_in(mut l: Lowering, node: Node) {
   if l.index.made.len() == 0 || l.bindings.len() == 0 {
     return
   }
   mut written: []Expression = []
-  open_applications_in(index: l.index, node: DefinitionNode(instance.home.top), found: mut written)
-  if written.len() == 0 {
+  open_applications_in(index: l.index, node, found: mut written)
+  mut pending: []Expression = []
+  for application in written {
+    applied := concrete(l, type_: application)
+    if applied.form is TypeApplication && is_closed(type_: applied) {
+      mut pending.push(applied)
+    }
+  }
+  if pending.len() == 0 {
     return
   }
-  pending := [concrete(l, type_: application) for application in written]
-  l.index = made_from(index: l.index, applications: pending)
+  mut unmade: []Unmade = []
+  l.index = made_from(index: l.index, applications: pending, unmade: mut unmade)
+  report_unmade(mut l, unmade)
+}
+
+/// Makes a type a type function applies to known arguments, when no step before made it (an impl's own type, say), reporting why if it can't be made.
+fn made_if_missing(mut l: Lowering, type_: Expression) {
+  if !(type_.form is TypeApplication) || !is_closed(type_) || l.index.made.contains(identity_of(type_)) {
+    return
+  }
+  mut unmade: []Unmade = []
+  l.index = made_from(index: l.index, applications: [type_], unmade: mut unmade)
+  report_unmade(mut l, unmade)
+}
+
+/// Reports each application that could not be made, and why.
+fn report_unmade(mut l: Lowering, unmade: []Unmade) {
+  for failure in unmade {
+    message := f"{type_key(failure.applied, table: l.index.table)} can't be made: {unevaluated_text(failure.reason)}"
+    report(mut l, message)
+  }
 }
 
 /// The core functions of arrays that lowering gives their own code for an array taken as a view (`view_call`), or whose code reads only its elements through its word: each takes the array first.

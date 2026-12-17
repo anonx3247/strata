@@ -4957,17 +4957,29 @@ fn record(
     declared: own,
     form:     RecordLiteral { base, fields: values },
   )
+  stored_as := match named_key {
+    Some(key) => constructed_type(state, member: key, own),
+    None => own,
+  }
   match named_key {
     Some(key) => Typed {
       expression: make(
         mut state,
         position,
-        declared: own,
+        declared: stored_as,
         form:     Construct { named: key, value: literal_node },
       ),
       type_: own,
     },
     None => Typed { expression: literal_node, type_: own },
+  }
+}
+
+/// The type a construction of `member` is stored with: the sum a type function made it in, applied to its arguments, so lowering makes that sum where the member is built (SPEC.md 6.7); else `own`.
+fn constructed_type(state: State, member: Id, own: Type) -> Type {
+  match state.world.members.get(member) {
+    Some(info) => info.made_in or own,
+    None => own,
   }
 }
 

@@ -1,10 +1,10 @@
 //! The types type functions make in a stored program (SPEC.md 6.7), computed once each while compiling, for lowering.
 
-use syntax.tree.{Expression, Global, TypeApplication, Local}
+use syntax.tree.{Expression, Global, TypeApplication, Local, Hole}
 use syntax.walk.{Node, DefinitionNode, ExpressionNode, children}
 use stored.index.{Index, TypeEntry, MadeRecord, MadeSum, entry_of, add_made_members}
 use stored.identity.identity_of
-use stored.evaluate.{made_type, is_type_function_value}
+use stored.evaluate.{made_type, is_type_function_value, Unevaluated}
 use syntax.tree.TypeDefinition
 
 /// The index with the type each type function applied in the program makes, by the applied type's key: every application written with known arguments, and those in the types it makes.
@@ -18,11 +18,15 @@ pub fn with_made_types(index: Index) -> Index {
       applications_in(index, node: DefinitionNode(definition), found: mut pending)
     }
   }
-  made_from(index, applications: pending)
+  mut unmade: []Unmade = []
+  made_from(index, applications: pending, unmade: mut unmade)
 }
 
-/// The index with the types made by the applications in `pending` and by those in the types they make, each computed once; an application naming a type parameter is skipped.
-pub fn made_from(index: Index, applications: []Expression) -> Index {
+/// An application whose type function could not make its type, and why.
+pub type Unmade = { pub applied: Expression, pub reason: Unevaluated }
+
+/// The index with the types made by the applications in `pending` and by those in the types they make, each computed once; an application naming a type parameter is skipped, one that can't be made goes to `unmade`.
+pub fn made_from(index: Index, applications: []Expression, mut unmade: []Unmade) -> Index {
   mut made := index
   mut pending := applications
   while pending.len() > 0 {
@@ -65,7 +69,9 @@ pub fn made_from(index: Index, applications: []Expression) -> Index {
         }
         mut made.made.insert(key: known, value: type_)
       },
-      Err(_) => (),
+      Err(reason) => if applied.form is TypeApplication {
+        mut unmade.push(Unmade { applied, reason })
+      },
     }
   }
   made
@@ -163,10 +169,11 @@ fn is_made_application(index: Index, expression: Expression) -> Bool {
   }
 }
 
-/// Whether a type names no type parameter or variable.
-fn is_closed(type_: Expression) -> Bool {
+/// Whether a type names no type parameter or variable, and no part of it is unknown.
+pub fn is_closed(type_: Expression) -> Bool {
   match type_.form {
     Local { .. } => false,
+    Hole { .. } => false,
     _ => children(ExpressionNode(type_)).all(child -> match child {
       ExpressionNode(inner) => is_closed(type_: inner),
       _ => true,
