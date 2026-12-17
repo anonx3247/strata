@@ -4,7 +4,7 @@ use std.fs.Files
 use std.process.Process
 use bytes.sha256.hexadecimal
 use bytes.word_hash.{bytes_hash, text_hash}
-use backend.llvm.in_process.{prepare_in_process, CodeGeneration, llvm_version}
+use backend.llvm.in_process.{prepare_in_process, CodeGeneration, llvm_version, object_of_bitcode}
 use backend.llvm.builder.{BuildPlan, module_plan, module_object, part_key, part_optimized}
 use std.process.program_identity
 
@@ -101,12 +101,13 @@ pub fn link(
     inline_limit()
   })
   if release {
+    whole := output + ".whole.bc"
     problem := module_object(
       part:         module_plan(plan, position: 0),
       bitcode_path: runtime,
-      object_path:  output + ".whole.o",
+      object_path:  whole,
       passes:       whole_program_passes(),
-      generation:   CodeGeneration { level: 1, fast_selection: false },
+      generation:   CodeGeneration { level: 2, fast_selection: false },
       dump_path:    if emits_llvm {
         output + ".ll"
       } else {
@@ -116,7 +117,7 @@ pub fn link(
     if problem != "" {
       return problem
     }
-    mut objects.push(output + ".whole.o")
+    mut objects.append(split_objects(whole, cap disk, cap process)!)
   } else {
     for path in llvm_paths {
       mut objects.push(path + ".o")
@@ -178,7 +179,63 @@ pub fn link(
     }
     mut objects.push(runtime)
   }
-  linked_executable(objects, libraries, release, output, cap disk, cap process)
+  linked_executable(objects, libraries, release, output, cap disk, cap process)!
+  if release {
+    for object in objects {
+      if object.contains(".whole.bc.part") {
+        _ := disk.remove(object)
+      }
+    }
+    ()
+  } else {
+    Ok(())
+  }
+}
+
+/// How many parts `split_objects` cuts the whole program into, each compiled in a task of its own.
+fn whole_parts() -> usize {
+  8
+}
+
+/// The objects of the whole program's bitcode file `whole`, cut by `llvm-split` into `whole_parts` modules (their local symbols made global, hidden) and compiled at `-O2` at the same time.
+fn split_objects(whole: String, cap disk: Files, cap process: Process) -> []String ! String {
+  opt := process.variable("STRATA_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
+  splitter := beside(program: opt, name: "llvm-split")
+  prefix := whole + ".part"
+  match process.run(
+    program:   splitter,
+    arguments: ["-j", f"{whole_parts()}", "-o", prefix, whole],
+    input:     "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      return splitter + ": " + finished.errors
+    } else {},
+    Err(problem) => return splitter + ": " + problem.message,
+  }
+  parts: []String = [f"{prefix}{at}" for at in 0..whole_parts()]
+  problems: []String = scope {
+    mut handles: []Task[String] = []
+    for part in parts {
+      mut handles.push(
+        spawn object_of_bitcode(
+          bitcode_path: part.copy(),
+          object_path:  (part + ".o").copy(),
+          generation:   CodeGeneration { level: 2, fast_selection: false },
+        ),
+      )
+    }
+    await handles
+  }
+  for problem in problems {
+    if problem != "" {
+      return problem
+    }
+  }
+  for part in parts {
+    _ := disk.remove(part)
+  }
+  _ := disk.remove(whole)
+  [part + ".o" for part in parts]
 }
 
 /// `objects` linked with `libraries` into the executable `output`, through a folder beside it (`linking_folder`) and renamed into place; with `release`, dead code stripped.
@@ -306,9 +363,9 @@ fn linking_folder(_output: String) -> String {
   _output + ".linking"
 }
 
-/// The passes of a release build over the whole program, the runtime in it (SPEC.md 14.5, link-time optimisation): `always_on_passes`, then the unused dropped. No symbol is made internal: the runtime names a call by its routine's symbol (`dladdr`), which sees only global ones.
+/// The passes of a release build over the whole program, the runtime in it (SPEC.md 14.5, link-time optimisation): `always_on_passes`, LLVM's `default<O2>`, then the unused dropped. No symbol is made internal: the runtime names a call by its routine's symbol (`dladdr`), which sees only global ones.
 fn whole_program_passes() -> String {
-  always_on_passes() + ",globaldce"
+  always_on_passes() + ",default<O2>,globaldce"
 }
 
 /// The program `name` in the folder of the program `program`, or `name` alone when `program` names no folder.

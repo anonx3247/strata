@@ -123,6 +123,8 @@ extern c "LLVMTargetMachineEmitToFile" fn emit_to_file(
   mut message: Ptr,
 ) -> s32
 
+extern c "LLVMWriteBitcodeToFile" fn write_bitcode_to_file(module: Ptr, path: CString) -> s32
+
 extern c "LLVMGetVersion" fn get_version(mut major, minor, patch: u32)
 
 /// The version of the LLVM the compiler is linked with: `23.1.0`.
@@ -223,11 +225,20 @@ fn bitcode_module(context: Ptr, path: String) -> Ptr ! String {
   module
 }
 
-/// `module` through the pass pipeline `passes`, as `opt -disable-verify` runs it on a module with no target; a problem, or "".
-fn passed(module: Ptr, passes: String) -> String {
+/// `module` through the pass pipeline `passes` for the default target at `generation`: its triple and data layout set first, so the passes (the loop vectorizer's cost model among them) know the machine's registers; a problem, or "".
+fn passed(module: Ptr, passes: String, generation: CodeGeneration) -> String {
+  machine := match target_machine(generation) {
+    Ok(made) => made,
+    Err(problem) => return problem,
+  }
+  set_triple(module, triple: taken_message(default_target_triple()))
+  layout := create_data_layout(machine)
+  set_data_layout(module, layout)
+  dispose_target_data(layout)
   options := create_pass_builder_options()
-  problem := taken_error(run_passes(module, passes, machine: null_pointer(), options))
+  problem := taken_error(run_passes(module, passes, machine, options))
   dispose_pass_builder_options(options)
+  dispose_target_machine(machine)
   if problem == "" {
     ""
   } else {
@@ -334,12 +345,44 @@ pub fn object_of_module(
   object_path, passes: String,
   generation: CodeGeneration,
 ) -> String {
-  found := passed(module: module.pointer, passes)
+  found := passed(module: module.pointer, passes, generation)
   if found == "" {
     emitted(context, module: module.pointer, object_path, generation)
   } else {
     found
   }
+}
+
+/// `module` through `passes` for `generation`, written as the bitcode file `bitcode_out`; a problem, or "".
+pub fn bitcode_of_module(
+  module: LlvmModule,
+  bitcode_out, passes: String,
+  generation: CodeGeneration,
+) -> String {
+  found := passed(module: module.pointer, passes, generation)
+  if found != "" {
+    return found
+  }
+  if write_bitcode_to_file(module: module.pointer, path: bitcode_out) != 0 {
+    bitcode_out + ": not written"
+  } else {
+    ""
+  }
+}
+
+/// The bitcode file `bitcode_path` compiled to `object_path` at `generation`, in a context of its own; a problem, or "".
+pub fn object_of_bitcode(bitcode_path, object_path: String, generation: CodeGeneration) -> String {
+  context := new_context()
+  problem := match bitcode_module(context: context.pointer, path: bitcode_path) {
+    Ok(module) => {
+      made := emitted(context: context.pointer, module, object_path, generation)
+      dispose_module_pointer(module)
+      made
+    },
+    Err(found) => found,
+  }
+  dispose_context(context)
+  problem
 }
 
 /// The module `module` of `context` linked with the bitcode file `bitcode_path` (as `llvm-link` joins them), through `passes`, compiled to `object_path` at `generation`; a problem, or "".
@@ -358,7 +401,11 @@ pub fn whole_object_of_module(
     Err(problem) => problem,
   }
   if found == "" {
-    found = object_of_module(context, module, object_path, passes, generation)
+    found = if object_path.ends_with(".bc") {
+      bitcode_of_module(module, bitcode_out: object_path, passes, generation)
+    } else {
+      object_of_module(context, module, object_path, passes, generation)
+    }
   }
   found
 }

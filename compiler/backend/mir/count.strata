@@ -3,6 +3,7 @@
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use backend.mir.constants.constants_once_per_block
+use backend.mir.fields.fields_taken
 use parallel.spread.spread
 use backend.mir.model.{World, Ignored, Followed, Stuck, run, agree}
 use backend.mir.stages.TranslatedProgram
@@ -502,6 +503,14 @@ pub fn same_work(before, after: Routine) -> Bool {
   true
 }
 
+/// Whether a call's result is a holder its callee gives, by the callee's result kind (`result_kinds`): counted by a release named or by one its caller passes (`CountedBy`).
+fn gives_holder(kind: Kind?) -> Bool {
+  match kind {
+    Some(Counted { .. }) | Some(CountedBy { .. }) => true,
+    _ => false,
+  }
+}
+
 /// The kind of the result of each routine of a program whose result is counted, by the routine's name.
 pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
   mut kinds: Dict[String, Kind] = Dict {}
@@ -548,7 +557,7 @@ pub fn finished_routine(parts: Dict[String, []CountedWord], routine: Routine) ->
 pub fn finished_code(parts: Dict[String, []CountedWord], code: Code) -> Code {
   constants_once_per_block(
     code: simplified_code(
-      code: spread_code(parts, code: without_passed_along(code), spreads: true),
+      code: fields_taken(code: spread_code(parts, code: without_passed_along(code), spreads: true)),
     ),
   )
 }
@@ -775,7 +784,7 @@ fn hand_offs(facts: Facts, code: Code) -> HandOffs {
             mut parameters_of.insert(key: defines_at(code, at: here), value: joined)
           }
         },
-        SameOpcode => {
+        SameOpcode | ExtractWordOpcode => {
           value := ValueIndex(first_of(code, at: here))
           from := parameters_in(of: parameters_of, key: value)
           if from.len() > 0 {
@@ -1617,7 +1626,7 @@ pub fn reach_of(
           Assemble(parts) => masks_of(masks: values, values: parts),
           InsertWord { aggregate, value, .. } => mask_at(masks: values, at: aggregate.value)
             | mask_at(masks: values, at: value.value),
-          CallNamed { function, arguments } => if results.get(function) is Some(Counted { .. }) {
+          CallNamed { function, arguments } => if gives_holder(kind: results.get(function)) {
             0
           } else {
             masks_of(masks: values, values: arguments)
@@ -2308,7 +2317,7 @@ fn counted_block(
   lent_reads := if calls_keeping(keeping, code, block) {
     block_reads(results: facts.results, code, block)
   } else {
-    BlockReads { reads: index_dict(), aliases: index_dict() }
+    BlockReads { reads: index_dict(), aliases: index_dict(), roots: index_dict() }
   }
   mut r.next_block()
   if first {
@@ -2490,7 +2499,7 @@ fn counted_block(
           None => {},
         }
         repeated_instruction(code: mut r.code, at)
-        if facts.results.get(function) is Some(Counted { .. }) {
+        if gives_holder(kind: facts.results.get(function)) {
           hold(facts, mut r, value: own)
         }
       },
@@ -2581,6 +2590,8 @@ fn counted_block(
 type BlockReads = {
   reads:   IndexDict[ValueIndex, []LentRead],
   aliases: IndexDict[ValueIndex, []ValueIndex],
+  /// The values each value is read out of or lent from, and for a later read of a slot, the block's first read of it.
+  roots: IndexDict[ValueIndex, []ValueIndex],
 }
 
 /// A read of `value` at `position`.
@@ -2607,6 +2618,7 @@ fn block_reads(results: Dict[String, Kind], code: Code, block: usize) -> BlockRe
   mut roots: IndexDict[ValueIndex, []ValueIndex] = index_dict()
   mut aliases: IndexDict[ValueIndex, []ValueIndex] = index_dict()
   mut reads: IndexDict[ValueIndex, []LentRead] = index_dict()
+  mut first_reads: IndexDict[SlotIndex, ValueIndex] = index_dict()
   mut position := 0
   for at in instructions_of(code, block) {
     for read_position in 0..read_count(code, at) {
@@ -2624,11 +2636,21 @@ fn block_reads(results: Dict[String, Kind], code: Code, block: usize) -> BlockRe
       },
       _ => {},
     }
-    sources := match opcode_at(code, at) {
-      LoadOpcode | ExtractWordOpcode | SameOpcode | MoveOpcode => [ValueIndex(first_of(code, at))],
-      CallNamedOpcode => if results.get(
-        name_at(code, number: first_of(code, at)),
-      ) is Some(Counted { .. }) {
+    sources: []ValueIndex = match opcode_at(code, at) {
+      ReadSlotOpcode => {
+        slot := SlotIndex(first_of(code, at))
+        match first_reads.get(slot) {
+          Some(first) => [first],
+          None => {
+            mut first_reads.insert(key: slot, value: defines_at(code, at))
+            []
+          },
+        }
+      },
+      LoadOpcode | ExtractWordOpcode | SameOpcode | MoveOpcode => [first_of(code, at)],
+      CallNamedOpcode => if gives_holder(
+        kind: results.get(name_at(code, number: first_of(code, at))),
+      ) {
         []
       } else {
         values_read_at(code, at)
@@ -2655,7 +2677,7 @@ fn block_reads(results: Dict[String, Kind], code: Code, block: usize) -> BlockRe
   for read in ended {
     note_read(mut reads, roots, read, position)
   }
-  BlockReads { reads, aliases }
+  BlockReads { reads, aliases, roots }
 }
 
 /// Notes a read of `read` at `position`, as a read of it and of each value it is lent from.
@@ -2680,6 +2702,9 @@ fn note_read(
 fn hands_over(reads: BlockReads, argument: ValueIndex, position: Int) -> Bool {
   mut related := [argument]
   for each in reads.aliases.get(argument) or [] {
+    mut related.push(each)
+  }
+  for each in reads.roots.get(argument) or [] {
     mut related.push(each)
   }
   for value in related {

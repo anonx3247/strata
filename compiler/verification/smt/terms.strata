@@ -754,36 +754,47 @@ fn binary_digits(value: Int, width: u32) -> String {
 
 /// A term as SMT-LIB text, with each term that has a name in `names` written as that name.
 fn term_text(terms: Terms, id: TermId, names: []String, top: Bool) -> String
+  requires has_term(terms, id) && names.len() == terms.nodes.len() {
+  mut parts: []String = []
+  term_parts(terms, id, names, top, mut parts)
+  join(parts, separator: "")
+}
+
+/// Adds the pieces of `term_text` of a term to `parts`, in their order.
+fn term_parts(terms: Terms, id: TermId, names: []String, top: Bool, mut parts: []String)
   requires has_term(terms, id) && names.len() == terms.nodes.len()
   decreases id {
   if !top && names[id] != "" {
-    return names[id]
+    mut parts.push(names[id])
+    return
   }
   match terms.nodes[id].form {
-    Unknown { standing } => "|" + standing_name(standing) + "|",
-    IntegerLiteral { value } => if value < 0 {
+    Unknown { standing } => mut parts.push("|" + standing_name(standing) + "|"),
+    IntegerLiteral { value } => mut parts.push(if value < 0 {
       f"(- {0 - value})"
     } else {
       f"{value}"
-    },
-    BooleanLiteral { value } => if value {
+    }),
+    BooleanLiteral { value } => mut parts.push(if value {
       "true"
     } else {
       "false"
-    },
-    BitVectorLiteral { value, width } => "#b" + binary_digits(value, width),
-    EmptySequence { element } => f"(as seq.empty (Seq {sort_text(element)}))",
+    }),
+    BitVectorLiteral { value, width } => mut parts.push("#b" + binary_digits(value, width)),
+    EmptySequence { element } => mut parts.push(f"(as seq.empty (Seq {sort_text(element)}))"),
     Apply { operator, arguments } => {
       if arguments.len() == 0 {
-        return operator_text(operator)
+        mut parts.push(operator_text(operator))
+        return
       }
-      mut text := "(" + operator_text(operator)
+      mut parts.push("(" + operator_text(operator))
       for argument in arguments {
         if 0 <= argument < id {
-          text = text + " " + term_text(terms, id: argument, names, top: false)
+          mut parts.push(" ")
+          term_parts(terms, id: argument, names, top: false, mut parts)
         }
       }
-      text + ")"
+      mut parts.push(")")
     },
   }
 }
@@ -829,26 +840,28 @@ fn datatypes_text(terms: Terms, mut datatypes, uninterpreted: []String) -> Strin
     }
     at += 1
   }
-  mut heads := ""
-  mut bodies := ""
+  mut heads: []String = []
+  mut bodies: []String = []
   for declaration in terms.datatypes {
     if datatypes.contains(declaration.name) {
-      heads += f"(|{declaration.name}| 0)"
-      mut body := "("
+      mut heads.push(f"(|{declaration.name}| 0)")
+      mut bodies.push("(")
       for constructor in declaration.constructors {
-        body += f"(|{declaration.name}.{constructor.name}|"
+        mut bodies.push(f"(|{declaration.name}.{constructor.name}|")
         for field in constructor.fields {
-          body += f" (|{declaration.name}.{constructor.name}.{field.name}| {sort_text(field.sort)})"
+          mut bodies.push(
+            f" (|{declaration.name}.{constructor.name}.{field.name}| {sort_text(field.sort)})",
+          )
         }
-        body += ")"
+        mut bodies.push(")")
       }
-      bodies = bodies + body + ")"
+      mut bodies.push(")")
     }
   }
-  if heads == "" {
+  if heads.len() == 0 {
     ""
   } else {
-    f"(declare-datatypes ({heads}) ({bodies}))\n"
+    f"(declare-datatypes ({join(parts: heads, separator: "")}) ({join(parts: bodies, separator: "")}))\n"
   }
 }
 
@@ -893,11 +906,12 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
     }
   }
   datatype_lines := datatypes_text(terms, mut datatypes, mut uninterpreted)
-  mut text := ""
+  mut lines: []String = []
   for name in uninterpreted {
-    text += f"(declare-sort |{name}| 0)\n"
+    mut lines.push(f"(declare-sort |{name}| 0)\n")
   }
-  text = text + datatype_lines + function_lines
+  mut lines.push(datatype_lines)
+  mut lines.push(function_lines)
   mut names: []String = []
   mut shared := 0
   for id in 0..terms.nodes.len().to_int() {
@@ -905,7 +919,9 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
     if marks[id] {
       match terms.nodes[id].form {
         Unknown { standing } => {
-          text += f"(declare-const |{standing_name(standing)}| {sort_text(terms.nodes[id].sort)})\n"
+          mut lines.push(
+            f"(declare-const |{standing_name(standing)}| {sort_text(terms.nodes[id].sort)})\n",
+          )
         },
         Apply { .. } => if counts[id] > 1 {
           name = f"shared_{shared}"
@@ -918,15 +934,19 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
   }
   for id in 0..terms.nodes.len().to_int() {
     if names[id] != "" {
-      text += f"(define-fun {names[id]} () {sort_text(terms.nodes[id].sort)} {term_text(terms, id, names, top: true)})\n"
+      mut lines.push(
+        f"(define-fun {names[id]} () {sort_text(terms.nodes[id].sort)} {term_text(terms, id, names, top: true)})\n",
+      )
     }
   }
   for assertion in assertions {
     if has_term(terms, id: assertion.term) {
-      text += f"(assert (! {term_text(terms, id: assertion.term, names, top: false)} :named |{assertion.name}|))\n"
+      mut lines.push(
+        f"(assert (! {term_text(terms, id: assertion.term, names, top: false)} :named |{assertion.name}|))\n",
+      )
     }
   }
-  text
+  join(parts: lines, separator: "")
 }
 
 /// Equal terms get equal ids: a store holds no form twice.
