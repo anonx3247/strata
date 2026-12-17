@@ -122,8 +122,14 @@ pub fn linear_of(terms: Terms, id: TermId) -> Linear
   }
 }
 
-/// `formula_of`, kept in `kept` by term, the parts of a `not`, `and`, `or` and `=>` read through `kept` too: facts share their parts, and a store only gains terms, so a term's formula stays.
-pub fn formula_kept(mut kept: Dict[TermId, Formula], terms: Terms, id: TermId) -> Formula
+/// The key under which `formula_kept` keeps the negation of term `id`'s formula: below zero, apart from the terms' own keys.
+fn negation_key(id: TermId) -> Int
+  ensures it < 0 {
+  -1 - id
+}
+
+/// `formula_of`, kept in `kept` by term (a negation under `negation_key`), the parts of a `not`, `and`, `or` and `=>` read through `kept` too: facts share their parts, and a store only gains terms, so a term's formula stays.
+pub fn formula_kept(mut kept: Dict[Int, Formula], terms: Terms, id: TermId) -> Formula
   requires has_term(terms, id)
   decreases id {
   match kept.get(id) {
@@ -139,7 +145,14 @@ pub fn formula_kept(mut kept: Dict[TermId, Formula], terms: Terms, id: TermId) -
       } else {
         match operator {
           Not => if arguments.len() == 1 {
-            negated(formula_kept(mut kept, terms, id: arguments[0]))
+            match kept.get(negation_key(id: arguments[0])) {
+              Some(known) => known,
+              None => {
+                negation := negated(formula_kept(mut kept, terms, id: arguments[0]))
+                mut kept.insert(key: negation_key(id: arguments[0]), value: negation)
+                negation
+              },
+            }
           } else {
             formula_of(terms, id)
           },
@@ -158,12 +171,15 @@ pub fn formula_kept(mut kept: Dict[TermId, Formula], terms: Terms, id: TermId) -
             Either { parts }
           },
           Implies => if arguments.len() == 2 {
-            Either {
-              parts: [
-                negated(formula_kept(mut kept, terms, id: arguments[0])),
-                formula_kept(mut kept, terms, id: arguments[1]),
-              ],
+            antecedent := match kept.get(negation_key(id: arguments[0])) {
+              Some(known) => known,
+              None => {
+                negation := negated(formula_kept(mut kept, terms, id: arguments[0]))
+                mut kept.insert(key: negation_key(id: arguments[0]), value: negation)
+                negation
+              },
             }
+            Either { parts: [antecedent, formula_kept(mut kept, terms, id: arguments[1])] }
           } else {
             formula_of(terms, id)
           },
