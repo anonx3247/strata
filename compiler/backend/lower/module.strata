@@ -5213,6 +5213,15 @@ fn lower_dynamic_instance(mut l: Lowering, instance: Instance, implemented: Id, 
         values:           arguments,
         method_arguments: [],
       )
+      match interface_at(instance.home) {
+        Some(interface) => {
+          result_type := machine_type(l, type_: interface.result)
+          if result_type != Word && value_type(b: f.builder, value: result) == Word {
+            retype(b: mut f.builder, value: result, type_: result_type)
+          }
+        },
+        None => {},
+      }
       slot := f.result_slot
       exit := f.exit_block
       _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot, value: result)
