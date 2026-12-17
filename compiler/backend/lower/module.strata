@@ -4121,9 +4121,9 @@ fn requested_by_shape(mut l: Lowering, instance: Instance) -> Bool {
 
 /// Settles the shape of the first instance asked for of it, once that instance is merged: its other instances are made from it when it made one routine, with no problem, no primitive asked about its user types, no layout found to change, and no text naming them. The instances waiting are asked for then, in the order they were asked for.
 fn settle_shape(mut l: Lowering, lowered: InstanceLowered) {
-  found := l.shape_firsts.get(lowered.name) or { return }
+  found := l.shape_firsts.get(lowered.name) or return
   mut l.shape_firsts.remove(lowered.name)
-  names: []String = [match head_key(user) {
+  names := [match head_key(user) {
     Some(key) => name_of(index: l.index, key),
     None => "",
   } for user in found.users]
@@ -4133,12 +4133,18 @@ fn settle_shape(mut l: Lowering, lowered: InstanceLowered) {
     && lowered.confused.len() == 0
     && lowered.needs_tag.len() == 0
     && !lowered.texts.any(text -> names.any(name -> text.contains(name)))
-  verdict := if shared {
+  verdict: ShapeVerdict = if shared {
     RenamedShape { template: lowered, users: found.users }
   } else {
     ApartShape
   }
-  dbg "shape-verdict " + (if shared { "shared " } else { "apart " }) + found.key
+  dbg "shape-verdict "
+    + if shared {
+      "shared "
+    } else {
+      "apart "
+    }
+    + found.key
   mut l.shapes.insert(key: found.key, value: verdict)
   waiting := l.shape_waiting.get(found.key) or []
   mut l.shape_waiting.remove(found.key)
@@ -4177,38 +4183,43 @@ fn renamed_lowered(
     mut pairs.push((type_key(earlier, table: l.index.table), type_key(later, table: l.index.table)))
     match (head_key(earlier), head_key(later)) {
       (Some(from_key), Some(to_key)) => {
-        mut pairs.push((routine_name(l, key: from_key, arguments: []), routine_name(l, key: to_key, arguments: [])))
+        mut pairs.push(
+          (
+            routine_name(l, key: from_key, arguments: []),
+            routine_name(l, key: to_key, arguments: []),
+          ),
+        )
         for (contract_, entries) in l.index.impls.items() {
-        for entry in entries {
-          if head_key(entry.target) == Some(from_key) {
-            counterpart := (l.index.impls.get(contract_) or []).filter(
-              other -> head_key(other.target) == Some(to_key),
-            ).get(0)
-            for (method, key) in entry.methods.items() {
-              from_name := routine_name(l, key, arguments: [])
-              match counterpart {
-                Some(other) => match other.methods.get(method) {
-                  Some(to_method) => match entry_of(index: l.index, key: to_method) {
-                    Some(FunctionEntry { home }) => {
-                      mut pairs.push((from_name, routine_name(l, key: to_method, arguments: [])))
-                      mut moved.push((from_name, home))
+          for entry in entries {
+            if head_key(entry.target) == Some(from_key) {
+              counterpart := (l.index.impls.get(contract_) or []).filter(
+                other -> head_key(other.target) == Some(to_key),
+              ).get(0)
+              for (method, key) in entry.methods.items() {
+                from_name := routine_name(l, key, arguments: [])
+                match counterpart {
+                  Some(other) => match other.methods.get(method) {
+                    Some(to_method) => match entry_of(index: l.index, key: to_method) {
+                      Some(FunctionEntry { home }) => {
+                        mut pairs.push((from_name, routine_name(l, key: to_method, arguments: [])))
+                        mut moved.push((from_name, home))
+                      },
+                      _ => {
+                        mut unmatched.push(from_name)
+                      },
                     },
-                    _ => {
+                    None => {
                       mut unmatched.push(from_name)
                     },
                   },
                   None => {
                     mut unmatched.push(from_name)
                   },
-                },
-                None => {
-                  mut unmatched.push(from_name)
-                },
+                }
               }
             }
           }
         }
-      }
       },
       _ => {},
     }
@@ -4249,9 +4260,11 @@ fn renamed_lowered(
   header := Routine {
     ...routine.header,
     name,
-    looped_callees: set([renamed(text: callee) for callee in routine.header.looped_callees.to_list()]),
+    looped_callees: set(
+      [renamed(text: callee) for callee in routine.header.looped_callees.to_list()],
+    ),
     bounded_in: match routine.header.bounded_in {
-      Some(within) => renamed(text: within),
+      Some(within) => Some(renamed(text: within)),
       None => None,
     },
   }
@@ -4263,7 +4276,10 @@ fn renamed_lowered(
     pending,
     kinds: Dict {},
     released,
-    view_found: [ViewFound { ...found, key: renamed(text: found.key) } for found in template.view_found],
+    view_found: [ViewFound {
+      ...found,
+      key: renamed(text: found.key),
+    } for found in template.view_found],
     kind_lookups: [],
     shape_dependent: false,
   }
@@ -4286,7 +4302,7 @@ fn pairs_replaced(text: String, pairs: [](String, String)) -> String {
 }
 
 /// `text` with `key` replaced by `replacement` wherever no digit follows it: a key's text ends in its number, which another key's may extend.
-fn key_replaced(text: String, key: String, replacement: String) -> String {
+fn key_replaced(text, key, replacement: String) -> String {
   parts := text.split(key)
   mut done := parts.get(0) or ""
   mut at: usize = 1
@@ -4304,12 +4320,12 @@ fn key_replaced(text: String, key: String, replacement: String) -> String {
 }
 
 /// Whether `text` holds `key` where no digit follows it.
-fn keyed_text_holds(text: String, key: String) -> Bool {
+fn keyed_text_holds(text, key: String) -> Bool {
   key_replaced(text, key, replacement: "") != text
 }
 
 /// `type_` with each type of `from` in it replaced by the type of `to` at its position.
-fn users_replaced(type_: Expression, from: []Expression, to: []Expression) -> Expression {
+fn users_replaced(type_: Expression, from, to: []Expression) -> Expression {
   mut at: usize = 0
   while at < from.len()
     decreases from.len() - at {
@@ -4328,7 +4344,9 @@ fn users_replaced(type_: Expression, from: []Expression, to: []Expression) -> Ex
     },
     TupleType { elements } => Expression {
       type_: None,
-      form: TupleType { elements: [users_replaced(type_: element, from, to) for element in elements] },
+      form: TupleType {
+        elements: [users_replaced(type_: element, from, to) for element in elements],
+      },
     },
     _ => type_,
   }
@@ -4411,7 +4429,8 @@ fn shares_layout(mut l: Lowering, user: Expression) -> Bool {
     _ => false,
   }
   is_record
-    && kind_of(mut l, given: user) is Counted { release } && release.starts_with("strata$release<")
+    && kind_of(mut l, given: user) is Counted { release }
+    && release.starts_with("strata$release<")
     && !l.tagged.contains(key)
     && !l.boxed.contains(type_key(user, table: l.index.table))
     && !l.index.refinement_names.contains(key)
@@ -4464,7 +4483,16 @@ fn with_placeholders(l: Lowering, type_: Expression, mut users: []Expression) ->
 
 /// Whether a primitive does the same for every type a shape's placeholder stands for (a counted block held in one word): it reads, writes, counts or compares the word.
 fn word_primitive(name: String) -> Bool {
-  ["word_of", "value_of", "count_of", "item_load", "item_store", "item_bits", "set_count", "same_value"].contains(name)
+  [
+    "word_of",
+    "value_of",
+    "count_of",
+    "item_load",
+    "item_store",
+    "item_bits",
+    "set_count",
+    "same_value",
+  ].contains(name)
 }
 
 /// Type arguments as one text, to order them.
