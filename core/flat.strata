@@ -12,7 +12,8 @@ pub fn family(root, kept: Type) -> []Type {
 /// `back` and each of `candidates` that names one of `back` in a part, until none is added: the types that reach `back`'s first back.
 fn reaching(candidates, back: []Type) -> []Type {
   added := candidates.filter(
-    t -> !holds_type(types: back, type_: t) && parts_of(type_: t).any(part -> mentions(part, types: back)),
+    t -> !holds_type(types: back, type_: t)
+      && parts_of(type_: t).any(part -> mentions(part, types: back)),
   )
   if added.len() == 0 {
     back
@@ -25,7 +26,7 @@ fn reaching(candidates, back: []Type) -> []Type {
 fn mentions(part: Type, types: []Type) -> Bool {
   holds_type(types, type_: part)
     || (part.name == "List" || part.name == "Option")
-    && part.parameters.any(element -> mentions(part: element, types))
+      && part.parameters.any(element -> mentions(part: element, types))
 }
 
 /// `first` then `second`.
@@ -96,7 +97,11 @@ pub fn in_family(type_: Type, family: []Type) -> Bool {
 /// The node kinds of `root`'s family, in a fixed order: each record member of a family sum, and each family record that wraps no sum (`wrapped_sum`). A node's kind is its place here.
 pub fn node_kinds(root, kept: Type) -> []Type {
   types := family(root, kept)
-  kinds_of(types: types.filter(t -> wrapped_sum(record: t, family: types) is None), at: 0, found: [])
+  kinds_of(
+    types: types.filter(t -> wrapped_sum(record: t, family: types) is None),
+    at:    0,
+    found: [],
+  )
 }
 
 /// The sum a family record wraps: its one field whose type is a family sum that no other family type names. A wrapping record and its sum's member are one node, the member's kind with the record's other fields first (`node_fields`).
@@ -109,10 +114,10 @@ pub fn wrapped_sum(record: Type, family: []Type) -> Type? {
   if sums.len() != 1 {
     return None
   }
-  sum := (sums.get(0)?).type_
+  sum := sums.get(0)?.type_
   naming := family.filter(other -> parts_of(type_: other).any(part -> names_type(part, type_: sum)))
   if naming.len() == 1 && naming.all(other -> other.name == record.name) {
-    Some(sum)
+    sum
   } else {
     None
   }
@@ -129,8 +134,7 @@ fn is_family_sum(type_: Type, family: []Type) -> Bool {
 /// Whether `part` is `type_`, or a list or option of it.
 fn names_type(part, type_: Type) -> Bool {
   holds_type(types: [part], type_)
-    || (part.name == "List" || part.name == "Option")
-    && holds_type(types: part.parameters, type_)
+    || (part.name == "List" || part.name == "Option") && holds_type(types: part.parameters, type_)
 }
 
 /// The fields of a node of kind `kind` in `root`'s family: a member of a wrapped sum has its wrapping record's other fields, then its own.
@@ -313,14 +317,15 @@ fn replaced[R: Record](rows: ROA[[]R], place: u32, row: R) -> ROA[[]R] {
 /// `tree[i]`, the node `i` read as a `View`, and `tree[i] = view`, node `i` rewritten in place where the columns are held once (SPEC.md 12.13).
 impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
   fn at(self, key: u32) -> View[T, Kept] {
-    kind := usize(self.kinds[key])
-    row := self.rows[key]
+    kind := usize(self.kinds[usize(key)])
+    row := self.rows[usize(key)]
     mut place: usize = 0
     for k in view_members(root: T, kept: Kept) {
       if place == kind {
         for f in Tables[T, Kept].fields {
           if f.name == k.name {
-            return k.make(f.get(self.tables)[usize(row)])
+            read := f.get(self.tables)[usize(row)]
+            return k.make(read)
           }
         }
       }
@@ -336,14 +341,19 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
       if place == kind {
         for f in Tables[T, Kept].fields {
           if f.name == k.name {
-            mut rows := f.take(mut self.tables)
-            if same_kind {
-              rows[usize(self.rows[usize(key)])] = k.row_of(value)
+            rows := f.take(mut self.tables)
+            at_row := if same_kind {
+              self.rows[usize(key)]
             } else {
-              self.rows[usize(key)] = u32(rows.len()) except 0
-              mut rows.push(row: k.row_of(value))
+              u32(rows.len()) except 0
             }
-            f.set(mut self.tables, rows)
+            self.rows[usize(key)] = at_row
+            changed := if same_kind {
+              replaced(rows, place: at_row, row: k.row_of(value))
+            } else {
+              pushed(rows, row: k.row_of(value))
+            }
+            f.set(mut self.tables, changed)
           }
         }
         self.kinds[usize(key)] = u8(place) except 0

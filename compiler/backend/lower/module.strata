@@ -7792,7 +7792,12 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
 }
 
 /// `f.take(mut record)` and `f.set(mut record, value)` (core's `Field`), `f` a field known while compiling: the record's field of `f`'s name as a place, read then given a zero word (`take`), or written (`set`).
-fn lower_field_change(mut l: Lowering, mut f: Frame, arguments: []Argument, taking: Bool) -> ValueIndex {
+fn lower_field_change(
+  mut l: Lowering,
+  mut f: Frame,
+  arguments: []Argument,
+  taking: Bool,
+) -> ValueIndex {
   field_argument := match arguments.get(0) {
     Some(found) => found.value,
     None => return constant(b: mut f.builder, value: 0),
@@ -7831,10 +7836,7 @@ fn lower_field_change(mut l: Lowering, mut f: Frame, arguments: []Argument, taki
     return constant(b: mut f.builder, value: 0)
   }
   skip(mut l, node: ExpressionNode(record))
-  place := Expression {
-    type_: Some(field_.declared),
-    form: FieldAccess { record, field: field_.id },
-  }
+  place := Expression { type_: field_.declared, form: FieldAccess { record, field: field_.id } }
   if taking {
     taken := read_place(mut l, mut f, place)
     held := kept(mut f, value: taken)
