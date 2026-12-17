@@ -209,12 +209,18 @@ pub type Walk = {
   pub direct_calls: Dict[String, []String] = Dict {},
   /// The laws each definition reaches (`lemmas_reached`), by key text.
   pub laws_reached: Dict[String, []String] = Dict {},
-  /// Each placed function's layout (`layout_of`), by the function's id.
-  pub layouts: Dict[Id, Layout] = Dict {},
+  /// Each placed function's layout (`layout_of`), by the ids of its top and of the function, and its start.
+  pub layouts: Dict[(Id, Id, usize), Layout] = Dict {},
   /// The functions each function's body calls (`static_callees`), by key text.
   pub body_callees: Dict[String, []String] = Dict {},
   /// The stamp of a pure callee (`purity_stamped`), by its interface hash.
   pub pure_stamps: Dict[String, String] = Dict {},
+  /// Whether `==` on a type is the logic's equality (`equality_is_structural`), by the type.
+  pub structural: Dict[Expression, Bool] = Dict {},
+  /// Whether one function's body leads to another (`leads_to`), by the two keys.
+  pub leads: Dict[(String, String), Bool] = Dict {},
+  /// The range claim of a machine integer value (`range_claim`), by the value's term, width and signedness.
+  pub range_claims: Dict[(Int, usize, usize), (Origin, Int, Bool)] = Dict {},
   /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
   pub items: Dict[Int, Int],
   /// The list each rest of a list pattern with items before it was taken from: the rest is a shorter part of the list.
@@ -844,12 +850,13 @@ fn layout_of(_placed: Placed) -> Layout {
 
 /// `layout_of`, kept in `walk.layouts`.
 fn placed_layout(mut walk: Walk, placed: Placed) -> Layout {
-  match walk.layouts.get(placed.function.id) {
+  key := (placed.top.id, placed.function.id, placed.start)
+  match walk.layouts.get(key) {
     Some(known) => return known,
     None => (),
   }
   found := layout_of(placed)
-  mut walk.layouts.insert(key: placed.function.id, value: found)
+  mut walk.layouts.insert(key, value: found)
   found
 }
 
@@ -1653,6 +1660,18 @@ fn frame_for(
 
 /// That a value is in the range of a machine integer type, as a claim of `type_claims`.
 fn range_claim(mut walk: Walk, kind: IntegerKind, value: Int) -> (Origin, Int, Bool) {
+  key := (value, kind.width, kind.signed)
+  match walk.range_claims.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := made_range_claim(mut walk, kind, value)
+  mut walk.range_claims.insert(key, value: found)
+  found
+}
+
+/// `range_claim`, its terms made.
+fn made_range_claim(mut walk: Walk, kind: IntegerKind, value: Int) -> (Origin, Int, Bool) {
   (least, most) := integer_range(kind)
   low := integer(terms: mut walk.logic.terms, value: least)
   high := integer(terms: mut walk.logic.terms, value: most)
@@ -3080,6 +3099,17 @@ fn scan_calls(mut walk: Walk, node: Node, own: []Int, in_lambda: Bool, mut calls
 
 /// Whether the calls written in one function's body, and in the bodies of those it calls, lead to another function.
 fn leads_to(mut walk: Walk, from, to: String) -> Bool {
+  match walk.leads.get((from, to)) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := searched_leads_to(mut walk, from, to)
+  mut walk.leads.insert(key: (from, to), value: found)
+  found
+}
+
+/// `leads_to`, searched through the bodies' calls.
+fn searched_leads_to(mut walk: Walk, from, to: String) -> Bool {
   mut waiting := [from]
   mut seen: Set[String] = Set {}
   while waiting.len() > 0 {
@@ -3355,19 +3385,23 @@ fn structural_depth_limit() -> usize {
 }
 
 /// Whether the operands of a call written as `==` are of a type whose `==` is the logic's equality (`equality_is_structural`).
-fn compared_structurally(walk: Walk, arguments: []Argument) -> Bool {
-  match arguments.first() {
-    Some(first) => match first.value.type_ {
-      Some(type_) => equality_is_structural(
-        logic: walk.logic,
-        type_,
-        seen:  [],
-        limit: structural_depth_limit(),
-      ),
-      None => false,
-    },
-    None => false,
+fn compared_structurally(mut walk: Walk, arguments: []Argument) -> Bool {
+  type_ := match arguments.first() {
+    Some(first) => first.value.type_ or { return false },
+    None => return false,
   }
+  match walk.structural.get(type_) {
+    Some(known) => return known,
+    None => (),
+  }
+  found := equality_is_structural(
+    logic: walk.logic,
+    type_,
+    seen:  [],
+    limit: structural_depth_limit(),
+  )
+  mut walk.structural.insert(key: type_, value: found)
+  found
 }
 
 /// A call's value, with the obligations it carries and the facts it gives.
@@ -3590,7 +3624,7 @@ fn eval_call(
   plain := !checks_on_entry(walk, key: name)
   if (plain || structural_equal_call(walk, target, definition))
     && written_as_equal(walk, target)
-    && compared_structurally(walk, arguments)
+    && compared_structurally(mut walk, arguments)
     && values.len() == 2
     && sort_at(walk, term: values[0]) == sort_at(walk, term: values[1]) {
     return made(mut walk, frame, operator: smt_terms.Equal, arguments: values, expression, node)
@@ -9139,6 +9173,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.yes = boolean(terms: mut fresh_terms, value: true)
   walk.no = boolean(terms: mut fresh_terms, value: false)
   walk.logic.terms = fresh_terms
+  walk.range_claims = Dict {}
   walk.read_once = Dict {}
   walk.atoms = Dict {}
   walk.vectors = Dict {}
