@@ -79,7 +79,13 @@ pub type Entry =
 pub type MadeField = { pub id: Id, pub name: String, pub type_: Expression, pub public: Bool }
 
 /// A member a type function makes in its sum (SPEC.md 6.7): an atom when `fields` is None, else a record member with these fields. Its key `id` comes from the made type's key and `name` (`made_member_id`).
-pub type MadeMember = { pub id: Id, pub name: String, pub fields: ([]MadeField)? }
+/// A member a type function makes: a record member with `fields`, a wrapper of `payload`, or an atom with neither.
+pub type MadeMember = {
+  pub id:      Id,
+  pub name:    String,
+  pub fields:  ([]MadeField)?,
+  pub payload: Expression? = None,
+}
 
 /// The type a type function makes for its arguments: a record with these fields, or a sum of these members and then of the members it makes.
 pub type MadeType =
@@ -173,6 +179,8 @@ pub type Index = {
   pub made: Dict[TypeIdentity, MadeType] = Dict {},
   /// The applied type whose made sum each made member is of (SPEC.md 6.7), by the member's key.
   pub made_owners: Dict[Id, Expression] = Dict {},
+  /// The types evaluations of type functions read while making those of `made`, by the applied type's key: made, their parts not yet indexed.
+  pub made_on_the_way: Dict[TypeIdentity, MadeType] = Dict {},
   /// Each `derive C for T` of the program, as `derive_text(contract, type)` (SPEC.md 6.6).
   pub derives: Set[String] = Set {},
   /// The keys of the types that name a refinement of another type, which `without_names` replaces by what they refine (`refinement_name`).
@@ -665,25 +673,28 @@ pub fn add_made_members(mut index: Index, function: Id, made: []MadeMember) {
     tag := index.next_tag
     index.next_tag = tag + 1
     mut index.names.insert(key: member.id, value: member.name)
-    entry := match member.fields {
-      Some(fields) => MemberEntry {
-        module,
-        owner,
-        inner: Expression {
-          type_: None,
-          form: RecordType {
-            fields: [Field {
-              id: field.id,
-              public: field.public,
-              type_: field.type_,
-              default: None,
-            } for field in fields],
-            open: false,
+    entry := match member.payload {
+      Some(inner) => MemberEntry { module, owner, inner, tag },
+      None => match member.fields {
+        Some(fields) => MemberEntry {
+          module,
+          owner,
+          inner: Expression {
+            type_: None,
+            form: RecordType {
+              fields: [Field {
+                id: field.id,
+                public: field.public,
+                type_: field.type_,
+                default: None,
+              } for field in fields],
+              open: false,
+            },
           },
+          tag,
         },
-        tag,
+        None => AtomEntry { module, owner, tag },
       },
-      None => AtomEntry { module, owner, tag },
     }
     mut index.entries.insert(key: member.id, value: entry)
   }

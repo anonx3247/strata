@@ -392,14 +392,21 @@ pub fn record_fields(index: Index, source: Module, type_: Expression) -> ([]Reco
             _ => None,
           },
           MemberEntry { module, owner, inner, .. } => match inner.form {
-            RecordType { fields, .. } => fields_of(
-              names:    names_of(index, module),
-              bindings: bindings_of(
-                nodes:     type_definition_parameters(owner),
-                arguments: type_arguments(type_),
-              ),
-              fields,
-            ),
+            RecordType { fields, .. } => {
+              found := fields_of(
+                names:    names_of(index, module),
+                bindings: bindings_of(
+                  nodes:     type_definition_parameters(owner),
+                  arguments: type_arguments(type_),
+                ),
+                fields,
+              )
+              if fields.all(field -> field.id.module_id == STRUCTURAL_MODULE) {
+                by_id(found)
+              } else {
+                found
+              }
+            },
             _ => None,
           },
           _ => None,
@@ -424,8 +431,35 @@ pub fn field_offset(index: Index, source: Module, type_: Expression, field: Id) 
   None
 }
 
-/// What a member's or a type's values hold after their tag, with the type's own arguments put in: the type a wrapper wraps, a tuple's elements, a record's fields.
+/// What a member's or a type's values hold after their tag, with the type's own arguments put in: the type a wrapper wraps, a tuple's elements, a record's fields in the order their block holds them (`record_fields`).
 pub fn payload_type(index: Index, type_: Expression, key: Id) -> Expression? {
+  in_block_order(payload: declared_payload(index, type_, key)?)
+}
+
+/// `payload` with the fields of a record whose names are all structural in the order of their ids, as `record_fields` gives them.
+fn in_block_order(payload: Expression) -> Expression {
+  match payload.form {
+    RecordType { fields, open } => if fields.len() > 1
+      && fields.all(field -> field.id.module_id == STRUCTURAL_MODULE) {
+      ordered := by_id(
+        [RecordField { id: field.id, name: "", declared: field.type_ } for field in fields],
+      )
+      Expression {
+        type_: payload.type_,
+        form: RecordType {
+          fields: ordered.flat_map(placed -> fields.filter(field -> field.id == placed.id)),
+          open,
+        },
+      }
+    } else {
+      payload
+    },
+    _ => payload,
+  }
+}
+
+/// `payload_type` with a record's fields as they are declared.
+fn declared_payload(index: Index, type_: Expression, key: Id) -> Expression? {
   match entry_of(index, key) {
     Some(entry) => match entry {
       MemberEntry { owner, inner, .. } => substituted(
