@@ -690,6 +690,17 @@ impl[T] []T {
     }
     result
   }
+  /// The item at an index, taken out where the list is when its block may be changed there, its place left the empty word until `put` sets it back; else a copy. For `Index.lend`.
+  pub fn taken_out(mut self, _index: usize) -> T
+    requires _index < self.len() {
+    index := word_of(_index)
+    taken := item_load(buffer: items_of(self), index)
+    if changeable(self) {
+      item_store(buffer: items_of(self), index, value: value_of(0))
+      release(taken)
+    }
+    taken
+  }
   /// Sets the item at an index inside the list: where it is when its block may be changed there, else in a copy.
   pub fn put(mut self, index: usize, item: T)
     requires index < self.len() {
@@ -1095,6 +1106,18 @@ impl[K, V] Index[K, V] for Dict[K, V] {
   }
   fn set(mut self, key: K, value: V) {
     mut self.insert(key, value)
+  }
+  /// The value taken out of the dict's values where they may be changed in place, until `set` puts it back; else a copy.
+  fn lend(mut self, key: K) -> V
+    requires self.contains(key) {
+    match self.place(key) {
+      Some(at) => if at < self.held_values.len() {
+        mut self.held_values.taken_out(at)
+      } else {
+        value_of(runtime_fail(4))
+      },
+      None => value_of(runtime_fail(4)),
+    }
   }
 }
 
@@ -1713,13 +1736,7 @@ impl[I: Integer, T] Index[I, T] for []T {
   /// The item taken out where the list is when its block may be changed there, its place left the empty word until `set` puts it back; else a copy.
   fn lend(mut self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
-    index := word_of(key.as_index())
-    taken := item_load(buffer: items_of(self), index)
-    if changeable(self) {
-      item_store(buffer: items_of(self), index, value: value_of(0))
-      release(taken)
-    }
-    taken
+    mut self.taken_out(key.as_index())
   }
 }
 
