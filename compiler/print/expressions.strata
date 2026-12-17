@@ -3543,6 +3543,25 @@ fn appended_form(site: Site, part: Placed, around: Place) -> Document? {
             ],
           )
         },
+        Block { .. } => {
+          lent := flat_text(site, part: placed(written: result, start: after), place: around)
+          halves := lent.split(".append(")
+          if halves.len() != 2
+            || !halves.item(1).ends_with(")")
+            || halves.item(1).split(" ").len() != 1 {
+            return None
+          }
+          heads := halves.item(0).split("mut ")
+          if heads.len() != 2 || heads.item(0) != "" {
+            return None
+          }
+          Sequence(
+            [
+              Words(heads.item(1) + " += "),
+              expression(site, part: placed(written: more, start: start + 1), place: around),
+            ],
+          )
+        },
         _ => None,
       }
     },

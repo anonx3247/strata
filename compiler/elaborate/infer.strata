@@ -8526,6 +8526,13 @@ fn assignment(
     WrittenMember { base, .. } => has_bracket(base),
     _ => false,
   }
+  match (root, item_appended_to(state, place, value)) {
+    (Some(binding), Some(more)) => if lists_of_lists(state, type_: binding.original) {
+      block := appended_block(position, place, more)
+      return Evaluate { value: infer(mut state, written: block, expected: None).expression }
+    },
+    _ => (),
+  }
   if nested {
     statements := place_statements(position, place, value, depth: 1)
     return Evaluate {
@@ -8543,54 +8550,7 @@ fn assignment(
           }
           match appended_to(state, binding, value) {
             Some(more) => {
-              call := WrittenExpression {
-                position,
-                annotation: None,
-                form: WrittenMarked {
-                  mark: MarkedMutable,
-                  value: WrittenExpression {
-                    position,
-                    annotation: None,
-                    form: WrittenApply {
-                      function: WrittenExpression {
-                        position,
-                        annotation: None,
-                        form: WrittenMember { base: place, name: "append" },
-                      },
-                      arguments: [
-                        WrittenArgument {
-                          position,
-                          name: None,
-                          mark: Unmarked,
-                          spread: false,
-                          value: WrittenExpression {
-                            position,
-                            annotation: None,
-                            form: WrittenName { name: f"0more{position}" },
-                          },
-                        },
-                      ],
-                    },
-                  },
-                },
-              }
-              bound := WrittenStatement {
-                position,
-                comments: [],
-                form: WrittenBind {
-                  pattern: WrittenPattern {
-                    position,
-                    annotation: None,
-                    form: WrittenBinding { name: f"0more{position}", mutable: false },
-                  },
-                  value: more,
-                },
-              }
-              block := WrittenExpression {
-                position,
-                annotation: None,
-                form: WrittenBlock { statements: [bound], result: call },
-              }
+              block := appended_block(position, place, more)
               return Evaluate { value: infer(mut state, written: block, expected: None).expression }
             },
             None => (),
@@ -8752,6 +8712,140 @@ fn appended_to(
     },
     _ => None,
   }
+}
+
+/// `{ 0more := more; mut place.append(0more) }`: what `place = place + more` for a list place stands for, `more` bound first so it may read `place`.
+fn appended_block(position: usize, place, more: WrittenExpression) -> WrittenExpression {
+  call := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenMarked {
+      mark: MarkedMutable,
+      value: WrittenExpression {
+        position,
+        annotation: None,
+        form: WrittenApply {
+          function: WrittenExpression {
+            position,
+            annotation: None,
+            form: WrittenMember { base: place, name: "append" },
+          },
+          arguments: [
+            WrittenArgument {
+              position,
+              name: None,
+              mark: Unmarked,
+              spread: false,
+              value: WrittenExpression {
+                position,
+                annotation: None,
+                form: WrittenName { name: f"0more{position}" },
+              },
+            },
+          ],
+        },
+      },
+    },
+  }
+  bound := WrittenStatement {
+    position,
+    comments: [],
+    form: WrittenBind {
+      pattern: WrittenPattern {
+        position,
+        annotation: None,
+        form: WrittenBinding { name: f"0more{position}", mutable: false },
+      },
+      value: more,
+    },
+  }
+  block := WrittenExpression {
+    position,
+    annotation: None,
+    form: WrittenBlock { statements: [bound], result: call },
+  }
+  block
+}
+
+/// The list `ys` of `xs[k] = xs[k] + ys`, `xs` a variable and `k` a key read without effects.
+fn item_appended_to(state: State, place, value: WrittenExpression) -> WrittenExpression? {
+  match place.form {
+    WrittenBracket { base, items } => if !(base.form is WrittenName { .. })
+      || items.len() != 1
+      || !plain_key(items.item(0)) {
+      return None
+    },
+    _ => return None,
+  }
+  match value.form {
+    WrittenOperator { operator, operands } => if operator_method(core: state.core, operator)
+      == Some(state.core.add)
+      && operands.len() == 2
+      && same_written(left: operands.item(0), right: place) {
+      operands.item(1)
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// Whether a type is a list of lists.
+fn lists_of_lists(state: State, type_: Type) -> Bool {
+  match type_ {
+    TypeNamed { key, arguments } => key == state.core.list
+      && match arguments.get(0) {
+        Some(TypeNamed { key: inner, .. }) => inner == state.core.list,
+        _ => false,
+      },
+    _ => false,
+  }
+}
+
+/// Whether a key is names, integers and operators on them: read twice or once, it gives the same.
+fn plain_key(_written: WrittenExpression) -> Bool {
+  match _written.form {
+    WrittenName { .. } | WrittenInteger { .. } => true,
+    WrittenOperator { operands, .. } => {
+      for operand in operands {
+        if !plain_key(operand) {
+          return false
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
+/// Whether two written expressions are the same names, integers, operators and brackets, positions aside.
+fn same_written(left, right: WrittenExpression) -> Bool {
+  match (left.form, right.form) {
+    (WrittenName { name: a }, WrittenName { name: b }) => a == b,
+    (WrittenInteger { value: a }, WrittenInteger { value: b }) => a == b,
+    (WrittenOperator { operator: a, operands: x }, WrittenOperator { operator: b, operands: y }) => a
+      == b
+      && all_same_written(left: x, right: y),
+    (WrittenBracket { base: a, items: x }, WrittenBracket { base: b, items: y }) => same_written(
+      left:  a,
+      right: b,
+    )
+      && all_same_written(left: x, right: y),
+    _ => false,
+  }
+}
+
+/// Whether two lists of written expressions are pairwise `same_written`.
+fn all_same_written(left, right: []WrittenExpression) -> Bool {
+  if left.len() != right.len() {
+    return false
+  }
+  for at in 0..left.len() {
+    if !same_written(left: left.item(at), right: right.item(at)) {
+      return false
+    }
+  }
+  true
 }
 
 fn has_bracket(_written: WrittenExpression) -> Bool {
