@@ -36,7 +36,7 @@ use syntax.tree.{
   Field,
 }
 use syntax.program.{Package, modules_of}
-use stored.identity.TypeIdentity
+use stored.identity.{TypeIdentity, NamedType, AppliedType}
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
 pub type Home = { pub module: ModulePath, pub top: Definition, pub method: usize }
@@ -187,8 +187,6 @@ pub type Index = {
   pub refinement_names: Set[Id] = Set {},
   /// The keys of the `distinct` types (SPEC.md 10.2).
   pub distinct_names: Set[Id] = Set {},
-  /// The tag the next member a type function makes takes (SPEC.md 6.7): one past every tag given.
-  pub next_tag: Int = 2,
 }
 
 /// How `derives` names a type deriving a contract: the contract's key and the type's key, as text.
@@ -655,23 +653,69 @@ pub fn build_index(_packages: []Package) -> Index {
       _ => {},
     }
   }
-  index.next_tag = tags.next
   index.core = core_keys(named: index.named)
   index
 }
 
-/// Indexes the members the type function `function` makes (SPEC.md 6.7), each under its key with a fresh tag, owned by the type function's definition as a declared member is by its sum's.
+/// The first tag of a made sum's members: the tags below it are the program's declared members' and records'.
+pub let FIRST_MADE_TAG: Int = 524288
+
+/// How many tags made sums' members share, up to the tag limit.
+let MADE_TAGS: Int = 524288
+
+/// The tag of the first member of a made sum, the others' following it in their order: worked out from the member's key alone, so every part of a build that makes the sum gives its members the same tags.
+pub fn first_made_tag(made: []MadeMember) -> Int {
+  match made.get(0) {
+    Some(first) => FIRST_MADE_TAG + first.id.id.to_int() % (MADE_TAGS - made.len().to_int()).max(1),
+    None => FIRST_MADE_TAG,
+  }
+}
+
+/// `index` with the types `other` holds made that it doesn't: each with its members and its fields' names, as the evaluation that made it left them.
+pub fn with_types_made(index, other: Index) -> Index {
+  mut joined := index
+  for (applied, type_) in other.made.items() {
+    if joined.made.contains(applied) {
+      continue
+    }
+    mut joined.made.insert(key: applied, value: type_)
+    match type_ {
+      MadeRecord(fields) => {
+        for field in fields {
+          mut joined.names.insert(key: field.id, value: field.name)
+        }
+      },
+      MadeSum { made, .. } => match applied {
+        NamedType { key } => add_made_members(index: mut joined, function: key, made),
+        AppliedType { generic: NamedType { key }, .. } => add_made_members(
+          index:    mut joined,
+          function: key,
+          made,
+        ),
+        _ => (),
+      },
+    }
+  }
+  for (applied, type_) in other.made_on_the_way.items() {
+    if !joined.made_on_the_way.contains(applied) {
+      mut joined.made_on_the_way.insert(key: applied, value: type_)
+    }
+  }
+  joined
+}
+
+/// Indexes the members the type function `function` makes (SPEC.md 6.7), each under its key with its tag (`first_made_tag`), owned by the type function's definition as a declared member is by its sum's.
 pub fn add_made_members(mut index: Index, function: Id, made: []MadeMember) {
   (module, owner) := match index.entries.get(function) {
     Some(TypeEntry { module, definition, .. }) => (module, definition),
     _ => return,
   }
-  for member in made {
+  first_tag := first_made_tag(made)
+  for (place, member) in made.enumerate() {
     if index.entries.contains(member.id) {
       continue
     }
-    tag := index.next_tag
-    index.next_tag = tag + 1
+    tag := first_tag + place.to_int()
     mut index.names.insert(key: member.id, value: member.name)
     entry := match member.payload {
       Some(inner) => MemberEntry { module, owner, inner, tag },
