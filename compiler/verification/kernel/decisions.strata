@@ -494,6 +494,64 @@ fn with_integer_decisions(_library: Library) -> Library ! ProofError {
       ),
     ),
   )!
+  for (name, reached, beyond, total, joined) in [
+    (
+      "Integer.below_when_apart",
+      below,
+      call(function: "Integer.less_equal", arguments: [plus(left: a, right: Number(1)), b]),
+      [b, a],
+      [Name("reached"), Name("k")],
+    ),
+    (
+      "Integer.above_when_apart",
+      call(function: "Integer.less_equal", arguments: [b, a]),
+      above,
+      [a, b],
+      [Name("k"), Name("reached")],
+    ),
+  ] {
+    differ := call(function: "Not", arguments: [equals(carrier: integer(), left: a, right: b)])
+    library = with_definition(
+      library,
+      name,
+      statement: for_all(
+        binders: two,
+        body:    implies(
+          condition:  reached,
+          conclusion: implies(condition: differ, conclusion: beyond),
+        ),
+      ),
+      value:     function_of(
+        binders: two + [("reached", reached), ("differ", differ)],
+        body:    call(
+          function:  "Integer.less_equal_total",
+          arguments: total
+            + [
+              beyond,
+              function_of(
+                binders: [("k", call(function: "Integer.less_equal", arguments: total))],
+                body:    call(
+                  function:  "False.recursor",
+                  arguments: [
+                    function_of(binders: [("_", Name("False"))], body: beyond),
+                    call(
+                      function:  "differ",
+                      arguments: [
+                        call(
+                          function:  "Integer.less_equal_antisymmetric",
+                          arguments: [a, b] + joined,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              function_of(binders: [("k", beyond)], body: Name("k")),
+            ],
+        ),
+      ),
+    )!
+  }
   for decision in [
     ("Integer.at_most_value_holds", below, "Integer.choose_at_most", is_true(decided)),
     ("Integer.at_most_value_fails", above, "Integer.choose_above", is_false(decided)),

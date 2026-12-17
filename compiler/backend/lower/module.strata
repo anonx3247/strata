@@ -2377,7 +2377,13 @@ fn by_shift(held: ListItem) -> Bool {
   held.bit_width < 64 && held.width == Whole
 }
 
-/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in 1 bit; an option held in place as a pair (`pair_option`) in two words, a record held in place in its words; any other value in its word.
+/// The vector (SPEC.md 12.13) an item's type is held as, if it is one.
+fn item_vector(mut l: Lowering, item: Expression) -> ValueType? {
+  plain := without_names(index: l.index, type_: concrete(mut l, type_: item))
+  vector_value_type(mut l, type_: plain)
+}
+
+/// How a list's buffer holds an item of a type (core's `item_bits`, SPEC.md 10.2): a machine integer of fewer than 64 bits at its own width, item `i` at bit `i` times it; a float narrower than a word (`float_memory_format`) in its 16 or 32 bits and a `Bool` in 1 bit; an option held in place as a pair (`pair_option`) in two words, a record held in place in its words; a vector in the words its lanes take; any other value in its word.
 fn list_item(mut l: Lowering, item: Expression) -> ListItem {
   match aligned_kind(mut l, type_: item) {
     Some(kind) => {
@@ -2407,6 +2413,14 @@ fn list_item(mut l: Lowering, item: Expression) -> ListItem {
   words := inline_words(mut l, type_: item)
   if words >= 2 {
     return ListItem { width: Whole, bit_width: 64 * words, signed: false }
+  }
+  match item_vector(mut l, item) {
+    Some(vector) => return ListItem {
+      width: Whole,
+      bit_width: 64 * words_held(vector),
+      signed: false,
+    },
+    None => {},
   }
   in_place := sum_in_place(
     l,
@@ -5192,6 +5206,12 @@ fn counting_class(mut l: Lowering, types: []Expression, by_release: Bool) -> Str
         "c"
       },
       Plain | CountedBy { .. } => "p",
+    }
+    match item_vector(mut l, item: type_) {
+      Some(vector) => {
+        class += f"{vector}"
+      },
+      None => {},
     }
     held := list_item(mut l, item: type_)
     class += match held.width {
