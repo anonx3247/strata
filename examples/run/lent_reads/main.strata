@@ -1,0 +1,77 @@
+//! An element taken out of a list or dict while it is changed (SPEC.md 6.11) is never read while it is out: the value assigned and the keys are worked out once, before it is taken.
+
+use std.io.Console
+
+type Cell = { f: s64, tags: []s64 }
+
+type Table = { rows: [][]s64, step: s64 }
+
+fn next(mut count: usize) -> usize {
+  count += 1
+  count - 1
+}
+
+fn counted(mut count: usize, value: s64) -> s64 {
+  count += 1
+  value
+}
+
+impl Table {
+  fn fill(mut self) {
+    mut self.rows[0].push(self.step)
+    self.rows[1][0] += self.step + self.rows[0][0]
+  }
+}
+
+fn main(cap console: Console) {
+  mut grid: [][]s64 = [[10, 1], [20, 2]]
+  grid[0][0] += 1
+  grid[0][0] += grid[0][1]
+  grid[1][0] = grid[0][0]
+  console.print(f"{grid}")
+  mut cells := [[Cell { f: 1, tags: [] }, Cell { f: 2, tags: [4, 5] }]]
+  cells[0][0].f = 5
+  cells[0][0].f += cells[0][1].f
+  cells[0][1].tags[0] = cells[0][0].f
+  console.print(f"{cells[0][0].f} {cells[0][1].f} {cells[0][1].tags}")
+  mut rows := [Cell { f: 1, tags: [3, 4] }, Cell { f: 2, tags: [5, 6] }]
+  rows[0].tags[0] = rows[0].f
+  rows[0].tags[1] += rows[0].tags[0]
+  console.print(f"{rows[0].tags}")
+  mut by_name: Dict[String, [][]s64] = Dict { "a": [[10, 1], [20, 2]] }
+  by_name["a"][0][0] += by_name["a"][1][1]
+  console.print(f"{by_name["a"]}")
+  mut small: [][]u8 = [[1, 2], [3]]
+  small[0][1] = 7
+  small[1] += [9]
+  console.print(f"{small}")
+  mut count: usize = 0
+  mut items: []s64 = [10, 20, 30]
+  items[next(mut count)] += 1
+  items[next(mut count)] *= 2
+  console.print(f"{items} {count}")
+  count = 0
+  mut lists: [][]s64 = [[1], [2], [3]]
+  mut lists[next(mut count)].push(9)
+  lists[next(mut count)] += [8]
+  lists[next(mut count)][0] = 5
+  console.print(f"{lists} {count}")
+  count = 0
+  lists[count][0] = counted(mut count, value: 6)
+  mut lists[count].push(counted(mut count, value: 7))
+  console.print(f"{lists} {count}")
+  mut table := Table { rows: [[1], [2]], step: 3 }
+  mut table.fill()
+  console.print(f"{table.rows}")
+  mut held := [Cell { f: 0, tags: [1, 2] }, Cell { f: 0, tags: [3] }]
+  for _ in 0..3 {
+    held[1].f += 1
+    held[0].tags[1] += held[1].f
+    held[1].tags += [held[1].f]
+  }
+  for cell in held {
+    console.print(f"{cell.f} {cell.tags}")
+  }
+  by_name["a"] += [[3]]
+  console.print(f"{by_name["a"]}")
+}

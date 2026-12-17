@@ -413,7 +413,7 @@ use stored.layout.{
   FunctionLayout,
   Interface,
   PlacedType,
-  callable_interfaces,
+  callable_interface,
   function_layouts,
   constant_value_start,
   impl_type_parameters,
@@ -682,6 +682,12 @@ type Lowering = {
   needs_tag: Set[Id],
   /// The layouts of the functions of each top-level definition, by the definition's key: made for the whole index before the waves (`fill_tables`), then only read.
   layouts: Dict[Id, []FunctionLayout] = Dict {},
+  /// `field_types` of each type definition, by its key: made before the waves (`fill_tables`), then only read.
+  field_places: Dict[Id, Dict[Id, PlacedType]] = Dict {},
+  /// The bytes each type definition that asks for `align N` lies on, by its key (`alignment_of`): made before the waves, then only read.
+  aligned: Dict[Id, usize] = Dict {},
+  /// Each definition that is a refinement, by its key (`refinement_home`): made before the waves, then only read.
+  refined: Dict[Id, Home] = Dict {},
   /// `held_words` of each type definition written bare, by depth then by key: made before the waves (`fill_tables`) for the attempt's `tagged`, then only read.
   held: []Dict[Id, usize] = [],
   /// The kinds and release routines the instances lowered before this one found, read along `kinds` and `released`, which hold this instance's own.
@@ -738,6 +744,8 @@ type Lowering = {
   kind_keys: Dict[u64, KindKey] = Dict {},
   /// `BatchTypes.field_slots` of the batches merged so far in this attempt.
   field_slots: Dict[(TypeIdentity, ModulePath), []FieldSlot] = Dict {},
+  /// `member_slots` the batches merged so far worked out, as `BatchTypes` keys them.
+  member_slots: Dict[(TypeIdentity, Id?), []FieldSlot] = Dict {},
   /// `BatchTypes.member_shapes` of the batches merged so far in this attempt.
   member_shapes: Dict[TypeIdentity, []MemberShape] = Dict {},
   /// What the batch being lowered adds to `types`, kept from one of its instances to the next.
@@ -762,6 +770,8 @@ type BatchTypes = {
   kind_keys: Dict[u64, KindKey] = Dict {},
   /// `field_place`'s slots of each concrete record type, by its identity and the module reading it.
   field_slots: Dict[(TypeIdentity, ModulePath), []FieldSlot] = Dict {},
+  /// `member_slots` of each concrete record type, or member of a sum, by its identity and the member.
+  member_slots: Dict[(TypeIdentity, Id?), []FieldSlot] = Dict {},
   /// `member_shapes` of each sum type `tag_in` reads a tag of, by its identity.
   member_shapes: Dict[TypeIdentity, []MemberShape] = Dict {},
   /// `closed_read` of each type read from the stored trees that substitution leaves as it is, by its place: the same under any bindings that bind no number.
@@ -953,18 +963,31 @@ fn lowered_again(l: Lowering, instance: Instance) -> Bool {
   }
   match instance.kind {
     DynamicInstance { .. } => true,
-    EqualInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    HashInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    OrderInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    LessInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    ShowInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    ReleaseInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    UniqueInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    UniqueCopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    CopyInstance { subject } => type_mentions(type_: subject, keys: l.replay_types),
-    TextInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
-    WalkInstance { subject, .. } => type_mentions(type_: subject, keys: l.replay_types),
+    EqualInstance { subject } => subject_reached(l, subject),
+    HashInstance { subject } => subject_reached(l, subject),
+    OrderInstance { subject } => subject_reached(l, subject),
+    LessInstance { subject } => subject_reached(l, subject),
+    ShowInstance { subject } => subject_reached(l, subject),
+    ReleaseInstance { subject } => subject_reached(l, subject),
+    UniqueInstance { subject } => subject_reached(l, subject),
+    UniqueCopyInstance { subject } => subject_reached(l, subject),
+    CopyInstance { subject } => subject_reached(l, subject),
+    TextInstance { subject, .. } => subject_reached(l, subject),
+    WalkInstance { subject, .. } => subject_reached(l, subject),
     _ => false,
+  }
+}
+
+/// Whether the layout of a generated routine's subject may have changed: it names one of `replay_types`, or is a contract a type that names one implements, whose value the routine takes as the type its tag says.
+fn subject_reached(l: Lowering, subject: Expression) -> Bool {
+  if type_mentions(type_: subject, keys: l.replay_types) {
+    return true
+  }
+  match head_key(subject) {
+    Some(key) => (l.index.impls.get(key) or []).any(
+      candidate -> type_mentions(type_: candidate.target, keys: l.replay_types),
+    ),
+    None => false,
   }
 }
 
@@ -1102,7 +1125,7 @@ fn small_literal(mut l: Lowering, iterable: Expression) -> Bool {
 fn given_frozen_region(mut l: Lowering, expression: Expression) -> Bool {
   match expression.form {
     Call { target: Static { .. }, arguments } => {
-      region := core_key(index: l.index, name: "core:memory.FrozenRegion")
+      region := l.index.core.frozen_region
       for argument in arguments {
         if same_key(left: head_key(concrete(mut l, type_: argument.value.type_)), right: region) {
           return true
@@ -1117,11 +1140,8 @@ fn given_frozen_region(mut l: Lowering, expression: Expression) -> Bool {
 /// Whether an expression's type is a range of core's.
 fn ranged(mut l: Lowering, expression: Expression) -> Bool {
   head_of := head_key(concrete(mut l, type_: expression.type_))
-  same_key(left: head_of, right: core_key(index: l.index, name: "core:collections.Range"))
-    || same_key(
-      left:  head_of,
-      right: core_key(index: l.index, name: "core:collections.RangeInclusive"),
-    )
+  same_key(left: head_of, right: l.index.core.range)
+    || same_key(left: head_of, right: l.index.core.range_inclusive)
 }
 
 /// Whether a range's record literal has integer literal ends at most `SMALL_LITERAL` apart.
@@ -1223,9 +1243,9 @@ fn released_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// Whether a type is core's `List[T]`, `Buffer[T]` or `Array[T, size]`: one block of a count of items, a room (an array's length) and the items, its release letting go of the items up to the count.
 fn holds_items(l: Lowering, type_: Expression) -> Bool {
-  is_core(l, type_, name: "core:collections.List")
-    || is_core(l, type_, name: "core:collections.Buffer")
-    || is_core(l, type_, name: "core:collections.Array")
+  is_core(type_, core: l.index.core.list)
+    || is_core(type_, core: l.index.core.buffer)
+    || is_core(type_, core: l.index.core.array)
 }
 
 /// The type the release routine `release` is of, when a type asked for it.
@@ -1400,7 +1420,7 @@ fn sum_tag(mut l: Lowering, mut f: Frame, value: ValueIndex, shapes: []MemberSha
 
 /// The tag of `None`, the one atom beside a member held as its payload.
 fn none_tag(l: Lowering) -> Int {
-  match core_key(index: l.index, name: "core:types.None") {
+  match l.index.core.none_atom {
     Some(key) => match entry_of(index: l.index, key) {
       Some(AtomEntry { tag, .. }) => tag,
       _ => 0,
@@ -1923,8 +1943,8 @@ fn own_machine_type(mut l: Lowering, type_: Expression?) -> ValueType {
 
 /// The value type of `simd`'s `Vector[S, lanes]` or `Mask[S, lanes]` (SPEC.md 12.13): `lanes` lanes, or with `lanes` left out the target's width, 128 bits over `S`'s (arm64 NEON). None for another type, or for lanes of a type no vector holds.
 fn vector_value_type(mut l: Lowering, type_: Expression) -> ValueType? {
-  is_mask := is_core(l, type_, name: "core:simd.Mask")
-  if !is_mask && !is_core(l, type_, name: "core:simd.Vector") {
+  is_mask := is_core(type_, core: l.index.core.mask)
+  if !is_mask && !is_core(type_, core: l.index.core.vector) {
     return None
   }
   arguments := type_arguments(type_)
@@ -1969,9 +1989,9 @@ fn scalar_lane(l: Lowering, type_: Expression) -> Lane? {
     },
     None => {},
   }
-  if is_core(l, type_, name: "core:numbers.f32") {
+  if is_core(type_, core: l.index.core.float32) {
     FloatLane { width: 32 }
-  } else if is_core(l, type_, name: "core:numbers.f64") {
+  } else if is_core(type_, core: l.index.core.float64) {
     FloatLane { width: 64 }
   } else {
     None
@@ -2265,18 +2285,18 @@ fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
 
 /// Whether a type's values are `Bool`'s, 0 or 1 in a word: `Bool`, or one of its atoms `True` and `False`, which a literal's type may be where a type argument is inferred from it.
 fn held_as_bool(l: Lowering, type_: Expression) -> Bool {
-  is_core(l, type_, name: "core:types.Bool")
-    || is_core(l, type_, name: "core:types.True")
-    || is_core(l, type_, name: "core:types.False")
+  is_core(type_, core: l.index.core.bool)
+    || is_core(type_, core: l.index.core.true_atom)
+    || is_core(type_, core: l.index.core.false_atom)
 }
 
 /// The memory format of a float type narrower than a word, as `FloatRounded` numbers them: 16 for `f16`, 17 for `bf16`, 32 for `f32`; `None` for any other type.
 fn float_memory_format(l: Lowering, type_: Expression) -> usize? {
-  if is_core(l, type_, name: "core:numbers.f32") {
+  if is_core(type_, core: l.index.core.float32) {
     32
-  } else if is_core(l, type_, name: "core:numbers.f16") {
+  } else if is_core(type_, core: l.index.core.float16) {
     16
-  } else if is_core(l, type_, name: "core:numbers.bf16") {
+  } else if is_core(type_, core: l.index.core.brain_float16) {
     17
   } else {
     None
@@ -2787,6 +2807,28 @@ fn slots_of_fields(mut l: Lowering, fields: []RecordField) -> []FieldSlot {
   record_slots(mut l, types)
 }
 
+/// `slots_held` of the fields of types `types` of the concrete type `record`, or of its member `member`: worked out once a batch.
+fn member_slots(
+  mut l: Lowering,
+  record: Expression,
+  member: Id?,
+  types: []Expression,
+) -> []FieldSlot {
+  key := (identity_of(record), member)
+  match l.member_slots.get(key) {
+    Some(known) => return known,
+    None => {},
+  }
+  match l.batch.member_slots.get(key) {
+    Some(known) => return known,
+    None => {},
+  }
+  written := record_slots(mut l, types)
+  found := slots_held(mut l, record, slots: written)
+  mut l.batch.member_slots.insert(key, value: found)
+  found
+}
+
 /// The slots of a record's fields, `inline` when the record is held inline.
 fn slots_held(mut l: Lowering, record: Expression, slots: []FieldSlot) -> []FieldSlot {
   if inline_record(mut l, type_: record) {
@@ -2967,14 +3009,11 @@ fn make_record_block(
 
 /// The bytes a type's values lie on, written `align N` after its definition (SPEC.md 10.2): 0 for one that asks for none, or whose `align` checking refused.
 fn alignment_of(l: Lowering, type_: Expression) -> usize {
+  if l.aligned.len() == 0 {
+    return 0
+  }
   match head_key(type_) {
-    Some(key) => match entry_of(index: l.index, key) {
-      Some(TypeEntry { definition, .. }) => match alignment_bytes(index: l.index, top: definition) {
-        Ok(bytes) => usize(bytes) except 0,
-        Err(_) => 0,
-      },
-      _ => 0,
-    },
+    Some(key) => l.aligned.get(key) or 0,
     None => 0,
   }
 }
@@ -3059,7 +3098,7 @@ fn wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper {
   }
   held := word_wrapper_of(mut l, member, payload)
   if held is InBlock
-    && same_key(left: member, right: core_key(index: l.index, name: "core:types.Some"))
+    && same_key(left: member, right: l.index.core.some_member)
     && pair_payload(mut l, payload) {
     return InPair
   }
@@ -3107,7 +3146,7 @@ fn pair_of_plain(mut l: Lowering, plain: Expression) -> Expression? {
     return None
   }
   payload := type_arguments(plain).get(0)?
-  some := core_key(index: l.index, name: "core:types.Some")?
+  some := l.index.core.some_member?
   if wrapper_of(mut l, member: some, payload) is InPair {
     payload
   } else {
@@ -3127,7 +3166,7 @@ fn word_wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper 
     return InBlock
   }
   plain := without_names(index: l.index, type_: payload)
-  if same_key(left: member, right: core_key(index: l.index, name: "core:types.Some"))
+  if same_key(left: member, right: l.index.core.some_member)
     && always_block(mut l, type_: plain)
     && !l.boxed.contains(type_key(plain, table: l.index.table)) {
     return AsPointer
@@ -3137,7 +3176,7 @@ fn word_wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper 
   if atoms_only(mut l, type_: payload_sum) {
     return InWord { signed: false }
   }
-  if same_key(left: member, right: core_key(index: l.index, name: "core:types.Some")) {
+  if same_key(left: member, right: l.index.core.some_member) {
     if payload_in_word(mut l, type_: payload_sum)
       && !l.boxed.contains(payload_layout_key(l, payload: concrete_payload)) {
       return AsPayload
@@ -3169,7 +3208,7 @@ fn always_block(mut l: Lowering, type_: Expression) -> Bool {
     },
     None => {},
   }
-  if is_core(l, type_, name: "core:text.String") {
+  if is_core(type_, core: l.index.core.string) {
     return true
   }
   if holds_items(l, type_) {
@@ -3368,8 +3407,37 @@ fn pair_field(mut l: Lowering, type_: Expression, depth: usize) -> Bool {
   if words == 1 {
     return true
   }
-  some := core_key(index: l.index, name: "core:types.Some") or { return false }
+  some := l.index.core.some_member or { return false }
   word_wrapper_of(mut l, member: some, payload) is InBlock
+}
+
+/// Adds to the tables what a type's definition says of its fields, its alignment and what it refines.
+fn note_type_definition(mut l: Lowering, key: Id, module: ModulePath, definition: Definition) {
+  match definition.form {
+    TypeDefinition { value, align, .. } => {
+      if align is Some(_) {
+        bytes := match alignment_bytes(index: l.index, top: definition) {
+          Ok(found) => usize(found) except 0,
+          Err(_) => 0,
+        }
+        if bytes > 0 {
+          mut l.aligned.insert(key, value: bytes)
+        }
+      }
+      if value.form is Refinement && l.index.core.array != Some(key) {
+        mut l.refined.insert(key, value: Home { module, top: definition, method: 0 })
+      }
+    },
+    _ => {},
+  }
+  if l.field_places.get(definition.id) is None {
+    mut l.field_places.insert(key: definition.id, value: field_types(definition))
+  }
+}
+
+/// Where each field of the type defined by `top` is written, by the field's id.
+fn placed_fields(l: Lowering, top: Definition) -> Dict[Id, PlacedType] {
+  l.field_places.get(top.id) or field_types(top)
 }
 
 /// Fills the tables lowering reads for the whole program before its waves: `held_words` of each type definition written bare at each depth, deepest first so that each depth reads the one below it, and the layouts of each top-level definition with functions.
@@ -3377,8 +3445,9 @@ fn fill_tables(mut l: Lowering) {
   mut types: []Id = []
   for (key, entry) in l.index.entries.items() {
     match entry {
-      TypeEntry { .. } => {
+      TypeEntry { module, definition, .. } => {
         mut types.push(key)
+        note_type_definition(mut l, key, module, definition)
       },
       FunctionEntry { home } | ContractMethodEntry { home, .. } | ConstantEntry { home } | ForeignEntry { home, .. } => {
         top := home.top.id
@@ -3543,7 +3612,7 @@ fn owned_releases(l: Lowering) -> Set[String] {
   for released in [l.released, l.earlier.released] {
     for name in released.keys() {
       match released.get(name) {
-        Some(subject) => if is_core(l, type_: subject, name: "core:memory.Owned") {
+        Some(subject) => if is_core(type_: subject, core: l.index.core.owned) {
           mut found.insert(name)
         },
         None => {},
@@ -3590,7 +3659,7 @@ fn inline_limit() -> usize {
 
 /// How many elements a `[n]T` holds in place, one word each (SPEC.md 12.6): `n` when `T` is one plain word (`plain_element`), `n` is from 2 to `inline_limit`, and no generic type, tuple, function or sum of the program holds the array (`boxed`); 0 for any other type, whose values are records in blocks.
 fn inline_array_length(mut l: Lowering, type_: Expression) -> usize where it <= inline_limit() {
-  if !is_core(l, type_, name: "core:collections.Array") {
+  if !is_core(type_, core: l.index.core.array) {
     return 0
   }
   arguments := type_arguments(type_)
@@ -3626,10 +3695,8 @@ fn plain_element(mut l: Lowering, type_: Expression) -> Bool {
     },
     None => {},
   }
-  for name in ["core:numbers.f16", "core:numbers.f32", "core:numbers.f64", "core:numbers.bf16"] {
-    if is_core(l, type_, name) {
-      return true
-    }
+  if is_core_float(index: l.index, type_) {
+    return true
   }
   atoms_only(mut l, type_)
 }
@@ -3772,10 +3839,8 @@ fn plain_scalar(mut l: Lowering, type_: Expression, depth: usize) -> Bool {
   if integer_name(index: l.index, type_: plain) is Some(_) {
     return true
   }
-  for name in ["core:numbers.f16", "core:numbers.f32", "core:numbers.f64", "core:numbers.bf16"] {
-    if is_core(l, type_: plain, name) {
-      return true
-    }
+  if is_core_float(index: l.index, type_: plain) {
+    return true
   }
   atoms_only(mut l, type_: plain) || held_inline(mut l, type_: plain, depth: depth + 1)
 }
@@ -3789,8 +3854,7 @@ fn payload_in_word(mut l: Lowering, type_: Expression) -> Bool {
     None => {},
   }
   key := head_key(type_) or { return false }
-  if atoms_only(mut l, type_)
-    || same_key(left: key, right: core_key(index: l.index, name: "core:types.Option")) {
+  if atoms_only(mut l, type_) || same_key(left: key, right: l.index.core.option) {
     return false
   }
   none := none_tag(l)
@@ -3929,12 +3993,12 @@ fn note_held_in_types(mut l: Lowering, type_: Expression) {
 
 /// `note_several_words` for each part of a type, but a value of several words held in place by a list or its buffer (an item of its words, `list_item`), a function (a parameter or its result, in registers), a tuple or a sum's member (`element_slots`, `InAggregateBlock`), whose own parts alone are looked into; and an option held in place as a pair by a dict or a set, whose own parts alone are looked into.
 fn note_parts(mut l: Lowering, type_: Expression, depth: usize) {
-  items_in_place := ["core:collections.Dict", "core:collections.Set"].any(
-    name -> is_core(l, type_, name),
-  )
+  items_in_place := is_core(type_, core: l.index.core.dict)
+    || is_core(type_, core: l.index.core.set_type)
   in_blocks := holds_parts_in_blocks(l, type_)
     || type_.form is FunctionType { .. }
-    || ["core:collections.List", "core:collections.Buffer"].any(name -> is_core(l, type_, name))
+    || is_core(type_, core: l.index.core.list)
+    || is_core(type_, core: l.index.core.buffer)
   for part in type_parts(type_) {
     if in_blocks {
       note_held_in_place(mut l, type_: part, depth)
@@ -4475,12 +4539,12 @@ fn ignores_type_arguments(l: Lowering, key: Id, home: Home) -> Bool {
   }
   name := name_of(index: l.index, key)
   match home.top.form {
-    Impl { target, .. } => if is_core(l, type_: target, name: "core:collections.List") {
+    Impl { target, .. } => if is_core(type_: target, core: l.index.core.list) {
       ["len", "item", "loop_item"].contains(name)
     } else {
       name == "len"
-        && (is_core(l, type_: target, name: "core:collections.Dict")
-          || is_core(l, type_: target, name: "core:collections.Set"))
+        && (is_core(type_: target, core: l.index.core.dict)
+          || is_core(type_: target, core: l.index.core.set_type))
     },
     _ => ["empty_list", "grown"].contains(name),
   }
@@ -4493,8 +4557,7 @@ fn moves_items_only(l: Lowering, key: Id, home: Home) -> Bool {
   }
   name := name_of(index: l.index, key)
   match home.top.form {
-    Impl { target, .. } => is_core(l, type_: target, name: "core:collections.List")
-      && name == "push",
+    Impl { target, .. } => is_core(type_: target, core: l.index.core.list) && name == "push",
     _ => name == "copied",
   }
 }
@@ -4576,10 +4639,10 @@ fn call_foreign(
 /// The C scalar a value of a type crosses as (SPEC.md 11.1): a machine integer, a float, `Bool`, or a handle (a `distinct` type over core's `Ptr`, or over another that crosses).
 fn c_scalar(mut l: Lowering, declared: Expression) -> CScalar? {
   type_ := without_names(index: l.index, type_: concrete(mut l, type_: declared))
-  if is_core(l, type_, name: "core:foreign.Ptr") {
+  if is_core(type_, core: l.index.core.ptr) {
     return CPointer
   }
-  if is_core(l, type_, name: "core:types.Bool") {
+  if is_core(type_, core: l.index.core.bool) {
     return CBoolean
   }
   match integer_name(index: l.index, type_) {
@@ -4591,16 +4654,16 @@ fn c_scalar(mut l: Lowering, declared: Expression) -> CScalar? {
     },
     None => {},
   }
-  if is_core(l, type_, name: "core:numbers.f64") {
+  if is_core(type_, core: l.index.core.float64) {
     return CFloat { width: 64 }
   }
-  if is_core(l, type_, name: "core:numbers.f32") {
+  if is_core(type_, core: l.index.core.float32) {
     return CFloat { width: 32 }
   }
-  if is_core(l, type_, name: "core:numbers.f16") {
+  if is_core(type_, core: l.index.core.float16) {
     return CFloat { width: 16 }
   }
-  if is_core(l, type_, name: "core:numbers.bf16") {
+  if is_core(type_, core: l.index.core.brain_float16) {
     return CBrainFloat
   }
   match head_key(type_) {
@@ -4618,7 +4681,7 @@ fn c_scalar(mut l: Lowering, declared: Expression) -> CScalar? {
 /// Whether a type is `Option[H]` of a handle `H`: a pointer that may be `NULL`.
 fn optional_handle(mut l: Lowering, declared: Expression) -> Bool {
   type_ := concrete(mut l, type_: declared)
-  is_core(l, type_, name: "core:types.Option")
+  is_core(type_, core: l.index.core.option)
     && match type_arguments(type_).get(0) {
       Some(held) => c_scalar(mut l, declared: held) is Some(CPointer),
       None => false,
@@ -4760,7 +4823,7 @@ fn call_extern(
     given := ValueIndex(position)
     type_ := concrete(mut l, type_: parameter.type_)
     note_crossing(mut l, type_, depth: 0)
-    if is_core(l, type_, name: "core:collections.Array") {
+    if is_core(type_, core: l.index.core.array) {
       name := if parameter.mode is Mutable {
         "writable_elements_address"
       } else {
@@ -4829,13 +4892,13 @@ fn call_extern(
           },
         },
       }
-    } else if is_core(l, type_: parameter.type_, name: "core:foreign.CString") {
+    } else if is_core(type_: parameter.type_, core: l.index.core.cstring) {
       routine := core_routine(mut l, name: "core:foreign.c_string_argument", arguments: [])
       copy := emit_call_named(b: mut f.builder, gives: Word, function: routine, arguments: [given])
       address := foreign_call(mut l, mut f, symbol: "strata_text_address", arguments: [copy])
       mut words.push(address)
       mut passings.push(ByValue(CPointer))
-    } else if is_core(l, type_: without_names(index: l.index, type_), name: "core:text.String") {
+    } else if is_core(type_: without_names(index: l.index, type_), core: l.index.core.string) {
       address := foreign_call(mut l, mut f, symbol: "strata_text_address", arguments: [given])
       mut words.push(address)
       mut passings.push(ByValue(CPointer))
@@ -4870,21 +4933,21 @@ fn call_extern(
     position += 1
   }
   whole := concrete(mut l, type_: declared)
-  in_result := is_core(l, type_: whole, name: "core:types.Result")
+  in_result := is_core(type_: whole, core: l.index.core.result)
   given_type := if in_result {
     type_arguments(whole).get(0) or unknown_type()
   } else {
     whole
   }
-  written_given := if is_core(l, type_: declared, name: "core:types.Result") {
+  written_given := if is_core(type_: declared, core: l.index.core.result) {
     type_arguments(declared).get(0) or unknown_type()
   } else {
     declared
   }
-  is_c_string := is_core(l, type_: written_given, name: "core:foreign.CString")
-  is_optional_text := is_core(l, type_: given_type, name: "core:types.Option")
+  is_c_string := is_core(type_: written_given, core: l.index.core.cstring)
+  is_optional_text := is_core(type_: given_type, core: l.index.core.option)
     && match type_arguments(given_type).get(0) {
-      Some(held) => is_core(l, type_: held, name: "core:foreign.CString"),
+      Some(held) => is_core(type_: held, core: l.index.core.cstring),
       None => false,
     }
   is_optional := optional_handle(mut l, declared: given_type)
@@ -5071,7 +5134,7 @@ fn trusts_its_result(_home: Home) -> Bool {
 }
 
 fn interface_at(_home: Home) -> Interface? {
-  callable_interfaces(_home.top).get(_home.method)
+  callable_interface(_home.top, method: _home.method)
 }
 
 /// The layout of the function at `home`: its top-level definition's layouts are made once per lowering.
@@ -5145,12 +5208,20 @@ fn request_generated(
   )
 }
 
-/// Whether a type is the one core declares with a name: `is_core(mut l, type, "core:text.String")`.
-fn is_core(l: Lowering, type_: Expression, name: String) -> Bool {
+/// Whether a type is the one core declares with the key `core`: `is_core(type_, core: l.index.core.string)`.
+fn is_core(type_: Expression, core: Id?) -> Bool {
   match head_key(type_) {
-    Some(key) => Some(key) == core_key(index: l.index, name),
+    Some(key) => core == Some(key),
     None => false,
   }
+}
+
+/// Whether a type is one of core's float types.
+fn is_core_float(index: Index, type_: Expression) -> Bool {
+  is_core(type_, core: index.core.float64)
+    || is_core(type_, core: index.core.float32)
+    || is_core(type_, core: index.core.float16)
+    || is_core(type_, core: index.core.brain_float16)
 }
 
 /// Whether a key is of core's module `module`, a name with no dot.
@@ -5162,17 +5233,17 @@ fn in_core_module(index: Index, key: Id, module: String) -> Bool {
 /// The hash of a value of a type, a word that is never negative.
 fn hash_value(mut l: Lowering, mut f: Frame, given: Expression, value: ValueIndex) -> ValueIndex {
   type_ := without_names(index: l.index, type_: given)
-  if is_core(l, type_, name: "core:text.String") {
+  if is_core(type_, core: l.index.core.string) {
     return foreign_call(mut l, mut f, symbol: "strata_text_hash", arguments: [value])
   }
   if integer_name(index: l.index, type_) is Some(_) || is_float(mut l, type_) {
     seed := constant(b: mut f.builder, value: 17)
     return foreign_call(mut l, mut f, symbol: "strata_hash_mix", arguments: [seed, value])
   }
-  if is_core(l, type_, name: "core:numbers.Int") {
+  if is_core(type_, core: l.index.core.int) {
     return numbers_call(mut l, mut f, name: "int_hash", arguments: [value])
   }
-  match core_key(index: l.index, name: "core:numbers.Hash") {
+  match l.index.core.hash {
     Some(key) => call_method(
       mut l,
       mut f,
@@ -5279,7 +5350,7 @@ fn lower_hash_instance(mut l: Lowering, instance: Instance, subject: Expression)
   }
   seed := constant(b: mut f.builder, value: 7)
   total := kept(mut f, value: seed)
-  if is_core(l, type_: subject, name: "core:collections.List") {
+  if is_core(type_: subject, core: l.index.core.list) {
     element := type_arguments(subject)
     length := core_routine(mut l, name: "core:collections.List.len", arguments: element)
     item := core_routine(mut l, name: "core:collections.List.item", arguments: element)
@@ -5448,9 +5519,8 @@ fn lower_dynamic_instance(mut l: Lowering, instance: Instance, implemented: Id, 
   )
   gives_never := match interface_at(instance.home) {
     Some(interface) => is_core(
-      l,
       type_: without_names(index: l.index, type_: interface.result),
-      name:  "core:types.Never",
+      core:  l.index.core.never,
     ),
     None => false,
   }
@@ -5547,23 +5617,23 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
     _ => {},
   }
   for (collection, empty) in [
-    ("core:collections.List", "core:collections.empty_list"),
-    ("core:collections.Dict", "core:collections.empty_dict"),
-    ("core:collections.Set", "core:collections.empty_set"),
+    (l.index.core.list, "core:collections.empty_list"),
+    (l.index.core.dict, "core:collections.empty_dict"),
+    (l.index.core.set_type, "core:collections.empty_set"),
   ] {
-    if is_core(l, type_, name: collection) {
+    if is_core(type_, core: collection) {
       routine := core_routine(mut l, name: empty, arguments: type_arguments(type_))
       return emit_call_named(b: mut f.builder, gives: Word, function: routine, arguments: [])
     }
   }
-  if is_core(l, type_, name: "core:types.Option") {
+  if is_core(type_, core: l.index.core.option) {
     tag := core_tag(mut l, name: "core:types.None")
     return atom_of(mut l, mut f, tag, type_: type_)
   }
-  if is_core(l, type_, name: "core:types.Bool") {
+  if is_core(type_, core: l.index.core.bool) {
     return constant(b: mut f.builder, value: 0)
   }
-  if is_core(l, type_, name: "core:types.Result") {
+  if is_core(type_, core: l.index.core.result) {
     parts := type_arguments(type_)
     held := parts.get(0) or unknown_type()
     unit := match held.form {
@@ -5578,16 +5648,16 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
     failure := without_names(index: l.index, type_: parts.get(1) or unknown_type())
     problem := zero_value(mut l, mut f, type_: failure)?
     tag := core_tag(mut l, name: "core:types.Err")
-    layout := match core_key(index: l.index, name: "core:types.Err") {
+    layout := match l.index.core.err_member {
       Some(member) => wrapper_of(mut l, member, payload: failure),
       None => InBlock,
     }
     return wrap(mut l, mut f, tag, value: problem, held: layout)
   }
-  if is_core(l, type_, name: "core:text.String") {
+  if is_core(type_, core: l.index.core.string) {
     return text_address(mut l, mut f, text: "")
   }
-  if is_core(l, type_, name: "core:numbers.Int") {
+  if is_core(type_, core: l.index.core.int) {
     return int_constant(mut f, value: 0)
   }
   if integer_name(index: l.index, type_) is Some(_) {
@@ -5668,7 +5738,7 @@ fn lower_less_instance(mut l: Lowering, instance: Instance, subject: Expression)
   held := machine_type(mut l, type_: subject)
   set_parameter_type(b: mut f.builder, position: 1, type_: held)
   set_parameter_type(b: mut f.builder, position: 2, type_: held)
-  result := match core_key(index: l.index, name: "core:ops.Ord") {
+  result := match l.index.core.ord {
     Some(key) => call_method(
       mut l,
       mut f,
@@ -5729,9 +5799,9 @@ fn add_word_text(
 ) {
   held := typed(mut l, mut f, value: loaded, type_)
   shown := if debug {
-    core_key(index: l.index, name: "core:text.Debug")
+    l.index.core.debug
   } else {
-    core_key(index: l.index, name: "core:text.Display")
+    l.index.core.display
   }
   method := if debug {
     "debug"
@@ -5828,7 +5898,7 @@ fn lower_show_instance(mut l: Lowering, instance: Instance, subject: Expression)
   f.builder.result_kind = leaf_kind(mut l)
   set_parameter_type(b: mut f.builder, position: 1, type_: machine_type(mut l, type_: subject))
   set_kind(b: mut f.builder, value: 1, kind: kind_of(mut l, given: subject))
-  result := match core_key(index: l.index, name: "core:text.Debug") {
+  result := match l.index.core.debug {
     Some(key) => call_method(
       mut l,
       mut f,
@@ -5860,11 +5930,11 @@ fn show_value(mut l: Lowering, mut f: Frame, subject: Expression) -> ValueIndex 
 /// The `Debug` text of one of core's collections, as its literal: core's function for it, given how to show its elements. `None` for any other type.
 fn collection_text(mut l: Lowering, mut f: Frame, subject: Expression) -> ValueIndex? {
   parts := type_arguments(subject)
-  function := if is_core(l, type_: subject, name: "core:collections.List") {
+  function := if is_core(type_: subject, core: l.index.core.list) {
     "shown_list"
-  } else if is_core(l, type_: subject, name: "core:collections.Dict") {
+  } else if is_core(type_: subject, core: l.index.core.dict) {
     "shown_dict"
-  } else if is_core(l, type_: subject, name: "core:collections.Set") {
+  } else if is_core(type_: subject, core: l.index.core.set_type) {
     "shown_set"
   } else {
     return None
@@ -6103,7 +6173,7 @@ fn impl_applies(l: Lowering, implemented: Id, candidate: ImplEntry, subject: Exp
 
 /// Whether a `derived impl`'s kind bound takes a type that derives its contract (SPEC.md 6.6): `T: Sum` a sum, `T: Record` any other.
 fn derived_kind_fits(l: Lowering, candidate: ImplEntry, deriving: Id) -> Bool {
-  sum_bound := core_key(index: l.index, name: "core:types.Sum")
+  sum_bound := l.index.core.sum
   over_sums := match candidate.home.top.form {
     Impl { type_parameters, .. } => type_parameters.any(parameter -> parameter.bounds.any(bound -> match bound.form {
       Global { key } => Some(key) == sum_bound,
@@ -6121,10 +6191,19 @@ fn derived_kind_fits(l: Lowering, candidate: ImplEntry, deriving: Id) -> Bool {
   over_sums == is_sum
 }
 
+/// Whether two types are named by different definitions, so are not the same type under any bindings.
+noalloc fn heads_differ(first, second: Expression) -> Bool {
+  match (head_key(first), head_key(second)) {
+    (Some(one), Some(other)) => one != other,
+    _ => false,
+  }
+}
+
 /// Whether an impl of the contract is for the type `subject`.
 fn has_impl(l: Lowering, implemented: Id, subject: Expression) -> Bool {
   for candidate in l.index.impls.get(implemented) or [] {
-    if !impl_applies(l, implemented, candidate, subject) {
+    if heads_differ(first: candidate.target, second: subject)
+      || !impl_applies(l, implemented, candidate, subject) {
       continue
     }
     nodes := impl_type_parameters(candidate.home.top)
@@ -6164,7 +6243,8 @@ fn method_target(
 ) -> MethodTarget {
   subject := without_names(index: l.index, type_: given)
   for candidate in l.index.impls.get(implemented) or [] {
-    if !impl_applies(l, implemented, candidate, subject) {
+    if heads_differ(first: candidate.target, second: subject)
+      || !impl_applies(l, implemented, candidate, subject) {
       continue
     }
     nodes := impl_type_parameters(candidate.home.top)
@@ -6245,7 +6325,7 @@ fn method_target(
   }
   if name == "debug" && !(subject.form is Hole) {
     // a type with no `Debug` of its own is shown by its `Display` when it has one (numbers, `Bool`), else by its structure, its parts by their `Debug`
-    match core_key(index: l.index, name: "core:text.Display") {
+    match l.index.core.display {
       Some(display) => {
         if display != implemented && has_impl(l, implemented: display, subject) {
           return method_target(
@@ -6294,7 +6374,7 @@ fn equal_values(
   type_: Expression,
   left, right: ValueIndex,
 ) -> ValueIndex {
-  match core_key(index: l.index, name: "core:ops.Eq") {
+  match l.index.core.eq {
     Some(key) => {
       call_method(
         mut l,
@@ -6315,21 +6395,7 @@ fn equal_values(
 
 /// The definition a named refinement is, when a type names one: `Natural`, a record declared with a `where`. An array's refinement (its length is its `n`) is an obligation of its makers, `filled_array` and `fixed_of`, which `verify` proves: no array has a check of its own.
 fn refinement_home(l: Lowering, declared: Expression) -> Home? {
-  key := head_key(declared)?
-  if is_core(l, type_: declared, name: "core:collections.Array") {
-    return None
-  }
-  match entry_of(index: l.index, key)? {
-    TypeEntry { module, definition, .. } => match definition.form {
-      TypeDefinition { value, .. } => if value.form is Refinement {
-        Home { module, top: definition, method: 0 }
-      } else {
-        None
-      },
-      _ => None,
-    },
-    _ => None,
-  }
+  l.refined.get(head_key(declared)?)
 }
 
 /// Whether the value in `slot` is in the refinements of a type, as a truth word; nothing for a type that refines nothing. The type is written at node `start` of the definition being walked, or is no node of it (None).
@@ -6728,7 +6794,7 @@ fn field_place(mut l: Lowering, record: Expression, field: Id) -> FieldSlot {
 /// Whether a type is core's `Type`.
 fn is_type_of_types(l: Lowering, type_: Expression) -> Bool {
   match type_.form {
-    Global { key } => core_key(index: l.index, name: "core:types.Type") == Some(key),
+    Global { key } => l.index.core.type_type == Some(key),
     _ => false,
   }
 }
@@ -7427,15 +7493,36 @@ fn reads_compile_time_kept(mut l: Lowering, expression: Expression) -> Bool {
   if compile_time_operand_kept(mut l, expression) {
     return true
   }
-  for child in children(ExpressionNode(expression)) {
-    match child {
-      ExpressionNode(operand) => if compile_time_operand_kept(mut l, expression: operand) {
-        return true
-      },
-      _ => {},
-    }
+  match expression.form {
+    Integer { .. } | Decimal { .. } | Text { .. } | Local { .. } | Global { .. } => false,
+    FieldAccess { record, .. } => compile_time_operand_kept(mut l, expression: record),
+    TupleElement { tuple, .. } => compile_time_operand_kept(mut l, expression: tuple),
+    Call { target, arguments } => {
+      match target {
+        Value { function } => if compile_time_operand_kept(mut l, expression: function) {
+          return true
+        },
+        _ => {},
+      }
+      for argument in arguments {
+        if compile_time_operand_kept(mut l, expression: argument.value) {
+          return true
+        }
+      }
+      false
+    },
+    _ => {
+      for child in children(ExpressionNode(expression)) {
+        match child {
+          ExpressionNode(operand) => if compile_time_operand_kept(mut l, expression: operand) {
+            return true
+          },
+          _ => {},
+        }
+      }
+      false
+    },
   }
-  false
 }
 
 /// `compile_time_operand` through `compile_time_read`.
@@ -7760,7 +7847,7 @@ fn known_arm(
 
 /// The type a `Field` value known while compiling names, which `f.get(record)` gives in a `derived impl` (SPEC.md 6.6): a field of core's `Field` read in each unrolled pass is bound to it, as its variable's binder stands for that type.
 fn field_type_of(l: Lowering, value: KnownValue) -> Expression? {
-  if !is_core(l, type_: value.type_, name: "core:types.Field") {
+  if !is_core(type_: value.type_, core: l.index.core.field_type) {
     return None
   }
   match value.form {
@@ -8429,10 +8516,10 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
         },
         None => {},
       }
-      if is_core(l, type_: concrete(mut l, type_: expression.type_), name: "core:numbers.Real") {
+      if is_core(type_: concrete(mut l, type_: expression.type_), core: l.index.core.real) {
         return lower_real_literal(mut l, mut f, digits: value, exponent: 0)
       }
-      if is_core(l, type_: concrete(mut l, type_: expression.type_), name: "core:numbers.Int") {
+      if is_core(type_: concrete(mut l, type_: expression.type_), core: l.index.core.int) {
         match value {
           Small(number) => if number < 4611686018427387904 {
             int_constant(mut f, value: number)
@@ -8515,7 +8602,18 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
         None => report(mut l, message: "a record literal whose type is not a record"),
       }
       record := concrete(mut l, type_: expression.type_)
-      lower_record(mut l, mut f, record, tag: 0, declared, types, base, given: fields, owner: None)
+      lower_record(
+        mut l,
+        mut f,
+        record,
+        member: None,
+        tag:    0,
+        declared,
+        types,
+        base,
+        given: fields,
+        owner: None,
+      )
     },
     Tuple { elements } => {
       if elements.len() == 0 {
@@ -9409,7 +9507,7 @@ fn may_hold_ref(mut l: Lowering, release: String, mut seen: []String) -> Bool {
     Some(found) => found,
     None => return true,
   }
-  if is_core(l, type_: subject, name: "core:memory.Ref") {
+  if is_core(type_: subject, core: l.index.core.ref) {
     return true
   }
   if holds_items(l, type_: subject) {
@@ -10106,13 +10204,13 @@ fn lower_spawn(
 
 /// `await` of a value of a type (SPEC.md 9.1): a task's value, the values of a list of tasks, or a tuple of what `await` of each element gives.
 fn await_value(mut l: Lowering, mut f: Frame, type_: Expression, value: ValueIndex) -> ValueIndex {
-  if is_core(l, type_, name: "core:task.Task") {
+  if is_core(type_, core: l.index.core.task_type) {
     routine := core_routine(mut l, name: "core:task.awaited", arguments: type_arguments(type_))
     return emit_call_named(b: mut f.builder, gives: Word, function: routine, arguments: [value])
   }
-  if is_core(l, type_, name: "core:collections.List") {
+  if is_core(type_, core: l.index.core.list) {
     element := without_names(index: l.index, type_: type_arguments(type_).get(0) or unknown_type())
-    if is_core(l, type_: element, name: "core:task.Task") {
+    if is_core(type_: element, core: l.index.core.task_type) {
       routine := core_routine(
         mut l,
         name:      "core:task.awaited_all",
@@ -10163,7 +10261,7 @@ fn select_bound(
   operation: Expression,
   outcome: ValueIndex,
 ) -> SlotIndex {
-  made := if is_core(l, type_: operation, name: "core:types.Option") {
+  made := if is_core(type_: operation, core: l.index.core.option) {
     routine := core_routine(
       mut l,
       name:      "core:channel.select_received",
@@ -10184,11 +10282,7 @@ fn lower_select(mut l: Lowering, mut f: Frame, arms: []SelectArm) -> ValueIndex 
   mut number: usize = 0
   for arm in arms {
     given := lower_expression(mut l, mut f, expression: arm.operation)
-    if is_core(
-      l,
-      type_: concrete(mut l, type_: arm.operation.type_),
-      name:  "core:channel.Deadline",
-    ) {
+    if is_core(type_: concrete(mut l, type_: arm.operation.type_), core: l.index.core.deadline) {
       at := emit_load(b: mut f.builder, gives: Word, address: given, offset: 1)
       _ := foreign_call(mut l, mut f, symbol: "strata_select_deadline", arguments: [at])
     }
@@ -10222,7 +10316,7 @@ fn lower_select(mut l: Lowering, mut f: Frame, arms: []SelectArm) -> ValueIndex 
     )
     l.next = bodies.get(number) or 0
     operation := concrete(mut l, type_: arm.operation.type_)
-    if !is_core(l, type_: operation, name: "core:channel.Deadline") {
+    if !is_core(type_: operation, core: l.index.core.deadline) {
       outcome := foreign_call(mut l, mut f, symbol: "strata_select_outcome", arguments: [])
       bound := select_bound(mut l, mut f, operation, outcome)
       match arm.binding {
@@ -10254,7 +10348,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
   mut results: []Expression = []
   for arm in arms {
     given := concrete(mut l, type_: arm.task.type_)
-    if is_core(l, type_: given, name: "core:channel.Deadline") {
+    if is_core(type_: given, core: l.index.core.deadline) {
       deadline := lower_expression(mut l, mut f, expression: arm.task)
       at := emit_load(b: mut f.builder, gives: Word, address: deadline, offset: 1)
       scope_handle := read_slot(mut f, slot: race_slot)
@@ -10392,7 +10486,7 @@ fn closure_release(mut l: Lowering, mut f: Frame, lambda: String, kinds: []Kind)
 /// The default of the field `id` of the type defined at `owner`, lowered in that definition.
 fn lower_field_default(mut l: Lowering, mut f: Frame, owner: Home?, id: Id) -> ValueIndex {
   match owner {
-    Some(home) => match field_types(home.top).get(id) {
+    Some(home) => match placed_fields(l, top: home.top).get(id) {
       Some(placed) => match placed.default {
         Some(default) => {
           return lower_default(
@@ -10419,6 +10513,7 @@ fn lower_record(
   mut l: Lowering,
   mut f: Frame,
   record: Expression,
+  member: Id?,
   tag: Int,
   declared: []Id,
   types: []Expression,
@@ -10439,8 +10534,7 @@ fn lower_record(
     mut expressions.push(field.value)
   }
   operands := lower_operands(mut l, mut f, expressions)
-  field_slots_found := record_slots(mut l, types)
-  slots := slots_held(mut l, record, slots: field_slots_found)
+  slots := member_slots(mut l, record, member, types)
   mut values: []ValueIndex = []
   mut offset: usize = 1
   for id in declared {
@@ -10504,7 +10598,7 @@ fn lower_construct(
     Some(home) => {
       match value.form {
         RecordLiteral { .. } => {
-          placed := field_types(home.top)
+          placed := placed_fields(l, top: home.top)
           payload := payload_type(
             index: l.index,
             type_: concrete(mut l, type_: expression.type_),
@@ -10513,8 +10607,12 @@ fn lower_construct(
           match payload.form {
             RecordType { fields, .. } => {
               written_record := concrete(mut l, type_: expression.type_)
-              written_slots := declared_slots(mut l, fields)
-              field_slots := slots_held(mut l, record: written_record, slots: written_slots)
+              field_slots := member_slots(
+                mut l,
+                record: written_record,
+                member: named,
+                types:  [field.type_ for field in fields],
+              )
               mut offset: usize = 1
               for field in fields {
                 match placed.get(field.id) {
@@ -10621,7 +10719,18 @@ fn build_construct(
           None => {},
         }
         record := concrete(mut l, type_: expression.type_)
-        block := lower_record(mut l, mut f, record, tag, declared, types, base, given, owner)
+        block := lower_record(
+          mut l,
+          mut f,
+          record,
+          member: named,
+          tag,
+          declared,
+          types,
+          base,
+          given,
+          owner,
+        )
         _ := take(mut l)
         block
       },
@@ -10823,7 +10932,7 @@ fn lower_call(
     Static { definition, .. } => match entry_of(index: l.index, key: definition) {
       Some(entry) => match entry {
         FunctionEntry { home } => if l.left_out.contains(every_check())
-          && Some(definition) == core_key(index: l.index, name: "core:errors.panic") {
+          && Some(definition) == l.index.core.panic {
           _ := lower_arguments(mut l, mut f, arguments)
           unreachable_here(mut f)
         } else {
@@ -10874,9 +10983,8 @@ fn lower_call(
           if written.ends_with("get")
             && match arguments.get(0) {
               Some(first) => is_core(
-                l,
                 type_: concrete(mut l, type_: first.value.type_),
-                name:  "core:types.Field",
+                core:  l.index.core.field_type,
               ),
               None => false,
             } {
@@ -10885,9 +10993,8 @@ fn lower_call(
           if (written.ends_with("take") || written.ends_with("set"))
             && match arguments.get(0) {
               Some(first) => is_core(
-                l,
                 type_: concrete(mut l, type_: first.value.type_),
-                name:  "core:types.Field",
+                core:  l.index.core.field_type,
               ),
               None => false,
             } {
@@ -10896,9 +11003,8 @@ fn lower_call(
           if written.ends_with("make")
             && match arguments.get(0) {
               Some(first) => is_core(
-                l,
                 type_: concrete(mut l, type_: first.value.type_),
-                name:  "core:types.Member",
+                core:  l.index.core.member,
               ),
               None => false,
             } {
@@ -10907,9 +11013,8 @@ fn lower_call(
           if written.ends_with("row_of")
             && match arguments.get(0) {
               Some(first) => is_core(
-                l,
                 type_: concrete(mut l, type_: first.value.type_),
-                name:  "core:types.Member",
+                core:  l.index.core.member,
               ),
               None => false,
             } {
@@ -11047,7 +11152,14 @@ fn lower_call(
               unchecked: l.left_out.contains(every_check()),
             ) {
               Some(made) => made,
-              None => lower_primitive(mut l, mut f, name, values),
+              None => match result_machine {
+                Aggregate { words } => if name == "value_of" {
+                  first_word_of(mut f, words, word: values.get(0) or ValueIndex(0))
+                } else {
+                  lower_primitive(mut l, mut f, name, values)
+                },
+                _ => lower_primitive(mut l, mut f, name, values),
+              },
             }
           }
         },
@@ -11205,7 +11317,7 @@ let NARROW_COMPARISONS: []String = ["lt", "le", "gt", "ge", "eq"]
 
 /// Whether an expression's type is `Int`.
 fn int_typed(mut l: Lowering, expression: Expression) -> Bool {
-  is_core(l, type_: concrete(mut l, type_: expression.type_), name: "core:numbers.Int")
+  is_core(type_: concrete(mut l, type_: expression.type_), core: l.index.core.int)
 }
 
 /// The call of `Int`'s primitive an expression is, if it is one.
@@ -11296,7 +11408,7 @@ fn refined_range(mut l: Lowering, type_: Expression?) -> IntRange? {
   given := type_?
   match given.form {
     Refinement { base, predicate } => {
-      if !is_core(l, type_: concrete(mut l, type_: base), name: "core:numbers.Int") {
+      if !is_core(type_: concrete(mut l, type_: base), core: l.index.core.int) {
         return None
       }
       bounded(l, predicate, range: IntRange { low: NARROW_LOW - 1, high: NARROW_HIGH + 1 })
@@ -11599,11 +11711,7 @@ fn narrow_binding(
     _ => return None,
   }
   match pattern.type_ {
-    Some(declared) => if !is_core(
-      l,
-      type_: concrete(mut l, type_: declared),
-      name:  "core:numbers.Int",
-    ) {
+    Some(declared) => if !is_core(type_: concrete(mut l, type_: declared), core: l.index.core.int) {
       return None
     },
     None => {},
@@ -12078,6 +12186,16 @@ fn jit_module(path: ModulePath) -> Bool {
     || path.package == "core" && path.path == ["allocator"]
 }
 
+/// `value_of` a word at a type held in `words` words: the word, then zeros, so the value of 0 (an item taken out of its list, `taken_out`) holds nothing in any word.
+fn first_word_of(mut f: Frame, words: usize, word: ValueIndex) -> ValueIndex {
+  zero := constant(b: mut f.builder, value: 0)
+  mut parts := [word]
+  for _ in 1..words {
+    mut parts.push(zero)
+  }
+  emit_assemble(b: mut f.builder, gives: Aggregate { words }, parts)
+}
+
 /// The code of a primitive of core: a word seen as another type, or an integer operation as inline code or a call of core.
 fn lower_primitive(
   mut l: Lowering,
@@ -12268,10 +12386,7 @@ fn out_of_range(mut l: Lowering, mut f: Frame) -> ValueIndex {
   reason := core_tag(mut l, name: "core:numbers.OutOfRange")
   atom := constant(b: mut f.builder, value: reason)
   err_tag := core_tag(mut l, name: "core:types.Err")
-  held := match (
-    core_key(index: l.index, name: "core:types.Err"),
-    core_key(index: l.index, name: "core:numbers.OutOfRange"),
-  ) {
+  held := match (l.index.core.err_member, l.index.core.out_of_range) {
     (Some(member), Some(atom_key)) => wrapper_of(
       mut l,
       member,
@@ -12491,7 +12606,7 @@ fn masked_operation(mut l: Lowering, definition: Id, arguments: []Argument) -> S
   }
   for argument in arguments {
     argument_type := concrete(mut l, type_: argument.value.type_)
-    if is_core(l, type_: argument_type, name: "core:simd.Vector") {
+    if is_core(type_: argument_type, core: l.index.core.vector) {
       return name
     }
   }
@@ -12504,7 +12619,7 @@ fn chunk_read(mut l: Lowering, definition: Id, arguments: []Argument) -> Express
     return None
   }
   for argument in arguments {
-    if is_core(l, type_: concrete(mut l, type_: argument.value.type_), name: "core:simd.Chunk") {
+    if is_core(type_: concrete(mut l, type_: argument.value.type_), core: l.index.core.chunk) {
       return argument.value
     }
   }
@@ -12680,11 +12795,7 @@ fn narrow_index(
   key_parameter := interface.parameters.get(1)?.id?
   for argument in arguments {
     if argument.parameter == receiver
-      && is_core(
-        l,
-        type_: concrete(mut l, type_: argument.value.type_),
-        name:  "core:collections.Dict",
-      ) {
+      && is_core(type_: concrete(mut l, type_: argument.value.type_), core: l.index.core.dict) {
       return None
     }
     if argument.parameter == key_parameter {
@@ -13063,7 +13174,7 @@ fn inline_list_item(mut l: Lowering, key: Id, home: Home, given: []Expression) -
     _ => return None,
   }
   by_range := head_key(type_arguments(contract_).get(0)?) is Some(_)
-  if by_range || !is_core(l, type_: target, name: "core:collections.List") {
+  if by_range || !is_core(type_: target, core: l.index.core.list) {
     return None
   }
   index_type := given.get(0)?
@@ -13641,6 +13752,7 @@ fn lower_pattern(
               mut l,
               mut f,
               record,
+              member: named,
               slot,
               declared,
               types,
@@ -13696,7 +13808,7 @@ fn lower_pattern(
         None => report(mut l, message: "a record pattern whose type is not a record"),
       }
       record := concrete(mut l, type_: pattern.type_)
-      lower_field_patterns(mut l, mut f, record, slot, declared, types, fields, fail)
+      lower_field_patterns(mut l, mut f, record, member: None, slot, declared, types, fields, fail)
       _ := take(mut l)
     },
     TuplePattern { elements } => {
@@ -13918,14 +14030,14 @@ fn lower_field_patterns(
   mut l: Lowering,
   mut f: Frame,
   record: Expression,
+  member: Id?,
   slot: SlotIndex,
   declared: []Id,
   types: []Expression,
   fields: []FieldPattern,
   fail: BlockIndex,
 ) {
-  field_slots_found := record_slots(mut l, types)
-  slots := slots_held(mut l, record, slots: field_slots_found)
+  slots := member_slots(mut l, record, member, types)
   for field in fields {
     mut offset: usize = 0
     mut position: usize = 1
@@ -13983,7 +14095,7 @@ fn lower_element_patterns(
 
 /// The routine of `Allocator.allocate` for an allocator's type, called directly under its block.
 fn allocate_method(mut l: Lowering, subject: Expression) -> String {
-  match core_key(index: l.index, name: "core:allocator.Allocator") {
+  match l.index.core.allocator {
     Some(key) => match method_target(
       mut l,
       implemented:      key,
@@ -14006,7 +14118,7 @@ fn allocate_method(mut l: Lowering, subject: Expression) -> String {
 
 /// Whether an allocator's type gives counted blocks of a heap of its own (`OwnHeap`, SPEC.md 10.3), freed through their page.
 fn owns_heap(l: Lowering, subject: Expression) -> Bool {
-  match core_key(index: l.index, name: "core:allocator.OwnHeap") {
+  match l.index.core.own_heap {
     Some(key) => has_impl(l, implemented: key, subject),
     None => false,
   }
@@ -14014,7 +14126,7 @@ fn owns_heap(l: Lowering, subject: Expression) -> Bool {
 
 /// Whether an allocator's block gives its value counted atomically (`AtomicHeap`, SPEC.md 10.5): `arc`.
 fn counts_atomically(l: Lowering, subject: Expression) -> Bool {
-  match core_key(index: l.index, name: "core:allocator.AtomicHeap") {
+  match l.index.core.atomic_heap {
     Some(key) => has_impl(l, implemented: key, subject),
     None => false,
   }
@@ -14022,7 +14134,7 @@ fn counts_atomically(l: Lowering, subject: Expression) -> Bool {
 
 /// Whether an allocator's block gives its value frozen (`FreezingHeap`, SPEC.md 10.4): a frozen region.
 fn freezes(l: Lowering, subject: Expression) -> Bool {
-  match core_key(index: l.index, name: "core:allocator.FreezingHeap") {
+  match l.index.core.freezing_heap {
     Some(key) => has_impl(l, implemented: key, subject),
     None => false,
   }
@@ -14042,7 +14154,7 @@ fn sealed_frozen(
 
 /// Whether an allocator's type is an arena's (`SealedHeap`, SPEC.md 10.3): its block is sealed and its value leaves it.
 fn is_arena(l: Lowering, subject: Expression) -> Bool {
-  match core_key(index: l.index, name: "core:allocator.SealedHeap") {
+  match l.index.core.sealed_heap {
     Some(key) => has_impl(l, implemented: key, subject),
     None => false,
   }
@@ -14235,7 +14347,7 @@ fn close_routine(mut l: Lowering, type_: Expression?, kind: Kind) -> String? {
     },
     Plain | CountedBy { .. } => {},
   }
-  resource := core_key(index: l.index, name: "core:resource.Resource") or { return None }
+  resource := l.index.core.resource or { return None }
   subject := concrete(mut l, type_: given)
   if !has_impl(l, implemented: resource, subject) {
     return None
@@ -14302,7 +14414,7 @@ fn release_when(mut f: Frame, flag: ValueIndex, set: Bool, value: ValueIndex, ki
 
 /// Whether a function is an impl's `close` of `Resource`.
 fn closes_resource(l: Lowering, home: Home) -> Bool {
-  resource := core_key(index: l.index, name: "core:resource.Resource") or { return false }
+  resource := l.index.core.resource or { return false }
   for candidate in l.index.impls.get(resource) or [] {
     match candidate.methods.get("close") {
       Some(method) => match entry_of(index: l.index, key: method) {
@@ -14534,7 +14646,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
 /// Writes `label = ` and a value's `Debug` text to the standard error, for a kept `dbg` (SPEC.md 2.8).
 fn debug_line(mut l: Lowering, mut f: Frame, label: String, value: ValueIndex, type_: Expression?) {
   subject := concrete(mut l, type_)
-  piece := match core_key(index: l.index, name: "core:text.Debug") {
+  piece := match l.index.core.debug {
     Some(key) => call_method(
       mut l,
       mut f,
@@ -14591,10 +14703,7 @@ fn lower_for(
   subject := concrete(mut l, type_: iterable.type_)
   iterable_start := l.next
   ends := range_ends(mut l, iterable)
-  inclusive := same_key(
-    left:  head_key(subject),
-    right: core_key(index: l.index, name: "core:collections.RangeInclusive"),
-  )
+  inclusive := same_key(left: head_key(subject), right: l.index.core.range_inclusive)
   counted := narrow_counter(mut l, f, pattern, ends, inclusive)
   narrow_count := counted is Some(_)
   mut whole := ValueIndex(0)
@@ -14633,7 +14742,7 @@ fn lower_for(
   mut item := ""
   mut int_counter := false
   mut stride: SlotIndex? = None
-  if same_key(left: head_of, right: core_key(index: l.index, name: "core:simd.Chunks")) {
+  if same_key(left: head_of, right: l.index.core.chunks) {
     fields := record_fields(index: l.index, source: l.source, type_: subject) or []
     field_slots_found := slots_of_fields(mut l, fields)
     slots := slots_held(mut l, record: subject, slots: field_slots_found)
@@ -14655,18 +14764,14 @@ fn lower_for(
       position += 1
     }
     stride = Some(taken)
-  } else if same_key(left: head_of, right: core_key(index: l.index, name: "core:collections.Range"))
-    || same_key(
-      left:  head_of,
-      right: core_key(index: l.index, name: "core:collections.RangeInclusive"),
-    ) {
+  } else if same_key(left: head_of, right: l.index.core.range)
+    || same_key(left: head_of, right: l.index.core.range_inclusive) {
     if is_core(
-      l,
       type_: without_names(
         index: l.index,
         type_: type_arguments(subject).get(0) or unknown_type(),
       ),
-      name:  "core:numbers.Int",
+      core:  l.index.core.int,
     ) {
       int_counter = !narrow_count
     }
@@ -14681,29 +14786,26 @@ fn lower_for(
     } else {
       range_end(mut l, mut f, range: whole, type_: subject, position: 1)
     }
-    if same_key(
-      left:  head_of,
-      right: core_key(index: l.index, name: "core:collections.RangeInclusive"),
-    ) {
+    if same_key(left: head_of, right: l.index.core.range_inclusive) {
       past := counter_step(mut l, mut f, int_counter, value: last)
       _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: limit, value: past)
     } else {
       _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: limit, value: last)
     }
-  } else if same_key(left: head_of, right: core_key(index: l.index, name: "core:collections.List"))
-    || same_key(left: head_of, right: core_key(index: l.index, name: "core:collections.Set"))
-    || same_key(left: head_of, right: core_key(index: l.index, name: "core:collections.Dict")) {
+  } else if same_key(left: head_of, right: l.index.core.list)
+    || same_key(left: head_of, right: l.index.core.set_type)
+    || same_key(left: head_of, right: l.index.core.dict) {
     list = true
     mut element := type_arguments(subject)
     mut items := whole
-    if same_key(left: head_of, right: core_key(index: l.index, name: "core:collections.Set")) {
+    if same_key(left: head_of, right: l.index.core.set_type) {
       listed := core_routine(mut l, name: "core:collections.Set.to_list", arguments: element)
       items = emit_call_named(b: mut f.builder, gives: Word, function: listed, arguments: [whole])
       listed_type := core_type(l, name: "core:collections.List", arguments: element)
       _ := typed(mut l, mut f, value: items, type_: listed_type)
       source = kept(mut f, value: items)
     }
-    if same_key(left: head_of, right: core_key(index: l.index, name: "core:collections.Dict")) {
+    if same_key(left: head_of, right: l.index.core.dict) {
       listed := core_routine(mut l, name: "core:collections.Dict.items", arguments: element)
       items = emit_call_named(b: mut f.builder, gives: Word, function: listed, arguments: [whole])
       element = [Expression { type_: None, form: TupleType { elements: element } }]
@@ -14717,10 +14819,7 @@ fn lower_for(
     _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: zero)
     count := emit_call_named(b: mut f.builder, gives: Word, function: length, arguments: [items])
     _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: limit, value: count)
-  } else if same_key(
-    left:  head_of,
-    right: core_key(index: l.index, name: "core:collections.Array"),
-  ) {
+  } else if same_key(left: head_of, right: l.index.core.array) {
     list = true
     arguments := type_arguments(subject)
     length = core_routine(mut l, name: "core:collections.length_of", arguments)
@@ -14733,10 +14832,7 @@ fn lower_for(
     _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: zero)
     count := emit_call_named(b: mut f.builder, gives: Word, function: length, arguments: [whole])
     _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: limit, value: count)
-  } else if same_key(
-    left:  head_of,
-    right: core_key(index: l.index, name: "core:channel.Receiver"),
-  ) {
+  } else if same_key(left: head_of, right: l.index.core.receiver) {
     // a receiver gives values until its channel has ended (SPEC.md 9.3)
     again := new_block(mut f.builder)
     taken := new_block(mut f.builder)
@@ -15178,7 +15274,7 @@ fn array_parameters(
         parameter.type_
       },
     )
-    if is_core(l, type_, name: "core:collections.Array")
+    if is_core(type_, core: l.index.core.array)
       && (type_arguments(type_).len() == 1
         || concrete_types && inline_array_length(mut l, type_) == 0) {
       mut found.push(node)
@@ -15517,12 +15613,12 @@ fn in_place_write(mut l: Lowering, f: Frame, key: Id, arguments: []Argument) -> 
     return None
   }
   index_type := concrete(mut l, type_: given.get(1)?.type_)
-  if is_core(l, type_: index_type, name: "core:collections.Range") {
+  if is_core(type_: index_type, core: l.index.core.range) {
     return None
   }
   target := core_key(
     index: l.index,
-    name:  if is_core(l, type_: index_type, name: "core:simd.Chunk") {
+    name:  if is_core(type_: index_type, core: l.index.core.chunk) {
       "core:collections.chunk_stored"
     } else {
       "core:collections.put_in_place"
@@ -15802,7 +15898,7 @@ fn range_view(
   mut element := unknown_type()
   for argument in arguments {
     type_ := without_names(index: l.index, type_: concrete(mut l, type_: argument.value.type_))
-    if is_core(l, type_, name: "core:collections.Range") {
+    if is_core(type_, core: l.index.core.range) {
       range_type = type_
     } else {
       element = type_arguments(type_).get(0) or unknown_type()
@@ -15994,7 +16090,7 @@ fn view_parameter(
 
 /// Whether a type is an array whose length is known only while running, `[..]T`.
 fn unsized_array(l: Lowering, type_: Expression) -> Bool {
-  if !is_core(l, type_, name: "core:collections.Array") {
+  if !is_core(type_, core: l.index.core.array) {
     return false
   }
   match type_arguments(type_).get(1) {
@@ -16010,7 +16106,7 @@ fn any_range(mut l: Lowering, arguments: []Argument) -> Bool {
       index: l.index,
       type_: concrete(mut l, type_: argument.value.type_),
     )
-    if is_core(l, type_: argument_type, name: "core:collections.Range") {
+    if is_core(type_: argument_type, core: l.index.core.range) {
       return true
     }
   }
@@ -16436,7 +16532,7 @@ fn comparison_rank(mut l: Lowering, type_: Expression) -> Int where 0 <= it < 3 
   plain := without_names(index: l.index, type_)
   if kind_of(mut l, given: type_) is Plain {
     0
-  } else if is_core(l, type_: plain, name: "core:numbers.Int") {
+  } else if is_core(type_: plain, core: l.index.core.int) {
     1
   } else {
     2
@@ -16972,11 +17068,11 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
     end:  Branch { condition: bit, then: last, otherwise: exit },
     next: last,
   )
-  if is_core(l, type_: subject, name: "core:memory.Ref") {
+  if is_core(type_: subject, core: l.index.core.ref) {
     cut := core_routine(mut l, name: "core:memory.ref_released", arguments: [])
     _ := emit_call_named(b: mut f.builder, gives: Word, function: cut, arguments: [0])
   }
-  if is_core(l, type_: subject, name: "core:memory.MutexToken") {
+  if is_core(type_: subject, core: l.index.core.mutex_token) {
     emptied := core_routine(
       mut l,
       name:      "core:memory.mutex_released",
@@ -17046,7 +17142,7 @@ fn lower_release_instance(mut l: Lowering, instance: Instance, subject: Expressi
 
 /// Whether a type's blocks hold no counted word and need nothing done when freed (not a `Ref`): its release routine frees a block held once (`strata_free`) and leaves the rest to `strata_drop`, with no depth kept, since it calls no other routine.
 fn holds_nothing_counted(mut l: Lowering, subject: Expression) -> Bool {
-  if is_core(l, type_: subject, name: "core:memory.Ref") {
+  if is_core(type_: subject, core: l.index.core.ref) {
     return false
   }
   if holds_items(l, type_: subject) {
@@ -17247,7 +17343,7 @@ fn lower_copy_instance(mut l: Lowering, instance: Instance, subject: Expression)
   found := foreign_call(mut l, mut f, symbol: "strata_copy_found", arguments: [])
   _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot, value: found)
   end_block(b: mut f.builder, end: Jump(exit), next: work)
-  if is_core(l, type_: subject, name: "core:memory.Owned") {
+  if is_core(type_: subject, core: l.index.core.owned) {
     // an `Owned` has one owner, who gives it away (SPEC.md 10.7): in a copy of a value given away its blocks move or are copied and given back as the walk goes (core.pages' `WALK_OWNED_DEPTH`), and the owner's own block holds it no more; a survey of a leaf stops at it, its word 1 put back when the survey ends
     payload_kind := kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type())
     leaf := release_name(payload_kind) == "strata_drop"
@@ -17640,9 +17736,9 @@ fn lower_entry(mut l: Lowering, main: String, home: Home, options: String?, star
     None => unknown_type(),
   }
   mut code := given
-  if is_core(l, type_: result, name: "core:numbers.Int") {
+  if is_core(type_: result, core: l.index.core.int) {
     code = numbers_call(mut l, mut f, name: "int_word", arguments: [given])
-  } else if is_core(l, type_: result, name: "core:types.Result") {
+  } else if is_core(type_: result, core: l.index.core.result) {
     held := kept(mut f, value: given)
     own := tag_of(mut f, value: given)
     err_tag := core_tag(mut l, name: "core:types.Err")
@@ -17665,7 +17761,7 @@ fn lower_entry(mut l: Lowering, main: String, home: Home, options: String?, star
     )
     whole := read_slot(mut f, slot: held)
     payload := emit_load(b: mut f.builder, gives: Word, address: whole, offset: 1)
-    message := match core_key(index: l.index, name: "core:text.Display") {
+    message := match l.index.core.display {
       Some(key) => call_method(
         mut l,
         mut f,
@@ -17907,6 +18003,9 @@ fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
   }
   for (key, slots) in batch.field_slots.items() {
     mut l.field_slots.insert(key, value: slots)
+  }
+  for (key, slots) in batch.member_slots.items() {
+    mut l.member_slots.insert(key, value: slots)
   }
   for (key, shapes) in batch.member_shapes.items() {
     mut l.member_shapes.insert(key, value: shapes)
@@ -19203,6 +19302,8 @@ fn changes_variables(l: Lowering, node: Node) -> Bool {
           return true
         }
       },
+      Integer { .. } | Decimal { .. } | Text { .. } | Local { .. } | Global { .. } => return false,
+      FieldAccess { record, .. } => return changes_variables(l, node: ExpressionNode(record)),
       _ => {},
     },
     _ => {},
@@ -19306,12 +19407,17 @@ fn call_site(function: String, node: usize, routine: String) -> String {
 /// The float type an expression has, by its name in core, when it has one.
 fn float_format(mut l: Lowering, expression: Expression) -> String? {
   declared := concrete(mut l, type_: expression.type_)
-  for name in ["f64", "f32", "f16", "bf16"] {
-    if is_core(l, type_: declared, name: "core:numbers." + name) {
-      return name
-    }
+  if is_core(type_: declared, core: l.index.core.float64) {
+    "f64"
+  } else if is_core(type_: declared, core: l.index.core.float32) {
+    "f32"
+  } else if is_core(type_: declared, core: l.index.core.float16) {
+    "f16"
+  } else if is_core(type_: declared, core: l.index.core.brain_float16) {
+    "bf16"
+  } else {
+    None
   }
-  None
 }
 
 /// The digits of a literal as their decimal text.
@@ -19369,14 +19475,14 @@ fn order_value(
   left, right: ValueIndex,
 ) -> ValueIndex {
   type_ := without_names(index: l.index, type_: given)
-  if is_core(l, type_, name: "core:text.String") {
+  if is_core(type_, core: l.index.core.string) {
     return foreign_call(mut l, mut f, symbol: "strata_text_compare", arguments: [left, right])
   }
   integer := integer_name(index: l.index, type_) is Some(_)
   if integer {
     return foreign_call(mut l, mut f, symbol: "strata_word_order", arguments: [left, right])
   }
-  if is_core(l, type_, name: "core:numbers.Int") {
+  if is_core(type_, core: l.index.core.int) {
     return numbers_call(mut l, mut f, name: "int_order", arguments: [left, right])
   }
   routine := request_generated(
@@ -19455,7 +19561,7 @@ fn lower_order_instance(mut l: Lowering, instance: Instance, subject: Expression
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 2)
   hold_parameters(mut l, mut f, subject)
-  if is_core(l, type_: subject, name: "core:collections.List") {
+  if is_core(type_: subject, core: l.index.core.list) {
     element := type_arguments(subject)
     length := core_routine(mut l, name: "core:collections.List.len", arguments: element)
     item := core_routine(mut l, name: "core:collections.List.item", arguments: element)
@@ -19590,8 +19696,8 @@ fn lower_order_instance(mut l: Lowering, instance: Instance, subject: Expression
 
 /// Whether the runtime hashes a type's values with no routine of their own: a text, a machine integer, an `Int`.
 fn hashed_by_runtime(mut l: Lowering, type_: Expression) -> Bool {
-  is_core(l, type_, name: "core:text.String")
-    || is_core(l, type_, name: "core:numbers.Int")
+  is_core(type_, core: l.index.core.string)
+    || is_core(type_, core: l.index.core.int)
     || integer_name(index: l.index, type_) is Some(_)
     || is_float(mut l, type_)
 }

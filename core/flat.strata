@@ -1,22 +1,19 @@
 //! `Flat[T, Kept]` (SPEC.md 12.13): a tree of a recursive type held as one table of rows per node kind, with no box per node; `View[T, Kept]`, a node read from it.
 
-/// The types of `root`'s recursive family (SPEC.md 12.13): `root`, and each record or sum its fields, members, list elements and options name that reaches `root` back. A member of the sum `kept` is never one.
+/// The types of `root`'s family (SPEC.md 12.13): `root`, and each record or sum it reaches through fields, members, list elements and options whose values may nest without bound. A member of the sum `kept` is never one.
 pub fn family(root, kept: Type) -> []Type {
   reached := reached_from(pending: [root], at: 0, reached: [], kept)
-  back := reaching(candidates: reached, back: [root])
-  reached.filter(t -> holds_type(types: back, type_: t))
+  nesting := nesting_types(types: reached)
+  reached.filter(t -> t.name == root.name || holds_type(types: nesting, type_: t))
 }
 
-/// `back` and each of `candidates` that names one of `back` in a part, until none is added: the types that reach `back`'s first back.
-fn reaching(candidates, back: []Type) -> []Type {
-  added := candidates.filter(
-    t -> !holds_type(types: back, type_: t)
-      && parts_of(type_: t).any(part -> mentions(part, types: back)),
-  )
-  if added.len() == 0 {
-    back
+/// The types of `types` that name one of them in a part, and so on without end: those that reach a recursive type, or are one.
+fn nesting_types(types: []Type) -> []Type {
+  left := types.filter(t -> parts_of(type_: t).any(part -> mentions(part, types)))
+  if left.len() == types.len() {
+    types
   } else {
-    reaching(candidates, back: joined(first: back, second: added))
+    nesting_types(types: left)
   }
 }
 
@@ -190,7 +187,7 @@ fn fields_in_family(kind: Type, wrappers: []Field) -> []Field {
   own
 }
 
-/// `found` and the node kinds of `types` from its place `at` on: each record or wrapper member of a sum, and each record, once.
+/// `found` and the node kinds of `types` from its place `at` on: each member of a sum, and each record, once.
 fn kinds_of(types: []Type, at: usize, found: []Type) -> []Type {
   match types.get(at) {
     Some(first) => match first.kind {
@@ -199,7 +196,10 @@ fn kinds_of(types: []Type, at: usize, found: []Type) -> []Type {
         at:    at + 1,
         found: kinds_of(types: members, at: 0, found),
       ),
-      RecordKind { .. } | WrapperKind { .. } => if holds_type(types: found, type_: first) {
+      RecordKind { .. } | WrapperKind { .. } | AtomKind => if holds_type(
+        types: found,
+        type_: first,
+      ) {
         kinds_of(types, at: at + 1, found)
       } else {
         kinds_of(types, at: at + 1, found: joined(first: found, second: [first]))
@@ -343,7 +343,7 @@ pub fn stored_fields(kind, root, kept: Type) -> []Field {
   } for f in node_fields(kind, root, kept)]
 }
 
-/// A tree of `T` values as tables of rows (SPEC.md 12.13): node `i` is the row `rows[i]` of the table of its kind, `kinds[i]`; `children` holds the ids list fields name.
+/// A tree of `T` values as tables of rows (SPEC.md 12.13): node `i` is the row `rows[i]` of the table of its kind, `kinds[i]`, or, for a kind with no field, its kind alone (`rows[i]` 0); `children` holds the ids list fields name.
 pub type Flat[T, Kept] = {
   pub kinds:    []u8,
   pub rows:     []u32,
@@ -351,15 +351,15 @@ pub type Flat[T, Kept] = {
   pub tables:   Tables[T, Kept],
 }
 
-/// A record with one field per node kind of `T`'s family, named after the kind, of the kind's `Row`: what `Tables` makes a table of.
+/// A record with one field per node kind of `T`'s family that has fields, named after the kind, of the kind's `Row`: what `Tables` makes a table of.
 pub type Rows[T, Kept] = Record {
   fields: [Field { name: k.name, type_: Row[T, k, Kept], public: true } for k in node_kinds(
     root: T,
     kept: Kept,
-  )],
+  ) where node_fields(kind: k, root: T, kept: Kept).len() != 0],
 }
 
-/// The table of each node kind of `T`'s family, named after the kind: a list of its rows, each held in place in the list, in the order they were pushed.
+/// The table of each node kind of `T`'s family that has fields, named after the kind: a list of its rows, each held in place in the list, in the order they were pushed.
 pub type Tables[T, Kept] = Record {
   fields: [Field { name: f.name, type_: List[f.type_], public: true } for f in Rows[T, Kept].fields],
 }
@@ -375,9 +375,10 @@ pub fn view_members(root, kept: Type) -> []Member {
   } for k in node_kinds(root, kept)]
 }
 
-/// A node kind's member of `View`: a wrapper of its one stored field for a wrapper member (`Sort(usize)`), else a record member of its row's fields.
+/// A node kind's member of `View`: an atom for a kind with no field, a wrapper of its one stored field for a wrapper member (`Sort(usize)`), else a record member of its row's fields.
 fn view_kind(kind: Type, row: []Field) -> MemberKind {
   match (kind.kind, row.get(0)) {
+    (_, None) => AtomKind,
     (WrapperKind { .. }, Some(only)) => WrapperKind { payload: only.type_ },
     _ => RecordKind { fields: row },
   }
@@ -407,6 +408,9 @@ impl[T, Kept] Flat[T, Kept] {
     mut place: usize = 0
     for k in view_members(root: T, kept: Kept) {
       if place == kind {
+        if k.kind is AtomKind {
+          mut self.rows.push(0)
+        }
         for f in Tables[T, Kept].fields {
           if f.name == k.name {
             mut rows := f.take(mut self.tables)
@@ -519,6 +523,9 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
             return k.make(read)
           }
         }
+        if k.kind is AtomKind {
+          return k.make(())
+        }
       }
       place += 1
     }
@@ -530,6 +537,9 @@ impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
     mut place: usize = 0
     for k in view_members(root: T, kept: Kept) {
       if place == kind {
+        if k.kind is AtomKind {
+          self.rows[usize(key)] = 0
+        }
         for f in Tables[T, Kept].fields {
           if f.name == k.name {
             rows := f.take(mut self.tables)
