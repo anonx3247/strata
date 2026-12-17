@@ -74,6 +74,7 @@ fn parts_of(type_: Type) -> []Type {
   match type_.kind {
     SumKind { members } => members,
     RecordKind { fields } => [f.type_ for f in fields],
+    WrapperKind { payload } => [payload],
     BuiltinKind => if type_.name == "List" || type_.name == "Option" {
       type_.parameters
     } else {
@@ -155,7 +156,7 @@ fn fields_in_family(kind: Type, types: []Type) -> []Field {
   own
 }
 
-/// `found` and the node kinds of `types` from its place `at` on: each record member of a sum, and each record, once.
+/// `found` and the node kinds of `types` from its place `at` on: each record or wrapper member of a sum, and each record, once.
 fn kinds_of(types: []Type, at: usize, found: []Type) -> []Type {
   match types.get(at) {
     Some(first) => match first.kind {
@@ -164,7 +165,7 @@ fn kinds_of(types: []Type, at: usize, found: []Type) -> []Type {
         at:    at + 1,
         found: kinds_of(types: members, at: 0, found),
       ),
-      RecordKind { .. } => if holds_type(types: found, type_: first) {
+      RecordKind { .. } | WrapperKind { .. } => if holds_type(types: found, type_: first) {
         kinds_of(types, at: at + 1, found)
       } else {
         kinds_of(types, at: at + 1, found: joined(first: found, second: [first]))
@@ -175,10 +176,11 @@ fn kinds_of(types: []Type, at: usize, found: []Type) -> []Type {
   }
 }
 
-/// The fields of a record or of a record member.
+/// The fields of a record or of a record member; a wrapper member's one field is `value`, its payload.
 pub fn fields_of(type_: Type) -> []Field {
   match type_.kind {
     RecordKind { fields } => fields,
+    WrapperKind { payload } => [Field { name: "value", type_: payload, public: true }],
     _ => [],
   }
 }
@@ -238,8 +240,16 @@ pub type View[T, Kept] = Sum { members: [], made: view_members(root: T, kept: Ke
 pub fn view_members(root, kept: Type) -> []Member {
   [Member {
     name: k.name,
-    kind: RecordKind { fields: Row[root, k, kept].fields },
+    kind: view_kind(kind: k, row: Row[root, k, kept].fields),
   } for k in node_kinds(root, kept)]
+}
+
+/// A node kind's member of `View`: a wrapper of its one stored field for a wrapper member (`Sort(usize)`), else a record member of its row's fields.
+fn view_kind(kind: Type, row: []Field) -> MemberKind {
+  match (kind.kind, row.get(0)) {
+    (WrapperKind { .. }, Some(only)) => WrapperKind { payload: only.type_ },
+    _ => RecordKind { fields: row },
+  }
 }
 
 /// A tree with no node: `T` and `Kept` from the type expected, `(flat.empty(): Flat[Expression, Type])`.

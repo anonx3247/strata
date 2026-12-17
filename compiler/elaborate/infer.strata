@@ -3779,7 +3779,7 @@ fn apply(
         },
         None => (),
       }
-      match find_global(mut state, name) {
+      match global_or_made(mut state, position, name, expected) {
         Some(entry) => apply_entry(mut state, position, entry, arguments, call_mark, expected),
         None => match bound_law(mut state, name, only: None) {
           Some(stated) => apply_entry(

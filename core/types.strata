@@ -26,8 +26,8 @@ pub type MemberKind =
   | RecordKind { pub fields: []Field }
   /// A member a sum declares with no payload: `Empty`.
   | AtomKind
-  /// A member a sum declares over one type: `Square(f64)`.
-  | WrapperKind
+  /// A member a sum declares over one type, its payload's: `Square(f64)`.
+  | WrapperKind { pub payload: Type }
   /// A type core declares (the numbers, `String`, `Bool`, `List`, `Option`, …): generic code reaches it only through its own impls.
   | BuiltinKind
 
