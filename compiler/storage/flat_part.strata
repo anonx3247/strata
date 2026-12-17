@@ -154,15 +154,20 @@ pub fn flat_part(
   key_names: Dict[u64, String],
   placed: PackageModule,
 ) -> []u8 {
-  (placed_types, flats) := flat_types(
-    module_id: placed.module_id,
-    module:    placed.module,
-    flats:     if placed.flats.len() == placed.module.definitions.len() {
-      placed.flats
-    } else {
-      []
-    },
-  )
+  (types, flats) := if is_placed(placed) {
+    (placed.types, placed.flats)
+  } else {
+    (given, given_flats) := flat_types(
+      module_id: placed.module_id,
+      module:    placed.module,
+      flats:     if placed.flats.len() == placed.module.definitions.len() {
+        placed.flats
+      } else {
+        []
+      },
+    )
+    (given.types, given_flats)
+  }
   mut payloads := PayloadWriter {}
   mut kinds: []u8 = []
   mut child_starts: []u32 = []
@@ -203,8 +208,8 @@ pub fn flat_part(
     types: Dict {},
     by_place: true,
   }
-  put_number(writer: mut header, value: u64(placed_types.types.len()))
-  for type_ in placed_types.types {
+  put_number(writer: mut header, value: u64(types.len()))
+  for type_ in types {
     put_type(writer: mut header, type_: Expression { ...type_, place: 0 })
   }
   put_number(writer: mut header, value: u64(payloads.slots.len()))
@@ -257,6 +262,19 @@ pub fn flat_part(
   put_word_bytes(out: mut part, word: narrow)
   mut part.append(arrays)
   part
+}
+
+/// Whether elaboration already gave the module its types by place and each definition's flat form with their places.
+fn is_placed(placed: PackageModule) -> Bool {
+  if placed.types.len() == 0 || placed.flats.len() != placed.module.definitions.len() {
+    return false
+  }
+  for flat in placed.flats {
+    if flat.types.len() != flat.nodes.len() {
+      return false
+    }
+  }
+  true
 }
 
 /// Each node's parent plus 1 as its parent's children name it, 0 for a node no children list names.
