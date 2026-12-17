@@ -550,9 +550,35 @@ pub fn reachable(
   arm: Shape,
   subject: Type,
 ) -> Bool {
+  if opens_new_head(before, arm) {
+    return true
+  }
   mut rows: [][]Shape = list_with_room(room: before.len())
   for earlier in before {
     mut rows.push([earlier])
   }
   missed(world_, core, rows, vector: [arm], types: [subject]) is Some(_)
+}
+
+/// Whether `arm` is a constructor's pattern (not a list's or a record's) that no arm of `before` can match the head of: none is a wildcard, an `Either`, or the same constructor's. Then `specialized` leaves no row and `missed` finds a value, so the arm is reachable.
+fn opens_new_head(before: []Shape, arm: Shape) -> Bool {
+  match arm {
+    ShapeNode { constructor, .. } => match constructor {
+      ListConstructor { .. } => false,
+      RecordConstructor => false,
+      _ => {
+        for earlier in before {
+          match earlier {
+            ShapeNode { constructor: own, .. } => if own == constructor {
+              return false
+            },
+            ShapeFields { .. } => (),
+            _ => return false,
+          }
+        }
+        true
+      },
+    },
+    _ => false,
+  }
 }
