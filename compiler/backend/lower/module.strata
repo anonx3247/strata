@@ -2287,6 +2287,10 @@ fn packed_element(mut l: Lowering, type_: Expression) -> PackedElement {
     Some(kind) => return packed_integer(kind),
     None => {},
   }
+  match item_vector(mut l, item: type_) {
+    Some(vector) => return PackedElement { width: Whole, bytes: 8 * words_held(vector) },
+    None => {},
+  }
   plain := without_names(index: l.index, type_: concrete(mut l, type_: type_))
   match integer_kind(integer_name(index: l.index, type_: plain) or "") {
     Some(kind) => packed_integer(kind),
