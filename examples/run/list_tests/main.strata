@@ -1,0 +1,85 @@
+//! `any`, `all` and `find` on lists with a lambda written at the call, over items held in one word, in several and in blocks.
+
+use std.io.Console
+
+type Person = { name: String, age: Int }
+
+type Pair = { left: usize, right: usize }
+
+type Wide = { name: String, tags: []String, size: usize, label: String, more: []Int, last: usize }
+
+type Shape =
+  | Dot
+  | Circle { radius: Int }
+  | Named(String)
+
+fn shown(person: Person?) -> String {
+  match person {
+    Some(found) => f"{found.name} {found.age}",
+    None => "nobody",
+  }
+}
+
+fn wide(name: String, size: usize) -> Wide {
+  Wide { name, tags: [name, "x"], size, label: name + "!", more: [1, 2], last: size + 1 }
+}
+
+fn first_with(groups: [][]Person, age: Int) -> Person? {
+  for people in groups {
+    match people.find(person -> person.age == age) {
+      Some(found) => return found,
+      None => (),
+    }
+  }
+  None
+}
+
+fn divisor(numbers: []Int, of: Int) -> Int {
+  numbers.find(number -> number > 1 && of % number == 0) or of
+}
+
+fn main(cap console: Console) {
+  people := [
+    Person { name: "Ada", age: 36 },
+    Person { name: "Grace", age: 85 },
+    Person { name: "Alan", age: 41 },
+  ]
+  wanted := "Gra" + "ce"
+  console.print(shown(person: people.find(person -> person.name == wanted)))
+  console.print(shown(person: people.find(person -> person.age > 100)))
+  console.print(shown(person: first_with(groups: [[], people.take(1), people], age: 41)))
+  console.print(f"{people.any(person -> person.age > 80)} {people.all(person -> person.age > 80)}")
+  nobody: []Person = []
+  console.print(f"{nobody.any(person -> person.age > 0)} {nobody.all(person -> person.age > 0)}")
+  console.print(shown(person: nobody.find(person -> person.age > 0)))
+  console.print(f"{divisor(numbers: [1, 2, 3, 5], of: 35)} {divisor(numbers: [2, 3], of: 35)}")
+  pairs := [Pair { left: 1, right: 2 }, Pair { left: 3, right: 4 }]
+  match pairs.find(pair -> pair.left == 3) {
+    Some(pair) => console.print(f"{pair.left} {pair.right}"),
+    None => console.print("no pair"),
+  }
+  wides := [wide(name: "a", size: 1), wide(name: "b", size: 2)]
+  match wides.find(one -> one.size == 2) {
+    Some(one) => console.print(
+      f"{one.name} {one.tags.len()} {one.label} {one.more.len()} {one.last}",
+    ),
+    None => console.print("no wide"),
+  }
+  shapes: []Shape = [Dot, Circle { radius: 3 }, Named("box" + "es")]
+  console.print(
+    f"{shapes.any(shape -> shape is Dot)} {shapes.find(shape -> shape is Named(_)) is Some(Named(_))}",
+  )
+  match shapes.find(shape -> shape is Circle { .. }) {
+    Some(Circle { radius }) => console.print(f"{radius}"),
+    _ => console.print("no circle"),
+  }
+  maybe: []Int? = [None, 4]
+  console.print(
+    f"{maybe.find(one -> one is None) is Some(None)} {maybe.find(one -> one == Some(5)) is None}",
+  )
+  flags: []Bool = [false, true]
+  console.print(f"{flags.find(flag -> flag) or false} {flags.all(flag -> !flag)}")
+  nested := [[1, 2], [3, 4]]
+  console.print(f"{nested.find(row -> row.contains(4)) or []} {nested.all(row -> row.len() == 2)}")
+  console.print(f"{people.len()} {[person.name for person in people]}")
+}
