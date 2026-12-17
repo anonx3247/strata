@@ -3240,7 +3240,7 @@ fn without_passed_along(code: Code) -> Code {
       index := at - start
       if opcode_at(code, at) == DupOpcode
         && (gives_to_slot_next(code, block, at)
-          || source_slots(code, block, at: index, value: ValueIndex(first_of(code, at))).len() > 0)
+          || source_slots(code, block, at: index, value: first_of(code, at)).len() > 0)
         && !found.removed.contains(place_key(Place { block, index })) {
         value := ValueIndex(first_of(code, at))
         walked := passed_along(code, found, block, at: index, value)
