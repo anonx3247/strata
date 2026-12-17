@@ -541,8 +541,15 @@ fn shifted(text: String, low: s64 where 0 <= it, high: s64 where it <= 255, shif
 }
 
 impl Add for String {
+  /// `self` with `other`'s bytes after its own: in `self`'s block when one place holds it and it has room (`append`).
   fn add(self, other: String) -> String {
-    joined_pair(first: self, second: other)
+    mut made := self
+    if word_of(other) == word_of(made) {
+      mut made.append(joined_pair(first: other, second: ""))
+    } else {
+      mut made.append(other)
+    }
+    made
   }
 }
 

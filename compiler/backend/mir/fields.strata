@@ -17,6 +17,9 @@ use backend.mir.{
   WriteSlotOpcode,
   SwapSlotOpcode,
   SlotAddressOpcode,
+  PartAddressOpcode,
+  ReplaceOpcode,
+  third_of,
   block_count,
   instructions_of,
   opcode_at,
@@ -48,7 +51,7 @@ pub fn fields_taken(code: Code) -> Code {
   values := code.value_kinds.len()
   ended := code.opcodes.len()
   mut defined: []usize = [ended for _ in 0..values]
-  mut addressed: Set[usize] = Set {}
+  mut addresses: []usize = []
   mut any_candidate := false
   for block in 0..block_count(code) {
     for at in instructions_of(code, block) {
@@ -58,7 +61,7 @@ pub fn fields_taken(code: Code) -> Code {
       }
       opcode := opcode_at(code, at)
       if opcode == SlotAddressOpcode {
-        mut addressed.insert(first_of(code, at))
+        mut addresses.push(at)
       } else if opcode == DupOpcode {
         any_candidate = any_candidate || read_slot_field(code, defined, at) is Some(_)
       }
@@ -68,6 +71,12 @@ pub fn fields_taken(code: Code) -> Code {
     return code
   }
   uses := uses_of(code)
+  mut addressed: Set[usize] = Set {}
+  for at in addresses {
+    if !fields_replaced_only(code, uses, address: defines_at(code, at)) {
+      mut addressed.insert(first_of(code, at))
+    }
+  }
   predecessors := predecessors_of(code)
   mut taken := code
   mut next_value := values
@@ -76,7 +85,14 @@ pub fn fields_taken(code: Code) -> Code {
     mut fields: []TakenField = []
     for at in range {
       match taken_field(code, defined, uses, addressed, block_start: range.start, at) {
-        Some(field) => if word_unread(code, uses, field, block, start: at + 1 - range.start)
+        Some(field) => if word_unread(
+          code,
+          defined,
+          uses,
+          field,
+          block,
+          start: at + 1 - range.start,
+        )
           && no_earlier_alias(code, uses, field, block, predecessors) {
           mut fields.push(field)
         },
@@ -119,6 +135,11 @@ pub fn fields_taken(code: Code) -> Code {
             mut latest.insert(key: first_of(code, at), value: defines_at(code, at).value)
           } else if opcode == WriteSlotOpcode || opcode == SwapSlotOpcode {
             mut latest.remove(first_of(code, at))
+          } else if opcode == ReplaceOpcode {
+            match replaced_field(code, defined, at) {
+              Some((slot, _)) => mut latest.remove(slot),
+              None => {},
+            }
           }
           repeated_instruction(code: mut taken, at)
         }
@@ -200,6 +221,14 @@ fn taken_field(
       && first_of(code, at: between) == slot.value {
       return None
     }
+    if opcode == ReplaceOpcode {
+      match replaced_field(code, defined, at: between) {
+        Some((replaced, _)) => if replaced == slot.value {
+          return None
+        },
+        None => {},
+      }
+    }
   }
   slot_type := code.header.slot_types.get(slot) or Word
   if addressed.contains(slot.value)
@@ -242,7 +271,13 @@ fn only_extracts(code: Code, uses: Uses, record: ValueIndex, word: usize) -> Boo
 }
 
 /// Whether no path from the `start`th instruction of `block` reads the field's word of its slot before the slot is written or swapped for its release: a read of the slot gives only other words, a swap gives that word only to `Drop`s.
-fn word_unread(code: Code, uses: Uses, field: TakenField, block, start: usize) -> Bool {
+fn word_unread(
+  code: Code,
+  defined: []usize,
+  uses: Uses,
+  field: TakenField,
+  block, start: usize,
+) -> Bool {
   slot := field.slot.value
   mut pending := [(block, start)]
   mut visited: Set[usize] = Set {}
@@ -265,6 +300,13 @@ fn word_unread(code: Code, uses: Uses, field: TakenField, block, start: usize) -
         ended = true
       } else if opcode == WriteSlotOpcode && first_of(code, at) == slot {
         ended = true
+      } else if opcode == ReplaceOpcode {
+        match replaced_field(code, defined, at) {
+          Some((replaced, word)) => if replaced == slot && word == field.word {
+            ended = true
+          },
+          None => {},
+        }
       }
       at += 1
     }
@@ -362,4 +404,61 @@ fn gives_word_to_drops(code: Code, uses: Uses, record: ValueIndex, word: usize) 
     }
   }
   true
+}
+
+/// The slot and word the `Replace` at `at` writes, when its address is `SlotAddress(slot)` or `PartAddress(SlotAddress(slot)) + k`: word `k` plus its offset.
+fn replaced_field(code: Code, defined: []usize, at: usize) -> (usize, usize)? {
+  ended := code.opcodes.len()
+  address := first_of(code, at)
+  if address >= defined.len() || defined.item(address) == ended {
+    return None
+  }
+  made := defined.item(address)
+  if opcode_at(code, at: made) == SlotAddressOpcode {
+    return (first_of(code, at: made), second_of(code, at))
+  }
+  if opcode_at(code, at: made) != PartAddressOpcode {
+    return None
+  }
+  base := first_of(code, at: made)
+  if base >= defined.len() || defined.item(base) == ended {
+    return None
+  }
+  slot_address := defined.item(base)
+  if opcode_at(code, at: slot_address) != SlotAddressOpcode {
+    return None
+  }
+  (first_of(code, at: slot_address), second_of(code, at: made) + second_of(code, at))
+}
+
+/// Whether a slot's address is used only to replace its words: each use the address a `Replace` writes, or a `PartAddress` whose every use is.
+fn fields_replaced_only(code: Code, uses: Uses, address: ValueIndex) -> Bool {
+  for reader in uses.readers.get(address.value) or [] {
+    if reader == uses.ended {
+      return false
+    }
+    opcode := opcode_at(code, at: reader)
+    if opcode == ReplaceOpcode {
+      if !replaces_at(code, at: reader, address: address.value) {
+        return false
+      }
+    } else if opcode == PartAddressOpcode {
+      part := defines_at(code, at: reader).value
+      for writer in uses.readers.get(part) or [] {
+        if writer == uses.ended
+          || opcode_at(code, at: writer) != ReplaceOpcode
+          || !replaces_at(code, at: writer, address: part) {
+          return false
+        }
+      }
+    } else {
+      return false
+    }
+  }
+  true
+}
+
+/// Whether the `Replace` at `at` writes at `address` and does not write `address` itself.
+fn replaces_at(code: Code, at, address: usize) -> Bool {
+  first_of(code, at) == address && third_of(code, at) != address
 }
