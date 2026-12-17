@@ -86,7 +86,7 @@ pub type FunctionDeclaration = { pub name: String, pub parameters: []Sort, pub r
 /// A store of terms: each distinct term once, at its id; the datatypes and functions the terms may name.
 pub type Terms = {
   pub nodes:     []Term,
-  pub ids:       Dict[String, Int],
+  pub ids:       Dict[TermForm, Int],
   pub datatypes: []DatatypeDeclaration,
   pub functions: []FunctionDeclaration,
 }
@@ -258,20 +258,6 @@ fn form_head(_form: TermForm) -> String {
   }
 }
 
-/// The key a form is stored under: its head and the ids of the terms it applies to.
-pub fn form_key(_form: TermForm) -> String {
-  match _form {
-    Apply { arguments, .. } => {
-      mut key := form_head(_form) + "("
-      for argument in arguments {
-        key += f"{argument},"
-      }
-      key + ")"
-    },
-    _ => form_head(_form),
-  }
-}
-
 /// Two hashes as one, in order: FNV-1a's step over 64-bit words.
 pub fn combine(left, right: u64) -> u64 {
   (left ^ right).wrapping_mul(1099511628211)
@@ -395,14 +381,13 @@ pub fn declare_function(mut terms: Terms, declaration: FunctionDeclaration) -> (
 fn intern(mut terms: Terms, form: TermForm, sort: Sort) -> TermId
   ensures it < terms.nodes.len().to_int()
   ensures terms.nodes[it].form == form {
-  key := form_key(form)
-  match terms.ids.get(key) {
+  match terms.ids.get(form) {
     Some(found) => found,
     None => {
       id := terms.nodes.len().to_int()
       hash := form_hash(terms, form)
       mut terms.nodes.push(Term { form, sort, hash })
-      mut terms.ids.insert(key, value: id)
+      mut terms.ids.insert(key: form, value: id)
       id
     },
   }
@@ -414,7 +399,7 @@ pub fn unknown(mut terms: Terms, standing: Standing, sort: Sort) -> TermId ! Ter
     return NotASymbol { name: standing_name(standing) }
   }
   form := Unknown { standing }
-  match terms.ids.get(form_key(form)) {
+  match terms.ids.get(form) {
     Some(found) => if terms.nodes[found].sort == sort {
       found
     } else {
@@ -690,7 +675,7 @@ pub fn well_formed(_terms: Terms) -> Bool {
         return false
       }
     }
-    stored := _terms.ids.get(form_key(_terms.nodes[id].form)) or { return false }
+    stored := _terms.ids.get(_terms.nodes[id].form) or { return false }
     if stored != id {
       return false
     }
