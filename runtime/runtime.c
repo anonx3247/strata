@@ -75,7 +75,7 @@ word strata_copy_leaf(word value);
 #define WALK(record, offset) (((word *)(record))[offset])
 enum { WALK_OUTER, WALK_MODE, WALK_ANSWER, WALK_FAILED, WALK_BLOCKS, WALK_WORDS, WALK_LAST, WALK_PAGES, WALK_FROZEN, WALK_OUTER_HEAP, WALK_PLACED_HEAP, WALK_MEMO_ON, WALK_MESSAGE, WALK_ARC_BLOCKS, WALK_ARC_BYTES };
 enum { WALK_REACHED = 18, WALK_OWNED = 21, WALK_OWNED_DEPTH = 24, WALK_MOVED_WORDS = 25, WALK_TAKES_OWNED = 26, WALK_THAWS = 27, WALK_NAMING = 28, WALK_BLAMED = 29, WALK_ROUTINES = 30, WALK_HOLDERS = 33, WALK_PATH = 36 };
-enum { WALK_COPY, WALK_SURVEY, WALK_FREEZE, WALK_COMPACT, WALK_ARC_SEAL };
+enum { WALK_COPY, WALK_FREEZE = 2, WALK_COMPACT, WALK_ARC_SEAL };
 #define REGION_IMAGE_START 26
 #define REGION_IMAGE_END 27
 __attribute__((weak_import)) word strata_block_heap(word block);
@@ -423,8 +423,6 @@ word strata_site_show(word site);
 #define PLACED (1u << 25)
 // A block of a frozen region (its count is IMMORTAL, as a static block's is).
 #define FROZEN (1u << 26)
-// A block a survey went into (`frozen_in_place`, tasks.c), marked only while the survey runs.
-#define SURVEYED (1u << 27)
 // Bit 28 is kept for blocks freed through an allocator's own free.
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
