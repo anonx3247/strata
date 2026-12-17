@@ -122,64 +122,59 @@ pub fn linear_of(terms: Terms, id: TermId) -> Linear
   }
 }
 
-/// `formula_of`, kept in `kept` by term: a store only gains terms, so a term's formula stays.
+/// `formula_of`, kept in `kept` by term, the parts of a `not`, `and`, `or` and `=>` read through `kept` too: facts share their parts, and a store only gains terms, so a term's formula stays.
 pub fn formula_kept(mut kept: Dict[TermId, Formula], terms: Terms, id: TermId) -> Formula
-  requires has_term(terms, id) {
+  requires has_term(terms, id)
+  decreases id {
   match kept.get(id) {
     Some(known) => return known,
     None => (),
   }
-  found := formula_made(mut kept, terms, id)
+  found: Formula = if terms.nodes[id].sort != BooleanSort {
+    Unread
+  } else {
+    match terms.nodes[id].form {
+      Apply { operator, arguments } => if !arguments.all(argument -> 0 <= argument < id) {
+        Unread
+      } else {
+        match operator {
+          Not => if arguments.len() == 1 {
+            negated(formula_kept(mut kept, terms, id: arguments[0]))
+          } else {
+            formula_of(terms, id)
+          },
+          And => {
+            mut parts: []Formula = []
+            for argument in arguments {
+              mut parts.push(formula_kept(mut kept, terms, id: argument))
+            }
+            Both { parts }
+          },
+          Or => {
+            mut parts: []Formula = []
+            for argument in arguments {
+              mut parts.push(formula_kept(mut kept, terms, id: argument))
+            }
+            Either { parts }
+          },
+          Implies => if arguments.len() == 2 {
+            Either {
+              parts: [
+                negated(formula_kept(mut kept, terms, id: arguments[0])),
+                formula_kept(mut kept, terms, id: arguments[1]),
+              ],
+            }
+          } else {
+            formula_of(terms, id)
+          },
+          _ => formula_of(terms, id),
+        }
+      },
+      _ => formula_of(terms, id),
+    }
+  }
   mut kept.insert(key: id, value: found)
   found
-}
-
-/// `formula_of`, the parts of a `not`, `and`, `or` and `=>` read through `kept` (`formula_kept`): facts share their parts.
-fn formula_made(mut kept: Dict[TermId, Formula], terms: Terms, id: TermId) -> Formula
-  requires has_term(terms, id) {
-  if terms.nodes[id].sort != BooleanSort {
-    return Unread
-  }
-  match terms.nodes[id].form {
-    Apply { operator, arguments } => {
-      if !arguments.all(argument -> 0 <= argument < id) {
-        return Unread
-      }
-      match operator {
-        Not => if arguments.len() == 1 {
-          negated(formula_kept(mut kept, terms, id: arguments[0]))
-        } else {
-          formula_of(terms, id)
-        },
-        And => {
-          mut parts: []Formula = []
-          for argument in arguments {
-            mut parts.push(formula_kept(mut kept, terms, id: argument))
-          }
-          Both { parts }
-        },
-        Or => {
-          mut parts: []Formula = []
-          for argument in arguments {
-            mut parts.push(formula_kept(mut kept, terms, id: argument))
-          }
-          Either { parts }
-        },
-        Implies => if arguments.len() == 2 {
-          Either {
-            parts: [
-              negated(formula_kept(mut kept, terms, id: arguments[0])),
-              formula_kept(mut kept, terms, id: arguments[1]),
-            ],
-          }
-        } else {
-          formula_of(terms, id)
-        },
-        _ => formula_of(terms, id),
-      }
-    },
-    _ => formula_of(terms, id),
-  }
 }
 
 /// `left <= right + slack` over two integer terms.
