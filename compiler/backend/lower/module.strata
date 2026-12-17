@@ -6216,6 +6216,23 @@ fn has_impl(l: Lowering, implemented: Id, subject: Expression) -> Bool {
   false
 }
 
+/// A type with the names of refinements in its type arguments replaced by what they refine (`without_names`): `[]usize` for a `[]NodeIndex`.
+fn with_plain_arguments(index: Index, type_: Expression) -> Expression {
+  match type_.form {
+    TypeApplication { generic, arguments } => Expression {
+      ...type_,
+      form: TypeApplication {
+        generic,
+        arguments: [with_plain_arguments(
+          index,
+          type_: without_names(index, type_: argument),
+        ) for argument in arguments],
+      },
+    },
+    _ => type_,
+  }
+}
+
 /// What a contract's method is for the type `subject`: an impl's method, or the generated structural `==`.
 fn method_target(
   mut l: Lowering,
@@ -6278,6 +6295,10 @@ fn method_target(
         },
       }
     }
+  }
+  plain := with_plain_arguments(index: l.index, type_: subject)
+  if !same_type(first: plain, second: subject) && has_impl(l, implemented, subject: plain) {
+    return method_target(mut l, implemented, name, given: plain, method_arguments)
   }
   match default_method(
     mut l,
