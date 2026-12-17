@@ -238,7 +238,7 @@ fn note_all(
 }
 
 /// Whether `term`, or the value of a definition it names (and so on through their values), holds `part`: a constant `normalize` can bring into `term` only when it does.
-pub fn reaches(environment: Environment, term: Term, part: Term) -> Bool {
+pub fn reaches(environment: Environment, term, part: Term) -> Bool {
   mut waiting := [term]
   mut seen: Set[usize] = empty_set()
   while waiting.len() > 0 {
