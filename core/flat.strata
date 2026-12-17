@@ -379,12 +379,13 @@ pub fn stored_fields(kind, root, kept: Type) -> []Field {
   } for f in node_fields(kind, root, kept)]
 }
 
-/// A tree of `T` values (SPEC.md 12.13): node `i` is `nodes[i]`; `words` holds the fields of the nodes of several plain words, as `View` holds them; `kept` holds whole the nodes whose kind holds a counted value; `children` holds the ids list fields name.
+/// A tree of `T` values (SPEC.md 12.13): node `i` is `nodes[i]`, `count` how many there are, beside `nodes` so that a read finds both at once; `words` holds the fields of the nodes of several plain words, as `View` holds them; `kept` holds whole the nodes whose kind holds a counted value; `children` holds the ids list fields name.
 pub type Flat[T, Kept] = {
-  pub nodes:    []Node,
-  pub words:    []s64,
-  pub kept:     []View[T, Kept],
-  pub children: []u32,
+  count:    s64,
+  nodes:    []Node,
+  words:    []s64,
+  kept:     []View[T, Kept],
+  children: []u32,
 }
 
 /// A node (SPEC.md 12.13): `head` has its kind in bits 0 to 15 and the count of its words in `words` in bits 16 to 19, bit 63 set where its fields are not `payload` itself, and bit 62 too where the node is in `kept`. `payload` is its fields, when they take a word at most, else where they start in `words`, or the node's place in `kept`.
@@ -394,6 +395,14 @@ pub type Node = { pub head: s64, pub payload: s64 }
 let IN_WORDS: s64 = -9223372036854775808
 
 let IN_KEPT: s64 = -4611686018427387904
+
+/// Stops the program for a node read past the end of a tree of `nodes`. `at` loads `nodes` beside the count for it, so one instruction loads both.
+fn read_past(nodes: []Node) {
+  if nodes.len() == 0 {
+    panic("a node read in a tree with none")
+  }
+  panic("a node read past the tree's end")
+}
 
 /// A head's node kind.
 fn kind_of(head: s64) -> s64 {
@@ -441,6 +450,7 @@ fn view_kind(kind: Type, row: []Field) -> MemberKind {
 /// A tree with no node: `T` and `Kept` from the type expected, `(flat.empty(): Flat[Expression, Type])`.
 pub fn empty[T, Kept]() -> Flat[T, Kept] {
   Flat {
+    count: 0,
     nodes: [],
     words: [],
     kept: [],
@@ -451,16 +461,17 @@ pub fn empty[T, Kept]() -> Flat[T, Kept] {
 impl[T, Kept] Flat[T, Kept] {
   /// How many nodes the tree holds.
   pub fn len(self) -> usize {
-    self.nodes.len()
+    value_of(self.count)
   }
   /// Appends `node`, its children ids already given, and gives its id: the nodes before it keep theirs.
   pub fn push(mut self, node: View[T, Kept]) -> u32
     requires self.len() < 4294967295
     ensures word_of(it) == word_of(old self.len()) && self.len() == old self.len() + 1 {
-    id := self.nodes.len()
+    id := self.count
     placed := mut self.placed(node)
     push_ahead(mut self.nodes, placed)
-    value_of(word_of(id))
+    self.count = id.wrapping_add(1)
+    value_of(id)
   }
   /// `node` as `nodes` holds it, its fields added to `words` or to `kept` when they take more than a word.
   fn placed(mut self, node: View[T, Kept]) -> Node {
@@ -552,9 +563,16 @@ impl[T, Kept] Flat[T, Kept] {
 /// `tree[i]`, the node `i` read as a `View`, and `tree[i] = view`, node `i` rewritten where its fields are when they take no more room than before, else at the end (SPEC.md 12.13).
 impl[T, Kept] Index[u32, View[T, Kept]] for Flat[T, Kept] {
   fn at(self, key: u32) -> View[T, Kept] {
-    node := self.nodes[usize(key)]
+    nodes := self.nodes
+    if word_of(key) >= self.count {
+      read_past(nodes)
+    }
+    node := nodes.loop_item(usize(key))
+    if !(some_in_words(self.kept) || some_kept(self.kept)) {
+      return payload_of_word(node.head, node.payload)
+    }
     kind := kind_of(head: node.head)
-    if !(some_in_words(self.kept) || some_kept(self.kept)) || node.head >= 0 {
+    if node.head >= 0 {
       payload_of_word(kind, node.payload)
     } else if !some_kept(self.kept) || node.head < IN_KEPT {
       payload_in_words(kind, self.words, node.payload)

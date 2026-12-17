@@ -663,10 +663,14 @@ pub let FIRST_MADE_TAG: Int = 524288
 /// How many tags made sums' members share, up to the tag limit.
 let MADE_TAGS: Int = 524288
 
-/// The tag of the first member of a made sum, the others' following it in their order: worked out from the member's key alone, so every part of a build that makes the sum gives its members the same tags.
+/// The tag of the first member of a made sum, the others' following it in their order: worked out from the member's key alone, so every part of a build that makes the sum gives its members the same tags. It is a multiple of a power of two no smaller than the count of members, so a member's place among them is the tag's low bits.
 pub fn first_made_tag(made: []MadeMember) -> Int {
+  mut step := 1
+  while step < made.len().to_int() {
+    step *= 2
+  }
   match made.get(0) {
-    Some(first) => FIRST_MADE_TAG + first.id.id.to_int() % (MADE_TAGS - made.len().to_int()).max(1),
+    Some(first) => FIRST_MADE_TAG + first.id.id.to_int() % (MADE_TAGS / step).max(1) * step,
     None => FIRST_MADE_TAG,
   }
 }

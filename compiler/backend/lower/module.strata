@@ -407,6 +407,7 @@ use stored.index.{
   MadeSum,
   with_types_made,
   FIRST_MADE_TAG,
+  first_made_tag,
   name_of,
   integer_name,
   primitive_for_subject,
@@ -8912,6 +8913,15 @@ fn lower_payload(
   }
 }
 
+/// The tag of the first member of the made sum `member` is one of; 0 for a member a program declares. A test of a made member compares places from it: a place is a small number, and the one a tree's node holds.
+fn first_tag_beside(l: Lowering, member: Id) -> Int {
+  owner := l.index.made_owners.get(member) or { return 0 }
+  match l.index.made.get(identity_of(owner)) {
+    Some(MadeSum { made, .. }) => first_made_tag(made),
+    _ => 0,
+  }
+}
+
 /// The address of item `index` of a list block whose items take `width` words.
 fn item_start(mut f: Frame, block: ValueIndex, width: usize, index: ValueIndex) -> ValueIndex {
   header := constant(b: mut f.builder, value: 16)
@@ -8921,7 +8931,7 @@ fn item_start(mut f: Frame, block: ValueIndex, width: usize, index: ValueIndex) 
   operate(mut f, operator: WrappingAdd, left: items, right: bytes_in)
 }
 
-/// The tag of the member at `place` among a made sum's members.
+/// The tag of the member at `place` among a made sum's members: the first member's with `place` in its low bits, which are 0 there (`first_made_tag`).
 fn member_tag_at(
   mut l: Lowering,
   mut f: Frame,
@@ -8929,7 +8939,7 @@ fn member_tag_at(
   place: ValueIndex,
 ) -> ValueIndex {
   first_tag := constant(b: mut f.builder, value: first_member_tag(mut l, made_sum))
-  operate(mut f, operator: WrappingAdd, left: place, right: first_tag)
+  operate(mut f, operator: XorBits, left: place, right: first_tag)
 }
 
 /// The shape of a member of at most one plain word, and that of one that holds a counted value (core's `member_shape`).
@@ -14750,12 +14760,19 @@ fn lower_pattern(
           member_type := subject_type(mut l, f, slot, pattern)
           tag_in(mut l, mut f, value: subject, type_: member_type)
         }
-        wanted := constant(b: mut f.builder, value: tag)
+        first := first_tag_beside(l, member: named)
+        place := if first == 0 {
+          held
+        } else {
+          base := constant(b: mut f.builder, value: first)
+          operate(mut f, operator: WrappingSubtract, left: held, right: base)
+        }
+        wanted := constant(b: mut f.builder, value: tag - first)
         bit := emit_compare(
           b:          mut f.builder,
           gives:      Bit,
           comparison: Equal,
-          left:       held,
+          left:       place,
           right:      wanted,
         )
         branch_or_fail(mut f, bit, fail)
