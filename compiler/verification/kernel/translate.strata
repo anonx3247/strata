@@ -1382,10 +1382,11 @@ fn references(t: Translator, type_: Expression, mut types: []Id, mut uses: [](St
   }
 }
 
-/// Every type the fields of `key`'s type reach, through any number of types.
-fn reached(t: Translator, key: Id) -> []Id {
+/// Every type the fields of `key`'s type reach, through any number of types, and the types each one's fields name directly.
+fn reached(t: Translator, key: Id) -> ([]Id, Dict[Id, []Id]) {
   mut found: []Id = []
   mut seen: Set[Id] = Set {}
+  mut named: Dict[Id, []Id] = Dict {}
   mut waiting := [key]
   mut first := true
   while waiting.len() > 0 {
@@ -1399,22 +1400,46 @@ fn reached(t: Translator, key: Id) -> []Id {
       match plain_members(t, key: next) {
         Some(definition) => {
           mut uses: [](String, Id) = []
+          mut direct: []Id = []
           for field in field_types(definition.2) {
-            references(t, type_: field, types: mut waiting, mut uses)
+            references(t, type_: field, types: mut direct, mut uses)
           }
+          mut named.insert(key: next, value: direct)
+          waiting += direct
         },
         None => {},
       }
     }
   }
-  found
+  (found, named)
+}
+
+/// The types of `named` that reach `key` through the edges `named` lists: grown from `key` until a round adds none; each round but the last adds one at least, so `named`'s size bounds the rounds.
+fn reaching(named: Dict[Id, []Id], key: Id) -> Set[Id] {
+  mut back: Set[Id] = Set {}
+  mut back.insert(key)
+  for _ in 0..named.len() {
+    mut grown := false
+    for (from, direct) in named {
+      if !back.contains(from) && direct.any(next -> back.contains(next)) {
+        mut back.insert(from)
+        grown = true
+      }
+    }
+    if !grown {
+      return back
+    }
+  }
+  back
 }
 
 /// The types that must be made together with `key`'s: those it reaches that reach it back, itself first, and the containers that hold one of them inside another. A type that only holds itself directly is alone, with no containers.
 fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id)) {
+  (found, edges) := reached(t, key)
+  back := reaching(named: edges, key)
   mut members := [key]
-  for candidate in reached(t, key) {
-    if !members.contains(candidate) && reached(t, key: candidate).contains(key) {
+  for candidate in found {
+    if !members.contains(candidate) && back.contains(candidate) {
       mut members.push(candidate)
     }
   }
