@@ -1405,6 +1405,11 @@ fn parse_arguments(mut _p: Parser) -> []WrittenArgument ! ParseError {
         && punctuation_ahead(p: _p, offset: 1, mark: MarkColon) {
         given = Some(expect_identifier(p: mut _p, what: "an argument's name")!)
         advance(mut _p)
+      } else if at_keyword(p: _p, word: KeywordOr)
+        && punctuation_ahead(p: _p, offset: 1, mark: MarkColon) {
+        given = Some("or_")
+        advance(mut _p)
+        advance(mut _p)
       }
       mark := if mutable_lambda_ahead(_p) {
         Unmarked

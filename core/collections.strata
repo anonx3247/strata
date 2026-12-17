@@ -231,8 +231,8 @@ pub type RangeTo[T] = { pub end: T }
 /// `start..`.
 pub type RangeFrom[T] = { pub start: T }
 
-/// The bytes one element of `T` takes in an array's buffer: its own size (SPEC.md 10.2) rounded up to 1, 2, 4, 8 or 16 bytes, and a word for a counted value. `_buffer` only names `T`. The backend gives its code.
-pub fn packed_size[T](_buffer: Buffer[T]) -> s64 where 0 < it <= 16 {
+/// The bytes one element of `T` takes in an array's buffer: its own size (SPEC.md 10.2) rounded up to 1, 2, 4, 8 or 16 bytes, a vector's in whole words, and a word for a counted value. `_buffer` only names `T`. The backend gives its code.
+pub fn packed_size[T](_buffer: Buffer[T]) -> s64 where 0 < it <= 512 {
   ?primitive
 }
 
@@ -355,7 +355,6 @@ fn copied_array[T, size: usize?](array: [size]T) -> [size]T
   while at < length
     invariant at >= 0 {
     element := packed_load(buffer: elements_of(array), index: at)
-    retain(element)
     packed_store(buffer: elements_of(made), index: at, value: element)
     at += 1
   }
@@ -1194,6 +1193,12 @@ impl[K, V] Dict[K, V] {
       self.table = table
     }
   }
+  /// Adds a key with a value when the dict lacks it, and leaves the dict as it is when it has it. `mut d.entry(key, or: value)` adds it so, then lends `d[key]` (SPEC.md 12.6).
+  pub fn add_missing(mut self, _key: K, or_: V) {
+    if !self.contains(_key) {
+      mut self.insert(key: _key, value: or_)
+    }
+  }
   /// A copy with one entry set.
   pub fn inserted(self, key: K, value: V) -> Dict[K, V] {
     mut made := self
@@ -1427,7 +1432,6 @@ pub fn chunk_written_in_place[S: MachineScalar](array: [..]S, key: Chunk, value:
 /// Puts an element at an index inside an array changeable where it is, letting go of the one it replaces.
 fn stored[T, size: usize?](array: [size]T, index: s64, element: T) {
   before := packed_load(buffer: elements_of(array), index)
-  retain(element)
   packed_store(buffer: elements_of(array), index, value: element)
   release(before)
 }
@@ -1533,7 +1537,6 @@ fn filled_block[T, size: usize?](
   mut at: s64 = 0
   while at < count
     invariant at >= 0 {
-    retain(element)
     packed_store(buffer: elements_of(made), index: at, value: element)
     at += 1
   }
@@ -1574,7 +1577,6 @@ impl[T, n: usize] [n]T {
     while at < word_of(n)
       invariant at >= 0 {
       element := fixed_load(array: self, index: at)
-      retain(element)
       packed_store(buffer: elements_of(made), index: at, value: element)
       at += 1
     }
@@ -1617,7 +1619,6 @@ impl[T] []T {
     made: [..]T = blank_array(count: count_of(self))
     mut at: s64 = 0
     for item in self {
-      retain(item)
       packed_store(buffer: elements_of(made), index: at, value: item)
       at += 1
     }
@@ -1734,7 +1735,6 @@ impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {
     while at < count
       invariant at >= 0 {
       element := packed_load(buffer: elements_of(self), index: from + at)
-      retain(element)
       packed_store(buffer: elements_of(made), index: at, value: element)
       at += 1
     }
@@ -1754,7 +1754,6 @@ impl[I: Integer, T] Index[Range[I], [..]T] for [..]T {
     while at < count
       invariant at >= 0 {
       element := packed_load(buffer: elements_of(value), index: at)
-      retain(element)
       before := packed_load(buffer: elements_of(self), index: from + at)
       packed_store(buffer: elements_of(self), index: from + at, value: element)
       release(before)

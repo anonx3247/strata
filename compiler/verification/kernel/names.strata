@@ -81,7 +81,8 @@ use verification.kernel.core.{
 }
 
 /// A term whose variables and constants are names.
-pub type NamedTerm =
+pub derive TreeEncode for
+type NamedTerm =
   | Name(String)
   | Number(Int)
   | Applied { pub function: NamedTerm, pub arguments: []NamedTerm }
@@ -99,10 +100,12 @@ pub type NamedTerm =
   }
 
 /// One arm of a `MatchOn`.
-pub type NamedArm = { pub names: []String, pub body: NamedTerm }
+pub derive TreeEncode for
+type NamedArm = { pub names: []String, pub body: NamedTerm }
 
 /// The motive and arms a `MatchOn` gives another member of the inductive type's group; a member with none gets `True` and trivial arms.
-pub type MemberCase = { pub inductive: String, pub motive: NamedTerm, pub arms: []NamedArm }
+pub derive TreeEncode for
+type MemberCase = { pub inductive: String, pub motive: NamedTerm, pub arms: []NamedArm }
 
 /// The environment, with a name for each of its constants, types and constructors.
 pub derive TreeEncode, TreeDecode for

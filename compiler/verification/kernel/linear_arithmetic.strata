@@ -1119,6 +1119,113 @@ fn bounded(
   }
 }
 
+/// The two integers `statement` (`proof`) denies the equality of, with the proof of that denial.
+fn denied_equality(library: Library, statement, proof: Term) -> Bound? {
+  match statement {
+    Pi { domain, body } => if Some(body) == library.table.get("False") {
+      apart_by(denied: domain, proof)
+    } else {
+      None
+    },
+    Apply { function, argument } => if Some(function) == library.table.get("Not") {
+      apart_by(denied: argument, proof)
+    } else {
+      sides := equality_sides(statement)?
+      (head, arguments) := spine(sides.1)
+      if arguments.len() != 2
+        || Some(head) != library.table.get("Integer.same_value")
+        || Some(sides.2) != library.table.get("false") {
+        return None
+      }
+      refutes := library.table.get("Integer.same_value_refutes")?
+      Bound {
+        proof: apply(function: refutes, arguments: arguments + [proof]),
+        left: arguments[0],
+        right: arguments[1],
+      }
+    },
+    _ => None,
+  }
+}
+
+/// The two integers the equality `denied` is about, with `proof` that it fails.
+fn apart_by(denied, proof: Term) -> Bound? {
+  sides := equality_sides(denied)?
+  if sides.0 != Integer {
+    return None
+  }
+  Bound { proof, left: sides.1, right: sides.2 }
+}
+
+/// `bounded`, and when the bounds give no proof, once more with the bounds `apart` sharpens.
+fn bounded_apart(
+  library: Library,
+  goal: Goal,
+  tools: Tools,
+  bounds, apart: []Bound,
+  left, right: Term,
+  mut atoms: []Term,
+) -> Term ! ProofError {
+  match bounded(library, goal, tools, bounds, left, right, mut atoms) {
+    Ok(proof) => proof,
+    Err(error) => {
+      sharpened := sharpened_bounds(library, goal, tools, bounds, apart, mut atoms)
+      if sharpened.len() == bounds.len() {
+        return error
+      }
+      bounded(library, goal, tools, bounds: sharpened, left, right, mut atoms)
+    },
+  }
+}
+
+/// `bounds`, then `left + 1 <= right` or `right + 1 <= left` for each pair of `apart` (whose proof denies their equality) the bounds before it put in order.
+fn sharpened_bounds(
+  library: Library,
+  goal: Goal,
+  tools: Tools,
+  bounds, apart: []Bound,
+  mut atoms: []Term,
+) -> []Bound {
+  mut sharpened := bounds
+  below := library.table.get("Integer.below_when_apart") or { return bounds }
+  above := library.table.get("Integer.above_when_apart") or { return bounds }
+  for pair in apart {
+    (left, right) := (pair.left, pair.right)
+    match bounded(library, goal, tools, bounds: sharpened, left, right, mut atoms) {
+      Ok(proof) => {
+        mut sharpened.push(
+          Bound {
+            proof: apply(function: below, arguments: [left, right, proof, pair.proof]),
+            left: add(left, right: IntegerLiteral(1)),
+            right,
+          },
+        )
+      },
+      Err(_) => match bounded(
+        library,
+        goal,
+        tools,
+        bounds: sharpened,
+        left:   right,
+        right:  left,
+        mut atoms,
+      ) {
+        Ok(proof) => {
+          mut sharpened.push(
+            Bound {
+              proof: apply(function: above, arguments: [left, right, proof, pair.proof]),
+              left: add(left: right, right: IntegerLiteral(1)),
+              right: left,
+            },
+          )
+        },
+        Err(_) => {},
+      },
+    }
+  }
+  sharpened
+}
+
 /// `0 <= c` for each count `c` applied in `terms` outside a binder: `List.count(item, xs)` by `List.count_natural`, `String.length(text)` by `String.length_natural` (none of those the library lacks); and each length's upper bound (`bounded_lengths`).
 fn natural_counts(library: Library, terms: []Term) -> []Bound {
   mut bounds: []Bound = []
@@ -1308,6 +1415,7 @@ pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! Pro
   size := goal.context.len()
   statements := hypothesis_statements(library, goal)
   mut bounds: []Bound = []
+  mut apart: []Bound = []
   mut seen_terms := [statement]
   for index in 0..size {
     match most_nodes {
@@ -1321,6 +1429,12 @@ pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! Pro
     }
     proof := Variable(size - 1 - index)
     mut seen_terms.push(hypothesis)
+    match denied_equality(library, statement: hypothesis, proof) {
+      Some(pair) => {
+        mut apart.push(pair)
+      },
+      None => {},
+    }
     (head, arguments) := spine(hypothesis)
     if head == LessEqual && arguments.len() == 2 {
       mut bounds.push(Bound { proof, left: arguments[0], right: arguments[1] })
@@ -1359,7 +1473,16 @@ pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! Pro
   mut atoms: []Term = []
   (head, arguments) := spine(statement)
   if head == LessEqual && arguments.len() == 2 {
-    return bounded(library, goal, tools, bounds, left: arguments[0], right: arguments[1], mut atoms)
+    return bounded_apart(
+      library,
+      goal,
+      tools,
+      bounds,
+      apart,
+      left:  arguments[0],
+      right: arguments[1],
+      mut atoms,
+    )
   }
   match equality_sides(statement) {
     Some(sides) => {
@@ -1369,8 +1492,26 @@ pub fn linear_over(library: Library, goal: Goal, most_nodes: Int?) -> Term ! Pro
       match ring_equal(tools, left: sides.1, right: sides.2, mut atoms) {
         Some(proof) => proof,
         None => {
-          below := bounded(library, goal, tools, bounds, left: sides.1, right: sides.2, mut atoms)!
-          above := bounded(library, goal, tools, bounds, left: sides.2, right: sides.1, mut atoms)!
+          below := bounded_apart(
+            library,
+            goal,
+            tools,
+            bounds,
+            apart,
+            left:  sides.1,
+            right: sides.2,
+            mut atoms,
+          )!
+          above := bounded_apart(
+            library,
+            goal,
+            tools,
+            bounds,
+            apart,
+            left:  sides.2,
+            right: sides.1,
+            mut atoms,
+          )!
           apply(
             function:  Axiom(LessEqualAntisymmetric),
             arguments: [sides.1, sides.2, below, above],
