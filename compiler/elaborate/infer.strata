@@ -8625,6 +8625,26 @@ fn place_statements(
       if base.form is (WrittenName { .. }) {
         return [written_assign(position, marked: true, place, value)]
       }
+      match item_under_fields(base) {
+        Some(item) => {
+          lent := f"0place{depth}"
+          inner := written(
+            position,
+            form: WrittenBracket { base: with_root(written: base, root: written(position, form: WrittenName { name: lent })), items },
+          )
+          take := WrittenStatement {
+            position,
+            comments: [],
+            form: WrittenBind {
+              pattern: WrittenPattern { position, annotation: None, form: WrittenBinding { name: lent, mutable: true } },
+              value: WrittenExpression { position, annotation: None, form: WrittenMarked { mark: MarkedMutable, value: item } },
+            },
+          }
+          return [take, written_assign(position, marked: true, place: inner, value)]
+            + place_statements(position, place: item, value: written(position, form: WrittenName { name: lent }), depth: depth + 1)
+        },
+        None => (),
+      }
       temporary := f"0place{depth}"
       taken := if base.form is (WrittenBracket { .. }) && range_index(base) is None {
         WrittenExpression {
@@ -8679,6 +8699,34 @@ fn place_statements(
       place_statements(position, place: base, value: updated, depth: depth + 1)
     },
     _ => [written_assign(position, marked: false, place, value)],
+  }
+}
+
+/// The item `xs[i]` a chain of fields `xs[i].a.b` starts from, when the chain has at least one field and no other bracket.
+fn item_under_fields(_written: WrittenExpression) -> WrittenExpression? {
+  match _written.form {
+    WrittenMember { base, .. } => match base.form {
+      WrittenBracket { base: inner, .. } => if !has_bracket(inner) && range_index(base) is None {
+        base
+      } else {
+        None
+      },
+      WrittenMember { .. } => item_under_fields(base),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// A chain of fields with its root, the item `item_under_fields` finds, replaced by `root`.
+fn with_root(written: WrittenExpression, root: WrittenExpression) -> WrittenExpression {
+  match written.form {
+    WrittenMember { base, name } => if base.form is (WrittenBracket { .. }) {
+      WrittenExpression { ...written, form: WrittenMember { base: root, name } }
+    } else {
+      WrittenExpression { ...written, form: WrittenMember { base: with_root(written: base, root), name } }
+    },
+    _ => root,
   }
 }
 
