@@ -1385,15 +1385,14 @@ fn references(t: Translator, type_: Expression, mut types: []Id, mut uses: [](St
 /// Every type the fields of `key`'s type reach, through any number of types.
 fn reached(t: Translator, key: Id) -> []Id {
   mut found: []Id = []
-  mut texts: []String = []
+  mut seen: Set[Id] = Set {}
   mut waiting := [key]
   mut first := true
   while waiting.len() > 0 {
     next := mut waiting.pop() or key
-    text := key_text(next, table: t.index.table)
-    if first || !texts.contains(text) {
+    if first || !seen.contains(next) {
       if !first {
-        mut texts.push(text)
+        mut seen.insert(next)
         mut found.push(next)
       }
       first = false
@@ -1413,17 +1412,10 @@ fn reached(t: Translator, key: Id) -> []Id {
 
 /// The types that must be made together with `key`'s: those it reaches that reach it back, itself first, and the containers that hold one of them inside another. A type that only holds itself directly is alone, with no containers.
 fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id)) {
-  own := key_text(key, table: t.index.table)
   mut members := [key]
-  mut texts := [own]
   for candidate in reached(t, key) {
-    text := key_text(candidate, table: t.index.table)
-    if !texts.contains(text)
-      && [key_text(back, table: t.index.table) for back in reached(t, key: candidate)].contains(
-        own,
-      ) {
+    if !members.contains(candidate) && reached(t, key: candidate).contains(key) {
       mut members.push(candidate)
-      mut texts.push(text)
     }
   }
   mut uses: [](String, Id) = []
@@ -1438,7 +1430,7 @@ fn group_for(t: Translator, key: Id) -> ([]Id, [](String, Id)) {
         }
         for usage in held {
           special := special_key(container: usage.0, key: usage.1, table: t.index.table)
-          if texts.contains(key_text(usage.1, table: t.index.table)) && !seen.contains(special) {
+          if members.contains(usage.1) && !seen.contains(special) {
             mut seen.push(special)
             mut uses.push(usage)
           }
