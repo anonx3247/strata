@@ -155,6 +155,7 @@ use backend.mir.{
   detail_of,
 }
 use backend.mir.text.type_text
+use backend.mir.parts.{of_held_sum, sum_dup_name, sum_drop_name}
 use backend.mir.unwinding.{DropChains, shared_chain, chained}
 use bytes.sha256.{sha256, hexadecimal}
 use backend.llvm.text.{
@@ -1453,6 +1454,15 @@ fn release_reached(here: BuiltHere, function: Routine, holder: CleanupDrop) -> B
 
 /// One more holder of `held`, or of its word `holder.word` when it has one and `held` is an aggregate: what a holder owed but not yet given at a call that unwinds needs before the pad's drops.
 fn duplicated_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
+  if of_held_sum(release: holder.release) {
+    _ := call_named(
+      place,
+      name:      llvm_name(sum_dup_name(release: holder.release)),
+      given:     place.types.word,
+      arguments: [held],
+    )
+    return
+  }
   word := match holder.word {
     Some(at) => if type_of(value: held) != place.types.word {
       extract_value(builder: place.builder, aggregate: held, index: Int(at))
@@ -1466,6 +1476,15 @@ fn duplicated_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
 
 /// A drop of the holder `holder` names of `held`: its word `holder.word` when it has one and `held` is an aggregate.
 fn dropped_word(place: Place, held: LlvmValue, holder: CleanupDrop) {
+  if of_held_sum(release: holder.release) {
+    _ := call_named(
+      place,
+      name:      llvm_name(sum_drop_name(release: holder.release)),
+      given:     place.types.word,
+      arguments: [held],
+    )
+    return
+  }
   word := match holder.word {
     Some(at) => if type_of(value: held) != place.types.word {
       extract_value(builder: place.builder, aggregate: held, index: Int(at))

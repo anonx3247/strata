@@ -14,6 +14,7 @@ use backend.mir.{
   Counted,
   Word,
   Wide,
+  Aggregate,
   is_held_type,
   Bit,
   ReadSlot,
@@ -545,7 +546,7 @@ pub fn emit_on_vectors(
   made
 }
 
-/// Adds a `Load` giving `gives` to the open block; the value it defines.
+/// Adds a `Load` giving `gives` to the open block; the value it defines. An `address` that is an aggregate is a value held in place with its block's words (a sum held in place): word `offset` is read out of it, and `offset` on of an aggregate `gives`.
 pub fn emit_load(
   mut b: Builder,
   gives: ValueType,
@@ -553,6 +554,23 @@ pub fn emit_load(
   offset: usize,
   width: MemoryWidth = Whole,
 ) -> ValueIndex {
+  match value_type(b, value: address) {
+    Aggregate { .. } => match gives {
+      Aggregate { words } => {
+        mut parts: []ValueIndex = []
+        for at in 0..words {
+          mut parts.push(
+            emit_extract_word(mut b, gives: Word, aggregate: address, word: offset + at),
+          )
+        }
+        return emit_assemble(mut b, gives, parts)
+      },
+      _ => {
+        return emit_extract_word(mut b, gives, aggregate: address, word: offset)
+      },
+    },
+    _ => {},
+  }
   settled := gives
   type_ := type_number(code: mut b.code, type_: settled)
   made := started(mut b, type_)
