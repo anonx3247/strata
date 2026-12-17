@@ -7,7 +7,6 @@ use syntax.tree.{
   NodeIndex,
   Modules,
   NO_MODULE,
-  STRUCTURAL_MODULE,
   Extern,
   Function,
   Module,
@@ -381,6 +380,7 @@ use stored.made.{
   applies_type_function,
 }
 use stored.index.{
+  MadeRecord,
   key_module,
   Index,
   ImplEntry,
@@ -404,6 +404,8 @@ use stored.index.{
   head_key,
   core_key,
   entry_of,
+  with_types_made,
+  FIRST_MADE_TAG,
   name_of,
   integer_name,
   primitive_for_subject,
@@ -1503,6 +1505,19 @@ fn tag_in(mut l: Lowering, mut f: Frame, value: ValueIndex, type_: Expression) -
     None => {
       mut found: []MemberShape = []
       member_shapes(mut l, type_, mut found)
+      mut tags: Set[Int] = Set {}
+      for shape in found {
+        if shape.tag >= FIRST_MADE_TAG {
+          mut tags.insert(shape.tag)
+        }
+      }
+      if tags.len() != found.filter(shape -> shape.tag >= FIRST_MADE_TAG).len() {
+        named := type_key(type_, table: l.index.table)
+        report(
+          mut l,
+          message: f"two members of {named} take the same tag: rename one of its made members",
+        )
+      }
       mut l.batch.member_shapes.insert(key, value: found)
       found
     },
@@ -1535,6 +1550,9 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
     None => {
       return Plain
     },
+  }
+  if l.index.made.get(identity_of(type_)) is Some(MadeRecord(_)) && inline_record(mut l, type_) {
+    return held_record_kind(mut l, type_)
   }
   match entry_of(index: l.index, key) {
     Some(entry) => match entry {
@@ -3331,7 +3349,7 @@ fn held_inline(mut l: Lowering, type_: Expression, depth: usize) -> Bool {
   held_words(mut l, type_, depth) > 0
 }
 
-/// Whether `key` is one of core's records that lowering may hold in place as a program's record: the runtime reads none of them as a block.
+/// Whether `key` is one of core's records that lowering may hold in place as a program's record: the runtime reads none of them as a block. A record a type function makes of plain scalars alone (Flat's `Row`) is held in place too.
 fn held_core_record(l: Lowering, key: Id) -> Bool {
   key_module(index: l.index, key).path == ["collections"]
     && ["Range", "RangeInclusive", "RangeTo", "RangeFrom"].contains(name_of(index: l.index, key))
@@ -3370,27 +3388,38 @@ fn held_words(
       return 0
     },
   }
-  in_core := key_module(index: l.index, key).package == "core" && !held_core_record(l, key)
+  made_record := l.index.made.get(identity_of(type_)) is Some(MadeRecord(_))
+  in_core := key_module(index: l.index, key).package == "core"
+    && !held_core_record(l, key)
+    && !made_record
   if in_core && !l.tagged.contains(key) {
     return inline_array_length(mut l, type_)
   }
   if l.tagged.contains(key) || in_core {
     return 0
   }
-  match entry_of(index: l.index, key) {
-    Some(TypeEntry { definition, .. }) => match definition.form {
-      TypeDefinition { value, align, .. } => {
-        if align is Some(_) || !(unrefined(value).form is RecordType { .. }) {
+  if made_record {
+    for field in record_fields(index: l.index, source: l.source, type_) or [] {
+      if !plain_scalar(mut l, type_: field.declared, depth) {
+        return 0
+      }
+    }
+  } else {
+    match entry_of(index: l.index, key) {
+      Some(TypeEntry { definition, .. }) => match definition.form {
+        TypeDefinition { value, align, .. } => {
+          if align is Some(_) || !(unrefined(value).form is RecordType { .. }) {
+            return 0
+          }
+        },
+        _ => {
           return 0
-        }
+        },
       },
       _ => {
         return 0
       },
-    },
-    _ => {
-      return 0
-    },
+    }
   }
   fields := match record_fields(index: l.index, source: l.source, type_) {
     Some(found) => found,
@@ -6701,6 +6730,23 @@ fn has_impl(l: Lowering, implemented: Id, subject: Expression) -> Bool {
   false
 }
 
+/// A type with the names of refinements in its type arguments replaced by what they refine (`without_names`): `[]usize` for a `[]NodeIndex`.
+fn with_plain_arguments(index: Index, type_: Expression) -> Expression {
+  match type_.form {
+    TypeApplication { generic, arguments } => Expression {
+      ...type_,
+      form: TypeApplication {
+        generic,
+        arguments: [with_plain_arguments(
+          index,
+          type_: without_names(index, type_: argument),
+        ) for argument in arguments],
+      },
+    },
+    _ => type_,
+  }
+}
+
 /// What a contract's method is for the type `subject`: an impl's method, or the generated structural `==`.
 fn method_target(
   mut l: Lowering,
@@ -6763,6 +6809,10 @@ fn method_target(
         },
       }
     }
+  }
+  plain := with_plain_arguments(index: l.index, type_: subject)
+  if !same_type(first: plain, second: subject) && has_impl(l, implemented, subject: plain) {
+    return method_target(mut l, implemented, name, given: plain, method_arguments)
   }
   match default_method(
     mut l,
@@ -8199,8 +8249,9 @@ fn lower_known_match(
             value:   item,
           ) {
             Ok(Some(locals)) => {
+              entered := entered_known(outer: saved, locals)
               l.known = locals
-              bind_known_types(mut l, locals)
+              bind_known_types(mut l, locals: entered)
               l.next = arm_start
               chosen = known_arm(mut l, mut f, arm, value, chosen)
               l.known = saved
@@ -8377,6 +8428,69 @@ fn lower_field_get(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
   base
 }
 
+/// `f.take(mut record)` and `f.set(mut record, value)` (core's `Field`), `f` a field known while compiling: the record's field of `f`'s name as a place, read then given a zero word (`take`), or written (`set`).
+fn lower_field_change(
+  mut l: Lowering,
+  mut f: Frame,
+  arguments: []Argument,
+  taking: Bool,
+) -> ValueIndex {
+  field_argument := match arguments.get(0) {
+    Some(found) => found.value,
+    None => return constant(b: mut f.builder, value: 0),
+  }
+  record := match arguments.get(1) {
+    Some(found) => found.value,
+    None => return constant(b: mut f.builder, value: 0),
+  }
+  known := known_value(mut l, expression: field_argument, what: "the field `take` or `set` changes")
+  name := match known {
+    Some(value) => match value.form {
+      RecordValue { fields } => match fields.get(0) {
+        Some(read) => match read.value.form {
+          TextValue(text_) => text_,
+          _ => "",
+        },
+        None => "",
+      },
+      _ => "",
+    },
+    None => "",
+  }
+  subject := concrete(mut l, type_: record.type_)
+  made_if_missing(mut l, type_: subject)
+  named := match record_fields(index: l.index, source: l.source, type_: subject) {
+    Some(fields) => fields.find(field_ -> field_.name == name),
+    None => None,
+  }
+  field_ := named or {
+    shown := f"`take` or `set` changes no field `{name}` of {type_key(subject, table: l.index.table)}"
+    report(mut l, message: shown)
+    skip(mut l, node: ExpressionNode(record))
+    for argument in arguments.drop(2) {
+      skip(mut l, node: ExpressionNode(argument.value))
+    }
+    return constant(b: mut f.builder, value: 0)
+  }
+  skip(mut l, node: ExpressionNode(record))
+  place := Expression { type_: field_.declared, form: FieldAccess { record, field: field_.id } }
+  if taking {
+    taken := read_place(mut l, mut f, place)
+    held := kept(mut f, value: taken)
+    zero := constant(b: mut f.builder, value: 0)
+    zero_slot := kept(mut f, value: zero)
+    store_place(mut l, mut f, place, slot: zero_slot)
+    return read_slot(mut f, slot: held)
+  }
+  value := match arguments.get(2) {
+    Some(given) => lower_expression(mut l, mut f, expression: given.value),
+    None => constant(b: mut f.builder, value: 0),
+  }
+  given_slot := kept(mut f, value)
+  store_place(mut l, mut f, place, slot: given_slot)
+  constant(b: mut f.builder, value: 0)
+}
+
 /// `k.make(row)` (SPEC.md 6.7): the made member the `Member` `k`, known while compiling, describes, built as a literal of it whose fields read `row`'s fields of the same names.
 fn lower_member_make(
   mut l: Lowering,
@@ -8392,6 +8506,28 @@ fn lower_member_make(
   name := member_name(known)
   made_sum := without_names(index: l.index, type_: concrete(mut l, type_: expression.type_))
   key := made_member_id(table: l.index.table, made: made_sum, name)
+  wraps := match entry_of(index: l.index, key) {
+    Some(MemberEntry { inner, .. }) => !(inner.form is RecordType { .. }),
+    _ => false,
+  }
+  if wraps {
+    row_type := concrete(mut l, type_: row.type_)
+    read := (record_fields(index: l.index, source: l.source, type_: row_type) or []).get(0) or {
+      report(mut l, message: f"`make` builds the wrapper `{name}` from a row with no field")
+      return constant(b: mut f.builder, value: 0)
+    }
+    construct := Expression {
+      type_: expression.type_,
+      form: Construct {
+        named: key,
+        value: Expression {
+          type_: read.declared,
+          form: FieldAccess { record: row, field: read.id },
+        },
+      },
+    }
+    return lower_unnumbered(mut l, mut f, expression: construct, given: row)
+  }
   built := match entry_of(index: l.index, key) {
     Some(AtomEntry { .. }) => Expression { type_: expression.type_, form: Global { key } },
     Some(MemberEntry { .. }) => {
@@ -8432,7 +8568,7 @@ fn lower_member_make(
       return constant(b: mut f.builder, value: 0)
     },
   }
-  lower_expression(mut l, mut f, expression: built)
+  lower_unnumbered(mut l, mut f, expression: built, given: row)
 }
 
 /// `k.row_of(value)` (SPEC.md 6.7): the record of the fields of `value`'s member, the made member `k` describes, each read from `value` as that member.
@@ -8450,6 +8586,12 @@ fn lower_member_row(
   name := member_name(known)
   made_sum := without_names(index: l.index, type_: concrete(mut l, type_: given.type_))
   key := made_member_id(table: l.index.table, made: made_sum, name)
+  match entry_of(index: l.index, key) {
+    Some(MemberEntry { inner, .. }) => if !(inner.form is RecordType { .. }) {
+      return lower_wrapper_row(mut l, mut f, expression, given, key)
+    },
+    _ => {},
+  }
   member_type := Expression { type_: None, form: Global { key } }
   as_member := Expression { type_: member_type, form: given.form }
   member_fields := record_fields(index: l.index, source: l.source, type_: member_type) or []
@@ -8470,14 +8612,49 @@ fn lower_member_row(
       }
     }
   }
-  lower_expression(
+  lower_unnumbered(
     mut l,
     mut f,
     expression: Expression {
       type_: expression.type_,
       form: RecordLiteral { base: None, fields: values },
     },
+    given,
   )
+}
+
+/// Lowers `expression`, built here with no nodes of its own, which reads `given` (an argument with its nodes) once or more: the nodes counted are `given`'s, once.
+fn lower_unnumbered(mut l: Lowering, mut f: Frame, expression, given: Expression) -> ValueIndex {
+  start := l.next
+  value := lower_expression(mut l, mut f, expression)
+  l.next = start
+  skip(mut l, node: ExpressionNode(given))
+  value
+}
+
+/// `k.row_of(value)` for a made wrapper member `key`: the row record of one field, the payload `value` wraps.
+fn lower_wrapper_row(
+  mut l: Lowering,
+  mut f: Frame,
+  expression, given: Expression,
+  key: Id,
+) -> ValueIndex {
+  made_sum := concrete(mut l, type_: given.type_)
+  payload := payload_type(index: l.index, type_: made_sum, key) or unknown_type()
+  whole := lower_expression(mut l, mut f, expression: given)
+  layout := wrapper_of(mut l, member: key, payload)
+  loaded := unwrap(mut f, whole, held: layout)
+  read := typed_read(mut l, mut f, value: loaded, type_: payload)
+  row_type := concrete(mut l, type_: expression.type_)
+  types := [field_.declared for field_ in record_fields(
+    index:  l.index,
+    source: l.source,
+    type_:  row_type,
+  ) or []]
+  found_slots := record_slots(mut l, types)
+  slots := slots_held(mut l, record: row_type, slots: found_slots)
+  align := alignment_of(l, type_: row_type)
+  make_record_block(mut l, mut f, tag: 0, values: [read], slots, align)
 }
 
 /// The name a `Member` known while compiling holds: "" for none.
@@ -8514,6 +8691,22 @@ fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
     SumType { members } => members,
     _ => [],
   }
+  mut tags: []Int = []
+  for member in members {
+    mut tags.append(tags_of(index: l.index, type_: member))
+  }
+  first_tag := tags.get(0) or 0
+  if tags.len() == members.len()
+    && (0..tags.len()).all(position -> tags[position] == first_tag + position.to_int()) {
+    first := constant(b: mut f.builder, value: first_tag)
+    return emit_word_arithmetic(
+      b:        mut f.builder,
+      gives:    Word,
+      operator: WrappingSubtract,
+      left:     tag,
+      right:    first,
+    )
+  }
   mut place := constant(b: mut f.builder, value: 0)
   mut at := 0
   for member in members {
@@ -8542,6 +8735,17 @@ fn lower_member_of(mut l: Lowering, mut f: Frame, arguments: []Argument) -> Valu
     at += 1
   }
   place
+}
+
+/// The variables of `locals` that a pass of an unrolled loop binds itself: those not in `outer`, known around the loop.
+fn entered_known(outer, locals: Dict[usize, KnownValue]) -> Dict[usize, KnownValue] {
+  mut entered: Dict[usize, KnownValue] = Dict {}
+  for (binder, value) in locals.items() {
+    if !outer.contains(binder) {
+      mut entered.insert(key: binder, value)
+    }
+  }
+  entered
 }
 
 /// Binds each variable known while compiling that names a type to that type, for the type parameters whose binder is the variable's (SPEC.md 6.6): a `Type` to the type, a `Field` to its field's type.
@@ -8696,9 +8900,10 @@ fn lower_record_comprehension(
       value: item,
     ) {
       Ok(Some(locals)) => {
+        entered := entered_known(outer: saved, locals)
         l.known = locals
-        bind_known_types(mut l, locals)
-        bind_source_field_types(mut l, locals, record)
+        bind_known_types(mut l, locals: entered)
+        bind_source_field_types(mut l, locals: entered, record)
         l.next = value_start
         built := lower_expression(mut l, mut f, expression: value)
         held := kept(mut f, value: built)
@@ -8806,9 +9011,10 @@ fn lower_unrolled_for(
   for item in items {
     match matched_known(index: l.index, known: known_now(l), pattern, start, value: item) {
       Ok(Some(locals)) => {
+        entered := entered_known(outer: saved, locals)
         l.known = locals
-        bind_known_types(mut l, locals)
-        bind_owner_field_types(mut l, locals, iterable)
+        bind_known_types(mut l, locals: entered)
+        bind_owner_field_types(mut l, locals: entered, iterable)
         make_applied_types_in(mut l, node: ExpressionNode(body))
       },
       _ => report(mut l, message: "an unrolled `for`'s pattern does not take an item"),
@@ -11170,19 +11376,8 @@ fn build_construct(
   match payload.form {
     RecordType { fields, .. } => match value.form {
       RecordLiteral { base, fields: given } => {
-        mut declared: []Id = []
-        mut types: []Expression = list_with_room(room: fields.len())
-        if fields.all(field -> field.id.module_id == STRUCTURAL_MODULE) {
-          for field in record_fields(index: l.index, source: l.source, type_: payload) or [] {
-            mut declared.push(field.id)
-            mut types.push(field.declared)
-          }
-        } else {
-          for field in fields {
-            mut declared.push(field.id)
-            mut types.push(field.type_)
-          }
-        }
+        declared := [field.id for field in fields]
+        types := [field.type_ for field in fields]
         mut owner: Home? = None
         match entry_of(index: l.index, key: named) {
           Some(entry) => match entry {
@@ -11474,6 +11669,16 @@ fn lower_call(
               None => false,
             } {
             return lower_field_get(mut l, mut f, arguments)
+          }
+          if (written.ends_with("take") || written.ends_with("set"))
+            && match arguments.get(0) {
+              Some(first) => is_core(
+                type_: concrete(mut l, type_: first.value.type_),
+                core:  l.index.core.field_type,
+              ),
+              None => false,
+            } {
+            return lower_field_change(mut l, mut f, arguments, taking: written.ends_with("take"))
           }
           if written.ends_with("make")
             && match arguments.get(0) {
@@ -13607,7 +13812,36 @@ fn lower_function_call(
     _ := foreign_call(mut l, mut f, symbol: "strata_site_note", arguments: [site])
   }
   written_at := l.next
-  result := emit_call_named(b: mut f.builder, gives: Word, function: entered, arguments: values)
+  result := match inline_list_item(mut l, key, home, given: type_arguments_given) {
+    Some(item) => {
+      list := values.get(0) or ValueIndex(0)
+      index := values.get(1) or ValueIndex(0)
+      list_slot := kept(mut f, value: list)
+      index_slot := kept(mut f, value: index)
+      if entered == routine {
+        count_routine := core_routine(mut l, name: "core:collections.block_count", arguments: [])
+        count := emit_call_named(
+          b:         mut f.builder,
+          gives:     Word,
+          function:  count_routine,
+          arguments: [list],
+        )
+        within := emit_compare(
+          b:          mut f.builder,
+          gives:      Bit,
+          comparison: LessUnsigned,
+          left:       index,
+          right:      count,
+        )
+        in_range := emit_bit_word(b: mut f.builder, gives: Word, value: within)
+        check(mut l, mut f, value: in_range, message: "a list read past its end")
+      }
+      list_now := read_slot(mut f, slot: list_slot)
+      index_now := read_slot(mut f, slot: index_slot)
+      lower_item(mut l, mut f, name: "item_load", item, values: [list_now, index_now])
+    },
+    None => emit_call_named(b: mut f.builder, gives: Word, function: entered, arguments: values),
+  }
   f.last_values = values
   for held in alive {
     _ := read_slot(mut f, slot: held)
@@ -13639,6 +13873,35 @@ fn lower_function_call(
     check_wheres_kept(mut l, mut f, place, node: written_at)
   }
   read_slot(mut f, slot: saved)
+}
+
+/// The item type of a call of core's `[]T` `Index.at` whose key is a machine integer of at most a word and whose items hold no counted word (plain words, or records of them held in place): read in place, a bounds check and a load, with no call. None for any other call.
+fn inline_list_item(mut l: Lowering, key: Id, home: Home, given: []Expression) -> Expression? {
+  if module_text(home.module) != "core:collections" || name_of(index: l.index, key) != "at" {
+    return None
+  }
+  (target, contract_) := match home.top.form {
+    Impl { target, contract_, .. } => (target, contract_?),
+    _ => return None,
+  }
+  by_range := head_key(type_arguments(contract_).get(0)?) is Some(_)
+  if by_range || !is_core(type_: target, core: l.index.core.list) {
+    return None
+  }
+  index_type := given.get(0)?
+  item := given.get(1)?
+  plain := without_names(index: l.index, type_: concrete(mut l, type_: index_type))
+  width := integer_kind(integer_name(index: l.index, type_: plain)?)?.width
+  if width > 64 {
+    return None
+  }
+  plain_item := kind_of(mut l, given: item) == Plain
+  if plain_item
+    || inline_record(mut l, type_: item) && counted_held(mut l, type_: item, depth: 0) == 0 {
+    item
+  } else {
+    None
+  }
 }
 
 fn lower_match(
@@ -13871,9 +14134,10 @@ fn lower_generated_arms(
       value: item,
     ) {
       Ok(Some(locals)) => {
+        entered := entered_known(outer: saved, locals)
         l.known = locals
-        bind_known_types(mut l, locals)
-        bind_owner_field_types(mut l, locals, iterable: generator.iterable)
+        bind_known_types(mut l, locals: entered)
+        bind_owner_field_types(mut l, locals: entered, iterable: generator.iterable)
         make_applied_types_in(mut l, node: ExpressionNode(arm.body))
       },
       _ => report(mut l, message: "an arm comprehension's pattern does not take an item"),
@@ -14192,12 +14456,8 @@ fn lower_pattern(
       match payload.form {
         RecordType { fields, .. } => match inner.form {
           RecordPattern { fields: wanted_fields, .. } => {
-            mut declared: []Id = []
-            mut types: []Expression = list_with_room(room: fields.len())
-            for field in fields {
-              mut declared.push(field.id)
-              mut types.push(field.type_)
-            }
+            declared := [field.id for field in fields]
+            types := [field.type_ for field in fields]
             record := concrete(mut l, type_: pattern.type_)
             lower_field_patterns(
               mut l,
@@ -16300,7 +16560,7 @@ fn make_applied_types(mut l: Lowering, instance: Instance) {
 
 /// Makes the types that type functions applied under a node make with the instance's bindings, reporting those that can't be made; an application still open (inside an unrolled loop, say) waits for more bindings.
 fn make_applied_types_in(mut l: Lowering, node: Node) {
-  if l.index.made.len() == 0 || l.bindings.len() == 0 {
+  if l.bindings.len() == 0 {
     return
   }
   mut written: []Expression = []
@@ -18666,7 +18926,10 @@ fn lower_pending(mut _l: Lowering) {
               merged_since += 1
             }
             merge_batch_types(l: mut _l, batch: ended_batch.types)
-            if merged_since * 4 > _l.lowered_apart.len() + workers * 64 {
+            types_made := _l.index.made.len() + _l.index.made_on_the_way.len()
+            _l.index = with_types_made(index: _l.index, other: ended_batch.index)
+            made_more := _l.index.made.len() + _l.index.made_on_the_way.len() > types_made
+            if made_more || merged_since * 4 > _l.lowered_apart.len() + workers * 64 {
               context = lowering_context(mut _l)
               merged_since = 0
             }
@@ -18734,16 +18997,19 @@ fn lowered_batch(
     overlay: types_overlay(types: context.held().types),
     machine: Dict {},
   }
+  mut index := context.held().index
   for instance in batch.held() {
-    mut results.push(lower_apart(context: context.held(), position, instance, mut carried))
+    (lowered, grown) := lower_apart(context: context.held(), position, instance, mut carried, index)
+    mut results.push(lowered)
+    index = grown
     position += 1
   }
   _ := finished.send(number)
-  BatchLowered { instances: results, types: carried }
+  BatchLowered { instances: results, types: carried, index }
 }
 
 /// What a batch's task gives: each instance lowered, and what it worked out by type id.
-type BatchLowered = { instances: []InstanceLowered, types: BatchTypes }
+type BatchLowered = { instances: []InstanceLowered, types: BatchTypes, index: Index }
 
 /// Adds what a batch worked out by type id to `l`'s: its overlay merged into `l.types`, its machine types renumbered.
 fn merge_batch_types(mut l: Lowering, batch: BatchTypes) {
@@ -18777,26 +19043,27 @@ fn fold_found(mut _l: Lowering) {
   _l.released = Dict {}
 }
 
-/// One instance lowered on its own from `context`: what it adds to the program.
+/// One instance lowered on its own from `context` and `index`, the types made before it in its batch: what it adds to the program, and the index with the types it made.
 fn lower_apart(
   context: Lowering,
   position: usize,
   instance: Instance,
   mut carried: BatchTypes,
-) -> InstanceLowered {
+  index: Index,
+) -> (InstanceLowered, Index) {
   match context.replayed.get(instance.name) {
     Some(done) => if !lowered_again(l: context, instance)
       && done.kind_lookups.all(
         lookup -> (context.earlier.kinds.get(lookup.key) is Some(_)) == lookup.earlier,
       ) {
-      return done
+      return (done, index)
     },
     None => {},
   }
-  mut l := Lowering { ...context, batch: carried }
+  mut l := Lowering { ...context, index, batch: carried }
   lower_instance(mut l, instance)
   carried = l.batch
-  InstanceLowered {
+  lowered := InstanceLowered {
     name: instance.name,
     routines: l.routines,
     texts: l.texts,
@@ -18812,6 +19079,7 @@ fn lower_apart(
     view_found: l.view_found,
     kind_lookups: l.kind_lookups,
   }
+  (lowered, l.index)
 }
 
 /// Adds what an instance lowered apart gives to the program: its routines with their texts and integers numbered after the program's, the C functions and instances not yet there, in its order.

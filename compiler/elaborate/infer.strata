@@ -1523,6 +1523,7 @@ fn made_member_entry(mut state: State, position: usize, name: String, expected: 
     match member {
       TypeNamed { key: member_key, .. } => match state.world.members.get(member_key) {
         Some(info) => if info.made_in is Some(_) && info.name == name {
+          mut state.names.insert(key: member_key, value: name)
           return Entry { key: member_key, public: true, kind: MemberEntry }
         },
         None => (),
@@ -2118,7 +2119,7 @@ fn apply_type_function(mut state: State, position: usize, function: Id, argument
     return
   }
   name := state.world.names.get(function) or "?"
-  match made_shape_and_members(world: state.world, function, arguments) {
+  match made_shape_and_members(world: mut state.world, function, arguments) {
     Ok(made) => {
       for member in made.members {
         mut state.world.members.insert(key: member.key, value: member)
@@ -4240,7 +4241,7 @@ fn apply(
         },
         None => (),
       }
-      match find_global(mut state, name) {
+      match global_or_made(mut state, position, name, expected) {
         Some(entry) => apply_entry(mut state, position, entry, arguments, call_mark, expected),
         None => match bound_law(mut state, name, only: None) {
           Some(stated) => apply_entry(
@@ -6390,6 +6391,7 @@ fn record_comprehension(
 fn field_get(
   mut state: State,
   position: usize,
+  name: String,
   receiver: Typed,
   only: Id?,
   call_mark: ArgumentMark,
@@ -6409,7 +6411,7 @@ fn field_get(
     name:      "the field's type",
     member_of: None,
   )
-  choices := methods_of(mut state, receiver: receiver.type_, name: "get", only)
+  choices := methods_of(mut state, receiver: receiver.type_, name, only)
   for choice in choices {
     types.replay(solver: mut state.solver, changes: choice.changes)
     called := call_function(
@@ -6422,21 +6424,25 @@ fn field_get(
       call_mark,
       arguments,
     )
+    value_type := match choice.instantiation.get(1) {
+      Some(read) => read,
+      None => called.type_,
+    }
     record := match choice.instantiation.get(0) {
       Some(read) => settled(solver: state.solver, declared: read),
       None => field_type,
     }
     match made_field_type(state, record, field_type) {
       Some(made) => {
-        _ := unify(mut state, left: called.type_, right: made)
+        _ := unify(mut state, left: value_type, right: made)
       },
       None => {
         if makes_record_field(state, record) {
           bound_by_record(mut state, binder: field_binder)
-          _ := unify(mut state, left: called.type_, right: field_type)
+          _ := unify(mut state, left: value_type, right: field_type)
           return called
         }
-        _ := unify(mut state, left: called.type_, right: field_type)
+        _ := unify(mut state, left: value_type, right: field_type)
       },
     }
     return called
@@ -6610,8 +6616,9 @@ fn method_call(
   if name == "send" {
     mut state.sends.push(PendingSend { position, receiver: receiver.type_ })
   }
-  if name == "get" && is_field(state, declared: receiver.type_) {
-    return field_get(mut state, position, receiver, only, call_mark, arguments)
+  if (name == "get" || name == "take" || name == "set")
+    && is_field(state, declared: receiver.type_) {
+    return field_get(mut state, position, name, receiver, only, call_mark, arguments)
   }
   if is_open_literal(state, declared: receiver.type_) {
     mut taken: []MethodChoice = []

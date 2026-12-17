@@ -603,11 +603,11 @@ impl[T: Record] Index[usize, T] for ROA[[]T] {
     T { f: f.get(self)[key] for f in T.fields }
   }
   fn set(mut self, key: usize, value: T) {
-    self = ROA[[]T] { f: with_element(
-      column: f.get(self),
-      index:  key,
-      item:   f.get(value),
-    ) for f in T.fields }
+    for f in T.fields {
+      column := f.take(mut self)
+      changed := with_element(column, index: key, item: f.get(value))
+      f.set(mut self, changed)
+    }
   }
 }
 
@@ -647,7 +647,11 @@ impl[T: Record] ROA[[]T] {
   }
   /// Adds `row` last, field by field.
   pub fn push(mut self, row: T) {
-    self = ROA[[]T] { f: with_last(column: f.get(self), item: f.get(row)) for f in T.fields }
+    for f in T.fields {
+      column := f.take(mut self)
+      grown := with_last(column, item: f.get(row))
+      f.set(mut self, grown)
+    }
   }
   /// The last row, taken off; none for no row.
   pub fn pop(mut self) -> T? {
@@ -655,7 +659,11 @@ impl[T: Record] ROA[[]T] {
       return None
     }
     last := self[self.len() - 1]
-    self = ROA[[]T] { f: without_last(column: f.get(self)) for f in T.fields }
+    for f in T.fields {
+      column := f.take(mut self)
+      shrunk := without_last(column)
+      f.set(mut self, shrunk)
+    }
     Some(last)
   }
 }
