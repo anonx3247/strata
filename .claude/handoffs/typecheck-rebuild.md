@@ -33,3 +33,16 @@ check takes ~6 s CPU, up to 2 min waiting for a guard slot: run in background.
 NEXT: read infer 4800+, fill type_forms (is_open flags, instantiated), tree_writer, then collected/interface_order, then bodies; oracle harness early.
 In-place rewrites to cover: #1824 item_appended_to, #1831 item_matched/taken_match_block, #1841 written_back/fixed_key/next_statement (trial+rerun, state.lending_back). Sample: elaborate_samples/accepted/items_changed_in_place.strata. #1841 merged into branch.
 duties sample refused on main (BUGS.md:68) - move aside to run accepted_samples tests. Test cmd: cd compiler; guard.sh 6000 500 ../target/strata test . accepted_samples --integration --core ../core --std ../std --runtime ../runtime/runtime.c -o S/tests
+
+## Baseline of the old checker (target/strata, `SCRATCHPAD/measure.sh COMPILER LABEL`, store off, one carrier)
+Instructions, G (phase alone):
+| | s200 (7,600 lines) | s800 (30,400 lines) | self-build |
+|---|---|---|---|
+| parse core+std (first two) | 1.43 | 3.00 (first includes the program's read) | 0.90 |
+| core elaborated | 5.56 | 5.56 | 5.61 |
+| std parse / elaborated | 0.32 / 3.52 | 0.32 / 3.52 | 0.32 / 3.54 |
+| package parse | in the first line | in the first line | 10.48 |
+| package elaborated and frozen | 2.26 | 7.81 | 42.08 |
+| load, the rest | 0.03 | 0.10 | 0.75 |
+| index | 4.01 | 7.98 | 20.75 |
+Slope of the package's elaboration 200 -> 800: 243 K instructions per line.
