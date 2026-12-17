@@ -8,7 +8,19 @@ use verification.smt.terms.{
   NotASymbol,
   Assertion,
   Not,
+  And,
+  Implies,
+  Equal,
+  LessEqual,
+  Less,
+  SequenceAt,
+  SequenceExtract,
+  SequenceLength,
+  Apply,
+  IntegerLiteral,
+  integer,
   apply,
+  reached,
   has_term,
   is_symbol_text,
   well_formed,
@@ -136,9 +148,112 @@ pub fn assertions_of(mut terms: Terms, facts: []Fact, goal: TermId) -> []Asserti
       mut assertions.push(Assertion { name, term: fact.term })
     }
   }
+  for instance in prefix_items(mut terms, facts, goal)! {
+    if !has_term(terms, id: instance) {
+      return NoSuchTerm { id: instance }
+    }
+    name := fact_name(terms, fact: Fact { origin: prefix_item_origin(), stamp: "", term: instance })
+    if !names.contains(name) {
+      mut names.push(name)
+      mut assertions.push(Assertion { name, term: instance })
+    }
+  }
   negated := apply(mut terms, operator: Not, arguments: [goal])!
   mut assertions.push(Assertion { name: goal_name(), term: negated })
   assertions
+}
+
+/// The origin of the facts `prefix_items` adds.
+fn prefix_item_origin() -> Origin {
+  EncodingAxiom { axiom: "an item of a prefix" }
+}
+
+/// For each fact `seq.extract(r, 0, n) == a` and each item `seq.nth(r, i)` read in the facts or the goal: `0 <= i < n && i < len(a) ==> seq.nth(r, i) == seq.nth(a, i)`. Ground instances of what the solver's sequences leave to unfolding, which it gives up on for lists of lists.
+fn prefix_items(mut terms: Terms, facts: []Fact, goal: TermId) -> []TermId ! TermError {
+  mut prefixes: [](TermId, TermId, TermId) = []
+  for fact in facts {
+    match prefix_of(terms, term: fact.term) {
+      Some(found) => mut prefixes.push(found),
+      None => (),
+    }
+  }
+  if prefixes.len() == 0 {
+    return Ok([])
+  }
+  mut roots := [goal]
+  for fact in facts {
+    mut roots.push(fact.term)
+  }
+  marks := reached(terms, roots)
+  mut reads: [](TermId, TermId) = []
+  for (id, marked) in marks.enumerate() {
+    if marked && has_term(terms, id: id.to_int()) {
+      match terms.nodes[id.to_int()].form {
+        Apply { operator: SequenceAt, arguments } => if arguments.len() == 2 {
+          mut reads.push((arguments[0], arguments[1]))
+        },
+        _ => (),
+      }
+    }
+  }
+  zero := integer(mut terms, value: 0)
+  mut instances: []TermId = []
+  for (whole, count, prefix) in prefixes {
+    for (list, index) in reads {
+      if list == whole {
+        above := apply(mut terms, operator: LessEqual, arguments: [zero, index])!
+        below := apply(mut terms, operator: Less, arguments: [index, count])!
+        length := apply(mut terms, operator: SequenceLength, arguments: [prefix])!
+        inside := apply(mut terms, operator: Less, arguments: [index, length])!
+        guard := apply(mut terms, operator: And, arguments: [above, below, inside])!
+        item := apply(mut terms, operator: SequenceAt, arguments: [whole, index])!
+        same_item := apply(mut terms, operator: SequenceAt, arguments: [prefix, index])!
+        equal := apply(mut terms, operator: Equal, arguments: [item, same_item])!
+        mut instances.push(apply(mut terms, operator: Implies, arguments: [guard, equal])!)
+      }
+    }
+  }
+  instances
+}
+
+/// `(r, n, a)` when `term` is `seq.extract(r, 0, n) == a` or `a == seq.extract(r, 0, n)`.
+fn prefix_of(terms: Terms, term: TermId) -> (TermId, TermId, TermId)? {
+  if !has_term(terms, id: term) {
+    return None
+  }
+  match terms.nodes[term].form {
+    Apply { operator: Equal, arguments } => if arguments.len() == 2
+      && has_term(terms, id: arguments[0])
+      && has_term(terms, id: arguments[1]) {
+      match extracted_from_start(terms, term: arguments[0]) {
+        Some(found) => Some((found.0, found.1, arguments[1])),
+        None => match extracted_from_start(terms, term: arguments[1]) {
+          Some(found) => Some((found.0, found.1, arguments[0])),
+          None => None,
+        },
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// `(r, n)` when `term` is `seq.extract(r, 0, n)`.
+fn extracted_from_start(terms: Terms, term: TermId) -> (TermId, TermId)? {
+  if !has_term(terms, id: term) {
+    return None
+  }
+  match terms.nodes[term].form {
+    Apply { operator: SequenceExtract, arguments } => if arguments.len() == 3
+      && has_term(terms, id: arguments[1])
+      && terms.nodes[arguments[1]].form is (IntegerLiteral { value: 0 }) {
+      Some((arguments[0], arguments[2]))
+    } else {
+      None
+    },
+    _ => None,
+  }
 }
 
 /// The origins an obligation's facts come from, each once, with its stamp.

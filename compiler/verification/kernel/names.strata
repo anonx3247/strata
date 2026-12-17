@@ -116,7 +116,17 @@ type Library = {
   pub loop_lemmas: Dict[String, []String],
   /// The definitions `normalize` has read already, kept so each is read once (`rewrite.with_foldings`).
   pub foldings: []Folding = [],
+  /// Proofs of laws found in this run and not yet in the store, by `kept_proofs.proof_key`.
+  pub kept_proofs: Dict[String, KeptProof] = Dict {},
+  /// Proofs of laws from the store, by `kept_proofs.proof_key`: shared, so a copy of the library does not copy them.
+  pub stored_proofs: Arc[Dict[String, KeptProof]] = arc {
+    Dict {}
+  },
 }
+
+/// A law's proof kept between runs: the term, with each constant, inductive type, constructor and recursor numbered by its place in `names`.
+pub derive TreeEncode, TreeDecode for
+type KeptProof = { pub proof: Term, pub names: []String }
 
 /// A definition that may be folded back: the constant, how many arguments its value takes, and its value's body reduced at the head, with those arguments as the innermost variables.
 pub derive TreeEncode, TreeDecode for

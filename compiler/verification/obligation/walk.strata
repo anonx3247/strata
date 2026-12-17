@@ -74,6 +74,7 @@ use syntax.tree.{
 use syntax.tree
 use syntax.program.Package
 use elaborate.purity.pure_functions_and_ref_writers
+use elaborate.world.structural_key
 use syntax.walk.{
   size,
   children,
@@ -198,6 +199,10 @@ pub type Walk = {
   pub code:          String,
   pub stamp:         String,
   pub non_recursive: Dict[String, Bool],
+  /// The functions each definition calls by name, by key text (`direct_calls`).
+  pub direct_calls: Dict[String, []String] = Dict {},
+  /// The laws each definition reaches (`lemmas_reached`), by key text.
+  pub laws_reached: Dict[String, []String] = Dict {},
   /// The list each loop item of the definition being walked was taken from: the item is a part of the list.
   pub items: Dict[Int, Int],
   /// The list each rest of a list pattern with items before it was taken from: the rest is a shorter part of the list.
@@ -235,6 +240,8 @@ pub type Walk = {
   pub pure_callees: Set[String],
   /// The functions that call themselves and are known to end (by their measures, or as ones whose equations `f.zero` and `f.step` the kernel proves), by key text (SPEC.md 8.5): a call of one, outside a callee's body, is its body's value, where its own calls are known by contract.
   pub equations_proven: Set[String],
+  /// The functions that call themselves whose equations the definition being walked would read, by key text: each is called outside a callee's body where its body may be read, and is not in `equations_proven`.
+  pub equations_wanted: Set[String],
   /// The range of each unknown of a machine integer type made in the definition being walked: a fact of every obligation, for a value of such a type is in its range.
   pub unknown_ranges: [](Int, Fact),
   /// The methods the impls give for each trait method, by the trait's key and the method's name; filled when first asked.
@@ -390,6 +397,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     lanes_read: Dict {},
     pure_callees,
     equations_proven: Set {},
+    equations_wanted: Set {},
     unknown_ranges: [],
     impl_methods: Dict {},
     impl_methods_listed: false,
@@ -482,6 +490,16 @@ fn signature_of(_definition: Definition) -> Signature? {
       Signature { type_parameters, parameters, result: None, contracts, body: held }
     },
     _ => None,
+  }
+}
+
+/// Whether a type is a distinct type (`distinct type T = U`): the logic reads its value as the `U` it wraps.
+fn is_distinct(walk: Walk, type_: Expression?) -> Bool {
+  declared := type_ or { return false }
+  key := head_key(unrefined(declared)) or { return false }
+  match type_definition_of(index: walk.logic.index, key) {
+    Some(definition) => definition.form is TypeDefinition { distinct_: true, .. },
+    None => false,
   }
 }
 
@@ -2779,8 +2797,11 @@ fn called(node: Node, mut found: []String, table: Modules) {
   match node {
     ExpressionNode(expression) => match expression.form {
       Call { target, .. } => match target {
-        Static { definition, .. } => if !found.contains(key_text(definition, table)) {
-          mut found.push(key_text(definition, table))
+        Static { definition, .. } => {
+          text := key_text(definition, table)
+          if !found.contains(text) {
+            mut found.push(text)
+          }
         },
         _ => (),
       },
@@ -3046,13 +3067,7 @@ fn reached_from(mut walk: Walk, from: String) -> Set[String] {
     key := mut waiting.pop() or break
     match walk.places.get(key) {
       Some(placed) => {
-        mut callees: []String = []
-        called(
-          node:  DefinitionNode(placed.function),
-          found: mut callees,
-          table: walk.logic.index.table,
-        )
-        for callee in callees {
+        for callee in direct_calls(mut walk, placed) {
           if !reached.contains(callee) {
             mut reached.insert(callee)
             mut waiting.push(callee)
@@ -3080,16 +3095,18 @@ fn law_hash(mut walk: Walk, stated_law: String) -> String {
 }
 
 /// The laws a definition calls by name, and those the functions it calls reach, through functions only: a law's own laws are its own to reach. Each once.
-pub fn lemmas_reached(walk: Walk, placed: Placed) -> []String {
-  table := walk.logic.index.table
+pub fn lemmas_reached(mut walk: Walk, placed: Placed) -> []String {
+  own := key_text(placed.function.id, table: walk.logic.index.table)
+  match walk.laws_reached.get(own) {
+    Some(known) => return known,
+    None => (),
+  }
   mut laws: []String = []
   mut seen: Set[String] = Set {}
   mut waiting := [placed]
   while waiting.len() > 0 {
     current := mut waiting.pop() or break
-    mut callees: []String = []
-    called(node: DefinitionNode(current.function), found: mut callees, table)
-    for callee in callees {
+    for callee in direct_calls(mut walk, placed: current) {
       if !seen.contains(callee) {
         mut seen.insert(callee)
         match walk.places.get(callee) {
@@ -3103,13 +3120,41 @@ pub fn lemmas_reached(walk: Walk, placed: Placed) -> []String {
       }
     }
   }
+  mut walk.laws_reached.insert(key: own, value: laws)
   laws
+}
+
+/// The functions and laws a definition calls by name anywhere in it (contracts, statement, body or proof), each once; kept in `walk.direct_calls`.
+fn direct_calls(mut walk: Walk, placed: Placed) -> []String {
+  own := key_text(placed.function.id, table: walk.logic.index.table)
+  match walk.direct_calls.get(own) {
+    Some(known) => return known,
+    None => (),
+  }
+  mut callees: []String = []
+  called(node: DefinitionNode(placed.function), found: mut callees, table: walk.logic.index.table)
+  mut walk.direct_calls.insert(key: own, value: callees)
+  callees
 }
 
 /// Whether a proof may read a function's body: it is non-recursive (SPEC.md 8.3), so its body has no `while` loop and no call leads back to it. A call in the body is known by its callee's contract, or by its callee's body under this same rule, so the function ends wherever its callees do.
 /// Whether the function `key` calls itself, directly or through others.
 pub fn calls_itself(mut walk: Walk, key: String) -> Bool {
   !non_recursive(mut walk, key)
+}
+
+/// Whether a call of `name`, which calls itself, may read its body by its equations: they are proven and the call is outside its own body. A call outside any callee's body whose equations are not yet known adds `name` to `equations_wanted`.
+fn equations_read(mut walk: Walk, frame: Frame, name: String) -> Bool {
+  if frame.origin == (BodyFrame { callee: name }) {
+    return false
+  }
+  if walk.equations_proven.contains(name) {
+    return true
+  }
+  if frame.depth == 0 {
+    mut walk.equations_wanted.insert(name)
+  }
+  false
 }
 
 fn non_recursive(mut walk: Walk, key: String) -> Bool {
@@ -3472,6 +3517,10 @@ fn eval_call(
           Some(declared) => if sort_of(logic: mut walk.logic, type_: declared) == IntegerSort {
             return values[0]
           },
+          None => (),
+        }
+        match converted_where_it_fits(mut walk, frame, expression, value: values[0], node) {
+          Some(term) => return term,
           None => (),
         }
       }
@@ -3940,8 +3989,7 @@ fn eval_call(
     Some(body) => if !is_primitive(body)
       && frame.depth < 2
       && layout.body is Some
-      && (non_recursive(mut walk, key: name)
-        || walk.equations_proven.contains(name) && frame.origin != BodyFrame { callee: name })
+      && (non_recursive(mut walk, key: name) || equations_read(mut walk, frame, name))
       && !(holds_loop(node: ExpressionNode(body)) && states_result(signature)) {
       code := if walk.hashing {
         hashes_of(mut walk, module: placed.module, top: placed.top).1
@@ -5424,6 +5472,9 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
       chunk_vector_read(mut walk, frame, expression, target, arguments, read, node)
     },
     Construct { named, value } => {
+      if is_distinct(walk, type_: expression.type_) {
+        return eval(mut walk, mut frame, expression: value, start)
+      }
       sort := match expression.type_ {
         Some(declared) => sort_of(logic: mut walk.logic, type_: declared),
         None => BooleanSort,
@@ -5540,6 +5591,19 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
     },
     FieldAccess { record, field } => {
       whole := eval(mut walk, mut frame, expression: record, start)
+      if field == structural_key("value") && is_distinct(walk, type_: record.type_) {
+        match expression.type_ {
+          Some(declared) => take_type_facts(
+            mut walk,
+            mut frame,
+            type_: declared,
+            start: None,
+            value: whole,
+          ),
+          None => (),
+        }
+        return whole
+      }
       match datatype_at(walk, term: whole) {
         Some(datatype) => {
           read := if has_constructor(walk, datatype, constructor: whole_constructor()) {
@@ -6150,6 +6214,42 @@ fn item_gotten(mut walk: Walk, list, index: Int, result: Sort) -> Int? {
     terms:     mut walk.logic.terms,
     operator:  smt_terms.IfThenElse,
     arguments: [inside, present, absent],
+  ) except { return None }
+}
+
+/// A fallible integer conversion (`u32(x)`, of a `Result`) as a term: `Ok(value)` where `value` fits the target type, else a value nothing is known of. None when the result is not a `Result` of a machine integer.
+fn converted_where_it_fits(
+  mut walk: Walk,
+  frame: Frame,
+  expression: Expression,
+  value: Int,
+  node: usize?,
+) -> Int? {
+  declared := expression.type_?
+  datatype := match sort_of(logic: mut walk.logic, type_: declared) {
+    DatatypeSort { name } => name,
+    _ => return None,
+  }
+  ok := constructor_of(walk, datatype, named: walk.logic.keys.ok_member?)?
+  target := type_arguments(unrefined(declared)).first()?
+  kind := machine_integer(index: walk.logic.index, type_: unrefined(target))?
+  (_, inside, _) := range_claim(mut walk, kind, value)
+  fitted := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Construct { datatype, constructor: ok },
+    arguments: [value],
+  ) except { return None }
+  other := result_unknown(
+    mut walk,
+    frame,
+    expression,
+    node,
+    role: "result of a conversion out of range",
+  )
+  apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.IfThenElse,
+    arguments: [inside, fitted, other],
   ) except { return None }
 }
 
@@ -8345,7 +8445,8 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value: Int, node: usize?) {
           expression: condition,
           start:      layout.contracts[place],
         )
-        oblige(mut walk, frame, kind: EnsuresAtReturn, node, goal, blocked: None)
+        read := with_facts_read(frame, before: frame, after: reader)
+        oblige(mut walk, frame: read, kind: EnsuresAtReturn, node, goal, blocked: None)
       },
       _ => (),
     }
@@ -8362,6 +8463,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   walk.stated = []
   walk.gaps = Dict {}
   walk.soft = Dict {}
+  walk.equations_wanted = Set {}
   code := if walk.hashing {
     hashes_of(mut walk, module: placed.module, top: placed.top).1
   } else {

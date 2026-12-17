@@ -186,6 +186,7 @@ use verification.kernel.decisions.{
   returning_loop_lemma,
   plus_minus_one,
   integer_recursion_lemmas,
+  with_kept_folded,
   fuel_recursion_equations,
 }
 use verification.kernel.linear_arithmetic.LARGEST_STRING_LENGTH
@@ -9924,6 +9925,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
     match law_proven(t: mut restricted, key) {
       Ok(theorem) => {
         t.read_for = restricted.read_for
+        t.library.kept_proofs = restricted.library.kept_proofs
         return Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false }
       },
       Err(error) => if error.step != "translate" {
@@ -11272,6 +11274,7 @@ fn truncated_ready(mut t: Translator, remainder: Bool) -> String ! ProofError {
   if remainder {
     truncated_remainder_bounds(mut t)!
   }
+  t.library = with_kept_folded(library: t.library, names: [name])
   name
 }
 
@@ -12024,12 +12027,13 @@ fn law_made(mut t: Translator, key: Id) -> Theorem ! ProofError {
           steps: written,
         )!
       } else {
-        match proven(
+        attempt := proven(
           library: t.library,
           name,
           statement: for_all(binders, body: statement),
           steps:     written,
-        ) {
+        )
+        match attempt {
           Ok(done) => done,
           Err(error) => if proof is None && t.busy.len() > 0 && t.laws_proven.contains(text) {
             ladder_law(library: t.library, name, binders, statement)!

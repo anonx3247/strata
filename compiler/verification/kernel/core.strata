@@ -86,7 +86,7 @@ pub type InductiveGroup = {
 
 /// A constant: its type, its value when defined, the oracle that claimed it when admitted, and the oracle constants its value rests on.
 derive TreeEncode, TreeDecode for
-type ConstantEntry = { statement: Term, value: Term?, oracle: String?, basis: []usize }
+type ConstantEntry = { statement: Term, body: Term?, oracle: String?, basis: []usize }
 
 derive TreeEncode, TreeDecode for
 type ConstructorEntry = { statement: Term, fields: []Term, recursive: []usize? }
@@ -102,7 +102,12 @@ type InductiveEntry = {
 
 /// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one; the store gives back one they made, unchecked (`stored_library`).
 pub derive TreeEncode, TreeDecode for
-type Environment = { constants: []ConstantEntry, inductives: []InductiveEntry }
+type Environment = {
+  constants:  []Arc[ConstantEntry],
+  inductives: []InductiveEntry,
+  /// The defined constants delta unfolds only where each argument reduces to an integer literal: elsewhere they are read by their lemmas.
+  opaque: []usize = [],
+}
 
 /// A statement with a proof the kernel checked, and the names of the oracles the proof rests on. Only `prove` makes one.
 pub type Theorem = { statement: Term, proof: Term, basis: []String }
@@ -138,7 +143,7 @@ pub fn constant_value(environment: Environment, id: usize) -> Term? ! KernelErro
   if id >= environment.constants.len() {
     return UnknownConstant { id }
   }
-  environment.constants[id].value
+  environment.constants[id].body
 }
 
 /// The oracle that claimed the constant `id`, when it was admitted.
@@ -756,12 +761,13 @@ fn case_count(environment: Environment, first, size: usize) -> usize ! KernelErr
   case_position(environment, first, member: size, index: 0)
 }
 
-/// One step of reduction at the head of `head` applied to `arguments`, or `None` when there is none: a function applied (beta), a defined constant unfolded (delta), a recursor at a constructor, the equality recursor at `Reflexive`, an integer operation on literals.
+/// One step of reduction at the head of `head` applied to `arguments`, or `None` when there is none: a function applied (beta), a defined constant unfolded (delta, unless `unfolds` is false), a recursor at a constructor, the equality recursor at `Reflexive`, an integer operation on literals.
 fn head_step(
   environment: Environment,
   head: Term,
   arguments: []Term,
   fuel: Int,
+  unfolds: Bool = true,
 ) -> Term? ! KernelError {
   count := arguments.len()
   match head {
@@ -779,11 +785,10 @@ fn head_step(
       )
     },
     Constant(id) => {
-      value := constant_value(environment, id)!
-      match value {
-        Some(unfolded) => Ok(Some(apply(function: unfolded, arguments))),
-        None => Ok(None),
+      if !unfolds {
+        return Ok(None)
       }
+      delta_step(environment, id, arguments, fuel)
     },
     Recursor { inductive, level } => {
       entry := inductive_entry(environment, id: inductive)!
@@ -940,23 +945,83 @@ pub fn weak_head(environment: Environment, term: Term, fuel: Int) -> Term ! Kern
   OutOfFuel
 }
 
-/// Whether `left` and `right` apply the same constant to arguments convertible in pairs, so equal by congruence before either is unfolded (lazy unfolding): `false` says only that this shortcut does not apply.
-fn same_arguments_first(environment: Environment, left, right: Term, fuel: Int) -> Bool {
-  (left_head, left_arguments) := spine(left)
-  (right_head, right_arguments) := spine(right)
-  if !(left_head is Constant(_))
-    || left_head != right_head
-    || left_arguments.len() != right_arguments.len()
-    || left_arguments.len() == 0 {
+/// `term` reduced at its head without unfolding a definition at the head, in at most `fuel` steps.
+fn weak_head_unfolding_none(environment: Environment, term: Term, fuel: Int) -> Term ! KernelError {
+  mut current := term
+  mut steps := 0
+  while steps < fuel {
+    steps += 1
+    (head, arguments) := spine(current)
+    next := head_step(environment, head, arguments, fuel: fuel - steps, unfolds: false)!
+    match next {
+      Some(reduced) => {
+        current = reduced
+      },
+      None => {
+        return current
+      },
+    }
+  }
+  OutOfFuel
+}
+
+/// The number of the defined constant at the head of `term`, where one step of delta unfolds it.
+fn unfoldable_head(environment: Environment, term: Term, fuel: Int) -> usize? ! KernelError {
+  (head, arguments) := spine(term)
+  match head {
+    Constant(id) => if delta_step(environment, id, arguments, fuel)! is Some(_) {
+      Ok(Some(id))
+    } else {
+      Ok(None)
+    },
+    _ => Ok(None),
+  }
+}
+
+/// `term` with the defined constant at its head replaced by its value, where delta unfolds it.
+fn unfolded_once(environment: Environment, term: Term, fuel: Int) -> Term ! KernelError {
+  (head, arguments) := spine(term)
+  match head {
+    Constant(id) => delta_step(environment, id, arguments, fuel)! or Ok(term),
+    _ => term,
+  }
+}
+
+/// The constant `id` applied to `arguments` with its value in its place: `None` when it has none, or when it is opaque and an argument does not reduce to an integer literal.
+fn delta_step(
+  environment: Environment,
+  id: usize,
+  arguments: []Term,
+  fuel: Int,
+) -> Term? ! KernelError {
+  value := constant_value(environment, id)! or { return Ok(None) }
+  if environment.opaque.contains(id) {
+    for argument in arguments {
+      if !(weak_head(environment, term: argument, fuel)! is IntegerLiteral(_)) {
+        return Ok(None)
+      }
+    }
+  }
+  Ok(Some(apply(function: value, arguments)))
+}
+
+/// `environment` with the defined constant `id` opaque (`Environment.opaque`). Delta then unfolds fewer terms: what it accepts stays accepted by the environment without it.
+pub fn with_opaque(environment: Environment, id: usize) -> Environment {
+  if environment.opaque.contains(id) {
+    return environment
+  }
+  Environment { ...environment, opaque: environment.opaque + [id] }
+}
+
+/// Whether `left` and `right` hold arguments convertible in pairs; `false` on any error, so a failed attempt only falls back to unfolding.
+fn arguments_convertible(environment: Environment, left, right: []Term, fuel: Int) -> Bool {
+  if left.len() != right.len() {
     return false
   }
-  for position in 0..left_arguments.len() {
-    same := convertible(
-      environment,
-      left:  left_arguments[position],
-      right: right_arguments[position],
-      fuel,
-    ) except { return false }
+  for position in 0..left.len() {
+    same := convertible(environment, left: left[position], right: right[position], fuel) except {
+      return false
+    }
     if !same {
       return false
     }
@@ -964,7 +1029,7 @@ fn same_arguments_first(environment: Environment, left, right: Term, fuel: Int) 
   true
 }
 
-/// Whether `left` and `right` are equal by definition: equal after reduction, with a function equal to its eta expansion.
+/// Whether `left` and `right` are equal by definition: equal after reduction, with a function equal to its eta expansion. Definitions are unfolded lazily: both sides are reduced without unfolding a head constant, then compared, and only then is the side whose head was defined last unfolded by one step (both when it is one constant whose arguments differ).
 pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bool ! KernelError {
   if left == right {
     return true
@@ -973,13 +1038,47 @@ pub fn convertible(environment: Environment, left, right: Term, fuel: Int) -> Bo
     return OutOfFuel
   }
   fuel_ := fuel - 1
-  if same_arguments_first(environment, left, right, fuel: fuel_) {
-    return true
-  }
-  left_ := weak_head(environment, term: left, fuel: fuel_)!
-  right_ := weak_head(environment, term: right, fuel: fuel_)!
+  left_ := weak_head_unfolding_none(environment, term: left, fuel: fuel_)!
+  right_ := weak_head_unfolding_none(environment, term: right, fuel: fuel_)!
   if left_ == right_ {
     return true
+  }
+  left_id := unfoldable_head(environment, term: left_, fuel: fuel_)!
+  right_id := unfoldable_head(environment, term: right_, fuel: fuel_)!
+  if left_id is Some(_) || right_id is Some(_) {
+    (left_head, left_arguments) := spine(left_)
+    (right_head, right_arguments) := spine(right_)
+    if left_head == right_head
+      && left_arguments.len() > 0
+      && arguments_convertible(
+        environment,
+        left:  left_arguments,
+        right: right_arguments,
+        fuel:  fuel_,
+      ) {
+      return true
+    }
+    unfold_left := match (left_id, right_id) {
+      (Some(a), Some(b)) => a >= b,
+      (Some(_), None) => true,
+      _ => false,
+    }
+    unfold_right := match (left_id, right_id) {
+      (Some(a), Some(b)) => b >= a,
+      (None, Some(_)) => true,
+      _ => false,
+    }
+    next_left := if unfold_left {
+      unfolded_once(environment, term: left_, fuel: fuel_)!
+    } else {
+      left_
+    }
+    next_right := if unfold_right {
+      unfolded_once(environment, term: right_, fuel: fuel_)!
+    } else {
+      right_
+    }
+    return convertible(environment, left: next_left, right: next_right, fuel: fuel_)
   }
   match left_ {
     Pi { domain, body } => match right_ {
@@ -1301,11 +1400,13 @@ fn with_checked_constant(environment: Environment, statement, value: Term) -> (E
       ...environment,
       constants: environment.constants
         + [
-          ConstantEntry {
-            statement,
-            value: value,
-            oracle: None,
-            basis: term_basis(environment, term: value),
+          arc {
+            ConstantEntry {
+              statement,
+              body: value,
+              oracle: None,
+              basis: term_basis(environment, term: value),
+            }
           },
         ],
     },
@@ -1354,7 +1455,11 @@ pub fn declare(environment: Environment, statement: Term) -> (Environment, usize
     Environment {
       ...environment,
       constants: environment.constants
-        + [ConstantEntry { statement, value: None, oracle: None, basis: [] }],
+        + [
+          arc {
+            ConstantEntry { statement, body: None, oracle: None, basis: [] }
+          },
+        ],
     },
     id,
   )
@@ -1372,7 +1477,11 @@ pub fn admit(
     Environment {
       ...environment,
       constants: environment.constants
-        + [ConstantEntry { statement, value: None, oracle: oracle, basis: [id] }],
+        + [
+          arc {
+            ConstantEntry { statement, body: None, oracle: oracle, basis: [id] }
+          },
+        ],
     },
     id,
   )
