@@ -1700,7 +1700,7 @@ fn summed_address(code: Code, at: usize, address: ValueIndex) -> (ValueIndex, Va
     if defines_at(code, at: back) == address {
       if opcode_at(code, at: back) == WordArithmeticOpcode
         && operator_of(code, at: back) == WrappingAdd {
-        return Some((ValueIndex(first_of(code, at: back)), ValueIndex(second_of(code, at: back))))
+        return (ValueIndex(first_of(code, at: back)), ValueIndex(second_of(code, at: back)))
       }
       return None
     }
