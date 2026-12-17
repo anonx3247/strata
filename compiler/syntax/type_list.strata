@@ -157,7 +157,6 @@ law appended_is_same(list, added: TypeList, type_: TypeIndex)
   by ?appended_is_same
 
 /// What a position of `type_scope` names: the node that binds it, and whether it is known while compiling (a comprehension's variable) and not a type parameter.
-// Type parameters by position
 pub type ScopedType = { pub binder: NodeIndex, pub known: Bool }
 
 /// What types written at `node` of a definition can name, outermost first: the type parameters of the contract or impl around it (a contract's `Self` first), its own, then the variables known while compiling whose scope holds the node.
@@ -186,7 +185,6 @@ pub fn fits_scope(list: TypeList, type_: TypeIndex, count: usize) -> Bool
 }
 
 /// A predicate's hash (SPEC.md 4.1): what a run's table knows a refinement by.
-// One id for each type of a run
 pub type PredicateHash = { pub high: u64, pub low: u64 }
 
 /// A type of a run, its parts by id: renumbered.
@@ -254,7 +252,6 @@ pub fn without_refinements(
 }
 
 /// Writes a module's list before its tree: each type's parts by place, each key by name.
-// The store
 pub fn put_type_list(mut writer: TreeWriter, list: TypeList) {
   ?put_type_list
 }
