@@ -152,6 +152,8 @@ use verification.kernel.core.{
   DEFAULT_FUEL,
 }
 use verification.kernel.names.{
+  empty_library,
+  goal_shown,
   OracleQuestion,
   NamedTerm,
   Name,
@@ -403,7 +405,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
 
 /// The translator for some stored packages, core among them, starting from the base library.
 pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
-  translator_from(_packages, library: decision_library()!)
+  translator_from(_packages, library: decision_library(start: empty_library())!)
 }
 
 /// The translator for some stored packages, core among them, starting from `library`, the base library.
@@ -7132,7 +7134,7 @@ fn read_lemma(
       },
       Err(error) => {
         noted_failures(mut t, error)
-        mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+        mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {goal_shown(error)}")
       },
     }
     return None
@@ -7144,7 +7146,7 @@ fn read_lemma(
     },
     Err(error) => {
       noted_failures(mut t, error)
-      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {goal_shown(error)}")
       None
     },
   }
@@ -7153,7 +7155,7 @@ fn read_lemma(
 /// Notes the loop lemma `name` of `library`, with a lemma for each part of its conclusion, for the function being made.
 fn noted_lemma(mut t: Translator, library: Library, name: String, free_names: []String) {
   (larger, conclusions) := kernel_steps.with_conjunct_parts(library, name) except error {
-    mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+    mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {goal_shown(error)}")
     return
   }
   t.library = larger
@@ -7267,7 +7269,7 @@ fn read_while_lemma(
     Ok(library) => noted_lemma(mut t, library, name, free_names),
     Err(error) => {
       noted_failures(mut t, error)
-      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {error.goal}")
+      mut t.loop_refusals.push(f"{error.step}: {error.reason}, for {goal_shown(error)}")
     },
   }
 }
@@ -9974,7 +9976,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
         noted_failures(mut t, error)
         t.read_when_refused = restricted.read_when_refused
         t.question = error.question
-        return FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+        return FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
       },
     }
   }
@@ -9985,7 +9987,7 @@ pub fn prove_with(mut t: Translator, key: Id) -> Verdict {
     } else {
       noted_failures(mut t, error)
       t.question = error.question
-      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
     },
   }
 }
@@ -10170,7 +10172,7 @@ pub fn prove_assert_with(mut t: Translator, key: Id, node: usize) -> Verdict {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
       t.question = error.question
-      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
     },
   }
 }
@@ -10519,7 +10521,7 @@ pub fn prove_invariant_with(mut t: Translator, key: Id, node: usize, on_entry: B
     Err(error) => if error.step == "translate" {
       Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
-      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
     },
   }
 }
@@ -10537,7 +10539,7 @@ pub fn prove_by_kernel(packages: []Package, key: Id) -> Verdict {
       prove_with(t: mut started, key)
     },
     Err(error) => {
-      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: goal_shown(error), reason: error.reason }
     },
   }
 }

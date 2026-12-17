@@ -10,7 +10,6 @@ use verification.kernel.names.{
   function_of,
   implies,
   equals,
-  empty_library,
   with_definition,
   with_inductive,
   Number,
@@ -771,9 +770,9 @@ fn with_loops(_library: Library) -> Library ! ProofError {
   )
 }
 
-/// The library every proof starts from.
-pub fn base_library() -> Library ! ProofError {
-  logic := with_logic(empty_library())!
+/// The library every proof starts from, grown from `start`: an empty library, which may hold proofs and checks kept in the store.
+pub fn base_library(start: Library) -> Library ! ProofError {
+  logic := with_logic(start)!
   equality := with_equality(logic)!
   naturals := with_naturals(equality)!
   lists := with_lists(naturals)!
