@@ -1,0 +1,30 @@
+//! An option of an option held as its pointer is held in place in two words, the tag and the counted pointer (`None` zero): a dict of options, a list's `last` and `get`, and a list of them keep one holder of each record for each place it is in.
+
+use std.io.Console
+
+type Shape = { name: String, label: String }
+
+fn main(cap console: Console) {
+  first: s64 = 3
+  mut table: Dict[s64, Shape?] = Dict {}
+  mut table.insert(key: 1, value: Some(Shape { name: "tri" + f"{first}", label: "three" }))
+  mut table.insert(key: 2, value: None)
+  for at in 0..4 {
+    match table.get(at) {
+      Some(Some(shape)) => console.print(f"{at}: {shape.name} {shape.label}"),
+      Some(None) => console.print(f"{at}: none"),
+      None => console.print(f"{at}: missing"),
+    }
+  }
+  copy := table
+  mut table.insert(key: 1, value: None)
+  console.print(f"{copy.get(1)} {table.get(1)} {table.len()}")
+  items: []Shape? = [None, Shape { name: "sq", label: "four" }]
+  console.print(f"{items.last()} {items.first()} {items.get(7)}")
+  mut kept: []Shape?? = []
+  for item in items {
+    mut kept.push(Some(item))
+  }
+  mut kept.push(None)
+  console.print(f"{kept}")
+}

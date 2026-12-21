@@ -1,0 +1,7 @@
+0: missing
+1: tri3 three
+2: none
+3: missing
+Some(Some(Shape { name: tri3, label: three })) Some(None) 2
+Some(Some(Shape { name: sq, label: four })) Some(None) None
+[Some(None), Some(Some(Shape { name: "sq", label: "four" })), None]

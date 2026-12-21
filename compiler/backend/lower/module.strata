@@ -1286,6 +1286,13 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
     },
     None => {},
   }
+  if pair_counted_words(mut l, type_).len() > 0 {
+    release := aggregate_prefix() + type_key(type_, table: l.index.table)
+    if released_type(l, release) is None {
+      mut l.released.insert(key: release, value: type_)
+    }
+    return Counted { release }
+  }
   for shape in shapes {
     if in_block(shape) {
       return released_kind(mut l, type_)
@@ -3230,14 +3237,59 @@ fn wrapper_of(mut l: Lowering, member: Id, payload: Expression) -> Wrapper {
   held
 }
 
-/// Whether `Some` of a payload is held in place in two words (SPEC.md 10.2): one plain word (`plain_scalar`) holding no counted word (`counted_held`), not wide, not a sum of atoms (whose `Some` of one atom is typed by the atom), that no generic type, tuple, function or sum of the program holds an option of (`boxed`).
+/// Whether `Some` of a payload is held in place in two words (SPEC.md 10.2): one plain word (`plain_scalar`) holding no counted word (`counted_held`), not wide, not a sum of atoms (whose `Some` of one atom is typed by the atom), or an option held as its payload's pointer (`counted_pair_payload`); that no generic type, tuple, function or sum of the program holds an option of (`boxed`).
 fn pair_payload(mut l: Lowering, payload: Expression) -> Bool {
   plain := without_names(index: l.index, type_: concrete(mut l, type_: payload))
-  plain_scalar(mut l, type_: plain, depth: 0)
-    && !atoms_only(mut l, type_: plain)
-    && machine_type(mut l, type_: plain) is Word
-    && counted_held(mut l, type_: plain, depth: 0) == 0
-    && !l.boxed.contains(type_key(plain, table: l.index.table))
+  if l.boxed.contains(type_key(plain, table: l.index.table)) {
+    return false
+  }
+  counted_pair_payload(mut l, plain)
+    || plain_scalar(mut l, type_: plain, depth: 0)
+      && !atoms_only(mut l, type_: plain)
+      && machine_type(mut l, type_: plain) is Word
+      && counted_held(mut l, type_: plain, depth: 0) == 0
+}
+
+/// Whether a payload is an option held as its own payload's pointer (`AsPointer`): its `Some` is held in place in two words, the tag and that counted word, which `None` holds as zero.
+fn counted_pair_payload(mut l: Lowering, plain: Expression) -> Bool {
+  key := head_key(plain) or { return false }
+  if !in_core_module(index: l.index, key, module: "types") {
+    return false
+  }
+  name := name_of(index: l.index, key)
+  if name != "Option" && name != "Some" {
+    return false
+  }
+  inner := type_arguments(plain).get(0) or { return false }
+  some := l.index.core.some_member or { return false }
+  word_wrapper_of(mut l, member: some, payload: inner) is AsPointer
+}
+
+/// Whether a type is an option (or its `Some`) of an option, read from the types alone: a record holding one is held in a block, as `counted_pair_payload` may hold it in two words with a counted word.
+fn option_of_option(l: Lowering, type_: Expression) -> Bool {
+  some_option(l, type_)
+    && match type_arguments(type_).get(0) {
+      Some(inner) => some_option(l, type_: without_names(index: l.index, type_: inner)),
+      None => false,
+    }
+}
+
+/// Whether a type is core's `Option` or its member `Some`.
+fn some_option(l: Lowering, type_: Expression) -> Bool {
+  match head_key(type_) {
+    Some(key) => in_core_module(index: l.index, key, module: "types")
+      && ["Option", "Some"].contains(name_of(index: l.index, key)),
+    None => false,
+  }
+}
+
+/// The counted word of an option held in place in two words (`pair_option`) whose payload is counted: word 1, released as the payload is.
+fn pair_counted_words(mut l: Lowering, type_: Expression) -> []CountedWord {
+  payload := pair_option(mut l, type_) or { return [] }
+  match kind_of(mut l, given: payload) {
+    Counted { release } => [CountedWord { word: 1, release }],
+    Plain | CountedBy { .. } => [],
+  }
 }
 
 /// The payload of an option held in place in two words (`pair_payload`), when `type_` is one, or its member `Some`.
@@ -3478,6 +3530,9 @@ fn held_words(
     if pair_field(mut l, type_: plain, depth) {
       mut kinds.push(Some(IntegerKind { width: 128, signed: 0 }))
       continue
+    }
+    if option_of_option(l, type_: plain) {
+      return 0
     }
     nested := held_words(mut l, type_: plain, depth: depth + 1)
     if nested >= 2 {
@@ -4423,6 +4478,9 @@ fn aggregate_words(mut l: Lowering, type_: Expression) -> []CountedWord {
       return aggregate_words(mut l, type_: under)
     },
     None => {},
+  }
+  if pair_option(mut l, type_) is Some(_) {
+    return pair_counted_words(mut l, type_)
   }
   if inline_array_length(mut l, type_) > 0 {
     return []
@@ -19067,7 +19125,7 @@ fn item_words(mut l: Lowering, item: Expression) -> ItemWords {
   match kind_of(mut l, given: item) {
     Counted { release } => if release.starts_with(aggregate_prefix()) {
       ItemWords {
-        words: inline_words(mut l, type_: item),
+        words: words_held(machine_type(mut l, type_: item)),
         counted: aggregate_words(mut l, type_: item),
       }
     } else if release.starts_with(sum_prefix()) {
