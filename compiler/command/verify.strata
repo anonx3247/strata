@@ -114,6 +114,8 @@ use verification.obligation.{
 }
 use verification.run.{
   decided_lines,
+  with_borrowed_models,
+  Doubts,
   Line,
   read_options,
   counts_of,
@@ -425,7 +427,13 @@ fn end_facts(
       mut facts.insert(key, value: EndFacts { own: true, measured: false, callees: called })
     } else {
       mut asked.push(
-        Asked { stated: measured, terms: done.terms, cache: empty_cache(), callees_end: true },
+        Asked {
+          stated: measured,
+          doubts: None,
+          terms: done.terms,
+          cache: empty_cache(),
+          callees_end: true,
+        },
       )
       mut asked_keys.push(key)
       mut asked_callees.push(called)
@@ -559,8 +567,14 @@ fn workers_of(_arguments: []String) -> usize ! String {
   }
 }
 
-/// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it.
-type Asked = { stated: []Stated, terms: Terms, cache: ProofCache, callees_end: Bool }
+/// One definition's obligations as the ladder takes them: on its own store of terms, with the verdicts kept for it and the doubts that keep a refutation's model from being printed.
+type Asked = {
+  stated:      []Stated,
+  doubts:      Doubts?,
+  terms:       Terms,
+  cache:       ProofCache,
+  callees_end: Bool,
+}
 
 /// The lines each of `asked` reaches up the ladder, in their order, decided by `workers` tasks that take the next part from a queue as they come free (each with a solver process kept for all it decides). A definition's obligations are cut into parts of at most `PART_LENGTH`, each decided on its own copy of the definition's store of terms, the longest definitions' parts first: one slow definition holds up no other, and its parts go at once. Its lines are joined and given its end (`with_the_end`) once all are in.
 fn decide_queued(
@@ -578,7 +592,14 @@ fn decide_queued(
     mut from: usize = 0
     while from < item.stated.len() {
       to := min(from + PART_LENGTH, item.stated.len())
-      mut parts.push(Asked { ...item, stated: item.stated.slice(from, to) })
+      mut parts.push(Asked {
+        ...item,
+        stated: item.stated.slice(from, to),
+        doubts: match item.doubts {
+          Some(known) => Doubts { gaps: known.gaps, soft: known.soft.slice(from, to) },
+          None => None,
+        },
+      })
       mut owner.push(at)
       from = to
     }
@@ -644,13 +665,17 @@ fn decide_queued(
   }
   mut ended: [][]Line = []
   for at in 0..asked.len() {
-    mut ended.push(with_the_end(
-      lines:       joined.get(at) or [],
-      callees_end: match asked.get(at) {
-        Some(item) => item.callees_end,
-        None => true,
-      },
-    ))
+    item := asked.get(at) or continue
+    mut ended.push(
+      with_borrowed_models(
+        settings,
+        lines:  with_the_end(lines: joined.get(at) or [], callees_end: item.callees_end),
+        stated: item.stated,
+        terms:  item.terms,
+        cap disk,
+        cap process,
+      ),
+    )
   }
   ended
 }
@@ -708,6 +733,7 @@ fn decided_part(
     mut terms,
     mut cache,
     stated: item.stated,
+    doubts: item.doubts,
     mut kept,
     cap disk,
     cap process,
@@ -1294,6 +1320,7 @@ pub fn verify_packages(
     settings,
     asked: [Asked {
       stated: item.stated,
+      doubts: doubts_of(item),
       terms: item.terms,
       cache: item.cache,
       callees_end: item.callees_end,
@@ -1937,6 +1964,14 @@ pub fn verify_packages(
     0
   } else {
     1
+  }
+}
+
+/// The doubts of `item`'s obligations (`refutation_shown`).
+fn doubts_of(item: Pending) -> Doubts {
+  Doubts {
+    gaps: item.gaps,
+    soft: [item.soft.get(at.to_int()) is Some(_) for at in 0..item.stated.len()],
   }
 }
 

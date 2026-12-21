@@ -9442,13 +9442,25 @@ pub fn provable(walk: Walk, package: Package) -> []Placed {
 
 /// What a refutation of an obligation rests on that the encoder did not read, when it rests on any: such a refutation is no counterexample.
 pub fn doubt_of(walk: Walk, obligation: Obligation) -> String? {
+  doubt_in(terms: walk.logic.terms, gaps: walk.gaps, obligation)
+}
+
+/// What a refutation of an obligation over `terms` rests on among the `gaps` the encoder left, as `doubt_of`.
+pub fn doubt_in(
+  terms: smt_terms.Terms,
+  gaps: Dict[Int, String],
+  obligation: Obligation,
+) -> String? {
+  if gaps.len() == 0 {
+    return None
+  }
   mut roots: []Int = [obligation.goal]
   for fact in obligation.facts {
     mut roots.push(fact.term)
   }
-  marks := smt_terms.reached(terms: walk.logic.terms, roots)
+  marks := smt_terms.reached(terms, roots)
   mut roles: []String = []
-  for entry in walk.gaps.items() {
+  for entry in gaps.items() {
     (term, role) := entry
     if term >= 0 && term < marks.len().to_int() && marks[term] && !roles.contains(role) {
       mut roles.push(role)
