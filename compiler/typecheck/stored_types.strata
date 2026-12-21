@@ -20,6 +20,8 @@ use syntax.tree.{
   SumType,
   TupleType,
   TypeApplication,
+  TYPE_OF_TYPES,
+  INT_TYPE,
 }
 use typecheck.builtin_keys.CoreKeys
 use typecheck.meanings.{Meanings, TypeMeant, meaning_of}
@@ -59,12 +61,12 @@ pub fn type_node_of(_core: CoreKeys, form: ExpressionForm) -> Expression {
     },
     _ => (),
   }
-  Expression { type_: type_of_types(_core), form }
+  Expression { type_: Some(TYPE_OF_TYPES), form }
 }
 
 /// A value argument's node, an `Int`.
 fn value_node_of(core: CoreKeys, form: ExpressionForm) -> Expression {
-  Expression { type_: type_node_of(core, form: Global { key: core.int }), form }
+  Expression { type_: Some(INT_TYPE), form }
 }
 
 /// The stored expression of a settled type, its value arguments left out dropped (SPEC.md 6.7). A variable left in it gives a hole.

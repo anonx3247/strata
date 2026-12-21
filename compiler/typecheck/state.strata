@@ -29,7 +29,10 @@ use syntax.tree.{
   RecordLiteral,
   RecordPattern,
   Static,
-  type_key_of_place,
+  TypeIndex,
+  TypeTable,
+  first_table,
+  type_place,
 }
 use typecheck.builtin_keys.{CoreKeys, OperatorMethod}
 use typecheck.following.{
@@ -115,11 +118,9 @@ pub type State = {
   pub next_node:         usize,
   pub open_nodes:        []OpenNode,
   /// The types the module's nodes have, by place.
-  pub placed_types: []Expression,
-  /// The place of each with a type parameter or a predicate.
-  pub type_places:   Dict[Expression, u64],
-  pub stored_closed: []Expression?,            // each closed type's stored expression, by its number
-  pub stored_here:   Dict[TypeId, Expression], // the others', for the definition at hand
+  pub types:         TypeTable,
+  pub stored_closed: []TypeIndex?,            // each closed type's place, by its number
+  pub stored_here:   Dict[TypeId, TypeIndex], // the others', for the definition at hand
   pub generics:      []Generic,
   pub self_generic:  Bool,
   pub self_type:     TypeId?,
@@ -292,8 +293,7 @@ pub fn state_for(
     definition: Id { module_id, id: 1 },
     next_node: 0,
     open_nodes: [],
-    placed_types: [],
-    type_places: Dict {},
+    types: first_table(type_of_types: meanings.core.type_of_types, int: meanings.core.int),
     stored_closed: [],
     stored_here: Dict {},
     generics: [],
@@ -536,7 +536,7 @@ pub fn count_node(mut _state: State) -> usize {
 }
 
 /// The stored type of the node being made: its own when it is known, else a mark `close_open_nodes` replaces.
-fn node_type(mut _state: State, position: usize, type_: TypeId) -> Expression? {
+fn node_type(mut _state: State, position: usize, type_: TypeId) -> TypeIndex? {
   open := is_open(_state.solver.types, type_)
   known := if open {
     settled(mut _state.solver, type_)
@@ -576,19 +576,19 @@ pub fn later_type(mut _state: State, position: usize, type_: TypeId) -> Expressi
   }
   mut _state.later_types.push(OpenNode { node: _state.next_node, position, type_ })
   _state.next_node += 1
-  open_mark(type_)
+  open_mark_node(type_)
 }
 
-/// What stands in a node for a type not known yet: an atom of no module, numbered by the type.
-fn open_mark(_type: TypeId) -> Expression {
+/// A node standing for a type not known yet: an atom of no module, numbered by the type.
+fn open_mark_node(_type: TypeId) -> Expression {
   Expression {
     type_: None,
     form: Atom { id: Id { module_id: NO_MODULE, id: wrap_u32(Int(_type.value) + 1) } },
   }
 }
 
-/// The type an open node's mark stands for.
-pub fn marked_type(_typed: Expression) -> TypeId? {
+/// The type an open mark node (`open_mark_node`) stands for.
+pub fn marked_node_type(_typed: Expression) -> TypeId? {
   match _typed.form {
     Atom { id } => if id.module_id == NO_MODULE && id.id > 0 && _typed.type_ is None {
       TypeId(id.id - 1)
@@ -599,8 +599,28 @@ pub fn marked_type(_typed: Expression) -> TypeId? {
   }
 }
 
-/// The stored expression of a type with no variable, kept for the next node of that type.
-pub fn stored_node_type(mut _state: State, position: usize, type_: TypeId) -> Expression {
+/// What stands in a node's type for a type not known yet: its number with `OPEN_MARK` set.
+fn open_mark(_type: TypeId) -> TypeIndex {
+  TypeIndex(OPEN_MARK | _type.value)
+}
+
+/// The bit marking a node type as an open type's number (`open_mark`) instead of a place.
+pub let OPEN_MARK: u32 = 2147483648
+
+/// The type an open node's mark stands for.
+pub fn marked_type(_typed: TypeIndex?) -> TypeId? {
+  match _typed {
+    Some(mark) => if mark.value & OPEN_MARK != 0 {
+      TypeId(mark.value & (OPEN_MARK - 1))
+    } else {
+      None
+    },
+    None => None,
+  }
+}
+
+/// The place of a type with no variable among the module's types, kept for the next node of that type.
+pub fn stored_node_type(mut _state: State, position: usize, type_: TypeId) -> TypeIndex {
   closed := !holds_generic(_state.solver.types, type_)
     && !holds_refinement(_state.solver.types, type_)
   at := usize(type_.value)
@@ -624,7 +644,7 @@ pub fn stored_node_type(mut _state: State, position: usize, type_: TypeId) -> Ex
     binders:  binders_of(_state),
     type_,
   )
-  stored := placed_type(mut _state, stored: unplaced, shared: !closed)
+  stored := type_place(table: mut _state.types, tree: unplaced)
   if closed {
     while _state.stored_closed.len() <= at {
       mut _state.stored_closed.push(None)
@@ -645,23 +665,6 @@ pub fn binders_of(_state: State) -> Binders {
     } for generic in _state.generics],
     self_generic: _state.self_generic,
   }
-}
-
-/// A type with its place among the module's types, taken the first time it is stored. A `shared` one may be there already, stored for another definition's type parameters.
-fn placed_type(mut _state: State, stored: Expression, shared: Bool) -> Expression {
-  if shared {
-    match _state.type_places.get(stored) {
-      Some(place) => return Expression { ...stored, place },
-      None => (),
-    }
-  }
-  place := type_key_of_place(module: _state.module_id, place: _state.placed_types.len())
-  if shared {
-    mut _state.type_places.insert(key: stored, value: place)
-  }
-  placed := Expression { ...stored, place }
-  mut _state.placed_types.push(placed)
-  placed
 }
 
 /// Puts in the module's names the name of each structural field and function type's parameter of a type (SPEC.md 3.4).
@@ -997,7 +1000,7 @@ pub fn widened_branch(
   with_branch_type(branch, whole, leaving)
 }
 
-fn with_branch_type(branch: Expression, whole, leaving: Expression?) -> Expression {
+fn with_branch_type(branch: Expression, whole, leaving: TypeIndex?) -> Expression {
   if branch.type_ == whole || branch.type_ == leaving {
     return branch
   }

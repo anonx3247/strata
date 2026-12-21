@@ -162,7 +162,7 @@ fn with_definitions(
     path: module.opened.path,
     module_id: module.opened.module_id,
     module: stored_module(module: ModuleWork { ...module, state }, definitions),
-    types: state.placed_types,
+    types: state.types.trees,
   }
   CheckedModule { placed, opened: module.opened, state }
 }

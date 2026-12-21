@@ -12,17 +12,11 @@ use syntax.codec.{
   put_place,
   take_place,
 }
-use syntax.tree.{Id, NodeIndex, ParameterMode, Expression, It, Definition}
+use syntax.tree.{Id, NodeIndex, ParameterMode, Expression, It, Definition, TypeIndex}
 use syntax.walk.{Node, DefinitionNode, size, children}
-
-/// A type's place in its module's `TypeList`.
-pub distinct type TypeIndex = u32
 
 /// A predicate's place in its module's `TypeList`.
 pub distinct type PredicateIndex = u32
-
-/// The place of core's `Type`.
-pub let TYPE_OF_TYPES: TypeIndex = TypeIndex(0)
 
 /// One type over its parts: `TypeIndex` and `PredicateIndex` in a module's list, `NodeId` and `PredicateHash` in a run's table.
 pub type TypeShape[Part, Refinement] =

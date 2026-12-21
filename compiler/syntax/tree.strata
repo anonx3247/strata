@@ -12,7 +12,6 @@ use syntax.codec.{
   take_key,
   put_number,
   take_number,
-  put_bytes,
 }
 
 /// A module: its definitions, and the tables holding every name, doc and
@@ -237,17 +236,47 @@ type TypeParameter = {
   pub default:  Expression?,
 }
 
-/// An expression with its type; only core's `Type` itself has none.
-pub type Expression = {
-  pub type_: Expression?,
-  pub form:  ExpressionForm,
-  /// Where a type read from the store was written in its module (`type_key_of_place`), else 0: lowering keeps what it works out of the type under this word.
-  pub place: u64 = 0,
+/// An expression with its type's place in its module's `TypeTable`; only core's `Type` itself has none.
+pub type Expression = { pub type_: TypeIndex?, pub form: ExpressionForm }
+
+/// A type's place in its module's `TypeTable` (and `TypeList`).
+pub distinct type TypeIndex = u32
+
+/// The place of core's `Type`, first in every table.
+pub let TYPE_OF_TYPES: TypeIndex = TypeIndex(0)
+
+/// The place of core's `Int`, second in every table: the type of a type's value arguments.
+pub let INT_TYPE: TypeIndex = TypeIndex(1)
+
+/// A module's node types, each once, by place, and the place of each by the type.
+pub type TypeTable = { pub trees: []Expression, pub places: Dict[Expression, TypeIndex] }
+
+/// A table holding core's `Type` and `Int` at `TYPE_OF_TYPES` and `INT_TYPE`.
+pub fn first_table(type_of_types, int: Id) -> TypeTable {
+  type_tree := Expression { type_: None, form: Global { key: type_of_types } }
+  int_tree := Expression { type_: Some(TYPE_OF_TYPES), form: Global { key: int } }
+  TypeTable {
+    trees:  [type_tree, int_tree],
+    places: Dict { type_tree: TYPE_OF_TYPES, int_tree: INT_TYPE },
+  }
 }
 
-/// The word naming the type at `place` among those module `module` wrote: never 0.
-pub fn type_key_of_place(module: u32, place: usize) -> u64 {
-  (u64(module) << 32) + u64(place) + 1
+/// The place of `tree` in `table`, added at the end the first time.
+pub fn type_place(mut table: TypeTable, tree: Expression) -> TypeIndex {
+  match table.places.get(tree) {
+    Some(place) => place,
+    None => {
+      place := TypeIndex(wrap_u32(Int(table.trees.len())))
+      mut table.trees.push(tree)
+      mut table.places.insert(key: tree, value: place)
+      place
+    },
+  }
+}
+
+/// The type at `place` in a module's types, by place; None for none or a place past them.
+pub fn type_tree(types: []Expression, place: TypeIndex?) -> Expression? {
+  types.get(usize(place?.value))
 }
 
 /// An expression is written with its type shared (`put_type`).
@@ -271,98 +300,45 @@ impl TreeDecode for Expression {
   }
 }
 
-/// Writes a node's type: 0 for none, 1 and its place when a type of the same bytes was written before, else 2 and its bytes, whose own types refer to the same table.
-pub fn put_type(mut writer: TreeWriter, type_: Expression?) {
+/// Writes a node's type: 0 for none, else its place in the module's types plus 1.
+pub fn put_type(mut writer: TreeWriter, type_: TypeIndex?) {
   match type_ {
     None => put_number(mut writer, value: 0),
-    Some(held) => {
-      match written_place(writer, type_: held) {
-        Some(place) => {
-          put_number(mut writer, value: 1)
-          put_number(mut writer, value: place)
-        },
-        None => {
-          _ := put_held_type(mut writer, held)
-        },
-      }
-    },
+    Some(place) => put_number(mut writer, value: u64(place.value) + 1),
   }
 }
 
-/// Writes a type as `put_type` does, and gives its place in the writer's table.
-fn put_held_type(mut writer: TreeWriter, held: Expression) -> u64 {
-  outer := writer.out
-  by_place := writer.by_place
-  writer.out = list_with_room(room: 64)
-  writer.by_place = false
-  held.encode(mut writer)
-  whole := writer.out
-  writer.out = outer
-  writer.by_place = by_place
-  match writer.types.get(whole) {
-    Some(place) => {
-      put_number(mut writer, value: 1)
-      put_number(mut writer, value: place)
-      place
-    },
-    None => {
-      put_number(mut writer, value: 2)
-      place := u64(writer.types.len())
-      put_bytes(mut writer, bytes: whole)
-      mut writer.types.insert(key: whole, value: place)
-      place
-    },
-  }
-}
-
-/// The place `put_type` gave `type_` among the module's types written before its tree, when it is one of them.
-fn written_place(writer: TreeWriter, type_: Expression) -> u64? {
-  if type_.place == 0 || type_.place >> 32 != u64(writer.own_module) {
-    return None
-  }
-  index := usize((type_.place & 4294967295) - 1)
-  writer.table_places.get(index)
-}
-
-/// Writes the module's node types, by place, before its tree, so a node writes its type's place alone.
+/// Writes the module's node types, by place, before its tree.
 pub fn put_types_first(mut writer: TreeWriter, types: []Expression) {
   put_number(mut writer, value: u64(types.len()))
   for type_ in types {
-    place := put_held_type(mut writer, held: Expression { ...type_, place: 0 })
-    mut writer.table_places.push(place)
+    type_.encode(mut writer)
   }
 }
 
-/// Reads the types `put_types_first` wrote.
+/// Reads the types `put_types_first` wrote into the reader's `types`.
 pub fn take_types_first(mut reader: TreeReader) -> () ! TreeDecodeError {
   count := take_number(mut reader)!
   mut taken: u64 = 0
   while taken < count
     decreases count - taken {
-    _ := take_type(mut reader)!
+    read_type := Expression.decode(mut reader)!
+    mut reader.types.push(read_type)
     taken += 1
   }
   ()
 }
 
-/// Reads a node's type written by `put_type`.
-pub fn take_type(mut reader: TreeReader) -> Expression? ! TreeDecodeError {
+/// Reads a node's type written by `put_type`, refusing a place past the module's types.
+pub fn take_type(mut reader: TreeReader) -> TypeIndex? ! TreeDecodeError {
   form := take_number(mut reader)!
   if form == 0 {
     return Ok(None)
   }
-  if form == 1 {
-    place := take_number(mut reader)!
-    held := reader.types.get(usize(place)) or { return UnknownType }
-    return Ok(Some(held))
+  if form - 1 >= u64(reader.types.len()) {
+    return UnknownType
   }
-  read_type := Expression.decode(mut reader)!
-  held := Expression {
-    ...read_type,
-    place: type_key_of_place(module: reader.own_module, place: reader.types.len()),
-  }
-  mut reader.types.push(held)
-  Ok(Some(held))
+  Ok(Some(TypeIndex(wrap_u32(Int(form - 1)))))
 }
 
 pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
@@ -563,7 +539,7 @@ type Statement =
   | Calc { pub first: Expression, pub steps: []CalcStep }
   | Decide { pub procedure: Procedure }
 
-pub type Pattern = { pub type_: Expression?, pub form: PatternForm }
+pub type Pattern = { pub type_: TypeIndex?, pub form: PatternForm }
 
 pub derive TreeEncode, TreeDecode, FlatEncode, FlatDecode for
 type PatternForm =
