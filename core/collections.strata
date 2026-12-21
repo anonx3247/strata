@@ -514,6 +514,38 @@ pub fn append_little_endian[n: (u8 where it % 8 == 0)](mut bytes: []u8, values: 
   set_count(mut bytes, start + moved)
 }
 
+/// The `count` whole numbers `bytes` holds from `offset` on, eight bytes each, the lowest first: the reverse of `append_little_endian` of their words, in one copy.
+pub fn words_of_bytes(bytes: []u8, offset, count: usize) -> []usize
+  requires offset + count * 8 <= bytes.len() {
+  mut values: []usize = list_with_room(room: count)
+  if count == 0 {
+    return values
+  }
+  _ := runtime_copy_bytes(
+    to:    word_of(values) + HEADER_WORDS * 8,
+    from:  word_of(bytes) + HEADER_WORDS * 8 + word_of(offset),
+    count: word_of(count) * 8,
+  )
+  set_count(mut values, word_of(count))
+  values
+}
+
+/// Adds whole numbers at the end of `bytes`, eight bytes each, the lowest first, in one copy.
+pub fn append_words(mut bytes: []u8, values: []usize) {
+  added := count_of(values)
+  if added == 0 {
+    return
+  }
+  start := count_of(bytes)
+  mut bytes.make_room(total: start + added * 8)
+  _ := runtime_copy_bytes(
+    to:    word_of(bytes) + HEADER_WORDS * 8 + start,
+    from:  word_of(values) + HEADER_WORDS * 8,
+    count: added * 8,
+  )
+  set_count(mut bytes, start + added * 8)
+}
+
 /// The eight bytes of a list from `offset` on as one word, the first the lowest: a list holds its bytes one after another (`item_bits`).
 pub fn bytes_word(bytes: []u8, offset: usize) -> u64
   requires offset + 8 <= bytes.len() {
@@ -1728,6 +1760,32 @@ fn range_view_start[I: Integer, T](array: [..]T, key: Range[I]) -> s64
 /// The index past the last element of the view `array[key]`, `key.end`: the view's length is it less `range_view_start`.
 fn range_view_end[I: Integer](key: Range[I]) -> s64 {
   word_of(key.end.as_index())
+}
+
+/// The index of the first item of a list's `xs[key]`.
+fn first_in_range[I: Integer](key: Range[I]) -> s64 {
+  first := word_of(key.start.as_index())
+  if first < 0 {
+    0
+  } else {
+    first
+  }
+}
+
+/// The index past the last item of `xs[key]` in the list whose word is `list`, at most its length.
+fn past_in_range[I: Integer](key: Range[I], list: s64) -> s64 {
+  past := word_of(key.end.as_index())
+  count := runtime_load(address: list, offset: 0)
+  if past < 0 || past > count {
+    count
+  } else {
+    past
+  }
+}
+
+/// A list's word, which holds it with no count: a task walks a list its scope holds (SPEC.md 9.6).
+fn list_word[T](items: []T) -> s64 {
+  word_of(items)
 }
 
 /// The bytes each element of an array takes.

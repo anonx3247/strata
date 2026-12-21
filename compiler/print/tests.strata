@@ -48,6 +48,7 @@ use syntax.tree.{
   Refinement,
   TypeApplication,
   Small,
+  literal_number,
   Static,
   Argument,
   Parameter,
@@ -540,7 +541,7 @@ fn core_call(function: Int, values: []Expression) -> Expression {
 }
 
 fn number(_value: Int) -> Expression {
-  node(Integer { value: Small(_value) })
+  node(Integer { value: literal_number(_value) })
 }
 
 fn arm(matched: Pattern, body: Expression) -> Arm {

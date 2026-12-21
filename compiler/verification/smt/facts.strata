@@ -21,6 +21,7 @@ use verification.smt.terms.{
   integer,
   apply,
   reached,
+  under_quantifier,
   has_term,
   is_symbol_text,
   well_formed,
@@ -185,9 +186,14 @@ fn prefix_items(mut terms: Terms, facts: []Fact, goal: TermId) -> []TermId ! Ter
     mut roots.push(fact.term)
   }
   marks := reached(terms, roots)
+  open := if terms.bound_count == 0 {
+    []
+  } else {
+    under_quantifier(terms, marks)
+  }
   mut reads: [](TermId, TermId) = []
   for (id, marked) in marks.enumerate() {
-    if marked && has_term(terms, id: id.to_int()) {
+    if marked && !(open.len() > 0 && open[id]) && has_term(terms, id: id.to_int()) {
       match terms.nodes[id.to_int()].form {
         Apply { operator: SequenceAt, arguments } => if arguments.len() == 2 {
           mut reads.push((arguments[0], arguments[1]))

@@ -20,3 +20,5 @@ extern c fn setsockopt(socket: s32, level: s32, option: s32, mut value: s32, len
 extern c fn strdup(_text: CString) -> Ptr?
 
 extern c fn malloc(_bytes: u64) -> Ptr?
+
+extern c fn mkdtemp(_template: Ptr) -> Ptr?

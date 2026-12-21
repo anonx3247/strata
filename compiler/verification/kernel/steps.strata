@@ -55,6 +55,8 @@ use verification.kernel.names.{
   NamedTerm,
   NormalForms,
   KeptProof,
+  KeptFailure,
+  RunFailure,
   Name,
   ForAll,
   Library,
@@ -3426,6 +3428,63 @@ fn checks_known(library: Library) -> Set[String] {
   }
 }
 
+/// What tells libraries apart for a search: the hash of the names of their constants, inductive types and loop lemmas, in order. Libraries of one run that give a name the same definition and have the same digest search alike.
+fn library_digest(library: Library) -> String {
+  mut bytes: []u8 = []
+  for name in library.constant_names {
+    append_text(mut bytes, text: name)
+    mut bytes.push(10)
+  }
+  mut bytes.push(0)
+  for name in library.inductive_names {
+    append_text(mut bytes, text: name)
+    mut bytes.push(10)
+  }
+  mut bytes.push(0)
+  for (function, lemmas) in library.loop_lemmas {
+    append_text(mut bytes, text: function)
+    for loop_lemma in lemmas {
+      mut bytes.push(32)
+      append_text(mut bytes, text: loop_lemma)
+    }
+    mut bytes.push(10)
+  }
+  hexadecimal(sha256(bytes))
+}
+
+/// The failure of the search keyed `key` kept in the store, else one that failed earlier in this run in a library with the same `library_digest`.
+fn known_failure(library: Library, key: String) -> KeptFailure? {
+  match library.stored_failures.get(key) {
+    Some(failure) => return failure,
+    None => (),
+  }
+  match library.run {
+    Some(run) => match run.failures.lock(mut failures -> failures.get(key)) {
+      Some(earlier) => if earlier.library == library_digest(library) {
+        earlier.failure
+      } else {
+        None
+      },
+      None => None,
+    },
+    None => None,
+  }
+}
+
+/// Notes in this run's memory that the search keyed `key` failed in `library`, when `error` noted it (no oracle's answer could change it).
+fn remember_failure(library: Library, key: String, error: ProofError) {
+  match error.failed_searches.get(key) {
+    Some(failure) => match library.run {
+      Some(run) => {
+        noted := RunFailure { library: library_digest(library), failure }
+        run.failures.lock(mut failures -> mut failures.insert(key, value: noted))
+      },
+      None => (),
+    },
+    None => (),
+  }
+}
+
 /// Notes in this run's memory that the core made the check keyed `key`.
 fn remember_check(library: Library, key: String) {
   match library.run {
@@ -3470,7 +3529,7 @@ pub fn proven(
     None => (),
   }
   failed_at := failure_key(library, key, steps: steps_digest(steps))
-  match library.stored_failures.get(failed_at) {
+  match known_failure(library, key: failed_at) {
     Some(failure) => return ProofError {
       step: failure.step,
       goal: failure.goal,
@@ -3504,10 +3563,12 @@ pub fn proven(
     binders: binder_names(statement),
     steps,
   ) except error {
-    return noted_failure(
+    noted := noted_failure(
       error: ProofError { ...error, step: f"{name}: {error.step}" },
       key:   failed_at,
     )
+    remember_failure(library, key: failed_at, error: noted)
+    return noted
   }
   match proven_constant_checked_before(
     environment: library.environment,

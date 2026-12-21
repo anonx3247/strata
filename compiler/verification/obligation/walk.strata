@@ -590,7 +590,7 @@ fn holds_refined_parts(walk: Walk, node: Node, mut seen: []String) -> Bool {
 /// The value of a constant written as an integer literal, or the negation of one.
 fn written_integer(walk: Walk, written: Expression) -> Int? {
   match written.form {
-    Integer { value: Small(number) } => number,
+    Integer { value: Small(number) } => Int(number),
     Call { target: Static { definition, .. }, arguments } => if arguments.len() == 1
       && name_of(index: walk.logic.index, key: definition) == "neg"
       && key_text(definition, table: walk.logic.index.table).starts_with("core:") {
@@ -3437,7 +3437,17 @@ fn eval_call(
     _ => (),
   }
   mut values: []Int = []
-  for argument in arguments {
+  if is_range_all(walk, target, arguments) {
+    range := eval(mut walk, mut frame, expression: arguments[0].value, start: next)
+    next = past(next, count: size(ExpressionNode(arguments[0].value)))
+    match quantified_all(mut walk, frame, range, lambda: arguments[1].value, start: next) {
+      Some(term) => return term,
+      None => (),
+    }
+    mut values.push(range)
+  }
+  for position in values.len()..arguments.len() {
+    argument := arguments[position]
     mut values.push(eval(mut walk, mut frame, expression: argument.value, start: next))
     next = past(next, count: size(ExpressionNode(argument.value)))
   }
@@ -3737,27 +3747,34 @@ fn eval_call(
       None => (),
     }
   }
-  indexed := match target {
+  index_method: String? = match target {
     Static { written_as, .. } => match written_as {
       Some(method) => match entry_of(index: walk.logic.index, key: method) {
-        Some(ContractMethodEntry { implemented, name: method_name, .. }) => Some(implemented)
-          == walk.logic.keys.index_contract
-          && method_name == "at",
-        _ => false,
+        Some(ContractMethodEntry { implemented, name: method_name, .. }) => if Some(implemented)
+          == walk.logic.keys.index_contract {
+          method_name
+        } else {
+          None
+        },
+        _ => None,
       },
-      None => false,
+      None => None,
     },
-    _ => false,
+    _ => None,
   }
-  sequence_read := (indexed
-    && key_module(index: walk.logic.index, key: definition).package == "core"
-    || Some(definition) == walk.logic.keys.list_item)
-    && values.len() == 2
+  lending := index_method == Some("lend")
+  in_core := key_module(index: walk.logic.index, key: definition).package == "core"
+  on_sequence := values.len() >= 2
     && sort_at(walk, term: values[1]) == IntegerSort
     && match sort_at(walk, term: values[0]) {
       SequenceSort { .. } => true,
       _ => false,
     }
+  sequence_read := ((index_method == Some("at") || lending) && in_core
+    || Some(definition) == walk.logic.keys.list_item)
+    && values.len() == 2
+    && on_sequence
+  sequence_write := index_method == Some("set") && in_core && values.len() == 3 && on_sequence
   match simd_operation(walk, definition) {
     Some(operation) => match lane_call(
       mut walk,
@@ -3951,7 +3968,54 @@ fn eval_call(
       ),
       None => (),
     }
+    if lending {
+      lent_out(
+        mut walk,
+        mut frame,
+        target,
+        arguments,
+        list:  values[0],
+        index: values[1],
+        item,
+        node,
+      )
+    }
     return item
+  }
+  if sequence_write {
+    index := index_inside_list(mut walk, mut frame, key: values[1])
+    list := under_item_set(mut walk, written_list: values[0], index)
+    match (arguments.get(0), with_item_set(mut walk, list, index, item: values[2])) {
+      (Some(first), Some(updated)) => {
+        match item_set_facts(mut walk, list, index, item: values[2], updated) {
+          Some(facts) => {
+            code := frame.code
+            take_fact(
+              mut walk,
+              mut frame,
+              origin: EncodingAxiom { axiom: "a list with one item set" },
+              stamp:  code,
+              term:   facts,
+            )
+          },
+          None => (),
+        }
+        if written_part(
+          mut walk,
+          mut frame,
+          place: first.value,
+          value: updated,
+          node,
+          role: "after 0",
+        ) {
+          oblige_wheres_kept(mut walk, mut frame, place: first.value, node)
+          return walk.yes
+        }
+      },
+      _ => (),
+    }
+    havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract: false)
+    return walk.yes
   }
   setting := Some(definition) == walk.logic.keys.list_with_item
     || Some(definition) == walk.logic.keys.list_put
@@ -4505,7 +4569,7 @@ fn written_part(
             },
             arguments: [whole],
           ) except { return false }
-          mut parts.push(read)
+          mut parts.push(field_of_built(walk, term: read))
         }
       }
       rebuilt := apply(
@@ -5449,17 +5513,8 @@ fn eval(mut walk: Walk, mut frame: Frame, expression: Expression, start: usize?)
   node := node_at(expression, start)
   match expression.form {
     Integer { value } => match value {
-      Small(number) => integer(terms: mut walk.logic.terms, value: number),
-      tree.Large(bytes) => {
-        mut number := 0
-        mut place := bytes.len().to_int() - 1
-        while place >= 0
-          decreases place + 1 {
-          number = number * 256 + Int(bytes[place])
-          place -= 1
-        }
-        integer(terms: mut walk.logic.terms, value: number)
-      },
+      Small(number) => integer(terms: mut walk.logic.terms, value: Int(number)),
+      tree.Large { .. } => integer(terms: mut walk.logic.terms, value: tree.number_value(value)),
     },
     tree.Text { value } => {
       bytes := value.bytes()
@@ -6174,7 +6229,8 @@ fn record_with_field(mut walk: Walk, whole: Int, field: String, value: Int) -> I
 
 /// `list` with `item` at `index`, as SMT-LIB's sequences say it: the items before `index`, then `item`, then the items past it. None when the sorts do not fit.
 fn with_item_set(mut walk: Walk, list, index, item: Int) -> Int? {
-  (before, after) := around_item(mut walk, list, index)?
+  base := under_item_set(mut walk, written_list: list, index)
+  (before, after) := around_item(mut walk, list: base, index)?
   unit := apply(
     terms:     mut walk.logic.terms,
     operator:  smt_terms.SequenceUnit,
@@ -6965,6 +7021,19 @@ fn run_loop(
   mut fields: Dict[Int, []Expression] = Dict {}
   mut wholly: []Int = []
   written_fields(walk, node: StatementNode(statement), mut fields, whole: mut wholly)
+  mut counters: [](Int, Int, Int) = []
+  mut writes: Dict[Int, usize] = Dict {}
+  mut increments: Dict[Int, usize] = Dict {}
+  match statement {
+    For { .. } => count_writes(
+      walk,
+      node:  ExpressionNode(body),
+      inner: false,
+      mut writes,
+      mut increments,
+    ),
+    _ => (),
+  }
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
@@ -6978,6 +7047,11 @@ fn run_loop(
           node,
           role: f"in pass {binder}",
         )
+        if (writes.get(binder) or 0) == 1
+          && (increments.get(binder) or 0) == 1
+          && sort_at(walk, term: current) == IntegerSort {
+          mut counters.push((binder, current, any_pass))
+        }
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: any_pass, of: place),
           None => (),
@@ -7002,7 +7076,21 @@ fn run_loop(
       if of_chunks {
         take_chunk_facts(mut walk, mut frame, iterated, chunk: item, node)
       } else {
-        take_item_facts(mut walk, mut frame, iterated, item, node)
+        match take_item_facts(
+          mut walk,
+          mut frame,
+          iterated,
+          item,
+          node,
+          counted: counters.len() > 0,
+        ) {
+          Some(passes) => {
+            for (_, at_entry, now) in counters {
+              take_count_facts(mut walk, mut frame, before: at_entry, now, passes, node)
+            }
+          },
+          None => (),
+        }
       }
       match pattern.type_ {
         Some(declared) => take_type_facts(
@@ -7135,6 +7223,21 @@ fn run_loop(
         match places.get(binder) {
           Some(place) => note_range(mut walk, frame, term: after, of: place),
           None => (),
+        }
+        for (counter, at_entry, _) in counters {
+          if counter == binder {
+            match pass_count(mut walk, iterated) {
+              Some(passes) => take_count_facts(
+                mut walk,
+                mut frame,
+                before: at_entry,
+                now:    after,
+                passes,
+                node,
+              ),
+              None => (),
+            }
+          }
         }
         take_named_type_facts(mut walk, mut frame, roots, binder, value: after)
       },
@@ -7316,10 +7419,16 @@ fn range_binding(
   (binder.to_int(), first, ending)
 }
 
-/// What a loop's item is known to be from what the loop goes through (an instance the encoder makes, SPEC.md 8.2): an item of a list is the list's value at some place in range; an item of a range of integers lies in the range.
-fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: usize?) {
+/// What a loop's item is known to be from what the loop goes through (an instance the encoder makes, SPEC.md 8.2): an item of a list is the list's value at some place in range; an item of a range of integers lies in the range. Gives the number of passes before the item's; where the loop has a counter (`counted`), a list's length is below the memory bound, as `len` gives it.
+fn take_item_facts(
+  mut walk: Walk,
+  mut frame: Frame,
+  iterated, item: Int,
+  node: usize?,
+  counted: Bool,
+) -> Int? {
   if iterated < 0 {
-    return
+    return None
   }
   origin := origin_at(frame, node)
   code := frame.code
@@ -7355,13 +7464,31 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
       take_fact(mut walk, mut frame, origin, stamp: code, term: low)
       take_fact(mut walk, mut frame, origin, stamp: code, term: high)
       take_fact(mut walk, mut frame, origin, stamp: code, term: same)
+      if counted {
+        bound := integer(terms: mut walk.logic.terms, value: 281474976710656)
+        below := apply(
+          terms:     mut walk.logic.terms,
+          operator:  smt_terms.Less,
+          arguments: [length, bound],
+        ) except walk.yes
+        take_fact(
+          mut walk,
+          mut frame,
+          origin: EncodingAxiom { axiom: "a length is below the memory bound" },
+          stamp:  code,
+          term:   below,
+        )
+      }
       mut walk.items.insert(key: item, value: iterated)
+      place
+    } else {
+      None
     },
     DatatypeSort { .. } => {
       if sort_at(walk, term: item) != IntegerSort {
-        return
+        return None
       }
-      (first, second, inclusive) := range_ends(mut walk, iterated) or return
+      (first, second, inclusive) := range_ends(mut walk, iterated)?
       low := apply(
         terms:     mut walk.logic.terms,
         operator:  smt_terms.LessEqual,
@@ -7378,8 +7505,13 @@ fn take_item_facts(mut walk: Walk, mut frame: Frame, iterated, item: Int, node: 
       ) except walk.yes
       take_fact(mut walk, mut frame, origin, stamp: code, term: low)
       take_fact(mut walk, mut frame, origin, stamp: code, term: high)
+      apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Subtract,
+        arguments: [item, first],
+      ) except None
     },
-    _ => (),
+    _ => None,
   }
 }
 
@@ -7467,7 +7599,7 @@ fn vector_type_lanes(walk: Walk, type_: Expression) -> (IntegerKind?, Int)? {
   }
   lanes := match arguments.get(1) {
     Some(given) => match given.form {
-      Integer { value: Small(number) } => number,
+      Integer { value: Small(number) } => Int(number),
       _ => 128 / width,
     },
     None => 128 / width,
@@ -8203,13 +8335,14 @@ type SplitSpawn = { call: Expression, start: usize?, loops: []SplitLoop }
 /// A `for` loop around a spawned inside its scope: the binder of its pattern, its iterable and where the iterable's nodes start.
 type SplitLoop = { binder: Int, iterable: Expression, start: usize? }
 
-/// One task of a split as the prover sees it: its callee's name, the node of its call, the footprint paths of each variable it takes `mut` whole, by binder, the callee, and the binders of its parameters that take them.
+/// One task of a split as the prover sees it: its callee's name, the node of its call, the footprint paths of each variable it takes `mut` whole, by binder, the callee, the binders of its parameters that take them, and its frame on entry.
 type SplitTask = {
   callee:  String,
   node:    usize?,
   paths:   Dict[Int, [][]FootprintStep],
   placed:  Placed,
   binders: []Int,
+  entry:   Frame,
 }
 
 /// The width in bits of a place's value when it is packed narrower than a byte (a `Bool`, a machine integer of fewer than 8 bits: SPEC.md 10.2), else 0.
@@ -8310,7 +8443,7 @@ fn oblige_split(mut walk: Walk, frame: Frame, body: Expression, start: usize?) {
       continue
     }
     for binder in task.binders {
-      oblige_within_footprint(mut walk, frame, placed: task.placed, binder, node: task.node)
+      oblige_within_footprint(mut walk, frame, known: first.facts, task, binder)
     }
     if spawned.loops.len() > 0 {
       again := split_task(mut walk, frame: mut second, spawned) or continue
@@ -8457,7 +8590,7 @@ fn split_task(mut walk: Walk, mut frame: Frame, spawned: SplitSpawn) -> SplitTas
     mut paths.insert(key: variable, value: found)
     mut binders.push(parameter_binder)
   }
-  SplitTask { callee: name, node, paths, placed, binders }
+  SplitTask { callee: name, node, paths, placed, binders, entry: callee }
 }
 
 /// `first` and `second` change no memory in common: for each variable both take, every path of one is apart from every path of the other.
@@ -8581,26 +8714,50 @@ fn in_words(mut walk: Walk, start, end, width: Int) -> (Int, Int)? {
   (low, high)
 }
 
-/// States that the body of a task's callee uses its `mut` parameter `binder` only within its footprint: every place rooted at it extends a place its `modifies` clauses name (SPEC.md 9.6). Its reads are kept off the other tasks' writes so.
+/// What a footprint's uses are read against: the `mut` parameter, the places its `modifies` clauses name with the steps of each, and every `mut` parameter of the function, whose values change as it runs.
+type Footprint = { binder: Int, named: [](Expression, []FootprintStep), changing: []Int }
+
+/// A use of a footprint's parameter that is inside it when `goal` holds, given `facts`.
+type FootprintUse = { goal: Int, facts: []Fact }
+
+/// States that the body of a task's callee uses its `mut` parameter `binder` only within its footprint: every place rooted at it extends a place its `modifies` clauses name (SPEC.md 9.6), by the same fields and by indexes written alike, or proven the same or inside the range named. Its reads are kept off the other tasks' writes so. `known` holds the facts of the task's arguments.
 fn oblige_within_footprint(
   mut walk: Walk,
   frame: Frame,
-  placed: Placed,
+  known: []Fact,
+  task: SplitTask,
   binder: Int,
-  node: usize?,
 ) {
-  name := key_text(placed.function.id, table: walk.logic.index.table)
+  placed := task.placed
   signature := signature_of(placed.function) or return
   body := signature.body or return
-  mut named: []Expression = []
-  for clause in signature.contracts {
+  body_relied_on(mut walk, placed, name: task.callee)
+  layout := placed_layout(mut walk, placed)
+  mut entry := Frame { ...task.entry, env: task.entry.before, facts: known }
+  steps := (footprint(mut walk, frame: mut entry, signature, layout, by_law: false) or return).get(
+    binder,
+  ) or []
+  mut named: [](Expression, []FootprintStep) = []
+  for (clause, clause_start) in signature.contracts.zip(layout.contracts) {
     match clause.form {
       Modifies { places } => {
         for place in places {
           if root_local(place) == Some(binder) {
-            mut named.push(place)
+            path := steps.get(named.len()) or []
+            mut named.push((place, path))
           }
         }
+      },
+      Requires { condition } => {
+        required := eval(mut walk, frame: mut entry, expression: condition, start: clause_start)
+        stamp := entry.stamp
+        take_fact(
+          mut walk,
+          frame:  mut entry,
+          origin: CalleeContract { callee: task.callee },
+          stamp,
+          term: required,
+        )
       },
       _ => (),
     }
@@ -8608,56 +8765,204 @@ fn oblige_within_footprint(
   if named.len() == 0 {
     return
   }
-  outside := used_outside(walk, node: ExpressionNode(body), binder, named)
-  oblige_constant(
+  mut fixed: Dict[Int, Int] = Dict {}
+  mut changing: []Int = []
+  for (parameter, parameter_binder) in signature.parameters.zip(layout.parameters) {
+    if parameter.mode == Mutable {
+      mut changing.push(parameter_binder)
+    } else {
+      match task.entry.before.get(parameter_binder) {
+        Some(value) => mut fixed.insert(key: parameter_binder, value),
+        None => (),
+      }
+    }
+  }
+  mut uses: []FootprintUse = []
+  outside := used_outside(
     mut walk,
-    frame,
-    kind: TaskInFootprint { callee: name },
-    node,
-    holds_:  outside is None,
-    blocked: outside,
+    frame:     Frame { ...entry, env: fixed },
+    node:      ExpressionNode(body),
+    start:     layout.body,
+    footprint: Footprint { binder, named, changing },
+    mut uses,
   )
+  kind := TaskInFootprint { callee: task.callee }
+  if outside is Some(_) || uses.len() == 0 {
+    oblige_constant(
+      mut walk,
+      frame,
+      kind,
+      node:    task.node,
+      holds_:  outside is None,
+      blocked: outside,
+    )
+    return
+  }
+  for used in uses {
+    oblige(
+      mut walk,
+      frame: Frame { ...frame, facts: used.facts },
+      kind,
+      node:    task.node,
+      goal:    used.goal,
+      blocked: None,
+    )
+  }
 }
 
-/// The first use in `node` of the parameter `binder` outside the places `named`, as text: a place rooted at it that extends none of them.
-fn used_outside(walk: Walk, node: Node, binder: Int, named: []Expression) -> String? {
+/// Notes that the proofs of the definition being walked read the body of the function `name`: a change of it makes them anew.
+fn body_relied_on(mut walk: Walk, placed: Placed, name: String) {
+  code := if walk.hashing {
+    hashes_of(mut walk, module: placed.module, top: placed.top).1
+  } else {
+    no_hash()
+  }
+  mut walk.depends.insert(key: "body:" + name, value: code)
+}
+
+/// The first use in `node`, whose nodes start at `start`, of a footprint's parameter outside it, as text: a place rooted at it that extends none of the places named. A use that is inside when its indexes are is added to `uses`. `frame` holds the values of the parameters and the loops' variables that don't change; any other local reads as a fresh unknown at each use.
+fn used_outside(
+  mut walk: Walk,
+  frame: Frame,
+  node: Node,
+  start: usize?,
+  footprint: Footprint,
+  mut uses: []FootprintUse,
+) -> String? {
   match node {
     ExpressionNode(expression) => if is_place_form(walk, expression)
-      && root_local(expression) == Some(binder) {
-      if named.any(written -> extends_place(walk, place: expression, named: written)) {
-        for key in place_keys(walk, place: expression) {
-          found := used_outside(walk, node: ExpressionNode(key), binder, named)
-          if found is Some(_) {
-            return found
-          }
-        }
-        for given in values_set(expression) {
-          found := used_outside(walk, node: ExpressionNode(given), binder, named)
-          if found is Some(_) {
-            return found
-          }
-        }
-        return None
+      && root_local(expression) == Some(footprint.binder) {
+      if rebuilds_list(walk, expression) {
+        return "the body writes a range of a list's items whole, which makes the list anew: write them one by one"
       }
-      return "the body uses a part of its `mut` parameter outside its footprint"
+      mut reader := Frame { ...frame }
+      mut inside: Int? = None
+      for (written, steps) in footprint.named {
+        met := extends_place(
+          mut walk,
+          frame: mut reader,
+          place: expression,
+          start,
+          named: written,
+          steps,
+          changing: footprint.changing,
+        ) or continue
+        inside = match inside {
+          Some(before) => Some(either(mut walk, left: before, right: met)),
+          None => Some(met),
+        }
+      }
+      goal := inside or {
+        return "the body uses a part of its `mut` parameter outside its footprint"
+      }
+      if goal != walk.yes && !uses.any(used -> used.goal == goal) {
+        mut uses.push(FootprintUse { goal, facts: reader.facts })
+      }
+      for (given, given_start) in place_keys(walk, place: expression, start)
+        + values_set(expression, start) {
+        found := used_outside(
+          mut walk,
+          frame,
+          node:  ExpressionNode(given),
+          start: given_start,
+          footprint,
+          mut uses,
+        )
+        if found is Some(_) {
+          return found
+        }
+      }
+      return None
+    },
+    StatementNode(For { pattern, iterable, .. }) => {
+      iterable_start := past(start, count: size(PatternNode(pattern)))
+      found := used_outside(
+        mut walk,
+        frame,
+        node:  ExpressionNode(iterable),
+        start: iterable_start,
+        footprint,
+        mut uses,
+      )
+      if found is Some(_) {
+        return found
+      }
+      inner := in_loop(mut walk, frame, pattern, pattern_start: start, iterable)
+      mut at := past(iterable_start, count: size(ExpressionNode(iterable)))
+      for child in children(node).drop(2) {
+        later := used_outside(mut walk, frame: inner, node: child, start: at, footprint, mut uses)
+        if later is Some(_) {
+          return later
+        }
+        at = past(at, count: size(child))
+      }
+      return None
     },
     _ => (),
   }
+  mut at := start
   for child in children(node) {
-    found := used_outside(walk, node: child, binder, named)
+    found := used_outside(mut walk, frame, node: child, start: at, footprint, mut uses)
     if found is Some(_) {
       return found
     }
+    at = past(at, count: size(child))
   }
   None
 }
 
-/// The arguments of an item write, `xs[k] = v`, after its list and key: the values written.
-fn values_set(expression: Expression) -> []Expression {
-  match expression.form {
-    Call { arguments, .. } => [argument.value for argument in arguments.drop(2)],
-    _ => [],
+/// `frame` inside a `for`: its variable, when it is an integer the body can't change, is any value of the range it goes over.
+fn in_loop(
+  mut walk: Walk,
+  frame: Frame,
+  pattern: Pattern,
+  pattern_start: usize?,
+  iterable: Expression,
+) -> Frame {
+  declared := pattern.type_ or { return frame }
+  if !(pattern.form is Binding { mutable: false })
+    || sort_of(logic: mut walk.logic, type_: declared) != IntegerSort {
+    return frame
   }
+  count := size(PatternNode(pattern))
+  binder := last_node(pattern_start, count) or { return frame }
+  mut reader := Frame { ...frame }
+  value := loop_value(
+    mut walk,
+    frame:  mut reader,
+    around: SplitLoop { binder: binder.to_int(), iterable, start: past(pattern_start, count) },
+  )
+  mut inner := Frame { ...frame, facts: reader.facts }
+  mut inner.env.insert(key: binder.to_int(), value)
+  inner
+}
+
+/// Whether an expression writes a range of a list's items, `xs[a..b] = v`: core gives the list a new block for it.
+fn rebuilds_list(walk: Walk, expression: Expression) -> Bool {
+  (list, key) := index_parts(walk, expression) or { return false }
+  writes := match expression.form {
+    Call { arguments, .. } => arguments.len() > 2,
+    _ => false,
+  }
+  writes
+    && head_key(unrefined(key.type_ or { return true })) == walk.logic.keys.range
+    && head_key(unrefined(list.type_ or { return true })) == walk.logic.keys.list
+}
+
+/// The values an item write, `xs[k] = v`, writes, after its list and key, each with the start of its nodes.
+fn values_set(expression: Expression, start: usize?) -> [](Expression, usize?) {
+  mut found: [](Expression, usize?) = []
+  match expression.form {
+    Call { arguments, .. } => {
+      mut at := start
+      for argument in arguments {
+        mut found.push((argument.value, at))
+        at = past(at, count: size(ExpressionNode(argument.value)))
+      }
+    },
+    _ => (),
+  }
+  found.drop(2)
 }
 
 /// Whether an expression is a place: a local, a field of a place, or an item or range of a list place.
@@ -8672,7 +8977,7 @@ fn is_place_form(walk: Walk, expression: Expression) -> Bool {
   }
 }
 
-/// The list place and the key of an index's read or write, `xs[k]` or `xs[k] = v`, when `expression` is one.
+/// The list place and the key of an index's read or write, `xs[k]` or `xs[k] = v`, or of the item taken out to change a part of it (`Index.lend`), when `expression` is one.
 fn index_parts(walk: Walk, expression: Expression) -> (Expression, Expression)? {
   match expression.form {
     Call { target: Static { written_as: Some(method), .. }, arguments } => match entry_of(
@@ -8681,7 +8986,7 @@ fn index_parts(walk: Walk, expression: Expression) -> (Expression, Expression)? 
     ) {
       Some(ContractMethodEntry { implemented, name, .. }) => if Some(implemented)
         == walk.logic.keys.index_contract
-        && (name == "at" || name == "set")
+        && (name == "at" || name == "set" || name == "lend")
         && arguments.len() >= 2 {
         (arguments[0].value, arguments[1].value)
       } else {
@@ -8693,14 +8998,14 @@ fn index_parts(walk: Walk, expression: Expression) -> (Expression, Expression)? 
   }
 }
 
-/// The keys of the indexes along a place.
-fn place_keys(walk: Walk, place: Expression) -> []Expression {
+/// The keys of the indexes along a place whose nodes start at `start`, each with the start of its own.
+fn place_keys(walk: Walk, place: Expression, start: usize?) -> [](Expression, usize?) {
   match place.form {
-    FieldAccess { record, .. } => place_keys(walk, place: record),
+    FieldAccess { record, .. } => place_keys(walk, place: record, start),
     _ => match index_parts(walk, expression: place) {
       Some((list, key)) => {
-        mut keys := place_keys(walk, place: list)
-        mut keys.push(key)
+        mut keys := place_keys(walk, place: list, start)
+        mut keys.push((key, past(start, count: size(ExpressionNode(list)))))
         keys
       },
       None => [],
@@ -8708,33 +9013,149 @@ fn place_keys(walk: Walk, place: Expression) -> []Expression {
   }
 }
 
-/// Whether `place` is `named` or a place below it: the same fields, and indexes by keys written alike.
-fn extends_place(walk: Walk, place, named: Expression) -> Bool {
-  if same_place(walk, place, other: named) {
-    return true
+/// When `place`, whose nodes start at `start`, is `named` or a place below it (`place_within`), as a term; None when they part at a field.
+fn extends_place(
+  mut walk: Walk,
+  mut frame: Frame,
+  place: Expression,
+  start: usize?,
+  named: Expression,
+  steps: []FootprintStep,
+  changing: []Int,
+) -> Int? {
+  within := place_within(mut walk, mut frame, place, start, named, steps, changing, whole: true)
+  if within is Some(_) {
+    return within
   }
-  match place.form {
-    FieldAccess { record, .. } => extends_place(walk, place: record, named),
-    _ => match index_parts(walk, expression: place) {
-      Some((list, _)) => extends_place(walk, place: list, named),
-      None => false,
+  above := match place.form {
+    FieldAccess { record, .. } => record,
+    _ => index_parts(walk, expression: place)?.0,
+  }
+  extends_place(mut walk, mut frame, place: above, start, named, steps, changing)
+}
+
+/// When `place` is inside `named`, as a term: one local, the same fields, and indexes by keys written alike that can't change, or proven the same; where `named` ends in a range (`whole`), also one item or a range inside it. None when they part at a field, or at an index the logic doesn't read. `steps` are those of `named`, read on entry.
+fn place_within(
+  mut walk: Walk,
+  mut frame: Frame,
+  place: Expression,
+  start: usize?,
+  named: Expression,
+  steps: []FootprintStep,
+  changing: []Int,
+  whole: Bool,
+) -> Int? {
+  match (place.form, named.form) {
+    (Local { binder }, Local { binder: other_binder }) => if binder == other_binder {
+      walk.yes
+    } else {
+      None
+    },
+    (FieldAccess { record, field }, FieldAccess { record: named_record, field: named_field }) => if field.id
+      == named_field.id {
+      place_within(
+        mut walk,
+        mut frame,
+        place: record,
+        start,
+        named: named_record,
+        steps: steps.take(steps.len().saturating_sub(1)),
+        changing,
+        whole: false,
+      )
+    } else {
+      None
+    },
+    _ => {
+      (list, key) := index_parts(walk, expression: place)?
+      (named_list, named_key) := index_parts(walk, expression: named)?
+      lists := place_within(
+        mut walk,
+        mut frame,
+        place: list,
+        start,
+        named: named_list,
+        steps: steps.take(steps.len().saturating_sub(1)),
+        changing,
+        whole: false,
+      )?
+      if key.form == named_key.form
+        && !changing.any(binder -> reads_local(node: ExpressionNode(key), binder)) {
+        return lists
+      }
+      value := eval(
+        mut walk,
+        mut frame,
+        expression: key,
+        start:      past(start, count: size(ExpressionNode(list))),
+      )
+      step := footprint_key(mut walk, mut frame, key: value, width: 0, by_law: false)?
+      keys := step_within(mut walk, named: steps.last()?, step, whole)?
+      both(mut walk, left: lists, right: keys)
     },
   }
 }
 
-/// Whether two places are written alike: one local, the same fields, and indexes by keys written alike.
-fn same_place(walk: Walk, place, other: Expression) -> Bool {
-  match (place.form, other.form) {
-    (Local { binder }, Local { binder: other_binder }) => binder == other_binder,
-    (FieldAccess { record, field }, FieldAccess { record: other_record, field: other_field }) => field.id
-      == other_field.id
-      && same_place(walk, place: record, other: other_record),
-    _ => match (index_parts(walk, expression: place), index_parts(walk, expression: other)) {
-      (Some((list, key)), Some((other_list, other_key))) => key.form == other_key.form
-        && same_place(walk, place: list, other: other_list),
-      _ => false,
+/// When the index or range `step` is the index `named`, or inside the range `named` where the place named ends in it (`whole`), as a term.
+fn step_within(mut walk: Walk, named, step: FootprintStep, whole: Bool) -> Int? {
+  match (named, step) {
+    (IntoItem { index: named_index, .. }, IntoItem { index, .. }) => {
+      same := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Equal,
+        arguments: [named_index, index],
+      ) except { return None }
+      same
     },
+    (IntoItems { start, end, .. }, IntoItem { index, .. }) => {
+      if !whole {
+        return None
+      }
+      after_start := at_most(mut walk, low: start, high: index)?
+      before_end := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Less,
+        arguments: [index, end],
+      ) except { return None }
+      both(mut walk, left: after_start, right: before_end)
+    },
+    (IntoItems { start, end, .. }, IntoItems { start: from, end: to, .. }) => {
+      if !whole {
+        return None
+      }
+      zero := integer(terms: mut walk.logic.terms, value: 0)
+      after_start := at_most(mut walk, low: start, high: from)?
+      before_end := at_most(mut walk, low: to, high: end)?
+      ends_inside := both(mut walk, left: after_start, right: before_end)
+      counted := at_most(mut walk, low: zero, high: to)?
+      both(mut walk, left: ends_inside, right: counted)
+    },
+    _ => None,
   }
+}
+
+/// `low <= high`, as a term.
+fn at_most(mut walk: Walk, low, high: Int) -> Int? {
+  stated := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [low, high],
+  ) except { return None }
+  stated
+}
+
+/// Whether a node reads the local `binder`.
+fn reads_local(node: Node, binder: Int) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder: read } => if read.to_int() == binder {
+        return true
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  children(node).any(child -> reads_local(node: child, binder))
 }
 
 /// What a function's `modifies` clauses promise, read in `frame` (its `env` on return, its `before` on entry): for each `mut` parameter, its parts off the footprint equal on return and on entry, one term each. A part the logic can't compare is a fresh unknown, so it is never proven nor taken as known.
@@ -9442,23 +9863,7 @@ pub fn provable(walk: Walk, package: Package) -> []Placed {
 
 /// What a refutation of an obligation rests on that the encoder did not read, when it rests on any: such a refutation is no counterexample.
 pub fn doubt_of(walk: Walk, obligation: Obligation) -> String? {
-  mut roots: []Int = [obligation.goal]
-  for fact in obligation.facts {
-    mut roots.push(fact.term)
-  }
-  marks := smt_terms.reached(terms: walk.logic.terms, roots)
-  mut roles: []String = []
-  for entry in walk.gaps.items() {
-    (term, role) := entry
-    if term >= 0 && term < marks.len().to_int() && marks[term] && !roles.contains(role) {
-      mut roles.push(role)
-    }
-  }
-  if roles.len() == 0 {
-    None
-  } else {
-    join(parts: roles.sorted(), separator: "; ")
-  }
+  doubt_in(terms: walk.logic.terms, gaps: walk.gaps, obligation)
 }
 
 /// Whether a type refines its values at its top: a refinement written in place, or a name or an application of a type declared as one. Those are the types whose values are checked where they are given (SPEC.md 7.6).
@@ -9652,4 +10057,415 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
     }
     place += 1
   }
+}
+
+/// After `lend` took `item` out of `list` at `index`: the list place written as `list` with a fresh unknown at `index`, its length and other items kept; else the place havocked.
+fn lent_out(
+  mut walk: Walk,
+  mut frame: Frame,
+  target: Target,
+  arguments: []Argument,
+  list, index, item: Int,
+  node: usize?,
+) {
+  key_index := index_inside_list(mut walk, mut frame, key: index)
+  item_sort := sort_at(walk, term: item)
+  left := fresh(mut walk, frame, node, role: "place lend left", sort: item_sort)
+  match (arguments.get(0), with_item_set(mut walk, list, index: key_index, item: left)) {
+    (Some(first), Some(updated)) => {
+      if written_part(
+        mut walk,
+        mut frame,
+        place: first.value,
+        value: updated,
+        node,
+        role: "after 0",
+      ) {
+        return
+      }
+    },
+    _ => (),
+  }
+  havoc_arguments(mut walk, mut frame, target, arguments, node, by_contract: false)
+}
+
+/// The index `as_index` gives for `key`, an integer key that the call's requires keep inside its list: below its length, so below the memory bound, where `as_index` keeps it. The fact that they are equal stands in the frame.
+fn index_inside_list(mut walk: Walk, mut frame: Frame, key: Int) -> Int {
+  index := index_by_law(mut walk, mut frame, value: key) or { return key }
+  same := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Equal,
+    arguments: [index, key],
+  ) except { return key }
+  stamp := frame.stamp
+  take_fact(
+    mut walk,
+    mut frame,
+    origin: EncodingAxiom { axiom: "as_index keeps an index inside its list" },
+    stamp,
+    term: same,
+  )
+  index
+}
+
+/// The list `written_list` is with one item set at `index`, when it is written so; else `written_list`. Requires (unchecked): `index` inside that list, where setting the item at `index` again replaces it; each caller passes an index a requires obliged inside.
+fn under_item_set(mut walk: Walk, written_list, index: Int) -> Int {
+  list := field_of_built(walk, term: written_list)
+  if !smt_terms.has_term(terms: walk.logic.terms, id: list) {
+    return written_list
+  }
+  arguments := match walk.logic.terms.nodes[list].form {
+    Apply { operator, arguments } => if operator == smt_terms.SequenceConcat
+      && arguments.len() == 3 {
+      arguments
+    } else {
+      return written_list
+    },
+    _ => return written_list,
+  }
+  parts := match walk.logic.terms.nodes[arguments[0]].form {
+    Apply { operator, arguments: parts } => if operator == smt_terms.SequenceExtract
+      && parts.len() == 3 {
+      parts
+    } else {
+      return written_list
+    },
+    _ => return written_list,
+  }
+  match walk.logic.terms.nodes[arguments[1]].form {
+    Apply { operator, .. } => if operator != smt_terms.SequenceUnit {
+      return written_list
+    },
+    _ => return written_list,
+  }
+  match around_item(mut walk, list: parts[0], index) {
+    Some((before, after)) => if before == arguments[0] && after == arguments[2] {
+      parts[0]
+    } else {
+      written_list
+    },
+    None => written_list,
+  }
+}
+
+/// The field `term` reads, when it reads one of a record built in place; else `term`.
+fn field_of_built(walk: Walk, term: Int) -> Int {
+  if !smt_terms.has_term(terms: walk.logic.terms, id: term) {
+    return term
+  }
+  (read, record) := match walk.logic.terms.nodes[term].form {
+    Apply { operator, arguments } => match (operator, arguments.first()) {
+      (smt_terms.FieldOf { .. }, Some(inner)) => (operator, inner),
+      _ => return term,
+    },
+    _ => return term,
+  }
+  built := match walk.logic.terms.nodes[record].form {
+    Apply { operator, arguments } => match (read, operator) {
+      (smt_terms.FieldOf { datatype, constructor, field }, smt_terms.Construct { datatype: built_datatype, constructor: built_constructor }) => if built_datatype
+        == datatype
+        && built_constructor == constructor {
+        declaration := datatype_named(terms: walk.logic.terms, name: datatype) or { return term }
+        declared := declaration.constructors.find(candidate -> candidate.name == constructor) or {
+          return term
+        }
+        mut place: usize = 0
+        for declared_field in declared.fields {
+          if declared_field.name == field && place < arguments.len() {
+            return arguments[place]
+          }
+          place += 1
+        }
+        term
+      } else {
+        term
+      },
+      _ => term,
+    },
+    _ => term,
+  }
+  built
+}
+
+/// The number of passes a `for` over `iterated` makes when it does not break out: a list's length, or the integers in a range.
+fn pass_count(mut walk: Walk, iterated: Int) -> Int? {
+  if iterated < 0 {
+    return None
+  }
+  match sort_at(walk, term: iterated) {
+    SequenceSort { .. } => apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.SequenceLength,
+      arguments: [iterated],
+    ) except None,
+    DatatypeSort { .. } => {
+      (first, second, inclusive) := range_ends(mut walk, iterated)?
+      one := integer(terms: mut walk.logic.terms, value: 1)
+      after_second := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Add,
+        arguments: [second, one],
+      ) except { return None }
+      past_last := if inclusive {
+        after_second
+      } else {
+        second
+      }
+      ordered := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.LessEqual,
+        arguments: [first, past_last],
+      ) except { return None }
+      between := apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.Subtract,
+        arguments: [past_last, first],
+      ) except { return None }
+      zero := integer(terms: mut walk.logic.terms, value: 0)
+      apply(
+        terms:     mut walk.logic.terms,
+        operator:  smt_terms.IfThenElse,
+        arguments: [ordered, between, zero],
+      ) except None
+    },
+    _ => None,
+  }
+}
+
+/// What a counter (`count_writes`) is after `passes` passes of its loop: from its value `before` the loop, it has grown by at most one a pass. An instance the encoder makes (SPEC.md 8.3).
+fn take_count_facts(mut walk: Walk, mut frame: Frame, before, now, passes: Int, node: usize?) {
+  origin := origin_at(frame, node)
+  code := frame.code
+  grown := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Add,
+    arguments: [before, passes],
+  ) except return
+  low := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [before, now],
+  ) except return
+  high := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [now, grown],
+  ) except return
+  take_fact(mut walk, mut frame, origin, stamp: code, term: low)
+  take_fact(mut walk, mut frame, origin, stamp: code, term: high)
+}
+
+/// Counts, for each local, the writes at and below `node` (assignments to it or a part of it, and arguments of it to a `mut` parameter) in `writes`, and its statements `local += 1` outside any loop or closure below the loop's body in `increments`. A local with one of each is a counter: it grows by at most one a pass.
+fn count_writes(walk: Walk, node: Node, inner: Bool, mut writes, increments: Dict[Int, usize]) {
+  mut nested := inner
+  match node {
+    StatementNode(Assign { place, value }) => match root_local(place) {
+      Some(binder) => {
+        written := (writes.get(binder) or 0).saturating_add(1)
+        mut writes.insert(key: binder, value: written)
+        if !inner && is_increment(walk, place, value, binder) {
+          counted := (increments.get(binder) or 0).saturating_add(1)
+          mut increments.insert(key: binder, value: counted)
+        }
+      },
+      None => (),
+    },
+    StatementNode(While { .. }) => {
+      nested = true
+    },
+    StatementNode(For { .. }) => {
+      nested = true
+    },
+    ExpressionNode(expression) => match expression.form {
+      Call { target, arguments } => {
+        for argument in arguments {
+          if takes_mutably(walk, target, parameter: argument.parameter) {
+            match root_local(argument.value) {
+              Some(binder) => {
+                written := (writes.get(binder) or 0).saturating_add(1)
+                mut writes.insert(key: binder, value: written)
+              },
+              None => (),
+            }
+          }
+        }
+      },
+      Lambda { .. } => {
+        nested = true
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    count_writes(walk, node: child, inner: nested, mut writes, mut increments)
+  }
+}
+
+/// Whether `place = value` is `binder = binder + 1`, by core's integer `add`.
+fn is_increment(walk: Walk, place, value: Expression, binder: Int) -> Bool {
+  match place.form {
+    Local { .. } => if root_local(place) != Some(binder) {
+      return false
+    },
+    _ => return false,
+  }
+  match value.form {
+    Call { target: Static { definition, .. }, arguments } => {
+      if arguments.len() != 2 || root_local(arguments[0].value) != Some(binder) {
+        return false
+      }
+      match (arguments[0].value.form, arguments[1].value.form) {
+        (Local { .. }, Integer { value: Small(1) }) => (),
+        _ => return false,
+      }
+      match entry_of(index: walk.logic.index, key: definition) {
+        Some(PrimitiveEntry { name }) => match integer_operator(name) {
+          Some((operator, _)) => operator == smt_terms.Add,
+          None => false,
+        },
+        _ => false,
+      }
+    },
+    _ => false,
+  }
+}
+
+/// What a refutation of an obligation over `terms` rests on among the `gaps` the encoder left, as `doubt_of`.
+pub fn doubt_in(
+  terms: smt_terms.Terms,
+  gaps: Dict[Int, String],
+  obligation: Obligation,
+) -> String? {
+  if gaps.len() == 0 {
+    return None
+  }
+  mut roots: []Int = [obligation.goal]
+  for fact in obligation.facts {
+    mut roots.push(fact.term)
+  }
+  marks := smt_terms.reached(terms, roots)
+  mut roles: []String = []
+  for entry in gaps.items() {
+    (term, role) := entry
+    if term >= 0 && term < marks.len().to_int() && marks[term] && !roles.contains(role) {
+      mut roles.push(role)
+    }
+  }
+  if roles.len() == 0 {
+    None
+  } else {
+    join(parts: roles.sorted(), separator: "; ")
+  }
+}
+
+/// Whether a call is core's `Range.all` with a lambda of one parameter as its test.
+fn is_range_all(walk: Walk, target: Target, arguments: []Argument) -> Bool {
+  match target {
+    Static { definition, .. } => if walk.logic.keys.range_all != Some(definition) {
+      return false
+    },
+    _ => return false,
+  }
+  arguments.len() == 2
+    && match arguments[1].value.form {
+      Lambda { parameters, .. } => parameters.len() == 1,
+      _ => false,
+    }
+}
+
+/// `range.all(x -> P(x))` as `forall x. first <= x < end => P(x)`, triggered on the reads of `P` that take `x` directly (`a.item(x)`, `f(c, x)`), so Z3 instantiates it only at such terms of the query. None when the range is not of integers, when `P` reads anything the encoder makes an unknown for (its value could change with `x`), or when no read of `P` can trigger. `P` is run with no obligation stated and its facts dropped: they would hold for one `x`.
+fn quantified_all(
+  mut walk: Walk,
+  frame: Frame,
+  range: Int,
+  lambda: Expression,
+  start: usize?,
+) -> Int? {
+  (first, second, inclusive) := range_ends(mut walk, iterated: range)?
+  if sort_at(walk, term: first) != IntegerSort {
+    return None
+  }
+  (parameter, body) := match lambda.form {
+    Lambda { parameters, body } => (parameters[0], body),
+    _ => return None,
+  }
+  parameter_size := size(ParameterNode(parameter))
+  binder := last_node(start, count: parameter_size)?
+  name := f"all.{frame.name}.{binder}"
+  variable := smt_terms.bound(terms: mut walk.logic.terms, name, sort: IntegerSort) except {
+    return None
+  }
+  terms_before := walk.logic.terms.nodes.len().to_int()
+  mut inside := Frame { ...frame, emit: false }
+  mut inside.env.insert(key: binder.to_int(), value: variable)
+  held := eval(
+    mut walk,
+    frame:      mut inside,
+    expression: body,
+    start:      past(start, count: parameter_size),
+  )
+  if sort_at(walk, term: held) != BooleanSort {
+    return None
+  }
+  marks := smt_terms.reached(terms: walk.logic.terms, roots: [held])
+  mut reads_variable: []Bool = []
+  mut patterns: []Int = []
+  for id in 0..marks.len().to_int() {
+    node_ := walk.logic.terms.nodes[id]
+    here := marks[id]
+      && match node_.form {
+        smt_terms.Bound { .. } => id == variable,
+        smt_terms.Unknown { .. } => {
+          if id >= terms_before {
+            return None
+          }
+          false
+        },
+        Apply { operator: smt_terms.ForAll, .. } => return None,
+        Apply { operator, arguments } => {
+          takes_variable := arguments.contains(variable)
+          if takes_variable
+            && (operator is smt_terms.Call { .. } || operator == smt_terms.SequenceAt) {
+            mut patterns.push(id)
+          }
+          arguments.any(argument -> 0 <= argument < id && reads_variable[argument])
+        },
+        _ => false,
+      }
+    mut reads_variable.push(here)
+  }
+  if patterns.len() == 0 {
+    return None
+  }
+  mut past_last := second
+  if inclusive {
+    one := integer(terms: mut walk.logic.terms, value: 1)
+    past_last = apply(
+      terms:     mut walk.logic.terms,
+      operator:  smt_terms.Add,
+      arguments: [second, one],
+    ) except { return None }
+  }
+  low := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.LessEqual,
+    arguments: [first, variable],
+  ) except { return None }
+  high := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Less,
+    arguments: [variable, past_last],
+  ) except { return None }
+  inside_range := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.And,
+    arguments: [low, high],
+  ) except { return None }
+  guarded := apply(
+    terms:     mut walk.logic.terms,
+    operator:  smt_terms.Implies,
+    arguments: [inside_range, held],
+  ) except { return None }
+  smt_terms.for_all(terms: mut walk.logic.terms, variable, body: guarded, patterns) except None
 }

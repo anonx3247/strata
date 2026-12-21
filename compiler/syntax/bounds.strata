@@ -100,7 +100,7 @@ pub fn operands(_call: Expression) -> []Expression {
 pub fn number_of(name: (Id) -> String, written: Expression) -> Int? {
   match written.form {
     Integer { value } => match value {
-      Small(number) => number,
+      Small(number) => Int(number),
       _ => None,
     },
     Call { .. } => if method_name(name, written) == "neg" {

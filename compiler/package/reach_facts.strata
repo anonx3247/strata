@@ -1,0 +1,262 @@
+//! What finding the definitions a run of `verify` reads needs of a module, kept in its store entry next to its tree so the tree need not be decoded for it: each top-level definition's key, the keys its code refers to, whether it is a contract, and the contract an impl implements; and the top-level definition each key of the module is declared under.
+
+use syntax.tree.{Module, Definition, Id, Impl, Contract}
+use syntax.walk.{Node, DefinitionNode, children, push_children}
+use syntax.codec.{
+  TreeWriter,
+  TreeReader,
+  put_number,
+  take_number,
+  put_text,
+  take_text,
+  TreeDecodeError,
+}
+use storage.nodes.own_keys
+use storage.file_layout.id_table
+use stored.index.head_key
+
+/// A top-level definition as reaching reads it: its key, the keys its code refers to (an impl's head, naming its contract, apart), whether it is a contract, and the contract it implements when it is an impl of one.
+pub type TopFacts = { pub id: Id, pub refers: []Id, pub contract_: Bool, pub implements: Id? }
+
+/// A module as reaching reads it: the place among its top-level definitions of the one each of its keys is declared under, and each top-level definition's `TopFacts`.
+pub type ModuleFacts = { pub owners: Dict[Id, usize], pub tops: []TopFacts }
+
+/// `ModuleFacts` of `module`.
+pub fn module_facts(module: Module) -> ModuleFacts {
+  table := id_table(module.definitions)
+  mut top_at: Dict[usize, usize] = Dict {}
+  for index in 0..module.definitions.len() {
+    match table.positions.get(module.definitions[index].id) {
+      Some(position) => mut top_at.insert(key: position, value: index),
+      None => (),
+    }
+  }
+  mut owners: Dict[Id, usize] = Dict {}
+  for position in 0..table.ids.len() {
+    match top_at.get(table.owners[position]) {
+      Some(top) => mut owners.insert(key: table.ids[position], value: top),
+      None => (),
+    }
+  }
+  ModuleFacts { owners, tops: module.definitions.map(top_facts) }
+}
+
+/// `TopFacts` of a top-level definition.
+fn top_facts(_definition: Definition) -> TopFacts {
+  mut roots: []Node = []
+  mut implements: Id? = None
+  mut found: Set[Id] = Set {}
+  match _definition.form {
+    Impl { type_parameters, contract_: Some(written), .. } => {
+      implements = head_key(written)
+      all := children(DefinitionNode(_definition))
+      for at in 0..all.len() {
+        if at != type_parameters.len() {
+          mut roots.push(all[at])
+        }
+      }
+      for key in own_keys(DefinitionNode(_definition)) {
+        mut found.insert(key)
+      }
+    },
+    _ => mut roots.push(DefinitionNode(_definition)),
+  }
+  mut pending := roots
+  while pending.len() > 0 {
+    node := mut pending.pop() or break
+    for key in own_keys(node) {
+      mut found.insert(key)
+    }
+    push_children(node, into: mut pending)
+  }
+  TopFacts {
+    id: _definition.id,
+    refers: found.to_list(),
+    contract_: _definition.form is Contract { .. },
+    implements,
+  }
+}
+
+/// Writes `ModuleFacts` of the module numbered `own_module`: each key by its number there when it is the module's, else by its module's path (`module_paths`) and its number; a key of no module of the run is left out.
+pub fn put_module_facts(
+  mut writer: TreeWriter,
+  facts: ModuleFacts,
+  own_module: u32,
+  module_paths: []String,
+) {
+  put_number(mut writer, value: u64(facts.owners.len()))
+  for (key, top) in facts.owners.items() {
+    put_number(mut writer, value: u64(key.id))
+    put_number(mut writer, value: u64(top))
+  }
+  put_number(mut writer, value: u64(facts.tops.len()))
+  for top in facts.tops {
+    put_number(mut writer, value: u64(top.id.id))
+    kept := top.refers.filter(
+      key -> key.module_id == own_module || usize(key.module_id) < module_paths.len(),
+    )
+    put_number(mut writer, value: u64(kept.len()))
+    for key in kept {
+      put_written_key(mut writer, key, own_module, module_paths)
+    }
+    put_number(
+      mut writer,
+      value: if top.contract_ {
+        1
+      } else {
+        0
+      },
+    )
+    match top.implements {
+      Some(key) => if key.module_id == own_module || usize(key.module_id) < module_paths.len() {
+        put_number(mut writer, value: 1)
+        put_written_key(mut writer, key, own_module, module_paths)
+      } else {
+        put_number(mut writer, value: 0)
+      },
+      None => put_number(mut writer, value: 0),
+    }
+  }
+}
+
+/// Writes the place and contract of each top-level definition of `facts` that implements a contract, its key as `put_module_facts` writes it: what reaching reads of every module.
+pub fn put_implementing(
+  mut writer: TreeWriter,
+  facts: ModuleFacts,
+  own_module: u32,
+  module_paths: []String,
+) {
+  mut found: [](usize, Id) = []
+  for index in 0..facts.tops.len() {
+    match facts.tops[index].implements {
+      Some(key) => if key.module_id == own_module || usize(key.module_id) < module_paths.len() {
+        mut found.push((index, key))
+      },
+      None => (),
+    }
+  }
+  put_number(mut writer, value: u64(found.len()))
+  for (index, key) in found {
+    put_number(mut writer, value: u64(index))
+    put_written_key(mut writer, key, own_module, module_paths)
+  }
+}
+
+/// Reads what `put_implementing` wrote, the keys packed; a contract of a module the run does not hold is left out.
+pub fn take_implementing(
+  mut reader: TreeReader,
+  own_module: u32,
+  module_numbers: Dict[String, u32],
+) -> [](usize, u64) ! TreeDecodeError {
+  count := take_number(mut reader)!
+  mut found: [](usize, u64) = []
+  for _ in 0..usize(count) {
+    index := take_number(mut reader)!
+    match take_written_key(mut reader, own_module, module_numbers)! {
+      Some(key) => mut found.push((usize(index), key)),
+      None => (),
+    }
+  }
+  found
+}
+
+/// Writes a key as `put_module_facts` does.
+fn put_written_key(mut writer: TreeWriter, key: Id, own_module: u32, module_paths: []String) {
+  if key.module_id == own_module {
+    put_number(mut writer, value: 0)
+  } else {
+    put_number(mut writer, value: 1)
+    put_text(mut writer, text: module_paths[usize(key.module_id)])
+  }
+  put_number(mut writer, value: u64(key.id))
+}
+
+/// `ModuleFacts` with its keys packed (`codec.packed_key`) in the current run.
+pub type PackedFacts = { pub owners: Dict[u64, usize], pub tops: []PackedTop }
+
+/// `TopFacts` with its keys packed.
+pub type PackedTop = { pub id: u64, pub refers: []u64, pub contract_: Bool, pub implements: u64? }
+
+/// Reads what `put_module_facts` wrote of the module numbered `own_module`, renumbered by `module_numbers`; a key of a module the run does not hold is left out.
+pub fn take_module_facts(
+  mut reader: TreeReader,
+  own_module: u32,
+  module_numbers: Dict[String, u32],
+) -> PackedFacts ! TreeDecodeError {
+  owner_count := take_number(mut reader)!
+  mut owners: Dict[u64, usize] = Dict {}
+  for _ in 0..usize(owner_count) {
+    id := take_number(mut reader)!
+    top := take_number(mut reader)!
+    mut owners.insert(key: packed(module_id: own_module, id), value: usize(top))
+  }
+  top_count := take_number(mut reader)!
+  mut tops: []PackedTop = []
+  for _ in 0..usize(top_count) {
+    id := take_number(mut reader)!
+    refer_count := take_number(mut reader)!
+    mut refers: []u64 = []
+    for _ in 0..usize(refer_count) {
+      match take_written_key(mut reader, own_module, module_numbers)! {
+        Some(key) => mut refers.push(key),
+        None => (),
+      }
+    }
+    contract_ := take_number(mut reader)! == 1
+    implements := if take_number(mut reader)! == 1 {
+      take_written_key(mut reader, own_module, module_numbers)!
+    } else {
+      None
+    }
+    mut tops.push(
+      PackedTop { id: packed(module_id: own_module, id), refers, contract_, implements },
+    )
+  }
+  PackedFacts { owners, tops }
+}
+
+/// A key written by `put_written_key`, packed; `None` for one of a module the run does not hold.
+fn take_written_key(
+  mut reader: TreeReader,
+  own_module: u32,
+  module_numbers: Dict[String, u32],
+) -> u64? ! TreeDecodeError {
+  form := take_number(mut reader)!
+  module_id: u32? = if form == 0 {
+    own_module
+  } else {
+    module_numbers.get(take_text(mut reader)!)
+  }
+  id := take_number(mut reader)!
+  Ok(
+    match module_id {
+      Some(number) => Some(packed(module_id: number, id)),
+      None => None,
+    },
+  )
+}
+
+/// A module number and a number in it as one key (`codec.packed_key`).
+fn packed(module_id: u32, id: u64) -> u64 {
+  u64(module_id) * 4294967296 + id
+}
+
+/// `ModuleFacts` of a module held whole, packed as `take_module_facts` gives it.
+pub fn packed_facts(facts: ModuleFacts) -> PackedFacts {
+  mut owners: Dict[u64, usize] = Dict {}
+  for (key, top) in facts.owners.items() {
+    mut owners.insert(key: packed(module_id: key.module_id, id: u64(key.id)), value: top)
+  }
+  PackedFacts {
+    owners,
+    tops: [PackedTop {
+      id: packed(module_id: top.id.module_id, id: u64(top.id.id)),
+      refers: [packed(module_id: key.module_id, id: u64(key.id)) for key in top.refers],
+      contract_: top.contract_,
+      implements: match top.implements {
+        Some(key) => packed(module_id: key.module_id, id: u64(key.id)),
+        None => None,
+      },
+    } for top in facts.tops],
+  }
+}

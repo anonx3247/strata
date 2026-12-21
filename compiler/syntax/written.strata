@@ -40,7 +40,7 @@ pub type WrittenExpression = {
 
 pub type WrittenExpressionForm =
   | WrittenInteger { pub value: LiteralNumber }
-  | WrittenDecimal { pub digits: LiteralNumber, pub exponent: Int }
+  | WrittenDecimal { pub digits: LiteralNumber, pub exponent: s64 }
   | WrittenText { pub value: String }
   // an identifier, `self` included: a local, a definition, a module, a type
   | WrittenName { pub name: String }

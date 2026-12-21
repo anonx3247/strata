@@ -390,9 +390,9 @@ pub fn spelled_integer_type(mut state: State, written: WrittenExpression) -> Typ
     WrittenBracket { base, items } => match (base.form, items.get(0)) {
       (WrittenCore { item }, Some(width)) => match width.form {
         WrittenInteger { value: Small(count) } => if item == CoreSigned {
-          integer_type_of(mut state, unsigned: false, width: count)
+          integer_type_of(mut state, unsigned: false, width: Int(count))
         } else if item == CoreUnsigned {
-          integer_type_of(mut state, unsigned: true, width: count)
+          integer_type_of(mut state, unsigned: true, width: Int(count))
         } else {
           None
         },

@@ -85,6 +85,7 @@ use syntax.tree.{
   Dynamic,
   Small,
   Large,
+  number_value,
   Mutable,
   SelfType,
   Impl,
@@ -147,6 +148,7 @@ use syntax.walk.{
   DefinitionNode,
 }
 use backend.mir.{
+  BLOCK_AT,
   ValueIndex,
   SlotIndex,
   BlockIndex,
@@ -440,8 +442,6 @@ use stored.numbers.{
   integer_primitive,
   integer_kind,
   IntegerKind,
-  decimal_of_bytes,
-  integer_of_bytes,
 }
 use stored.identity.{TypeIdentity, identity_of, same_type}
 use stored.types.{
@@ -518,6 +518,8 @@ type Frame = {
   looped_blocks: []LoopedBlocks = [],
   /// In a split task's body, until its call is lowered: the call checks that its callee's footprint parts hold each counted block once (SPEC.md 9.6).
   split_walk: Bool = false,
+  /// Whether the function names its footprint (`modifies`), so that a split's tasks may run it on one variable at once (SPEC.md 9.6): it writes no word above its footprint whose value stays the same.
+  has_footprint: Bool = false,
   /// For a lambda run a bounded number of times each time its writer runs: the writer's routine.
   bounded_in: String? = None,
   /// Whether the routine is a spawned task's body, which runs in a task of its own under no allocator.
@@ -588,6 +590,8 @@ type InstanceKind =
   | UniqueInstance { subject: Expression }
   /// `UniqueInstance`'s path for a value its count does not show held once: the value itself when the runtime says one place holds it (an arena's block, a placed one), else a copy.
   | UniqueCopyInstance { subject: Expression }
+  /// The routine that makes the block a word in memory holds held once, the word written only when the block is copied.
+  | UniqueAtInstance { subject: Expression }
   /// The routine that copies a value of the type `subject` for another task: each block copied by the runtime, each counted word of it by its own type's routine.
   | CopyInstance { subject: Expression }
   /// The routine that walks the blocks a value of the type `subject` holds strongly: `walk`'s step on each block, then each counted word of it by its own type's routine.
@@ -1179,7 +1183,7 @@ fn literal_span(fields: []FieldValue) -> Int? {
 fn literal_integer(expression: Expression) -> Int? {
   match expression.form {
     Integer { value } => match value {
-      Small(number) => number,
+      Small(number) => Int(number),
       _ => None,
     },
     _ => None,
@@ -4517,7 +4521,7 @@ fn inline_array_length(mut l: Lowering, type_: Expression) -> usize where it <= 
   element := without_names(index: l.index, type_: arguments.get(0) or unknown_type())
   length := match arguments.get(1) {
     Some(given) => match given.form {
-      Integer { value: Small(number) } => number,
+      Integer { value: Small(number) } => Int(number),
       _ => return 0,
     },
     None => return 0,
@@ -7736,7 +7740,7 @@ fn bound_integer(l: Lowering, binder: usize) -> Int? {
 fn bound_value(values: Dict[usize, Expression], binder: usize) -> Int? {
   bound := values.get(binder)?
   match bound.form {
-    Integer { value: Small(number) } => number,
+    Integer { value: Small(number) } => Int(number),
     _ => None,
   }
 }
@@ -8231,6 +8235,9 @@ fn unique_block(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex?
       made
     },
     AtAddress { address, offset } => {
+      if f.has_footprint && given_by_address(f, place) {
+        return block_held_once(mut l, mut f, address, offset, subject)
+      }
       former := emit_replace(b: mut f.builder, gives: Word, address, offset, value: zero)
       set_kind(b: mut f.builder, value: former, kind)
       made := emit_unique(b: mut f.builder, gives: Word, value: former, copy)
@@ -8265,6 +8272,53 @@ fn unique_block(mut l: Lowering, mut f: Frame, place: Expression) -> ValueIndex?
     },
     NoPlace => None,
   }
+}
+
+/// Whether a place is a `mut` parameter or a part of one.
+fn given_by_address(f: Frame, place: Expression) -> Bool {
+  match place.form {
+    Local { binder } => f.variables.get(binder) is Some(AddressVariable { .. }),
+    _ => match enclosing_value(place) {
+      Some(whole) => given_by_address(f, place: whole),
+      None => false,
+    },
+  }
+}
+
+/// `unique_block`'s block at `offset` of `address`, with the word there written only when the block is copied: other tasks may read it (SPEC.md 9.6, "Split among a scope's tasks").
+fn block_held_once(
+  mut l: Lowering,
+  mut f: Frame,
+  address: ValueIndex,
+  offset: usize,
+  subject: Expression,
+) -> ValueIndex {
+  word := if offset == 0 {
+    address
+  } else {
+    emit_part_address(b: mut f.builder, gives: Word, block: address, offset)
+  }
+  routine := request_generated(mut l, stem: BLOCK_AT, subject, kind: UniqueAtInstance { subject })
+  emit_call_named(b: mut f.builder, gives: Word, function: routine, arguments: [word])
+}
+
+/// `block_held_once`'s routine for a type: given the word's address, the block it holds, made held once.
+fn lower_unique_at_instance(mut l: Lowering, instance: Instance, subject: Expression) {
+  enter(mut l, instance)
+  mut f := new_frame(name: instance.name, parameters: 1)
+  f.builder.by_hand = true
+  copy := request_generated(mut l, stem: "strata$unique", subject, kind: UniqueInstance { subject })
+  former := emit_load(b: mut f.builder, gives: Word, address: 0, offset: 0)
+  made := emit_call_named(b: mut f.builder, gives: Word, function: copy, arguments: [former])
+  changed := core_routine(mut l, name: "core:memory.word_changed", arguments: [])
+  block := emit_call_named(
+    b:         mut f.builder,
+    gives:     Word,
+    function:  changed,
+    arguments: [0, former, made],
+  )
+  finish_frame(mut l, mut f, value: block)
+  return_frame(mut l, mut f)
 }
 
 /// The value a place is part of, one step up: the record of a field, the tuple of an element, the collection of an element read by a call.
@@ -10056,8 +10110,8 @@ fn lower_unrolled_for(
 fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueIndex {
   match expression.form {
     Decimal { digits, exponent } => match float_format(mut l, expression) {
-      Some(format) => lower_float_literal(mut l, mut f, format, digits, exponent),
-      None => lower_real_literal(mut l, mut f, digits, exponent),
+      Some(format) => lower_float_literal(mut l, mut f, format, digits, exponent: Int(exponent)),
+      None => lower_real_literal(mut l, mut f, digits, exponent: Int(exponent)),
     },
     Integer { value } => {
       match float_format(mut l, expression) {
@@ -10070,33 +10124,21 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
         return lower_real_literal(mut l, mut f, digits: value, exponent: 0)
       }
       if is_core(type_: concrete(mut l, type_: expression.type_), core: l.index.core.int) {
-        match value {
-          Small(number) => if number < 4611686018427387904 {
-            int_constant(mut f, value: number)
-          } else {
-            integer_address(mut l, mut f, value: number)
-          },
-          Large(bytes) => integer_address(mut l, mut f, value: integer_of_bytes(bytes)),
+        number := number_value(value)
+        if number >= 0 && number < 4611686018427387904 {
+          int_constant(mut f, value: number)
+        } else {
+          integer_address(mut l, mut f, value: number)
         }
       } else if machine_type(mut l, type_: expression.type_) == Wide {
-        number := match value {
-          Small(small) => small,
-          Large(bytes) => {
-            mut total := 0
-            for byte in bytes.reversed() {
-              total = total * 256 + Int(byte)
-            }
-            total
-          },
-        }
-        typed_constant(b: mut f.builder, value: number, type_: Wide)
+        typed_constant(b: mut f.builder, value: number_value(value), type_: Wide)
       } else {
-        match value {
-          Small(number) => constant(b: mut f.builder, value: number),
-          Large(_) => {
-            report(mut l, message: "a machine integer literal of more than 64 bits")
-            constant(b: mut f.builder, value: 0)
-          },
+        number := number_value(value)
+        if number >= 0 && number < 18446744073709551616 {
+          constant(b: mut f.builder, value: number)
+        } else {
+          report(mut l, message: "a machine integer literal of more than 64 bits")
+          constant(b: mut f.builder, value: 0)
         }
       }
     },
@@ -11844,6 +11886,9 @@ fn lower_spawn(
       message: f"{function}: a task takes a variable of its scope `mut` (SPEC.md 9.6), and `strata verify` has not proven it apart from the scope's other tasks and within its footprint: split at word boundaries for items narrower than a byte, use a record type with `align N`, or a `Mutex`",
     )
   }
+  if is_split {
+    footprints_held_once(mut l, mut f, task)
+  }
   closure := lower_closure(
     mut l,
     mut f,
@@ -13113,7 +13158,7 @@ fn narrow_range(mut l: Lowering, f: Frame, expression: Expression) -> IntRange? 
 fn known_range(mut l: Lowering, f: Frame, expression: Expression) -> IntRange? {
   match expression.form {
     Integer { value } => return match value {
-      Small(number) => single(value: number),
+      Small(number) => single(value: Int(number)),
       _ => None,
     },
     Local { binder } => return match f.supposed.get(binder) {
@@ -13210,7 +13255,7 @@ fn lower_narrow(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueI
     Integer { value } => match value {
       Small(number) => {
         skip(mut l, node: ExpressionNode(expression))
-        return constant(b: mut f.builder, value: number)
+        return constant(b: mut f.builder, value: Int(number))
       },
       _ => {},
     },
@@ -18269,6 +18314,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     parameters: machine_count(parameters: interface.parameters.len(), views: instance.views),
   )
   f.builder.result_kind = kind_read(mut l, type_: interface.result)
+  f.has_footprint = interface.contracts.any(clause -> clause.form is Modifies)
   position = 0
   for parameter in interface.parameters {
     at := machine.get(position) or position
@@ -18306,6 +18352,9 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       mut f.changeable.push(node)
     } else {
       set_kind(b: mut f.builder, value: at, kind)
+      if kind is Plain && value_type(b: f.builder, value: at) is Word {
+        mut f.builder.plain_parameters.insert(ValueIndex(at))
+      }
       slot := kept(mut f, value: at)
       mut f.variables.insert(key: node, value: SlotVariable { slot })
     }
@@ -19982,6 +20031,7 @@ fn lower_instance(mut _l: Lowering, instance: Instance) {
     ReleaseInstance { subject } => lower_release_instance(l: mut _l, instance, subject),
     UniqueInstance { subject } => lower_unique_instance(l: mut _l, instance, subject),
     UniqueCopyInstance { subject } => lower_unique_copy_instance(l: mut _l, instance, subject),
+    UniqueAtInstance { subject } => lower_unique_at_instance(l: mut _l, instance, subject),
     CopyInstance { subject } => lower_copy_instance(l: mut _l, instance, subject),
     WalkInstance { subject, walk } => lower_walk_instance(l: mut _l, instance, subject, walk),
   }
@@ -21252,7 +21302,7 @@ fn function_parameter_modes(mut l: Lowering, function: Expression) -> []Paramete
   }
 }
 
-/// Checks at a split task's start that each part its callee's `modifies` clauses name, read with the call's arguments `bound`, holds each counted block once (SPEC.md 9.6): a walk of the part by its type's copy routine in `WALK_HELD_ONCE`. A part of a type with no counted block, and a range of items, are not walked.
+/// Checks at a split task's start that each part its callee's `modifies` clauses name, read with the call's arguments `bound`, holds each counted block once (SPEC.md 9.6): a walk of the part by its type's copy routine in `WALK_HELD_ONCE`, of a range item by item. The blocks between the first index and the part are held once too, or a write would copy them under another task. A part of a type with no counted block is not walked.
 fn held_once_parts(
   mut l: Lowering,
   mut f: Frame,
@@ -21266,38 +21316,24 @@ fn held_once_parts(
       Modifies { places } => {
         mut start := clause_start
         for place in places {
-          kind := kind_read(mut l, type_: place.type_)
-          match kind {
-            Counted { release } => if !is_range_place(mut l, place) {
-              part := lower_default(mut l, mut f, home, start, default: place, given: bound)
-              routine := copy_routine(mut l, release)
-              mode := constant(b: mut f.builder, value: 5)
-              record := foreign_call(mut l, mut f, symbol: "strata_walk_begin", arguments: [mode])
-              _ := emit_call_named(
-                b:         mut f.builder,
-                gives:     Word,
-                function:  routine,
-                arguments: [part],
-              )
-              failed := emit_load(b: mut f.builder, gives: Word, address: record, offset: 3)
-              _ := foreign_call(mut l, mut f, symbol: "strata_walk_end", arguments: [record])
-              zero := constant(b: mut f.builder, value: 0)
-              held_once := emit_compare(
-                b:          mut f.builder,
-                gives:      Bit,
-                comparison: Equal,
-                left:       failed,
-                right:      zero,
-              )
-              held_once_word := emit_bit_word(b: mut f.builder, gives: Word, value: held_once)
-              check(
-                mut l,
-                mut f,
-                value:   held_once_word,
-                message: "a split task's part holds a block another place holds too (SPEC.md 9.6)",
-              )
+          blocks_held_once(mut l, mut f, home, start, place, bound)
+          match range_list(mut l, place) {
+            Some(list) => range_held_once(mut l, mut f, home, start, place, list, bound),
+            None => match kind_read(mut l, type_: place.type_) {
+              Counted { release } => {
+                part := lower_default(mut l, mut f, home, start, default: place, given: bound)
+                routine := copy_routine(mut l, release)
+                record := held_once_begun(mut l, mut f)
+                _ := emit_call_named(
+                  b:         mut f.builder,
+                  gives:     Word,
+                  function:  routine,
+                  arguments: [part],
+                )
+                held_once_ended(mut l, mut f, record)
+              },
+              Plain | CountedBy { .. } => {},
             },
-            Plain | CountedBy { .. } => {},
           }
           start += size(ExpressionNode(place))
         }
@@ -21307,14 +21343,254 @@ fn held_once_parts(
   }
 }
 
-/// Whether a `modifies` place is a range of a list's items, `xs[a..b]`.
-fn is_range_place(mut l: Lowering, place: Expression) -> Bool {
-  match place.form {
+/// Starts a held-once walk: its record.
+fn held_once_begun(mut l: Lowering, mut f: Frame) -> ValueIndex {
+  mode := constant(b: mut f.builder, value: 5)
+  foreign_call(mut l, mut f, symbol: "strata_walk_begin", arguments: [mode])
+}
+
+/// Ends a held-once walk, and stops the program when it met a block with another holder.
+fn held_once_ended(mut l: Lowering, mut f: Frame, record: ValueIndex) {
+  failed := emit_load(b: mut f.builder, gives: Word, address: record, offset: 3)
+  _ := foreign_call(mut l, mut f, symbol: "strata_walk_end", arguments: [record])
+  zero := constant(b: mut f.builder, value: 0)
+  held_once := emit_compare(
+    b:          mut f.builder,
+    gives:      Bit,
+    comparison: Equal,
+    left:       failed,
+    right:      zero,
+  )
+  held_once_word := emit_bit_word(b: mut f.builder, gives: Word, value: held_once)
+  check(mut l, mut f, value: held_once_word, message: SHARED_PART)
+}
+
+/// What a split task whose part, or a block above it, has another holder stops the program with.
+let SHARED_PART: String = "a split task's part holds a block another place holds too (SPEC.md 9.6)"
+
+/// The held-once walk of the items of `place`, a range `list[a..b]` whose nodes start at `start`: each item's word where the list holds it, no item read outside the range.
+fn range_held_once(
+  mut l: Lowering,
+  mut f: Frame,
+  home: Home,
+  start: usize,
+  place, list: Expression,
+  bound: Dict[usize, Variable],
+) {
+  item := type_arguments(concrete(mut l, type_: list.type_)).get(0) or unknown_type()
+  routine := match kind_of(mut l, given: item) {
+    Counted { release } => copy_routine(mut l, release),
+    Plain | CountedBy { .. } => {
+      return
+    },
+  }
+  key := match place.form {
     Call { arguments, .. } => match arguments.get(1) {
-      Some(key) => ranged(mut l, expression: key.value),
+      Some(argument) => argument.value,
+      None => {
+        return
+      },
+    },
+    _ => {
+      return
+    },
+  }
+  key_start := start + size(ExpressionNode(list))
+  range := lower_default(mut l, mut f, home, start: key_start, default: key, given: bound)
+  range_slot := kept(mut f, value: range)
+  buffer := lower_default(mut l, mut f, home, start, default: list, given: bound)
+  word_routine := core_routine(mut l, name: "core:collections.list_word", arguments: [item])
+  word := emit_call_named(
+    b:         mut f.builder,
+    gives:     Word,
+    function:  word_routine,
+    arguments: [buffer],
+  )
+  buffer_slot := kept(mut f, value: word)
+  ends := type_arguments(concrete(mut l, type_: key.type_))
+  first_routine := core_routine(mut l, name: "core:collections.first_in_range", arguments: ends)
+  range_now := read_slot(mut f, slot: range_slot)
+  first := emit_call_named(
+    b:         mut f.builder,
+    gives:     Word,
+    function:  first_routine,
+    arguments: [range_now],
+  )
+  counter := kept(mut f, value: first)
+  past_routine := core_routine(mut l, name: "core:collections.past_in_range", arguments: ends)
+  range_again := read_slot(mut f, slot: range_slot)
+  buffer_now := read_slot(mut f, slot: buffer_slot)
+  past := emit_call_named(
+    b:         mut f.builder,
+    gives:     Word,
+    function:  past_routine,
+    arguments: [range_again, buffer_now],
+  )
+  limit := kept(mut f, value: past)
+  begun := held_once_begun(mut l, mut f)
+  record := kept(mut f, value: begun)
+  head := new_block(mut f.builder)
+  inside := new_block(mut f.builder)
+  after := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Jump(head), next: head)
+  now := read_slot(mut f, slot: counter)
+  bound_now := read_slot(mut f, slot: limit)
+  more := emit_compare(
+    b:          mut f.builder,
+    gives:      Bit,
+    comparison: LessSigned,
+    left:       now,
+    right:      bound_now,
+  )
+  end_block(
+    b:    mut f.builder,
+    end:  Branch { condition: more, then: inside, otherwise: after },
+    next: inside,
+  )
+  position := read_slot(mut f, slot: counter)
+  two := constant(b: mut f.builder, value: 2)
+  at := operate(mut f, operator: WrappingAdd, left: position, right: two)
+  block := read_slot(mut f, slot: buffer_slot)
+  held := foreign_call(mut l, mut f, symbol: "strata_load", arguments: [block, at])
+  _ := emit_call_named(b: mut f.builder, gives: Word, function: routine, arguments: [held])
+  one := constant(b: mut f.builder, value: 1)
+  next := operate(mut f, operator: WrappingAdd, left: position, right: one)
+  _ := emit_write_slot(b: mut f.builder, gives: Nothing, slot: counter, value: next)
+  end_block(b: mut f.builder, end: Jump(head), next: after)
+  ended := read_slot(mut f, slot: record)
+  held_once_ended(mut l, mut f, record: ended)
+}
+
+/// Checks at a split task's start that each block from the first indexed item down to `place`, whose nodes start at `start`, is held once, from its header alone: two tasks may write different fields of one item.
+fn blocks_held_once(
+  mut l: Lowering,
+  mut f: Frame,
+  home: Home,
+  start: usize,
+  place: Expression,
+  bound: Dict[usize, Variable],
+) {
+  mut part := place
+  while enclosing_value(place: part) is Some(whole) {
+    part = whole
+    if !holds_index(place: whole) {
+      return
+    }
+    if kind_read(mut l, type_: whole.type_) is Counted {
+      block := lower_default(mut l, mut f, home, start, default: whole, given: bound)
+      routine := core_routine(mut l, name: "core:pages.held_once_word", arguments: [])
+      held := emit_call_named(b: mut f.builder, gives: Word, function: routine, arguments: [block])
+      check(mut l, mut f, value: held, message: SHARED_PART)
+    }
+  }
+}
+
+/// Whether a place goes through an index.
+fn holds_index(place: Expression) -> Bool {
+  match place.form {
+    Call { .. } => true,
+    _ => match enclosing_value(place) {
+      Some(whole) => holds_index(place: whole),
       None => false,
     },
-    _ => false,
+  }
+}
+
+/// Before a split task starts, the spawner makes each block above its footprint, down to the first list indexed, held once (SPEC.md 9.6): its tasks then write their parts in it where it is. A block made so by an earlier spawn is only read.
+fn footprints_held_once(mut l: Lowering, mut f: Frame, task: Expression) {
+  (definition, arguments) := match task.form {
+    Call { target: Static { definition, .. }, arguments } => (definition, arguments),
+    _ => return,
+  }
+  home := match entry_of(index: l.index, key: definition) {
+    Some(FunctionEntry { home }) => home,
+    _ => return,
+  }
+  interface := interface_at(home) or return
+  layout := layout_at(mut l, home) or return
+  mut bound: Dict[usize, Variable] = Dict {}
+  mut position: usize = 0
+  for parameter in interface.parameters {
+    for argument in arguments {
+      if Some(argument.parameter) == parameter.id && parameter.mode is Mutable {
+        match argument.value.form {
+          Local { binder } => match f.variables.get(binder) {
+            Some(SlotVariable { slot }) => {
+              address := emit_slot_address(b: mut f.builder, gives: Word, slot)
+              held := kept(mut f, value: address)
+              mut bound.insert(
+                key:   layout.parameters.get(position) or 0,
+                value: AddressVariable { slot: held },
+              )
+            },
+            Some(variable) => mut bound.insert(
+              key:   layout.parameters.get(position) or 0,
+              value: variable,
+            ),
+            None => {},
+          },
+          _ => {},
+        }
+      }
+    }
+    position += 1
+  }
+  module := l.module
+  source := l.source
+  variables := f.variables
+  footprint := f.has_footprint
+  l.module = home.module
+  l.source = module_at(index: l.index, path: home.module) or source
+  f.variables = bound
+  f.has_footprint = true
+  for clause in interface.contracts {
+    match clause.form {
+      Modifies { places } => {
+        for place in places {
+          match first_list(place) {
+            Some(list) => {
+              _ := unique_block(mut l, mut f, place: list)
+            },
+            None => if place.form is FieldAccess {
+              _ := place_word(mut l, mut f, place)
+            },
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+  l.module = module
+  l.source = source
+  f.variables = variables
+  f.has_footprint = footprint
+}
+
+/// The list a place goes through at its first index, from its variable on.
+fn first_list(place: Expression) -> Expression? {
+  mut part := place
+  while holds_index(place: part) {
+    part = enclosing_value(place: part)?
+    if !holds_index(place: part) {
+      return part
+    }
+  }
+  None
+}
+
+/// The list of a `modifies` place that is a range of its items, `xs[a..b]`.
+fn range_list(mut l: Lowering, place: Expression) -> Expression? {
+  match place.form {
+    Call { arguments, .. } => {
+      list := arguments.get(0)?.value
+      key := arguments.get(1)?.value
+      if ranged(mut l, expression: key) {
+        list
+      } else {
+        None
+      }
+    },
+    _ => None,
   }
 }
 
@@ -21487,7 +21763,7 @@ fn float_format(mut l: Lowering, expression: Expression) -> String? {
 fn digits_text(_digits: LiteralNumber) -> String {
   match _digits {
     Small(number) => f"{number}",
-    Large(bytes) => decimal_of_bytes(bytes),
+    Large { .. } => f"{number_value(_digits)}",
   }
 }
 

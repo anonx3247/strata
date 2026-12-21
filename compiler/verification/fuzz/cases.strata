@@ -25,6 +25,7 @@ use syntax.tree.{
   Ensures,
   Integer,
   Small,
+  literal_number,
   Text,
   Local,
   Global,
@@ -650,7 +651,7 @@ fn part_place(home: ModulePath, depth: Int) -> Place {
 /// The literal of an integer of a type: a negative one is `Neg.neg` of its size.
 fn integer(context: Context, number: Int, type_: Expression) -> Expression ! String {
   if number >= 0 {
-    return Expression { type_: type_, form: Integer { value: Small(number) } }
+    return Expression { type_: type_, form: Integer { value: literal_number(number) } }
   }
   negation := context.negations.get(
     applied_key(type_) or { return "a number type with no `Neg`" },
@@ -662,7 +663,7 @@ fn integer(context: Context, number: Int, type_: Expression) -> Expression ! Str
       arguments: [
         Argument {
           parameter: negation.parameter,
-          value: Expression { type_: type_, form: Integer { value: Small(0 - number) } },
+          value: Expression { type_: type_, form: Integer { value: literal_number(0 - number) } },
         },
       ],
     },

@@ -20,7 +20,7 @@ use syntax.tree.{
   Plain,
   RecordType,
   SelfType,
-  Small,
+  literal_number,
   SumType,
   TupleType,
   TypeApplication,
@@ -315,7 +315,7 @@ pub fn synthesized(mut state: State, position: usize, type_: TypeId) -> Expressi
     ValueForm { value } => {
       form_here_2 := NamedForm { key: state.core.int, arguments: [] }
       literal_type := type_for(mut state.solver.types, form: form_here_2)
-      make(mut state, position, type_: literal_type, form: Integer { value: Small(value) })
+      make(mut state, position, type_: literal_type, form: Integer { value: literal_number(value) })
     },
     AnyValueForm => {
       form_here := NamedForm { key: state.core.int, arguments: [] }
