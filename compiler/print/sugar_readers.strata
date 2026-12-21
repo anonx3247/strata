@@ -59,6 +59,7 @@ use syntax.tree.{
 }
 use syntax.walk.{PatternNode, StatementNode, ArmNode, ParameterNode, size}
 use print.settings.{
+  node_type,
   key_path,
   Site,
   Signature,
@@ -440,7 +441,7 @@ pub fn read_call(site: Site, part: Placed) -> Reading? {
             _ => (),
           }
           Called {
-            callee: NamedCallee(function_name(site, target, key, called: part.written.type_)),
+            callee: NamedCallee(function_name(site, target, key, called: node_type(site, place: part.written.type_))),
             receiver: None,
             marked: false,
             arguments: named,
@@ -496,7 +497,7 @@ pub fn named_arguments(
     mut named.push(NamedArgument {
       name,
       mode: match target {
-        Value { function } => value_parameter_mode(function, position),
+        Value { function } => value_parameter_mode(site, function, position),
         _ => mode_of(signature, name),
       },
       value: placed(written: argument.value, start: next),
@@ -512,8 +513,8 @@ pub fn named_arguments(
 }
 
 /// The mode of the parameter at `position` of a function value's type; plain when its type is not a function type.
-fn value_parameter_mode(function: Expression, position: usize) -> ParameterMode {
-  match function.type_ {
+fn value_parameter_mode(site: Site, function: Expression, position: usize) -> ParameterMode {
+  match node_type(site, place: function.type_) {
     Some(type_) => match type_.form {
       FunctionType { parameters, .. } => match parameters.get(position) {
         Some(parameter) => parameter.mode,

@@ -2,6 +2,8 @@
 //! each node's fields, as words, go straight into a `WordHash`.
 
 use syntax.tree.{
+  TypeIndex,
+  type_tree,
   path_of,
   STRUCTURAL_MODULE,
   Modules,
@@ -160,12 +162,13 @@ pub type Writer = {
   pub problem:   String?,
 }
 
-/// The module whose definitions a writer writes: its path, its number in the build, the build's numbers, by which a key of another module is written with its module's path, and each key's name path, by which a key is written (SPEC.md 4.1).
+/// The module whose definitions a writer writes: its path, its number in the build, the build's numbers, by which a key of another module is written with its module's path, each key's name path, by which a key is written (SPEC.md 4.1), and its node types by place, by which a node's type is written in full.
 pub type Own = {
   pub path:      ModulePath,
   pub module_id: u32,
   pub table:     Modules,
   pub names:     Dict[Id, []String] = Dict {},
+  pub types:     []Expression,
 }
 
 /// A writer of hashed forms for a module at `own`.
@@ -787,15 +790,15 @@ pub fn expression_tag(_form: ExpressionForm) -> usize {
 }
 
 /// Writes the tag and the type of an expression or pattern with no flags.
-fn put_head(mut writer: Writer, tag: usize, typed: Expression?) {
+fn put_head(mut writer: Writer, tag: usize, typed: TypeIndex?) {
   put(mut writer, value: tag)
   put_typed(mut writer, typed)
 }
 
 /// Writes the type of an expression or a pattern: `0` for none, else `1`
 /// and the type's nodes.
-fn put_typed(mut writer: Writer, typed: Expression?) {
-  match typed {
+fn put_typed(mut writer: Writer, typed: TypeIndex?) {
+  match type_tree(types: writer.own.types, place: typed) {
     None => put(mut writer, value: 0),
     Some(stored) => {
       put(mut writer, value: 1)
@@ -845,7 +848,7 @@ pub fn put_text(mut writer: Writer, text: String) {
 }
 
 /// Writes the tag, the flags and the type of an expression or pattern.
-fn put_flagged_head(mut writer: Writer, tag: usize, flags: []Bool, typed: Expression?) {
+fn put_flagged_head(mut writer: Writer, tag: usize, flags: []Bool, typed: TypeIndex?) {
   put(mut writer, value: tag)
   put_flags(mut writer, flags)
   put_typed(mut writer, typed)

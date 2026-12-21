@@ -53,9 +53,8 @@ use syntax.walk.{
   ParameterNode,
   FieldNode,
   map_children,
-  children,
 }
-use storage.nodes.{interface_children, bodies, declared_ids, own_keys, stored_type}
+use storage.nodes.{interface_children, bodies, declared_ids, own_keys}
 
 /// An id and where its name stands: the names around it, outermost first,
 /// then its own, joined by `.` (`Shape.Circle.radius`, `area.shape`). An impl
@@ -354,13 +353,9 @@ pub fn kept_ids(
 /// A module with every id and key changed as `maps` says: the new id of each id, in any module. An id `maps` doesn't name stays.
 pub fn renumbered(path: ModulePath, module: Module, maps: Dict[Id, Id]) -> Module {
   own := maps
-  mut types: Dict[Expression, Expression] = Dict {}
-  for definition in module.definitions {
-    gather_types(mut types, node: DefinitionNode(definition), path, maps)
-  }
   mut definitions: []Definition = []
   for definition in module.definitions {
-    match rekeyed(node: DefinitionNode(definition), path, maps, types) {
+    match rekeyed(node: DefinitionNode(definition), path, maps) {
       DefinitionNode(changed) => mut definitions.push(changed),
       _ => mut definitions.push(definition),
     }
@@ -429,45 +424,25 @@ fn new_keys(keys: []Id, maps: Dict[Id, Id]) -> []Id {
   changed
 }
 
-/// Enters each type of the nodes at and below a node, changed, in
-/// `types`: a type is changed once, after the types its own nodes have.
-fn gather_types(
-  mut types: Dict[Expression, Expression],
-  node: Node,
-  path: ModulePath,
-  maps: Dict[Id, Id],
-) {
-  for child in children(node) {
-    gather_types(mut types, node: child, path, maps)
+/// A module's types `types`, by place, with every id and key changed as `maps` says; each keeps its place.
+pub fn renumbered_types(path: ModulePath, types: []Expression, maps: Dict[Id, Id]) -> []Expression {
+  mut changed: []Expression = list_with_room(room: types.len())
+  for tree in types {
+    match rekeyed(node: ExpressionNode(tree), path, maps) {
+      ExpressionNode(rekeyed_tree) => mut changed.push(rekeyed_tree),
+      _ => mut changed.push(tree),
+    }
   }
-  match stored_type(node) {
-    Some(found) => if !types.contains(found) {
-      gather_types(mut types, node: ExpressionNode(found), path, maps)
-      match rekeyed(node: ExpressionNode(found), path, maps, types) {
-        ExpressionNode(changed) => mut types.insert(key: found, value: changed),
-        _ => (),
-      }
-    },
-    None => (),
-  }
+  changed
 }
 
-/// A type that is no node of a definition, changed: as `types` holds it.
-fn rekeyed_type(stored: Expression?, types: Dict[Expression, Expression]) -> Expression? {
-  match stored {
-    Some(found) => Some(types.get(found) or found),
-    None => None,
-  }
-}
-
-/// A node with the ids and keys at and below it changed, its types included.
+/// A node with the ids and keys at and below it changed; its type's place stays.
 fn rekeyed(
   node: Node,
   path: ModulePath,
   maps: Dict[Id, Id],
-  types: Dict[Expression, Expression],
 ) -> Node {
-  below := map_children(node, change: child -> rekeyed(node: child, path, maps, types))
+  below := map_children(node, change: child -> rekeyed(node: child, path, maps))
   own := maps
   match below {
     DefinitionNode(definition) => {
@@ -539,7 +514,7 @@ fn rekeyed(
         Atom { id } => Atom { id: new_id(id, map: own) },
         _ => expression.form,
       }
-      ExpressionNode(Expression { type_: rekeyed_type(stored: expression.type_, types), form })
+      ExpressionNode(Expression { type_: expression.type_, form })
     },
     PatternNode(pattern) => {
       form := match pattern.form {
@@ -555,7 +530,7 @@ fn rekeyed(
         },
         _ => pattern.form,
       }
-      PatternNode(Pattern { type_: rekeyed_type(stored: pattern.type_, types), form })
+      PatternNode(Pattern { type_: pattern.type_, form })
     },
     StatementNode(statement) => match statement {
       Unfold { functions } => StatementNode(Unfold { functions: new_keys(keys: functions, maps) }),
