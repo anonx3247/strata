@@ -91,6 +91,8 @@ pub type Terms = {
   pub ids:       Dict[TermForm, Int],
   pub datatypes: []DatatypeDeclaration,
   pub functions: []FunctionDeclaration,
+  /// How many quantifier variables the store holds: none, and no term needs `under_quantifier`.
+  pub bound_count: Int = 0,
 }
 
 /// Why a term could not be made.
@@ -456,7 +458,12 @@ pub fn bound(mut terms: Terms, name: String, sort: Sort) -> TermId ! TermError {
   if !is_symbol_text(name) || !sort_is_printable(sort) {
     return NotASymbol { name }
   }
-  intern(mut terms, form: Bound { name }, sort)
+  count := terms.nodes.len()
+  made := intern(mut terms, form: Bound { name }, sort)
+  if terms.nodes.len() > count {
+    terms.bound_count += 1
+  }
+  made
 }
 
 /// `body` for every value of `variable`, a `Bound` term: Z3 makes an instance for each value at which one of the `patterns` matches a term of the query.
@@ -924,6 +931,12 @@ pub fn under_quantifier(terms: Terms, marks: []Bool) -> []Bool
   requires marks.len() == terms.nodes.len()
   ensures it.len() == terms.nodes.len() {
   mut open: []Bool = []
+  if terms.bound_count == 0 {
+    for id in 0..terms.nodes.len() {
+      mut open.push(false)
+    }
+    return open
+  }
   for id in 0..terms.nodes.len().to_int() {
     here := marks[id]
       && match terms.nodes[id].form {
@@ -984,12 +997,16 @@ pub fn script(terms: Terms, assertions: []Assertion) -> String {
   }
   mut lines.push(datatype_lines)
   mut lines.push(function_lines)
-  open := under_quantifier(terms, marks)
+  open := if terms.bound_count == 0 {
+    []
+  } else {
+    under_quantifier(terms, marks)
+  }
   mut names: []String = []
   mut shared := 0
   for id in 0..terms.nodes.len().to_int() {
     mut name := ""
-    if marks[id] && !open[id] {
+    if marks[id] && !(open.len() > 0 && open[id]) {
       match terms.nodes[id].form {
         Unknown { standing } => {
           mut lines.push(
