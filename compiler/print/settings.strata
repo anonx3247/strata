@@ -1,6 +1,7 @@
 //! What the printer knows where it prints: the reader's settings, the module and the packages it reads, the names of ids and binders, the index of each node, and a callee's parameters.
 
 use syntax.tree.numbered_path
+use syntax.tree.{TypeIndex, type_tree}
 use syntax.sugar.{IntegerSpelling, integer_spelled}
 use syntax.tree.{
   Integer,
@@ -92,6 +93,11 @@ pub type Site = {
   pub paths:      []ModulePath,                   // each table's path, at its module number
   pub nearby:     []usize,                        // the module numbers of the module printed, the modules it imports and core's modules: where its keys point
   pub inlined:    Dict[usize, Inlined] = Dict {}, // the binders of a spawned call's arguments the spawner evaluates, each printed as its value
+}
+
+/// The type at `place` in the printed module's types.
+pub fn node_type(site: Site, place: TypeIndex?) -> Expression? {
+  type_tree(types: site.module.types, place)
 }
 
 /// The value a binder is printed as, and its node's first index.

@@ -1,6 +1,6 @@
 //! The spec's laws about runs of a program (SPEC.md 6.12, 7.8, 8.11, 10.8, 11.4), and the prover's soundness, stated over a model of evaluation that is still to write: each function of the model is a hole, which `holes` lists.
 
-use syntax.tree.{Definition, Expression, Id}
+use syntax.tree.{Definition, Expression, Id, type_tree}
 use syntax.program.Package
 use syntax.number.nodes
 use storage.nodes.stored_type
@@ -37,11 +37,17 @@ pub fn has_type(value: Value, declared: Expression) -> Bool {
   ?has_type
 }
 
-/// SPEC.md 6.12 `values_have_their_types`: a value has its node's type.
-law values_have_their_types(run: Run, definition: Definition, node: usize, declared: Expression)
+/// SPEC.md 6.12 `values_have_their_types`: a value has its node's type, as its module's types `types` hold it.
+law values_have_their_types(
+  run: Run,
+  definition: Definition,
+  types: []Expression,
+  node: usize,
+  declared: Expression,
+)
   requires evaluates(run, definition, node)
     && match nodes(definition).get(node) {
-      Some(found) => stored_type(found) == Some(declared),
+      Some(found) => type_tree(types, place: stored_type(found)) == Some(declared),
       None => false,
     }
   holds has_type(value: value_at(run, definition, node), declared)

@@ -29,7 +29,7 @@ pub fn decoded_for(packages: []Package, selector: String) -> ([]Package)? {
         },
         None => {
           mut wanted.insert(placed.module_id)
-          facts := module_facts(module: placed.module)
+          facts := module_facts(module: placed.module, types: placed.types)
           for top in 0..facts.tops.len() {
             match facts.tops[top].implements {
               Some(key) => {
@@ -140,7 +140,10 @@ fn facts_of(
   package := packages[at]
   found := match package.pending {
     Some(entry) => pending_facts(entry, module_id, index)?,
-    None => packed_facts(facts: module_facts(module: package.modules[index].module)),
+    None => packed_facts(facts: module_facts(
+      module: package.modules[index].module,
+      types:  package.modules[index].types,
+    )),
   }
   mut facts.insert(key: module_id, value: found)
   found

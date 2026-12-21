@@ -3,6 +3,7 @@
 //! type (SPEC.md sections 3.1 and 4.4).
 
 use syntax.tree.{
+  TypeIndex,
   Definition,
   Function,
   Extern,
@@ -150,31 +151,6 @@ pub fn own_keys(_node: Node) -> []Id {
   keys
 }
 
-/// Whether a type refers to a node of a definition, in its own nodes or in
-/// their types: such a type is stored with that definition.
-pub fn is_local_type(_stored: Expression) -> Bool {
-  refers_to_nodes(ExpressionNode(_stored))
-}
-
-/// Whether a node, one below it, or one of their types names a node by index.
-fn refers_to_nodes(_node: Node) -> Bool {
-  mut pending := [_node]
-  mut at: usize = 0
-  while at < pending.len() {
-    node := pending.item(at)
-    at += 1
-    if names_a_node(node) {
-      return true
-    }
-    match stored_type(node) {
-      Some(stored) => mut pending.push(ExpressionNode(stored)),
-      None => (),
-    }
-    push_interface_children(node, into: mut pending)
-  }
-  false
-}
-
 /// Whether a node refers to another node of its definition by index.
 pub fn names_a_node(_node: Node) -> Bool {
   match _node {
@@ -189,7 +165,7 @@ pub fn names_a_node(_node: Node) -> Bool {
 
 /// The type stored in a node's `typed` field: an expression's or a
 /// pattern's, when it has one.
-pub noalloc fn stored_type(_node: Node) -> Expression? {
+pub noalloc fn stored_type(_node: Node) -> TypeIndex? {
   match _node {
     ExpressionNode(expression) => expression.type_,
     PatternNode(pattern) => pattern.type_,
