@@ -9034,7 +9034,15 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> ValueInd
         constant(b: mut f.builder, value: 0)
       } else {
         values := lower_operands(mut l, mut f, expressions: elements)
-        make_block(mut l, mut f, tag: 0, values)
+        types := match without_names(
+          index: l.index,
+          type_: concrete(mut l, type_: expression.type_),
+        ).form {
+          TupleType { elements: declared } => declared,
+          _ => [],
+        }
+        held := all_as_declared(mut l, mut f, values, types)
+        make_block(mut l, mut f, tag: 0, values: held)
       }
     },
     ListLiteral { elements } => {
@@ -11104,7 +11112,10 @@ fn lower_record(
       position += 1
     }
     field_value := match found {
-      Some(operand) => operand,
+      Some(operand) => match types.get(offset - 1) {
+        Some(field_type) => held_as(mut l, mut f, value: operand, declared: field_type),
+        None => operand,
+      },
       None => if first == 1 {
         loaded := load_slot(
           mut f,
@@ -11311,7 +11322,8 @@ fn build_construct(
       Tuple { elements: given } => {
         values := lower_operands(mut l, mut f, expressions: given)
         _ := take(mut l)
-        make_block(mut l, mut f, tag, values)
+        held := all_as_declared(mut l, mut f, values, types: elements)
+        make_block(mut l, mut f, tag, values: held)
       },
       _ => {
         whole := lower_expression(mut l, mut f, expression: value)
@@ -13149,33 +13161,60 @@ fn core_tag(mut l: Lowering, name: String) -> Int {
   0
 }
 
-/// A value given where `declared` is wanted: an atom's tag, as `None` is lowered where its type is its own, paired with a zero word when `declared` is an option held in place (`pair_option`).
+/// A value given where `declared` is wanted: an atom's tag, as `None` is lowered where its type is its own, held as `declared` holds it (`held_as`).
 fn as_declared(
   mut l: Lowering,
   mut f: Frame,
   value: ValueIndex,
   declared: Expression,
 ) -> ValueIndex {
-  if value_type(b: f.builder, value) == Word && is_word_constant(b: f.builder, value) {
-    held := sum_in_place(
-      l,
-      type_: without_names(index: l.index, type_: concrete(mut l, type_: declared)),
-    )
-    if held > 0 {
-      mut parts := [value]
-      while parts.len() < held {
-        mut parts.push(constant(b: mut f.builder, value: 0))
-      }
-      return emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
-    }
+  if !is_word_constant(b: f.builder, value) {
+    return value
   }
-  if value_type(b: f.builder, value) != Word
-    || !is_word_constant(b: f.builder, value)
-    || pair_option(mut l, type_: declared) is None {
+  held_as(mut l, mut f, value, declared)
+}
+
+/// A value of the type `declared`, which a literal holds: a word where `declared` is held in several words is an atom's tag, followed by zero words when `declared` is a sum held in place (`sum_in_place`) or an option held in place (`pair_option`).
+fn held_as(mut l: Lowering, mut f: Frame, value: ValueIndex, declared: Expression) -> ValueIndex {
+  if value_type(b: f.builder, value) != Word {
+    return value
+  }
+  held := sum_in_place(
+    l,
+    type_: without_names(index: l.index, type_: concrete(mut l, type_: declared)),
+  )
+  if held > 0 {
+    mut parts := [value]
+    while parts.len() < held {
+      mut parts.push(constant(b: mut f.builder, value: 0))
+    }
+    return emit_assemble(b: mut f.builder, gives: Aggregate { words: held }, parts)
+  }
+  if pair_option(mut l, type_: declared) is None {
     return value
   }
   zero := constant(b: mut f.builder, value: 0)
   emit_assemble(b: mut f.builder, gives: Aggregate { words: 2 }, parts: [value, zero])
+}
+
+/// `held_as` of each of `values`, the elements of a literal, as the type at its position; a value past the end of `types` as it is.
+fn all_as_declared(
+  mut l: Lowering,
+  mut f: Frame,
+  values: []ValueIndex,
+  types: []Expression,
+) -> []ValueIndex
+  ensures it.len() == values.len() {
+  mut held: []ValueIndex = list_with_room(room: values.len())
+  mut position: usize = 0
+  for value in values {
+    mut held.push(match types.get(position) {
+      Some(declared) => held_as(mut l, mut f, value, declared),
+      None => value,
+    })
+    position += 1
+  }
+  held
 }
 
 fn lower_arguments(mut l: Lowering, mut f: Frame, arguments: []Argument) -> []ValueIndex {
