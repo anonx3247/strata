@@ -1,0 +1,48 @@
+//! An option of a record held in place, or of a tuple of whole words, is held in place too: its tag, then the payload's words, `None` writing zeros there. A list's `last` of pairs, a search giving a record, a list of options of records holding texts and a dict's `get` give the same values, and each text keeps one holder for each place it is in.
+
+use std.io.Console
+
+type Point = { x: s64, y: s64 }
+
+type Named = { name: String, size: s64 }
+
+fn nearest(points: []Point, limit: s64) -> Point? {
+  for point in points {
+    if point.x < limit {
+      return point
+    }
+  }
+  None
+}
+
+fn named(at: s64) -> Named? {
+  if at > 0 {
+    Named { name: "n" + f"{at}", size: at }
+  } else {
+    None
+  }
+}
+
+fn main(cap console: Console) {
+  pairs: [](usize, usize) = [(1, 2), (3, 4)]
+  console.print(f"{pairs.last()} {pairs.first()} {pairs.get(5)}")
+  match pairs.last() {
+    Some((a, b)) => console.print(f"last {a} {b}"),
+    None => console.print("empty"),
+  }
+  points := [Point { x: 5, y: 1 }, Point { x: 2, y: 7 }]
+  console.print(f"{nearest(points, limit: 3)} {nearest(points, limit: 1)}")
+  kept := [named(at: 1), named(at: 0), named(at: 2)]
+  for item in kept {
+    match item {
+      Some(found) => console.print(f"{found.name} {found.size}"),
+      None => console.print("none"),
+    }
+  }
+  console.print(f"{kept[0] == named(at: 1)} {kept[1] == None} {kept}")
+  mut table: Dict[s64, Named] = Dict {}
+  mut table.insert(key: 1, value: Named { name: "one", size: 1 })
+  console.print(f"{table.get(1)} {table.get(2)}")
+  texts := [("a" + f"{1}", 1), ("b", 2)]
+  console.print(f"{texts.last()}")
+}

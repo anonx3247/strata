@@ -3368,7 +3368,7 @@ fn option_counted_words(mut l: Lowering, type_: Expression) -> []CountedWord {
   }
   payload := without_names(
     index: l.index,
-    type_: concrete(mut l, type_: type_arguments(plain).get(0) or unknown_type()),
+    type_: concrete(mut l, type_: type_arguments(plain).get(0) or Some(unknown_type())),
   )
   mut words: []CountedWord = []
   match payload.form {
