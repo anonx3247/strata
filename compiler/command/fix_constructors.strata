@@ -33,7 +33,7 @@ use syntax.program.{modules_of, Package, PackageModule}
 use storage.files.{SourcePackage, SourceModule}
 use package.current.package_texts
 use package.loading.written_package
-use elaborate.elaborate_package
+use typecheck.packages.check_package
 use print.print_module
 use print.settings.default_settings
 
@@ -89,7 +89,7 @@ pub fn fix(
       },
     )
   }
-  package := elaborate_package(
+  package := check_package(
     written: read.written,
     dependencies,
     refuse_builders: false,

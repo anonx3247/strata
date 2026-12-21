@@ -75,7 +75,7 @@ use print.settings.{
   fixed_generics_in,
   expression_size,
 }
-use elaborate.world.{Type, TypeFunction, FunctionInfo}
+use print.world.{Type, TypeFunction, FunctionInfo}
 use print.expressions.{synthesizes, integer_spelled_type, placed_parameters}
 
 /// The form an expression is written in.

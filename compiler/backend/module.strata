@@ -1,5 +1,6 @@
 //! The LLVM backend, end to end: stored packages lowered to the mid-level IR, checked, printed as LLVM IR, and linked with the C runtime.
 
+use backend.llvm.spent.spent
 use std.fs.Files
 use std.process.Process
 use syntax.program.{Package, Problem, Report, Unplaced, without_place}
@@ -141,6 +142,7 @@ pub fn build_llvm(
       return messages
     },
   }
+  spent("lower to MIR")
   match lowering_done {
     Some(reply) => reply.send(()),
     None => {},
@@ -710,6 +712,7 @@ fn write_and_link(
     Ok(count) => count,
     Err(_) => 1,
   }
+  spent("count and finish")
   hot_set := set(hot_functions)
   placed := mutexes_placed(
     program: allocations_under(program: destinations_placed(program: counted)),
@@ -724,6 +727,7 @@ fn write_and_link(
   } else {
     placed
   }
+  spent("destinations, allocators, mutexes")
   plan := build_plan(
     finished,
     parts: if release {
@@ -733,6 +737,7 @@ fn write_and_link(
     },
     hot:   hot_set,
   )
+  spent("plan modules")
   if !release && (process.variable("STRATA_BACKEND") or "") == "native" {
     match native_link(plan, runtime_path, output, task_stack, libraries, cap disk, cap process) {
       Ok(_) => {},

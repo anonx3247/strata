@@ -1,0 +1,190 @@
+//! Functions that only build a record or a member of a sum from their parameters, each passed as it is (SPEC.md 6.4): `check` refuses one, and `fix` writes its literal at each call.
+
+use syntax.number.{nodes, parameter_indices}
+use syntax.tree.{
+  Block,
+  Construct,
+  Definition,
+  Expression,
+  Function,
+  Id,
+  Impl,
+  Local,
+  Plain,
+  RecordLiteral,
+  Refinement,
+  Tuple,
+}
+use typecheck.meanings.{
+  FieldMeaning,
+  Meanings,
+  RecordPayload,
+  RecordShape,
+  member_meaning,
+  name_of,
+  type_meaning,
+}
+
+/// The functions a definition holds that a call could be of: the function itself, or the methods of a type's own impl. A contract's impl has none: its methods' signatures are the contract's.
+pub fn callable_functions(definition: Definition) -> []Definition {
+  match definition.form {
+    Function { .. } => [definition],
+    Impl { contract_, methods, .. } => if contract_ is None {
+      methods
+    } else {
+      []
+    },
+    _ => [],
+  }
+}
+
+/// The literal a function's body is, when the function does nothing but build it: a record or a member of a sum whose every part is one of the parameters, each passed once and as it is. None for a function that checks something (a contract, a refined parameter, a bound), fills a default, converts into a `distinct` type, or builds a record with a field its callers can't write.
+pub fn only_builds(meanings: Meanings, top, function: Definition) -> Expression? {
+  match function.form {
+    Function { type_parameters, parameters, contracts, body, .. } => {
+      literal := body_value(body: body?)
+      if contracts.len() > 0
+        || parameters.len() == 0
+        || type_parameters.any(parameter -> parameter.bounds.len() > 0) {
+        return None
+      }
+      mut named: []usize = []
+      for part in parts(meanings, literal)? {
+        match part.form {
+          Local { binder } => {
+            if named.contains(binder) {
+              return None
+            }
+            mut named.push(binder)
+          },
+          _ => return None,
+        }
+      }
+      if named.len() != parameters.len() {
+        return None
+      }
+      indices := parameter_indices(nodes(top))
+      mut binders: []usize = []
+      for parameter in parameters {
+        if parameter.mode != Plain || parameter.default is Some(_) {
+          return None
+        }
+        match parameter.type_.form {
+          Refinement { .. } => return None,
+          _ => (),
+        }
+        mut binders.push(indices.get(parameter.id?)?)
+      }
+      if function.public && !callers_can_write(meanings, literal) {
+        return None
+      }
+      if named.any(binder -> !binders.contains(binder)) {
+        return None
+      }
+      literal
+    },
+    _ => None,
+  }
+}
+
+/// A block of one value is that value.
+fn body_value(body: Expression) -> Expression {
+  match body.form {
+    Block { statements, result } => if statements.len() == 0 {
+      result
+    } else {
+      body
+    },
+    _ => body,
+  }
+}
+
+/// The values a literal is built from: a record's fields, a member's fields or its tuple's elements. None for any other expression, and for a value wrapped in a `distinct` type.
+fn parts(meanings: Meanings, literal: Expression) -> ([]Expression)? {
+  match literal.form {
+    RecordLiteral { base, fields } => if base is None {
+      [field.value for field in fields]
+    } else {
+      None
+    },
+    Construct { named, value } => match value.form {
+      RecordLiteral { base, fields } => if base is None {
+        [field.value for field in fields]
+      } else {
+        None
+      },
+      Tuple { elements } => if member_meaning(meanings, key: named) is Some(_) {
+        elements
+      } else {
+        None
+      },
+      _ => if member_meaning(meanings, key: named) is Some(_) {
+        Some([value])
+      } else {
+        None
+      },
+    },
+    _ => None,
+  }
+}
+
+/// Whether every field of the record a literal builds is public: a public function is then no more than the literal.
+fn callers_can_write(meanings: Meanings, literal: Expression) -> Bool {
+  match literal.form {
+    Construct { named, .. } => fields_of(meanings, named).all(field -> field.public),
+    _ => true,
+  }
+}
+
+/// The fields of a named record type or of a member that is a record.
+fn fields_of(meanings: Meanings, named: Id) -> []FieldMeaning {
+  match type_meaning(meanings, key: named) {
+    Some(info) => match info.shape {
+      RecordShape { fields } => return fields,
+      _ => return [],
+    },
+    None => (),
+  }
+  match member_meaning(meanings, key: named) {
+    Some(member) => match member.payload {
+      RecordPayload { fields } => fields,
+      _ => [],
+    },
+    None => [],
+  }
+}
+
+/// A literal as it is written where the function was called, each value left out: `Range { start: …, end: … }`, `Square(…)`.
+pub fn built_text(meanings: Meanings, literal: Expression) -> String {
+  match literal.form {
+    Construct { named, value } => {
+      name := name_of(meanings, key: named) or "?"
+      match value.form {
+        RecordLiteral { fields, .. } => name
+          + " "
+          + record_text(meanings, fields: [field.field for field in fields]),
+        _ => name + "(…)",
+      }
+    },
+    RecordLiteral { fields, .. } => record_text(
+      meanings,
+      fields: [field.field for field in fields],
+    ),
+    _ => "the literal",
+  }
+}
+
+fn record_text(meanings: Meanings, fields: []Id) -> String {
+  mut text := "{"
+  mut first := true
+  for field in fields {
+    text += if first {
+      " "
+    } else {
+      ", "
+    }
+    text += (name_of(meanings, key: field) or "?") + ": …"
+    first = false
+  }
+  text + " }"
+}
